@@ -25,7 +25,7 @@ import (
 )
 
 // A session whose workspace dialled in through a hub (workspace.hub, and
-// `dax workspace -connect` on the workspace's host) acts there exactly
+// `dax workspace --connect` on the workspace's host) acts there exactly
 // as over a served workspace it dials: a write, a read and a bash call
 // land in the directory the host serves, an MCP server starts there,
 // and the record names the workspace by the tunnel's ref, never the

@@ -366,7 +366,7 @@ func sameProject(a, b workspace.Descriptor) bool {
 // header's dax:workspace, -list, memory, the MCP trust and the saved
 // grants go by it. It is the workspace's descriptor, but for an
 // executor that names its project beside its ref (a box's name beside
-// the image digest the env entry records, `dax execute -project`).
+// the image digest the env entry records, `dax execute --project`).
 func (s *Session) identity() workspace.Descriptor { return s.ws.Descriptor() }
 
 // sameWorkspace says whether a and b are one file system: one project,

@@ -71,7 +71,7 @@ const tunnelToken = "the-tunnel-token-of-at-least-32-bytes"
 
 var allScopes = []wsremote.Scope{wsremote.ScopeRead, wsremote.ScopeWrite, wsremote.ScopeExec}
 
-// connecting is a dax workspace -connect serving dir to url with token
+// connecting is a dax workspace --connect serving dir to url with token
 // in the test, until stop.
 type connecting struct {
 	out  *syncBuffer
@@ -106,7 +106,7 @@ func connectWith(t *testing.T, w *workspaceServer) *connecting {
 			select {
 			case err = <-c.done:
 			case <-time.After(30 * time.Second):
-				t.Error("dax workspace -connect did not stop")
+				t.Error("dax workspace --connect did not stop")
 			}
 		}
 		return err
@@ -128,9 +128,9 @@ func startTestHub(t *testing.T, token string, wait time.Duration) (*hostedHub, *
 	return h, out
 }
 
-// dax workspace -connect refuses, before it dials anything, a hub it
+// dax workspace --connect refuses, before it dials anything, a hub it
 // would reach in the clear or with credentials in its URL, a token it
-// lacks or one too short, -listen and its certificate beside it, scopes
+// lacks or one too short, --listen and its certificate beside it, scopes
 // it does not know or none, and its own flags without it.
 func TestConnectingAWorkspaceRefuses(t *testing.T) {
 	home(t)
@@ -139,27 +139,27 @@ func TestConnectingAWorkspaceRefuses(t *testing.T) {
 		token string
 		want  string
 	}{
-		{[]string{"-connect", "ws://box.example:7780/tunnel"}, tunnelToken, "ws:// only to a loopback host"},
-		{[]string{"-connect", "ws://10.0.0.1:7780/tunnel"}, tunnelToken, "ws:// only to a loopback host"},
-		{[]string{"-connect", "https://box.example/tunnel"}, tunnelToken, "want the wss:// URL of a session's hub"},
-		{[]string{"-connect", "box.example:7780"}, tunnelToken, "want the wss:// URL of a session's hub"},
-		{[]string{"-connect", ""}, tunnelToken, "-connect: give the hub's wss:// URL"},
-		{[]string{"-connect", "wss://me:pw@box.example/tunnel"}, tunnelToken, "carries credentials"},
-		{[]string{"-connect", "wss://box.example/tunnel?token=x"}, tunnelToken, "a query or fragment"},
-		{[]string{"-connect", "wss://box.example/tunnel", "-name", "build"}, "", "no token: set $DAX_TUNNEL_TOKEN"},
-		{[]string{"-connect", "wss://box.example/tunnel", "-name", "build"}, "short", "$DAX_TUNNEL_TOKEN is 5 bytes; the token must be at least 32"},
-		{[]string{"-connect", "wss://box.example/tunnel", "-listen", "127.0.0.1:0"}, tunnelToken, "-listen and -connect are exclusive"},
-		{[]string{"-connect", "wss://box.example/tunnel", "-tls-cert", "c.pem", "-tls-key", "k.pem"}, tunnelToken, "-tls-cert and -tls-key are -listen's"},
-		{[]string{"-connect", "wss://box.example/tunnel", "-scopes", "read,admin"}, tunnelToken, `-scopes: no scope "admin"`},
-		{[]string{"-connect", "wss://box.example/tunnel", "-scopes", ""}, tunnelToken, "-scopes: none given"},
-		{[]string{"-connect", "wss://box.example/tunnel", "-scopes", " , "}, tunnelToken, "-scopes: none given"},
-		{[]string{"-connect", "wss://box.example/tunnel", "-name", "build", "-tls-ca", "/nonexistent/ca.pem"}, tunnelToken, "workspace: -tls-ca"},
-		{[]string{"-connect", "wss://box.example/tunnel", "-name", "build", "-pass-env", "DAX_TUNNEL_TOKEN"}, tunnelToken, "-pass-env: DAX_TUNNEL_TOKEN is this server's token"},
-		{[]string{"-connect", "ws://127.0.0.1:7780/tunnel", "-tls-ca", "ca.pem"}, tunnelToken, "-tls-ca is for a wss:// hub"},
-		{[]string{"-tls-ca", "ca.pem"}, tunnelToken, "-tls-ca goes with -connect"},
-		{[]string{"-name", "build"}, tunnelToken, "-name goes with -connect"},
-		{[]string{"-connect", "wss://box.example/tunnel"}, tunnelToken, "-connect: give -name"},
-		{[]string{"-connect", "wss://box.example/tunnel", "-name", "Not_A_Label"}, tunnelToken, "-connect: give -name"},
+		{[]string{"--connect", "ws://box.example:7780/tunnel"}, tunnelToken, "ws:// only to a loopback host"},
+		{[]string{"--connect", "ws://10.0.0.1:7780/tunnel"}, tunnelToken, "ws:// only to a loopback host"},
+		{[]string{"--connect", "https://box.example/tunnel"}, tunnelToken, "want the wss:// URL of a session's hub"},
+		{[]string{"--connect", "box.example:7780"}, tunnelToken, "want the wss:// URL of a session's hub"},
+		{[]string{"--connect", ""}, tunnelToken, "--connect: give the hub's wss:// URL"},
+		{[]string{"--connect", "wss://me:pw@box.example/tunnel"}, tunnelToken, "carries credentials"},
+		{[]string{"--connect", "wss://box.example/tunnel?token=x"}, tunnelToken, "a query or fragment"},
+		{[]string{"--connect", "wss://box.example/tunnel", "--name", "build"}, "", "no token: set $DAX_TUNNEL_TOKEN"},
+		{[]string{"--connect", "wss://box.example/tunnel", "--name", "build"}, "short", "$DAX_TUNNEL_TOKEN is 5 bytes; the token must be at least 32"},
+		{[]string{"--connect", "wss://box.example/tunnel", "--listen", "127.0.0.1:0"}, tunnelToken, "--listen and --connect are exclusive"},
+		{[]string{"--connect", "wss://box.example/tunnel", "--tls-cert", "c.pem", "--tls-key", "k.pem"}, tunnelToken, "--tls-cert and --tls-key are --listen's"},
+		{[]string{"--connect", "wss://box.example/tunnel", "--scopes", "read,admin"}, tunnelToken, `--scopes: no scope "admin"`},
+		{[]string{"--connect", "wss://box.example/tunnel", "--scopes", ""}, tunnelToken, "--scopes: none given"},
+		{[]string{"--connect", "wss://box.example/tunnel", "--scopes", " , "}, tunnelToken, "--scopes: none given"},
+		{[]string{"--connect", "wss://box.example/tunnel", "--name", "build", "--tls-ca", "/nonexistent/ca.pem"}, tunnelToken, "workspace: --tls-ca"},
+		{[]string{"--connect", "wss://box.example/tunnel", "--name", "build", "--pass-env", "DAX_TUNNEL_TOKEN"}, tunnelToken, "--pass-env: DAX_TUNNEL_TOKEN is this server's token"},
+		{[]string{"--connect", "ws://127.0.0.1:7780/tunnel", "--tls-ca", "ca.pem"}, tunnelToken, "--tls-ca is for a wss:// hub"},
+		{[]string{"--tls-ca", "ca.pem"}, tunnelToken, "--tls-ca goes with --connect"},
+		{[]string{"--name", "build"}, tunnelToken, "--name goes with --connect"},
+		{[]string{"--connect", "wss://box.example/tunnel"}, tunnelToken, "--connect: give --name"},
+		{[]string{"--connect", "wss://box.example/tunnel", "--name", "Not_A_Label"}, tunnelToken, "--connect: give --name"},
 	} {
 		t.Setenv(config.TunnelTokenEnv, tc.token)
 		err := run(context.Background(), append([]string{"workspace"}, tc.args...), program{name: "dax"})
@@ -172,13 +172,13 @@ func TestConnectingAWorkspaceRefuses(t *testing.T) {
 	}
 	// The token is taken out of the environment as soon as it is read.
 	t.Setenv(config.TunnelTokenEnv, tunnelToken)
-	run(context.Background(), []string{"workspace", "-connect", "wss://box.example/tunnel", "-name", "build", "-tls-ca", "/nonexistent/ca.pem"}, program{name: "dax"})
+	run(context.Background(), []string{"workspace", "--connect", "wss://box.example/tunnel", "--name", "build", "--tls-ca", "/nonexistent/ca.pem"}, program{name: "dax"})
 	if v, ok := os.LookupEnv(config.TunnelTokenEnv); ok {
 		t.Errorf("$DAX_TUNNEL_TOKEN is still set: %q", v)
 	}
 }
 
-// dax workspace -connect dials the session's hub, which takes it as its
+// dax workspace --connect dials the session's hub, which takes it as its
 // workspace: files and processes are the served directory's, the banner
 // names it through the hub, neither end prints the token, and stopping
 // the workspace's end ends the process the session started there,
@@ -249,7 +249,7 @@ func TestAWorkspaceConnectsToTheSessionsHub(t *testing.T) {
 	}
 	for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("a process outlived dax workspace -connect")
+			t.Fatal("a process outlived dax workspace --connect")
 		}
 	}
 	for _, out := range []string{hubOut.String(), c.out.String()} {
@@ -262,7 +262,7 @@ func TestAWorkspaceConnectsToTheSessionsHub(t *testing.T) {
 		!strings.Contains(out, "against a user of this host who takes "+strings.TrimSuffix(strings.TrimPrefix(hub.URL, "ws://"), "/tunnel")+", but not against one who can also reach the hub some other way and relay to it: then use wss://") {
 		t.Errorf("the workspace's end said %q", out)
 	}
-	if out := hubOut.String(); !strings.Contains(out, "waiting up to 30s for workspace build at "+hub.URL+"; on its host run: DAX_TUNNEL_TOKEN=... dax workspace -connect "+hub.URL) {
+	if out := hubOut.String(); !strings.Contains(out, "waiting up to 30s for workspace build at "+hub.URL+"; on its host run: DAX_TUNNEL_TOKEN=... dax workspace --connect "+hub.URL) {
 		t.Errorf("the hub said %q", out)
 	}
 	hub.Close()
@@ -290,7 +290,7 @@ func TestAWorkspaceConnectsToTheSessionsHub(t *testing.T) {
 	}
 }
 
-// -scopes read,write is a workspace the session reads and writes but
+// --scopes read,write is a workspace the session reads and writes but
 // starts no process in: no Starter, Exec forbidden, and the banner says
 // where the MCP servers run.
 func TestAWorkspaceConnectedWithoutExec(t *testing.T) {
@@ -317,7 +317,7 @@ func TestAWorkspaceConnectedWithoutExec(t *testing.T) {
 }
 
 // The session's hub refuses a workspace whose token is not its own:
-// dax workspace -connect stops at the first refusal, saying so without
+// dax workspace --connect stops at the first refusal, saying so without
 // either token, and the session, which no workspace reached, says what
 // to run on the workspace's host once its wait is up.
 func TestTheSessionsHubRefusesAnotherToken(t *testing.T) {
@@ -327,17 +327,17 @@ func TestTheSessionsHubRefusesAnotherToken(t *testing.T) {
 	c := connectWorkspace(t, t.TempDir(), hub.URL, other)
 	select {
 	case err := <-c.done:
-		if err == nil || !strings.Contains(err.Error(), "workspace: -connect:") || !strings.Contains(err.Error(), "401") {
+		if err == nil || !strings.Contains(err.Error(), "workspace: --connect:") || !strings.Contains(err.Error(), "401") {
 			t.Errorf("a refused token: %v", err)
 		} else if strings.Contains(err.Error(), other) || strings.Contains(err.Error(), tunnelToken) {
 			t.Errorf("the error holds a token: %v", err)
 		}
 		c.done <- err
 	case <-time.After(30 * time.Second):
-		t.Fatal("dax workspace -connect kept dialling a hub that refused its token")
+		t.Fatal("dax workspace --connect kept dialling a hub that refused its token")
 	}
 	err := hub.await(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "workspace build did not connect to "+hub.URL+" within 2s; on its host run: DAX_TUNNEL_TOKEN=... dax workspace -connect "+hub.URL) {
+	if err == nil || !strings.Contains(err.Error(), "workspace build did not connect to "+hub.URL+" within 2s; on its host run: DAX_TUNNEL_TOKEN=... dax workspace --connect "+hub.URL) {
 		t.Errorf("await: %v", err)
 	}
 	if hub.Workspace != nil || len(hub.hub.Connected()) != 0 {
@@ -366,7 +366,7 @@ func TestASessionsHubOnTheCommandLine(t *testing.T) {
 		{`{"workspace":{"hub":{"listen":"127.0.0.1:0","name":"build","wait":"300ms"}}}`, "", "workspace.hub: no token: set $DAX_TUNNEL_TOKEN", false},
 		{`{"workspace":{"hub":{"listen":"127.0.0.1:0","name":"build","wait":"300ms"}}}`, "short", "workspace.hub: $DAX_TUNNEL_TOKEN is 5 bytes", false},
 		{`{"workspace":{"hub":{"listen":"127.0.0.1:0","name":"build","wait":"300ms"}}}`, tunnelToken, "workspace build did not connect to ws://127.0.0.1:", false},
-		{`{"workspace":{"hub":{"listen":"127.0.0.1:0","name":"build","wait":"300ms"}}}`, tunnelToken, "within 300ms; on its host run: DAX_TUNNEL_TOKEN=... dax workspace -connect ws://127.0.0.1:", false},
+		{`{"workspace":{"hub":{"listen":"127.0.0.1:0","name":"build","wait":"300ms"}}}`, tunnelToken, "within 300ms; on its host run: DAX_TUNNEL_TOKEN=... dax workspace --connect ws://127.0.0.1:", false},
 		// Refused with the config, before the token is read: it is
 		// still set after.
 		{`{"workspace":{"hub":{"listen":"0.0.0.0:0","name":"build"}}}`, tunnelToken, "the hub listens on loopback only", true},
@@ -438,7 +438,7 @@ func TestASecondHostIsRefused(t *testing.T) {
 }
 
 // The hub's enrollment refuses an upgrade proved with the token and no
-// instance id, or one not as -connect makes it, before the hub sees it.
+// instance id, or one not as --connect makes it, before the hub sees it.
 func TestTheSessionsHubRefusesAnUpgradeWithNoInstance(t *testing.T) {
 	home(t)
 	defer agent.CaptureWarnings(&syncBuffer{})()
@@ -488,8 +488,8 @@ func testCA(t *testing.T, dir string) (certFile, keyFile string) {
 }
 
 // Over wss: a hub serving tls_cert and tls_key takes a workspace that
-// verifies it with -tls-ca, which replaces the system's roots; one
-// whose -tls-ca did not sign the hub's certificate stops at once,
+// verifies it with --tls-ca, which replaces the system's roots; one
+// whose --tls-ca did not sign the hub's certificate stops at once,
 // saying so, as does one dialling a path where no hub is (404), and
 // neither prints the token. No ws:// warning is printed.
 func TestAWorkspaceOverWSS(t *testing.T) {
@@ -520,7 +520,7 @@ func TestAWorkspaceOverWSS(t *testing.T) {
 			}
 			c.done <- err
 		case <-time.After(30 * time.Second):
-			t.Fatalf("%s: dax workspace -connect kept dialling", tc.name)
+			t.Fatalf("%s: dax workspace --connect kept dialling", tc.name)
 		}
 	}
 	dir := t.TempDir()
@@ -615,7 +615,7 @@ func upgradeTo(t *testing.T, url string, header http.Header) *http.Request {
 	return req
 }
 
-// hubNonce is a nonce the hub at url issues, as -connect asks for it.
+// hubNonce is a nonce the hub at url issues, as --connect asks for it.
 func hubNonce(t *testing.T, url string) string {
 	t.Helper()
 	nonce, err := authn.FetchNonce(t.Context(), http.DefaultClient, url)
@@ -645,7 +645,7 @@ func TestTheSessionsHubRefusesAReplayedProof(t *testing.T) {
 	}
 	fresh := proved(hubNonce(t, hub.URL))
 	// An impostor that held the port issued its own nonce, and kept the
-	// upgrade -connect made over it.
+	// upgrade --connect made over it.
 	captured := proved(authn.NewHub(tunnelToken, "build").Nonce())
 	other := authn.NewProver(tunnelToken, "other").Header(hubNonce(t, hub.URL), id)
 	other.Set(instanceHeader, id)
@@ -724,7 +724,7 @@ func impostor(t *testing.T, nonce string, proof func(r *http.Request) http.Heade
 	})
 }
 
-// dax workspace -connect serves nothing to a hub that cannot prove it
+// dax workspace --connect serves nothing to a hub that cannot prove it
 // holds the token (an impostor that took the port), or that issues no
 // nonce, and stops saying so, never dialling it again; the upgrade it
 // was sent carries no token, and is over the impostor's own nonce.
@@ -758,11 +758,11 @@ func TestAWorkspaceServesNoHubWithoutTheToken(t *testing.T) {
 			select {
 			case err := <-c.done:
 				if err == nil || !strings.Contains(err.Error(), tc.want) || tc.upgrade == 1 && (!errors.Is(err, wstunnel.ErrHubProof) || !strings.Contains(err.Error(), "rotate $DAX_TUNNEL_TOKEN")) {
-					t.Errorf("-connect to an impostor: %v", err)
+					t.Errorf("--connect to an impostor: %v", err)
 				}
 				c.done <- err
 			case <-time.After(30 * time.Second):
-				t.Fatal("dax workspace -connect kept dialling a hub that failed the proof")
+				t.Fatal("dax workspace --connect kept dialling a hub that failed the proof")
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -781,7 +781,7 @@ func TestAWorkspaceServesNoHubWithoutTheToken(t *testing.T) {
 	}
 }
 
-// After it has connected, -connect stops at the first hub that fails
+// After it has connected, --connect stops at the first hub that fails
 // the proof too: an impostor that takes the port after a drop is sent
 // one upgrade, and the run ends rather than dial it again within the
 // lease.
@@ -815,11 +815,11 @@ func TestAWorkspaceStopsAtAnImpostorAfterADrop(t *testing.T) {
 	select {
 	case err := <-c.done:
 		if err == nil || !errors.Is(err, wstunnel.ErrHubProof) || !strings.Contains(err.Error(), "this run stops rather than dial it again") {
-			t.Errorf("-connect after a drop to an impostor: %v", err)
+			t.Errorf("--connect after a drop to an impostor: %v", err)
 		}
 		c.done <- err
 	case <-time.After(30 * time.Second):
-		t.Fatal("dax workspace -connect kept dialling the impostor")
+		t.Fatal("dax workspace --connect kept dialling the impostor")
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -924,11 +924,11 @@ func TestAWorkspaceStopsAtAnImpostorThatDropsUpgrades(t *testing.T) {
 	select {
 	case err := <-c.done:
 		if err == nil || !strings.Contains(err.Error(), "3 upgrades in a row") || !strings.Contains(err.Error(), "the token was not exposed") {
-			t.Errorf("-connect to an impostor dropping upgrades: %v", err)
+			t.Errorf("--connect to an impostor dropping upgrades: %v", err)
 		}
 		c.done <- err
 	case <-time.After(60 * time.Second):
-		t.Fatal("dax workspace -connect kept dialling an impostor that drops its upgrades")
+		t.Fatal("dax workspace --connect kept dialling an impostor that drops its upgrades")
 	}
 	if n := upgrades.Load(); n != 3 {
 		t.Errorf("the impostor took %d upgrades, want 3", n)

@@ -2183,10 +2183,10 @@ func checkServersWorkspace(sw, ws workspace.Workspace) (workspace.ServerProvider
 	}
 	scopes, served := config.Scopes(sw)
 	if !served {
-		return nil, fmt.Errorf("the servers workspace %s is not a served workspace, whose grant would say it may start its servers alone; serve it with dax workspace -scopes servers", where(d))
+		return nil, fmt.Errorf("the servers workspace %s is not a served workspace, whose grant would say it may start its servers alone; serve it with dax workspace --scopes servers", where(d))
 	}
 	if !config.ServersAlone(sw) {
-		return nil, fmt.Errorf("the servers workspace %s grants more than servers (%s), with which the session could read or change what its servers hold, their secrets among it; serve it with dax workspace -scopes servers", where(d), scopeNames(scopes))
+		return nil, fmt.Errorf("the servers workspace %s grants more than servers (%s), with which the session could read or change what its servers hold, their secrets among it; serve it with dax workspace --scopes servers", where(d), scopeNames(scopes))
 	}
 	return sp, nil
 }
@@ -2315,7 +2315,7 @@ const heldServer = "server"
 // environment holds it, and is never sent to a workspace, where the
 // session's own bash would run beside the server as its user. It is
 // started as a workspace's offered server is, by internal/offer, the
-// path dax workspace -servers offers its servers through, in this
+// path dax workspace --servers offers its servers through, in this
 // machine's working directory (hostStarter): given the variables from
 // this process's environment, which no other child gets, and read
 // through the secrets filter, so what it writes reaches the session,

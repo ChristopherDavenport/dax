@@ -23,7 +23,7 @@ const KeepAlive = time.Minute
 const sessionIDHeader = "Mcp-Session-Id"
 
 // Handler serves s, NewServer's, over MCP's streamable HTTP transport,
-// for `dax execute -listen`, until done is closed. Each client that
+// for `dax execute --listen`, until done is closed. Each client that
 // initializes is a session of its own, on an MCP server of its own
 // (Server), with its own tools, built at the read limit it asked for,
 // and its own processes (process.go keeps them by session and ends

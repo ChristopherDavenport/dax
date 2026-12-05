@@ -185,7 +185,7 @@ type Config struct {
 	Workspace *Workspace `json:"workspace,omitempty"`
 	// ServersWorkspace is a second served workspace, beside wherever
 	// the tools act, whose offered MCP servers the session connects and
-	// nothing else: one granted servers alone (dax workspace -scopes
+	// nothing else: one granted servers alone (dax workspace --scopes
 	// servers), which may offer a server holding a secret of its host's.
 	// No tool acts in it and no file of it is read. The user sets it; a
 	// project cannot, since it chooses a machine the session's tool
@@ -300,7 +300,7 @@ type Workspace struct {
 	// server's certificate against, in place of the system's roots.
 	TLSCA string `json:"tls_ca,omitempty"`
 	// Hub, in place of URL, has the session host a hub that the
-	// workspace dials (`dax workspace -connect`, agentworkspace's
+	// workspace dials (`dax workspace --connect`, agentworkspace's
 	// tunnel), for a workspace on a host the session cannot reach.
 	Hub *WorkspaceHub `json:"hub,omitempty"`
 }
@@ -333,7 +333,7 @@ type WorkspaceHub struct {
 const WorkspaceTokenEnv = "DAX_WORKSPACE_TOKEN"
 
 // TunnelTokenEnv is the variable the token that enrolls a workspace at
-// a hub is read from: by `dax workspace -connect`, always, and by the
+// a hub is read from: by `dax workspace --connect`, always, and by the
 // session's hub when workspace.hub.token_env names none.
 const TunnelTokenEnv = "DAX_TUNNEL_TOKEN"
 
@@ -580,11 +580,11 @@ var (
 // Executor is how to start or reach the executor.
 type Executor struct {
 	// Command starts `dax execute` and speaks MCP on its standard input
-	// and output: a command line, "docker exec -i box dax execute -root
+	// and output: a command line, "docker exec -i box dax execute --root
 	// /work", or the program and its arguments as an array, used
 	// exactly.
 	Command Command `json:"command"`
-	// URL is where `dax execute -listen` already serves, http or https:
+	// URL is where `dax execute --listen` already serves, http or https:
 	// "http://127.0.0.1:7777". Nothing here starts it, so it takes no
 	// PassEnv. Give it or Command, not both.
 	URL string `json:"url,omitempty"`
@@ -667,7 +667,7 @@ type MCPServer struct {
 	// you. Refused in a project's file.
 	OAuth *MCPOAuth `json:"oauth,omitempty"`
 	// Description says what the server is for, shown where servers are
-	// listed (dax workspace -servers says it at start, and a served
+	// listed (dax workspace --servers says it at start, and a served
 	// workspace lists it with the server's name).
 	Description string `json:"description,omitempty"`
 	// SecretEnv names variables a command's server is given from the
@@ -807,7 +807,7 @@ func (o *MCPOAuth) check(name string) error {
 // workspace (served, tunnelled, an executor's, a box's, or this
 // machine's directory, where the session's bash runs beside it).
 func SecretInWorkspace(name string) error {
-	return fmt.Errorf(`mcp_servers.%s: secret_env: a secret is never sent to a workspace; set "in": "host" to run the server on this machine, or have the workspace's host offer it with dax workspace -servers`, name)
+	return fmt.Errorf(`mcp_servers.%s: secret_env: a secret is never sent to a workspace; set "in": "host" to run the server on this machine, or have the workspace's host offer it with dax workspace --servers`, name)
 }
 
 // MinProjectContextWindow is the least window a project's
@@ -1396,7 +1396,7 @@ func checkExecutor(field, line string, argv []string) error {
 }
 
 // isExecutorURL reports whether an executor is given as the URL where
-// `dax execute -listen` serves rather than as a command.
+// `dax execute --listen` serves rather than as a command.
 func isExecutorURL(s string) bool {
 	s = strings.ToLower(strings.TrimSpace(s))
 	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
@@ -1526,7 +1526,7 @@ func checkDescription(d string) error {
 	return nil
 }
 
-// ParseOffered reads the file dax workspace -servers names: dax's own
+// ParseOffered reads the file dax workspace --servers names: dax's own
 // config shape holding mcp_servers alone, {"mcp_servers": {"<name>":
 // {...}}}, each server checked as the user's config checks it, so one
 // definition moves between a session's config and a workspace's offer

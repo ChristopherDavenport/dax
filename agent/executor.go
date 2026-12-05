@@ -64,7 +64,7 @@ type ExecutorOptions struct {
 	LauncherEnv []string
 	// MaxReadBytes is the session's max_read_bytes, Options.MaxReadBytes
 	// as the executor's tools are to take it: the most bytes of a file
-	// they read, which the executor caps at its own -max-read-bytes.
+	// they read, which the executor caps at its own --max-read-bytes.
 	// Zero is tool.DefaultMaxRead. The executor's tools are built when
 	// it is dialed, so it is given here, not in Options. When the
 	// executor caps it lower, or is a dax execute older than the
@@ -81,7 +81,7 @@ type ExecutorOptions struct {
 // DialExecutor starts the program argv[0] with the arguments argv[1:],
 // used exactly and with no shell, which runs `dax execute` where the
 // tools are to act ({"docker", "exec", "-i", "box", "dax", "execute",
-// "-root", "/work"}), and connects to it over its standard input and
+// "--root", "/work"}), and connects to it over its standard input and
 // output. The pipe is the credential: there is no listener and no
 // token. What it writes to standard error is cleaned and goes where
 // dax warns at the time (CaptureWarnings). A program that is not a dax
@@ -125,7 +125,7 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 	return ex, nil
 }
 
-// DialExecutorURL connects to `dax execute -listen` serving at
+// DialExecutorURL connects to `dax execute --listen` serving at
 // endpoint, an http or https URL, over MCP's streamable HTTP transport,
 // and refuses what is not a dax executor as DialExecutor does. Nothing
 // here starts it, so of o only Name, Version and MaxReadBytes apply. It

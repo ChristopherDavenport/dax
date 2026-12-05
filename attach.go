@@ -19,7 +19,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"iter"
@@ -35,47 +34,59 @@ import (
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/remote"
 	"github.com/ChristopherDavenport/agentturn/front/control"
+	"github.com/spf13/cobra"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/authn"
 )
 
-// runAttach is dax attach, a mode with flags of its own that reads no
-// config and opens no session: the session is the server's.
-func runAttach(ctx context.Context, args []string, p program) error {
-	fs := flag.NewFlagSet(p.name+" attach", flag.ContinueOnError)
-	tokenFile := fs.String("token-file", "", "file holding the token dax serve wrote; without it, $"+serveTokenEnv)
-	pricingFile := fs.String("pricing-file", "", "JSON file of model prices for the session cost")
-	caFile := fs.String("tls-ca", "", "for an https URL: the CA certificate (PEM) to verify dax serve's certificate against, in place of the system's")
-	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: %s attach [-token-file file] [-tls-ca file] URL\n", p.name)
-		fs.PrintDefaults()
+// attachFlags are dax attach's.
+type attachFlags struct{ tokenFile, pricingFile, caFile string }
+
+func (f *attachFlags) defs() []flagDef {
+	return []flagDef{
+		flagOf(&f.tokenFile, "token-file", "", "file holding the token dax serve wrote; without it, $"+serveTokenEnv),
+		flagOf(&f.pricingFile, "pricing-file", "", "JSON file of model prices for the session cost"),
+		flagOf(&f.caFile, "tls-ca", "", "for an https URL: the CA certificate (PEM) to verify dax serve's certificate against, in place of the system's"),
 	}
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
+}
+
+// newAttachCmd is dax attach (runAttach).
+func newAttachCmd(p program) *cobra.Command {
+	f := &attachFlags{}
+	cmd := &cobra.Command{
+		Use:   "attach URL",
+		Short: "the terminal client over a session dax serve serves",
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) != 1 {
+				return errors.New("attach: want the URL dax serve printed")
+			}
 			return nil
-		}
-		return err
+		},
+		RunE: func(cmd *cobra.Command, args []string) error { return runAttach(cmd.Context(), args[0], f, p) },
 	}
-	if fs.NArg() != 1 {
-		fs.Usage()
-		return errors.New("attach: want the URL dax serve printed")
-	}
+	defineFlags(cmd.Flags(), f.defs())
+	return cmd
+}
+
+// runAttach is dax attach, a mode with flags of its own that reads no
+// config and opens no session: the session is the server's, at base.
+func runAttach(ctx context.Context, base string, f *attachFlags, p program) error {
 	// The token goes with every request, so the URL is checked before
 	// anything is sent.
-	hc, err := attachHTTPClient(fs.Arg(0), *caFile)
+	hc, err := attachHTTPClient(base, f.caFile)
 	if err != nil {
 		return err
 	}
-	token, err := attachToken(*tokenFile)
+	token, err := attachToken(f.tokenFile)
 	if err != nil {
 		return err
 	}
 	if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
 		return errors.New("attach: the terminal client needs a terminal for standard input and output")
 	}
-	cost, err := pricing(*pricingFile)
+	cost, err := pricing(f.pricingFile)
 	if err != nil {
 		return err
 	}
@@ -85,7 +96,7 @@ func runAttach(ctx context.Context, args []string, p program) error {
 	if err != nil {
 		return err
 	}
-	return (&attachFront{name: p.name, exts: exts, cost: cost, hc: hc}).Run(ctx, fs.Arg(0), token)
+	return (&attachFront{name: p.name, exts: exts, cost: cost, hc: hc}).Run(ctx, base, token)
 }
 
 // attachHTTPClient is the client dax attach reaches base with. An https
@@ -102,10 +113,10 @@ func attachHTTPClient(base, caFile string) (*http.Client, error) {
 	case "https":
 	case "http":
 		if caFile != "" {
-			return nil, errors.New("attach: -tls-ca is for an https URL")
+			return nil, errors.New("attach: --tls-ca is for an https URL")
 		}
 		if !isLoopbackHost(u.Hostname()) {
-			return nil, fmt.Errorf("attach: %s is not loopback, and http would send the token in the clear: serve with -tls-cert and -tls-key and attach over https, or tunnel (ssh -L) and attach to 127.0.0.1", u.Host)
+			return nil, fmt.Errorf("attach: %s is not loopback, and http would send the token in the clear: serve with --tls-cert and --tls-key and attach over https, or tunnel (ssh -L) and attach to 127.0.0.1", u.Host)
 		}
 		return http.DefaultClient, nil
 	default:
@@ -115,11 +126,11 @@ func attachHTTPClient(base, caFile string) (*http.Client, error) {
 	if caFile != "" {
 		pem, err := os.ReadFile(caFile)
 		if err != nil {
-			return nil, fmt.Errorf("attach: -tls-ca: %w", err)
+			return nil, fmt.Errorf("attach: --tls-ca: %w", err)
 		}
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("attach: -tls-ca %s holds no PEM certificate", caFile)
+			return nil, fmt.Errorf("attach: --tls-ca %s holds no PEM certificate", caFile)
 		}
 		cfg.RootCAs = pool
 	}
@@ -133,18 +144,18 @@ func attachToken(file string) (string, error) {
 	if file != "" {
 		data, err := os.ReadFile(file)
 		if err != nil {
-			return "", fmt.Errorf("attach: -token-file: %w", err)
+			return "", fmt.Errorf("attach: --token-file: %w", err)
 		}
 		t := strings.TrimSpace(string(data))
 		if t == "" {
-			return "", fmt.Errorf("attach: -token-file %s is empty", file)
+			return "", fmt.Errorf("attach: --token-file %s is empty", file)
 		}
 		return t, nil
 	}
 	if t := os.Getenv(serveTokenEnv); t != "" {
 		return t, nil
 	}
-	return "", fmt.Errorf("attach: no token: give -token-file, the file dax serve printed, or set $%s", serveTokenEnv)
+	return "", fmt.Errorf("attach: no token: give --token-file, the file dax serve printed, or set $%s", serveTokenEnv)
 }
 
 // attachFront is the terminal client attached to a served session.

@@ -96,7 +96,7 @@ func TestASessionReadsWhatItAskedUpToTheCeiling(t *testing.T) {
 	}{
 		{"below the ceiling", 8192, 4096, 4096, ""},
 		{"at the ceiling", 8192, 8192, 8192, ""},
-		{"above the ceiling", 8192, 16384, 8192, "pass `dax execute -max-read-bytes 16384` where it runs"},
+		{"above the ceiling", 8192, 16384, 8192, "pass `dax execute --max-read-bytes 16384` where it runs"},
 		{"the default under an unset flag", 0, 0, tool.DefaultMaxRead, ""},
 		{"above the default under an unset flag", 0, 3 << 20, tool.DefaultMaxRead, fmt.Sprintf("caps it at %d bytes", tool.DefaultMaxRead)},
 		{"the default under a lower flag", 4096, 0, 4096, "max_read_bytes is the default"},

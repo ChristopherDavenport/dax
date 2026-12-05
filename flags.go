@@ -6,6 +6,7 @@ package dax
 // as the old command line wrote it.
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -32,7 +33,7 @@ type flagDef struct {
 
 // flagOf defines a flag whose value is kept in *p, def its default,
 // which pflag puts in *p when the flag is defined.
-func flagOf[T string | bool | int | float64 | time.Duration](p *T, name string, def T, usage string) flagDef {
+func flagOf[T string | bool | int | int64 | float64 | time.Duration](p *T, name string, def T, usage string) flagDef {
 	return flagDef{name: name, usage: usage, add: func(fs *pflag.FlagSet, d flagDef) {
 		switch p := any(p).(type) {
 		case *string:
@@ -41,6 +42,8 @@ func flagOf[T string | bool | int | float64 | time.Duration](p *T, name string, 
 			fs.BoolVarP(p, d.name, d.shorthand, any(def).(bool), d.usage)
 		case *int:
 			fs.IntVarP(p, d.name, d.shorthand, any(def).(int), d.usage)
+		case *int64:
+			fs.Int64VarP(p, d.name, d.shorthand, any(def).(int64), d.usage)
 		case *float64:
 			fs.Float64VarP(p, d.name, d.shorthand, any(def).(float64), d.usage)
 		case *time.Duration:
@@ -169,11 +172,11 @@ func (s *sessionFlags) defs() []flagDef {
 		flagOf(&s.sync, "sync", "append", "when an append is durable: every append, on a response or output (response), or at exit (never)"),
 		flagOf(&s.compact, "compact", 0, "fold the transcript through a local summary above this many estimated tokens; default three quarters of the model's context window when the vendor reports it, 0 disables"),
 		flagOf(&s.mcp, "mcp", "", "command line of one more stdio MCP server, offered as mcp__cli__<tool>; split as a shell splits words, nothing expanded"),
-		flagOf(&s.executor, "executor", "", "command line that starts dax execute where the tools are to act (docker exec -i box dax execute -root /work), split as a shell splits words with nothing expanded, or the http:// or https:// URL where dax execute -listen serves; the tools run there; \"\" clears the config's").
+		flagOf(&s.executor, "executor", "", "command line that starts dax execute where the tools are to act (docker exec -i box dax execute --root /work), split as a shell splits words with nothing expanded, or the http:// or https:// URL where dax execute --listen serves; the tools run there; \"\" clears the config's").
 			to(func(f *config.Flags) { f.Executor = &s.executor }),
 		flagOf(&s.workspace, "workspace", "", "the https:// URL, or http:// to loopback, where dax workspace serves: the tools and the policy run here and act in that workspace, its token from $"+config.WorkspaceTokenEnv+" or the config's workspace.token_env; \"\" clears the config's").
 			to(func(f *config.Flags) { f.Workspace = &s.workspace }),
-		flagOf(&s.serversWorkspace, "servers-workspace", "", "the https:// URL, or http:// to loopback, of a dax workspace granted servers alone (-scopes servers), whose offered MCP servers the session connects beside wherever its tools act, and nothing else: one holding a secret of that host's, say; its token from $"+config.ServersWorkspaceTokenEnv+" or the config's servers_workspace.token_env; \"\" clears the config's").
+		flagOf(&s.serversWorkspace, "servers-workspace", "", "the https:// URL, or http:// to loopback, of a dax workspace granted servers alone (--scopes servers), whose offered MCP servers the session connects beside wherever its tools act, and nothing else: one holding a secret of that host's, say; its token from $"+config.ServersWorkspaceTokenEnv+" or the config's servers_workspace.token_env; \"\" clears the config's").
 			to(func(f *config.Flags) { f.ServersWorkspace = &s.serversWorkspace }),
 		flagOf(&s.box, "box", false, "run the tools in this project's box: a container a box host (dax box serve, here or over ssh) makes or reuses from its config's profile, with the project at its own path, reached as the executor; --box=false runs here despite the config's box").
 			to(func(f *config.Flags) { f.Box = &s.box }),
@@ -266,31 +269,57 @@ func (s *serveFlags) defs() []flagDef {
 	}
 }
 
-// relations are the rules between one command's flags, checked before
-// it runs.
+// relations are the rules between one command's flags, and between
+// its flags and its arguments, checked before it runs (preRun).
 type relations struct {
-	// goesWith refuses the flag on the left, given, unless the one on
-	// the right is on: given, and not "" or false.
-	goesWith [][2]string
+	// goesWith refuses the flag a, given, unless b is on: given, and
+	// not "" or false.
+	goesWith []rule
+	// exclusive refuses a and b given together.
+	exclusive []rule
 	// together are flags given all or none.
 	together [][]string
+	// withoutArgs refuses the flag a, given, beside an argument, which
+	// b names (NAME).
+	withoutArgs []rule
 }
 
+// rule is one relation between a and b; why, if any, follows the
+// refusal.
+type rule struct{ a, b, why string }
+
 var (
-	rootRelations = relations{goesWith: [][2]string{
-		{"timeout", "prompt"}, {"result", "prompt"}, {"trajectory", "prompt"}, {"snapshot", "prompt"},
+	rootRelations = relations{goesWith: []rule{
+		{"timeout", "prompt", ""}, {"result", "prompt", ""}, {"trajectory", "prompt", ""}, {"snapshot", "prompt", ""},
 	}}
 	serveRelations = relations{
-		goesWith: [][2]string{{"a2a-escalate", "a2a"}, {"a2a-url", "a2a"}},
+		goesWith: []rule{{"a2a-escalate", "a2a", ""}, {"a2a-url", "a2a", ""}},
 		together: [][]string{{"tls-cert", "tls-key"}},
 	}
 )
 
-// check refuses what the rules refuse of the flags fs was given.
-func (r relations) check(fs *pflag.FlagSet) error {
+// preRun is r.check as a command's PreRunE.
+func (r relations) preRun(cmd *cobra.Command, args []string) error {
+	return r.check(cmd.Flags(), args)
+}
+
+// check refuses what the rules refuse of the flags fs was given and the
+// arguments args.
+func (r relations) check(fs *pflag.FlagSet, args []string) error {
+	refuse := func(msg, why string) error {
+		if why != "" {
+			msg += ": " + why
+		}
+		return errors.New(msg)
+	}
 	for _, g := range r.goesWith {
-		if fs.Changed(g[0]) && !flagOn(fs, g[1]) {
-			return fmt.Errorf("%s goes with %s", flagName(fs, g[0]), flagName(fs, g[1]))
+		if fs.Changed(g.a) && !flagOn(fs, g.b) {
+			return refuse(fmt.Sprintf("%s goes with %s", flagName(fs, g.a), flagName(fs, g.b)), g.why)
+		}
+	}
+	for _, x := range r.exclusive {
+		if fs.Changed(x.a) && fs.Changed(x.b) {
+			return refuse(fmt.Sprintf("%s and %s are exclusive", flagName(fs, x.a), flagName(fs, x.b)), x.why)
 		}
 	}
 	for _, t := range r.together {
@@ -304,7 +333,28 @@ func (r relations) check(fs *pflag.FlagSet) error {
 			return fmt.Errorf("%s go together", strings.Join(names, " and "))
 		}
 	}
+	for _, w := range r.withoutArgs {
+		if fs.Changed(w.a) && len(args) > 0 {
+			return refuse(fmt.Sprintf("%s goes without %s", flagName(fs, w.a), w.b), w.why)
+		}
+	}
 	return nil
+}
+
+// argsAtMost takes at most n arguments, refusing the first past them
+// as the command's.
+func argsAtMost(n int) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) > n {
+			return fmt.Errorf("%s: unexpected argument %q", commandName(cmd), args[n])
+		}
+		return nil
+	}
+}
+
+// commandName is cmd's path without the program's name: box up.
+func commandName(cmd *cobra.Command) string {
+	return strings.TrimPrefix(cmd.CommandPath(), cmd.Root().Name()+" ")
 }
 
 // flagOn reports whether the flag called name was given a value other
@@ -338,6 +388,11 @@ var movedFlags = map[string]string{
 	"repair":  "dax sessions repair <id>",
 	"gc":      "dax sessions gc pack|sweep",
 }
+
+// olderCaller is the annotation of a command another dax runs (dax
+// execute in a box, dax box serve over ssh): what an old spelling there
+// means, a dax older than this one on the other end, and what to do.
+const olderCaller = "dax.olderCaller"
 
 // flagGuidance refuses, before cmd parses args, a flag written as the
 // old command line wrote it: -name for a long flag of cmd, which takes
@@ -385,7 +440,11 @@ func flagGuidance(root, cmd *cobra.Command, args []string) error {
 		default:
 			name, _, _ = strings.Cut(a[1:], "=")
 			if lookup(cmd, name) != nil {
-				return fmt.Errorf("%s: flags take two dashes now: --%s", "-"+name, name)
+				msg := fmt.Sprintf("-%s: flags take two dashes now: --%s", name, name)
+				if why := cmd.Annotations[olderCaller]; why != "" {
+					msg += "; " + why
+				}
+				return errors.New(msg)
 			}
 		}
 		switch {

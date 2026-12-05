@@ -1,9 +1,11 @@
 package dax
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,8 +53,27 @@ func TestFlagRelations(t *testing.T) {
 		{[]string{"serve", "--tls-key", "k.pem"}, serveRelations, "--tls-cert and --tls-key go together"},
 		{[]string{"serve", "--tls-cert", "c.pem", "--tls-key", "k.pem"}, serveRelations, ""},
 		{[]string{"serve"}, serveRelations, ""},
+		{[]string{"execute", "--insecure-no-auth"}, executeRelations, "--insecure-no-auth goes with --listen"},
+		{[]string{"execute", "--insecure-no-auth", "--listen", ""}, executeRelations, "--insecure-no-auth goes with --listen"},
+		{[]string{"execute", "--insecure-no-auth", "--listen", "0.0.0.0:7777"}, executeRelations, ""},
+		{[]string{"workspace", "--tls-ca", "ca.pem"}, workspaceRelations, "--tls-ca goes with --connect"},
+		{[]string{"workspace", "--name", "build"}, workspaceRelations, "--name goes with --connect"},
+		{[]string{"workspace", "--connect", "wss://h/t", "--name", "build", "--tls-ca", "ca.pem"}, workspaceRelations, ""},
+		{[]string{"workspace", "--connect", "wss://h/t", "--listen", "127.0.0.1:0"}, workspaceRelations, "--listen and --connect are exclusive: one serves at an address"},
+		{[]string{"workspace", "--connect", "wss://h/t", "--tls-cert", "c.pem", "--tls-key", "k.pem"}, workspaceRelations, "--tls-cert and --connect are exclusive: --tls-cert and --tls-key are --listen's"},
+		{[]string{"workspace", "--connect", "wss://h/t", "--tls-key", "k.pem"}, workspaceRelations, "--tls-key and --connect are exclusive"},
+		{[]string{"workspace", "--tls-cert", "c.pem"}, workspaceRelations, "--tls-cert and --tls-key go together"},
+		{[]string{"workspace", "--tls-cert", "c.pem", "--tls-key", "k.pem", "--listen", "0.0.0.0:0"}, workspaceRelations, ""},
+		{[]string{"box", "serve", "--checkout", "https://h/r", "--project", "/p"}, boxServeRelations, "--checkout and --project are exclusive: both name the project; give one"},
+		{[]string{"box", "serve", "--ref", "main"}, boxServeRelations, "--ref goes with --checkout"},
+		{[]string{"box", "serve", "--checkout", "https://h/r", "--ref", "main"}, boxServeRelations, ""},
+		{[]string{"box", "serve", "--project", "/p"}, boxServeRelations, ""},
+		{[]string{"box", "down", "--config", "c.json", "NAME"}, boxDownRelations, "--config goes without NAME: box down NAME acts on this machine's docker"},
+		{[]string{"box", "down", "--config", "c.json"}, boxDownRelations, ""},
+		{[]string{"box", "down", "--state", "NAME"}, boxDownRelations, ""},
 	} {
-		err := tc.rels.check(parsed(t, tc.args).Flags())
+		cmd := parsed(t, tc.args)
+		err := tc.rels.check(cmd.Flags(), cmd.Flags().Args())
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.want)
 		}
@@ -61,13 +82,21 @@ func TestFlagRelations(t *testing.T) {
 	for _, c := range []struct {
 		args []string
 		rels relations
-	}{{nil, rootRelations}, {[]string{"serve"}, serveRelations}} {
+	}{
+		{nil, rootRelations}, {[]string{"serve"}, serveRelations}, {[]string{"execute"}, executeRelations},
+		{[]string{"workspace"}, workspaceRelations}, {[]string{"box", "serve"}, boxServeRelations}, {[]string{"box", "down"}, boxDownRelations},
+	} {
 		fs := parsed(t, c.args).Flags()
-		for _, g := range c.rels.goesWith {
-			for _, n := range g {
+		for _, g := range slices.Concat(c.rels.goesWith, c.rels.exclusive) {
+			for _, n := range []string{g.a, g.b} {
 				if fs.Lookup(n) == nil {
 					t.Errorf("%v: the rule %v names no flag %s", c.args, g, n)
 				}
+			}
+		}
+		for _, g := range c.rels.withoutArgs {
+			if fs.Lookup(g.a) == nil {
+				t.Errorf("%v: the rule %v names no flag %s", c.args, g, g.a)
 			}
 		}
 		for _, g := range c.rels.together {
@@ -168,6 +197,17 @@ func TestOldFlagSpellingsSayWhatToWrite(t *testing.T) {
 		{[]string{"sessions", "list", "-executor", "x"}, "-executor: flags take two dashes now: --executor"},
 		{[]string{"sessions", "gc", "-sessions", "x", "pack"}, "-sessions: flags take two dashes now: --sessions"},
 		{[]string{"sessions", "export", "-out", "x", "id"}, "-out: flags take two dashes now: --out"},
+		// The commands with flags of their own, and what dax runs for
+		// itself, which names the older dax that sent it.
+		{[]string{"execute", "-root", "/w"}, "-root: flags take two dashes now: --root; an --executor command line takes --flags now"},
+		{[]string{"execute", "-insecure-no-auth"}, "-insecure-no-auth: flags take two dashes now: --insecure-no-auth"},
+		{[]string{"attach", "-token-file", "f", "http://127.0.0.1:1"}, "-token-file: flags take two dashes now: --token-file"},
+		{[]string{"workspace", "-connect", "wss://h/t"}, "-connect: flags take two dashes now: --connect"},
+		{[]string{"workspace", "-name=build"}, "-name: flags take two dashes now: --name"},
+		{[]string{"box", "serve", "-project", "/p"}, "-project: flags take two dashes now: --project; the dax that started this box host"},
+		{[]string{"box", "proxy", "-check", "127.0.0.1:1"}, "-check: flags take two dashes now: --check; a box runs the dax of the box host that made it"},
+		{[]string{"box", "down", "-state"}, "-state: flags take two dashes now: --state"},
+		{[]string{"box", "up", "-profile", "open"}, "-profile: flags take two dashes now: --profile"},
 		// The admin flags are commands of dax sessions.
 		{[]string{"-list"}, "--list is dax sessions list now"},
 		{[]string{"--list"}, "--list is dax sessions list now"},
@@ -221,6 +261,36 @@ func TestFlagsOfTheOtherCommandAreRefused(t *testing.T) {
 		err := run(context.Background(), args, p)
 		if want := "dax serve has no front of its own"; err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("dax %v: err = %v, want %q", args, err, want)
+		}
+	}
+}
+
+// dax help <command> shows the command's own flags, two dashes each.
+func TestSubcommandHelpShowsItsFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"help", "execute"}, []string{"--root", "--kind", "--ref", "--instance", "--project", "--host", "--listen", "--insecure-no-auth", "--max-read-bytes", "--pass-env"}},
+		{[]string{"attach", "--help"}, []string{"--token-file", "--tls-ca", "--pricing-file"}},
+		{[]string{"help", "workspace"}, []string{"--dir", "--listen", "--connect", "--name", "--tls-ca", "--tls-cert", "--tls-key", "--scopes", "--servers", "--pass-env"}},
+		{[]string{"help", "box"}, []string{"status", "down", "pull", "up", "ls", "serve", "proxy"}},
+		{[]string{"help", "box", "serve"}, []string{"--config", "--project", "--checkout", "--ref"}},
+		{[]string{"box", "proxy", "-h"}, []string{"--listen", "--rules", "--check"}},
+		{[]string{"help", "box", "down"}, []string{"--state", "--config"}},
+		{[]string{"help", "box", "up"}, []string{"--config", "--profile", "--internet", "--guard"}},
+		{[]string{"help", "box", "pull"}, []string{"--config", "--branch", "--force"}},
+	} {
+		var out bytes.Buffer
+		root := newRootCmd(program{name: "dax", version: "test"})
+		root.SetOut(&out)
+		if err := execute(context.Background(), root, tc.args); err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(out.String(), w) {
+				t.Errorf("%v: no %s in\n%s", tc.args, w, out.String())
+			}
 		}
 	}
 }

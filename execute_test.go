@@ -54,9 +54,9 @@ func TestMain(m *testing.M) {
 		os.Exit(serveTestMCP())
 	}
 	if dir := os.Getenv(executeRoot); dir != "" {
-		args := []string{"execute", "-root", dir, "-kind", "container", "-ref", testImage, "-instance", testInstance, "-project", "box"}
+		args := []string{"execute", "--root", dir, "--kind", "container", "--ref", testImage, "--instance", testInstance, "--project", "box"}
 		if addr := os.Getenv(executeListenEnv); addr != "" {
-			args = append(args, "-listen", addr)
+			args = append(args, "--listen", addr)
 		}
 		os.Exit(Main(context.Background(), args, WithExtension(stray)))
 	}
@@ -225,25 +225,30 @@ func TestExecuteServesTheToolsOverStdio(t *testing.T) {
 
 // execute takes its own flags and refuses what it cannot serve.
 func TestExecuteRefusesBadFlags(t *testing.T) {
-	for _, args := range [][]string{
-		{"execute", "-kind", "vm"},
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"execute", "--kind", "vm"}, `execute: --kind "vm": want one of`},
 		// A container's ref is its image's digest (agentworkspace RFC
 		// 0001 §12): a name, or none, is refused (#203).
-		{"execute", "-kind", "container", "-ref", "mybox"},
-		{"execute", "-kind", "container"},
-		{"execute", "-kind", "container", "-ref", "sha256:abc"},
-		{"execute", "-max-read-bytes", "-1"},
-		{"execute", "-pass-env", "A=B"},
-		{"execute", "extra"},
-		{"execute", "-root", filepath.Join(t.TempDir(), "missing")},
+		{[]string{"execute", "--kind", "container", "--ref", "mybox"}, `--kind container needs --ref`},
+		{[]string{"execute", "--kind", "container"}, "not none: pass the container's ID as --instance"},
+		{[]string{"execute", "--kind", "container", "--ref", "sha256:abc"}, `not "sha256:abc"`},
+		{[]string{"execute", "--max-read-bytes", "-1"}, "execute: --max-read-bytes: want a positive number"},
+		{[]string{"execute", "--pass-env", "A=B"}, `execute: --pass-env: "A=B" is not a variable name`},
+		{[]string{"execute", "extra"}, `execute: unexpected argument "extra"`},
+		{[]string{"execute", "--root", filepath.Join(t.TempDir(), "missing")}, "workspace:"},
+		{[]string{"execute", "--nonsense"}, "unknown flag: --nonsense"},
+		{[]string{"execute", "-root", "/w"}, "-root: flags take two dashes now: --root"},
 	} {
-		if err := run(context.Background(), args, program{name: "dax"}); err == nil {
-			t.Errorf("%v: no error", args)
+		if err := run(context.Background(), tc.args, program{name: "dax"}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.want)
 		}
 	}
 }
 
-// `dax execute -listen` serves over HTTP at the address it says on
+// `dax execute --listen` serves over HTTP at the address it says on
 // standard error, to more than one session; a signal ends it and the
 // processes it started.
 func TestExecuteServesOverHTTP(t *testing.T) {
@@ -322,7 +327,7 @@ func TestExecuteServesOverHTTP(t *testing.T) {
 	}
 }
 
-// -listen takes a loopback address, or any with -insecure-no-auth.
+// --listen takes a loopback address, or any with --insecure-no-auth.
 func TestExecuteListensOnLoopbackUnlessTold(t *testing.T) {
 	for _, tc := range []struct {
 		addr     string
@@ -352,8 +357,8 @@ func TestExecuteListensOnLoopbackUnlessTold(t *testing.T) {
 			t.Errorf("%s (insecure %v): err = %v, want %q", tc.addr, tc.insecure, err, tc.want)
 		}
 	}
-	if err := run(context.Background(), []string{"execute", "-insecure-no-auth"}, program{name: "dax"}); err == nil || !strings.Contains(err.Error(), "-insecure-no-auth is for -listen") {
-		t.Errorf("-insecure-no-auth alone: %v", err)
+	if err := run(context.Background(), []string{"execute", "--insecure-no-auth"}, program{name: "dax"}); err == nil || !strings.Contains(err.Error(), "--insecure-no-auth goes with --listen") {
+		t.Errorf("--insecure-no-auth alone: %v", err)
 	}
 }
 

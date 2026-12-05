@@ -36,6 +36,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/hooks"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
 	"github.com/ChristopherDavenport/dax/internal/provider"
@@ -67,18 +68,7 @@ func hint(err error) string {
 // run is the program: args are the command line after the program's
 // name.
 func run(ctx context.Context, args []string, p program) error {
-	root := newRootCmd(p)
-	root.SetArgs(args)
-	// A flag written as the old command line wrote it is refused with
-	// what to write now, before anything parses it.
-	cmd, _, err := root.Find(args)
-	if err != nil {
-		cmd = root
-	}
-	if err := flagGuidance(root, cmd, args); err != nil {
-		return err
-	}
-	return root.ExecuteContext(ctx)
+	return execute(ctx, newRootCmd(p), args)
 }
 
 // newRootCmd is the command tree: dax, its front or -p, and its
@@ -94,9 +84,7 @@ func newRootCmd(p program) *cobra.Command {
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		PreRunE: func(cmd *cobra.Command, _ []string) error {
-			return rootRelations.check(cmd.Flags())
-		},
+		PreRunE:       rootRelations.preRun,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if fr.timeout < 0 {
 				return errors.New("--timeout: want a duration of 0 or more")
@@ -109,24 +97,24 @@ func newRootCmd(p program) *cobra.Command {
 		},
 	}
 	defineFlags(root.Flags(), defs)
-	root.AddCommand(newServeCmd(p), newSessionsCmd(p))
-	// The commands with flags of their own read them themselves.
-	for _, c := range []struct {
-		use, short string
-		run        func(ctx context.Context, args []string) error
-	}{
-		{"execute", "serve the tools over MCP, on stdio or with -listen over HTTP", func(ctx context.Context, args []string) error { return runExecute(ctx, args, p) }},
-		{"attach <url>", "the terminal client over a session dax serve serves", func(ctx context.Context, args []string) error { return runAttach(ctx, args, p) }},
-		{"workspace", "serve this directory over HTTP for --workspace, or with -connect through a session's workspace.hub", func(ctx context.Context, args []string) error { return runWorkspace(ctx, args, p) }},
-		{"box", "the boxes --box runs the tools in, and the box host: up, ls, down, serve, proxy", func(ctx context.Context, args []string) error { return runBox(ctx, args, p, os.Stdout) }},
-	} {
-		root.AddCommand(&cobra.Command{
-			Use: c.use, Short: c.short,
-			DisableFlagParsing: true,
-			RunE:               func(cmd *cobra.Command, args []string) error { return c.run(cmd.Context(), args) },
-		})
-	}
+	root.AddCommand(newServeCmd(p), newSessionsCmd(p), newExecuteCmd(p), newAttachCmd(p), newWorkspaceCmd(p),
+		newBoxCmd(p, boxDeps{client: &box.Client{Runner: box.CLI{}}, ask: askBoxHost, start: startExecutor}))
 	return root
+}
+
+// execute runs the command args name in root's tree. A flag written as
+// the old command line wrote it is refused with what to write now,
+// before anything parses it.
+func execute(ctx context.Context, root *cobra.Command, args []string) error {
+	root.SetArgs(args)
+	cmd, _, err := root.Find(args)
+	if err != nil {
+		cmd = root
+	}
+	if err := flagGuidance(root, cmd, args); err != nil {
+		return err
+	}
+	return root.ExecuteContext(ctx)
 }
 
 // newServeCmd is dax serve: the session built as the fronts build it,
@@ -135,12 +123,10 @@ func newServeCmd(p program) *cobra.Command {
 	s, sv := &sessionFlags{}, &serveFlags{}
 	shared := s.defs()
 	cmd := &cobra.Command{
-		Use:   "serve",
-		Short: "serve the session over HTTP for dax attach, and with --a2a over A2A",
-		Args:  cobra.NoArgs,
-		PreRunE: func(cmd *cobra.Command, _ []string) error {
-			return serveRelations.check(cmd.Flags())
-		},
+		Use:     "serve",
+		Short:   "serve the session over HTTP for dax attach, and with --a2a over A2A",
+		Args:    cobra.NoArgs,
+		PreRunE: serveRelations.preRun,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if s.sessions == "" {
 				return errors.New("dax serve needs a session store: an attached view follows the record; drop --sessions \"\"")

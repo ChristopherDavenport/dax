@@ -154,7 +154,7 @@ func (c *Client) checkUnit(ctx context.Context, spec Spec, ip string) error {
 // checkSidecar asks, from the sidecar itself (a unit's image need not
 // run dax), whether its proxy answers on the unit's network.
 func (c *Client) checkSidecar(ctx context.Context, spec Spec, ip string) error {
-	if _, err := c.Runner.Docker(ctx, "exec", ProxyName(spec.Name), Binary, "box", "proxy", "-check", ip+":"+ProxyPort); err != nil {
+	if _, err := c.Runner.Docker(ctx, "exec", ProxyName(spec.Name), Binary, "box", "proxy", "--check", ip+":"+ProxyPort); err != nil {
 		logs, _ := c.Runner.Docker(ctx, "logs", "--tail", "20", ProxyName(spec.Name))
 		return fmt.Errorf("unit %s: its sidecar %s does not answer (%w): %s", spec.Unit, ProxyName(spec.Name), err, strings.TrimSpace(string(logs)))
 	}

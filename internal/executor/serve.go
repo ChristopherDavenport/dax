@@ -50,7 +50,7 @@ import (
 // file this session's tools read (read scans, edit rewrites, the bash
 // analyzer reads), which the session asked for and the executor capped
 // (ServeOptions.MaxReadBytes). An executor older than it reports none,
-// and applies its own -max-read-bytes whatever the session asked.
+// and applies its own --max-read-bytes whatever the session asked.
 //
 // A client says what it asks of the executor under the same key in its
 // own capabilities, at initialize, so that it is the same over stdio
@@ -95,7 +95,7 @@ type capability struct {
 	Servers bool `json:"servers,omitempty"`
 	// MaxReadBytes is the most bytes of a file the session's tools
 	// read; zero from an executor older than the field, whose tools
-	// read what its own -max-read-bytes says.
+	// read what its own --max-read-bytes says.
 	MaxReadBytes int64 `json:"maxReadBytes,omitempty"`
 	// Box is what a box host in front of the executor resolved for the
 	// session (`dax box serve` adds it to the handshake's answer): the
@@ -150,7 +150,7 @@ type ServeOptions struct {
 	// records it. The zero value is the workspace's own.
 	Descriptor workspace.Descriptor
 	// Project is the project's identity where Descriptor's ref is not
-	// it (`dax execute -project`): a box's name beside its image's
+	// it (`dax execute --project`): a box's name beside its image's
 	// digest. Empty is the ref.
 	Project string
 	// Done, once closed, ends every process the server started for
@@ -160,7 +160,7 @@ type ServeOptions struct {
 	// requests in flight. nil is never.
 	Done <-chan struct{}
 	// MaxReadBytes is the ceiling on a session's read limit, set by
-	// whoever runs the executor (`dax execute -max-read-bytes`): a
+	// whoever runs the executor (`dax execute --max-read-bytes`): a
 	// session's tools read what it asks, up to this, and a client that
 	// asks nothing (an older dax) gets this. Zero is tool.DefaultMaxRead,
 	// so that reading more than the default is the executor's choice.

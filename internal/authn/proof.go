@@ -1,7 +1,7 @@
 package authn
 
 // This file is the tunnel's proof, both ways: the workspace end
-// (`dax workspace -connect`) and the session's hub share a token, and
+// (`dax workspace --connect`) and the session's hub share a token, and
 // neither sends it. Before each upgrade the workspace end asks the hub
 // for a nonce (a plain GET of the hub's URL), which the hub issues
 // without keeping anything: the nonce carries when it was issued and

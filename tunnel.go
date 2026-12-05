@@ -1,20 +1,20 @@
 package dax
 
 // This file is the served workspace turned around, both ends of
-// agentworkspace's tunnel: `dax workspace -connect`, a directory on a
+// agentworkspace's tunnel: `dax workspace --connect`, a directory on a
 // host the session cannot reach, which dials out to the session's hub
 // and serves the workspace through that connection; and
 // workspace.hub, a session that hosts the hub, waits for its workspace
-// to dial in, and acts in it as -workspace acts in one it dials. The
+// to dial in, and acts in it as --workspace acts in one it dials. The
 // tunnel carries agentworkspace's remote unchanged, so what runs where
 // is as in workspace.go; only who dials whom differs. The library ships
 // no authentication: the one token, enrolling one name, is dax's
-// (internal/authn), and it is never sent. Before each upgrade -connect
+// (internal/authn), and it is never sent. Before each upgrade --connect
 // asks the hub for a nonce, which the hub issues statelessly; the
 // upgrade carries an HMAC under the token of the hub's name, that nonce
 // and the run's instance id, which the hub takes only for a nonce it
 // issued, within 30 seconds, once; the hub's 101 carries its own HMAC
-// of the same, which -connect checks before it serves anything
+// of the same, which --connect checks before it serves anything
 // (authn.Prover and authn.Hub). Over ws:// to loopback behind an ssh -R
 // forward, a local user who takes the port first gets no token, no
 // shell, and no upgrade the hub would take later. The proof does not
@@ -52,7 +52,7 @@ import (
 	"github.com/ChristopherDavenport/dax/internal/render"
 )
 
-// checkConnectURL refuses a hub URL -connect would serve the workspace
+// checkConnectURL refuses a hub URL --connect would serve the workspace
 // over in the clear across a network, or with credentials in it:
 // wss://, or ws:// to a loopback host alone, the tunnel's own rule,
 // checked before anything starts. The token crosses neither (the proof
@@ -61,23 +61,23 @@ import (
 // unbound to the hub.
 func checkConnectURL(s string) error {
 	if s == "" {
-		return errors.New("workspace: -connect: give the hub's wss:// URL")
+		return errors.New("workspace: --connect: give the hub's wss:// URL")
 	}
 	u, err := neturl.Parse(s)
 	switch {
 	case err != nil || u.Host == "" || (u.Scheme != "wss" && u.Scheme != "ws"):
-		return fmt.Errorf("workspace: -connect %q: want the wss:// URL of a session's hub, such as wss://host:7780%s", s, config.TunnelPath)
+		return fmt.Errorf("workspace: --connect %q: want the wss:// URL of a session's hub, such as wss://host:7780%s", s, config.TunnelPath)
 	case u.User != nil:
-		return fmt.Errorf("workspace: -connect %q carries credentials; the token goes in $%s", u.Redacted(), config.TunnelTokenEnv)
+		return fmt.Errorf("workspace: --connect %q carries credentials; the token goes in $%s", u.Redacted(), config.TunnelTokenEnv)
 	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
-		return fmt.Errorf("workspace: -connect %q: a query or fragment; give the hub's address alone", s)
+		return fmt.Errorf("workspace: --connect %q: a query or fragment; give the hub's address alone", s)
 	case u.Scheme == "ws" && !isLoopbackHost(strings.ToLower(u.Hostname())):
-		return fmt.Errorf("workspace: -connect %q: ws:// only to a loopback host, since the workspace's files and commands would cross the network in the clear, bound to no hub; use wss://", s)
+		return fmt.Errorf("workspace: --connect %q: ws:// only to a loopback host, since the workspace's files and commands would cross the network in the clear, bound to no hub; use wss://", s)
 	}
 	return nil
 }
 
-// parseScopes is -scopes: read, write, exec and servers,
+// parseScopes is --scopes: read, write, exec and servers,
 // comma-separated, each once; none, or one of another name, is refused.
 func parseScopes(list string) ([]wsremote.Scope, error) {
 	var scopes []wsremote.Scope
@@ -88,14 +88,14 @@ func parseScopes(list string) ([]wsremote.Scope, error) {
 			continue
 		case wsremote.ScopeRead, wsremote.ScopeWrite, wsremote.ScopeExec, wsremote.ScopeServers:
 		default:
-			return nil, fmt.Errorf("workspace: -scopes: no scope %q; want read, write, exec and servers, comma-separated", s)
+			return nil, fmt.Errorf("workspace: --scopes: no scope %q; want read, write, exec and servers, comma-separated", s)
 		}
 		if !slices.Contains(scopes, s) {
 			scopes = append(scopes, s)
 		}
 	}
 	if len(scopes) == 0 {
-		return nil, errors.New("workspace: -scopes: none given; want read, write, exec and servers, comma-separated")
+		return nil, errors.New("workspace: --scopes: none given; want read, write, exec and servers, comma-separated")
 	}
 	return scopes, nil
 }
@@ -117,21 +117,21 @@ func takeTunnelToken(mode, env string) (string, error) {
 	return token, nil
 }
 
-// tunnelHTTPClient is the client -connect makes its upgrade through:
+// tunnelHTTPClient is the client --connect makes its upgrade through:
 // TLS 1.2 at least, verified against the system's roots or, when caFile
 // names one, against its certificate in their place, as
-// workspace.tls_ca and attach's -tls-ca are; no Timeout, which would
+// workspace.tls_ca and attach's --tls-ca are; no Timeout, which would
 // end the tunnel. The tunnel follows no redirect whatever it says.
 func tunnelHTTPClient(caFile string) (*http.Client, error) {
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if caFile != "" {
 		pem, err := os.ReadFile(caFile)
 		if err != nil {
-			return nil, fmt.Errorf("workspace: -tls-ca: %w", err)
+			return nil, fmt.Errorf("workspace: --tls-ca: %w", err)
 		}
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("workspace: -tls-ca %s holds no PEM certificate", caFile)
+			return nil, fmt.Errorf("workspace: --tls-ca %s holds no PEM certificate", caFile)
 		}
 		cfg.RootCAs = pool
 	}
@@ -143,7 +143,7 @@ func tunnelHTTPClient(caFile string) (*http.Client, error) {
 	}, nil
 }
 
-// instanceHeader carries a dax workspace -connect run's instance id on
+// instanceHeader carries a dax workspace --connect run's instance id on
 // each upgrade: random, made once for the run, so its own redials keep
 // it and another run, here or on another host, has another. A session's
 // hub takes the first id that connects and refuses every other for its
@@ -166,7 +166,7 @@ func validInstance(id string) bool {
 	return err == nil && strings.ToLower(id) == id
 }
 
-// dialWatch is -connect's transport for the nonce's GETs and the
+// dialWatch is --connect's transport for the nonce's GETs and the
 // upgrades: it passes each on, and until the first upgrade is answered
 // it ends the run, by stop, at an answer no redial would change, which
 // the tunnel would otherwise try again for ever: a hub's certificate
@@ -213,7 +213,7 @@ func (d *dialWatch) RoundTrip(r *http.Request) (*http.Response, error) {
 		d.connected = true
 	case d.connected || d.fatal != nil:
 	case err != nil && errors.As(err, &cert):
-		d.fatal = fmt.Errorf("the hub's certificate is not one the roots verify (give its CA with -tls-ca): %w", cert)
+		d.fatal = fmt.Errorf("the hub's certificate is not one the roots verify (give its CA with --tls-ca): %w", cert)
 		d.stop()
 	case err == nil && resp.StatusCode == http.StatusNotFound:
 		d.fatal = fmt.Errorf("the hub answered %s: no hub at that path (a session's hub takes upgrades at %s)", resp.Status, config.TunnelPath)
@@ -240,11 +240,11 @@ func (d *dialWatch) failure() error {
 	return d.fatal
 }
 
-// dial is dax workspace -connect: the directory served as a
+// dial is dax workspace --connect: the directory served as a
 // workspace.Local through a tunnel to the hub at w.connect, dialled
 // again whenever it drops, until a signal or the context's end. The
 // token is never sent: before each upgrade it asks the hub for a nonce,
-// and the upgrade carries the MAC of the hub's name (-name), that nonce
+// and the upgrade carries the MAC of the hub's name (--name), that nonce
 // and the run's instance id under the token (authn.Prover); nothing is
 // served to a hub whose 101 does not carry its own MAC of them. In any
 // phase, first dial or redial, the run ends at the first 101 that fails
@@ -257,7 +257,7 @@ func (d *dialWatch) failure() error {
 // answers the GET is dialled again as any unreachable hub is, and gets
 // none.
 // At a stop every process the session started here ends before it
-// returns, each wait bounded as -listen's are.
+// returns, each wait bounded as --listen's are.
 func (w *workspaceServer) dial(ctx context.Context) error {
 	out := w.out
 	if out == nil {
@@ -274,7 +274,7 @@ func (w *workspaceServer) dial(ctx context.Context) error {
 		// and nothing is served to a hub that cannot answer it. What it
 		// does not do is bind the connection.
 		u, _ := neturl.Parse(w.connect)
-		fmt.Fprintln(out, "dax workspace: note: ws:// is not encrypted; the hub must prove it holds the token before anything is served, which holds behind ssh -o ExitOnForwardFailure=yes -R against a user of this host who takes "+view.Clean(u.Host)+", but not against one who can also reach the hub some other way and relay to it: then use wss:// with -tls-ca")
+		fmt.Fprintln(out, "dax workspace: note: ws:// is not encrypted; the hub must prove it holds the token before anything is served, which holds behind ssh -o ExitOnForwardFailure=yes -R against a user of this host who takes "+view.Clean(u.Host)+", but not against one who can also reach the hub some other way and relay to it: then use wss:// with --tls-ca")
 	}
 	ws, err := w.open()
 	if err != nil {
@@ -345,22 +345,22 @@ func (w *workspaceServer) dial(ctx context.Context) error {
 		closeWS()
 		switch {
 		case watch.failure() != nil:
-			return fmt.Errorf("workspace: -connect: %w", watch.failure())
+			return fmt.Errorf("workspace: --connect: %w", watch.failure())
 		case stop.Err() != nil:
 			return nil
 		case errors.Is(err, wstunnel.ErrHubProof):
 			// The proof hook halts the run first; this is the same.
-			return fmt.Errorf("workspace: -connect: %w", notTheHub(err))
+			return fmt.Errorf("workspace: --connect: %w", notTheHub(err))
 		case errors.Is(err, wsremote.ErrUnauthenticated):
-			return fmt.Errorf("workspace: -connect: the hub refused this workspace's proof: $%s is not the token the hub was given, -name is not the workspace name it enrolls, or the hub is a dax older than %s, whose hub takes the token itself (upgrade both) (%w)", config.TunnelTokenEnv, proofSince, err)
+			return fmt.Errorf("workspace: --connect: the hub refused this workspace's proof: $%s is not the token the hub was given, --name is not the workspace name it enrolls, or the hub is a dax older than %s, whose hub takes the token itself (upgrade both) (%w)", config.TunnelTokenEnv, proofSince, err)
 		case errors.Is(err, wsremote.ErrForbidden):
 			// dax's hub answers 403 to a host other than the first
 			// that connected, for the session's life.
-			return fmt.Errorf("workspace: -connect: the hub's workspace is held by another host, the first that connected to it: stop that dax workspace -connect and start a new session for this one, or give this one a hub of its own (%w)", err)
+			return fmt.Errorf("workspace: --connect: the hub's workspace is held by another host, the first that connected to it: stop that dax workspace --connect and start a new session for this one, or give this one a hub of its own (%w)", err)
 		}
 		// It could not serve at all: the hub refused the token at the
 		// first upgrade, or it refused again past the lease.
-		return fmt.Errorf("workspace: -connect: %w", err)
+		return fmt.Errorf("workspace: --connect: %w", err)
 	case <-stop.Done():
 	}
 	// Serve's end closes the connection and the handler, which ends
@@ -496,7 +496,7 @@ func closeSession(sess io.Closer, hubs []*hostedHub, dialed ...abandoner) error 
 	return <-done
 }
 
-// proofSince is the dax release whose hub and -connect first prove the
+// proofSince is the dax release whose hub and --connect first prove the
 // token to each other with a nonce the hub issues; the two sides of an
 // older one do not enroll with these.
 const proofSince = "v0.0.31"
@@ -603,7 +603,7 @@ func (p *pin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var why string
 		switch {
 		case !validInstance(id):
-			why = "an upgrade with no instance id; dax workspace -connect sends one"
+			why = "an upgrade with no instance id; dax workspace --connect sends one"
 		case held != "" && id != held:
 			why = "the workspace is held by another host, the first that connected; a second is refused for the session's life"
 		}
@@ -651,7 +651,7 @@ func hostHub(ctx context.Context, s config.HubSettings, token, prog string, out 
 // refused before the upgrade is answered, and the token is never sent
 // either way: the upgrade and the 101 each carry a MAC under it. out is told where it waits,
 // and what to run on the workspace's host (prog, this program's name,
-// with -connect), never the token.
+// with --connect), never the token.
 func startHub(s config.HubSettings, token, prog string, out io.Writer) (*hostedHub, error) {
 	cfg, err := loadTLSFiles(s.Setting(), "tls_cert", "tls_key", s.TLSCert, s.TLSKey)
 	if err != nil {
@@ -682,11 +682,11 @@ func startHub(s config.HubSettings, token, prog string, out io.Writer) (*hostedH
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: serveIdle}
 	go srv.Serve(ln)
 	h := &hostedHub{URL: scheme + "://" + servedHost(ln.Addr()) + config.TunnelPath, s: s, hub: hub, srv: srv}
-	h.connect = config.TunnelTokenEnv + "=... " + view.Clean(prog) + " workspace -connect " + view.Clean(h.URL) + " -name " + s.Name
+	h.connect = config.TunnelTokenEnv + "=... " + view.Clean(prog) + " workspace --connect " + view.Clean(h.URL) + " --name " + s.Name
 	if s.Field == config.ServersField+".hub" {
 		// A servers workspace is granted its servers alone, which the
 		// session requires.
-		h.connect += " -scopes servers -servers FILE"
+		h.connect += " --scopes servers --servers FILE"
 	}
 	fmt.Fprintf(out, "%s: waiting up to %s for workspace %s at %s; on its host run: %s\n", s.Setting(), s.Wait, s.Name, view.Clean(h.URL), h.connect)
 	return h, nil

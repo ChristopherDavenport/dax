@@ -205,14 +205,14 @@ func (f *serveFront) Run(ctx context.Context, sess *agent.Session) error {
 		}
 	}
 	// A certificate the attaching machine does not trust is named to it
-	// with -tls-ca.
+	// with --tls-ca.
 	ca := ""
 	if scheme == "https" {
-		ca = "[-tls-ca <the certificate's CA>] "
+		ca = "[--tls-ca <the certificate's CA>] "
 	}
 	if tokenFile != "" {
 		fmt.Fprintln(out, "token: "+view.Clean(tokenFile))
-		fmt.Fprintln(out, "attach: "+view.Clean(f.info.Name)+" attach "+ca+"-token-file "+view.Clean(tokenFile)+" "+view.Clean(url))
+		fmt.Fprintln(out, "attach: "+view.Clean(f.info.Name)+" attach "+ca+"--token-file "+view.Clean(tokenFile)+" "+view.Clean(url))
 	} else {
 		fmt.Fprintln(out, "token: $"+serveTokenEnv)
 		fmt.Fprintln(out, "attach: "+serveTokenEnv+"=... "+view.Clean(f.info.Name)+" attach "+ca+view.Clean(url))
@@ -310,7 +310,7 @@ func serveTLS(certFile, keyFile string) (*tls.Config, error) {
 // loadTLS is the TLS mode serves with: the certificate and key files,
 // both or neither (nil: no TLS), at TLS 1.2 at least.
 func loadTLS(mode, certFile, keyFile string) (*tls.Config, error) {
-	return loadTLSFiles(mode, "-tls-cert", "-tls-key", certFile, keyFile)
+	return loadTLSFiles(mode, "--tls-cert", "--tls-key", certFile, keyFile)
 }
 
 // loadTLSFiles is loadTLS with the certificate's and key's settings

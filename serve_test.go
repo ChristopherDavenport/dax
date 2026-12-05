@@ -170,7 +170,7 @@ func TestAnAttachedViewDrivesTheServedSession(t *testing.T) {
 	if strings.Contains(s.out.String(), s.token) {
 		t.Error("dax serve printed its token")
 	}
-	for _, want := range []string{"serving at " + s.url, "token: " + s.tokenFile(), "attach: dax attach -token-file " + s.tokenFile() + " " + s.url} {
+	for _, want := range []string{"serving at " + s.url, "token: " + s.tokenFile(), "attach: dax attach --token-file " + s.tokenFile() + " " + s.url} {
 		if !strings.Contains(s.out.String(), want) {
 			t.Errorf("dax serve's lines lack %q:\n%s", want, s.out.String())
 		}
@@ -560,8 +560,9 @@ func TestServeAndAttachRefusalsOnTheCommandLine(t *testing.T) {
 		{[]string{"serve", "--a2a-url", "https://agent.example"}, "--a2a-url goes with --a2a"},
 		{[]string{"serve", "--a2a", "--a2a-url", "http://agent.example"}, "want https, or http to loopback"},
 		{[]string{"attach", "http://192.0.2.1:7878"}, "in the clear"},
-		{[]string{"attach", "-tls-ca", "ca.pem", "http://127.0.0.1:1"}, "-tls-ca is for an https URL"},
-		{[]string{"attach", "-token-file", filepath.Join(t.TempDir(), "missing"), "http://127.0.0.1:1"}, "-token-file"},
+		{[]string{"attach", "--tls-ca", "ca.pem", "http://127.0.0.1:1"}, "--tls-ca is for an https URL"},
+		{[]string{"attach", "--token-file", filepath.Join(t.TempDir(), "missing"), "http://127.0.0.1:1"}, "--token-file"},
+		{[]string{"attach", "http://127.0.0.1:1", "extra"}, "want the URL dax serve printed"},
 	} {
 		err := run(context.Background(), tc.args, p)
 		if err == nil || !strings.Contains(err.Error(), tc.wants) {
@@ -774,7 +775,7 @@ func TestServingOverTLSTakesAnyAddress(t *testing.T) {
 	if !strings.HasPrefix(s.url, "https://") {
 		t.Fatalf("dax serve printed %s, want an https URL", s.url)
 	}
-	if !strings.Contains(s.out.String(), "attach: dax attach [-tls-ca <the certificate's CA>] -token-file ") {
+	if !strings.Contains(s.out.String(), "attach: dax attach [--tls-ca <the certificate's CA>] --token-file ") {
 		t.Errorf("dax serve's attach line does not name -tls-ca:\n%s", s.out.String())
 	}
 	s.attachURL = "https://127.0.0.1:" + portOf(t, s.url)
@@ -843,7 +844,7 @@ func TestAttachTakesOnlyAURLItCanSendTheTokenTo(t *testing.T) {
 		{"http://example.com", "", "in the clear"},
 		{"http://[2001:db8::1]:80", "", "in the clear"},
 		{"ftp://127.0.0.1:1", "", "want the http or https URL"},
-		{"http://127.0.0.1:1", cert, "-tls-ca is for an https URL"},
+		{"http://127.0.0.1:1", cert, "--tls-ca is for an https URL"},
 		{"https://127.0.0.1:1", filepath.Join(t.TempDir(), "missing"), "-tls-ca"},
 		{"https://127.0.0.1:1", cert + "-not-pem", "-tls-ca"},
 	} {

@@ -1,5 +1,5 @@
 // Package offer is how dax starts an MCP server that holds secrets, and
-// the servers dax workspace -servers offers: a command in a workspace
+// the servers dax workspace --servers offers: a command in a workspace
 // offered through agentworkspace's Offer, given the variables its
 // secret_env names from the environment of the process that starts it,
 // with what it writes, standard output and standard error, read through

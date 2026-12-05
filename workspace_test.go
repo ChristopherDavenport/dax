@@ -113,17 +113,19 @@ func TestServingAWorkspaceRefuses(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"workspace", "-listen", "0.0.0.0:0"}, "without TLS dax workspace listens on loopback only"},
-		{[]string{"workspace", "-listen", "192.0.2.1:7779"}, "without TLS dax workspace listens on loopback only"},
-		{[]string{"workspace", "-listen", "box.example:7779"}, "ssh -L 7779:127.0.0.1:7779"},
-		{[]string{"workspace", "-listen", "7779"}, "-listen \"7779\""},
-		{[]string{"workspace", "-tls-cert", "cert.pem"}, "dax workspace: -tls-cert and -tls-key go together"},
-		{[]string{"workspace", "-tls-cert", "/nonexistent/cert.pem", "-tls-key", "/nonexistent/key.pem"}, "dax workspace: -tls-cert, -tls-key"},
-		{[]string{"workspace", "-pass-env", "A=B"}, `workspace: -pass-env: "A=B" is not a variable name`},
-		{[]string{"workspace", "-pass-env", "SSH_AUTH_SOCK,DAX_WORKSPACE_TOKEN"}, "-pass-env: DAX_WORKSPACE_TOKEN is this server's token"},
-		{[]string{"workspace", "-insecure-no-auth"}, "flag provided but not defined: -insecure-no-auth"},
-		{[]string{"workspace", "/srv/app"}, `unexpected argument "/srv/app"`},
-		{[]string{"workspace", "-dir", "/nonexistent/dir", "-listen", "127.0.0.1:0"}, "workspace:"},
+		{[]string{"workspace", "--listen", "0.0.0.0:0"}, "without TLS dax workspace listens on loopback only"},
+		{[]string{"workspace", "--listen", "192.0.2.1:7779"}, "without TLS dax workspace listens on loopback only"},
+		{[]string{"workspace", "--listen", "box.example:7779"}, "ssh -L 7779:127.0.0.1:7779"},
+		{[]string{"workspace", "--listen", "7779"}, "--listen \"7779\""},
+		{[]string{"workspace", "--tls-cert", "cert.pem"}, "--tls-cert and --tls-key go together"},
+		{[]string{"workspace", "--tls-cert", "/nonexistent/cert.pem", "--tls-key", "/nonexistent/key.pem"}, "dax workspace: --tls-cert, --tls-key"},
+		{[]string{"workspace", "--pass-env", "A=B"}, `workspace: --pass-env: "A=B" is not a variable name`},
+		{[]string{"workspace", "--pass-env", "SSH_AUTH_SOCK,DAX_WORKSPACE_TOKEN"}, "--pass-env: DAX_WORKSPACE_TOKEN is this server's token"},
+		{[]string{"workspace", "--insecure-no-auth"}, "unknown flag: --insecure-no-auth"},
+		{[]string{"workspace", "-insecure-no-auth"}, "unknown shorthand flag"},
+		{[]string{"workspace", "-listen", "127.0.0.1:0"}, "-listen: flags take two dashes now: --listen"},
+		{[]string{"workspace", "/srv/app"}, `workspace: unexpected argument "/srv/app"`},
+		{[]string{"workspace", "--dir", "/nonexistent/dir", "--listen", "127.0.0.1:0"}, "workspace:"},
 	} {
 		err := run(context.Background(), tc.args, program{name: "dax"})
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -168,7 +170,7 @@ func TestAServedWorkspaceTakesItsTokenAlone(t *testing.T) {
 	for _, want := range []string{
 		"dax workspace: serving " + dir + " at " + s.url,
 		"token: " + s.tokenFile,
-		`connect: DAX_WORKSPACE_TOKEN="$(cat ` + s.tokenFile + `)" dax -workspace ` + s.url,
+		`connect: DAX_WORKSPACE_TOKEN="$(cat ` + s.tokenFile + `)" dax --workspace ` + s.url,
 		`{"workspace": {"url": "` + s.url + `", "token_env": "DAX_WORKSPACE_TOKEN"}}`,
 	} {
 		if !strings.Contains(out, want) {
