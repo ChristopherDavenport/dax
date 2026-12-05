@@ -30,7 +30,7 @@ makes no difference to the turn.
 | Plane | What it does | What the turn sees | In process | Elsewhere |
 |---|---|---|---|---|
 | AI | inference | `openresponses.Streamer` | Ollama on this host | any provider, any host |
-| Execution | acts on files, processes and the world, through the tools | the executor (`internal/executor`): the extensions' tools, their facts and their calls, over a `workspace.Workspace` | `executor.InProcess` over `workspace.Local` | `dax execute` in a container or on a host: the same tools served over stdio MCP (`executor.NewServer`), their facts, replay claims and stamps made there, reached by `-executor` (`executor.Remote`); or the tools here over a workspace served elsewhere, `dax workspace` (agentworkspace's `remote`), reached by `-workspace` |
+| Execution | acts on files, processes and the world, through the tools | the executor (`internal/executor`): the extensions' tools, their facts and their calls, over a `workspace.Workspace` | `executor.InProcess` over `workspace.Local` | `dax execute` in a container or on a host: the same tools served over stdio MCP (`executor.NewServer`), their facts, replay claims and stamps made there, reached by `--executor` (`executor.Remote`); or the tools here over a workspace served elsewhere, `dax workspace` (agentworkspace's `remote`), reached by `--workspace` |
 | Human or autonomous | prompts, steers, answers permissions and questions | agentturn's control contract (`agentturn.Control`), which the session implements over the kit's (`agentkit.Control`); a view follows the record and the events and sends intents (agentconsole) | the REPL, `-p` (`agent.Drive`), the terminal client | a front over a wire (`agentturn/front/control`, beside `front/a2a`), or a controller that answers by rule |
 | The record | what the planes agree happened | `agentsession.Store` | the local content-addressed store | a store over the wire (agentsession RFC 0003) |
 
@@ -67,7 +67,7 @@ why a front uses the control contract and not A2A. A call the callee's policy as
 about is answered by the callee's own human plane; the caller's tools it
 was lent come back to the caller to run.
 
-`dax serve -a2a` is dax as the callee (`serve_a2a.go`): front/a2a on
+`dax serve --a2a` is dax as the callee (`serve_a2a.go`): front/a2a on
 serve's listener, its JSON-RPC and its card behind an A2A token of their
 own under the principal `a2a`, which the control and the store do not
 take, so a caller lent the agent is not lent the human plane or the
@@ -79,7 +79,7 @@ conversation store and recorded through `WithRecorderFor` in a dax
 session in the served session's store (`agent.Session.OpenPeer`,
 `PeerRecord.Attach`, opened for each task and let go after it, with the
 task's skill grants). A grant therefore lasts for its task: under
-`-a2a-escalate` a grant made before the task went input-required is gone
+`--a2a-escalate` a grant made before the task went input-required is gone
 when the caller's approval resumes it, so a later call the grant would
 have let run is asked again, which fails closed, where the served
 session keeps its grants across an approval. The run's context carries
@@ -94,7 +94,7 @@ goes while it waits, it waits a grace (`Options.ViewGrace`, five
 seconds) for a view to attach again, as a client reconnecting after a
 broken stream does, which the agent shows the questions still waiting;
 past the grace it is refused, never allowed, and a reply that came first
-stands. `-a2a-escalate` puts the model's own calls the policy asks about
+stands. `--a2a-escalate` puts the model's own calls the policy asks about
 to the caller (`WithEscalation`) instead, for a host nobody attaches to;
 front/a2a leaves a nested call to the loop, so a sub-agent's asked call
 and a tool's question still go to a view. The transcripts, the owners,
@@ -111,12 +111,12 @@ time, as parallel sub-agents do.
 Where dax does not keep to this yet, and what each needs:
 
 - The human plane over a wire: `dax serve` listens on loopback only
-  unless it serves HTTPS with a certificate (`-tls-cert`, `-tls-key`),
+  unless it serves HTTPS with a certificate (`--tls-cert`, `--tls-key`),
   and a view cannot move the head from the tree over it. agentconsole's `client.Direct` takes the first
   run start it sees after a prompt as that prompt's, so a prompt refused
   in the instant another view's run starts is reported as taken.
 - The execution plane: `dax execute` serves the tools over stdio MCP
-  and `-executor` (`agent.Options.Executor`, `executor.Remote`) runs a
+  and `--executor` (`agent.Options.Executor`, `executor.Remote`) runs a
   session's tools there, reading the project's files (AGENTS.md,
   `.dax/skills`, `.dax/config.json`) through it, and starts the MCP
   servers in it; the project's files are read one request per stat,
@@ -128,9 +128,9 @@ Where dax does not keep to this yet, and what each needs:
 - Peers: dax calls the user's (dax-a2a), an abort sends `tasks/cancel`
   for a subsession's task without waiting, the callee is recorded as the
   call's `subsession` or `peer` link (agentturn/session v0.0.29), and
-  `dax serve -a2a` is called; but dax-a2a cannot answer a callee's
+  `dax serve --a2a` is called; but dax-a2a cannot answer a callee's
   escalated call (agentturn's `tools/a2a` has no approval), so
-  `-a2a-escalate` is for other callers; a2a-go's task store is in
+  `--a2a-escalate` is for other callers; a2a-go's task store is in
   memory, so a task waiting for input does not survive a restart, though
   its conversation does, and after one the caller cannot cancel that
   task; front/a2a writes a conversation's transcript, its escalated
@@ -152,9 +152,9 @@ Where dax does not keep to this yet, and what each needs:
 | The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the mount, the A2A token, the card, a session per conversation, the conversations kept on disk under a lock; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
 | Tool contract, MCP client, the facts claim | `agenttool` | `tool`: dax-coding's read, write, edit, glob, grep, ls, bash, each making the facts claim (`agenttool.Factual`), and `Files`, the tools' view of a workspace; `facts/factspolicy`: the policy's subjects and the rewrite hook from those claims |
 | Where the tools act | `agentworkspace`: the `Workspace` interface, `Starter`, and `Local`, this machine's directory | the session's workspace (`Options.Workspace`, or a `Local` over `Dir`); MCP stdio servers started in it through `Start` |
-| Where the tools run | dax | `internal/executor`: the `Executor` the session runs the extensions' tools through, `InProcess`, `Set`, the tools bound as the kit's, with each model response's facts read together for its decisions, `NewServer`, the tools served over MCP by `dax execute` (`execute.go`), and `Remote`, the client a session started with `-executor` runs them through (`agent.Executor`) |
+| Where the tools run | dax | `internal/executor`: the `Executor` the session runs the extensions' tools through, `InProcess`, `Set`, the tools bound as the kit's, with each model response's facts read together for its decisions, `NewServer`, the tools served over MCP by `dax execute` (`execute.go`), and `Remote`, the client a session started with `--executor` runs them through (`agent.Executor`) |
 | Allow, ask, deny | `agentpolicy` | `policy` merges one source per extension with the user's and the project's; dax-coding's rules, matchers and the bash splitter's use are in `ext/coding` |
-| The session record | `agentsession` | `Options.Store` or the store at `Root`, `-list`, `-verify`, `-resume`, `-gc`; or `Options.Recorder`, a recorder an evaluation runner opened (`agent/eval.go`: `HeaderOf`, `SessionOptionsOf` and `Build` for agenteval's `Runner`, a header that is not dax's refused before anything is written) |
+| The session record | `agentsession` | `Options.Store` or the store at `Root`, `dax sessions list`, `dax sessions verify`, `--resume`, `dax sessions gc`; or `Options.Recorder`, a recorder an evaluation runner opened (`agent/eval.go`: `HeaderOf`, `SessionOptionsOf` and `Build` for agenteval's `Runner`, a header that is not dax's refused before anything is written) |
 | AGENTS.md | `agentsmd` | the session: the chain's extent, reading it through the workspace, screening and budget |
 | Skills, memory | `agentskill`, `agentmemory` | dax-skills and dax-memory: directories, trust, scopes |
 | Settings | dax | `internal/config` |
@@ -179,11 +179,11 @@ Where dax does not keep to this yet, and what each needs:
    tools and the policy are chosen before it runs.
 5. **Everything durable is an entry in the session store.** If it is not
    in the record it does not survive a restart: the transcript, each
-   policy verdict, the memory manifest, a model switch. `-verify`
+   policy verdict, the memory manifest, a model switch. `dax sessions verify`
    rebuilds every recorded request and checks its hash.
 6. **Unknown kinds decode, they do not fail.** The record is read by
    newer and older dax alike; the format's own versioning says when a
-   reader is too old, and dax says so on `-resume`.
+   reader is too old, and dax says so on `--resume`.
 7. **`context.Context` is the only cancellation mechanism.** `Abort`
    cancels the run's context; a call cut off in flight is answered on the
    next prompt as having possibly run.
@@ -208,7 +208,7 @@ batch, after every call before it and before every call after it, so
 it never races a concurrent edit of the same file, while the calls on
 either side of it still overlap each other. That is dax's whole
 concurrency policy. Sub-agents, and under
-`dax serve -a2a` the A2A callers' conversations, run beside the main
+`dax serve --a2a` the A2A callers' conversations, run beside the main
 agent in the same workspace, and nothing orders their calls against
 its.
 
@@ -365,7 +365,7 @@ reaches `os`. A write asks; the catalogue is reloaded
 (`Kit.ReloadSkills`) at the main agent's next turn, before its model
 call, since agentkit does not serialise a reload with the engine's
 decisions and a turn's start is a point where none is in flight. Their
-`allowed-tools` grant only under `-trust-skills` and only for the
+`allowed-tools` grant only under `--trust-skills` and only for the
 frontmatter digest the person approved (`/skills approve`,
 `~/.dax/skill-approvals.json`).
 
@@ -445,7 +445,7 @@ sandbox:
 
 What it does not protect against (no OS sandbox, approved commands run
 unconfined, prompt injection can still ask, the user's own allow rules,
-`-trust-skills`) is in the README's Security model section.
+`--trust-skills`) is in the README's Security model section.
 
 ## Settings
 
@@ -467,7 +467,7 @@ events and answers permissions and questions on standard input; print
 (`-p`) is `agent.Drive`, a controller whose rules ask on standard input;
 the terminal client, agentconsole, is a view of the record and the
 session's events that sends the session intents (`client.Direct` over
-the session); `-front acp` is an editor over the Agent Client Protocol
+the session); `--front acp` is an editor over the Agent Client Protocol
 (`acp.go` over `internal/acp`'s JSON-RPC), each ACP session a dax
 session, the first the one the command line opened and each later one
 `Session.Reopen` over the live settings, `session/load` one of this
@@ -476,7 +476,7 @@ marked failed; one already open in the process refused, one session
 being one conversation), the editor's permissions answering the session's
 (allow once, reject, allow always as a session grant when dax offers
 a rule), its stdio MCP servers started on this machine under
-`-trust-mcp` alone with their `env` as `secret_env` values, and its
+`--trust-mcp` alone with their `env` as `secret_env` values, and its
 `cwd` the start directory or below it. `dax serve` is in place of a front: it serves the session
 (`front/control` with `agent.Controls` as its commands, the record
 through agentsession's `remote`) behind one bearer token (each 401
@@ -484,7 +484,7 @@ naming `Bearer realm="dax"`, `internal/authn`'s challenge), holding
 `Answering` while it serves, so questions wait for whoever attaches.
 `dax attach` is the terminal client over that wire, its slash commands
 through the served commands; leaving it leaves the session's run going.
-With `-a2a` dax serve also serves A2A callers, behind a token of their
+With `--a2a` dax serve also serves A2A callers, behind a token of their
 own, each conversation a session of its own (see Planes); their
 questions reach only the views attached when they are asked, each
 naming the conversation it is about. Those sessions are in the
@@ -570,7 +570,7 @@ directory as an `os.Root`, each command in its own process group,
 killed with it, and a `Starter`. A container or a remote runtime
 implements the same interface; agentworkspace's `remote` is one, a
 workspace served whole over HTTP, which `dax workspace` serves a
-`Local` through and `-workspace` dials (`workspace.go`): the cut at
+`Local` through and `--workspace` dials (`workspace.go`): the cut at
 the primitives, where an executor is the cut at the tool calls.
 
 Equal means nothing in the session or in dax-coding asks which one it
@@ -597,7 +597,7 @@ is:
   (`tool.Files.Resolve`), since the skill tool runs unasked, and the
   skill tool's claim of a project skill's file is a read of it there
   (see Policy); the command line reads `.dax/config.json` through a
-  `workspace.Local` over the project, or with `-executor` through the
+  `workspace.Local` over the project, or with `--executor` through the
   executor's workspace once it is connected. One exception reads this machine:
   when the workspace's descriptor says it is `Dir` on this machine and
   the session started below its repository's root, the AGENTS.md files
@@ -611,7 +611,7 @@ is:
   substitution. The model is told the root as the working directory.
 - The workspace is the project's identity. The header keeps the whole
   descriptor (`dax:workspace`) and, under an executor, a hash of the
-  address that reached it (`dax:executor`), never the address. `-list`
+  address that reached it (`dax:executor`), never the address. `dax sessions list`
   lists this directory's workspace, or the one the latest session at
   the configured executor's address recorded, without connecting to
   it; dax-memory's project scope is the workspace's (this machine's
@@ -637,7 +637,7 @@ What is not equal yet, and why:
   (`mcpworkspace.CommandTransport`), at its root and with its
   environment; in a workspace that cannot start a process, it runs on
   this machine, with this machine's environment scrubbed. An executor's
-  view is a Starter, so with `-executor` this machine runs none of
+  view is a Starter, so with `--executor` this machine runs none of
   these. The servers the workspace offers of its own
   (`workspace.ServerProvider`: a box host's units) are connected beside
   them, by name (`mcpworkspace.ServerTransport`), and so are those a
@@ -665,9 +665,9 @@ What is not equal yet, and why:
   `Store`: opening takes a lease, an append returns a new result, and a
   lost lease is the harness's to handle. The seam takes today's
   interface; the rest waits for `agentsession/remote`. `Session.Path`
-  and the store's admin functions (`-list`, `-verify`, `-gc`) are the
+  and the store's admin functions (`dax sessions list`, `dax sessions verify`, `dax sessions gc`) are the
   local store's.
-- An editor drives a session over ACP (`-front acp`, `acp.go`) on this
+- An editor drives a session over ACP (`--front acp`, `acp.go`) on this
   machine, through the pipe that started dax: v1 takes the editor's
   prompts, permissions and stdio MCP servers, and none of its files or
   terminals (ACP v2 drops those methods), so the tools act in the
@@ -685,7 +685,7 @@ own are built from the same fields a program's are:
 |---|---|---|
 | dax-coding | `ext/coding` | read, write, edit, glob, grep, ls, bash; their rules, matchers, aliases, the bash stamp, the prompt's nudge, renderers |
 | dax-agents | `ext/agents` | explore and task, from every extension's tools; the delegation guide |
-| dax-skills | `ext/skills` | the skill tool and catalogue; grants under `-trust-skills` |
+| dax-skills | `ext/skills` | the skill tool and catalogue; grants under `--trust-skills` |
 | dax-memory | `ext/memory` | the memory tools and block; the background pass after a run |
 | dax-a2a | `ext/a2a` | a tool per peer in the user's config; renderers; no rules |
 | dax-plan | `ext/plan` | `exit_plan_mode`, plan mode's one ask; its renderer |
@@ -727,7 +727,7 @@ origin is followed, and the peers' token variables are the extension's
 `Secrets`, which the session takes out of every child environment.
 dax-a2a is in the root module, not a nested module
 as the peers proposal had it: dax is a product with no dependency
-boundary, and `dax serve -a2a` uses `front/a2a` here as well.
+boundary, and `dax serve --a2a` uses `front/a2a` here as well.
 
 A session builds its extensions in two phases. First every extension's
 `Tools`, over an `extension.ToolEnv`: the session's `Workspace`, the
@@ -765,12 +765,12 @@ and strictness) is in the experimental capability
 are built for it when it initializes, on an MCP server of its own, at
 the read limit the session asks for under the same key in its own
 capabilities (its `max_read_bytes`), capped at the executor's
-`-max-read-bytes`, which the capability then reports; every session
+`--max-read-bytes`, which the capability then reports; every session
 shares the workspace and the `tool.Files` whose lock its writes take,
 and its tools are closed when it ends. It reads no config and runs no
 policy; the pipe that started it is its one client. A
 session reaches it through `executor.Remote` (`agent.DialExecutor`,
-`-executor`), which takes the claims (mcpclient's `WithClaims`) and
+`--executor`), which takes the claims (mcpclient's `WithClaims`) and
 refuses a server that would not give them: one without the facts
 method or the capability, of another version, listing a tool the
 capability does not name or the reverse, or saying a tool claims facts
@@ -828,12 +828,12 @@ output read requests, and standard error is read in the background
 into the start's stream. An executor without `start` is refused as
 unsupported, and nothing starts anywhere else. The session's view of
 the executor's workspace is a `workspace.Starter` over it, so with
-`-executor` every MCP server, configured or added with `/mcp add`,
+`--executor` every MCP server, configured or added with `/mcp add`,
 starts in the executor at its root, and one the executor cannot start
 fails (the session, or the `/mcp add`), saying to update `dax execute`,
 rather than start on this machine. Only control says which servers
 start: the user's config, the flags and `/mcp add`, the project's
-config once the user has trusted its set (`-trust-mcp`), and the
+config once the user has trusted its set (`--trust-mcp`), and the
 servers the workspace offers of its own (a box host's units), which the
 session connects to; the executor keeps no list. Their tools are
 the kit's MCP client's, which takes no facts claims, so they are
@@ -867,7 +867,7 @@ sub-agent's decision lets it go before it asks, so a person's slow
 answer holds no reading open and the calls after it are read in a
 batch of their own. A request that fails, takes longer than 30 seconds
 or finds the executor gone fails the whole batch, so every call of it
-is blocked, and nothing it read is kept. With `-executor`, a response
+is blocked, and nothing it read is kept. With `--executor`, a response
 of any number of claiming calls costs two facts requests, where
 reading each call per decision cost the main agent twelve for three
 calls. An executor in this process reads them one by one.
@@ -943,7 +943,7 @@ question is a grant of the offered rule (`QuestionOffer`,
 `GrantQuestion`) for the rest of the session, made under the pass's own
 grant scope and made again by the child's policy whenever the engine no
 longer holds it (agentkit ends child scopes at each new message of the
-person's under `-trust-skills`): the pass runs on `extension.WithOwnGrants`, so the grant
+person's under `--trust-skills`): the pass runs on `extension.WithOwnGrants`, so the grant
 answers the passes' writes alone, never the main agent's (whose
 `memory_save` still asks) nor another sub-agent's. An A2A caller's
 sub-agent's question, which an escalation may put to the person, is
@@ -1009,7 +1009,7 @@ composed text (`agentsession.WordsOf`). dax ships two:
   the model has not read (at most 4 KiB). A stop, the session's close
   and an end the start call reported say nothing further. Only tools
   that run where the session does can deliver: with an executor
-  elsewhere (`-executor`, `dax execute`) `ToolEnv.Deliver` is nil and
+  elsewhere (`--executor`, `dax execute`) `ToolEnv.Deliver` is nil and
   the tool is as it was, polled with `output`.
 - an `explore` or `task` called with `background: true`
   (`ext/agents/background.go`): trigger `callee` (`agentturn.CalleeTrigger`,

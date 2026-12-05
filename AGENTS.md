@@ -43,11 +43,11 @@ package's shape.
 - `dax` (root): `dax.go`, `Main`, its options and the default
   extensions; `cli.go`, flags, admin modes, settings, the front; the
   fronts `front.go` (REPL, `-p`), `tui.go` (agentconsole), `acp.go`
-  (`-front acp`), `attach.go`, with `commands.go` (slash commands) and
+  (`--front acp`), `attach.go`, with `commands.go` (slash commands) and
   `status.go`; the served modes `serve.go` and `serve_a2a.go` (`dax
   serve`), `execute.go` (`dax execute`), `workspace.go` (`dax
-  workspace`, `-workspace`), `tunnel.go` (`-connect`, `workspace.hub`)
-  and `box.go` (`-box`, `dax box`).
+  workspace`, `--workspace`), `tunnel.go` (`--connect`, `workspace.hub`)
+  and `box.go` (`--box`, `dax box`).
 - `cmd/dax`: `dax.Main` with no options, nothing else.
 - `extension`: the `Extension` type and `Env`, what every extension,
   dax's own included, is built from.
@@ -81,7 +81,7 @@ package's shape.
   relay (`docs/plans/proposals/box-host.md`).
 - `internal/config`: the JSON config layers, validation, `Resolve`.
 - `internal/offer`: MCP servers that hold secrets, and those `dax
-  workspace -servers` offers.
+  workspace --servers` offers.
 - `internal/authn`: dax's bearer tokens and the tunnel's proof.
 - `internal/acp`: ACP's JSON-RPC wire and v1 messages.
 - `internal/cmdline`: `Split`, a command line as a program and its
@@ -109,7 +109,7 @@ an `Unreleased` changelog line:
   its nested module `mcpworkspace`, a workspace's processes and files
   over MCP, which the executor serves and the session reaches; and
   `tunnel`, `remote` through a connection the workspace dials, which
-  `dax workspace -connect` and `workspace.hub` use.
+  `dax workspace --connect` and `workspace.hub` use.
 
 ## Conventions
 
@@ -134,14 +134,14 @@ an `Unreleased` changelog line:
 - A secret stays on the machine whose environment holds it, and its
   server runs and is filtered there: a session's `secret_env` server
   is `"in": "host"` alone (refused in validation, `Resolve` and
-  `agent.New` otherwise), and `dax workspace -servers` gives its own
+  `agent.New` otherwise), and `dax workspace --servers` gives its own
   servers their values on its own host, offers a secret holder alone,
   under a grant without `exec` or `write`. No secret is sent to a
   workspace; every other child (bash, the key command, the box host's
   launcher) loses the variables.
 - A project config field is refused unless it can only tighten. The one
   exception is `mcp_servers`: a project's servers start only once the
-  user trusts that project's exact set (`-trust-mcp`), and a project's
+  user trusts that project's exact set (`--trust-mcp`), and a project's
   server may name no `token_env`, no `secret_env` and no name the
   user's config gives.
 - Tools, dax's and any extension's, act through `tool.Files` over the
@@ -183,7 +183,7 @@ an `Unreleased` changelog line:
   `toolrender` does not import `tool`; its tests run the real tools, so
   a change to a tool's output format fails them. Kit tools are control
   and never go through the executor. Every command dax runs from a line
-  (`-executor`, MCP servers, the key command) goes through
+  (`--executor`, MCP servers, the key command) goes through
   `internal/cmdline`'s `Split`. `internal/authn` and `internal/acp` are
   standard library only, and `internal/box` is too but for
   agentworkspace's `mcpworkspace/wire` and agentredact's `secrets`, so

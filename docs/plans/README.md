@@ -64,10 +64,10 @@ After #35 and #36, in dax:
 
 What still touches the machine dax runs on, and belongs in the executor:
 MCP stdio servers in a workspace that cannot start a process (in one
-that can, `workspace.Starter`, they start there; with `-executor` they
+that can, `workspace.Starter`, they start there; with `--executor` they
 start in the executor, or fail when it cannot). Project skills,
 AGENTS.md and the project config are read through the workspace, and
-with `-executor` through the executor, which serves its workspace's
+with `--executor` through the executor, which serves its workspace's
 files read-only.
 
 ## Changes by repository
@@ -131,7 +131,7 @@ before the dax step that uses them, as the workspace's rules require.
      the workspace. The MCP servers are **done**: a stdio server starts
      through `Start` when the session's workspace is a
      `workspace.Starter`, and on this machine when it is not.
-     `dax execute` and `-executor` are **done** in dax v0.0.6, and the
+     `dax execute` and `--executor` are **done** in dax v0.0.6, and the
      project's files (AGENTS.md, `.dax/skills`, `.dax/config.json`)
      read through the executor, which serves its workspace's files as
      read-only MCP resources (`dax-workspace:///{op}{?path}`), are
@@ -199,11 +199,11 @@ before the dax step that uses them, as the workspace's rules require.
      `continue-from` command and attach's controller sends the view's
      `ContinueFrom` intent through it, so the tree continues from an
      entry attached as locally, **done**.
-   - TLS for `dax serve` (#69): with `-tls-cert` and `-tls-key` it
+   - TLS for `dax serve` (#69): with `--tls-cert` and `--tls-key` it
      serves HTTPS on any address; without them it stays on loopback.
      `dax attach` verifies the certificate against the system's roots or
-     `-tls-ca`, and refuses `http://` to a host that is not loopback,
-     **done**. front/a2a beside it came with step 6 (`dax serve -a2a`).
+     `--tls-ca`, and refuses `http://` to a host that is not loopback,
+     **done**. front/a2a beside it came with step 6 (`dax serve --a2a`).
    - Step 4 is closed. What it left at dax v0.0.14 is done or decided:
      - RFC 0003 whole in agentsession's `remote` (agentsession#213,
        v0.0.23): writes under leases with fencing and idempotency, a
@@ -340,10 +340,10 @@ before the dax step that uses them, as the workspace's rules require.
        sent", and opens only a link with a session.
      - dax v0.0.17: dax-a2a (#81) offers the user's peers as tools,
        user config only, the token sent only to the configured origin
-       and hidden from every child process; `dax serve -a2a` (#82) serves
+       and hidden from every child process; `dax serve --a2a` (#82) serves
        the session's agent to callers behind a token of its own, each
        A2A context a dax session of its own, its questions asked only of
-       an attached view, `-a2a-escalate` for a host nobody watches.
+       an attached view, `--a2a-escalate` for a host nobody watches.
      - `ext/a2a` is in dax's root module, not a nested one as the
        proposal had it: dax is a product with no dependency boundary,
        and `dax serve` needs `front/a2a` there anyway.

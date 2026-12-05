@@ -2,26 +2,26 @@
 
 dax can run its tools in a container, a pod or another host while the
 session stays on your machine: start `dax execute` there, and start dax
-here with `-executor` set to the command that starts it, or to the URL
-where `dax execute -listen` serves. Or keep the tools here and serve
-only the directory they act in: `dax workspace` there, `-workspace`
+here with `--executor` set to the command that starts it, or to the URL
+where `dax execute --listen` serves. Or keep the tools here and serve
+only the directory they act in: `dax workspace` there, `--workspace`
 here (see [A served workspace](#a-served-workspace-dax-workspace)),
-or for a host you cannot reach, `dax workspace -connect` there dialling
+or for a host you cannot reach, `dax workspace --connect` there dialling
 the hub `workspace.hub` hosts here (see [A workspace that dials
 in](#a-workspace-that-dials-in)).
 These are recipes for daily use; what `dax execute` serves and how is in the
 README's [The tools in a sandbox](../README.md#the-tools-in-a-sandbox-dax-execute).
 
-## A box: `dax -box`
+## A box: `dax --box`
 
 For a container, dax does the recipes below itself:
 
 ```sh
 cd ~/src/app
-dax -box
+dax --box
 ```
 
-`-box` starts a **box host**, `dax box serve`, and connects to it as
+`--box` starts a **box host**, `dax box serve`, and connects to it as
 its executor. The box host makes or reuses the project's box from its
 own config, then relays the session to the `dax execute` inside it.
 Here the box host is this dax, run as a child; on another machine it
@@ -35,24 +35,24 @@ The first time, the box host pulls the image and makes
 `dax-app-<hash>`, the box of this directory: the hash is of the
 directory's path, with links resolved, so the name is the same however
 often the box is made and two projects called `app` have two boxes.
-After that `-box` reuses it, starting it if it stopped; two sessions
+After that `--box` reuses it, starting it if it stopped; two sessions
 that start it at once share the one box. A directory that is `/`, the
 box host's home or above it is refused, since its mount would hand the
 tools every key and config there, and so is a path with a colon, which
 docker's `-v` cannot take. The box host's executor is
 
 ```sh
-docker exec -i dax-app-<hash> /usr/local/bin/dax execute -root ~/src/app -kind container \
-  -ref sha256:<image> -instance <container ID> -project dax-app-<hash> -host <box host>
+docker exec -i dax-app-<hash> /usr/local/bin/dax execute --root ~/src/app --kind container \
+  --ref sha256:<image> --instance <container ID> --project dax-app-<hash> --host <box host>
 ```
 
 so everything under [Docker](#docker) holds for it: the pipe is the
-credential, there is no port, and `-list` and memory know the project
+credential, there is no port, and `dax sessions list` and memory know the project
 by the box's name and the directory. The session's env entry records
 the image the box ran (its digest, as agentworkspace RFC 0001 §12 asks
 of a container), the container's ID and the box host's machine, so a
 session after an image rebuild says it ran on another image; the
-project, its sessions and its memory stay the box's name's. `-list` with `-box` (or with a
+project, its sessions and its memory stay the box's name's. `dax sessions list` with `--box` (or with a
 `box` in your config) finds its sessions without starting the box host.
 
 ### What the session says, and what the box host decides
@@ -84,10 +84,10 @@ and may only narrow the rest. Your config's `box`:
 
 | Flag | |
 |---|---|
-| `-box`, `-box=false` | run in a box, or here despite the config's `box` |
-| `-box-host local\|ssh://…` | in place of `box.host` |
-| `-box-profile NAME` | in place of `box.profile` |
-| `-box-internet off\|allow\|on` | narrow the profile's internet for this run |
+| `--box`, `--box=false` | run in a box, or here despite the config's `box` |
+| `--box-host local\|ssh://…` | in place of `box.host` |
+| `--box-profile NAME` | in place of `box.profile` |
+| `--box-internet off\|allow\|on` | narrow the profile's internet for this run |
 
 Only your config can name a box; a project's `.dax/config.json` may
 not, and `box` is refused beside an `executor` that names a command or
@@ -308,7 +308,7 @@ with `state` also mounts its state directory at `/state`.
 The image needs bash, sh, git, `sleep`, and a glibc at least as new as
 the one the box host's dax was built against: a dax built by `go
 install` links glibc. An image without it (alpine) needs a dax built
-with `CGO_ENABLED=0`. The box host runs `dax execute -h` in a new box
+with `CGO_ENABLED=0`. The box host runs `dax execute --help` in a new box
 and says so when it fails.
 
 A box is made from its settings once. When a session asks for other
@@ -324,11 +324,11 @@ see) makes the box again, with a warning.
 ```sh
 dax box ls        # this machine's boxes and units: name, unit, state, runtime, files, internet, directory
 dax box down      # remove this directory's box and its units, each one's sidecar, network and rules; or dax box down NAME
-dax box down -state  # the units' state directories too, kept by default
+dax box down --state  # the units' state directories too, kept by default
 dax box up        # make or start it from this machine's box host config, and print its executor's command
 ```
 
-`dax box up` takes `-config`, `-profile` and `-internet`. These act on
+`dax box up` takes `--config`, `--profile` and `--internet`. These act on
 this machine's docker; against a box host elsewhere is the design's
 step 3.
 
@@ -354,7 +354,7 @@ the administrator's file, and no session can widen it. Then:
 dax runs
 
 ```sh
-ssh -T -o BatchMode=yes -p 2222 -- me@build-host '/home/me/go/bin/dax' box serve -project '/srv/src/app'
+ssh -T -o BatchMode=yes -p 2222 -- me@build-host '/home/me/go/bin/dax' box serve --project '/srv/src/app'
 ```
 
 and the session is otherwise as here. `project` is the project's path
@@ -369,7 +369,7 @@ means ssh fails rather than asks, so connect by hand once first.
 
 The box host there resolves the profile against its own config, makes
 the box with its own docker, and runs it as the user you log in as.
-`-list` keys the project by the ssh command's words, which name the
+`dax sessions list` keys the project by the ssh command's words, which name the
 host and the project, and by the box's descriptor.
 
 #### A key that can only start the box host
@@ -381,11 +381,11 @@ start the box host, with sshd's own forced command, in that user's
 `~/.ssh/authorized_keys` on the box host's machine:
 
 ```
-command="/home/me/go/bin/dax box serve -project /srv/src/app",restrict ssh-ed25519 AAAA… alice
+command="/home/me/go/bin/dax box serve --project /srv/src/app",restrict ssh-ed25519 AAAA… alice
 ```
 
 sshd then runs that command whatever the session asks for: the words
-dax sends (its `remote_dax` and `-project`) are not run, `restrict`
+dax sends (its `remote_dax` and `--project`) are not run, `restrict`
 refuses a terminal, port and agent forwarding, and the project is the
 one the line names, so a key stands for one project. A login with the
 key that asks for a shell, or for `id; cat ~/.ssh/id_ed25519`, gets the
@@ -394,7 +394,7 @@ box host, which refuses anything but a session's first message
 the key works as with any other. The administrator's `box-host.json`
 still decides the box; the key only decides who may ask for it. For a
 checkout the line names the repository instead,
-`command="/home/me/go/bin/dax box serve -checkout https://github.com/me/app",restrict`,
+`command="/home/me/go/bin/dax box serve --checkout https://github.com/me/app",restrict`,
 and the key reaches that checkout and nothing else, for sessions and
 for `dax box status`, `down` and `pull` alike.
 
@@ -411,7 +411,7 @@ repository, and the box host clones it into a directory it keeps:
 the box host), with no credentials in it: a URL with a password, or
 any user on https (a token), is refused. `ref` is a branch or a tag,
 by default the remote's default branch. dax runs `dax box serve
--checkout <url> [-ref <ref>]` there in place of `-project`, so `-list`
+--checkout <url> [--ref <ref>]` there in place of `--project`, so `dax sessions list`
 knows the project by its URL.
 
 The box host clones only what its config's `checkouts.allow` takes:
@@ -444,15 +444,15 @@ ssh, and act on its one project:
 
 ```sh
 dax box status            # the box, its units, and the checkout: branch, head, uncommitted changes
-dax box down [-state]     # remove the box and its units there, and the box host's state for them
+dax box down [--state]     # remove the box and its units there, and the box host's state for them
 dax box pull              # in a local clone: fetch the checkout's head into dax-box/<repository>
-dax box pull -branch work # into another branch; -force to replace one with commits the head lacks
+dax box pull --branch work # into another branch; --force to replace one with commits the head lacks
 ```
 
 `pull` asks the box host for a git bundle of the project's HEAD (256
 MiB at most), checks it with `git bundle verify`, and fetches it into
 the branch: a new branch, or one the head is ahead of, unless
-`-force`. It will not move the branch checked out where you run it.
+`--force`. It will not move the branch checked out where you run it.
 Changes the checkout there has not committed are not in a bundle;
 pull says when there were, so commit them in a session first. With a
 local box host the project is already here, so pull is refused.
@@ -469,7 +469,7 @@ A box has no internet unless its profile gives it some. Each run says
 so:
 
 ```
-dax: box dax-app-1a2b3c4d has no internet; a box host profile with internet (-box-profile) opens it
+dax: box dax-app-1a2b3c4d has no internet; a box host profile with internet (--box-profile) opens it
 ```
 
 | a profile's `internet` | |
@@ -480,7 +480,7 @@ dax: box dax-app-1a2b3c4d has no internet; a box host profile with internet (-bo
 
 An `allow` list alone means `allow`; `internet: "allow"` with no hosts,
 or `on` or `off` beside a list, is refused. A session narrows it with
-`tighten` or `-box-internet`: `off` under any profile, `allow` with
+`tighten` or `--box-internet`: `off` under any profile, `allow` with
 hosts the profile's list covers (any hosts under `on`), `on` only under
 `on`. Hosts are names, never addresses, ports or URLs.
 
@@ -615,7 +615,7 @@ What a box under Kata does, as checked here:
 
 A box limits what an approved call can reach; on its own it does not
 change how often you are asked. `box.confine` in your config (or
-`-box-confine` for a run) lets it:
+`--box-confine` for a run) lets it:
 
 ```json
 { "box": { "confine": "workspace" } }
@@ -768,7 +768,7 @@ environment less its credentials, but those you name for it, and never
 the key's variable. The
 connection is that command's standard input and output (a `docker
 exec -i`, an `ssh`, a `kubectl exec -i`); there is no port, listener or
-token. With `-listen` (see [Network](#network)) the connection is HTTP
+token. With `--listen` (see [Network](#network)) the connection is HTTP
 to a server left running there, and there is a port, still with no
 token.
 
@@ -812,7 +812,7 @@ docker build -t dax-sandbox .
 cd ~/src/app
 docker run -d --init --name app-box --user "$(id -u):$(id -g)" \
   -v "$PWD:$PWD" -w "$PWD" dax-sandbox sleep infinity
-dax -executor "docker exec -i app-box dax execute -root '$PWD' -kind container -ref $(docker inspect -f '{{.Image}}' app-box) -instance $(docker inspect -f '{{.Id}}' app-box) -project app-box"
+dax --executor "docker exec -i app-box dax execute --root '$PWD' --kind container --ref $(docker inspect -f '{{.Image}}' app-box) --instance $(docker inspect -f '{{.Id}}' app-box) --project app-box"
 ```
 
 Your shell fills in `$PWD` inside the double quotes; the single quotes
@@ -820,13 +820,13 @@ reach dax, which splits the line as a shell splits words, so a
 checkout whose path has a space stays one argument (one whose path has
 a single quote needs the array form, under Config).
 
-`-i` and not `-t`: the pipe carries MCP. `-root` must exist in the
+`-i` and not `-t`: the pipe carries MCP. `--root` must exist in the
 container; it is where every tool acts and nothing above it is read.
-`-kind` and `-ref` are what the record and the banner call the
-workspace. A container's `-ref` is the digest of the image it runs, which
-`dax execute -kind container` requires (agentworkspace RFC 0001 §12),
-and `-instance` its ID; `-project` is then the project's identity with
-`-root`: the sessions `-list` finds and the memory scope are keyed by
+`--kind` and `--ref` are what the record and the banner call the
+workspace. A container's `--ref` is the digest of the image it runs, which
+`dax execute --kind container` requires (agentworkspace RFC 0001 §12),
+and `--instance` its ID; `--project` is then the project's identity with
+`--root`: the sessions `dax sessions list` finds and the memory scope are keyed by
 it (see [Sessions and memory](#sessions-and-memory)). Give a name that
 outlives the container and its image.
 
@@ -834,7 +834,7 @@ The tools' commands and MCP servers get `dax execute`'s environment,
 which is the container's (the image's `ENV`, `docker run -e`), less
 anything that looks like a credential. To give them one, set it on the
 container and name it: `-e GITHUB_TOKEN` on `docker run`, and
-`-pass-env GITHUB_TOKEN` on `dax execute`. Nothing from your machine's
+`--pass-env GITHUB_TOKEN` on `dax execute`. Nothing from your machine's
 environment reaches them.
 
 ## ssh
@@ -842,8 +842,8 @@ environment reaches them.
 Install dax on the host with the same `go install`, then:
 
 ```sh
-dax -executor-pass-env SSH_AUTH_SOCK \
-  -executor "ssh -T -o BatchMode=yes build-host \"bash -lc 'exec dax execute -root ~/src/app -kind remote -ref build-host'\""
+dax --executor-pass-env SSH_AUTH_SOCK \
+  --executor "ssh -T -o BatchMode=yes build-host \"bash -lc 'exec dax execute --root ~/src/app --kind remote --ref build-host'\""
 ```
 
 dax splits the line as a shell would split it, so the remote command,
@@ -859,7 +859,7 @@ the array form needs one layer of quoting less:
 ```json
 {
   "executor": {
-    "command": ["ssh", "-T", "-o", "BatchMode=yes", "build-host", "bash -lc 'exec dax execute -root ~/src/app -kind remote -ref build-host'"],
+    "command": ["ssh", "-T", "-o", "BatchMode=yes", "build-host", "bash -lc 'exec dax execute --root ~/src/app --kind remote --ref build-host'"],
     "pass_env": ["SSH_AUTH_SOCK"]
   }
 }
@@ -870,7 +870,7 @@ than ask for a password, a passphrase or a new host key, since dax
 holds the terminal. Connect by hand once first. dax removes
 `SSH_AUTH_SOCK` from the command's environment along with the other
 credentials unless you name it for the launcher, as above
-(`-executor-pass-env`, or `pass_env` under `executor`). Only the
+(`--executor-pass-env`, or `pass_env` under `executor`). Only the
 command that starts the executor gets it: bash and the MCP servers do
 not, in the sandbox or, when you run dax without an executor, on your
 machine. (The top-level `pass_env` would hand it to them too.)
@@ -883,13 +883,13 @@ put the project in it (`git clone` inside, or `kubectl cp`):
 ```sh
 kubectl run app-box --image=dax-sandbox --command -- sleep infinity
 kubectl exec app-box -- git clone https://github.com/me/app /home/dax/app
-dax -executor "kubectl exec -i app-box -c app-box -- dax execute -root /home/dax/app -kind container -ref app-box"
+dax --executor "kubectl exec -i app-box -c app-box -- dax execute --root /home/dax/app --kind container --ref app-box"
 ```
 
 `kubectl run` names the container after the pod; name yours with `-c`.
 `KUBECONFIG` reaches kubectl, but an exec credential plugin that reads
 a token from your environment (`AWS_SESSION_TOKEN`, say) does not get
-it unless `executor.pass_env` (or `-executor-pass-env`) names it.
+it unless `executor.pass_env` (or `--executor-pass-env`) names it.
 
 ## Network
 
@@ -897,7 +897,7 @@ Rather than starting `dax execute` for each session, leave it running
 where the project is and connect to it by URL. On the host:
 
 ```sh
-dax execute -listen 127.0.0.1:7777 -root ~/src/app -kind remote -ref build-host
+dax execute --listen 127.0.0.1:7777 --root ~/src/app --kind remote --ref build-host
 ```
 
 It prints where it serves (`dax execute: serving /home/me/src/app at
@@ -906,7 +906,7 @@ connect:
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 7777:127.0.0.1:7777 build-host &
-dax -executor http://127.0.0.1:7777
+dax --executor http://127.0.0.1:7777
 ```
 
 or in your config:
@@ -920,7 +920,7 @@ or in your config:
 **Nothing authenticates a session to it yet.** Anyone who reaches the
 address can run commands as the user it runs as, so it listens on a
 loopback address only, and ssh's tunnel is what decides who reaches
-it. `-insecure-no-auth` takes any address (`-listen :7777`) and prints
+it. `--insecure-no-auth` takes any address (`--listen :7777`) and prints
 a warning; use it only on a network where everyone who can reach the
 port may already run commands there. A web page cannot reach it: a
 request from another origin, or one that came to the loopback address
@@ -932,7 +932,7 @@ same files. A session that starts no request for five minutes is
 closed and its processes end; dax pings every minute while it runs, so
 that is only a session whose dax went away without closing it. The
 launcher's environment does not apply: `executor.pass_env` and
-`-executor-pass-env` are refused with a URL, and the tools get the
+`--executor-pass-env` are refused with a URL, and the tools get the
 environment `dax execute` was started with. Its standard error stays on
 the host's terminal.
 
@@ -943,63 +943,63 @@ Put the executor in your own config (`~/.config/dax/config.json`):
 ```json
 {
   "executor": {
-    "command": "docker exec -i app-box dax execute -root /home/me/src/app -kind container -ref app-box",
+    "command": "docker exec -i app-box dax execute --root /home/me/src/app --kind container --ref app-box",
     "pass_env": ["SSH_AUTH_SOCK"]
   }
 }
 ```
 
 `command` is a command line, split as a shell splits words (`'...'`,
-`"..."` and `\` quote; `-root "/home/me/my app"` is one argument) and
+`"..."` and `\` quote; `--root "/home/me/my app"` is one argument) and
 run directly, with no shell: nothing is expanded, so `$PWD`, `$HOME`,
-`~` and `*` reach the program as those characters. `-executor`, `-mcp`,
-`mcp_servers` and `-api-key-command` split the same way. Or give the
+`~` and `*` reach the program as those characters. `--executor`, `--mcp`,
+`mcp_servers` and `--api-key-command` split the same way. Or give the
 program and its arguments as an array, used exactly:
 
 ```json
 {
   "executor": {
-    "command": ["docker", "exec", "-i", "app-box", "dax", "execute", "-root", "/home/me/my app"]
+    "command": ["docker", "exec", "-i", "app-box", "dax", "execute", "--root", "/home/me/my app"]
   }
 }
 ```
 
 `pass_env` names the variables only that command gets (see ssh); it
-may stand alone, without `command`, when you give `-executor` each
+may stand alone, without `command`, when you give `--executor` each
 time. Since the root is fixed, a shell function suits several projects
 better:
 
 ```sh
-daxbox() { dax -executor "docker exec -i $(basename "$PWD")-box dax execute -root '$PWD' -kind container -ref $(basename "$PWD")-box" "$@"; }
+daxbox() { dax --executor "docker exec -i $(basename "$PWD")-box dax execute --root '$PWD' --kind container --ref $(basename "$PWD")-box" "$@"; }
 ```
 
-- `-executor ""` runs one session on this machine despite the config.
+- `--executor ""` runs one session on this machine despite the config.
 - A project's `.dax/config.json` may not set `executor`; dax refuses the
   file. Only your config and the flags say where the tools run.
 - `max_read_bytes` in your config applies to the sandbox's tools too,
   up to the ceiling whoever runs the sandbox sets with `dax execute
-  -max-read-bytes` (dax's default, 2 MiB, when unset). dax sends the
+  --max-read-bytes` (dax's default, 2 MiB, when unset). dax sends the
   setting when it connects, each session gets its own, and a session
   that asks for more than the ceiling gets the ceiling, with a warning
   naming the flag that would allow more. A `dax execute` older than
   this takes no setting and applies its own flag; dax warns when your
   setting is not the default. A dax older than this sends none, and
   gets the flag's value.
-- MCP servers are configured as usual (`mcp_servers`, `-mcp`) and start
+- MCP servers are configured as usual (`mcp_servers`, `--mcp`) and start
   in the sandbox, at its root, so their commands must exist there.
-  `/mcp add <name> <command>` (in `-front repl`) starts one there
+  `/mcp add <name> <command>` (in `--front repl`) starts one there
   mid-session. A server with `"in": "host"`, or a `url`, is called from
   this machine instead, beside the sandbox; its tools are never taken
   as confined. The sandbox keeps no list of its own (a box host offers
   its units), and a project's config names servers only you trusted
-  with `-trust-mcp`.
+  with `--trust-mcp`.
 - Your `pass_env` and `executor.pass_env` apply only to the command
   that starts the executor (and `pass_env` to the tools when you run
   dax without one); what the sandbox's commands get is `dax execute`'s
-  `-pass-env`.
+  `--pass-env`.
 - A project's `.dax/config.json` may not set `executor.pass_env`
   either; it is part of `executor`.
-- `-config ~/.config/dax/sandbox.json` keeps a second config for
+- `--config ~/.config/dax/sandbox.json` keeps a second config for
   sandboxed sessions, with the executor and rules of their own. It
   replaces your config rather than adding to it.
 
@@ -1023,13 +1023,13 @@ When it fails:
 
 | What you see | What it means |
 |---|---|
-| `-executor: executor: ...` and the launcher's own error above it | the command did not start `dax execute`: the container is not running, `dax` is not on the sandbox's `PATH`, ssh could not log in, or `-root` does not exist there |
+| `--executor: executor: ...` and the launcher's own error above it | the command did not start `dax execute`: the container is not running, `dax` is not on the sandbox's `PATH`, ssh could not log in, or `--root` does not exist there |
 | `... not a dax executor: ...` | the command started something else that speaks MCP, or a dax whose protocol this one does not read; the rest of the line says what is missing |
 | `... it does not serve its workspace's files ...; update dax execute where it runs` | the sandbox has dax v0.0.6 |
 | `... cannot start a process ...; update dax execute where it runs` | the sandbox has dax v0.0.8 or older and the session has an MCP server |
 | `the executor's workspace cannot be read: ...` | it connected, then did not answer a read of its root within 30 seconds, or went away |
-| `-executor: config <root>/.dax/config.json: ...` | the sandbox's project config is invalid or sets a field a project may not; fix it there. dax will not start without it, since it can only tighten |
-| a call blocked mid-session | the executor did not answer within 30 seconds or is gone; quit, bring it back, `dax -resume <id>` |
+| `--executor: config <root>/.dax/config.json: ...` | the sandbox's project config is invalid or sets a field a project may not; fix it there. dax will not start without it, since it can only tighten |
+| a call blocked mid-session | the executor did not answer within 30 seconds or is gone; quit, bring it back, `dax --resume <id>` |
 
 Anything the launcher or `dax execute` writes to standard error comes
 to your terminal, cleaned of control characters. Under the terminal
@@ -1058,16 +1058,16 @@ quick; over ssh each response pays a few round trips.
 ## Sessions and memory
 
 A session's project is its workspace: the kind, ref and root `dax
-execute` names (`-kind`, `-ref`, `-root`). The record keeps it in the
+execute` names (`--kind`, `--ref`, `--root`). The record keeps it in the
 session's header, and, for a session run through an executor, a hash of
-the address that reached it (the `-executor` command's words, or its
+the address that reached it (the `--executor` command's words, or its
 URL); the address itself is not written, since a command line can carry
 what you would not want in a session file you share.
 
-`dax -list` lists the project you would work on if you started dax
+`dax sessions list` lists the project you would work on if you started dax
 here. With no executor configured it is this directory on this
 machine, as before; a sandboxed session whose root happens to be the
-same path is not one of them. With one configured, by `-executor` or
+same path is not one of them. With one configured, by `--executor` or
 your config's `executor`, it takes the latest session that address
 reached, and lists every session recorded in that session's workspace,
 whichever address reached them (a `docker exec` one day, a URL the
@@ -1077,14 +1077,14 @@ array is one address when they split into the same words.
 
 One limit: an address stands for the machine it reached last. If one
 address leads to different machines over time, say the same
-`127.0.0.1:7777` tunnel pointed at another box, `-list` shows only the
-latest box's project; the others are still there, and `dax -resume
+`127.0.0.1:7777` tunnel pointed at another box, `dax sessions list` shows only the
+latest box's project; the others are still there, and `dax --resume
 <id>` opens any of them. Sessions recorded through an executor before
-dax kept the workspace (v0.0.18 and earlier) have neither, so `-list`
-does not find them from the executor either; `-resume <id>` still
+dax kept the workspace (v0.0.18 and earlier) have neither, so `dax sessions list`
+does not find them from the executor either; `--resume <id>` still
 works.
 
-`-resume` notes when a session continues in another workspace than the
+`--resume` notes when a session continues in another workspace than the
 one it was recorded in, naming both (`recorded in container
 app-box:/work, continuing in /home/me/src/app`), even when the two
 roots are the same path.
@@ -1095,17 +1095,17 @@ of the root with a hash of the kind, ref and root, so two sandboxed
 projects started from one directory here keep two memories, and one
 sandbox keeps one memory wherever you start dax.
 
-All of this is as stable as `-kind`, `-ref` and `-root`. A container's
+All of this is as stable as `--kind`, `--ref` and `--root`. A container's
 default ref is its hostname, which changes when the container is
-recreated, and with it the project; the recipes here pass `-ref`, and
+recreated, and with it the project; the recipes here pass `--ref`, and
 yours should too.
 
 ## When the connection drops
 
 If the executor's connection breaks (the `docker exec` or `ssh` dies,
-the container restarts, `dax execute -listen` restarts or closes the
+the container restarts, `dax execute --listen` restarts or closes the
 session as idle, the tunnel drops), dax connects again on the next
-request: it runs the `-executor` command again, as it ran it first, or
+request: it runs the `--executor` command again, as it ran it first, or
 connects to the URL again, and prints `executor connection lost;
 reconnected to …`. There is no reconnect loop in the background; if the
 executor cannot be reached, that request fails saying so, and the next
@@ -1141,11 +1141,11 @@ run the same extensions and offer the same tools with the same
 definitions and claims, since the model was offered those tools and the
 record names that workspace. The new connection asks for the same
 `max_read_bytes` and must give the same: a `dax execute` restarted with
-a lower `-max-read-bytes` is another executor. One that does not
+a lower `--max-read-bytes` is another executor. One that does not
 (another container, a `dax execute` with other tools) is refused with a
 warning, and every
 call after fails, without connecting again, until you restart dax and
-resume the session (`dax -resume <id>`).
+resume the session (`dax --resume <id>`).
 
 ## A served workspace: `dax workspace`
 
@@ -1157,15 +1157,15 @@ serves a directory as a whole workspace over HTTP, every stat, read,
 write, command and process a request of its own (agentworkspace's
 `remote`), and the session runs the tools here over it.
 
-| | `-executor` (`dax execute`) | `-workspace` (`dax workspace`) |
+| | `--executor` (`dax execute`) | `--workspace` (`dax workspace`) |
 |---|---|---|
 | The tools and their facts claims | there | here |
 | What crosses the wire | one call, its facts, its output | every file operation and process the tools and the checks make |
 | The policy, the model, its key, the record, memory | here | here |
 | bash, git, the MCP servers' processes | there | there |
 | The project's `AGENTS.md`, `.dax/skills`, `.dax/config.json` | read through it | read through it |
-| Authentication | none yet (`-listen` is loopback only) | one bearer token, always |
-| TLS | no | `-tls-cert`, `-tls-key` |
+| Authentication | none yet (`--listen` is loopback only) | one bearer token, always |
+| TLS | no | `--tls-cert`, `--tls-key` |
 | A program's own extensions | must be the executor's too | run here, unchanged |
 
 A check that reads the project (a path rule following a link, the bash
@@ -1181,13 +1181,13 @@ unchanged, or when you want a token and TLS between the two.
 On the machine with the project:
 
 ```sh
-dax workspace -dir ~/src/app
+dax workspace --dir ~/src/app
 ```
 
 ```
 dax workspace: serving /home/me/src/app at http://127.0.0.1:7779
 token: /home/me/.dax/serve/workspace-7779-1a2b3c4d.token
-connect: DAX_WORKSPACE_TOKEN="$(cat /home/me/.dax/serve/workspace-7779-1a2b3c4d.token)" dax -workspace http://127.0.0.1:7779
+connect: DAX_WORKSPACE_TOKEN="$(cat /home/me/.dax/serve/workspace-7779-1a2b3c4d.token)" dax --workspace http://127.0.0.1:7779
 or in your config: {"workspace": {"url": "http://127.0.0.1:7779", "token_env": "DAX_WORKSPACE_TOKEN"}}
 ```
 
@@ -1199,9 +1199,9 @@ and prints the file's path, never the token. Copy the token to the
 machine you run dax on, by whatever you trust, and put it in the
 variable there. The token's holder may read and write the directory
 and run any command as the user `dax workspace` runs as; there is no
-`-insecure-no-auth`. The served directory's commands get its
+`--insecure-no-auth`. The served directory's commands get its
 environment less anything that looks like a credential, unless
-`-pass-env` names it, as `dax execute`'s do; `-pass-env` may not name
+`--pass-env` names it, as `dax execute`'s do; `--pass-env` may not name
 `DAX_WORKSPACE_TOKEN`, the server's own token.
 
 Without a certificate it listens on loopback only (`127.0.0.1`, `::1`,
@@ -1209,10 +1209,10 @@ Without a certificate it listens on loopback only (`127.0.0.1`, `::1`,
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 7779:127.0.0.1:7779 build-host &
-DAX_WORKSPACE_TOKEN=... dax -workspace http://127.0.0.1:7779
+DAX_WORKSPACE_TOKEN=... dax --workspace http://127.0.0.1:7779
 ```
 
-With `-tls-cert` and `-tls-key` it serves HTTPS on any address, and the
+With `--tls-cert` and `--tls-key` it serves HTTPS on any address, and the
 session verifies the certificate against the system's roots or the CA
 your config names:
 
@@ -1224,7 +1224,7 @@ your config names:
 
 | `workspace.` | |
 |---|---|
-| `url` | https, or http to a loopback host; no user, password, query or fragment. `-workspace URL` replaces it, `-workspace ""` clears it |
+| `url` | https, or http to a loopback host; no user, password, query or fragment. `--workspace URL` replaces it, `--workspace ""` clears it |
 | `token_env` | the variable holding the token; default `DAX_WORKSPACE_TOKEN`. dax takes it out of its own environment as soon as the settings are read, before it starts any process (the key command first), so no child here inherits it, and never prints or records it. `pass_env` and `executor.pass_env` may not name it, nor may it be `api_key_env` or an MCP server's or a peer's `token_env` |
 | `tls_ca` | for https: a CA certificate (PEM) in place of the system's roots; nothing skips the verification |
 
@@ -1241,7 +1241,7 @@ questions you answer, dax-coding's tools and every extension's, their
 facts claims, memory, your own `~/.dax/AGENTS.md`, `agents_md_global`
 and skills, and the session record. There: every file the tools read,
 write or list, every command `bash` runs, every check's stat, glob and
-`git config`, and the MCP servers (`mcp_servers`, `-mcp`, `/mcp add`),
+`git config`, and the MCP servers (`mcp_servers`, `--mcp`, `/mcp add`),
 started through the served workspace at its root with its environment
 (a server with `"in": "host"`, or a `url`, is called from here, as
 always). The project's `AGENTS.md`, `.dax/skills` and
@@ -1259,7 +1259,7 @@ saying so, as with an executor that cannot start a process. The MCP
 trust records where the servers run, so a set trusted while they ran
 in the workspace is not trusted to run here. The start line says so
 (`starts no process there`). `dax workspace`'s token holds what
-`-scopes` grants, `read`, `write` and `exec` by default (see
+`--scopes` grants, `read`, `write` and `exec` by default (see
 [Scopes](#scopes)).
 
 ### Where an MCP server runs
@@ -1276,11 +1276,11 @@ only how the process is reached differs.
 |---|---|---|---|
 | at the control | your `mcp_servers` with `"in": "host"`, or any command when the workspace cannot start a process | on this machine, with its environment scrubbed | its pipes |
 | at a URL | `mcp_servers` with `url` | wherever it is served | streamable HTTP from this machine, its `token_env` sent to its origin alone |
-| a command in the workspace | `mcp_servers`' commands, `-mcp`, `/mcp add`, none holding a secret | in the workspace (served, tunnelled, an executor's, a box's), at its root with its environment | the workspace's process, over whatever wire the workspace rides |
-| offered by the workspace | the workspace: `dax workspace -servers`, a box host's units; or a servers workspace beside it (`servers_workspace`) | where that workspace runs it | started by name there (`workspace.ServerProvider`), over the same wire |
+| a command in the workspace | `mcp_servers`' commands, `--mcp`, `/mcp add`, none holding a secret | in the workspace (served, tunnelled, an executor's, a box's), at its root with its environment | the workspace's process, over whatever wire the workspace rides |
+| offered by the workspace | the workspace: `dax workspace --servers`, a box host's units; or a servers workspace beside it (`servers_workspace`) | where that workspace runs it | started by name there (`workspace.ServerProvider`), over the same wire |
 
 One definition moves between them unchanged: an entry of your
-`mcp_servers` is an entry of a `-servers` file. Its `secret_env` means
+`mcp_servers` is an entry of a `--servers` file. Its `secret_env` means
 the same in both, under one rule: **a secret stays on the machine whose
 environment holds it, and its server runs and is filtered there.** The
 process that starts the server (dax, or `dax workspace`) gives it those
@@ -1295,22 +1295,22 @@ workspace, executor or box, since the session's own bash runs in a
 workspace as its user and reads a running process's environment from
 `/proc`; a `secret_env` server placed in one is refused. A secret
 another machine holds is that machine's to offer, with `dax workspace
--servers` there, where the value never leaves it.
+--servers` there, where the value never leaves it.
 
 ### Scopes
 
-`-scopes` is the grant of the one token, set the same way for
-`-listen` and `-connect`:
+`--scopes` is the grant of the one token, set the same way for
+`--listen` and `--connect`:
 
 | scope | the session may |
 |---|---|
 | `read` | read the files: the tools' reads, the checks' stats and globs, the project's `AGENTS.md`, skills and config |
 | `write` | write and remove files |
 | `exec` | run commands and start processes: bash, the git-config check, its own MCP servers there |
-| `servers` | list and start the servers `-servers` offers, and talk to them over their pipes, and nothing else |
+| `servers` | list and start the servers `--servers` offers, and talk to them over their pipes, and nothing else |
 
-The default is `read,write,exec`, and `servers` too when `-servers`
-offers any. `servers` is refused with nothing offered, and `-servers`
+The default is `read,write,exec`, and `servers` too when `--servers`
+offers any. `servers` is refused with nothing offered, and `--servers`
 without `servers` granted. No scope implies another, but `write` and
 `exec` each need `read`: a session that acts on the project must read
 its rules, which only tighten. Under `servers` alone the session
@@ -1340,8 +1340,8 @@ has it print the secret in an encoding the filter does not know; with
 refresh token, a cache), and with `/` served, `/proc/<pid>/environ`
 too. So
 offer a secret-holding server from a workspace of its own, with
-`-scopes servers`, beside the workspace the session's tools act in:
-the session's `servers_workspace` (or `-servers-workspace URL`), a
+`--scopes servers`, beside the workspace the session's tools act in:
+the session's `servers_workspace` (or `--servers-workspace URL`), a
 second connection, dialed or through a hub of its own as `workspace`'s
 is, whose offered servers it connects through the same path and nothing
 else. The session refuses a servers workspace that grants `exec`,
@@ -1352,12 +1352,12 @@ one that offers
 none, one that is its own workspace, and one token for both
 connections. Its
 servers' names are held to the same rules as the workspace's offered
-ones, and they start without `-trust-mcp`, as those do, since only your
+ones, and they start without `--trust-mcp`, as those do, since only your
 config and the flags name it. A drop of it is a server that stopped:
 the next call tries to start it again, with the same warning and
 restart entry, and the session goes on in its own workspace; at exit,
 a dialed one is given up after the same 3 seconds a hub is. A hub
-holds to the first `dax workspace -connect` run that enrolled, so only
+holds to the first `dax workspace --connect` run that enrolled, so only
 that run reconnecting brings the servers back; a restarted one is
 refused for the session's life.
 
@@ -1369,16 +1369,16 @@ it. The URL is normalised: its scheme and host in lower case, no
 default port (80 for http, 443 for https), no query, fragment or
 trailing slash, so `http://LOCALHOST:7779/` and `http://localhost:7779`
 are one workspace (`http://127.0.0.1:7779` is another: dax does not
-resolve names). `-list -workspace URL` (or
+resolve names). `dax sessions list --workspace URL` (or
 with your config's `workspace`) lists the sessions recorded in the
 workspace the latest session at that URL recorded, without connecting;
 like an executor's address, a URL stands for whatever served there
-last. `-resume` notes a session continuing in another workspace, and
+last. `--resume` notes a session continuing in another workspace, and
 the memory scope is the workspace's, as for an executor: two served
 directories keep two memories, and so do two URLs. The identity is the
 URL and the root alone, so two machines reached in turn through the
 same tunnel URL, each serving a directory at the same path (`/work`),
-are one workspace: one `-list`, one memory scope (what dax remembered
+are one workspace: one `dax sessions list`, one memory scope (what dax remembered
 of one project is offered in the other's prompt) and one MCP trust.
 Give each its own local port (`ssh -o ExitOnForwardFailure=yes -L 7780:127.0.0.1:7779 other-host`)
 to keep them apart.
@@ -1387,8 +1387,8 @@ A servers workspace is recorded beside the session's own, never as
 it: the header's `dax:servers_workspace` holds its kind, its identity
 (the URL normalised the same way, or a hub's workspace's ref by its
 name) and the names of the servers it offered, and no root or token.
-`-list` and `-resume`, the memory scope and the MCP trust key on the
-session's own workspace alone; `-list` ends a session's line with
+`dax sessions list` and `--resume`, the memory scope and the MCP trust key on the
+session's own workspace alone; `dax sessions list` ends a session's line with
 `servers remote <identity>` when it had one.
 
 ### A workspace that dials in
@@ -1399,14 +1399,14 @@ hosts a hub, and the workspace's host dials out to it
 (agentworkspace's `tunnel`). One WebSocket carries everything, and
 inside it is `remote` unchanged, so the tools, their checks, the
 policy, the project's files, the MCP servers and the record work as
-over `-workspace`; only who dials whom differs.
+over `--workspace`; only who dials whom differs.
 
-| | `-workspace` (`dax workspace -listen`) | `workspace.hub` (`dax workspace -connect`) |
+| | `--workspace` (`dax workspace --listen`) | `workspace.hub` (`dax workspace --connect`) |
 |---|---|---|
 | Who dials | the session dials the workspace | the workspace dials the session's hub |
 | Who listens, and needs a certificate off loopback | the workspace's host | the session's machine |
 | The token | made by `dax workspace` or `$DAX_WORKSPACE_TOKEN`; the session sends it | `$DAX_TUNNEL_TOKEN` at both ends, never sent: each proves it to the other with an HMAC of a nonce the hub issues |
-| What the session may do | `-scopes`, set at the workspace's end; read, write and exec by default | the same |
+| What the session may do | `--scopes`, set at the workspace's end; read, write and exec by default | the same |
 | Its identity | the URL | `http://<name>.tunnel.invalid` |
 
 The session's machine, in your config:
@@ -1424,13 +1424,13 @@ alone, and waits up to `wait` (default 60 seconds) for the workspace
 `name` to connect, printing on standard error what to run on its host:
 
 ```
-workspace.hub: waiting up to 2m0s for workspace build at wss://build.example:7780/tunnel; on its host run: DAX_TUNNEL_TOKEN=... dax workspace -connect wss://build.example:7780/tunnel -name build
+workspace.hub: waiting up to 2m0s for workspace build at wss://build.example:7780/tunnel; on its host run: DAX_TUNNEL_TOKEN=... dax workspace --connect wss://build.example:7780/tunnel --name build
 ```
 
 On the host:
 
 ```sh
-DAX_TUNNEL_TOKEN=... dax workspace -dir ~/src/app -connect wss://build.example:7780/tunnel -name build
+DAX_TUNNEL_TOKEN=... dax workspace --dir ~/src/app --connect wss://build.example:7780/tunnel --name build
 ```
 
 | `workspace.hub.` | |
@@ -1441,21 +1441,21 @@ DAX_TUNNEL_TOKEN=... dax workspace -dir ~/src/app -connect wss://build.example:7
 | `tls_cert`, `tls_key` | the certificate and key (PEM) the hub serves `wss://` with, both or neither |
 | `wait` | how long to wait for the workspace to connect, a Go duration; default `60s`. Past it the session does not start, and the error says what to run on the host |
 
-`hub` is in place of `url`: give one. `-workspace URL` dials that URL
-instead, and `-workspace ""` clears the hub too. Only your config can
+`hub` is in place of `url`: give one. `--workspace URL` dials that URL
+instead, and `--workspace ""` clears the hub too. Only your config can
 name a hub; a project's `.dax/config.json` that sets one is refused,
 and so is `hub` beside an executor or a box. There is no flag form of
 the hub.
 
-`dax workspace -connect` dials `wss://`, verified against the system's
-roots or, with `-tls-ca`, that certificate in their place (as
-`workspace.tls_ca` and `attach -tls-ca`; `-tls-ca` with `ws://` is
+`dax workspace --connect` dials `wss://`, verified against the system's
+roots or, with `--tls-ca`, that certificate in their place (as
+`workspace.tls_ca` and `attach --tls-ca`; `--tls-ca` with `ws://` is
 refused), or `ws://` to a loopback host alone, and follows no redirect. It
 never sends `$DAX_TUNNEL_TOKEN` (see [Proving the hub](#proving-the-hub)),
 takes it out of its environment before the workspace starts any
-process, refuses `-pass-env` naming it, and never prints it. `-scopes` ([Scopes](#scopes),
-as `-listen`'s) is what the session may do there, decided at the
-workspace's end, and `-servers` offers servers through the hub as at
+process, refuses `--pass-env` naming it, and never prints it. `--scopes` ([Scopes](#scopes),
+as `--listen`'s) is what the session may do there, decided at the
+workspace's end, and `--servers` offers servers through the hub as at
 an address: without `exec` the workspace
 starts no process, so bash fails as forbidden, your MCP servers run on
 the session's machine and the project's not at all, as with a token
@@ -1464,7 +1464,7 @@ token as the one name and refuses any other upgrade before it is
 answered (401, with `WWW-Authenticate: Dax-Tunnel realm="dax"`), and a
 request from a web page.
 
-The hub holds its workspace to one `dax workspace -connect` run. Each
+The hub holds its workspace to one `dax workspace --connect` run. Each
 run sends an instance id of its own on every upgrade (random, made once
 for the run, so its redials keep it, and covered by the upgrade's MAC),
 and the hub takes the first that connects with the token: an upgrade
@@ -1482,7 +1482,7 @@ through a tunnel of its own:
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -R 7780:127.0.0.1:7780 build-host &   # here
-DAX_TUNNEL_TOKEN=... dax workspace -connect ws://127.0.0.1:7780/tunnel -name build   # there
+DAX_TUNNEL_TOKEN=... dax workspace --connect ws://127.0.0.1:7780/tunnel --name build   # there
 ```
 
 `ExitOnForwardFailure` makes ssh stop when it cannot take the port
@@ -1498,15 +1498,15 @@ as long as their own bounds allow. One `remote` handler serves every
 connection, so the session's processes there, its MCP servers among
 them, outlive a drop shorter than their lease (30 seconds): a restarted
 hub or a token rotated at the session's end within the lease is dialled
-again, and past it `dax workspace -connect` stops with the refusal. A
+again, and past it `dax workspace --connect` stops with the refusal. A
 first upgrade refused stops it at once, saying so, as does a hub that
 fails the proof or issues no nonce at any dial, first or not, and so
 does, before it has connected, an answer no
 redial would change: a certificate the
-roots (or `-tls-ca`) do not verify, or no hub at the path (404). A hub
+roots (or `--tls-ca`) do not verify, or no hub at the path (404). A hub
 not up yet, a refused connection or a timeout are dialled again. A
 signal stops it, and every process the session started there ends
-first, each wait bounded as `-listen`'s are.
+first, each wait bounded as `--listen`'s are.
 
 On the session's side the hub's connects, drops and refusals are among
 dax's warnings, which the terminal client holds and shows with the
@@ -1517,12 +1517,12 @@ and writes are bounded by their own contexts alone.
 
 The session's header records the workspace as `remote`, with
 `http://<name>.tunnel.invalid` as its ref and the served root as its
-root, and `-list` with your config's hub lists its sessions by that
+root, and `dax sessions list` with your config's hub lists its sessions by that
 name without listening. No `workspace.url` can name that ref (it is
 http to a host that is not loopback), so a served workspace cannot pass
 for one that dialled in. The identity is the name and the root alone:
 two hosts enrolled under one name, each serving a directory at the same
-path, are one workspace, one `-list`, one memory scope and one MCP
+path, are one workspace, one `dax sessions list`, one memory scope and one MCP
 trust, as two machines reached through one URL are, though in turn:
 within one session the hub takes no second host. Give each host a
 name, and a hub, of its own.
@@ -1537,7 +1537,7 @@ are left to the host's lease.
 ### Proving the hub
 
 Neither end sends the token. Before each upgrade `dax workspace
--connect` asks the hub for a nonce, a plain `GET` of the hub's URL
+--connect` asks the hub for a nonce, a plain `GET` of the hub's URL
 (`http://` or `https://` in place of `ws://` or `wss://`), which the
 hub answers with
 
@@ -1559,7 +1559,7 @@ Authorization: Dax-Tunnel nonce="<that nonce>", proof="<hex>"
 ```
 
 where `proof` is HMAC-SHA256, keyed by the token, of
-`dax-tunnel workspace v2`, the workspace's name (`-name`, the hub's
+`dax-tunnel workspace v2`, the workspace's name (`--name`, the hub's
 `name`), the nonce and the instance id, each followed by a zero byte.
 The hub takes it only for a nonce it issued itself, at most 30 seconds
 ago by its own clock (the other host's clock does not matter), and
@@ -1570,7 +1570,7 @@ only once (it holds the nonces it has taken until they expire, at most
 Dax-Hub-Proof: <hex HMAC-SHA256, keyed by the token, of "dax-tunnel hub v2", the name, the nonce and the instance id, each followed by a zero byte>
 ```
 
-which `-connect` checks before it serves a single request.
+which `--connect` checks before it serves a single request.
 
 What that proves, with the hub behind `ssh -o ExitOnForwardFailure=yes
 -R` and another user of the workspace's host taking the port first:
@@ -1582,7 +1582,7 @@ nonce it did not issue). Nor does a proof for one hub replay at another
 that holds the same token: the name, and each hub's own secret, are in
 it (a live relay to another hub of the same name and token is the
 relay case below; give each session's hub its own token, or name).
-Nothing is served to a hub that fails the proof, and `-connect` stops,
+Nothing is served to a hub that fails the proof, and `--connect` stops,
 at the first dial or after a drop alike, at the first 101 that fails
 it, at a nonce answer that rules a session's hub out, and at the third
 upgrade in a row it sent after a nonce that got no answer a hub gives
@@ -1600,15 +1600,15 @@ token while it holds the port (the hub's own host, another forward of
 its own) relays the `GET` and the upgrade at once, passes, and sits
 between the two on a plain connection. And one that fetched nonces
 from the hub while the forward was up, then takes the port after a
-drop, can hand them to `-connect` and replay each upgrade it gets (at
+drop, can hand them to `--connect` and replay each upgrade it gets (at
 most three, above) within that nonce's 30 seconds. The token is not
-exposed either way. So when `-connect` stops at a hub that failed the
+exposed either way. So when `--connect` stops at a hub that failed the
 proof, wait 30 seconds, or restart the session's hub (a new secret, so
 every nonce it issued is unknown), before you bring the forward back;
 rotate `$DAX_TUNNEL_TOKEN` only if it may have leaked some other way. Where the hub is reachable other
 than through the forward, give it `tls_cert` and `tls_key` and dial
-`wss://` with `-tls-ca` naming its CA, whose TLS binds the connection.
-`-connect` says so on standard error each time it dials `ws://`.
+`wss://` with `--tls-ca` naming its CA, whose TLS binds the connection.
+`--connect` says so on standard error each time it dials `ws://`.
 
 ### Limits
 
@@ -1632,12 +1632,12 @@ than through the forward, give it `tls_cert` and `tls_key` and dial
   host a hub for several sessions yet.
 - Through a tunnel: a WebSocket message of at most 64 KiB (each end
   writes under it), at most 1,024 requests at once, and `dax workspace
-  -connect` holds at most 4 sessions, 32 processes and 128 transfers,
+  --connect` holds at most 4 sessions, 32 processes and 128 transfers,
   so no number of open streams starves a renewal. Both ends ping after
   15 seconds without a frame and close the tunnel 15 seconds after an
   unanswered ping, and the host dials again. A process's pipes open
   when the connection dropped fail and are not resumed.
-- `dax workspace -listen` serves at most 256 transfers at once (Execs
+- `dax workspace --listen` serves at most 256 transfers at once (Execs
   and file transfers, agentworkspace's `remote` default since v0.0.6);
   past that a request fails as over its limit until one ends.
 - The server's bounds: a write of at most 32 MiB, a listing of at most
@@ -1668,7 +1668,7 @@ than through the forward, give it `tls_cert` and `tls_key` and dial
   from its directory finds no such file in the sandbox unless you put
   it there.
 - Memory stays on your machine; the sandbox cannot read or write it.
-- A served workspace (`-workspace`, or `workspace.hub` for one that
+- A served workspace (`--workspace`, or `workspace.hub` for one that
   dials in) reconnects only as its lease allows, carries no MCP servers
   a workspace offers of its own, and ends its processes when its
   session is lost (see [its limits](#limits)).
