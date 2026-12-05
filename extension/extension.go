@@ -384,7 +384,7 @@ type Env interface {
 	// reads the person's conversations.
 	SearchScope(ctx context.Context, q *agentsession.Query) error
 	// Caller says whether ctx is an A2A caller's conversation, or one of
-	// its sub-agents' (dax serve -a2a), and names it: who and the
+	// its sub-agents' (dax serve --a2a), and names it: who and the
 	// session that records it. A caller is not the person: an extension
 	// that holds the person's own data beyond the workspace shows a
 	// caller none of it, as dax-memory's store does, which reads empty

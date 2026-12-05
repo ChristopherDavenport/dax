@@ -157,7 +157,7 @@ func TestTheTUIRunsAndDrawsAnExtensionsTool(t *testing.T) {
 	r.waitOutput("rolling out to staging")
 	r.waitOutput("landed: deployed to staging")
 	r.quit()
-	if out := r.pre.String(); !strings.Contains(out, "To resume this session: acme -resume ") {
+	if out := r.pre.String(); !strings.Contains(out, "To resume this session: acme --resume ") {
 		t.Errorf("the resume command is not the program's:\n%s", out)
 	}
 }

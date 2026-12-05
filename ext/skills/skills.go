@@ -1,7 +1,7 @@
 // Package skills is dax-skills, the extension that offers Agent Skills:
 // the project's .dax/skills, the user's ~/.dax/skills and the config's
 // skills_dirs, through the skill tool, with the catalogue in the system
-// prompt. Under -trust-skills a skill the user installed may widen the
+// prompt. Under --trust-skills a skill the user installed may widen the
 // policy with its allowed-tools until the next user message; a
 // repository's never does. It is built only from what package
 // extension offers any extension.
@@ -41,7 +41,7 @@ type Options struct {
 	Dirs []string
 	// Trust lets a skill the user installed (under ~/.dax/skills or
 	// Dirs) widen the policy with its allowed-tools while the model
-	// follows it, until the next user message (-trust-skills).
+	// follows it, until the next user message (--trust-skills).
 	Trust bool
 }
 

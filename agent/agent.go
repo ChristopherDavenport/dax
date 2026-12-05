@@ -233,7 +233,7 @@ type Options struct {
 	// one is skipped.
 	AgentsMDGlobal []string
 	// NoUserAgentsMD leaves UserDir/AGENTS.md out of the chain under
-	// AgentsMD (dax -bare); the repository's files are still read.
+	// AgentsMD (dax --bare); the repository's files are still read.
 	NoUserAgentsMD bool
 	// AgentsMDBudget bounds the bytes of the files AgentsMD reads, the
 	// user's own first: the first file that would take the total past
@@ -254,7 +254,7 @@ type Options struct {
 	// part of its own (PartOneShot), recorded with the instructions, so
 	// it finishes the task rather than ending on a question.
 	OneShot bool
-	// Bare names the sources a bare run (dax -bare) left out, which the
+	// Bare names the sources a bare run (dax --bare) left out, which the
 	// header records as dax.profile so two sessions read as the
 	// configurations they were; nil for a run that is not bare.
 	Bare []string
@@ -262,7 +262,7 @@ type Options struct {
 	// the transcript is folded before a call.
 	Compact int
 	// CompactFrom says where Compact came from, for the header's
-	// dax.context: "flag" (-compact) or "window" (three quarters of
+	// dax.context: "flag" (--compact) or "window" (three quarters of
 	// Window); empty with Compact 0 is "off".
 	CompactFrom string
 	// Window is the context window, in tokens, dax believes the model
@@ -305,12 +305,12 @@ type Options struct {
 	// TrustMCP trusts the set of MCP servers the project's config names
 	// for this workspace, starts them, and records the trust in
 	// MCPTrustFile, so a later session of the project with the same set
-	// starts them without it (-trust-mcp).
+	// starts them without it (--trust-mcp).
 	TrustMCP bool
 	// MCPTrustFile is where the trusted sets are kept; empty is
 	// DefaultMCPTrustFile under DefaultUserDir.
 	MCPTrustFile string
-	// NoMCPTrustFile neither reads nor writes the trust file (dax -bare):
+	// NoMCPTrustFile neither reads nor writes the trust file (dax --bare):
 	// a project's servers start only with TrustMCP, for this session.
 	NoMCPTrustFile bool
 	// MaxReadBytes is the most bytes of a file a tool should read,
@@ -444,7 +444,7 @@ const (
 	PlacedURL Placement = "url"
 	// PlacedOffered is a server the session's workspace offers of its
 	// own: a box host's unit, or a served or tunnelled workspace's
-	// -servers.
+	// --servers.
 	PlacedOffered Placement = "offered"
 	// PlacedServersWorkspace is a server the servers workspace offers
 	// (Options.ServersWorkspace).
@@ -1203,7 +1203,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	_, starts := ws.(workspace.Starter)
 	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP)
 	// Two servers whose tools would be named alike are refused: a rule
-	// for one's tools would be the other's (the -mcp flag's "cli"
+	// for one's tools would be the other's (the --mcp flag's "cli"
 	// beside a configured "cli" among them).
 	for i, a := range servers {
 		for _, b := range servers[i+1:] {
@@ -1271,13 +1271,13 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			if c, ok := model.(compact.Compactor); ok {
 				kopts = append(kopts, agentkit.WithCompactor(c, o.Compact, compact.WithPin(s.tasks.pin)), fold)
 			} else if o.Compact > 0 {
-				return nil, errors.New("-compact-server: this provider has no compaction endpoint")
+				return nil, errors.New("--compact-server: this provider has no compaction endpoint")
 			} else {
 				s.noCompaction()
 			}
 		} else {
 			// The kit asks the summary under the agent's reasoning, which
-			// under -think is effort low. qwen3.5 then spends most of
+			// under --think is effort low. qwen3.5 then spends most of
 			// the summary's output cap reasoning: of three folds of one
 			// transcript, two were asked twice, the summaries were 106
 			// to 649 bytes against 858 to 1,313 at effort none, and they
@@ -1573,7 +1573,7 @@ func (s *Session) resumed(id string) error {
 		fmt.Fprintf(warnings{}, "dax: session was recorded in %s, continuing in %s\n", cwd, where(now))
 	}
 	// So is the servers workspace: the header keeps the one the session
-	// started with, which -list names.
+	// started with, which dax sessions list names.
 	if w := serversResumed(sess.Header(), s.beside); w != "" {
 		fmt.Fprintf(warnings{}, "dax: %s\n", w)
 	}
@@ -1705,7 +1705,7 @@ func held(p agentturn.PendingCall) bool {
 
 // SetModel changes the model name for later runs, with the reasoning
 // fitted to it. The loop leaves the reasoning items another model
-// produced out of the new model's requests, so a switch under -think
+// produced out of the new model's requests, so a switch under --think
 // sends no signature the new model refuses; the recorder writes those
 // requests' responses unhashed.
 //
@@ -1884,7 +1884,7 @@ func (s *Session) Compact(ctx context.Context, instructions string) error {
 	}
 	if err := s.ctl.Compact(ctx, instructions); err != nil {
 		if errors.Is(err, agentkit.ErrNoCompaction) {
-			return fmt.Errorf("compaction is off for this session (-compact 0, or the model's window is not known; give -compact N): %w", err)
+			return fmt.Errorf("compaction is off for this session (--compact 0, or the model's window is not known; give --compact N): %w", err)
 		}
 		return err
 	}
@@ -2079,7 +2079,7 @@ func Project(ctx context.Context, root, id, dir string) (string, error) {
 }
 
 // Import reads an RFC 0001 JSONL session, one an earlier dax wrote,
-// into the store as the session's record, so -list, -resume and -verify
+// into the store as the session's record, so dax sessions list, --resume and dax sessions verify
 // reach it. It returns the session's ID.
 func Import(ctx context.Context, root, path string) (string, error) {
 	f, err := os.Open(path)
@@ -2208,7 +2208,7 @@ func scopeNames(scopes []remote.Scope) string {
 // the workspace's environment, over the process's pipes
 // (mcpworkspace.CommandTransport); in one that cannot, it runs on this
 // machine (mcpTransport), with env as its whole environment. An
-// executor's view is a Starter, so with -executor every such server
+// executor's view is a Starter, so with --executor every such server
 // runs in the executor or not at all, and a restart starts it in the
 // executor again, over the executor's connection of the moment. A
 // server placed on the host (MCPServer.Host) is mcpTransport's alone.
@@ -2421,7 +2421,7 @@ func checkSecretEnv(o Options) error {
 // the config or /mcp add named it: the transport of its first start,
 // and the client's options, which name its tools mcp__<name>__<tool>
 // and start it again when its session ends (a process that exited, or,
-// with -executor, the connection it was started over lost), each
+// with --executor, the connection it was started over lost), each
 // restart reported (mcpRestarted); and m as Info.MCP lists it.
 func (s *Session) mcpStart(ctx context.Context, m MCPServer) (mcp.Transport, []mcpclient.Option, MCPServerInfo, error) {
 	dial, info, err := s.mcpDialOf(m)

@@ -58,35 +58,52 @@ func boxLauncher(s config.BoxSettings, dir string) (argv []string, request json.
 	if err != nil {
 		return nil, nil, err
 	}
+	if argv, err = boxHostCommand(s, dir, "--"); err != nil {
+		return nil, nil, err
+	}
+	return argv, request, nil
+}
+
+// olderBoxLauncher is boxLauncher's command as a dax before the GNU
+// command line spelled it, one dash a flag (`box serve -project DIR`).
+// A session such a dax ran in the box was reached by it, so its
+// address is the one dax sessions list also looks under for the box.
+func olderBoxLauncher(s config.BoxSettings, dir string) ([]string, error) {
+	return boxHostCommand(s, dir, "-")
+}
+
+// boxHostCommand is boxLauncher's command with dash before each of box
+// serve's flags.
+func boxHostCommand(s config.BoxSettings, dir, dash string) ([]string, error) {
 	if s.SSH == nil {
 		b, err := projectBox(dir)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		self, err := box.Self()
 		if err != nil {
-			return nil, nil, fmt.Errorf("box: this dax: %w", err)
+			return nil, fmt.Errorf("box: this dax: %w", err)
 		}
-		argv = []string{self, "box", "serve", "--project", b.Dir}
+		argv := []string{self, "box", "serve", dash + "project", b.Dir}
 		if s.HostConfig != "" {
-			argv = append(argv, "--config", s.HostConfig)
+			argv = append(argv, dash+"config", s.HostConfig)
 		}
-		return argv, request, nil
+		return argv, nil
 	}
 	// The project there: a checkout the box host keeps, by its URL, or a
 	// path, by default the same path as here, which the box host
 	// resolves there.
-	where := []string{"--project", s.Project}
+	where := []string{dash + "project", s.Project}
 	switch {
 	case s.Checkout != nil:
-		where = []string{"--checkout", s.Checkout.URL}
+		where = []string{dash + "checkout", s.Checkout.URL}
 		if s.Checkout.Ref != "" {
-			where = append(where, "--ref", s.Checkout.Ref)
+			where = append(where, dash+"ref", s.Checkout.Ref)
 		}
 	case s.Project == "":
 		b, err := projectBox(dir)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		where[1] = b.Dir
 	}
@@ -94,7 +111,7 @@ func boxLauncher(s config.BoxSettings, dir string) (argv []string, request json.
 	if remote == "" {
 		remote = "dax"
 	}
-	argv = []string{"ssh", "-T", "-o", "BatchMode=yes"}
+	argv := []string{"ssh", "-T", "-o", "BatchMode=yes"}
 	if s.SSH.Port != "" {
 		argv = append(argv, "-p", s.SSH.Port)
 	}
@@ -106,7 +123,7 @@ func boxLauncher(s config.BoxSettings, dir string) (argv []string, request json.
 	// ssh hands the remote command to the login's shell as one line, so
 	// each word is quoted for it.
 	argv = append(argv, "--", target, box.Quote(append([]string{remote, "box", "serve"}, where...)))
-	return argv, request, nil
+	return argv, nil
 }
 
 // ensureBox makes or starts, through c, the box of the project in dir

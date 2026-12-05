@@ -584,7 +584,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	opts.Window, opts.WindowFrom = windowOf(info)
 	// A switch of model sizes the context by the new model's window:
 	// the vendor's, under the user's context_window for it and the
-	// project's. -context-window is the start model's alone, so the
+	// project's. --context-window is the start model's alone, so the
 	// start model's window is the one settled on here.
 	describer := modelinfo.Of(opts.Streamer)
 	if m.Describer == nil {
@@ -609,7 +609,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		opts.Price = agent.Price(cost)
 	}
 	if hasExtension(exts, agents.Name) && m.SubagentName != "" && m.SubagentName != m.Name {
-		// The sub-agents' calls count toward -max-cost too, so their
+		// The sub-agents' calls count toward --max-cost too, so their
 		// model needs a price before anything spends.
 		opts.PricedModels = []string{m.SubagentName}
 	}
@@ -618,7 +618,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	}
 	opts.TrustMCP = s.trustMCP
 	// The policy is always built, so a session in bypassPermissions
-	// (-no-policy's old meaning) can leave it.
+	// (--no-policy's old meaning) can leave it.
 	opts.Policy = &settings.Policy
 	renderers, err := extension.Renderers(wsRoot, exts)
 	if err != nil {
@@ -629,7 +629,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		return err
 	}
 
-	// The front is chosen here: -p prints one answer, otherwise -front
+	// The front is chosen here: -p prints one answer, otherwise --front
 	// names the interactive one. A new front implements the front
 	// interface in front.go and gets a case in selectFront.
 	fi := frontInfo{
@@ -676,7 +676,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 }
 
 // windowsByModel is agent.Options.WindowOf: the window of start, the
-// model the session starts with, as dax settled on it (-context-window
+// model the session starts with, as dax settled on it (--context-window
 // included), and of any other model what the vendor says (describer,
 // nil for none) under the user's and the project's context_window.
 func windowsByModel(describer *modelinfo.Streamer, startName string, start modelinfo.Info, user, proj map[string]int64) func(context.Context, string) (int64, string) {
@@ -718,15 +718,15 @@ func windowsOf(user map[string]int64, model string, window int64) map[string]int
 }
 
 // runList prints the sessions of the project here: this directory's,
-// or with an executor or a served workspace configured (the -executor
-// or -workspace flag or the user's file; a project's can name neither),
+// or with an executor or a served workspace configured (the --executor
+// or --workspace flag or the user's file; a project's can name neither),
 // the project of the workspace the latest session reached at that
 // address recorded. Nothing is started or dialed. A session whose tools
 // ran elsewhere than this machine says where at the end of its line.
 func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f config.Flags) error {
 	// Where the tools act is resolved as a run resolves it (config's
 	// Resolve: the executor, the workspace, then the box, from your file
-	// and the flags), with the same refusals of two together, so -list
+	// and the flags), with the same refusals of two together, so dax sessions list
 	// lists the project a run with these flags would act in.
 	user, err := loadUser(cfgPath)
 	if err != nil {
@@ -742,10 +742,16 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 	}
 	// A box's address is its box host's command, which the settings and
 	// the directory alone make: the one a session in it was reached by.
+	// An older dax spelled that command's flags with one dash, so the
+	// sessions it ran in the box are under that spelling's address.
+	var older []string
 	if bs, err := config.BoxOf(user, f); err != nil {
 		return err
 	} else if bs != nil {
 		if argv, _, err = boxLauncher(*bs, dir); err != nil {
+			return err
+		}
+		if older, err = olderBoxLauncher(*bs, dir); err != nil {
 			return err
 		}
 	}
@@ -760,6 +766,8 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 		ws, sums, err = agent.ListWorkspaceURL(ctx, root, served.Ref())
 	case url != "":
 		ws, sums, err = agent.ListExecutorURL(ctx, root, url)
+	case older != nil:
+		ws, sums, err = listBox(ctx, root, argv, older)
 	case len(argv) > 0:
 		ws, sums, err = agent.ListExecutor(ctx, root, argv)
 	default:
@@ -794,6 +802,37 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 	return err
 }
 
+// listBox is agent.ListExecutor for a box, under both addresses its box
+// host's command has had: argv, this dax's, and older, the one-dash
+// spelling of a dax before the GNU command line. Each address lists
+// the project its latest session recorded; the two lists are merged,
+// each session once, newest first, and the workspace is argv's when
+// both name one, else older's.
+func listBox(ctx context.Context, root string, argv, older []string) (workspace.Descriptor, []agentsession.Summary, error) {
+	ws, sums, err := agent.ListExecutor(ctx, root, argv)
+	if err != nil {
+		return ws, sums, err
+	}
+	ows, osums, err := agent.ListExecutor(ctx, root, older)
+	if ws.Kind == "" {
+		ws = ows
+	}
+	seen := make(map[string]bool, len(sums))
+	for _, s := range sums {
+		seen[s.Header.ID] = true
+	}
+	for _, s := range osums {
+		if !seen[s.Header.ID] {
+			seen[s.Header.ID] = true
+			sums = append(sums, s)
+		}
+	}
+	slices.SortStableFunc(sums, func(a, b agentsession.Summary) int {
+		return b.Header.CreatedAt.Compare(a.Header.CreatedAt)
+	})
+	return ws, sums, err
+}
+
 // loadUser reads the user's file: the one named, which must exist, or
 // the default, which need not.
 func loadUser(userPath string) (config.Layer, error) {
@@ -804,11 +843,11 @@ func loadUser(userPath string) (config.Layer, error) {
 	return config.Load(userPath, false, explicit)
 }
 
-// bareLeftOut is what -bare leaves out of the user's own sources: the
+// bareLeftOut is what --bare leaves out of the user's own sources: the
 // config (and with it its MCP servers, peers and rules), ~/.dax/AGENTS.md,
 // agents_md_global, skills and memory, less those a flag given beside
-// it brings back, each its one source: -config, -agents-md,
-// -agents-md-global, -skills, -memory. The repository's own AGENTS.md
+// it brings back, each its one source: --config, --agents-md,
+// --agents-md-global, --skills, --memory. The repository's own AGENTS.md
 // files and config stay: they are part of the task. Never nil, so a
 // bare run is recorded as one even with every source back.
 func bareLeftOut(given func(string) bool) []string {
@@ -911,7 +950,7 @@ func projectSettings(from string, view workspace.Workspace, user config.Layer, f
 // pass_env names, and less the model's key's variable, keyEnv, and the
 // extensions' secrets (a peer's token_env), whatever their names.
 // executor.pass_env is the executor's launcher's alone and is not here.
-// mcpServersOf are the settings' MCP servers and the -mcp flag's, as
+// mcpServersOf are the settings' MCP servers and the --mcp flag's, as
 // the session takes them.
 func mcpServersOf(s config.Settings, flag string) []agent.MCPServer {
 	var out []agent.MCPServer

@@ -57,7 +57,7 @@ func TestABareSessionLeavesTheUsersAgentsMDOutAndSaysSo(t *testing.T) {
 }
 
 // A bare run neither reads nor writes the MCP trust file in ~/.dax: a
-// project's servers start only with -trust-mcp, for that session alone,
+// project's servers start only with --trust-mcp, for that session alone,
 // whatever the file trusts (#141).
 func TestABareSessionIgnoresTheMCPTrustFile(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "mcp-trust.json")
@@ -86,9 +86,9 @@ func TestABareSessionIgnoresTheMCPTrustFile(t *testing.T) {
 	}
 	before, _ := os.ReadFile(file)
 	if got := trusted(servers, d, false, o.trustFile(), true); len(got) != 2 {
-		t.Errorf("-trust-mcp under -bare started %v", got)
+		t.Errorf("--trust-mcp under --bare started %v", got)
 	}
 	if after, _ := os.ReadFile(file); string(after) != string(before) {
-		t.Error("-trust-mcp under -bare wrote the trust file")
+		t.Error("--trust-mcp under --bare wrote the trust file")
 	}
 }

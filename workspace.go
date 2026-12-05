@@ -596,7 +596,7 @@ func (b *abandonableBody) Close() error {
 }
 
 // identify is ws under the identity dax records (config.WorkspaceRef):
-// its descriptor's ref the URL normalised, so the record, -list, memory
+// its descriptor's ref the URL normalised, so the record, dax sessions list, memory
 // and the MCP trust take spellings of one address as one workspace. It
 // hides nothing ws is: a Starter when ws is, a ServerProvider (the MCP
 // servers the served workspace offers, under the servers scope) when ws
@@ -688,7 +688,7 @@ func (w identifiedStarterServers) StartServer(ctx context.Context, name string, 
 	return w.sp.StartServer(ctx, name, stderr)
 }
 
-// workspaceHTTPClient is the client -workspace (or the setting field
+// workspaceHTTPClient is the client --workspace (or the setting field
 // names, servers_workspace) reaches base with: no Timeout, which would
 // cut the streams, no redirect followed, and for https TLS 1.2 at
 // least, verified against the system's roots or the CA in caFile.

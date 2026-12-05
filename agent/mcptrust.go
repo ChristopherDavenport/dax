@@ -3,7 +3,7 @@ package agent
 // The trust a project's MCP servers need before they start: a
 // repository's config may name servers, which run commands or reach
 // URLs the repository chose, so they start only once the user has
-// trusted that project's exact set (-trust-mcp), recorded here.
+// trusted that project's exact set (--trust-mcp), recorded here.
 
 import (
 	"crypto/sha256"
@@ -33,7 +33,7 @@ type mcpTrustFile struct {
 	Projects []trustedProject `json:"projects"`
 }
 
-// trustedProject is a project, by its workspace (its identity, as -list
+// trustedProject is a project, by its workspace (its identity, as dax sessions list
 // has it), and the hash of the server set trusted for it.
 type trustedProject struct {
 	Workspace recordedWorkspace `json:"workspace"`
@@ -121,7 +121,7 @@ func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string
 	for i, m := range project {
 		names[i] = m.Name
 	}
-	fmt.Fprintf(warnings{}, "dax: not starting the MCP servers this project's config names (%s), since you have not trusted this set for %s; read them in its .dax/config.json and run with -trust-mcp to start them\n", strings.Join(names, ", "), where(d))
+	fmt.Fprintf(warnings{}, "dax: not starting the MCP servers this project's config names (%s), since you have not trusted this set for %s; read them in its .dax/config.json and run with --trust-mcp to start them\n", strings.Join(names, ", "), where(d))
 	return mine
 }
 

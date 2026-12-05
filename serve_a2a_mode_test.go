@@ -32,7 +32,7 @@ func TestAnA2ACallerIsNotUnderTheUsersMode(t *testing.T) {
 		file  string
 	}{
 		{"bash under /mode bypassPermissions", "", policy.ModeBypass, func() *steps { return &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}} }, "PEER"},
-		{"bash started in bypassPermissions (-no-policy)", policy.ModeBypass, "", func() *steps { return &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}} }, "PEER"},
+		{"bash started in bypassPermissions (--no-policy)", policy.ModeBypass, "", func() *steps { return &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}} }, "PEER"},
 		{"write under /mode acceptEdits", "", policy.ModeAcceptEdits, func() *steps {
 			return &steps{parent: [][2]string{{"write", `{"path":"PEER","content":"x"}`}}}
 		}, "PEER"},

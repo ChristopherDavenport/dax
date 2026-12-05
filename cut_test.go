@@ -63,7 +63,7 @@ func geminiCut(t *testing.T, requests *atomic.Int32) openresponses.Streamer {
 }
 
 // An answer the provider cut and its adapter did not continue to the
-// end is cut under -p, exit 7, with the provider's reason in -result's
+// end is cut under -p, exit 7, with the provider's reason in --result's
 // details (#212): Claude's turn still paused (pause_turn) once the
 // adapter's continuations ran out, which used to finish done with what
 // it had, and Gemini's CONTINUATION with no token, which used to fail
@@ -96,7 +96,7 @@ func TestPrintSaysAProvidersCut(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "result.json")
 			f = &printFront{info: frontInfo{Name: "dax", Prompt: "go", Result: path}, in: bufio.NewScanner(strings.NewReader(""))}
 			if err := f.run(t.Context(), again, again); err != nil {
-				t.Fatalf("run with -result: %v", err)
+				t.Fatalf("run with --result: %v", err)
 			}
 			data, err := os.ReadFile(path)
 			if err != nil {

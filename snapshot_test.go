@@ -75,7 +75,7 @@ func snapshotSession(t *testing.T, dir string, streamer openresponses.Streamer) 
 	return sess
 }
 
-// runSnapshot runs prompt under -p with -result and the snapshot set
+// runSnapshot runs prompt under -p with --result and the snapshot set
 // as given, and returns the result and what dax said on standard error.
 func runSnapshot(t *testing.T, sess *agent.Session, on bool, max int64) (runResult, string) {
 	t.Helper()
@@ -160,7 +160,7 @@ func treeOf(t *testing.T, dir string, skip ...string) map[string]string {
 // A -p run in a git tree records the change it left as agenteval's
 // snapshot entry, after the run's last entry: its patch applied to the
 // commit the run started from gives the tree, a new untracked file and
-// a deleted one among it, an ignored file not; -result names the entry,
+// a deleted one among it, an ignored file not; --result names the entry,
 // and the run's env entry names the commit (#191).
 func TestPrintSnapshotReproducesTheTree(t *testing.T) {
 	dir := t.TempDir()
@@ -179,16 +179,16 @@ func TestPrintSnapshotReproducesTheTree(t *testing.T) {
 	}
 	s := got.Snapshot
 	if s == nil || s.Entry == "" || s.Base != base || s.Error != "" || !strings.HasPrefix(s.Digest, "sha256:") || s.Size == 0 {
-		t.Fatalf("-result's snapshot %+v, want the entry with base %s and a digest", s, base)
+		t.Fatalf("--result's snapshot %+v, want the entry with base %s and a digest", s, base)
 	}
 	rec := recordOf(t, sess)
 	snaps, ids := snapshotsOn(rec)
 	r, ok := snaps[s.Entry]
 	if !ok || len(ids) != 1 {
-		t.Fatalf("the record holds snapshots %v, want the one -result names, %s", ids, s.Entry)
+		t.Fatalf("the record holds snapshots %v, want the one --result names, %s", ids, s.Entry)
 	}
 	if r.Digest != s.Digest || agentsession.HashBytes(r.Data) != r.Digest || r.Base != base {
-		t.Errorf("the entry's digest %s, base %s, want -result's %s and %s", r.Digest, r.Base, s.Digest, base)
+		t.Errorf("the entry's digest %s, base %s, want --result's %s and %s", r.Digest, r.Base, s.Digest, base)
 	}
 	// The target is the run's last entry, the one before the snapshot;
 	// what follows the snapshot is the checkouts' env entry at most.
@@ -317,7 +317,7 @@ func TestPrintSnapshotLeavesTheRepositoryAlone(t *testing.T) {
 		t.Errorf("git status after: %q, was %q", after, status)
 	}
 	if got.StartSnapshot == nil || got.StartSnapshot.Base != agent.StartBase+base || got.StartSnapshot.Error != "" {
-		t.Fatalf("-result's start snapshot %+v, want base %s", got.StartSnapshot, agent.StartBase+base)
+		t.Fatalf("--result's start snapshot %+v, want base %s", got.StartSnapshot, agent.StartBase+base)
 	}
 	if got.Snapshot == nil || got.Snapshot.Base != base || got.Snapshot.Digest != got.StartSnapshot.Digest {
 		t.Errorf("a run that changed nothing: final %+v, want the start's patch against %s", got.Snapshot, base)
@@ -339,7 +339,7 @@ func TestPrintSnapshotLeavesTheRepositoryAlone(t *testing.T) {
 }
 
 // No snapshot is written outside a git tree, without a word, nor with
-// -snapshot=false in one, where the env entry still follows the
+// --snapshot=false in one, where the env entry still follows the
 // checkout at the root; a patch over the bound is recorded with its
 // size and no data.
 func TestPrintSnapshotWhenNone(t *testing.T) {
@@ -365,11 +365,11 @@ func TestPrintSnapshotWhenNone(t *testing.T) {
 		sess := snapshotSession(t, dir, &steps{})
 		got, _ := runSnapshot(t, sess, false, 0)
 		if got.Snapshot != nil || got.StartSnapshot != nil {
-			t.Errorf("-snapshot=false: result %+v %+v, want none", got.Snapshot, got.StartSnapshot)
+			t.Errorf("--snapshot=false: result %+v %+v, want none", got.Snapshot, got.StartSnapshot)
 		}
 		rec := recordOf(t, sess)
 		if _, ids := snapshotsOn(rec); len(ids) != 0 {
-			t.Errorf("-snapshot=false: the record holds snapshots %v", ids)
+			t.Errorf("--snapshot=false: the record holds snapshots %v", ids)
 		}
 		// The session still follows the checkout at its root, so the
 		// env entry names its commit, read with the checkout, and the
@@ -381,7 +381,7 @@ func TestPrintSnapshotWhenNone(t *testing.T) {
 			}
 			co := v.Checkout(".")
 			if co == nil || v.VCS == nil || !v.VCS.Dirty || co.VCS == nil || co.VCS.Revision != v.VCS.Revision || co.VCS.Dirty != v.VCS.Dirty {
-				t.Errorf("-snapshot=false: the env entry's vcs %+v, checkout %+v, want the root's checkout, dirty, with the same vcs", v.VCS, co)
+				t.Errorf("--snapshot=false: the env entry's vcs %+v, checkout %+v, want the root's checkout, dirty, with the same vcs", v.VCS, co)
 			}
 		}
 	})
@@ -399,7 +399,7 @@ func TestPrintSnapshotWhenNone(t *testing.T) {
 		// The entry keeps what the patch applies to and how large it
 		// was (agenteval#79): its base the commit, its size the patch's.
 		if r := snaps[s.Entry]; r.Data != nil || r.Error != s.Error || r.Size != s.Size || r.Base == "" || r.Base != s.Base {
-			t.Errorf("the entry %+v, want no data, the error, the size %d and the base -result names (%q)", r, s.Size, s.Base)
+			t.Errorf("the entry %+v, want no data, the error, the size %d and the base --result names (%q)", r, s.Size, s.Base)
 		}
 	})
 }

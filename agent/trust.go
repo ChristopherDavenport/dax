@@ -128,7 +128,7 @@ func agentsMDOptions(ws workspace.Workspace, dir, userDir string, global []strin
 		host = files
 		omitted = append(omitted, refused...)
 	}
-	// An empty userDir leaves the user's own file out (dax -bare).
+	// An empty userDir leaves the user's own file out (dax --bare).
 	var extra []string
 	if userDir != "" {
 		extra = append(extra, filepath.Join(userDir, "AGENTS.md"))

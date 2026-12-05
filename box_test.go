@@ -133,22 +133,22 @@ func TestBoxCommand(t *testing.T) {
 			rules:   "off",
 		},
 		{
-			name:    "up -profile from the box host config",
+			name:    "up --profile from the box host config",
 			args:    []string{"up", "--config", hostCfg, "--profile", "open"},
 			answers: map[string][]string{"ps": {"", "", "running\t\t\n"}},
 			rules:   "on",
 			calls:   [][]string{{"--runtime", "io.containerd.kata.v2"}},
 		},
 		{
-			name:    "up -internet narrows the profile",
+			name:    "up --internet narrows the profile",
 			args:    []string{"up", "--config", hostCfg, "--profile", "open", "--internet", "off"},
 			answers: map[string][]string{"ps": {"", "", "running\t\t\n"}},
 			rules:   "off",
 		},
-		{name: "up -internet widening the profile", args: []string{"up", "--internet", "on"}, err: "tighten.internet on is more than profile default's off"},
-		{name: "up -internet sideways", args: []string{"up", "--internet", "sideways"}, err: "tighten.internet"},
-		{name: "up -profile the box host does not have", args: []string{"up", "--profile", "big"}, err: `profile "big"`},
-		{name: "up -config that is not there", args: []string{"up", "--config", "/nonexistent/box-host.json"}, err: "box host config"},
+		{name: "up --internet widening the profile", args: []string{"up", "--internet", "on"}, err: "tighten.internet on is more than profile default's off"},
+		{name: "up --internet sideways", args: []string{"up", "--internet", "sideways"}, err: "tighten.internet"},
+		{name: "up --profile the box host does not have", args: []string{"up", "--profile", "big"}, err: `profile "big"`},
+		{name: "up --config that is not there", args: []string{"up", "--config", "/nonexistent/box-host.json"}, err: "box host config"},
 		{name: "proxy takes no name", args: []string{"proxy", "x"}, err: "unexpected argument"},
 		{name: "no verb", args: nil, out: "dax box [command]"},
 		{name: "another verb", args: []string{"rm"}, err: `unknown command "rm" for "dax box"`},
@@ -319,10 +319,10 @@ func TestBoxProxyCheck(t *testing.T) {
 	}
 }
 
-// -list in a box lists the sessions run in it, from its address alone:
+// dax sessions list in a box lists the sessions run in it, from its address alone:
 // the box host's command, here or over ssh. The test binary stands in
 // for the box host (it serves as dax execute whatever its arguments),
-// and a stand-in ssh on PATH runs it; -list then finds each session
+// and a stand-in ssh on PATH runs it; dax sessions list then finds each session
 // without starting either.
 func TestListFindsTheBoxsSessions(t *testing.T) {
 	h := home(t)
@@ -361,7 +361,7 @@ func TestListFindsTheBoxsSessions(t *testing.T) {
 	local := r.record(here, nil, "")
 	inBox := r.record(here, launcher(cfg), t.TempDir())
 	overSSH := r.record(here, launcher(sshCfg), t.TempDir())
-	// ssh is gone: -list must not need it.
+	// ssh is gone: dax sessions list must not need it.
 	if err := os.Remove(ssh); err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +382,7 @@ func TestListFindsTheBoxsSessions(t *testing.T) {
 	}
 	on, off := true, false
 	if got := list("", config.Flags{}); !slices.Equal(got, []string{local}) {
-		t.Errorf("-list here = %q, want the local session %q", got, local)
+		t.Errorf("dax sessions list here = %q, want the local session %q", got, local)
 	}
 	// Each address finds its own session: the local box host's and the
 	// ssh one's are two addresses, each the latest of its own workspace.
@@ -391,16 +391,97 @@ func TestListFindsTheBoxsSessions(t *testing.T) {
 		f         config.Flags
 		want      string
 	}{
-		{"-box", "", config.Flags{Box: &on}, inBox},
+		{"--box", "", config.Flags{Box: &on}, inBox},
 		{"the config's box", cfg, config.Flags{}, inBox},
 		{"the config's ssh box", sshCfg, config.Flags{}, overSSH},
 	} {
 		if got := list(tc.cfg, tc.f); !slices.Equal(got, []string{tc.want}) {
-			t.Errorf("-list with %s = %q, want %q", tc.name, got, tc.want)
+			t.Errorf("dax sessions list with %s = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 	if got := list(cfg, config.Flags{Box: &off}); !slices.Equal(got, []string{local}) {
-		t.Errorf("-list -box=false = %q, want %q", got, local)
+		t.Errorf("dax sessions list --box=false = %q, want %q", got, local)
+	}
+}
+
+// A session an older dax ran in a box was reached by its box host's
+// command spelled with one dash a flag (box serve -project DIR), whose
+// address is not this dax's: dax sessions list finds the box's
+// sessions under both, each once, newest first.
+func TestListFindsTheBoxsSessionsAnOlderDaxRecorded(t *testing.T) {
+	h := home(t)
+	bin := t.TempDir()
+	ssh := filepath.Join(bin, "ssh")
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nexec '"+os.Args[0]+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
+	here := t.TempDir()
+	cfg := filepath.Join(h, "box.json")
+	if err := os.WriteFile(cfg, []byte(`{"box":{"host_config":"/etc/box-host.json"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sshCfg := filepath.Join(h, "box-ssh.json")
+	if err := os.WriteFile(sshCfg, []byte(`{"box":{"host":"ssh://me@build:2222","checkout":{"url":"https://git.example/app.git","ref":"main"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	launchers := func(path string) (now, older []string) {
+		t.Helper()
+		user, err := loadUser(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bs, err := config.BoxOf(user, config.Flags{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if now, _, err = boxLauncher(*bs, here); err != nil {
+			t.Fatal(err)
+		}
+		if older, err = olderBoxLauncher(*bs, here); err != nil {
+			t.Fatal(err)
+		}
+		return now, older
+	}
+	now, older := launchers(cfg)
+	if want := strings.Join(now, " "); strings.Join(older, " ") != strings.ReplaceAll(want, " --", " -") {
+		t.Fatalf("the older launcher %q, want %q with one dash a flag", older, now)
+	}
+	sshNow, sshOlder := launchers(sshCfg)
+	if slices.Equal(sshNow, sshOlder) || !strings.Contains(sshOlder[len(sshOlder)-1], "box serve -checkout ") || !strings.HasSuffix(sshOlder[len(sshOlder)-1], " -ref main") {
+		t.Fatalf("the older ssh launcher %q (now %q)", sshOlder, sshNow)
+	}
+
+	// The ssh box's sessions were all recorded by an older dax.
+	overSSH := r.record(here, sshOlder, t.TempDir())
+	// The local box has one of each, in the same box.
+	boxRoot := t.TempDir()
+	before := r.record(here, older, boxRoot)
+	after := r.record(here, now, boxRoot)
+	if err := os.Remove(ssh); err != nil {
+		t.Fatal(err)
+	}
+
+	list := func(cfg string) []string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := runList(context.Background(), &out, r.root, here, cfg, config.Flags{}); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+			if f := strings.Fields(line); len(f) > 2 {
+				ids = append(ids, f[2])
+			}
+		}
+		return ids
+	}
+	if got := list(sshCfg); !slices.Equal(got, []string{overSSH}) {
+		t.Errorf("dax sessions list of the ssh box = %q, want the older dax's session %q", got, overSSH)
+	}
+	if got := list(cfg); !slices.Equal(got, []string{after, before}) {
+		t.Errorf("dax sessions list of the box = %q, want %q then %q, each once", got, after, before)
 	}
 }
 
@@ -416,15 +497,15 @@ func TestBoxRefusalsOnTheCommandLine(t *testing.T) {
 		args  []string
 		wants string
 	}{
-		{[]string{"--box", "--executor", "ssh host dax execute"}, "give -box=false to use this executor"},
-		{[]string{"--box", "--config", cfg}, `give -executor "" to run them in a box`},
-		{[]string{"--box-host", "ssh://build"}, "-box-host goes with -box"},
-		{[]string{"--box-profile", "go"}, "-box-profile goes with -box"},
+		{[]string{"--box", "--executor", "ssh host dax execute"}, "give --box=false to use this executor"},
+		{[]string{"--box", "--config", cfg}, `give --executor "" to run them in a box`},
+		{[]string{"--box-host", "ssh://build"}, "--box-host goes with --box"},
+		{[]string{"--box-profile", "go"}, "--box-profile goes with --box"},
 		{[]string{"--box", "--box-host", "build"}, "box.host"},
-		{[]string{"--box", "--box-profile", "--privileged"}, "-box-profile"},
-		{[]string{"--box-internet", "on"}, "-box-internet goes with -box"},
+		{[]string{"--box", "--box-profile", "--privileged"}, "--box-profile"},
+		{[]string{"--box-internet", "on"}, "--box-internet goes with --box"},
 		{[]string{"--box", "--box-internet", "sideways"}, "want off, on or allow"},
-		{[]string{"sessions", "list", "--box", "--executor", "ssh host dax execute"}, "give -box=false"},
+		{[]string{"sessions", "list", "--box", "--executor", "ssh host dax execute"}, "give --box=false"},
 	} {
 		err := run(context.Background(), sessionArgs(tc.args), p)
 		if err == nil || !strings.Contains(err.Error(), tc.wants) {

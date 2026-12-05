@@ -778,7 +778,7 @@ func sessionLine(si agent.Info) string {
 // resumeLine is what the terminal client leaves on the terminal when it
 // exits, for the program called name.
 func resumeLine(name, id string) string {
-	return "To resume this session: " + view.Clean(name) + " -resume " + view.Clean(id)
+	return "To resume this session: " + view.Clean(name) + " --resume " + view.Clean(id)
 }
 
 // Abandon is for a session that could not be opened after Prepare: the

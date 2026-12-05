@@ -16,7 +16,7 @@ var ErrPeerSearch = errors.New("an A2A caller cannot search this host's conversa
 // call's caller may read, as agentkit's SearchScope asks of a product
 // that serves several principals over one store. The person reads the
 // top-level sessions of this project: those recorded in the workspace
-// the session's tools act in (the identity -list and memory go by),
+// the session's tools act in (the identity dax sessions list and memory go by),
 // not the sub-agents' sessions, which their parents' calls already
 // hold. An A2A caller's conversation, and its sub-agents', reads none:
 // the call fails with ErrPeerSearch before anything is searched.

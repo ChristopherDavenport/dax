@@ -270,7 +270,7 @@ func TestAnA2AConversationIsASessionOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(listed, func(sum agentsession.Summary) bool { return sum.Header.ID == sess.ID() }) {
-		t.Errorf("-list in the project does not show the conversation's session %s", sess.ID())
+		t.Errorf("dax sessions list in the project does not show the conversation's session %s", sess.ID())
 	}
 }
 
@@ -386,7 +386,7 @@ func TestTheA2ATokenReachesOnlyA2A(t *testing.T) {
 	}
 }
 
-// -a2a-url names the endpoint on the card, as behind a proxy that ends
+// --a2a-url names the endpoint on the card, as behind a proxy that ends
 // TLS; without it, served over TLS, the card names https at the origin
 // reached.
 func TestTheCardNamesWhereServeIsReached(t *testing.T) {
@@ -395,10 +395,10 @@ func TestTheCardNamesWhereServeIsReached(t *testing.T) {
 	})
 	_, body, _ := get(t, http.DefaultClient, behind.url+a2asrv.WellKnownAgentCardPath, behind.a2aToken(), nil)
 	if got := cardOf(t, body).URL; got != "https://agent.example/dax"+a2aPath {
-		t.Errorf("with -a2a-url the card names %q", got)
+		t.Errorf("with --a2a-url the card names %q", got)
 	}
 	if !strings.Contains(behind.out.String(), "a2a: https://agent.example/dax"+a2aPath) {
-		t.Errorf("dax serve's lines do not name -a2a-url:\n%s", behind.out.String())
+		t.Errorf("dax serve's lines do not name --a2a-url:\n%s", behind.out.String())
 	}
 
 	cert, key := selfSigned(t)
@@ -415,7 +415,7 @@ func TestTheCardNamesWhereServeIsReached(t *testing.T) {
 	}
 }
 
-// -a2a-url is https, or http to loopback, with a host and nothing a
+// --a2a-url is https, or http to loopback, with a host and nothing a
 // URL could hide in.
 func TestTheA2AURLIsChecked(t *testing.T) {
 	for _, tc := range []struct {
@@ -714,7 +714,7 @@ func TestAnA2AQuestionNeedsAnAttachedView(t *testing.T) {
 }
 
 // A sub-agent's call the policy asks about, in an A2A conversation, is
-// put to a view attached to the served session, with -a2a-escalate as
+// put to a view attached to the served session, with --a2a-escalate as
 // without, since front/a2a puts only the model's own calls to the
 // caller; with no view attached it is refused at once and the sub-agent
 // told so.
@@ -725,8 +725,8 @@ func TestASubagentsQuestionInAnA2AConversationNeedsAView(t *testing.T) {
 	}{
 		{"no view attached", false, false},
 		{"a view attached", false, true},
-		{"a view attached, under -a2a-escalate", true, true},
-		{"no view attached, under -a2a-escalate", true, false},
+		{"a view attached, under --a2a-escalate", true, true},
+		{"no view attached, under --a2a-escalate", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &steps{
@@ -980,7 +980,7 @@ func TestTheConversationsDirectoryIsOneServes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newA2APeers(rig.sess, a2aOptions{dir: dir, tokens: map[string]string{aliceToken: "alice"}, stop: t.Context()}); err == nil || !strings.Contains(err.Error(), "another dax serve -a2a keeps its conversations in "+dir) {
+	if _, err := newA2APeers(rig.sess, a2aOptions{dir: dir, tokens: map[string]string{aliceToken: "alice"}, stop: t.Context()}); err == nil || !strings.Contains(err.Error(), "another dax serve --a2a keeps its conversations in "+dir) {
 		t.Errorf("a second serve on the directory: %v, want refused", err)
 	}
 	left := filepath.Join(dir, "conversations", ".tmp-123")
@@ -1051,7 +1051,7 @@ func TestServeRefusesAnA2ATokenThatIsServes(t *testing.T) {
 // Only a lock another holds is another dax serve's: any other error,
 // as a file system without locks gives, is said as itself.
 func TestALockErrorIsSaidAsItIs(t *testing.T) {
-	if err := lockError("/d", lockResult(syscall.EWOULDBLOCK)); !strings.Contains(err.Error(), "another dax serve -a2a keeps its conversations in /d") {
+	if err := lockError("/d", lockResult(syscall.EWOULDBLOCK)); !strings.Contains(err.Error(), "another dax serve --a2a keeps its conversations in /d") {
 		t.Errorf("a held lock: %v", err)
 	}
 	err := lockError("/d", lockResult(syscall.ENOLCK))
@@ -1182,7 +1182,7 @@ func TestAnUnansweredQuestionWaitsUntilTheCallerGivesUp(t *testing.T) {
 	}
 }
 
-// With -a2a-escalate a call the policy asks about goes to the caller:
+// With --a2a-escalate a call the policy asks about goes to the caller:
 // the task waits for input with the call and the policy's reason, and
 // the caller's approval, under its principal, runs it or refuses it.
 func TestAnEscalatedQuestionGoesToTheCaller(t *testing.T) {
@@ -1310,7 +1310,7 @@ func TestACanceledEscalationIsSettled(t *testing.T) {
 	}
 }
 
-// Without -a2a dax serve mounts no A2A; with it, the endpoint is
+// Without --a2a dax serve mounts no A2A; with it, the endpoint is
 // and the card are behind the A2A token.
 func TestServeMountsA2AOnlyWhenAsked(t *testing.T) {
 	get := func(t *testing.T, url, token string) int {
@@ -1328,32 +1328,32 @@ func TestServeMountsA2AOnlyWhenAsked(t *testing.T) {
 	}
 	plain := startServe(t, &steps{}, policy.Rules{})
 	if code := get(t, plain.url+a2asrv.WellKnownAgentCardPath, ""); code != http.StatusNotFound {
-		t.Errorf("without -a2a, the card = %d, want 404", code)
+		t.Errorf("without --a2a, the card = %d, want 404", code)
 	}
 	if code := get(t, plain.url+a2aPath, plain.token); code != http.StatusNotFound {
-		t.Errorf("without -a2a, %s = %d, want 404", a2aPath, code)
+		t.Errorf("without --a2a, %s = %d, want 404", a2aPath, code)
 	}
 	if strings.Contains(plain.out.String(), "a2a:") {
-		t.Errorf("without -a2a dax serve said %q", plain.out.String())
+		t.Errorf("without --a2a dax serve said %q", plain.out.String())
 	}
 
 	dir := t.TempDir()
 	s := startServeFront(t, &steps{}, policy.Rules{}, nil, func(f *serveFront) { f.a2a, f.a2aDir = true, dir })
 	if code := get(t, s.url+a2asrv.WellKnownAgentCardPath, ""); code != http.StatusUnauthorized {
-		t.Errorf("with -a2a, the card without the token = %d, want 401", code)
+		t.Errorf("with --a2a, the card without the token = %d, want 401", code)
 	}
 	if code := get(t, s.url+a2asrv.WellKnownAgentCardPath, s.a2aToken()); code != http.StatusOK {
-		t.Errorf("with -a2a, the card with the A2A token = %d, want 200", code)
+		t.Errorf("with --a2a, the card with the A2A token = %d, want 200", code)
 	}
 	if code := get(t, s.url+a2aPath, ""); code != http.StatusUnauthorized {
-		t.Errorf("with -a2a, %s without the token = %d, want 401", a2aPath, code)
+		t.Errorf("with --a2a, %s without the token = %d, want 401", a2aPath, code)
 	}
 	if want := "a2a: " + s.url + a2aPath; !strings.Contains(s.out.String(), want) {
 		t.Errorf("dax serve's lines lack %q:\n%s", want, s.out.String())
 	}
 }
 
-// A dax whose config names another dax serve -a2a as a peer calls it,
+// A dax whose config names another dax serve --a2a as a peer calls it,
 // through a tunnel to it, as from another machine: the peer's tool
 // reaches the served agent, its reply is the call's output, the
 // caller's record holds the peer link, and the served side records the
@@ -1428,7 +1428,7 @@ func TestADaxCallsAServedDax(t *testing.T) {
 	}
 }
 
-// A dax that calls a served dax -a2a-escalate answers the call the
+// A dax that calls a served dax --a2a-escalate answers the call the
 // served side's policy escalates (#83): the question goes to the
 // caller's person, its answer goes back on the same task, an approval
 // runs the call and a refusal's note reaches the served side, and the

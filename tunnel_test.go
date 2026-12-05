@@ -182,7 +182,7 @@ func TestConnectingAWorkspaceRefuses(t *testing.T) {
 // workspace: files and processes are the served directory's, the banner
 // names it through the hub, neither end prints the token, and stopping
 // the workspace's end ends the process the session started there,
-// within a bounded wait. -list then finds the session by the hub's
+// within a bounded wait. dax sessions list then finds the session by the hub's
 // name in the config, listening on nothing.
 func TestAWorkspaceConnectsToTheSessionsHub(t *testing.T) {
 	h := home(t)
@@ -230,7 +230,7 @@ func TestAWorkspaceConnectsToTheSessionsHub(t *testing.T) {
 		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 	}
 
-	// A session through it, recorded for -list.
+	// A session through it, recorded for dax sessions list.
 	root := filepath.Join(t.TempDir(), "sessions")
 	here := t.TempDir()
 	sess, err := agent.New(t.Context(), agent.Options{Streamer: &echo.Adapter{}, Model: "echo", Dir: here, Root: root, UserDir: t.TempDir(), Workspace: ws})
@@ -267,7 +267,7 @@ func TestAWorkspaceConnectsToTheSessionsHub(t *testing.T) {
 	}
 	hub.Close()
 
-	// -list: the config's hub names an address this test holds, which
+	// dax sessions list: the config's hub names an address this test holds, which
 	// a listing that listened could not take.
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -281,12 +281,12 @@ func TestAWorkspaceConnectsToTheSessionsHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(out.String()); !strings.Contains(got, id) || !strings.HasSuffix(got, "  remote http://build.tunnel.invalid:"+dir) {
-		t.Errorf("-list with the config's hub: %q", got)
+		t.Errorf("dax sessions list with the config's hub: %q", got)
 	}
 	write(t, cfg, `{"workspace":{"hub":{"listen":"`+busy.Addr().String()+`","name":"other"}}}`)
 	out.Reset()
 	if err := runList(context.Background(), &out, root, here, cfg, config.Flags{}); err != nil || strings.Contains(out.String(), id) {
-		t.Errorf("-list with another name: %q, %v", out.String(), err)
+		t.Errorf("dax sessions list with another name: %q, %v", out.String(), err)
 	}
 }
 

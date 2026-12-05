@@ -9,7 +9,7 @@ import (
 )
 
 // The permission modes: the same rules, made stricter or looser as a
-// whole, which the user picks at start (-mode, policy.default_mode) and
+// whole, which the user picks at start (--mode, policy.default_mode) and
 // changes in the session (/mode, Shift-Tab). A deny rule, whoever's,
 // holds in every mode.
 const (
@@ -43,8 +43,8 @@ var Modes = []string{ModeDefault, ModeAcceptEdits, ModePlan, ModeDontAsk, ModeBy
 
 // Cycle are the modes Shift-Tab cycles through, in order. Bypass is
 // not among them: one key must not turn every ask off, so it is
-// reached only by its name (/mode bypassPermissions, -mode,
-// -no-policy).
+// reached only by its name (/mode bypassPermissions, --mode,
+// --no-policy).
 var Cycle = []string{ModeDefault, ModeAcceptEdits, ModePlan, ModeDontAsk}
 
 // strictness orders the modes, the strictest last: a project's
@@ -120,7 +120,7 @@ func shape(m string, p agentpolicy.Policy) agentpolicy.Policy {
 	case ModeBypass:
 		// The asks become allows, their carve-outs dropped, and the
 		// default allows whatever the fallback: what no deny rule
-		// refuses runs, as -no-policy's session did, a fallback "deny"
+		// refuses runs, as --no-policy's session did, a fallback "deny"
 		// (the user's or a project's) included.
 		for _, r := range p.Ask {
 			if _, carve := r.CarveOut(); !carve {

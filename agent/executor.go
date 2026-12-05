@@ -28,7 +28,7 @@ import (
 // extension in this process; it decides each call under its own policy
 // and sends it there. It is exported so that a program built on dax
 // can start its session against a sandbox as dax's command line does
-// with -executor. The caller closes it, after the session.
+// with --executor. The caller closes it, after the session.
 type Executor struct {
 	r    *executor.Remote
 	view *executorView
@@ -176,7 +176,7 @@ func connectExecutor(ctx context.Context, dial executor.Dialer, o executor.Conne
 	if err != nil {
 		return nil, err
 	}
-	// The view is the project's identity, which the header, -list,
+	// The view is the project's identity, which the header, dax sessions list,
 	// memory, trust and grants go by: the ref, or the project the
 	// executor names beside it (a box's name beside its image's
 	// digest). The env entry records the descriptor as served.

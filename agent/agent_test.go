@@ -141,7 +141,7 @@ func confirmPolicy(t *testing.T) *policy.Settings {
 	return &policy.Settings{Builtin: true, Fallback: "ask"}
 }
 
-// withAgents adds dax-agents to o, as -agents does, on the sub-agent
+// withAgents adds dax-agents to o, as --agents does, on the sub-agent
 // model sub (empty: the main model).
 func withAgents(o Options, sub string) Options {
 	o.Extensions = append(slices.Clone(o.Extensions), agents.New(agents.Options{Model: sub}))
@@ -149,7 +149,7 @@ func withAgents(o Options, sub string) Options {
 }
 
 // trustSkills replaces o's dax-skills with one that trusts the user's
-// skills, as -trust-skills does.
+// skills, as --trust-skills does.
 func trustSkills(o Options) Options {
 	o.Extensions = slices.Clone(o.Extensions)
 	for i, e := range o.Extensions {
@@ -634,7 +634,7 @@ func TestASummaryIsAskedWithoutReasoning(t *testing.T) {
 		}
 		for _, r := range model.reasoning {
 			if r.Effort != openresponses.ReasoningEffortNone {
-				t.Errorf("-think=%v: a summary was asked with reasoning %+v, want effort none", think, r)
+				t.Errorf("--think=%v: a summary was asked with reasoning %+v, want effort none", think, r)
 			}
 		}
 	}

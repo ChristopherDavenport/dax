@@ -8,7 +8,7 @@ import (
 )
 
 // A switch of model takes the window of the model it switches to: the
-// start model's is the one dax settled on, -context-window included;
+// start model's is the one dax settled on, --context-window included;
 // another's is the user's context_window for it, lowered by the
 // project's, and unknown without either or a vendor (#207).
 func TestASwitchTakesTheNewModelsWindow(t *testing.T) {

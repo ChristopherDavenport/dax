@@ -13,7 +13,7 @@ import (
 // resumed on another machine, or in a new container, says it moved,
 // though the root is the same path; a header from before records
 // neither and compares by kind, ref and root. The project's identity,
-// which -list goes by, is still kind, ref and root (review M2).
+// which dax sessions list goes by, is still kind, ref and root (review M2).
 func TestAResumeOnAnotherMachineSaysSo(t *testing.T) {
 	d := workspace.Descriptor{Kind: workspace.KindLocal, Root: "/src/p", Host: "a"}
 	for _, tc := range []struct {

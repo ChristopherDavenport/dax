@@ -408,7 +408,7 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
 	}
 	b.Image, b.ID = c.running(ctx, spec.Name)
 	if spec.Rules.Internet == InternetOff {
-		c.notice(fmt.Sprintf("box %s has no internet; a box host profile with internet (-box-profile) opens it", spec.Name))
+		c.notice(fmt.Sprintf("box %s has no internet; a box host profile with internet (--box-profile) opens it", spec.Name))
 	}
 	if b.Guard == GuardOn {
 		c.notice(fmt.Sprintf("box %s: the repository is read-only in this box (box.confine workspace); commit outside it", spec.Name))

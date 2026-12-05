@@ -25,7 +25,7 @@ import (
 // server, holding a secret, is connected as mcp__p__<tool>, redacted,
 // while the file tools and bash act in the session's workspace and
 // touch nothing of the servers workspace's directory; the header names
-// it by its identity and the servers it offered, and -list's
+// it by its identity and the servers it offered, and dax sessions list's
 // ServersWorkspaceOf reads that back.
 func TestAServersWorkspaceBesideTheSessions(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")

@@ -273,7 +273,7 @@ func sessionGrantsOf(path []agentsession.Entry, target string) []string {
 
 // ownGrantsHeld activates again the grants of the sub-agent's own scope
 // on ctx (extension.WithOwnGrants) when the engine no longer holds them:
-// under skill grants (-trust-skills) agentkit ends every child scope at
+// under skill grants (--trust-skills) agentkit ends every child scope at
 // each new message of the person's, while the person's "yes, always"
 // to the sub-agent lasts the session. The child's policy calls it
 // before each decision.
@@ -401,7 +401,7 @@ func ruleString(r agentpolicy.Rule) string {
 func DefaultGrantsFile(dir string) string { return filepath.Join(dir, "grants.json") }
 
 // grantsFile is where o's saved grants are, "" for none: a session with
-// no user directory (-bare) keeps none.
+// no user directory (--bare) keeps none.
 func (o Options) grantsFile() string {
 	if o.UserDir == "" || o.Bare != nil {
 		return ""
@@ -410,7 +410,7 @@ func (o Options) grantsFile() string {
 }
 
 // grantsFileData is the grants file: per project, by its workspace (its
-// identity, as -list has it), the allow rules kept for it.
+// identity, as dax sessions list has it), the allow rules kept for it.
 type grantsFileData struct {
 	Projects []savedGrants `json:"projects"`
 }

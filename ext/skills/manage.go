@@ -41,7 +41,7 @@ type approvals struct {
 }
 
 // Approval is what Approve approved: the skill's frontmatter digest and
-// the allowed-tools it grants under -trust-skills.
+// the allowed-tools it grants under --trust-skills.
 type Approval struct {
 	Digest       string
 	AllowedTools string
@@ -57,7 +57,7 @@ var skillName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 func validName(name string) bool { return len(name) <= 64 && skillName.MatchString(name) }
 
 // Approve lets the learned skill name grant its allowed-tools under
-// -trust-skills, as it is now: it records the digest of the skill's
+// --trust-skills, as it is now: it records the digest of the skill's
 // frontmatter (agentskill's FrontmatterSHA256) in the user's approvals
 // file, so a later change to the frontmatter, its allowed-tools
 // included, needs approving again. It returns what was approved. Only

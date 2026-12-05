@@ -1,8 +1,8 @@
 package dax
 
 // This file is how -p tells its caller the way its run ended: an exit
-// status per end reason, -timeout, and -result's JSON, which names the
-// snapshot entries -snapshot recorded.
+// status per end reason, --timeout, and --result's JSON, which names the
+// snapshot entries --snapshot recorded.
 
 import (
 	"context"
@@ -75,7 +75,7 @@ func endReason(end *agentturn.RunEnd) string {
 	return string(end.Reason)
 }
 
-// timeoutError is -timeout's cause: the run's context ends with it, so
+// timeoutError is --timeout's cause: the run's context ends with it, so
 // the run's end, and the record, say the run was aborted at the
 // deadline rather than "context canceled".
 type timeoutError struct{ d time.Duration }
@@ -109,7 +109,7 @@ func (r *runUsage) total() resultUsage {
 	return r.u
 }
 
-// runResult is what -result writes: the run's end as the record has it
+// runResult is what --result writes: the run's end as the record has it
 // (reason, as endReason names it, cause, error, the calls left
 // pending, and for a stop the provider made its refusal and details),
 // the session it is recorded in, the status -p would have exited with,
@@ -130,7 +130,7 @@ type runResult struct {
 	Exit       int                              `json:"exit"`
 	Usage      resultUsage                      `json:"usage"`
 	// Snapshot names the entry that records the workspace's change
-	// when the run ended (-snapshot), and StartSnapshot the one that
+	// when the run ended (--snapshot), and StartSnapshot the one that
 	// records the change already there when it started, for a tree
 	// that was dirty; absent when none was recorded.
 	Snapshot      *resultSnapshot `json:"snapshot,omitempty"`
@@ -142,7 +142,7 @@ type runResult struct {
 	CheckoutSnapshots []*resultSnapshot `json:"checkout_snapshots,omitempty"`
 }
 
-// resultSnapshot is a snapshot entry as -result names it: its ID in the
+// resultSnapshot is a snapshot entry as --result names it: its ID in the
 // session, the base its patch applies to, the patch's digest and size,
 // or why it holds no patch.
 type resultSnapshot struct {
@@ -175,7 +175,7 @@ type resultUsage struct {
 	OutputTokens int `json:"output_tokens"`
 }
 
-// writeResult writes -result's file, private to the user, as the rest
+// writeResult writes --result's file, private to the user, as the rest
 // of what dax writes about a session is.
 func writeResult(path, session string, end *agentturn.RunEnd, usage resultUsage, snaps *agent.Snapshots) error {
 	r := runResult{Session: session, Reason: endReason(end), Cause: string(end.Cause), Refusal: end.Refusal, Incomplete: end.Incomplete, Pending: []resultCall{}, Exit: exitStatus(end), Usage: usage}

@@ -6,7 +6,7 @@ import (
 )
 
 // The permission mode: the user's default_mode, a project's only when
-// stricter, the -mode flag over both, -no-policy its old name.
+// stricter, the --mode flag over both, --no-policy its old name.
 func TestTheModesPrecedence(t *testing.T) {
 	user := func(m string) Layer {
 		l, err := Parse([]byte(`{"policy":{"default_mode":"`+m+`"}}`), "/u/config.json", false)
@@ -36,7 +36,7 @@ func TestTheModesPrecedence(t *testing.T) {
 		{"a project's default over the user's bypass", []Layer{user("bypassPermissions"), project("default")}, Flags{}, "default"},
 		{"a project's default is not stricter than dontAsk", []Layer{user("dontAsk"), project("default")}, Flags{}, "dontAsk"},
 		{"the flag over both", []Layer{user("acceptEdits"), project("dontAsk")}, Flags{Mode: mode("bypassPermissions")}, "bypassPermissions"},
-		{"-no-policy", nil, Flags{NoPolicy: true}, "bypassPermissions"},
+		{"--no-policy", nil, Flags{NoPolicy: true}, "bypassPermissions"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, err := Resolve(tc.layers, tc.flags, "")
@@ -82,12 +82,12 @@ func TestTheModesPrecedence(t *testing.T) {
 		t.Errorf("paths %q %q, %v", s.Policy.UserPath, s.Policy.ProjectPath, err)
 	}
 	if _, err := Resolve(nil, Flags{Mode: mode("dontask")}, ""); err != nil {
-		t.Errorf("-mode dontask: %v", err)
+		t.Errorf("--mode dontask: %v", err)
 	}
-	if _, err := Resolve(nil, Flags{Mode: mode("x")}, ""); err == nil || !strings.Contains(err.Error(), "-mode") {
-		t.Errorf("-mode x: %v", err)
+	if _, err := Resolve(nil, Flags{Mode: mode("x")}, ""); err == nil || !strings.Contains(err.Error(), "--mode") {
+		t.Errorf("--mode x: %v", err)
 	}
 	if _, err := Resolve(nil, Flags{Mode: mode("default"), NoPolicy: true}, ""); err == nil {
-		t.Error("-no-policy with -mode was taken")
+		t.Error("--no-policy with --mode was taken")
 	}
 }

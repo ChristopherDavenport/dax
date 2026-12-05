@@ -92,14 +92,14 @@ var commandList = []commandSpec{
 	{name: "/session", help: "the session's ID and where it is kept"},
 	{name: "/new", help: "a new session, keeping the model, reasoning, mode and /mcp add servers"},
 	{name: "/clear", help: "the same as /new"},
-	{name: "/name", args: "<text>", help: "name this session; -list and /resume show it"},
+	{name: "/name", args: "<text>", help: "name this session; dax sessions list and /resume show it"},
 	{name: "/resume", args: "[n|ID|name]", help: "this project's sessions, newest first; with one, continue it here", live: otherSessions},
 	{name: "/mcp", help: "the MCP servers, where each runs and what it is for"},
 	{name: "/mcp", sub: "add", args: "<name> <command>", help: "start an MCP server; its tools from the next prompt"},
 	{name: "/mcp", sub: "remove", args: "<label>", help: "stop an MCP server", live: addedServers},
 	{name: "/mode", args: "[name]", help: "the permission mode, or switch to default, acceptEdits, plan, dontAsk or bypassPermissions", values: policy.Modes},
 	{name: "/permissions", help: "the rules in force, where each came from, the mode and the grants"},
-	{name: "/skills", sub: "approve", args: "<name>", help: "let a skill the model wrote grant its allowed-tools under -trust-skills", live: learnedSkills},
+	{name: "/skills", sub: "approve", args: "<name>", help: "let a skill the model wrote grant its allowed-tools under --trust-skills", live: learnedSkills},
 	{name: "/memory", sub: "undo", help: "revert the latest background memory pass's changes; again for the pass before"},
 	{name: "/compact", args: "[instructions]", help: "fold the conversation at the next request, keeping what you say"},
 	{name: "/port", args: "<port>", help: "reach a port where the tools act from this machine's loopback"},
@@ -873,7 +873,7 @@ type userDirer interface{ UserDir() string }
 
 // skillsCommand is /skills approve NAME: the person approves a skill
 // the model wrote (dax-skills' skill_manage), as its frontmatter is now,
-// so its allowed-tools grant under -trust-skills.
+// so its allowed-tools grant under --trust-skills.
 func skillsCommand(ctl agent.Controls, arg string) (commandResult, error) {
 	sub, name, _ := strings.Cut(arg, " ")
 	name = strings.TrimSpace(name)
@@ -892,5 +892,5 @@ func skillsCommand(ctl agent.Controls, arg string) (commandResult, error) {
 	if tools == "" {
 		tools = "none"
 	}
-	return commandResult{out: fmt.Sprintf("[approved the skill %s as it is now (%s); allowed-tools: %s, granted under -trust-skills at its next read; a change to its frontmatter needs approving again]", name, a.Digest, tools)}, nil
+	return commandResult{out: fmt.Sprintf("[approved the skill %s as it is now (%s); allowed-tools: %s, granted under --trust-skills at its next read; a change to its frontmatter needs approving again]", name, a.Digest, tools)}, nil
 }

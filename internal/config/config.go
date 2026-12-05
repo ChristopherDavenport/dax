@@ -126,7 +126,7 @@ type Config struct {
 	// only below what your config leaves them.
 	AgentsMDBudget int64 `json:"agents_md_budget,omitempty"`
 	// SnapshotMaxBytes is the most bytes of a snapshot's patch -p's
-	// run-end snapshot keeps (-snapshot): a patch past it is recorded
+	// run-end snapshot keeps (--snapshot): a patch past it is recorded
 	// with its size and no data. 0 is DefaultSnapshotMaxBytes. The user
 	// sets it; a project cannot, since a raised bound puts more of the
 	// tree into every session.
@@ -137,7 +137,7 @@ type Config struct {
 	// MCPServers are MCP servers, by name; the name is the prefix of
 	// their tools, mcp__<name>__<tool>. A project's file may name them,
 	// but they start only once the user trusts the project's set
-	// (-trust-mcp).
+	// (--trust-mcp).
 	MCPServers map[string]MCPServer `json:"mcp_servers,omitempty"`
 	// MaxReadBytes is the most bytes of a file the read tool scans and
 	// the edit tool will rewrite; default 2 MiB.
@@ -174,7 +174,7 @@ type Config struct {
 	Executor *Executor `json:"executor,omitempty"`
 	// Box runs the tools in a box: a container dax keeps for the
 	// project, under gVisor by default, reached as an executor. Its
-	// presence is -box's default. The user sets it; a project cannot,
+	// presence is --box's default. The user sets it; a project cannot,
 	// for the reason it cannot set executor.
 	Box *Box `json:"box,omitempty"`
 	// Workspace runs the tools here against a workspace served
@@ -194,7 +194,7 @@ type Config struct {
 	// ServersWorkspaces are more servers workspaces, by name, each as
 	// servers_workspace is and with a token variable of its own: a
 	// session reaches several hosts' secret-holding servers, each served
-	// alone. A name is a DNS label, the one the record, -list and
+	// alone. A name is a DNS label, the one the record, dax sessions list and
 	// messages give it; "servers" is servers_workspace's. The user sets
 	// them; a project cannot.
 	ServersWorkspaces map[string]*Workspace `json:"servers_workspaces,omitempty"`
@@ -313,7 +313,7 @@ type WorkspaceHub struct {
 	// TLSCert and TLSKey are given. Its upgrade path is TunnelPath.
 	Listen string `json:"listen"`
 	// Name is the workspace's name, a DNS label (agentworkspace's
-	// tunnel.ValidName): its identity in the record, -list and memory.
+	// tunnel.ValidName): its identity in the record, dax sessions list and memory.
 	Name string `json:"name"`
 	// TokenEnv names the variable holding the token that enrolls the
 	// workspace as Name; default DAX_TUNNEL_TOKEN. The token itself
@@ -376,7 +376,7 @@ type WorkspaceSettings struct {
 	URL, TokenEnv, TLSCA string
 	Hub                  *HubSettings
 	// Field is what messages call the setting: empty for the session's
-	// workspace (workspace, -workspace), ServersField for the servers
+	// workspace (workspace, --workspace), ServersField for the servers
 	// workspace.
 	Field string
 }
@@ -390,7 +390,7 @@ const ServersField = "servers_workspace"
 const ServersWorkspacesField = "servers_workspaces"
 
 // ServersName is the name servers_workspace goes by beside the
-// servers_workspaces entries: in the record, -list and messages.
+// servers_workspaces entries: in the record, dax sessions list and messages.
 const ServersName = "servers"
 
 // serversName is a servers_workspaces entry's name: a DNS label.
@@ -405,16 +405,16 @@ func (w WorkspaceSettings) Name() string {
 	return "workspace"
 }
 
-// Flag is the flag that gives w's URL: -workspace, or
-// -servers-workspace.
+// Flag is the flag that gives w's URL: --workspace, or
+// --servers-workspace.
 func (w WorkspaceSettings) Flag() string {
 	if w.Field == ServersField {
-		return "-servers-workspace"
+		return "--servers-workspace"
 	}
 	if strings.HasPrefix(w.Field, ServersWorkspacesField+".") {
 		return w.Field
 	}
-	return "-workspace"
+	return "--workspace"
 }
 
 // Ref is the identity the workspace is recorded and listed by: the
@@ -985,7 +985,7 @@ var mcpName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 // underscore, which is what joins the server's name to a tool's in
 // mcp__<server>__<tool>: a server a__b would otherwise be
 // indistinguishable from server a with a tool b__x.
-// MCPFlagName is the name of the server the -mcp flag starts, a name of
+// MCPFlagName is the name of the server the --mcp flag starts, a name of
 // the user's like any in their config.
 const MCPFlagName = "cli"
 
@@ -1339,7 +1339,7 @@ func CheckWorkspaceURL(field, s string) error {
 		return fmt.Errorf("%s %q: a query or fragment; give the workspace's address alone", field, s)
 	}
 	if u.Scheme == "http" && !loopbackHost(u.Hostname()) {
-		return fmt.Errorf("%s %q: http only to a loopback host, since the token and the session's files would cross the network in the clear; serve with -tls-cert and -tls-key, or tunnel (ssh -L) and give 127.0.0.1", field, s)
+		return fmt.Errorf("%s %q: http only to a loopback host, since the token and the session's files would cross the network in the clear; serve with --tls-cert and --tls-key, or tunnel (ssh -L) and give 127.0.0.1", field, s)
 	}
 	return nil
 }
@@ -1694,12 +1694,12 @@ func WorkspaceOf(user Layer, f Flags) (*WorkspaceSettings, error) {
 	}
 	if f.Workspace != nil {
 		// The flag's URL is dialed, in place of the config's url or hub.
-		w.URL, w.Hub, field = strings.TrimSpace(*f.Workspace), nil, "-workspace"
-		if err := CheckWorkspaceURL("-workspace", w.URL); err != nil {
+		w.URL, w.Hub, field = strings.TrimSpace(*f.Workspace), nil, "--workspace"
+		if err := CheckWorkspaceURL("--workspace", w.URL); err != nil {
 			return nil, err
 		}
 		if w.TLSCA != "" && !strings.HasPrefix(strings.ToLower(w.URL), "https://") {
-			return nil, errors.New("-workspace: your config's workspace.tls_ca is for an https URL")
+			return nil, errors.New("--workspace: your config's workspace.tls_ca is for an https URL")
 		}
 	}
 	argv, url, err := ExecutorOf(user, f)
@@ -1710,17 +1710,17 @@ func WorkspaceOf(user Layer, f Flags) (*WorkspaceSettings, error) {
 	// config's, and two flags are refused together.
 	switch {
 	case BoxOn(user, f) && f.Box != nil && f.Workspace != nil:
-		return nil, errors.New("-box and -workspace both say where the tools act; give one")
+		return nil, errors.New("--box and --workspace both say where the tools act; give one")
 	case BoxOn(user, f) && f.Box != nil:
-		return nil, errors.New(`-box: your config's workspace says where the tools act; give -workspace "" to use a box instead`)
+		return nil, errors.New(`--box: your config's workspace says where the tools act; give --workspace "" to use a box instead`)
 	case BoxOn(user, f):
-		return nil, fmt.Errorf("%s: your config's box says where the tools run; give -box=false to use this workspace instead", field)
+		return nil, fmt.Errorf("%s: your config's box says where the tools run; give --box=false to use this workspace instead", field)
 	case (len(argv) > 0 || url != "") && f.Executor != nil && f.Workspace != nil:
-		return nil, errors.New("-executor and -workspace both say where the tools act; give one")
+		return nil, errors.New("--executor and --workspace both say where the tools act; give one")
 	case (len(argv) > 0 || url != "") && f.Executor != nil:
-		return nil, errors.New(`-executor: your config's workspace says where the tools act; give -workspace "" to use this executor instead`)
+		return nil, errors.New(`--executor: your config's workspace says where the tools act; give --workspace "" to use this executor instead`)
 	case len(argv) > 0 || url != "":
-		return nil, fmt.Errorf(`%s: your config's executor says where the tools run; give -executor "" to use this workspace instead`, field)
+		return nil, fmt.Errorf(`%s: your config's executor says where the tools run; give --executor "" to use this workspace instead`, field)
 	}
 	s := &WorkspaceSettings{URL: w.URL, TokenEnv: w.TokenEnv, TLSCA: w.TLSCA}
 	if s.TokenEnv == "" {
@@ -1735,7 +1735,7 @@ func WorkspaceOf(user Layer, f Flags) (*WorkspaceSettings, error) {
 }
 
 // ServersWorkspaceOf is the servers workspace the user's layer and the
-// flags name, nil for none: -servers-workspace's URL in place of the
+// flags name, nil for none: --servers-workspace's URL in place of the
 // config's, which keeps its token_env and tls_ca, and "" clears it. It
 // stands beside wherever the tools act (this directory, a served
 // workspace, an executor or a box), so it conflicts with none of them.
@@ -1754,11 +1754,11 @@ func ServersWorkspaceOf(user Layer, f Flags) (*WorkspaceSettings, error) {
 	if f.ServersWorkspace != nil {
 		// The flag's URL is dialed, in place of the config's url or hub.
 		w.URL, w.Hub = strings.TrimSpace(*f.ServersWorkspace), nil
-		if err := CheckWorkspaceURL("-servers-workspace", w.URL); err != nil {
+		if err := CheckWorkspaceURL("--servers-workspace", w.URL); err != nil {
 			return nil, err
 		}
 		if w.TLSCA != "" && !strings.HasPrefix(strings.ToLower(w.URL), "https://") {
-			return nil, errors.New("-servers-workspace: your config's servers_workspace.tls_ca is for an https URL")
+			return nil, errors.New("--servers-workspace: your config's servers_workspace.tls_ca is for an https URL")
 		}
 	}
 	s := &WorkspaceSettings{URL: w.URL, TokenEnv: w.TokenEnv, TLSCA: w.TLSCA, Field: ServersField}
@@ -1776,7 +1776,7 @@ func ServersWorkspaceOf(user Layer, f Flags) (*WorkspaceSettings, error) {
 }
 
 // ServersWorkspacesOf is the user's servers_workspaces, by name, with
-// their defaults filled in; nil for none. -servers-workspace replaces
+// their defaults filled in; nil for none. --servers-workspace replaces
 // servers_workspace alone.
 func ServersWorkspacesOf(user Layer) (map[string]*WorkspaceSettings, error) {
 	if len(user.ServersWorkspaces) == 0 {
@@ -1799,7 +1799,7 @@ func ServersWorkspacesOf(user Layer) (map[string]*WorkspaceSettings, error) {
 }
 
 // Servers are the servers workspaces, by name: servers_workspace (or
-// -servers-workspace) as ServersName, then servers_workspaces, in the
+// --servers-workspace) as ServersName, then servers_workspaces, in the
 // order of their names.
 func (s Settings) Servers() []NamedWorkspace {
 	var out []NamedWorkspace
@@ -1813,7 +1813,7 @@ func (s Settings) Servers() []NamedWorkspace {
 }
 
 // NamedWorkspace is a servers workspace and the name it goes by in the
-// record and -list (Label); WorkspaceSettings.Name is what messages call
+// record and dax sessions list (Label); WorkspaceSettings.Name is what messages call
 // its setting.
 type NamedWorkspace struct {
 	Label string
@@ -1843,7 +1843,7 @@ func HasExecutor(user Layer, f Flags) bool {
 	return user.Executor != nil && (user.Executor.Command.Given() || user.Executor.URL != "")
 }
 
-// BoxOn reports whether the tools run in a box: -box when given, else
+// BoxOn reports whether the tools run in a box: --box when given, else
 // whether the user's layer has a box.
 func BoxOn(user Layer, f Flags) bool {
 	if f.Box != nil {
@@ -1854,16 +1854,16 @@ func BoxOn(user Layer, f Flags) bool {
 
 // BoxOf is the box the user's layer and the flags say the tools run
 // in; nil when they run elsewhere. A box with an executor is refused,
-// whichever layer or flag names each, and so are -box-host,
-// -box-profile and -box-internet without a box.
+// whichever layer or flag names each, and so are --box-host,
+// --box-profile and --box-internet without a box.
 func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 	if !BoxOn(user, f) {
 		for _, x := range []struct {
 			name string
 			v    *string
-		}{{"-box-host", f.BoxHost}, {"-box-profile", f.BoxProfile}, {"-box-internet", f.BoxInternet}, {"-box-confine", f.BoxConfine}} {
+		}{{"--box-host", f.BoxHost}, {"--box-profile", f.BoxProfile}, {"--box-internet", f.BoxInternet}, {"--box-confine", f.BoxConfine}} {
 			if x.v != nil {
-				return nil, fmt.Errorf("%s goes with -box or a box in your config", x.name)
+				return nil, fmt.Errorf("%s goes with --box or a box in your config", x.name)
 			}
 		}
 		return nil, nil
@@ -1874,9 +1874,9 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 	}
 	if len(argv) > 0 || url != "" {
 		if f.Executor != nil {
-			return nil, errors.New(`-executor: the tools run in a box (-box or your config's box); give -box=false to use this executor instead`)
+			return nil, errors.New(`--executor: the tools run in a box (--box or your config's box); give --box=false to use this executor instead`)
 		}
-		return nil, errors.New(`-box: your config's executor says where the tools run; give -executor "" to run them in a box instead`)
+		return nil, errors.New(`--box: your config's executor says where the tools run; give --executor "" to run them in a box instead`)
 	}
 	var b Box
 	if user.Box != nil {
@@ -1886,7 +1886,7 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 		b.Host = *f.BoxHost
 	}
 	if f.BoxProfile != nil {
-		if err := box.CheckName("-box-profile", *f.BoxProfile); err != nil {
+		if err := box.CheckName("--box-profile", *f.BoxProfile); err != nil {
 			return nil, err
 		}
 		b.Profile = *f.BoxProfile
@@ -1904,19 +1904,19 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 		case box.InternetAllow:
 			t.Internet = box.InternetAllow
 		default:
-			return nil, fmt.Errorf("-box-internet %q: want off, on or allow", *f.BoxInternet)
+			return nil, fmt.Errorf("--box-internet %q: want off, on or allow", *f.BoxInternet)
 		}
 		b.Tighten = &t
 	}
 	if f.BoxConfine != nil {
-		if err := CheckConfine("-box-confine", *f.BoxConfine); err != nil {
+		if err := CheckConfine("--box-confine", *f.BoxConfine); err != nil {
 			return nil, err
 		}
 		b.Confine = *f.BoxConfine
 	}
 	if err := b.check("box"); err != nil {
 		if f.BoxHost != nil {
-			return nil, fmt.Errorf("-box-host: %w", err)
+			return nil, fmt.Errorf("--box-host: %w", err)
 		}
 		return nil, err
 	}
@@ -2013,7 +2013,7 @@ func (b Box) check(field string) error {
 // Resolve takes it: the program and its arguments of the command that
 // starts it, or the URL where it serves; neither when the tools run in
 // this process. It reads only what names the executor, so a mode that
-// must know where the tools would act without starting anything (-list)
+// must know where the tools would act without starting anything (dax sessions list)
 // is not failed by the rest of the settings.
 func ExecutorOf(user Layer, f Flags) (argv []string, url string, err error) {
 	return executorOf([]Layer{user}, f)
@@ -2043,16 +2043,16 @@ func executorOf(layers []Layer, f Flags) (argv []string, url string, err error) 
 	line := strings.TrimSpace(*f.Executor)
 	switch {
 	case isExecutorURL(line):
-		if err := checkExecutorURL("-executor", line); err != nil {
+		if err := checkExecutorURL("--executor", line); err != nil {
 			return nil, "", err
 		}
 		return nil, line, nil
 	case line != "":
 		argv, err := cmdline.Split(*f.Executor)
 		if err != nil {
-			return nil, "", fmt.Errorf("-executor: %w", err)
+			return nil, "", fmt.Errorf("--executor: %w", err)
 		}
-		if err := checkExecutor("-executor", *f.Executor, argv); err != nil {
+		if err := checkExecutor("--executor", *f.Executor, argv); err != nil {
 			return nil, "", err
 		}
 		return argv, "", nil
@@ -2206,7 +2206,7 @@ func checkPaths(field string, paths []string) error {
 // was not given.
 type Flags struct {
 	Provider, Model, SubagentModel, BaseURL, APIKeyEnv, MemoryDir *string
-	// MemoryBackground is -memory-background: off, propose or auto.
+	// MemoryBackground is --memory-background: off, propose or auto.
 	MemoryBackground *string
 	// APIKeyCommand is the program and arguments; nil was not given.
 	APIKeyCommand                    []string
@@ -2220,7 +2220,7 @@ type Flags struct {
 	// ExecutorPassEnv replaces executor.pass_env; nil was not given and
 	// empty clears it.
 	ExecutorPassEnv []string
-	// Box replaces whether the config's box is used: -box, -box=false.
+	// Box replaces whether the config's box is used: --box, --box=false.
 	// BoxHost and BoxProfile replace its host and profile, and
 	// BoxInternet its tightened internet, for the run.
 	Box                              *bool
@@ -2242,7 +2242,7 @@ type Flags struct {
 	// NoPolicy is Mode bypassPermissions, its old name: every call runs
 	// that no deny rule refuses.
 	NoPolicy bool
-	// Mode replaces the permission mode the layers chose (-mode).
+	// Mode replaces the permission mode the layers chose (--mode).
 	Mode *string
 	// MaxTurns replaces max_turns; 0 turns the limit off.
 	MaxTurns *int
@@ -2321,7 +2321,7 @@ type Settings struct {
 	// that sets them wins, and a project's are refused when it is read.
 	Hooks *Hooks
 	// Memory is dax-memory's background pass and index scopes, from the
-	// user's layers and -memory-background, its defaults filled:
+	// user's layers and --memory-background, its defaults filled:
 	// Background off, BackgroundEvery 1, BackgroundMaxTokens 8000,
 	// BackgroundTrivialTokens 500, no index scope. The last user layer
 	// that names index_scopes holds, [] included.
@@ -2616,7 +2616,7 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	}
 	// A later layer that switched the provider leaves the earlier
 	// provider's model, endpoint and key variable behind: the user's
-	// "model": "qwen3-coder:30b" is Ollama's, and -provider openrouter
+	// "model": "qwen3-coder:30b" is Ollama's, and --provider openrouter
 	// takes OpenRouter's default instead.
 	for name, p := range setFor {
 		if p == s.Provider {
@@ -2667,7 +2667,7 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	}
 	if f.MemoryBackground != nil {
 		if err := CheckMemoryBackground(*f.MemoryBackground); err != nil {
-			return Settings{}, fmt.Errorf("-memory-background: %w", err)
+			return Settings{}, fmt.Errorf("--memory-background: %w", err)
 		}
 		s.Memory.Background = *f.MemoryBackground
 	}
@@ -2714,16 +2714,16 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		return s, err
 	}
 	if f.ExecutorPassEnv != nil {
-		if err := checkExecutorEnv("-executor-pass-env", f.ExecutorPassEnv, ""); err != nil {
+		if err := checkExecutorEnv("--executor-pass-env", f.ExecutorPassEnv, ""); err != nil {
 			return s, err
 		}
 		s.ExecutorPassEnv = f.ExecutorPassEnv
 		if s.ExecutorURL != "" && len(f.ExecutorPassEnv) > 0 {
-			return s, errors.New("-executor-pass-env: an executor at a URL is started by no command here, so nothing is given them")
+			return s, errors.New("--executor-pass-env: an executor at a URL is started by no command here, so nothing is given them")
 		}
 	}
 	if f.AgentsMDGlobal != nil {
-		if err := checkPaths("-agents-md-global", f.AgentsMDGlobal); err != nil {
+		if err := checkPaths("--agents-md-global", f.AgentsMDGlobal); err != nil {
 			return s, err
 		}
 		wd, err := os.Getwd()
@@ -2738,7 +2738,7 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		}
 	}
 	if f.NoPolicy && f.Mode != nil {
-		return s, errors.New("-no-policy is -mode bypassPermissions; give one")
+		return s, errors.New("--no-policy is --mode bypassPermissions; give one")
 	}
 	if f.NoPolicy {
 		s.Policy.Mode = policy.ModeBypass
@@ -2746,7 +2746,7 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	if f.Mode != nil {
 		m, err := policy.ParseMode(*f.Mode)
 		if err != nil {
-			return s, fmt.Errorf("-mode: %w", err)
+			return s, fmt.Errorf("--mode: %w", err)
 		}
 		s.Policy.Mode = m
 	}

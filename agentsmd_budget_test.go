@@ -116,7 +116,7 @@ func TestTheTUISaysAnAGENTSmdOverBudgetWithoutVerbose(t *testing.T) {
 	r := startRig(t, &steps{}, policy.Rules{}, func(o *agent.Options) { overBudget(t, o) }, func(f *tuiFront) { f.info.UserConfig = "/u/config.json" }, true)
 	r.quit()
 	notice := "AGENTS.md: cut " + filepath.Join(r.dir, "AGENTS.md") + " at 64512 bytes, 2048 bytes left out, past the chain's budget of 65536 bytes; agents_md_budget in your config (/u/config.json) raises it\n"
-	if want, pre := notice+"To resume this session: dax -resume "+r.sess.ID()+"\n", r.pre.String(); pre != want {
+	if want, pre := notice+"To resume this session: dax --resume "+r.sess.ID()+"\n", r.pre.String(); pre != want {
 		t.Errorf("the output is %q, want %q", pre, want)
 	}
 }
@@ -147,7 +147,7 @@ func TestPrintSaysAnAGENTSmdOverBudgetOnStderr(t *testing.T) {
 	}
 }
 
-// An editor (-front acp) has no start line: the notice goes to standard
+// An editor (--front acp) has no start line: the notice goes to standard
 // error, and to the person as an agent message ahead of the first
 // prompt's reply, once (#194), with the same words for a cut file
 // (#197).

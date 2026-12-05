@@ -456,7 +456,7 @@ func (r *Remote) conn(ctx context.Context) (*conn, error) {
 		return cn, nil
 	case r.dial == nil:
 		r.mu.Unlock()
-		return nil, fmt.Errorf("executor: the connection was lost; restart dax and resume the session (-resume): %w", ErrUnreachable)
+		return nil, fmt.Errorf("executor: the connection was lost; restart dax and resume the session (--resume): %w", ErrUnreachable)
 	}
 	a := r.attempt
 	if a == nil {
@@ -517,7 +517,7 @@ func (r *Remote) redial(a *attempt, old *conn) {
 		}
 		cn, err = nil, errRemoteClosed
 	case errors.Is(err, ErrChanged):
-		err = fmt.Errorf("executor: the connection was lost, and the executor that answered is not the one this session started with: %w; restart dax and resume the session (-resume)", err)
+		err = fmt.Errorf("executor: the connection was lost, and the executor that answered is not the one this session started with: %w; restart dax and resume the session (--resume)", err)
 		r.refused = err
 	case err != nil:
 		err = fmt.Errorf("executor: the connection was lost, and reconnecting failed (%v); the next call will try again: %w", err, ErrUnreachable)

@@ -404,7 +404,7 @@ func TestTheTUIShowsTheStartLinesOnlyWhenVerbose(t *testing.T) {
 				t.Errorf("verbose=%v: start lines have %q: %v\n%s", verbose, want, !verbose, pre)
 			}
 		}
-		resume := "To resume this session: dax -resume " + r.sess.ID() + "\n"
+		resume := "To resume this session: dax --resume " + r.sess.ID() + "\n"
 		if !strings.HasSuffix(pre, resume) {
 			t.Errorf("verbose=%v: the output does not end with %q:\n%s", verbose, resume, pre)
 		}
@@ -763,7 +763,7 @@ func TestTheBufferedNotesAreFlushedEvenOnAPanic(t *testing.T) {
 			if verbose != strings.Contains(got, "compaction failed after 2 call(s): boom") {
 				t.Errorf("verbose=%v panics=%v: the notes printed: %v\n%s", verbose, panics, !verbose, got)
 			}
-			if !strings.HasSuffix(got, "To resume this session: dax -resume "+r.sess.ID()+"\n") {
+			if !strings.HasSuffix(got, "To resume this session: dax --resume "+r.sess.ID()+"\n") {
 				t.Errorf("verbose=%v panics=%v: no resume command at the end:\n%s", verbose, panics, got)
 			}
 		}
@@ -775,7 +775,7 @@ func TestTheBufferedNotesAreFlushedEvenOnAPanic(t *testing.T) {
 func TestTheTUIShowsTheExecutorWithoutVerbose(t *testing.T) {
 	r := startRig(t, &steps{}, policy.Rules{}, nil, func(f *tuiFront) { f.info.Executor = "dax v1 · container box · /work" }, true)
 	r.quit()
-	want := "executor: dax v1 · container box · /work\nTo resume this session: dax -resume " + r.sess.ID() + "\n"
+	want := "executor: dax v1 · container box · /work\nTo resume this session: dax --resume " + r.sess.ID() + "\n"
 	if pre := r.pre.String(); pre != want {
 		t.Errorf("the output is %q, want %q", pre, want)
 	}
@@ -835,7 +835,7 @@ exec "$0"`
 	if strings.Contains(shown, "connection lost") {
 		t.Errorf("printed while the client had the screen: %q", shown)
 	}
-	want := "launcher: [31mconnection lost\nTo resume this session: dax -resume " + r.sess.ID() + "\n"
+	want := "launcher: [31mconnection lost\nTo resume this session: dax --resume " + r.sess.ID() + "\n"
 	if got := out.String(); got != want {
 		t.Errorf("after the client: %q, want %q", got, want)
 	}

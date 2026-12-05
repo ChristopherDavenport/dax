@@ -62,7 +62,7 @@ func (s withCategory) Send(ev openresponses.StreamEvent) error {
 }
 
 // -p ends a run the provider's content filter refused with an exit
-// status of its own and reason refused in -result, its refusal and the
+// status of its own and reason refused in --result, its refusal and the
 // details beside it; an answer the output limit cut has its own, cut
 // (#206), and so does an answer its provider ended incomplete with no
 // reason (agentturn v0.0.41).
@@ -72,7 +72,7 @@ func TestPrintSaysARefusalAndACut(t *testing.T) {
 		status  int
 		said    string
 		refusal string
-		// cause is the cause and the details' reason -result names:
+		// cause is the cause and the details' reason --result names:
 		// the reason's, but for an empty reason, which agentturn
 		// v0.0.41 reads as the output limit's cut.
 		cause string
@@ -92,7 +92,7 @@ func TestPrintSaysARefusalAndACut(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "result.json")
 			f = &printFront{info: frontInfo{Name: "dax", Prompt: "go", Result: path}, in: bufio.NewScanner(strings.NewReader(""))}
 			if err := f.run(t.Context(), again, again); err != nil {
-				t.Fatalf("run with -result: %v", err)
+				t.Fatalf("run with --result: %v", err)
 			}
 			data, err := os.ReadFile(path)
 			if err != nil {

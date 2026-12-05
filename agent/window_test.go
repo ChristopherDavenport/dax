@@ -39,7 +39,7 @@ func (m *foldModels) asked() []string {
 	return slices.Clone(m.models)
 }
 
-// serverFolds is foldModels with a compaction endpoint (-compact-server).
+// serverFolds is foldModels with a compaction endpoint (--compact-server).
 type serverFolds struct{ foldModels }
 
 func (m *serverFolds) Compact(_ context.Context, req openresponses.CompactRequest) (*openresponses.CompactResponse, error) {
@@ -62,7 +62,7 @@ func windows(by map[string]int64) func(context.Context, string) (int64, string) 
 
 // sizedOptions is o with the context a start on a model whose window is
 // start gives it, the budget from the window or, with flag set, from
-// -compact.
+// --compact.
 func sizedOptions(o Options, start int64, flag int, by map[string]int64) Options {
 	o.WindowOf = windows(by)
 	o.Window, o.WindowFrom = windows(by)(context.Background(), o.Model)
@@ -147,7 +147,7 @@ func TestASwitchOfModelResizesTheBudget(t *testing.T) {
 	}
 }
 
-// A budget the person set (-compact) is kept through a switch of
+// A budget the person set (--compact) is kept through a switch of
 // model; the new window is recorded (#207).
 func TestASwitchKeepsACompactBudgetSet(t *testing.T) {
 	ctx := context.Background()
@@ -162,13 +162,13 @@ func TestASwitchKeepsACompactBudgetSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	if z := s.sizes(); z.Compact != 30000 || z.CompactFrom != "flag" || z.Window != 8000 {
-		t.Errorf("after the switch: %+v, want -compact's 30000 and the window of 8000", z)
+		t.Errorf("after the switch: %+v, want --compact's 30000 and the window of 8000", z)
 	}
 	if _, err := promptOn(ctx, s, "next", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := m.asked(); len(got) != 0 {
-		t.Errorf("folded under -compact's budget: %v", got)
+		t.Errorf("folded under --compact's budget: %v", got)
 	}
 	data := string(projected(t, o, s))
 	if strings.Count(data, `"ns":"dax"`) != 1 || !strings.Contains(data, `"window":8000`) {
@@ -412,7 +412,7 @@ func TestACallersConversationFoldsAtItsBudgetAfterALargerSwitch(t *testing.T) {
 	}
 }
 
-// Under -compact-server on a provider without the endpoint, a start
+// Under --compact-server on a provider without the endpoint, a start
 // whose window is unknown builds no compaction; a switch to a model
 // whose window is known then sizes no budget, says why, and records
 // none (review L2).

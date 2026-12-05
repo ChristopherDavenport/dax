@@ -40,7 +40,7 @@ const learnt = `{"action":"create","name":"fix-migration","description":"How to 
 // ~/.dax/learned; the next turn's catalogue lists it and the skill
 // tool serves it, in the same session. Its allowed-tools grant nothing
 // until the person approves its frontmatter's digest, even under
-// -trust-skills (#159).
+// --trust-skills (#159).
 func TestTheModelWritesASkillAndUsesIt(t *testing.T) {
 	ctx := context.Background()
 	model := &requests{scripted: scripted{calls: [][2]string{
@@ -87,7 +87,7 @@ func TestTheModelWritesASkillAndUsesIt(t *testing.T) {
 	}
 }
 
-// A learned skill's allowed-tools grant under -trust-skills once the
+// A learned skill's allowed-tools grant under --trust-skills once the
 // person approved its frontmatter's digest, and stop when it changes.
 func TestAnApprovedLearnedSkillGrants(t *testing.T) {
 	ctx := context.Background()

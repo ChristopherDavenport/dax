@@ -364,7 +364,7 @@ func TestBundleRoundTrip(t *testing.T) {
 		t.Errorf("branch at %s, want %s", got, head2)
 	}
 	// Backward or sideways only with force.
-	if _, err := FetchBundle(ctx, dst, b, "dax-box/up", false); err == nil || !strings.Contains(err.Error(), "give -force") {
+	if _, err := FetchBundle(ctx, dst, b, "dax-box/up", false); err == nil || !strings.Contains(err.Error(), "give --force") {
 		t.Errorf("backward: %v", err)
 	}
 	if _, err := FetchBundle(ctx, dst, b, "dax-box/up", true); err != nil {

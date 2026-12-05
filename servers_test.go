@@ -26,7 +26,7 @@ import (
 // testSecret is testSecretEnv's value in the tests that give it.
 const testSecret = "the-offered-secret-9c2e"
 
-// writeServers writes a -servers file offering the test binary as p,
+// writeServers writes a --servers file offering the test binary as p,
 // given secrets when it names any, and returns its path.
 func writeServers(t *testing.T, secrets ...string) string {
 	t.Helper()
@@ -155,7 +155,7 @@ func TestIdentifyTellsTheTruth(t *testing.T) {
 }
 
 // dax workspace --servers offers its servers to a session over
-// -workspace URL and through workspace.hub alike: under -scopes
+// --workspace URL and through workspace.hub alike: under --scopes
 // servers the session reaches the server it offers, holding a secret,
 // as mcp__p__<tool>, its project config is not read, and what the server
 // writes reaches the session redacted; the start line names the
@@ -173,7 +173,7 @@ func TestAWorkspaceOffersItsServers(t *testing.T) {
 		name string
 		open func(t *testing.T, dir string) (wsremote.Workspace, *syncBuffer)
 	}{
-		{"-workspace URL", func(t *testing.T, dir string) (wsremote.Workspace, *syncBuffer) {
+		{"--workspace URL", func(t *testing.T, dir string) (wsremote.Workspace, *syncBuffer) {
 			s := serveWorkspace(t, dir, func(w *workspaceServer) { w.offered, w.scopes = offered, servers })
 			ws, err := dialWorkspace(t.Context(), config.WorkspaceSettings{URL: s.url}, s.token(t))
 			if err != nil {
@@ -215,7 +215,7 @@ func TestAWorkspaceOffersItsServers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			st, err := projectSettings("-workspace", ws, user, config.Flags{})
+			st, err := projectSettings("--workspace", ws, user, config.Flags{})
 			if err != nil || len(st.Policy.Project.Deny) != 0 {
 				t.Fatalf("the project's settings: %v, %v", st.Policy.Project.Deny, err)
 			}
@@ -237,7 +237,7 @@ func TestAWorkspaceOffersItsServers(t *testing.T) {
 	}
 }
 
-// dax workspace refuses, before it serves or dials anything, a -servers
+// dax workspace refuses, before it serves or dials anything, a --servers
 // file it cannot offer from, a grant that does not match what it
 // offers, and one that would give a secret-holding server's secret
 // away: with exec or write beside servers, at an address or to a hub.
@@ -384,7 +384,7 @@ func TestAGrantWithoutReadKeepsTheProjectsRules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		st, err := projectSettings("-workspace", ws, user, config.Flags{})
+		st, err := projectSettings("--workspace", ws, user, config.Flags{})
 		switch {
 		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), "grant read too")):
 			t.Errorf("%v: the project's settings %v, %v; want refused", tc.scopes, st.Policy.Project.Deny, err)

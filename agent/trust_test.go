@@ -715,7 +715,7 @@ func TestTheAGENTSmdBudget(t *testing.T) {
 // agents_md_global: the user's own files, read on this machine after
 // ~/.dax/AGENTS.md and before the repository's chain, in order, a
 // missing one skipped and none screened, since they are the user's;
-// one that is also a file of the chain is read once; -agents-md=false
+// one that is also a file of the chain is read once; --agents-md=false
 // turns them off with the rest.
 func TestTheGlobalAGENTSmdFiles(t *testing.T) {
 	for _, tc := range []struct {
@@ -738,7 +738,7 @@ func TestTheGlobalAGENTSmdFiles(t *testing.T) {
 		{"one that is the chain's is read once", false, func(t *testing.T, o *Options, base string) []string {
 			return []string{filepath.Join(o.Dir, "AGENTS.md"), filepath.Join(base, "repo", "AGENTS.md")}
 		}, []string{"GLOBAL-TWO", "REPO-RULE", "PKG-RULE"}, nil, "PKG-RULE"},
-		{"-agents-md=false", true, nil, nil, []string{"USER-RULE", "GLOBAL-ONE", "GLOBAL-TWO", "PKG-RULE"}, ""},
+		{"--agents-md=false", true, nil, nil, []string{"USER-RULE", "GLOBAL-ONE", "GLOBAL-TWO", "PKG-RULE"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := options(t, &echo.Adapter{})

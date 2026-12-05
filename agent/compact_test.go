@@ -89,7 +89,7 @@ func TestCompactWithoutCompactionIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err := s.Compact(ctx, ""); !errors.Is(err, agentkit.ErrNoCompaction) || !strings.Contains(err.Error(), "-compact") {
+	if err := s.Compact(ctx, ""); !errors.Is(err, agentkit.ErrNoCompaction) || !strings.Contains(err.Error(), "--compact") {
 		t.Errorf("Compact = %v, want compaction off named", err)
 	}
 }

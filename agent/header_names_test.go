@@ -48,7 +48,7 @@ func TestTheHeaderNamesARunsIdentityWithAColon(t *testing.T) {
 
 // A session recorded before the rename, its members dax.<name>, is
 // still read: its workspace, its servers workspaces, its origin, and
-// the executor -list finds it by.
+// the executor dax sessions list finds it by.
 func TestAnOldHeadersDottedMembersAreRead(t *testing.T) {
 	ctx := context.Background()
 	box := workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"}

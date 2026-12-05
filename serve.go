@@ -11,8 +11,8 @@ package dax
 // commands; the record is agentsession's remote, RFC 0003's read side,
 // over the session's store. Both sit behind one bearer token, and the
 // listener is on loopback only unless dax serve is given a certificate
-// (-tls-cert, -tls-key): from another machine, tunnel to it, or serve
-// HTTPS. With -a2a, agentturn's front/a2a is served beside them, behind
+// (--tls-cert, --tls-key): from another machine, tunnel to it, or serve
+// HTTPS. With --a2a, agentturn's front/a2a is served beside them, behind
 // a token of its own, each A2A conversation a session of its own
 // (serve_a2a.go).
 
@@ -95,7 +95,7 @@ type serveFront struct {
 	// (serve_a2a.go); a2aEscalate puts a call the policy asks about to
 	// the caller; a2aURL, checked, is the base URL its card names. a2aDir
 	// is where its conversations are kept; empty is under ~/.dax/a2a, by
-	// the session store's root (sessions, the -sessions it was opened
+	// the session store's root (sessions, the --sessions it was opened
 	// from), the working directory dax serve was started in (hostDir)
 	// and the workspace.
 	a2a, a2aEscalate          bool
@@ -346,7 +346,7 @@ func servedHost(a net.Addr) string {
 
 // checkServeAddr refuses, before anything starts, what dax serve would
 // refuse when it listens: an address that is not loopback without TLS,
-// and one of -tls-cert and -tls-key without the other.
+// and one of --tls-cert and --tls-key without the other.
 func checkServeAddr(addr, certFile, keyFile string) error {
 	if (certFile == "") != (keyFile == "") {
 		return errors.New("dax serve: --tls-cert and --tls-key go together")

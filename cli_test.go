@@ -169,14 +169,14 @@ func TestSettingsPrecedenceFromRealFiles(t *testing.T) {
 		t.Errorf("default memory dir = %q", s.MemoryDir)
 	}
 
-	// -config names another user file, which must exist.
+	// --config names another user file, which must exist.
 	other := filepath.Join(h, "other.json")
 	if _, err := settingsOf(local(t, proj), other, config.Flags{}); err == nil {
-		t.Error("a missing -config file should be an error")
+		t.Error("a missing --config file should be an error")
 	}
 	write(t, other, `{"provider":"gemini"}`)
 	if s, err = settingsOf(local(t, proj), other, config.Flags{}); err != nil || s.Provider != "gemini" {
-		t.Fatalf("-config: %+v, %v", s, err)
+		t.Fatalf("--config: %+v, %v", s, err)
 	}
 }
 
@@ -268,7 +268,7 @@ func TestFronts(t *testing.T) {
 		// No session store: the default is the REPL, and asking for the
 		// terminal client by name is refused plainly.
 		{"", "", frontEnv{stdinTTY: true, stdoutTTY: true}, "repl", ""},
-		{"tui", "", frontEnv{stdinTTY: true, stdoutTTY: true}, "", `the terminal client needs a session store; drop -sessions "" or use -front repl`},
+		{"tui", "", frontEnv{stdinTTY: true, stdoutTTY: true}, "", `the terminal client needs a session store; drop --sessions "" or use --front repl`},
 		{"repl", "", frontEnv{stdinTTY: true, stdoutTTY: true}, "repl", ""},
 		// The terminal client needs a terminal at both ends.
 		{"tui", "", none, "", "needs a terminal"},
@@ -331,18 +331,18 @@ func TestTheProjectConfigIsNotReadHereWithAnExecutor(t *testing.T) {
 	write(t, filepath.Join(proj, ".dax", "config.json"), `{"policy":{"deny":["bash(make:*)"]}}`)
 	s, err := settingsOf(local(t, proj), "", config.Flags{Executor: str("ssh host dax execute")})
 	if err != nil || strings.Join(s.Executor, " ") != "ssh host dax execute" || len(s.Policy.Project.Deny) != 0 {
-		t.Fatalf("with -executor: %q %v, %v", s.Executor, s.Policy.Project.Deny, err)
+		t.Fatalf("with --executor: %q %v, %v", s.Executor, s.Policy.Project.Deny, err)
 	}
 	write(t, filepath.Join(h, ".config", "dax", "config.json"), `{"executor":{"command":"docker exec -i box dax execute"}}`)
 	if s, err = settingsOf(local(t, proj), "", config.Flags{}); err != nil || len(s.Executor) == 0 || len(s.Policy.Project.Deny) != 0 {
 		t.Fatalf("with the config's executor: %q %v, %v", s.Executor, s.Policy.Project.Deny, err)
 	}
 	if s, err = settingsOf(local(t, proj), "", config.Flags{Executor: str("")}); err != nil || len(s.Executor) != 0 || len(s.Policy.Project.Deny) != 1 {
-		t.Fatalf("with -executor '': %q %v, %v", s.Executor, s.Policy.Project.Deny, err)
+		t.Fatalf("with --executor '': %q %v, %v", s.Executor, s.Policy.Project.Deny, err)
 	}
 	// An executor at a URL is elsewhere too.
 	if s, err = settingsOf(local(t, proj), "", config.Flags{Executor: str("http://127.0.0.1:7777")}); err != nil || s.ExecutorURL != "http://127.0.0.1:7777" || len(s.Executor) != 0 || len(s.Policy.Project.Deny) != 0 {
-		t.Fatalf("with -executor at a URL: %q %q %v, %v", s.ExecutorURL, s.Executor, s.Policy.Project.Deny, err)
+		t.Fatalf("with --executor at a URL: %q %q %v, %v", s.ExecutorURL, s.Executor, s.Policy.Project.Deny, err)
 	}
 	write(t, filepath.Join(h, ".config", "dax", "config.json"), `{"executor":{"url":"http://127.0.0.1:7777"}}`)
 	if s, err = settingsOf(local(t, proj), "", config.Flags{}); err != nil || s.ExecutorURL == "" || len(s.Policy.Project.Deny) != 0 {
@@ -433,7 +433,7 @@ func TestTheProjectConfigIsReadThroughTheExecutor(t *testing.T) {
 	}
 }
 
-// -executor refuses what it cannot do yet before it starts anything: a
+// --executor refuses what it cannot do yet before it starts anything: a
 // unix socket, or a URL with credentials. A URL it can reach is dialed,
 // and nothing listening there fails the start. An MCP server beside it
 // is no longer refused: it starts in the executor, so the start gets as
@@ -446,15 +446,15 @@ func TestExecutorRefusalsOnTheCommandLine(t *testing.T) {
 		args  []string
 		wants string
 	}{
-		{[]string{"--executor", "http://127.0.0.1:1"}, "-executor: executor:"},
+		{[]string{"--executor", "http://127.0.0.1:1"}, "--executor: executor:"},
 		{[]string{"--executor", "https://me:pw@box.example:7000"}, "a URL with a user or password"},
-		{[]string{"--executor", "http://127.0.0.1:1", "--executor-pass-env", "SSH_AUTH_SOCK"}, "-executor-pass-env: an executor at a URL is started by no command here"},
+		{[]string{"--executor", "http://127.0.0.1:1", "--executor-pass-env", "SSH_AUTH_SOCK"}, "--executor-pass-env: an executor at a URL is started by no command here"},
 		{[]string{"--executor", "unix:/run/dax.sock"}, "an executor over unix is not supported yet"},
-		{[]string{"--executor", "/nonexistent/dax execute", "--mcp", "/nonexistent/server"}, "-executor: executor:"},
-		{[]string{"--executor", "docker exec -i box dax execute -root '/my work"}, "-executor: a single quote is not closed"},
-		{[]string{"--executor", "/nonexistent/dax execute", "--executor-pass-env", "SSH_AUTH_SOCK,$(id)"}, `-executor-pass-env: "$(id)" is not a variable name`},
-		{[]string{"--executor", "/nonexistent/dax execute", "--executor-pass-env", "SSH_AUTH_SOCK,,X"}, `-executor-pass-env: "" is not a variable name`},
-		{[]string{"--provider", "openai", "--api-key-command", `helper "--profile`}, "-api-key-command: a double quote is not closed"},
+		{[]string{"--executor", "/nonexistent/dax execute", "--mcp", "/nonexistent/server"}, "--executor: executor:"},
+		{[]string{"--executor", "docker exec -i box dax execute --root '/my work"}, "--executor: a single quote is not closed"},
+		{[]string{"--executor", "/nonexistent/dax execute", "--executor-pass-env", "SSH_AUTH_SOCK,$(id)"}, `--executor-pass-env: "$(id)" is not a variable name`},
+		{[]string{"--executor", "/nonexistent/dax execute", "--executor-pass-env", "SSH_AUTH_SOCK,,X"}, `--executor-pass-env: "" is not a variable name`},
+		{[]string{"--provider", "openai", "--api-key-command", `helper "--profile`}, "--api-key-command: a double quote is not closed"},
 	} {
 		err := run(context.Background(), append(tc.args, "--sessions", "", "-p", "hi"), p)
 		if err == nil || !strings.Contains(err.Error(), tc.wants) {
@@ -583,7 +583,7 @@ func TestAnMCPTokenReachesNoChild(t *testing.T) {
 	}
 }
 
-// -bare leaves out the user's own sources, each brought back by its
+// --bare leaves out the user's own sources, each brought back by its
 // one flag beside it; the repository's stay (#141).
 func TestBareLeavesOutTheUsersSources(t *testing.T) {
 	h := home(t)
@@ -596,11 +596,11 @@ func TestBareLeavesOutTheUsersSources(t *testing.T) {
 		want  []string
 	}{
 		{"bare", nil, all},
-		{"-config brings the config back", []string{"config"}, []string{"agents_md_home", "agents_md_global", "skills", "memory"}},
-		{"-agents-md brings ~/.dax/AGENTS.md back", []string{"agents-md"}, []string{"config", "agents_md_global", "skills", "memory"}},
-		{"-agents-md-global brings those files back", []string{"agents-md-global"}, []string{"config", "agents_md_home", "skills", "memory"}},
-		{"-skills brings the skills back", []string{"skills"}, []string{"config", "agents_md_home", "agents_md_global", "memory"}},
-		{"-memory brings memory back", []string{"memory"}, []string{"config", "agents_md_home", "agents_md_global", "skills"}},
+		{"--config brings the config back", []string{"config"}, []string{"agents_md_home", "agents_md_global", "skills", "memory"}},
+		{"--agents-md brings ~/.dax/AGENTS.md back", []string{"agents-md"}, []string{"config", "agents_md_global", "skills", "memory"}},
+		{"--agents-md-global brings those files back", []string{"agents-md-global"}, []string{"config", "agents_md_home", "skills", "memory"}},
+		{"--skills brings the skills back", []string{"skills"}, []string{"config", "agents_md_home", "agents_md_global", "memory"}},
+		{"--memory brings memory back", []string{"memory"}, []string{"config", "agents_md_home", "agents_md_global", "skills"}},
 		{"every flag", []string{"config", "agents-md", "agents-md-global", "skills", "memory"}, []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -642,7 +642,7 @@ func TestBareLeavesOutTheUsersSources(t *testing.T) {
 	}
 }
 
-// -bare does not parse the user's config when it leaves it out: a
+// --bare does not parse the user's config when it leaves it out: a
 // broken file does not fail a bare run (#141).
 func TestBareDoesNotReadTheUsersConfig(t *testing.T) {
 	h := home(t)
@@ -651,7 +651,7 @@ func TestBareDoesNotReadTheUsersConfig(t *testing.T) {
 		t.Errorf("a bare run read the broken config: %v", err)
 	}
 	if _, err := loadUserFor("", bareLeftOut(func(n string) bool { return n == "config" })); err == nil {
-		t.Error("-bare -config did not read the config")
+		t.Error("--bare --config did not read the config")
 	}
 	if _, err := loadUserFor("", nil); err == nil {
 		t.Error("a run that is not bare did not read the config")

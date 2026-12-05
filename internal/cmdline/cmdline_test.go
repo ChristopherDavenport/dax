@@ -13,16 +13,16 @@ func TestSplit(t *testing.T) {
 	}{
 		{"", nil},
 		{"   \t\n", nil},
-		{"docker exec -i box dax execute -root /work", []string{"docker", "exec", "-i", "box", "dax", "execute", "-root", "/work"}},
+		{"docker exec -i box dax execute --root /work", []string{"docker", "exec", "-i", "box", "dax", "execute", "--root", "/work"}},
 		{"  a   b  ", []string{"a", "b"}},
 		// Quotes keep a space in a word, and join what they touch.
-		{`dax execute -root "/my work"`, []string{"dax", "execute", "-root", "/my work"}},
-		{`dax execute -root '/my work'`, []string{"dax", "execute", "-root", "/my work"}},
-		{`-root=/my\ work`, []string{"-root=/my work"}},
+		{`dax execute --root "/my work"`, []string{"dax", "execute", "--root", "/my work"}},
+		{`dax execute --root '/my work'`, []string{"dax", "execute", "--root", "/my work"}},
+		{`--root=/my\ work`, []string{"--root=/my work"}},
 		{`a"b c"d 'e'f`, []string{"ab cd", "ef"}},
 		// An ssh command whose remote side is a shell's: the inner quotes
 		// reach it as written.
-		{`ssh -T host bash -lc 'exec dax execute -root "/home/me/my app"'`, []string{"ssh", "-T", "host", "bash", "-lc", `exec dax execute -root "/home/me/my app"`}},
+		{`ssh -T host bash -lc 'exec dax execute --root "/home/me/my app"'`, []string{"ssh", "-T", "host", "bash", "-lc", `exec dax execute --root "/home/me/my app"`}},
 		// Empty quotes are an empty word.
 		{`a '' "" b`, []string{"a", "", "", "b"}},
 		// Inside single quotes nothing is special.
