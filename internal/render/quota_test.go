@@ -41,6 +41,15 @@ func TestExplainSaysAQuotaRefusalInWords(t *testing.T) {
 			"the key's or account's credit or spend limit cannot cover this request",
 			"You exceeded your current quota",
 		}},
+		{"a Claude subscription's window", &openresponses.Error{StatusCode: 429, Type: openresponses.ErrorTypeTooManyRequests, Code: openresponses.CodeInsufficientQuota,
+			Message: "the Claude subscription's five-hour limit is used up; it resets at 15:00 on Sat 5 Dec. claude CLI: You've hit your session limit",
+			Extra:   map[string]any{"metadata": map[string]any{"limit_source": "claude_subscription", "remedy_hint": "It resets at 15:00 on Sat 5 Dec (2026-12-05T23:00:00Z). Wait for it, or switch to a model with its own limit (/model)."}}}, []string{
+			"the Claude subscription's usage limit cannot cover this request",
+			"not retried",
+			"five-hour limit is used up",
+			"It resets at 15:00 on Sat 5 Dec (2026-12-05T23:00:00Z)",
+			"The full error is in the session's record.",
+		}},
 		{"a rate limit", httpError(429, `{"error":{"type":"too_many_requests","message":"slow down"}}`), nil},
 		{"none", nil, nil},
 	} {

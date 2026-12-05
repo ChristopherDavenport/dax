@@ -980,7 +980,7 @@ func abortOnInterrupt(t agentturn.Control) (stop func()) {
 			case <-sigs:
 				if !t.State().Running {
 					fmt.Println()
-					os.Exit(130)
+					exitNow(130)
 				}
 				t.Abort()
 			}
@@ -1228,3 +1228,65 @@ func showPending(w io.Writer, t agentturn.Control, why string) {
 		fmt.Fprintf(w, "  ⏸ %s\n", view.Clean(agent.Describe(p)))
 	}
 }
+
+// atExit is what runs before dax ends by any way but returning from
+// Main: deferred calls do not run for os.Exit or a signal's default
+// action.
+var atExit struct {
+	mu    sync.Mutex
+	next  int
+	funcs map[int]func() error
+}
+
+// closeAtExit runs fn when dax ends: when the returned function is
+// called (defer it), before exitNow exits, and on SIGHUP, which a
+// closed terminal or a killed tmux session sends and which would
+// otherwise end the process where it stands. fn runs once.
+func closeAtExit(fn func() error) (done func()) {
+	var once sync.Once
+	run := func() error { once.Do(func() { _ = fn() }); return nil }
+	atExit.mu.Lock()
+	if atExit.funcs == nil {
+		atExit.funcs = map[int]func() error{}
+	}
+	id := atExit.next
+	atExit.next++
+	atExit.funcs[id] = run
+	atExit.mu.Unlock()
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	stop := make(chan struct{})
+	go func() {
+		select {
+		case <-hup:
+			exitNow(129)
+		case <-stop:
+		}
+	}()
+	return func() {
+		signal.Stop(hup)
+		close(stop)
+		atExit.mu.Lock()
+		delete(atExit.funcs, id)
+		atExit.mu.Unlock()
+		_ = run()
+	}
+}
+
+// exitNow ends the process with code after what closeAtExit holds has
+// run.
+func exitNow(code int) {
+	atExit.mu.Lock()
+	funcs := make([]func() error, 0, len(atExit.funcs))
+	for _, f := range atExit.funcs {
+		funcs = append(funcs, f)
+	}
+	atExit.mu.Unlock()
+	for _, f := range funcs {
+		_ = f()
+	}
+	osExit(code)
+}
+
+// osExit is os.Exit, which a test replaces.
+var osExit = os.Exit

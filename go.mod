@@ -24,6 +24,7 @@ require (
 	github.com/ChristopherDavenport/agentworkspace v0.0.12
 	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.12
 	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.12
+	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.1
 	github.com/ChristopherDavenport/openresponses v0.0.22
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.22
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.22

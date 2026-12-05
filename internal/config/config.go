@@ -43,7 +43,7 @@ import (
 )
 
 // Providers are the model providers dax can talk to.
-var Providers = []string{"ollama", "openai", "openrouter", "openresponses", "anthropic", "gemini", "vertex"}
+var Providers = []string{"ollama", "openai", "openrouter", "openresponses", "anthropic", "gemini", "vertex", "claude-cli"}
 
 // Efforts are the reasoning efforts effort may name; none is
 // think false.
@@ -53,7 +53,7 @@ var Efforts = []string{"minimal", "low", "medium", "high", "xhigh"}
 // to the layer below.
 type Config struct {
 	// Provider is ollama (the default), openai, openrouter,
-	// openresponses, anthropic, gemini or vertex.
+	// openresponses, anthropic, gemini, vertex or claude-cli.
 	Provider string `json:"provider,omitempty"`
 	// Model is the provider's model name; empty takes the provider's
 	// default.
@@ -2812,7 +2812,7 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		if err := checkKeyCommand(s.APIKeyCommand); err != nil {
 			return s, err
 		}
-		if s.Provider == "ollama" || s.Provider == "vertex" {
+		if s.Provider == "ollama" || s.Provider == "vertex" || s.Provider == "claude-cli" {
 			return s, fmt.Errorf("api_key_command is for a provider that takes a key, not %s (%s)", s.Provider, s.Sources["api_key_command"])
 		}
 		if s.APIKeyEnv != "" {
@@ -2826,8 +2826,10 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		if err := checkHeaderName(h.field, h.name); err != nil {
 			return s, err
 		}
-		if s.Provider == "vertex" {
-			return s, fmt.Errorf("%s is not supported by the vertex provider (%s)", h.field, s.Sources[h.field])
+		if s.Provider == "vertex" || s.Provider == "claude-cli" {
+			// vertex's requests are the Google client's, and
+			// claude-cli's the claude CLI's: neither takes a header.
+			return s, fmt.Errorf("%s is not supported by the %s provider (%s)", h.field, s.Provider, s.Sources[h.field])
 		}
 	}
 	if s.SessionHeader != "" && strings.EqualFold(s.SessionHeader, s.ClientHeader) {
