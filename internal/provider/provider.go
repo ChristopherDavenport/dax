@@ -497,25 +497,47 @@ func fileLog(path string) func(string, ...any) {
 	}
 }
 
-// claudecodeDescriber says what the claude CLI reported of a model the
-// last time a turn ran on it: its context window, which sizes dax's
-// compaction now that the CLI's own is off. The CLI has nothing to ask
-// before a first turn, so a model it has not run yet is taken at
-// assumedWindow, the smallest window a current Claude model has, until
-// the next start.
+// claudecodeDescriber says what the claude CLI knows of a model: the
+// context window it serves it at, which sizes dax's compaction now
+// that the CLI's own is off, and the efforts it takes. The CLI is
+// asked, by a process that makes no request of the model, once for a
+// model and a CLI version. A CLI that cannot be asked (not installed,
+// too old to answer) leaves the model at assumedWindow, the smallest
+// window a current Claude model has, and says the window is assumed.
 type claudecodeDescriber struct{ m *claudecode.Model }
 
 const assumedWindow = 200_000
 
-func (d claudecodeDescriber) Describe(_ context.Context, model string) (modelinfo.Info, error) {
-	info := modelinfo.Info{Model: model, Source: "claudecode", ContextWindow: assumedWindow, WindowFrom: "claudecode default",
-		// What the CLI's --effort takes; none leaves thinking out of
-		// the request.
-		Reasons: modelinfo.Yes,
-		Efforts: []openresponses.ReasoningEffort{openresponses.ReasoningEffortNone, openresponses.ReasoningEffortLow, openresponses.ReasoningEffortMedium, openresponses.ReasoningEffortHigh, openresponses.ReasoningEffortXHigh},
+func (d claudecodeDescriber) Describe(ctx context.Context, model string) (modelinfo.Info, error) {
+	info := modelinfo.Info{Model: model, Source: "claudecode", ContextWindow: assumedWindow, WindowFrom: "claudecode default", Reasons: modelinfo.Yes}
+	got, err := d.m.Describe(ctx, model)
+	if err != nil {
+		if known, ok := d.m.Info(model); ok && known.ContextWindow > 0 {
+			info.ContextWindow, info.MaxOutput, info.WindowFrom = known.ContextWindow, known.MaxOutputTokens, ""
+		}
+		return info, nil
 	}
-	if got, ok := d.m.Info(model); ok && got.ContextWindow > 0 {
-		info.ContextWindow, info.MaxOutput, info.WindowFrom = got.ContextWindow, got.MaxOutputTokens, ""
+	info.ContextWindow, info.MaxOutput, info.WindowFrom = got.ContextWindow, got.MaxOutputTokens, ""
+	if got.Listed {
+		// The CLI's own list. A model whose thinking cannot be turned
+		// off has no none, so "think off" is fitted to its lowest
+		// effort and dax says so.
+		info.Efforts = []openresponses.ReasoningEffort{}
+		if got.ThinkingOff {
+			info.Efforts = append(info.Efforts, openresponses.ReasoningEffortNone)
+		}
+		for _, e := range got.Efforts {
+			switch e {
+			case "low":
+				info.Efforts = append(info.Efforts, openresponses.ReasoningEffortLow)
+			case "medium":
+				info.Efforts = append(info.Efforts, openresponses.ReasoningEffortMedium)
+			case "high":
+				info.Efforts = append(info.Efforts, openresponses.ReasoningEffortHigh)
+			case "xhigh":
+				info.Efforts = append(info.Efforts, openresponses.ReasoningEffortXHigh)
+			}
+		}
 	}
 	return info, nil
 }

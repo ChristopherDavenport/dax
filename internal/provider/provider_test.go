@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -373,8 +372,10 @@ func TestClaudecode(t *testing.T) {
 	if m.Name != "sonnet" || m.Streamer == nil || m.Close == nil || m.Describer == nil {
 		t.Fatalf("model = %+v", m)
 	}
+	// No claude on the path: the window is assumed, and said to be.
+	t.Setenv("PATH", t.TempDir())
 	info, err := m.Describer.Describe(context.Background(), "sonnet")
-	if err != nil || info.ContextWindow != 200_000 || info.WindowFrom == "" || !slices.Contains(info.Efforts, openresponses.ReasoningEffortNone) {
+	if err != nil || info.ContextWindow != 200_000 || info.WindowFrom == "" {
 		t.Errorf("Describe = %+v, %v: want the assumed window, said to be assumed", info, err)
 	}
 	// Nothing is started, or written, until a request is made.

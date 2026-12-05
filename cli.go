@@ -369,7 +369,10 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		return err
 	}
 	if m.Close != nil {
-		defer m.Close()
+		// A model that runs processes of its own (claudecode's CLI) is
+		// closed however dax ends: on return, on an exit a front makes
+		// itself (exitNow), and when the terminal goes away.
+		defer closeAtExit(m.Close)()
 	}
 	hookOpts, err := hookOptions(settings.Hooks)
 	if err != nil {

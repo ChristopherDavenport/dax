@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -14,8 +15,8 @@ import (
 
 // settings is what a request asks of the CLI beside its input and its
 // tools. A session keeps its history across a change of any of them:
-// the model and the effort are changed in the running process
-// with a control request; the rest is fixed when a process
+// the model, the instructions and the effort are changed in the
+// running process with a control request; the rest is fixed when a process
 // starts (thinking among it), so the process is started again on the
 // same CLI session
 // (--resume), which keeps the provider's cache of the conversation
@@ -38,7 +39,7 @@ type settings struct {
 
 // restarts reports whether going from s to next needs a new process.
 func (s settings) restarts(next settings) bool {
-	return s.maxOutput != next.maxOutput || s.instr != next.instr || s.schema != next.schema || s.thinking != next.thinking || (next.bridge && !s.bridge)
+	return s.maxOutput != next.maxOutput || s.schema != next.schema || s.thinking != next.thinking || (next.bridge && !s.bridge)
 }
 
 // structuredTool is the tool the CLI gives the model to answer a JSON
@@ -134,9 +135,15 @@ func settingsOf(req openresponses.Request) (settings, error) {
 // a process that is not streaming a response: between turns, or held
 // on the tools' results, when the CLI writes nothing else that matters.
 func (p *proc) control(ctx context.Context, request map[string]any) error {
+	_, err := p.ask(ctx, request)
+	return err
+}
+
+// ask is control, with the answer's payload.
+func (p *proc) ask(ctx context.Context, request map[string]any) (json.RawMessage, error) {
 	id := newUUID()
 	if err := p.write(map[string]any{"type": "control_request", "request_id": id, "request": request}); err != nil {
-		return err
+		return nil, err
 	}
 	timeout := time.After(20 * time.Second)
 	for {
@@ -147,24 +154,25 @@ func (p *proc) control(ctx context.Context, request map[string]any) error {
 			}
 			var r struct {
 				Response struct {
-					Subtype   string `json:"subtype"`
-					RequestID string `json:"request_id"`
-					Error     string `json:"error"`
+					Subtype   string          `json:"subtype"`
+					RequestID string          `json:"request_id"`
+					Error     string          `json:"error"`
+					Response  json.RawMessage `json:"response"`
 				} `json:"response"`
 			}
 			if json.Unmarshal(l.raw, &r) != nil || r.Response.RequestID != id {
 				continue
 			}
 			if r.Response.Subtype != "success" {
-				return fmt.Errorf("the claude CLI refused %v: %s", request["subtype"], r.Response.Error)
+				return nil, fmt.Errorf("the claude CLI refused %v: %s", request["subtype"], r.Response.Error)
 			}
-			return nil
+			return r.Response.Response, nil
 		case <-p.done:
-			return p.err
+			return nil, p.err
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-timeout:
-			return fmt.Errorf("the claude CLI did not answer %v", request["subtype"])
+			return nil, fmt.Errorf("the claude CLI did not answer %v", request["subtype"])
 		}
 	}
 }
@@ -172,15 +180,28 @@ func (p *proc) control(ctx context.Context, request map[string]any) error {
 // adopt makes c's process run with next: by control requests where the
 // CLI takes them, and reports whether the process must be started
 // again instead.
-func (c *conv) adopt(ctx context.Context, next settings) (restart bool, err error) {
+//
+// The instructions change in the middle of a tool loop when a tool
+// changes what they are made from (a memory the model saved), so they
+// too are a control request: the process may be held on calls, and
+// starting it again would lose them.
+func (c *conv) adopt(ctx context.Context, next settings, prompt string) (restart bool, err error) {
 	if c.set.restarts(next) {
 		return true, nil
 	}
-	if c.set.model != next.model {
-		if err := c.p.control(ctx, map[string]any{"subtype": "set_model", "model": next.model}); err != nil {
+	if c.set.model != next.model || c.set.instr != next.instr {
+		request := map[string]any{"subtype": "set_model", "model": next.model}
+		if c.set.instr != next.instr {
+			if prompt == "" {
+				return true, nil // the CLI takes no empty prompt this way
+			}
+			request["system_prompt"] = prompt
+		}
+		if err := c.p.control(ctx, request); err != nil {
 			return true, nil
 		}
 		c.set.model, c.model = next.model, next.model
+		c.set.instr, c.instr = next.instr, next.instr
 	}
 	if c.set.effort != next.effort && next.effort != "" {
 		if err := c.p.control(ctx, map[string]any{"subtype": "apply_flag_settings", "settings": map[string]any{"effortLevel": next.effort}}); err != nil {
@@ -282,4 +303,80 @@ func limitError(r *rateLimit, msg string, now time.Time) *openresponses.Error {
 	}
 	e.Extra = map[string]any{"metadata": map[string]any{"limit_source": "claude_subscription", "remedy_hint": remedy, "resets_at": r.ResetsAt, "rate_limit_type": r.Type}}
 	return e
+}
+
+// Describe asks the CLI what it knows of model: the context window it
+// serves the model at, the efforts it takes, whether its thinking can
+// be turned off, and the name the alias resolves to. It starts a CLI
+// process that makes no request of the model, once for a model and a
+// CLI version; the answer is kept in models.json.
+func (m *Model) Describe(ctx context.Context, model string) (ModelInfo, error) {
+	m.mu.Lock()
+	version := m.cliVersion()
+	if info, ok := m.models[model]; ok && info.Asked == version {
+		m.mu.Unlock()
+		return info, nil
+	}
+	closed := m.closed
+	m.mu.Unlock()
+	if closed {
+		return ModelInfo{}, fmt.Errorf("claudecode: the model is closed")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	args := []string{"--no-session-persistence", "--system-prompt-snapshot", "off"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	p, err := start(m.o, newUUID(), args, "", nil, nil)
+	if err != nil {
+		return ModelInfo{}, err
+	}
+	defer func() {
+		p.stop()
+		_ = os.RemoveAll(p.dir)
+	}()
+	info := ModelInfo{Asked: version}
+	raw, err := p.ask(ctx, map[string]any{"subtype": "get_context_usage", "detail": "summary"})
+	if err != nil {
+		return ModelInfo{}, err
+	}
+	var usage struct {
+		Max int64 `json:"maxTokens"`
+	}
+	if json.Unmarshal(raw, &usage) != nil || usage.Max <= 0 {
+		return ModelInfo{}, fmt.Errorf("claudecode: the claude CLI named no context window for %s", model)
+	}
+	info.ContextWindow = usage.Max
+	// The models the CLI offers: the efforts each takes. One it does
+	// not list (a full model name) keeps the window alone.
+	if raw, err := p.ask(ctx, map[string]any{"subtype": "list_models"}); err == nil {
+		var list struct {
+			Models []struct {
+				Value       string   `json:"value"`
+				Resolved    string   `json:"resolvedModel"`
+				Efforts     []string `json:"supportedEffortLevels"`
+				ThinkingOff bool     `json:"supportsThinkingOff"`
+			} `json:"models"`
+		}
+		if json.Unmarshal(raw, &list) == nil {
+			for _, l := range list.Models {
+				if l.Value == model || l.Resolved == model {
+					info.Resolved, info.Efforts, info.ThinkingOff, info.Listed = l.Resolved, l.Efforts, l.ThinkingOff, true
+					break
+				}
+			}
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if old, ok := m.models[model]; ok {
+		info.MaxOutputTokens = old.MaxOutputTokens
+		if info.Resolved == "" {
+			info.Resolved = old.Resolved
+		}
+	}
+	m.models[model] = info
+	m.saveModels()
+	return info, nil
 }

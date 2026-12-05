@@ -81,7 +81,14 @@ session, and `--model` is whatever `claude --model` takes. The CLI gets
 none of its own tools, only the session's, which it reaches through a
 local MCP server dax starts; each call is held there until dax's loop
 has run the tool under its policy, so tools, permissions and the record
-are dax's as with any provider. It is experimental and rests in part on
+are dax's as with any provider. A request's settings are honoured or
+refused by name: the model, the effort, the instructions, an output
+limit and a JSON schema for the answer work, and the model's thinking
+is shown as the summary the CLI gives; sampling settings (`temperature`
+and the like), a forced `tool_choice` and hosted tools are refused,
+since the CLI has no way to pass them. The context window and the
+efforts are the CLI's own answer for the model. The subscription's
+usage limit ends a run with the time it resets. It is experimental and rests in part on
 behaviour of the CLI that is not documented, so a CLI update can break
 it. Whether your plan's terms allow this use is for you to check. It
 keeps its files in `~/.dax/claudecode` and its sessions beside the

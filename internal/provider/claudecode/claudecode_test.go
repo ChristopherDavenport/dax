@@ -531,6 +531,10 @@ func TestPrune(t *testing.T) {
 		{filepath.Join(sessions, "memory", "keep.md"), true},
 		{filepath.Join(dir, "state", "old.json"), true}, {filepath.Join(dir, "state", "new.json"), false},
 		{filepath.Join(dir, "run", "old", "mcp.json"), true},
+		// A process's files from a dax that is gone, whatever their
+		// age, and from one that is here.
+		{filepath.Join(dir, "run", "orphan", "mcp.json"), false},
+		{filepath.Join(dir, "run", "live", "mcp.json"), false},
 	} {
 		if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
 			t.Fatal(err)
@@ -550,8 +554,13 @@ func TestPrune(t *testing.T) {
 	now := time.Now()
 	_ = os.Chtimes(sessions, now, now)
 	_ = os.Chtimes(filepath.Join(dir, "state"), now, now)
+	_ = os.WriteFile(filepath.Join(dir, "run", "orphan", "pid"), []byte("2147483646"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "run", "live", "pid"), []byte(fmt.Sprint(os.Getppid())), 0o600)
 	if _, err := New(Options{Command: []string{os.Args[0]}, Dir: dir, SessionsDir: sessions}); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "run", "orphan")); err == nil {
+		t.Error("the files of a process whose dax is gone were kept")
 	}
 	for _, p := range stale {
 		_, err := os.Stat(p)
@@ -560,6 +569,9 @@ func TestPrune(t *testing.T) {
 		}
 	}
 	for _, p := range fresh {
+		if strings.Contains(p, "orphan") {
+			continue
+		}
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("%s was removed: %v", p, err)
 		}
@@ -838,6 +850,7 @@ func fakeCLI() {
 		Request struct {
 			Subtype  string         `json:"subtype"`
 			Model    string         `json:"model"`
+			Prompt   string         `json:"system_prompt"`
 			Settings map[string]any `json:"settings"`
 		} `json:"request"`
 		RequestID string `json:"request_id"`
@@ -848,15 +861,57 @@ func fakeCLI() {
 			} `json:"content"`
 		} `json:"message"`
 	}
+	// What the process runs with: its flags, then what control
+	// requests changed. A control request is answered whatever the
+	// turn is doing, as the CLI answers one while it waits on a tool.
+	var smu sync.Mutex
+	sModel, sEffort, thinking := "fake-model-1", arg("--effort"), os.Getenv("CLAUDE_CODE_DISABLE_THINKING") == ""
+	if a := arg("--model"); a != "" && a != "sonnet" {
+		sModel = "fake-" + a
+	}
+	promptFile, _ := os.ReadFile(arg("--system-prompt-file"))
+	sPrompt := string(promptFile)
 	lines := make(chan in)
 	go func() {
 		sc := bufio.NewScanner(os.Stdin)
 		sc.Buffer(make([]byte, 1<<20), 1<<24)
 		for sc.Scan() {
 			var l in
-			if json.Unmarshal(sc.Bytes(), &l) == nil {
-				lines <- l
+			if json.Unmarshal(sc.Bytes(), &l) != nil {
+				continue
 			}
+			if l.Type == "control_request" && l.Request.Subtype != "interrupt" {
+				if os.Getenv("FAKE_REFUSE_CONTROL") != "" {
+					emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "error", "request_id": l.RequestID, "error": "not here"}})
+					continue
+				}
+				smu.Lock()
+				switch l.Request.Subtype {
+				case "set_model":
+					if l.Request.Model != "sonnet" {
+						sModel = "fake-" + l.Request.Model
+					}
+					if l.Request.Prompt != "" {
+						sPrompt = l.Request.Prompt
+					}
+				case "apply_flag_settings":
+					sEffort, _ = l.Request.Settings["effortLevel"].(string)
+				}
+				smu.Unlock()
+				var payload any
+				switch l.Request.Subtype {
+				case "get_context_usage":
+					payload = map[string]any{"maxTokens": 123000, "rawMaxTokens": 123000}
+				case "list_models":
+					payload = map[string]any{"models": []map[string]any{
+						{"value": "sonnet", "resolvedModel": "fake-model-1", "supportedEffortLevels": []string{"low", "medium", "high", "xhigh", "max"}, "supportsThinkingOff": false},
+						{"value": "old", "resolvedModel": "fake-old", "supportsThinkingOff": true},
+					}}
+				}
+				emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": l.RequestID, "response": payload}})
+				continue
+			}
+			lines <- l
 		}
 		close(lines)
 	}()
@@ -925,30 +980,13 @@ func fakeCLI() {
 		return b.String()
 	}
 
-	// What the process runs with: its flags, then what control
-	// requests changed.
-	model, effort, thinking := "fake-model-1", arg("--effort"), os.Getenv("CLAUDE_CODE_DISABLE_THINKING") == ""
-	if a := arg("--model"); a != "" && a != "sonnet" {
-		model = "fake-" + a
-	}
 	for l := range lines {
-		if l.Type == "control_request" && l.Request.Subtype != "interrupt" {
-			if os.Getenv("FAKE_REFUSE_CONTROL") != "" {
-				emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "error", "request_id": l.RequestID, "error": "not here"}})
-				continue
-			}
-			switch l.Request.Subtype {
-			case "set_model":
-				model = "fake-" + l.Request.Model
-			case "apply_flag_settings":
-				effort, _ = l.Request.Settings["effortLevel"].(string)
-			}
-			emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": l.RequestID}})
-			continue
-		}
 		if l.Type != "user" {
 			continue
 		}
+		smu.Lock()
+		model, effort, prompt := sModel, sEffort, sPrompt
+		smu.Unlock()
 		var all strings.Builder
 		for _, c := range l.Message.Content {
 			all.WriteString(c.Text)
@@ -1011,11 +1049,10 @@ func fakeCLI() {
 			message("end_turn", func() { textBlock(described()) })
 		case last == "settings":
 			message("end_turn", func() {
-				textBlock(fmt.Sprintf("model=%s effort=%s thinking=%v max=%s schema=%s pid=%d turns=%d tools=%s", model, effort, thinking, os.Getenv("CLAUDE_CODE_MAX_OUTPUT_TOKENS"), arg("--json-schema"), os.Getpid(), turns, strings.Join(offered, ",")))
+				textBlock(fmt.Sprintf("model=%s effort=%s thinking=%v max=%s schema=%s pid=%d turns=%d tools=%s prompt=%s", model, effort, thinking, os.Getenv("CLAUDE_CODE_MAX_OUTPUT_TOKENS"), arg("--json-schema"), os.Getpid(), turns, strings.Join(offered, ","), strings.ReplaceAll(strings.SplitN(prompt, "\n", 2)[0], " ", "_")))
 			})
 		case last == "prompt":
-			prompt, _ := os.ReadFile(arg("--system-prompt-file"))
-			message("end_turn", func() { textBlock(string(prompt)) })
+			message("end_turn", func() { textBlock(prompt) })
 		case last == "judge":
 			// A schema's answer is the input of the CLI's own tool,
 			// and the model may say more after it.
@@ -1147,7 +1184,8 @@ func TestSettingsChangeKeepsTheSession(t *testing.T) {
 		{name: "thinking off", change: func(r *openresponses.Request) { r.Reasoning.Effort = openresponses.ReasoningEffortNone }, want: map[string]string{"thinking": "false"}, process: "new"},
 		{name: "model, control refused", env: []string{"FAKE_REFUSE_CONTROL=1"}, change: func(r *openresponses.Request) { r.Model = "haiku" }, want: map[string]string{"model": "fake-haiku"}, process: "new"},
 		{name: "output limit", change: func(r *openresponses.Request) { r.MaxOutputTokens = &limit }, want: map[string]string{"max": "500"}, process: "new"},
-		{name: "instructions", change: func(r *openresponses.Request) { r.Instructions = "be another test" }, process: "new"},
+		{name: "instructions", change: func(r *openresponses.Request) { r.Instructions = "be another test" }, want: map[string]string{"prompt": "be_another_test"}, process: "same"},
+		{name: "instructions, control refused", env: []string{"FAKE_REFUSE_CONTROL=1"}, change: func(r *openresponses.Request) { r.Instructions = "be another test" }, want: map[string]string{"prompt": "be_another_test"}, process: "new"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, logs := newModel(t, tc.env...)
@@ -1345,7 +1383,7 @@ func TestAbandonedCall(t *testing.T) {
 		name, output string
 		resumed      bool
 	}{
-		{"a note", "[interrupted: the session ended before this call finished]", true},
+		{"a note", "Error: this call was cut off while it was running; it may have taken effect.", true},
 		{"a result", "the real result", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1365,9 +1403,21 @@ func TestAbandonedCall(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = m2.Close() })
 			m2.o.Logf = m.o.Logf
-			resp, _ := ask(t, m2, request(append(input, openresponses.NewFunctionCallOutput(call.CallID, tc.output), openresponses.UserText("history"))...))
-			if got := m2.convs[0].sessionID == id; got != tc.resumed {
-				t.Errorf("resumed = %v, want %v (%v)", got, tc.resumed, *logs)
+			say := "history"
+			if tc.resumed {
+				say = "echo"
+			}
+			resp, _ := ask(t, m2, request(append(input, openresponses.NewFunctionCallOutput(call.CallID, tc.output), openresponses.UserText(say))...))
+			// Resumed is the CLI's own session, cut at the call.
+			if got := m2.convs[0].how == "cut of "+id; got != tc.resumed {
+				t.Errorf("resumed = %v (%q), want %v (%v)", got, m2.convs[0].how, tc.resumed, *logs)
+			}
+			if tc.resumed {
+				// What the loop recorded of the call goes with the
+				// message.
+				if got := text(resp); !strings.Contains(got, "did not finish. What was recorded of it: "+tc.output) || !strings.HasSuffix(got, "echo") {
+					t.Errorf("the resumed session was told %q", got)
+				}
 			}
 			if !tc.resumed {
 				if got, want := text(resp), "user:text(call alpha) > assistant:tool_use(mcp__dax__alpha toolu_a) > user:tool_result(toolu_a) chain=ok"; got != want {
@@ -1403,5 +1453,62 @@ func TestToolsChangeMidLoop(t *testing.T) {
 	}
 	if len(m.convs) != 1 {
 		t.Errorf("%d sessions", len(m.convs))
+	}
+}
+
+// The instructions change in the middle of a tool loop when a tool
+// changes what they are made from: the session and its held call stay.
+func TestInstructionsChangeMidLoop(t *testing.T) {
+	m, logs := newModel(t)
+	held, input := ask(t, m, request(openresponses.UserText("call alpha")))
+	var call *openresponses.FunctionCall
+	for _, it := range held.Output {
+		if fc, ok := it.(*openresponses.FunctionCall); ok {
+			call = fc
+		}
+	}
+	req := request(append(input, openresponses.NewFunctionCallOutput(call.CallID, "ra"))...)
+	req.Instructions = "be a test with a memory"
+	resp, input := ask(t, m, req)
+	if got := text(resp); got != "got: ra" {
+		t.Errorf("text = %q, want the held call answered", got)
+	}
+	req = request(append(input, openresponses.UserText("settings"))...)
+	req.Instructions = "be a test with a memory"
+	resp, _ = ask(t, m, req)
+	if got := field(text(resp), "prompt"); got != "be_a_test_with_a_memory" {
+		t.Errorf("prompt = %q", got)
+	}
+	if len(m.convs) != 1 || logged(logs, "no CLI session continues") {
+		t.Errorf("the session was not kept: %v", *logs)
+	}
+}
+
+// The CLI is asked what it knows of a model, once.
+func TestDescribe(t *testing.T) {
+	m, _ := newModel(t)
+	info, err := m.Describe(context.Background(), "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ContextWindow != 123000 || info.Resolved != "fake-model-1" || !info.Listed || info.ThinkingOff || !slices.Equal(info.Efforts, []string{"low", "medium", "high", "xhigh", "max"}) {
+		t.Errorf("info = %+v", info)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(m.o.Dir, "run")); len(entries) != 0 {
+		t.Errorf("the asking process left files: %v", entries)
+	}
+	// A second model built over the same directory has the answer.
+	m2, err := New(m.o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2.o.Command = []string{"/nonexistent/claude"}
+	m2.version = m.version
+	if again, err := m2.Describe(context.Background(), "sonnet"); err != nil || again.ContextWindow != 123000 {
+		t.Errorf("the kept answer: %+v, %v", again, err)
+	}
+	// A model the CLI does not list has its window alone.
+	if info, err := m.Describe(context.Background(), "claude-something"); err != nil || info.Listed || info.ContextWindow != 123000 {
+		t.Errorf("an unlisted model: %+v, %v", info, err)
 	}
 }

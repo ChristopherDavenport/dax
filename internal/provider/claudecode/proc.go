@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -117,8 +118,14 @@ type proc struct {
 // the system prompt and the MCP config in files of the process's own:
 // the prompt can be longer than one argument may be, and the config
 // holds the bridge's token.
-func start(o Options, id string, args []string, prompt string, mcpConfig []byte, env []string) (*proc, error) {
+func start(o Options, id string, args []string, prompt string, mcpConfig []byte, env []string) (_ *proc, err error) {
 	dir := filepath.Join(o.Dir, "run", id)
+	defer func() {
+		if err != nil {
+			// A process that did not start leaves nothing.
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	work := filepath.Join(o.Dir, "cwd")
 	for _, d := range []string{dir, work} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -131,13 +138,13 @@ func start(o Options, id string, args []string, prompt string, mcpConfig []byte,
 		"--include-partial-messages", "--tools", "", "--disable-slash-commands", "--setting-sources", "",
 		"--strict-mcp-config",
 	)
-	promptFile := filepath.Join(dir, "system-prompt.txt")
-	if prompt != "" {
-		// The CLI adds an environment block of its own to the
-		// conversation, which names this process's directory.
-		prompt += "\n\nA later \"# Environment\" block that names " + work + " as the working directory describes the process that relays this conversation, not your session: your tools act where the instructions above and the tools themselves say."
+	// Whose files these are, so that the next start can remove them if
+	// this process ends without closing (prune).
+	if err := os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		return nil, err
 	}
-	if err := os.WriteFile(promptFile, []byte(prompt), 0o600); err != nil {
+	promptFile := filepath.Join(dir, "system-prompt.txt")
+	if err := os.WriteFile(promptFile, []byte(systemPrompt(o, prompt)), 0o600); err != nil {
 		return nil, err
 	}
 	argv = append(argv, "--system-prompt-file", promptFile)
@@ -167,6 +174,17 @@ func start(o Options, id string, args []string, prompt string, mcpConfig []byte,
 	}
 	go p.read(stdout)
 	return p, nil
+}
+
+// systemPrompt is a request's instructions as the CLI is given them.
+// The CLI adds an environment block of its own to the conversation,
+// which names the provider's private directory as the working
+// directory; the instructions say what that block is.
+func systemPrompt(o Options, instructions string) string {
+	if instructions == "" {
+		return ""
+	}
+	return instructions + "\n\nA later \"# Environment\" block that names " + filepath.Join(o.Dir, "cwd") + " as the working directory describes the process that relays this conversation, not your session: your tools act where the instructions above and the tools themselves say."
 }
 
 // childEnv is the CLI's environment: this process's, less every

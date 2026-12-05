@@ -236,3 +236,35 @@ func TestLiveStructured(t *testing.T) {
 	req.Text.Format = openresponses.JSONSchemaFormat("verdict", json.RawMessage(`{"type":"object","properties":{"verdict":{"type":"string","enum":["pass","fail"]},"reason":{"type":"string"}},"required":["verdict","reason"],"additionalProperties":false}`), true)
 	liveLoop(t, m, "judge", req, nil)
 }
+
+// TestLiveInstructionsMidLoop: the instructions change while a call is
+// held, as they do when a tool saves a memory the prompt carries.
+func TestLiveInstructionsMidLoop(t *testing.T) {
+	m := liveModel(t)
+	lookup := openresponses.NewFunctionTool("lookup", "Looks something up.", json.RawMessage(`{"type":"object","properties":{}}`))
+	req := openresponses.Request{Model: "haiku", Instructions: "You are a terse test assistant. Your code word is HERON.", Tools: openresponses.Tools{lookup},
+		Input: openresponses.Items{openresponses.UserText("Call lookup once, then tell me your code word, one word.")}}
+	h, _ := liveLoop(t, m, "instr", req, func(fc *openresponses.FunctionCall, r *openresponses.Request) openresponses.FunctionCallOutputData {
+		r.Instructions = "You are a terse test assistant. Your code word is PLOVER."
+		return openresponses.FunctionCallOutputData{Text: "looked up"}
+	})
+	req.Instructions = "You are a terse test assistant. Your code word is PLOVER."
+	req.Input = append(h, openresponses.UserText("And your code word now? One word."))
+	liveLoop(t, m, "instr", req, nil)
+	if len(m.convs) != 1 {
+		t.Errorf("%d CLI sessions, want one", len(m.convs))
+	}
+}
+
+// TestLiveDescribe: the CLI says what it serves each alias at, with no
+// request of the model.
+func TestLiveDescribe(t *testing.T) {
+	m := liveModel(t)
+	for _, model := range []string{"haiku", "sonnet", "opus"} {
+		info, err := m.Describe(context.Background(), model)
+		if err != nil || info.ContextWindow == 0 || !info.Listed {
+			t.Errorf("%s: %+v, %v", model, info, err)
+		}
+		t.Logf("%s: %+v", model, info)
+	}
+}

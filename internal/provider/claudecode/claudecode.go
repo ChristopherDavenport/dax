@@ -49,14 +49,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ChristopherDavenport/agentturn/compact"
@@ -124,6 +127,13 @@ type ModelInfo struct {
 	Resolved        string `json:"resolved,omitempty"`
 	ContextWindow   int64  `json:"context_window,omitempty"`
 	MaxOutputTokens int64  `json:"max_output_tokens,omitempty"`
+	// What Describe asked the CLI: the efforts the model takes and
+	// whether its thinking can be turned off, when the CLI lists the
+	// model (Listed), and the CLI version that said so.
+	Efforts     []string `json:"efforts,omitempty"`
+	ThinkingOff bool     `json:"thinking_off,omitempty"`
+	Listed      bool     `json:"listed,omitempty"`
+	Asked       string   `json:"asked,omitempty"`
 }
 
 // New returns a model. Nothing is started until the first request.
@@ -179,12 +189,35 @@ func (m *Model) prune() {
 		}
 		for _, e := range entries {
 			info, err := e.Info()
-			if err != nil || !strings.HasSuffix(e.Name(), d.suffix) || info.ModTime().After(cutoff) {
+			if err != nil || !strings.HasSuffix(e.Name(), d.suffix) {
+				continue
+			}
+			if info.ModTime().After(cutoff) && (d.suffix != "" || !orphaned(filepath.Join(d.dir, e.Name()))) {
 				continue
 			}
 			_ = os.RemoveAll(filepath.Join(d.dir, e.Name()))
 		}
 	}
+}
+
+// orphaned reports whether a process's files were left by a dax that is
+// gone: killed, or ended with no chance to close. They hold the token
+// of a bridge that no longer listens.
+func orphaned(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, "pid"))
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 || pid == os.Getpid() {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return true
+	}
+	// Signal 0 asks only whether the process is there.
+	return errors.Is(p.Signal(syscall.Signal(0)), os.ErrProcessDone) || errors.Is(p.Signal(syscall.Signal(0)), syscall.ESRCH)
 }
 
 // Info is what the CLI last reported of model, by the name a request
@@ -206,18 +239,27 @@ func (m *Model) note(asked, resolved string, used map[string]ModelInfo) {
 		if info.ContextWindow == 0 {
 			continue
 		}
-		info.Resolved = name
 		for _, key := range []string{name, asked} {
-			if key != "" && (key == name || name == resolved) && m.models[key] != info {
-				m.models[key] = info
-				changed = true
+			if key == "" || (key != name && name != resolved) {
+				continue
 			}
+			old := m.models[key]
+			if old.Resolved == name && old.ContextWindow == info.ContextWindow && old.MaxOutputTokens == info.MaxOutputTokens {
+				continue
+			}
+			old.Resolved, old.ContextWindow, old.MaxOutputTokens = name, info.ContextWindow, info.MaxOutputTokens
+			m.models[key] = old
+			changed = true
 		}
 	}
-	if !changed {
-		return
+	if changed {
+		m.saveModels()
 	}
-	if data, err := json.Marshal(m.models); err == nil {
+}
+
+// saveModels writes what is known of the models. The caller holds m.mu.
+func (m *Model) saveModels() {
+	if data, err := json.Marshal(m.models); err == nil && os.MkdirAll(m.o.Dir, 0o700) == nil {
 		_ = os.WriteFile(filepath.Join(m.o.Dir, "models.json"), data, 0o600)
 	}
 }
@@ -328,6 +370,16 @@ type state struct {
 	// the CLI answers each itself, with a result that says the call
 	// was interrupted.
 	Pending []string `json:"pending,omitempty"`
+	// PendingRow is the row of the CLI's session file that holds the
+	// last of those calls. The session is resumed cut there: what the
+	// CLI did after its caller went away (a call that failed on a
+	// closed bridge, the model's answer to that) is not part of the
+	// conversation the loop recorded.
+	PendingRow string `json:"pending_row,omitempty"`
+
+	// note is what a loop recorded of calls the session was left
+	// waiting on, for the message that resumes it.
+	note string
 }
 
 func statePath(dir, sessionID string) string {
@@ -339,7 +391,7 @@ func (c *conv) save() {
 	if c.stateDir == "" || c.sessionID == "" || !c.announced {
 		return
 	}
-	data, err := json.Marshal(state{SessionID: c.sessionID, Key: c.key, Model: c.model, Resolved: c.resolved, Instr: c.instr, Effort: c.effort, Seen: c.seen, Idle: len(c.pending) == 0 && !c.dead, Cuts: c.cuts, Pending: slices.Sorted(maps.Keys(c.pending))})
+	data, err := json.Marshal(state{SessionID: c.sessionID, Key: c.key, Model: c.model, Resolved: c.resolved, Instr: c.instr, Effort: c.effort, Seen: c.seen, Idle: len(c.pending) == 0 && !c.dead, Cuts: c.cuts, Pending: slices.Sorted(maps.Keys(c.pending)), PendingRow: c.pendingRow()})
 	if err != nil {
 		return
 	}
@@ -353,17 +405,34 @@ func (c *conv) save() {
 	}
 }
 
+// pendingRow is the session file's row of the calls c waits on.
+func (c *conv) pendingRow() string {
+	if len(c.pending) == 0 || c.p == nil {
+		return ""
+	}
+	row, _ := c.p.row.Load().(string)
+	return row
+}
+
 func (c *conv) close() {
-	if c.bridge != nil {
-		c.bridge.close()
+	if len(c.pending) > 0 {
+		// The state says which calls were left, before the process
+		// that knows their row is gone.
+		c.dead = true
+		c.save()
 	}
 	if c.p != nil {
+		if len(c.pending) > 0 {
+			// A CLI held on calls is killed, not asked to finish: with
+			// the bridge gone its calls would fail and the model
+			// would answer that, in a session nobody reads.
+			_ = c.p.cmd.Process.Kill()
+		}
 		c.p.stop()
 		_ = os.RemoveAll(c.p.dir)
 	}
-	if len(c.pending) > 0 {
-		c.dead = true
-		c.save()
+	if c.bridge != nil {
+		c.bridge.close()
 	}
 	c.dead = true
 }
@@ -456,7 +525,7 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 				// The session goes on under what this request asks:
 				// in the same process where the CLI takes the change,
 				// else in a new one on the same session.
-				restart, _ := c.adopt(ctx, want)
+				restart, _ := c.adopt(ctx, want, systemPrompt(m.o, req.Instructions))
 				restart = restart || (c.stale && len(c.pending) == 0)
 				if !restart {
 					return c, tail, nil
@@ -498,7 +567,14 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 		if st.Model != want.model {
 			c.resolved = ""
 		}
-		if err := m.launch(c, req, []string{"--resume", st.SessionID}); err == nil {
+		c.preamble = st.note
+		resume := []string{"--resume", st.SessionID}
+		if !st.Idle && st.PendingRow != "" {
+			// Cut at the abandoned calls, as a session of its own.
+			c.sessionID, c.announced, c.how = newUUID(), false, "cut of "+st.SessionID
+			resume = append(resume, "--resume-session-at", st.PendingRow, "--fork-session", "--session-id", c.sessionID)
+		}
+		if err := m.launch(c, req, resume); err == nil {
 			m.o.Logf("claudecode: resuming CLI session %s (named by an item in the input: %v)", st.SessionID, pointed(req.Input, st.SessionID))
 			c.busy.Lock()
 			m.convs = append(m.convs, c)
@@ -696,12 +772,20 @@ func (m *Model) resumable(key string, req openresponses.Request, instr string, i
 	}
 	tail := items[len(best.Seen):]
 	if !best.Idle {
-		// The CLI answers the abandoned calls; the loop's notes for
-		// them are accounted for, and the input after them is new.
+		// The CLI answers the abandoned calls itself, in its own
+		// words. The loop's notes for them are accounted for, and
+		// what they say goes with the next message, so that nothing
+		// the loop knew of the calls is lost (best.note).
+		var note strings.Builder
 		for len(tail) > 0 && tail[0].kind == kindOutput {
+			out := tail[0].item.(*openresponses.FunctionCallOutput)
+			if text := strings.TrimSpace(out.Output.String()); text != "" {
+				fmt.Fprintf(&note, "[The call %s did not finish. What was recorded of it: %s]\n", out.CallID, text)
+			}
 			best.Seen = append(best.Seen, tail[0].fp)
 			tail = tail[1:]
 		}
+		best.note = note.String()
 	}
 	return best, tail
 }
@@ -795,7 +879,7 @@ func unfinished(out string) bool {
 	if len(out) > 300 {
 		return false
 	}
-	for _, mark := range []string{"interrupted", "aborted", "abandoned", "cancelled", "canceled", "did not finish", "not completed", "no result", "no output"} {
+	for _, mark := range []string{"cut off", "interrupted", "aborted", "abandoned", "cancelled", "canceled", "did not finish", "not completed", "no result", "no output"} {
 		if strings.Contains(out, mark) {
 			return true
 		}

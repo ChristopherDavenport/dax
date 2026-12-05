@@ -12,7 +12,9 @@ versions may break flags and the config file.
   session's tools, through a local MCP server that holds each call
   until dax's loop has run it under its policy. Compaction is dax's;
   a fork, a head move or a resumed session continues the CLI's own
-  session or a copy of the history written for it.
+  session, cut where the branch leaves it, or a copy of the history
+  written for it. A request setting the CLI cannot pass is refused by
+  name, not dropped.
 
 ## v0.0.49 - 2026-12-05
 
