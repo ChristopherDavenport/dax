@@ -43,7 +43,7 @@ import (
 )
 
 // Providers are the model providers dax can talk to.
-var Providers = []string{"ollama", "openai", "openrouter", "openresponses", "anthropic", "gemini", "vertex"}
+var Providers = []string{"ollama", "openai", "openrouter", "openresponses", "anthropic", "gemini", "vertex", "claudecode"}
 
 // Efforts are the reasoning efforts effort may name; none is
 // think false.

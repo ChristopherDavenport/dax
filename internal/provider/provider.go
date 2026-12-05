@@ -18,7 +18,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"cloud.google.com/go/auth/oauth2adapt"
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
@@ -28,6 +30,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
+	"github.com/ChristopherDavenport/dax/internal/provider/claudecode"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/ChristopherDavenport/openresponses/providers/gemini"
 )
@@ -68,6 +71,10 @@ func DefaultModel(provider string) string {
 		return "claude-sonnet-5-5"
 	case "gemini":
 		return "gemini-2.5-pro"
+	case "claudecode":
+		// The CLI's own alias, so the model is whatever the user's
+		// Claude Code calls sonnet.
+		return "sonnet"
 	}
 	return "qwen3.5:9b"
 }
@@ -174,6 +181,10 @@ type Model struct {
 	// Describer asks the vendor what a model supports; nil for a vendor
 	// that publishes nothing (OpenAI, an openresponses server).
 	Describer modelinfo.Describer
+	// Close stops what the model runs beside the session, the
+	// claudecode provider's CLI processes; nil for a model that runs
+	// nothing.
+	Close func() error
 	// KeyStderr sends the key command's standard error to w as it runs,
 	// os.Stderr until it is called; nil keeps it only for the error, for
 	// a front that owns the screen. It is nil without a key command.
@@ -232,6 +243,15 @@ func New(ctx context.Context, spec Spec) (Model, error) {
 					return m, errVertexModel(name)
 				}
 			}
+		}
+	case "claudecode":
+		// SPIKE: the user's own Claude Code as the model. It takes no
+		// key and no URL: the CLI is on whatever login it has.
+		if spec.KeyEnv != "" || len(spec.KeyCommand) > 0 || spec.KeyLogin != "" {
+			return m, errors.New("claudecode: it takes no key; the claude CLI uses its own login")
+		}
+		if spec.BaseURL != "" || spec.SessionHeader != "" || spec.ClientHeader != "" {
+			return m, errors.New("claudecode: base_url, session_header and client_header are not supported; the claude CLI makes the requests")
 		}
 	default:
 		return m, fmt.Errorf("unknown provider %q", spec.Provider)
@@ -361,6 +381,19 @@ func New(ctx context.Context, spec Spec) (Model, error) {
 		m.SubagentStreamer = vertexModels{claude: sub, gemini: g}
 		m.Endpoint = "vertex ai " + project + "/" + location
 		m.Describer = vertexDescriber{}
+	case "claudecode":
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return m, fmt.Errorf("claudecode: %w", err)
+		}
+		dir := filepath.Join(home, ".dax", "claudecode")
+		cc, err := claudecode.New(claudecode.Options{Dir: dir, Scrub: spec.KeyScrub, Logf: fileLog(filepath.Join(dir, "claudecode.log"))})
+		if err != nil {
+			return m, err
+		}
+		m.Streamer = cc
+		m.Close = cc.Close
+		m.Endpoint = "claude CLI (its own login)"
 	case "gemini":
 		client, err := genai.NewClient(ctx, geminiConfig(key, keys, transport(spec, keys, googAPIKey, nil)))
 		if err != nil {
@@ -444,4 +477,21 @@ func geminiConfig(key string, keys *keySource, rt http.RoundTripper) *genai.Clie
 		cc.HTTPClient = &http.Client{Transport: rt}
 	}
 	return cc
+}
+
+// fileLog appends what the claudecode provider reports to a file: it
+// has no other place to say that a CLI session was started, restarted
+// or resumed, since the front owns the screen.
+func fileLog(path string) func(string, ...any) {
+	return func(format string, args ...any) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return
+		}
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		fmt.Fprintf(f, "%s "+format+"\n", append([]any{time.Now().Format(time.RFC3339)}, args...)...)
+	}
 }

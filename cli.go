@@ -368,6 +368,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if err != nil {
 		return err
 	}
+	if m.Close != nil {
+		defer m.Close()
+	}
 	hookOpts, err := hookOptions(settings.Hooks)
 	if err != nil {
 		return err
