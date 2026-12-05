@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,6 +25,7 @@ type line struct {
 	ParentToolUseID *string         `json:"parent_tool_use_id"`
 	Event           *streamEvent    `json:"event"`
 	SessionID       string          `json:"session_id"`
+	UUID            string          `json:"uuid"`
 	Model           string          `json:"model"`
 	Version         string          `json:"claude_code_version"`
 	APIKeySource    string          `json:"apiKeySource"`
@@ -100,6 +102,9 @@ type proc struct {
 	// done is closed when the CLI's output ends; err is then why.
 	done chan struct{}
 	err  error
+	// row is the uuid of the model's last message in the CLI's session
+	// file, which the assistant lines carry.
+	row atomic.Value
 
 	wmu    sync.Mutex
 	stderr *tail
@@ -211,7 +216,12 @@ func (p *proc) read(r io.Reader) {
 		raw, err := br.ReadBytes('\n')
 		if len(bytes.TrimSpace(raw)) > 0 {
 			l := &line{}
-			if json.Unmarshal(raw, l) == nil && !noise(l) {
+			if json.Unmarshal(raw, l) != nil {
+				l = nil
+			} else if l.Type == "assistant" && l.UUID != "" && (l.ParentToolUseID == nil || *l.ParentToolUseID == "") {
+				p.row.Store(l.UUID)
+			}
+			if l != nil && !noise(l) {
 				l.raw = raw
 				p.lines <- l
 			}

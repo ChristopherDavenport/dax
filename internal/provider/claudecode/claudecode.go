@@ -36,11 +36,13 @@ package claudecode
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -277,7 +279,9 @@ type conv struct {
 	// sessionFile is the session file written for the session; it is
 	// removed with a session that failed or was only a fold's.
 	sessionFile string
-	checked     bool // the request the CLI recorded was compared with the bridge's tools
+	// cuts is state.Cuts.
+	cuts    map[int]string
+	checked bool // the request the CLI recorded was compared with the bridge's tools
 
 	sessionID string // the CLI's session
 	resolved  string // the model the CLI says it runs
@@ -300,6 +304,10 @@ type state struct {
 	Effort    string   `json:"effort,omitempty"`
 	Seen      []string `json:"seen"`
 	Idle      bool     `json:"idle"`
+	// Cuts is where the session can be cut: for a number of items
+	// seen, the row of the CLI's session file that ends them, which is
+	// the end of a turn of the model's.
+	Cuts map[int]string `json:"cuts,omitempty"`
 }
 
 func statePath(dir, sessionID string) string {
@@ -311,7 +319,7 @@ func (c *conv) save() {
 	if c.stateDir == "" || c.sessionID == "" || !c.announced {
 		return
 	}
-	data, err := json.Marshal(state{SessionID: c.sessionID, Key: c.key, Model: c.model, Resolved: c.resolved, Instr: c.instr, Effort: c.effort, Seen: c.seen, Idle: len(c.pending) == 0 && !c.dead})
+	data, err := json.Marshal(state{SessionID: c.sessionID, Key: c.key, Model: c.model, Resolved: c.resolved, Instr: c.instr, Effort: c.effort, Seen: c.seen, Idle: len(c.pending) == 0 && !c.dead, Cuts: c.cuts})
 	if err != nil {
 		return
 	}
@@ -410,9 +418,13 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 	if m.refused != "" {
 		return nil, nil, openresponses.ServerError("claudecode_tools", m.refused)
 	}
+	// A fold's summary request is a conversation of its own: it
+	// continues no session, and the session it summarises is left as
+	// it is, waiting calls and all, for the fold may come to nothing.
+	fold := compact.IsFold(ctx)
 	var stale []*conv
 	for _, c := range m.convs {
-		if c.key != key || !c.busy.TryLock() {
+		if fold || c.key != key || !c.busy.TryLock() {
 			continue
 		}
 		if !c.dead && c.model == req.Model && c.instr == instr && c.p.alive() {
@@ -438,8 +450,11 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 
 	// A session whose process is gone, and which this request
 	// continues, is resumed: the CLI has its history on disk.
-	if st, tail := m.resumable(key, req, instr, items); st != nil {
-		c := &conv{m: m, id: newUUID(), key: key, model: st.Model, instr: instr, effort: st.Effort, seen: st.Seen, pending: map[string]bool{}, sessionID: st.SessionID, resolved: st.Resolved, announced: true, stateDir: m.o.Dir}
+	if st, tail := m.resumable(key, req, instr, items); st != nil && !fold {
+		if st.Cuts == nil {
+			st.Cuts = map[int]string{}
+		}
+		c := &conv{m: m, id: newUUID(), key: key, model: st.Model, instr: instr, effort: st.Effort, seen: st.Seen, cuts: st.Cuts, pending: map[string]bool{}, sessionID: st.SessionID, resolved: st.Resolved, announced: true, stateDir: m.o.Dir}
 		if err := m.launch(c, req, []string{"--resume", st.SessionID}); err == nil {
 			m.o.Logf("claudecode: resuming CLI session %s (named by an item in the input: %v)", st.SessionID, pointed(req.Input, st.SessionID))
 			c.busy.Lock()
@@ -458,7 +473,10 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 		split--
 	}
 	history, tail := items[:split], items[split:]
-	c := &conv{m: m, id: newUUID(), key: key, model: req.Model, instr: instr, effort: effort, pending: map[string]bool{}, stateDir: m.o.Dir}
+	if fold {
+		key = "" // nothing continues it
+	}
+	c := &conv{m: m, id: newUUID(), key: key, model: req.Model, instr: instr, effort: effort, pending: map[string]bool{}, cuts: map[int]string{}, stateDir: m.o.Dir}
 	c.sessionID = newUUID()
 	sessionArgs := []string{"--session-id", c.sessionID}
 	if len(history) > 0 {
@@ -470,15 +488,33 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 		if len(thinkable(prior, req.Model)) > 0 {
 			ways = []string{"file with thinking", "file", "text"}
 		}
+		// A history that is the start of a session the CLI has, up to
+		// the end of a turn, is that session cut there: the request
+		// the CLI then sends begins as the session's own did, so the
+		// provider's cache of it is read, where a written file's
+		// request is new from its first message.
+		donor, at := m.cut(req, instr, effort, history)
+		if donor != nil {
+			ways = append([]string{"cut"}, ways...)
+		}
 		if attempt >= len(ways) {
 			attempt = len(ways) - 1
 		}
 		c.how, c.fallbacks = ways[attempt], len(ways)-1-attempt
 		c.seen = fingerprints(history)
-		if c.how == "text" {
+		switch c.how {
+		case "cut":
+			sessionArgs = []string{"--resume", donor.SessionID, "--resume-session-at", at, "--fork-session", "--session-id", c.sessionID}
+			for n, row := range donor.Cuts {
+				if n <= len(history) {
+					c.cuts[n] = row
+				}
+			}
+			c.how = "cut of " + donor.SessionID
+		case "text":
 			c.preamble = render(history)
-		} else {
-			data, rows := synthesize(prior, synthOptions{sessionID: c.sessionID, cwd: filepath.Join(m.o.Dir, "cwd"), version: m.cliVersion(), model: req.Model, thinking: c.how == "file with thinking", now: time.Now()})
+		default:
+			data, rows := synthesize(prior, synthOptions{sessionID: c.sessionID, cwd: filepath.Join(m.o.Dir, "cwd"), version: m.cliVersion(), model: req.Model, resolved: cmp.Or(m.models[req.Model].Resolved, resolvedIn(prior, req.Model)), thinking: c.how == "file with thinking", now: time.Now()})
 			c.sessionFile = filepath.Join(m.o.SessionsDir, c.sessionID+".jsonl")
 			err := os.MkdirAll(m.o.SessionsDir, 0o700)
 			if err == nil {
@@ -574,7 +610,9 @@ func (m *Model) resumable(key string, req openresponses.Request, instr string, i
 		if json.Unmarshal(data, st) != nil || st.SessionID != id || !st.Idle || st.Model != req.Model || st.Instr != instr {
 			continue
 		}
-		if st.Key != key && !pointed(req.Input, id) {
+		if st.Key != key && (key != "" || !pointed(req.Input, id)) {
+			// Another dax session's: a fork of it is cut from it
+			// (see cut), so the two do not write one CLI session.
 			continue
 		}
 		if len(items) <= len(st.Seen) || !prefix(st.Seen, items) || !allInput(items[len(st.Seen):]) {
@@ -591,6 +629,57 @@ func (m *Model) resumable(key string, req openresponses.Request, instr string, i
 		return nil, nil
 	}
 	return best, items[len(best.Seen):]
+}
+
+// cut finds a CLI session that history is the start of, up to the end
+// of a turn: one that is live, or one whose state is kept, of the same
+// model, instructions and effort. It returns the session's state and
+// the row to cut it at. The caller holds m.mu.
+func (m *Model) cut(req openresponses.Request, instr, effort string, history []sigItem) (*state, string) {
+	fits := func(st *state) (string, bool) {
+		if st.Model != req.Model || st.Instr != instr || st.Effort != effort || len(st.Seen) < len(history) || !prefix(st.Seen[:len(history)], history) {
+			return "", false
+		}
+		at, ok := st.Cuts[len(history)]
+		if !ok || at == "" {
+			return "", false
+		}
+		if _, err := os.Stat(filepath.Join(m.o.SessionsDir, st.SessionID+".jsonl")); err != nil {
+			return "", false
+		}
+		return at, true
+	}
+	for _, c := range m.convs {
+		// A live session's seen and cuts are its own while it is
+		// busy; one in a turn is passed over.
+		if !c.busy.TryLock() {
+			continue
+		}
+		st := &state{SessionID: c.sessionID, Model: c.model, Instr: c.instr, Effort: c.effort, Seen: slices.Clone(c.seen), Cuts: maps.Clone(c.cuts)}
+		c.busy.Unlock()
+		if at, ok := fits(st); ok {
+			return st, at
+		}
+	}
+	entries, _ := os.ReadDir(filepath.Join(m.o.Dir, "state"))
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok {
+			continue
+		}
+		data, err := os.ReadFile(statePath(m.o.Dir, id))
+		if err != nil {
+			continue
+		}
+		st := &state{}
+		if json.Unmarshal(data, st) != nil || st.SessionID != id {
+			continue
+		}
+		if at, ok := fits(st); ok {
+			return st, at
+		}
+	}
+	return nil, ""
 }
 
 // pointed reports whether in holds a claudecode.session item for id.
@@ -914,7 +1003,16 @@ func (t *turnState) handle(l *line) (bool, error) {
 			// of its own; its answer belongs to this response.
 			return false, nil
 		}
-		return true, t.finish()
+		if err := t.finish(); err != nil {
+			return false, err
+		}
+		if c := t.c; c.p != nil && c.cuts != nil && len(c.pending) == 0 {
+			// The model's turn is over: the session can be cut here.
+			if row, _ := c.p.row.Load().(string); row != "" {
+				c.cuts[len(c.seen)] = row
+			}
+		}
+		return true, nil
 	}
 	// user lines (the CLI's echo of tool results), control responses
 	// and anything unknown are not the model's.

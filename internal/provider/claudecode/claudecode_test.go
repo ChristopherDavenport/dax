@@ -271,8 +271,8 @@ func TestRefusedFileFallsBackToText(t *testing.T) {
 	if n := len(m.convs); n != 1 {
 		t.Errorf("%d processes, want only the one that answered", n)
 	}
-	if entries, _ := os.ReadDir(m.o.SessionsDir); len(entries) != 0 {
-		t.Errorf("the refused session file was left: %v", entries)
+	if entries, _ := os.ReadDir(m.o.SessionsDir); len(entries) != 1 || entries[0].Name() != m.convs[0].sessionID+".jsonl" {
+		t.Errorf("the session files are %v, want only the answering session's", entries)
 	}
 }
 
@@ -393,25 +393,64 @@ func TestWrittenSession(t *testing.T) {
 	}
 }
 
-// A fork continues the first session's history from its middle: the
-// fork gets a session of its own, and the first one goes on.
-func TestForkGetsItsOwnSession(t *testing.T) {
+// A fork continues the first session's history from the end of a turn
+// in its middle: the fork's session is the first one cut there, and the
+// first one goes on. A CLI that will not cut is handed the file.
+func TestForkCutsTheSession(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want func(first string) string
+		log  string
+	}{
+		{"cut", nil, func(first string) string { return "cut of " + first + " at row-1" }, "as cut of"},
+		{"refused", []string{"FAKE_REFUSE_CUT=1"}, func(string) string { return "user:text(say one) > assistant:text(one) chain=ok" }, "did not take the history as cut of"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, logs := newModel(t, tc.env...)
+			_, input := ask(t, m, request(openresponses.UserText("say one")))
+			_, input = ask(t, m, request(append(input, openresponses.UserText("say two"))...))
+			first := m.convs[0].sessionID
+			// input is [user, session, assistant, user, assistant];
+			// the fork keeps the first exchange.
+			fork := append(slices.Clone(input[:3]), openresponses.UserText("history"))
+			resp, forked := ask(t, m, request(fork...))
+			if got, want := text(resp), tc.want(first); got != want {
+				t.Errorf("the fork's session began from\n %s\nwant\n %s", got, want)
+			}
+			if !logged(logs, tc.log) {
+				t.Errorf("no log of %q in %v", tc.log, *logs)
+			}
+			if n := len(m.convs); n != 2 {
+				t.Errorf("%d processes, want the first session and the fork's", n)
+			}
+			// Both go on.
+			resp, _ = ask(t, m, request(append(input, openresponses.UserText("turns"))...))
+			if got := text(resp); got != "turns: 3" {
+				t.Errorf("the first session answered %q, want its third turn", got)
+			}
+			resp, _ = ask(t, m, request(append(forked, openresponses.UserText("say three"))...))
+			if got := text(resp); got != "three" {
+				t.Errorf("the fork answered %q", got)
+			}
+			if n := len(m.convs); n != 2 {
+				t.Errorf("%d processes after both went on", n)
+			}
+		})
+	}
+}
+
+// A session whose process is gone is cut from its state file.
+func TestCutFromAStoredSession(t *testing.T) {
 	m, _ := newModel(t)
 	_, input := ask(t, m, request(openresponses.UserText("say one")))
 	_, input = ask(t, m, request(append(input, openresponses.UserText("say two"))...))
-	// input is [user, session, assistant, user, assistant]; the fork
-	// keeps the first exchange.
-	fork := append(slices.Clone(input[:3]), openresponses.UserText("history"))
-	resp, _ := ask(t, m, request(fork...))
-	if got, want := text(resp), "user:text(say one) > assistant:text(one) chain=ok"; got != want {
-		t.Errorf("the fork's session file held\n %s\nwant\n %s", got, want)
-	}
-	if n := len(m.convs); n != 2 {
-		t.Errorf("%d processes, want the first session and the fork's", n)
-	}
-	resp, _ = ask(t, m, request(append(input, openresponses.UserText("turns"))...))
-	if got := text(resp); got != "turns: 3" {
-		t.Errorf("the first session answered %q, want its third turn", got)
+	first := m.convs[0].sessionID
+	m.convs[0].close()
+	m.convs = nil
+	resp, _ := ask(t, m, request(append(slices.Clone(input[:3]), openresponses.UserText("history"))...))
+	if got, want := text(resp), "cut of "+first+" at row-1"; got != want {
+		t.Errorf("began from %q, want %q", got, want)
 	}
 }
 
@@ -419,6 +458,12 @@ func TestForkGetsItsOwnSession(t *testing.T) {
 // it has answered, with its file.
 func TestFoldSessionIsClosed(t *testing.T) {
 	m, _ := newModel(t)
+	// The session being folded waits on a call; the fold leaves it.
+	held, input := ask(t, m, request(openresponses.UserText("call alpha")))
+	if got := types(held.Output); !slices.Contains(got, "function_call") {
+		t.Fatalf("output = %v, want a call", got)
+	}
+	live := m.convs[0]
 	ctx, cancel := context.WithTimeout(compact.MarkFold(context.Background()), 30*time.Second)
 	defer cancel()
 	req := openresponses.Request{Model: "sonnet", Input: openresponses.Items{openresponses.UserText("q1"), openresponses.AssistantText("a1"), openresponses.UserText("history")}}
@@ -429,11 +474,22 @@ func TestFoldSessionIsClosed(t *testing.T) {
 	if got, want := text(resp), "user:text(q1) > assistant:text(a1) chain=ok"; got != want {
 		t.Errorf("text = %q, want %q", got, want)
 	}
-	if n := len(m.convs); n != 0 {
-		t.Errorf("%d processes left after the fold", n)
+	if n := len(m.convs); n != 1 {
+		t.Errorf("%d processes left after the fold, want the session's own", n)
 	}
-	if entries, _ := os.ReadDir(m.o.SessionsDir); len(entries) != 0 {
-		t.Errorf("the fold's session file was left: %v", entries)
+	if entries, _ := os.ReadDir(m.o.SessionsDir); len(entries) != 1 || entries[0].Name() != live.sessionID+".jsonl" {
+		t.Errorf("the session files are %v, want only the live session's", entries)
+	}
+	// The fold came to nothing: the session takes its call's result.
+	var call *openresponses.FunctionCall
+	for _, it := range held.Output {
+		if fc, ok := it.(*openresponses.FunctionCall); ok {
+			call = fc
+		}
+	}
+	ask(t, m, request(append(input, openresponses.NewFunctionCallOutput(call.CallID, "ra"))...))
+	if len(m.convs) != 1 || m.convs[0] != live {
+		t.Errorf("the live session did not take the result: %d sessions", len(m.convs))
 	}
 }
 
@@ -575,7 +631,7 @@ func TestRecordedStream(t *testing.T) {
 	}
 	defer b.close()
 	b.setTools(openresponses.Tools{openresponses.NewFunctionTool("hold", "", nil)})
-	c := &conv{pending: map[string]bool{}, bridge: b, model: "sonnet"}
+	c := &conv{pending: map[string]bool{}, cuts: map[int]string{}, bridge: b, model: "sonnet"}
 	var responses []*openresponses.Response
 	var acc *openresponses.Accumulator
 	var ts *turnState
@@ -652,7 +708,21 @@ func fakeCLI() {
 	// not a session of its own.
 	var rows []map[string]any
 	sessionFile := ""
-	if r := arg("--resume"); r != "" {
+	// cut is what the CLI was told to cut another session at, to begin
+	// this one from.
+	cut := ""
+	if at := arg("--resume-session-at"); at != "" {
+		donor := arg("--resume")
+		data, err := os.ReadFile(donor + ".turns")
+		if err != nil || !slices.Contains(args, "--fork-session") || os.Getenv("FAKE_REFUSE_CUT") != "" {
+			fmt.Fprintln(os.Stderr, "No message found with message.uuid of:", at)
+			os.Exit(1)
+		}
+		_ = data
+		// The new session has the donor's turns up to the row.
+		_ = os.WriteFile(sessionID+".turns", []byte(strings.TrimPrefix(at, "row-")), 0o600)
+		cut = "cut of " + donor + " at " + at
+	} else if r := arg("--resume"); r != "" {
 		sessionID = r
 		sessionFile = filepath.Join(os.Getenv("FAKE_SESSIONS_DIR"), r+".jsonl")
 		data, ferr := os.ReadFile(sessionFile)
@@ -671,6 +741,9 @@ func fakeCLI() {
 	// described is the resumed file as one line: each row's role and
 	// blocks, and whether the rows are chained.
 	described := func() string {
+		if cut != "" {
+			return cut
+		}
 		var parts []string
 		chain := "ok"
 		var parent any
@@ -778,7 +851,7 @@ func fakeCLI() {
 		close(lines)
 	}()
 
-	msgN := 0
+	msgN, turnN := 0, 0
 	message := func(stop string, blocks func()) {
 		msgN++
 		event(map[string]any{"type": "message_start", "message": map[string]any{"id": fmt.Sprintf("msg_%d", msgN), "usage": map[string]any{
@@ -791,6 +864,8 @@ func fakeCLI() {
 			"output_tokens_details": map[string]any{"thinking_tokens": 5},
 		}})
 		event(map[string]any{"type": "message_stop"})
+		// The row of the session file the message is.
+		emit(map[string]any{"type": "assistant", "uuid": fmt.Sprintf("row-%d", turnN), "session_id": sessionID})
 	}
 	idx := 0
 	textBlock := func(parts ...string) {
@@ -859,6 +934,14 @@ func fakeCLI() {
 			turns++
 		}
 		_ = os.WriteFile(sessionID+".turns", []byte(fmt.Sprint(turns)), 0o600)
+		turnN = turns
+		if dir := os.Getenv("FAKE_SESSIONS_DIR"); dir != "" {
+			// The CLI keeps a file for every session.
+			_ = os.MkdirAll(dir, 0o700)
+			if f, err := os.OpenFile(filepath.Join(dir, sessionID+".jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+				f.Close()
+			}
+		}
 		offered := []string{}
 		if mcpSession != nil {
 			offered = append(offered, "mcp__dax__alpha", "mcp__dax__beta")

@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"cmp"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -26,6 +27,10 @@ type synthOptions struct {
 	cwd       string
 	version   string // the CLI's, which it writes on every row
 	model     string // the model the request asks for
+	// resolved is the name the CLI resolves model to, which its own
+	// rows carry; empty when no session has said. The CLI sends a
+	// row's thinking back only when the row names the model it runs.
+	resolved string
 	// thinking writes the reasoning items the same model produced, as
 	// thinking blocks holding their signature; see thinkable.
 	thinking bool
@@ -138,7 +143,7 @@ func synthesize(items openresponses.Items, o synthOptions) ([]byte, int) {
 				}
 			}
 			message = map[string]any{
-				"id": "msg_dax" + strings.ReplaceAll(id, "-", "")[:20], "type": "message", "role": "assistant", "model": o.model,
+				"id": "msg_dax" + strings.ReplaceAll(id, "-", "")[:20], "type": "message", "role": "assistant", "model": cmp.Or(o.resolved, o.model),
 				"content": r.blocks, "stop_reason": stop, "stop_sequence": nil,
 				"usage": map[string]any{"input_tokens": 0, "output_tokens": 0},
 			}
@@ -224,4 +229,24 @@ func thinkable(items openresponses.Items, model string) map[int]bool {
 // becomes a hyphen.
 func slug(dir string) string {
 	return regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(dir, "-")
+}
+
+// resolvedIn is the name the CLI resolved model to, as the last
+// claudecode.session item of items that was asked for model says.
+func resolvedIn(items openresponses.Items, model string) string {
+	out := ""
+	for _, it := range items {
+		u, ok := it.(*openresponses.UnknownItem)
+		if !ok || u.Type != Slug+"session" {
+			continue
+		}
+		var p struct {
+			Requested string `json:"requested_model"`
+			Model     string `json:"model"`
+		}
+		if json.Unmarshal(u.Raw, &p) == nil && p.Requested == model && p.Model != "" {
+			out = p.Model
+		}
+	}
+	return out
 }
