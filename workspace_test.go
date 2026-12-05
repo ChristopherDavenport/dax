@@ -441,21 +441,21 @@ func TestWorkspaceRefusalsOnTheCommandLine(t *testing.T) {
 		cfg  string
 		want string
 	}{
-		{[]string{"-workspace", "http://box.example:7779"}, "", "http only to a loopback host"},
-		{[]string{"-workspace", "https://me:pw@box.example"}, "", "carries credentials"},
-		{[]string{"-workspace", "box.example:7779"}, "", "want the https:// or http:// URL"},
-		{[]string{"-workspace", "https://box.example", "-executor", "ssh host dax execute"}, "", "-executor and -workspace both say where the tools act"},
-		{[]string{"-workspace", "https://box.example", "-box"}, "", "-box and -workspace both say where the tools act"},
-		{[]string{"-workspace", "http://127.0.0.1:1"}, "", "no token: set $DAX_WORKSPACE_TOKEN"},
+		{[]string{"--workspace", "http://box.example:7779"}, "", "http only to a loopback host"},
+		{[]string{"--workspace", "https://me:pw@box.example"}, "", "carries credentials"},
+		{[]string{"--workspace", "box.example:7779"}, "", "want the https:// or http:// URL"},
+		{[]string{"--workspace", "https://box.example", "--executor", "ssh host dax execute"}, "", "-executor and -workspace both say where the tools act"},
+		{[]string{"--workspace", "https://box.example", "--box"}, "", "-box and -workspace both say where the tools act"},
+		{[]string{"--workspace", "http://127.0.0.1:1"}, "", "no token: set $DAX_WORKSPACE_TOKEN"},
 		{nil, `{"workspace":{"url":"http://127.0.0.1:1","token_env":"MY_WS_TOKEN"}}`, "no token: set $MY_WS_TOKEN"},
-		{[]string{"-executor", "ssh host dax execute"}, `{"workspace":{"url":"http://127.0.0.1:1"}}`, `-executor: your config's workspace says where the tools act; give -workspace ""`},
-		{[]string{"-list", "-workspace", "http://box.example"}, "", "http only to a loopback host"},
+		{[]string{"--executor", "ssh host dax execute"}, `{"workspace":{"url":"http://127.0.0.1:1"}}`, `-executor: your config's workspace says where the tools act; give -workspace ""`},
+		{[]string{"sessions", "list", "--workspace", "http://box.example"}, "", "http only to a loopback host"},
 	} {
 		os.Remove(filepath.Join(h, ".config", "dax", "config.json"))
 		if tc.cfg != "" {
 			write(t, filepath.Join(h, ".config", "dax", "config.json"), tc.cfg)
 		}
-		err := run(context.Background(), append(tc.args, "-sessions", "", "-p", "hi"), p)
+		err := run(context.Background(), sessionArgs(tc.args), p)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v %s: err = %v, want %q", tc.args, tc.cfg, err, tc.want)
 		}
@@ -534,7 +534,7 @@ func TestTheKeyCommandDoesNotInheritTheWorkspaceToken(t *testing.T) {
 	t.Setenv(config.WorkspaceTokenEnv, s.token(t))
 	// The model is unreachable, so the prompt fails; the key command ran
 	// before it.
-	err := run(context.Background(), []string{"-workspace", s.url, "-sessions", "", "-p", "hi"}, program{name: "dax", version: "test"})
+	err := run(context.Background(), []string{"--workspace", s.url, "--sessions", "", "-p", "hi"}, program{name: "dax", version: "test"})
 	t.Logf("run: %v", err)
 	b, err := os.ReadFile(seen)
 	if err != nil {

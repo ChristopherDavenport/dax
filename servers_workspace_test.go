@@ -57,7 +57,7 @@ func TestAServersWorkspaceOnTheCommandLine(t *testing.T) {
 	}
 	t.Setenv(config.ServersWorkspaceTokenEnv, s.token(t))
 	p := program{name: "dax", version: "test"}
-	err = run(context.Background(), []string{"-servers-workspace", s.url, "-sessions", root, "-p", "hi"}, p)
+	err = run(context.Background(), []string{"--servers-workspace", s.url, "--sessions", root, "-p", "hi"}, p)
 	if err == nil || strings.Contains(err.Error(), "servers workspace") {
 		t.Fatalf("run: %v; want the model's failure alone", err)
 	}
@@ -82,7 +82,7 @@ func TestAServersWorkspaceOnTheCommandLine(t *testing.T) {
 		t.Errorf("a full grant's lines: %s", wide.out.String())
 	}
 	t.Setenv(config.ServersWorkspaceTokenEnv, wide.token(t))
-	err = run(context.Background(), []string{"-servers-workspace", wide.url, "-sessions", "", "-p", "hi"}, p)
+	err = run(context.Background(), []string{"--servers-workspace", wide.url, "--sessions", "", "-p", "hi"}, p)
 	if err == nil || !strings.Contains(err.Error(), "the servers workspace remote "+config.WorkspaceRef(wide.url)) || !strings.Contains(err.Error(), "grants more than servers (read,write,exec,servers)") {
 		t.Errorf("a servers workspace granting exec and write: %v", err)
 	}
@@ -103,9 +103,9 @@ func TestServersWorkspaceRefusalsOnTheCommandLine(t *testing.T) {
 		token        string
 		want         string
 	}{
-		{args: []string{"-servers-workspace", "http://box.example:7781"}, want: "-servers-workspace \"http://box.example:7781\": http only to a loopback host"},
-		{args: []string{"-servers-workspace", "https://me:pw@box.example"}, want: "carries credentials"},
-		{args: []string{"-servers-workspace", "http://127.0.0.1:1"}, want: "-servers-workspace: no token: set $DAX_SERVERS_WORKSPACE_TOKEN"},
+		{args: []string{"--servers-workspace", "http://box.example:7781"}, want: "-servers-workspace \"http://box.example:7781\": http only to a loopback host"},
+		{args: []string{"--servers-workspace", "https://me:pw@box.example"}, want: "carries credentials"},
+		{args: []string{"--servers-workspace", "http://127.0.0.1:1"}, want: "-servers-workspace: no token: set $DAX_SERVERS_WORKSPACE_TOKEN"},
 		{cfg: `{"servers_workspace":{"url":"http://127.0.0.1:1","token_env":"GH_WS_TOKEN"}}`, want: "-servers-workspace: no token: set $GH_WS_TOKEN"},
 		{cfg: `{"servers_workspace":{"url":"http://127.0.0.1:1"}}`, token: "x", want: "-servers-workspace http://127.0.0.1:1: "},
 		{cfg: `{"servers_workspace":{"hub":{"listen":"127.0.0.1:0","name":"gh","wait":"300ms"}}}`, want: "servers_workspace.hub: no token: set $DAX_SERVERS_TUNNEL_TOKEN"},
@@ -129,7 +129,7 @@ func TestServersWorkspaceRefusalsOnTheCommandLine(t *testing.T) {
 			env = config.ServersTunnelTokenEnv
 		}
 		t.Setenv(env, tc.token)
-		err := run(context.Background(), append(tc.args, "-sessions", "", "-p", "hi"), p)
+		err := run(context.Background(), append(tc.args, "--sessions", "", "-p", "hi"), p)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v %s %s: err = %v, want %q", tc.args, tc.cfg, tc.project, err, tc.want)
 		} else if tc.token != "" && len(tc.token) > 1 && strings.Contains(err.Error(), tc.token) {
@@ -190,7 +190,7 @@ func TestOneTokenForBothConnectionsIsRefused(t *testing.T) {
 		for _, env := range tc.envs {
 			t.Setenv(env, tunnelToken)
 		}
-		err := run(context.Background(), []string{"-sessions", "", "-p", "hi"}, p)
+		err := run(context.Background(), []string{"--sessions", "", "-p", "hi"}, p)
 		if err == nil || !strings.Contains(err.Error(), "servers_workspace: its token is the session's workspace's too") || strings.Contains(err.Error(), tunnelToken) {
 			t.Errorf("%s: err = %v", tc.name, err)
 		}

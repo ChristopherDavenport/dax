@@ -117,7 +117,7 @@ func (f *serveFront) Run(ctx context.Context, sess *agent.Session) error {
 	}
 	si := sess.Info()
 	if !si.Recorded {
-		return errors.New("dax serve needs a session store: an attached view follows the record; drop -sessions \"\"")
+		return errors.New("dax serve needs a session store: an attached view follows the record; drop --sessions \"\"")
 	}
 	ln, scheme, err := f.listen()
 	if err != nil {
@@ -349,11 +349,11 @@ func servedHost(a net.Addr) string {
 // and one of -tls-cert and -tls-key without the other.
 func checkServeAddr(addr, certFile, keyFile string) error {
 	if (certFile == "") != (keyFile == "") {
-		return errors.New("dax serve: -tls-cert and -tls-key go together")
+		return errors.New("dax serve: --tls-cert and --tls-key go together")
 	}
 	if certFile != "" {
 		if _, _, err := net.SplitHostPort(addr); err != nil {
-			return fmt.Errorf("-listen %q: %w", addr, err)
+			return fmt.Errorf("--listen %q: %w", addr, err)
 		}
 		return nil
 	}
@@ -367,12 +367,12 @@ func checkServeAddr(addr, certFile, keyFile string) error {
 func checkLoopback(addr string) (refusal error, err error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, fmt.Errorf("-listen %q: %w", addr, err)
+		return nil, fmt.Errorf("--listen %q: %w", addr, err)
 	}
 	if port == "" || port == "0" {
 		port = "7878"
 	}
-	refusal = fmt.Errorf("-listen %q: without TLS dax serve listens on loopback only (127.0.0.1, ::1 or localhost); from another machine, tunnel to it: ssh -L %s:127.0.0.1:%s <this host>, or serve with -tls-cert and -tls-key", addr, port, port)
+	refusal = fmt.Errorf("--listen %q: without TLS dax serve listens on loopback only (127.0.0.1, ::1 or localhost); from another machine, tunnel to it: ssh -L %s:127.0.0.1:%s <this host>, or serve with --tls-cert and --tls-key", addr, port, port)
 	if !isLoopbackHost(host) {
 		return nil, refusal
 	}

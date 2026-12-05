@@ -80,7 +80,7 @@ func endReason(end *agentturn.RunEnd) string {
 // deadline rather than "context canceled".
 type timeoutError struct{ d time.Duration }
 
-func (e *timeoutError) Error() string { return fmt.Sprintf("timeout: -timeout %s reached", e.d) }
+func (e *timeoutError) Error() string { return fmt.Sprintf("timeout: --timeout %s reached", e.d) }
 
 // runUsage sums the main agent's model calls and their tokens, from the
 // run's events.
@@ -199,7 +199,7 @@ func writeResult(path, session string, end *agentturn.RunEnd, usage resultUsage,
 		return err
 	}
 	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
-		return fmt.Errorf("-result: %w", err)
+		return fmt.Errorf("--result: %w", err)
 	}
 	return nil
 }

@@ -186,7 +186,7 @@ func TestWithNameNamesTheProgram(t *testing.T) {
 }
 
 func TestMainReportsAnErrorUnderTheProgramsName(t *testing.T) {
-	if got := Main(context.Background(), []string{"-gc", "nonsense"}, WithName("acme", "")); got != 1 {
+	if got := Main(context.Background(), []string{"sessions", "gc", "nonsense"}, WithName("acme", "")); got != 1 {
 		t.Errorf("Main = %d, want 1", got)
 	}
 	if got := Main(context.Background(), []string{"-h"}); got != 0 {

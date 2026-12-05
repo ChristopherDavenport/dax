@@ -386,17 +386,17 @@ func TestBoxRefusalsOnTheCommandLine(t *testing.T) {
 		args  []string
 		wants string
 	}{
-		{[]string{"-box", "-executor", "ssh host dax execute"}, "give -box=false to use this executor"},
-		{[]string{"-box", "-config", cfg}, `give -executor "" to run them in a box`},
-		{[]string{"-box-host", "ssh://build"}, "-box-host goes with -box"},
-		{[]string{"-box-profile", "go"}, "-box-profile goes with -box"},
-		{[]string{"-box", "-box-host", "build"}, "box.host"},
-		{[]string{"-box", "-box-profile", "--privileged"}, "-box-profile"},
-		{[]string{"-box-internet", "on"}, "-box-internet goes with -box"},
-		{[]string{"-box", "-box-internet", "sideways"}, "want off, on or allow"},
-		{[]string{"-box", "-list", "-executor", "ssh host dax execute"}, "give -box=false"},
+		{[]string{"--box", "--executor", "ssh host dax execute"}, "give -box=false to use this executor"},
+		{[]string{"--box", "--config", cfg}, `give -executor "" to run them in a box`},
+		{[]string{"--box-host", "ssh://build"}, "-box-host goes with -box"},
+		{[]string{"--box-profile", "go"}, "-box-profile goes with -box"},
+		{[]string{"--box", "--box-host", "build"}, "box.host"},
+		{[]string{"--box", "--box-profile", "--privileged"}, "-box-profile"},
+		{[]string{"--box-internet", "on"}, "-box-internet goes with -box"},
+		{[]string{"--box", "--box-internet", "sideways"}, "want off, on or allow"},
+		{[]string{"sessions", "list", "--box", "--executor", "ssh host dax execute"}, "give -box=false"},
 	} {
-		err := run(context.Background(), append(tc.args, "-sessions", "", "-p", "hi"), p)
+		err := run(context.Background(), sessionArgs(tc.args), p)
 		if err == nil || !strings.Contains(err.Error(), tc.wants) {
 			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.wants)
 		}

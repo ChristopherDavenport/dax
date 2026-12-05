@@ -446,17 +446,17 @@ func TestExecutorRefusalsOnTheCommandLine(t *testing.T) {
 		args  []string
 		wants string
 	}{
-		{[]string{"-executor", "http://127.0.0.1:1"}, "-executor: executor:"},
-		{[]string{"-executor", "https://me:pw@box.example:7000"}, "a URL with a user or password"},
-		{[]string{"-executor", "http://127.0.0.1:1", "-executor-pass-env", "SSH_AUTH_SOCK"}, "-executor-pass-env: an executor at a URL is started by no command here"},
-		{[]string{"-executor", "unix:/run/dax.sock"}, "an executor over unix is not supported yet"},
-		{[]string{"-executor", "/nonexistent/dax execute", "-mcp", "/nonexistent/server"}, "-executor: executor:"},
-		{[]string{"-executor", "docker exec -i box dax execute -root '/my work"}, "-executor: a single quote is not closed"},
-		{[]string{"-executor", "/nonexistent/dax execute", "-executor-pass-env", "SSH_AUTH_SOCK,$(id)"}, `-executor-pass-env: "$(id)" is not a variable name`},
-		{[]string{"-executor", "/nonexistent/dax execute", "-executor-pass-env", "SSH_AUTH_SOCK,,X"}, `-executor-pass-env: "" is not a variable name`},
-		{[]string{"-provider", "openai", "-api-key-command", `helper "--profile`}, "-api-key-command: a double quote is not closed"},
+		{[]string{"--executor", "http://127.0.0.1:1"}, "-executor: executor:"},
+		{[]string{"--executor", "https://me:pw@box.example:7000"}, "a URL with a user or password"},
+		{[]string{"--executor", "http://127.0.0.1:1", "--executor-pass-env", "SSH_AUTH_SOCK"}, "-executor-pass-env: an executor at a URL is started by no command here"},
+		{[]string{"--executor", "unix:/run/dax.sock"}, "an executor over unix is not supported yet"},
+		{[]string{"--executor", "/nonexistent/dax execute", "--mcp", "/nonexistent/server"}, "-executor: executor:"},
+		{[]string{"--executor", "docker exec -i box dax execute -root '/my work"}, "-executor: a single quote is not closed"},
+		{[]string{"--executor", "/nonexistent/dax execute", "--executor-pass-env", "SSH_AUTH_SOCK,$(id)"}, `-executor-pass-env: "$(id)" is not a variable name`},
+		{[]string{"--executor", "/nonexistent/dax execute", "--executor-pass-env", "SSH_AUTH_SOCK,,X"}, `-executor-pass-env: "" is not a variable name`},
+		{[]string{"--provider", "openai", "--api-key-command", `helper "--profile`}, "-api-key-command: a double quote is not closed"},
 	} {
-		err := run(context.Background(), append(tc.args, "-sessions", "", "-p", "hi"), p)
+		err := run(context.Background(), append(tc.args, "--sessions", "", "-p", "hi"), p)
 		if err == nil || !strings.Contains(err.Error(), tc.wants) {
 			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.wants)
 		}
@@ -608,7 +608,7 @@ func TestBareLeavesOutTheUsersSources(t *testing.T) {
 			for _, g := range tc.given {
 				given[g] = true
 			}
-			left := bareLeftOut(given)
+			left := bareLeftOut(func(n string) bool { return given[n] })
 			if left == nil || strings.Join(left, ",") != strings.Join(tc.want, ",") {
 				t.Fatalf("left out %q, want %q", left, tc.want)
 			}
@@ -647,10 +647,10 @@ func TestBareLeavesOutTheUsersSources(t *testing.T) {
 func TestBareDoesNotReadTheUsersConfig(t *testing.T) {
 	h := home(t)
 	write(t, filepath.Join(h, ".config", "dax", "config.json"), `{"provider": `)
-	if _, err := loadUserFor("", bareLeftOut(map[string]bool{})); err != nil {
+	if _, err := loadUserFor("", bareLeftOut(func(string) bool { return false })); err != nil {
 		t.Errorf("a bare run read the broken config: %v", err)
 	}
-	if _, err := loadUserFor("", bareLeftOut(map[string]bool{"config": true})); err == nil {
+	if _, err := loadUserFor("", bareLeftOut(func(n string) bool { return n == "config" })); err == nil {
 		t.Error("-bare -config did not read the config")
 	}
 	if _, err := loadUserFor("", nil); err == nil {
@@ -697,4 +697,14 @@ func TestMCPServersOfCarriesEvents(t *testing.T) {
 	if e == nil || !e.Dedicated || len(e.Types) != 2 || e.Types[0].Name != "build" || string(e.Types[0].Arguments) != `{"repo":"dax"}` {
 		t.Errorf("events = %+v", e)
 	}
+}
+
+// sessionArgs are args with no store, and for a session -p, so it runs
+// no front; dax sessions list takes the store alone.
+func sessionArgs(args []string) []string {
+	args = append(slices.Clip(args), "--sessions", "")
+	if len(args) > 2 && args[0] == "sessions" {
+		return args
+	}
+	return append(args, "-p", "hi")
 }

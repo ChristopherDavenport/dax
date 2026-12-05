@@ -375,7 +375,7 @@ func TestASessionsHubOnTheCommandLine(t *testing.T) {
 	} {
 		write(t, cfgPath, tc.cfg)
 		t.Setenv(config.TunnelTokenEnv, tc.token)
-		err := run(context.Background(), []string{"-sessions", "", "-p", "hi"}, p)
+		err := run(context.Background(), []string{"--sessions", "", "-p", "hi"}, p)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s with token %q: err = %v, want %q", tc.cfg, tc.token, err, tc.want)
 		} else if tc.token != "" && strings.Contains(err.Error(), tc.token) {
