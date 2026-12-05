@@ -52,8 +52,14 @@ func Explain(err error, compact bool) (string, bool) {
 		}
 	}
 	whose := "the key's or account's credit or spend limit"
-	if source == "openrouter_key_limit" {
+	subscription := source == "claude_subscription"
+	switch {
+	case source == "openrouter_key_limit":
 		whose = "the OpenRouter key's spend limit"
+	case subscription:
+		// The claudecode provider: the plan's usage window is used
+		// up, and no shorter request fits until it resets.
+		whose = "the Claude subscription's usage limit"
 	}
 	var b strings.Builder
 	b.WriteString("model call refused: " + whose + " cannot cover this request, so it was not retried.")
@@ -63,11 +69,14 @@ func Explain(err error, compact bool) (string, bool) {
 	if remedy = strings.TrimSpace(remedy); remedy != "" {
 		b.WriteString(" " + remedy)
 	}
-	b.WriteString(" A shorter request may fit what is left")
-	if compact {
-		b.WriteString(": /compact folds the conversation")
+	if !subscription {
+		b.WriteString(" A shorter request may fit what is left")
+		if compact {
+			b.WriteString(": /compact folds the conversation")
+		}
+		b.WriteString(".")
 	}
-	b.WriteString(". The full error is in the session's record.")
+	b.WriteString(" The full error is in the session's record.")
 	return view.Clean(b.String()), true
 }
 

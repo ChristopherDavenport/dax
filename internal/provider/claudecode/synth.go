@@ -89,7 +89,7 @@ func synthesize(items openresponses.Items, o synthOptions) ([]byte, int) {
 		case *openresponses.ReasoningItem:
 			if o.thinking && eligible[i] {
 				settle()
-				add("assistant", map[string]any{"type": "thinking", "thinking": "", "signature": v.EncryptedContent})
+				add("assistant", map[string]any{"type": "thinking", "thinking": summaryText(v), "signature": v.EncryptedContent})
 			}
 		case *openresponses.FunctionCall:
 			if len(rows) == 0 || rows[len(rows)-1].role != "assistant" {
@@ -249,4 +249,16 @@ func resolvedIn(items openresponses.Items, model string) string {
 		}
 	}
 	return out
+}
+
+// summaryText is a reasoning item's summary, which is the thinking text
+// the provider returned with the signature.
+func summaryText(r *openresponses.ReasoningItem) string {
+	var b strings.Builder
+	for _, c := range r.Summary {
+		if s, ok := c.(*openresponses.SummaryText); ok {
+			b.WriteString(s.Text)
+		}
+	}
+	return b.String()
 }

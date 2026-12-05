@@ -41,9 +41,11 @@ type line struct {
 		ContextWindow   int64 `json:"contextWindow"`
 		MaxOutputTokens int64 `json:"maxOutputTokens"`
 	} `json:"modelUsage"`
-	RateLimit json.RawMessage `json:"rate_limit_info"`
-	Compact   json.RawMessage `json:"compact_metadata"`
-	Response  json.RawMessage `json:"response"`
+	APIError   string          `json:"api_error"`
+	Structured json.RawMessage `json:"structured_output"`
+	RateLimit  json.RawMessage `json:"rate_limit_info"`
+	Compact    json.RawMessage `json:"compact_metadata"`
+	Response   json.RawMessage `json:"response"`
 
 	raw []byte
 }
@@ -115,7 +117,7 @@ type proc struct {
 // the system prompt and the MCP config in files of the process's own:
 // the prompt can be longer than one argument may be, and the config
 // holds the bridge's token.
-func start(o Options, id string, args []string, prompt string, mcpConfig []byte) (*proc, error) {
+func start(o Options, id string, args []string, prompt string, mcpConfig []byte, env []string) (*proc, error) {
 	dir := filepath.Join(o.Dir, "run", id)
 	work := filepath.Join(o.Dir, "cwd")
 	for _, d := range []string{dir, work} {
@@ -130,6 +132,11 @@ func start(o Options, id string, args []string, prompt string, mcpConfig []byte)
 		"--strict-mcp-config",
 	)
 	promptFile := filepath.Join(dir, "system-prompt.txt")
+	if prompt != "" {
+		// The CLI adds an environment block of its own to the
+		// conversation, which names this process's directory.
+		prompt += "\n\nA later \"# Environment\" block that names " + work + " as the working directory describes the process that relays this conversation, not your session: your tools act where the instructions above and the tools themselves say."
+	}
 	if err := os.WriteFile(promptFile, []byte(prompt), 0o600); err != nil {
 		return nil, err
 	}
@@ -144,7 +151,7 @@ func start(o Options, id string, args []string, prompt string, mcpConfig []byte)
 	argv = append(argv, args...)
 	cmd := exec.Command(o.Command[0], argv...)
 	cmd.Dir = work
-	cmd.Env = childEnv(o)
+	cmd.Env = append(childEnv(o), env...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

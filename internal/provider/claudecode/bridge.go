@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +48,9 @@ type bridge struct {
 	// expect is the calls the model made that no tools/call has claimed
 	// yet, in the model's order, for a CLI that names no tool_use ID.
 	expect []expected
+	// lists counts the tools/list requests answered, so that a change
+	// of the tools can wait for the CLI to have read it.
+	lists int
 }
 
 type expected struct{ id, name string }
@@ -69,6 +74,17 @@ func newBridge() (*bridge, error) {
 		held:  map[string]chan *held{},
 	}
 	b.srv = mcp.NewServer(&mcp.Implementation{Name: serverName, Version: "0"}, nil)
+	b.srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			res, err := next(ctx, method, req)
+			if method == "tools/list" {
+				b.mu.Lock()
+				b.lists++
+				b.mu.Unlock()
+			}
+			return res, err
+		}
+	})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -114,7 +130,32 @@ func (b *bridge) close() {
 // setTools makes the served tools those of a request and reports
 // whether anything changed. The SDK tells a connected client when the
 // list changes.
-func (b *bridge) setTools(tools openresponses.Tools) bool {
+// awaitList waits until the CLI has listed the tools again since mark,
+// which setTools returned with a change, and reports whether it did.
+func (b *bridge) awaitList(mark int, limit time.Duration) bool {
+	deadline := time.Now().Add(limit)
+	for {
+		b.mu.Lock()
+		n := b.lists
+		b.mu.Unlock()
+		if n > mark {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// names is the tools served.
+func (b *bridge) names() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Sorted(maps.Keys(b.tools))
+}
+
+func (b *bridge) setTools(tools openresponses.Tools) (bool, int) {
 	want := map[string]*openresponses.FunctionTool{}
 	for _, t := range tools {
 		if f, ok := t.(*openresponses.FunctionTool); ok {
@@ -123,7 +164,7 @@ func (b *bridge) setTools(tools openresponses.Tools) bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	changed := false
+	changed, mark := false, b.lists
 	for name := range b.tools {
 		if _, ok := want[name]; !ok {
 			b.srv.RemoveTools(name)
@@ -145,7 +186,7 @@ func (b *bridge) setTools(tools openresponses.Tools) bool {
 		b.tools[name] = hash
 		changed = true
 	}
-	return changed
+	return changed, mark
 }
 
 // slot is the channel a call's result arrives on, made by whichever

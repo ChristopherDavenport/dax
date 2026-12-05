@@ -175,6 +175,9 @@ func TestThinkingBecomesReasoning(t *testing.T) {
 	if rs == nil || rs.EncryptedContent != "sig-part-1sig-part-2" {
 		t.Fatalf("reasoning = %+v", rs)
 	}
+	if got := summaryText(rs); got != "Weighing it." {
+		t.Errorf("summary = %q, want the thinking the CLI was asked to show", got)
+	}
 	if got, _ := rs.Extra[openresponses.MemberIssuer].(string); got != "anthropic" {
 		t.Errorf("issuer = %q", got)
 	}
@@ -771,7 +774,7 @@ func fakeCLI() {
 					case "tool_result":
 						blocks = append(blocks, fmt.Sprintf("tool_result(%v)", blk["tool_use_id"]))
 					case "thinking":
-						blocks = append(blocks, fmt.Sprintf("thinking(%v)", blk["signature"]))
+						blocks = append(blocks, fmt.Sprintf("thinking(%v%v)", blk["thinking"], blk["signature"]))
 					default:
 						blocks = append(blocks, fmt.Sprint(blk["type"]))
 					}
@@ -781,7 +784,7 @@ func fakeCLI() {
 		}
 		return strings.Join(parts, " > ") + " chain=" + chain
 	}
-	for _, want := range []string{"-p", "--strict-mcp-config", "--system-prompt-file", "--include-partial-messages"} {
+	for _, want := range []string{"-p", "--strict-mcp-config", "--system-prompt-file", "--include-partial-messages", "--system-prompt-snapshot"} {
 		if !slices.Contains(args, want) {
 			fmt.Fprintln(os.Stderr, "missing", want)
 			os.Exit(2)
@@ -812,7 +815,12 @@ func fakeCLI() {
 		data, _ := os.ReadFile(cfgPath)
 		_ = json.Unmarshal(data, &cfg)
 		s := cfg.MCPServers["dax"]
-		client := mcp.NewClient(&mcp.Implementation{Name: "fake-claude", Version: "0"}, nil)
+		// Like the CLI, it lists the tools again when told they changed.
+		client := mcp.NewClient(&mcp.Implementation{Name: "fake-claude", Version: "0"}, &mcp.ClientOptions{
+			ToolListChangedHandler: func(ctx context.Context, r *mcp.ToolListChangedRequest) {
+				_, _ = r.Session.ListTools(ctx, nil)
+			},
+		})
 		cs, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
 			Endpoint:   s.URL,
 			HTTPClient: &http.Client{Transport: headerRT(s.Headers)},
@@ -828,7 +836,9 @@ func fakeCLI() {
 	type in struct {
 		Type    string `json:"type"`
 		Request struct {
-			Subtype string `json:"subtype"`
+			Subtype  string         `json:"subtype"`
+			Model    string         `json:"model"`
+			Settings map[string]any `json:"settings"`
 		} `json:"request"`
 		RequestID string `json:"request_id"`
 		Message   struct {
@@ -915,7 +925,27 @@ func fakeCLI() {
 		return b.String()
 	}
 
+	// What the process runs with: its flags, then what control
+	// requests changed.
+	model, effort, thinking := "fake-model-1", arg("--effort"), os.Getenv("CLAUDE_CODE_DISABLE_THINKING") == ""
+	if a := arg("--model"); a != "" && a != "sonnet" {
+		model = "fake-" + a
+	}
 	for l := range lines {
+		if l.Type == "control_request" && l.Request.Subtype != "interrupt" {
+			if os.Getenv("FAKE_REFUSE_CONTROL") != "" {
+				emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "error", "request_id": l.RequestID, "error": "not here"}})
+				continue
+			}
+			switch l.Request.Subtype {
+			case "set_model":
+				model = "fake-" + l.Request.Model
+			case "apply_flag_settings":
+				effort, _ = l.Request.Settings["effortLevel"].(string)
+			}
+			emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": l.RequestID}})
+			continue
+		}
 		if l.Type != "user" {
 			continue
 		}
@@ -944,12 +974,20 @@ func fakeCLI() {
 		}
 		offered := []string{}
 		if mcpSession != nil {
-			offered = append(offered, "mcp__dax__alpha", "mcp__dax__beta")
+			if res, err := mcpSession.ListTools(context.Background(), nil); err == nil {
+				for _, tool := range res.Tools {
+					offered = append(offered, "mcp__dax__"+tool.Name)
+				}
+			}
+			slices.Sort(offered)
+		}
+		if arg("--json-schema") != "" {
+			offered = append(offered, "StructuredOutput")
 		}
 		if os.Getenv("FAKE_EXTRA_TOOL") != "" {
 			offered = append(offered, "Bash")
 		}
-		emit(map[string]any{"type": "system", "subtype": "init", "session_id": sessionID, "model": "fake-model-1", "claude_code_version": "0.0.0-fake", "apiKeySource": "none", "tools": offered, "mcp_servers": servers})
+		emit(map[string]any{"type": "system", "subtype": "init", "session_id": sessionID, "model": model, "claude_code_version": "0.0.0-fake", "apiKeySource": "none", "tools": offered, "mcp_servers": servers})
 		if os.Getenv("FAKE_SENT_EXTRA") != "" {
 			// What the real CLI records of each request it sends.
 			_ = os.MkdirAll(os.Getenv("FAKE_SESSIONS_DIR"), 0o700)
@@ -971,12 +1009,59 @@ func fakeCLI() {
 			message("end_turn", func() { textBlock(said) })
 		case last == "history":
 			message("end_turn", func() { textBlock(described()) })
+		case last == "settings":
+			message("end_turn", func() {
+				textBlock(fmt.Sprintf("model=%s effort=%s thinking=%v max=%s schema=%s pid=%d turns=%d tools=%s", model, effort, thinking, os.Getenv("CLAUDE_CODE_MAX_OUTPUT_TOKENS"), arg("--json-schema"), os.Getpid(), turns, strings.Join(offered, ",")))
+			})
+		case last == "prompt":
+			prompt, _ := os.ReadFile(arg("--system-prompt-file"))
+			message("end_turn", func() { textBlock(string(prompt)) })
+		case last == "judge":
+			// A schema's answer is the input of the CLI's own tool,
+			// and the model may say more after it.
+			message("tool_use", func() {
+				event(map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "tool_use", "id": "toolu_s", "name": "StructuredOutput", "input": map[string]any{}}})
+				event(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "input_json_delta", "partial_json": `{"verdict":`}})
+				event(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "input_json_delta", "partial_json": `"pass"}`}})
+				event(map[string]any{"type": "content_block_stop", "index": 0})
+			})
+			idx = 0
+			message("end_turn", func() { textBlock("Done.") })
+			emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "session_id": sessionID, "structured_output": map[string]any{"verdict": "pass"}})
+			continue
+		case last == "long":
+			// The output limit cuts the answer; the real CLI then asks
+			// the model to go on unless it is interrupted.
+			stop := interrupted()
+			message("max_tokens", func() { textBlock("part one") })
+			select {
+			case reqID := <-stop:
+				emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": reqID}})
+				result(true, "error_during_execution")
+			case <-time.After(5 * time.Second):
+				idx = 0
+				message("end_turn", func() { textBlock(" and more that the limit should have stopped") })
+				result(false, "success")
+			}
+			continue
+		case last == "limit":
+			status := 429
+			emit(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "rejected", "resetsAt": 4102444800, "rateLimitType": "five_hour", "overageStatus": "rejected", "overageDisabledReason": "org_level_disabled"}})
+			emit(map[string]any{"type": "result", "subtype": "success", "is_error": true, "session_id": sessionID, "api_error_status": status, "result": "You've hit your session limit"})
+			continue
+		case last == "throttle":
+			status := 429
+			emit(map[string]any{"type": "result", "subtype": "success", "is_error": true, "session_id": sessionID, "api_error_status": status, "result": "the request was rate limited"})
+			continue
 		case last == "turns":
 			message("end_turn", func() { textBlock(fmt.Sprint("turns: ", turns)) })
 		case last == "think":
 			message("end_turn", func() {
 				event(map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "thinking", "thinking": "", "signature": ""}})
-				event(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "thinking_delta", "thinking": "", "estimated_tokens": 50}})
+				if arg("--thinking-display") == "summarized" {
+					event(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "thinking_delta", "thinking": "Weighing "}})
+					event(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "thinking_delta", "thinking": "it."}})
+				}
 				event(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "signature_delta", "signature": "sig-part-1"}})
 				event(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "signature_delta", "signature": "sig-part-2"}})
 				event(map[string]any{"type": "content_block_stop", "index": 0})
@@ -1032,4 +1117,291 @@ func (h headerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 		r.Header.Set(k, v)
 	}
 	return http.DefaultTransport.RoundTrip(r)
+}
+
+// field is the value of name in the stand-in's "settings" answer.
+func field(answer, name string) string {
+	for _, f := range strings.Fields(answer) {
+		if v, ok := strings.CutPrefix(f, name+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// A request that changes the model or the effort goes on in the
+// session's process; one that changes thinking, the output limit, the
+// instructions or the schema goes on in a new process on the same CLI
+// session. Neither starts a session.
+func TestSettingsChangeKeepsTheSession(t *testing.T) {
+	limit := 500
+	for _, tc := range []struct {
+		name    string
+		env     []string
+		change  func(*openresponses.Request)
+		want    map[string]string
+		process string // same or new
+	}{
+		{name: "model", change: func(r *openresponses.Request) { r.Model = "haiku" }, want: map[string]string{"model": "fake-haiku"}, process: "same"},
+		{name: "effort", change: func(r *openresponses.Request) { r.Reasoning.Effort = openresponses.ReasoningEffortHigh }, want: map[string]string{"effort": "high"}, process: "same"},
+		{name: "thinking off", change: func(r *openresponses.Request) { r.Reasoning.Effort = openresponses.ReasoningEffortNone }, want: map[string]string{"thinking": "false"}, process: "new"},
+		{name: "model, control refused", env: []string{"FAKE_REFUSE_CONTROL=1"}, change: func(r *openresponses.Request) { r.Model = "haiku" }, want: map[string]string{"model": "fake-haiku"}, process: "new"},
+		{name: "output limit", change: func(r *openresponses.Request) { r.MaxOutputTokens = &limit }, want: map[string]string{"max": "500"}, process: "new"},
+		{name: "instructions", change: func(r *openresponses.Request) { r.Instructions = "be another test" }, process: "new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, logs := newModel(t, tc.env...)
+			resp, input := ask(t, m, request(openresponses.UserText("settings")))
+			before := text(resp)
+			session := m.convs[0].sessionID
+			req := request(append(input, openresponses.UserText("settings"))...)
+			tc.change(&req)
+			resp, _ = ask(t, m, req)
+			after := text(resp)
+			for name, want := range tc.want {
+				if got := field(after, name); got != want {
+					t.Errorf("%s = %q, want %q (%s)", name, got, want, after)
+				}
+			}
+			if got := field(after, "turns"); got != "2" {
+				t.Errorf("turns = %s, want the same CLI session's second (%v)", got, *logs)
+			}
+			if len(m.convs) != 1 || m.convs[0].sessionID != session {
+				t.Errorf("the session changed: %d sessions", len(m.convs))
+			}
+			if same := field(before, "pid") == field(after, "pid"); same != (tc.process == "same") {
+				t.Errorf("same process = %v, want a %s one", same, tc.process)
+			}
+			if logged(logs, "no CLI session continues") {
+				t.Errorf("a session was started: %v", *logs)
+			}
+		})
+	}
+}
+
+// A stored session is resumed under another model too.
+func TestResumeUnderAnotherModel(t *testing.T) {
+	m, _ := newModel(t)
+	_, input := ask(t, m, request(openresponses.UserText("say one")))
+	id := m.convs[0].sessionID
+	_ = m.Close()
+	m2, err := New(m.o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m2.Close() })
+	req := request(append(input, openresponses.UserText("settings"))...)
+	req.Model = "haiku"
+	resp, _ := ask(t, m2, req)
+	if got := text(resp); field(got, "model") != "fake-haiku" || field(got, "turns") != "2" {
+		t.Errorf("answer = %q, want the same session under the new model", got)
+	}
+	if m2.convs[0].sessionID != id {
+		t.Errorf("session %s, want %s resumed", m2.convs[0].sessionID, id)
+	}
+}
+
+// What the CLI has no setting for is refused, by name.
+func TestUnsupportedIsRefused(t *testing.T) {
+	half, two, no := 0.5, 2, false
+	for _, tc := range []struct {
+		param  string
+		change func(*openresponses.Request)
+	}{
+		{"temperature", func(r *openresponses.Request) { r.Temperature = &half }},
+		{"top_p", func(r *openresponses.Request) { r.TopP = &half }},
+		{"presence_penalty", func(r *openresponses.Request) { r.PresencePenalty = &half }},
+		{"frequency_penalty", func(r *openresponses.Request) { r.FrequencyPenalty = &half }},
+		{"top_logprobs", func(r *openresponses.Request) { r.TopLogprobs = &two }},
+		{"max_tool_calls", func(r *openresponses.Request) { r.MaxToolCalls = &two }},
+		{"parallel_tool_calls", func(r *openresponses.Request) { r.ParallelToolCalls = &no }},
+		{"tool_choice", func(r *openresponses.Request) { r.ToolChoice.Mode = openresponses.ToolChoiceRequired }},
+		{"tool_choice", func(r *openresponses.Request) { r.ToolChoice.Mode = openresponses.ToolChoiceNone }},
+		{"tool_choice", func(r *openresponses.Request) {
+			r.ToolChoice.Function = &openresponses.FunctionToolChoice{Name: "alpha"}
+		}},
+		{"background", func(r *openresponses.Request) { r.Background = true }},
+		{"previous_response_id", func(r *openresponses.Request) { r.PreviousResponseID = "resp_1" }},
+		{"truncation", func(r *openresponses.Request) { r.Truncation = openresponses.TruncationAuto }},
+		{"service_tier", func(r *openresponses.Request) { r.ServiceTier = openresponses.ServiceTierFlex }},
+		{"include", func(r *openresponses.Request) {
+			r.Include = []openresponses.Include{openresponses.IncludeOutputTextLogprobs}
+		}},
+		{"text.verbosity", func(r *openresponses.Request) { r.Text.Verbosity = "low" }},
+		{"text.format.type", func(r *openresponses.Request) { r.Text.Format = &openresponses.TextFormat{Type: "grammar"} }},
+		{"some.member", func(r *openresponses.Request) { r.Extra = map[string]any{"some.member": 1} }},
+	} {
+		t.Run(tc.param, func(t *testing.T) {
+			m, _ := newModel(t)
+			req := request(openresponses.UserText("say one"))
+			tc.change(&req)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, err := openresponses.CollectStream(ctx, m, req)
+			var oe *openresponses.Error
+			if !errors.As(err, &oe) || oe.Type != openresponses.ErrorTypeInvalidRequest || oe.Param != tc.param || oe.Code != "claudecode_unsupported" {
+				t.Fatalf("err = %v, want an invalid request naming %s", err, tc.param)
+			}
+			if len(m.convs) != 0 {
+				t.Error("a process was started for a refused request")
+			}
+		})
+	}
+	// And what it does take is not refused.
+	m, _ := newModel(t)
+	yes := true
+	req := request(openresponses.UserText("say one"))
+	req.ToolChoice.Mode = openresponses.ToolChoiceAuto
+	req.ParallelToolCalls = &yes
+	req.Include = []openresponses.Include{openresponses.IncludeReasoningEncryptedContent}
+	req.Truncation = openresponses.TruncationDisabled
+	req.Metadata = map[string]string{"a": "b"}
+	req.PromptCacheKey = "k"
+	ask(t, m, req)
+}
+
+// A schema's answer is the response's text, and nothing else is.
+func TestStructuredOutput(t *testing.T) {
+	m, _ := newModel(t)
+	req := request(openresponses.UserText("judge"))
+	req.Text.Format = openresponses.JSONSchemaFormat("verdict", json.RawMessage(`{"type": "object", "properties": {"verdict": {"type": "string"}}}`), true)
+	resp, _ := ask(t, m, req)
+	if got, want := text(resp), `{"verdict":"pass"}`; got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+	if got, want := types(resp.Output), []string{"claudecode.session", "message"}; !slices.Equal(got, want) {
+		t.Errorf("output = %v, want %v: the CLI's own tool is no call", got, want)
+	}
+	resp, _ = ask(t, m, func() openresponses.Request {
+		r := request(openresponses.UserText("settings"))
+		r.Text.Format = req.Text.Format
+		return r
+	}())
+	if got, want := field(text(resp), "schema"), `{"type":"object","properties":{"verdict":{"type":"string"}}}`; got != want {
+		t.Errorf("schema = %q, want %q", got, want)
+	}
+}
+
+// The output limit is the request's: the CLI is stopped when it cuts
+// the answer, and the response is incomplete.
+func TestOutputLimitEndsTheResponse(t *testing.T) {
+	m, _ := newModel(t)
+	limit := 50
+	req := request(openresponses.UserText("long"))
+	req.MaxOutputTokens = &limit
+	resp, input := ask(t, m, req)
+	if resp.Status != openresponses.ResponseStatusIncomplete || resp.IncompleteDetails == nil || resp.IncompleteDetails.Reason != openresponses.IncompleteReasonMaxOutputTokens {
+		t.Fatalf("status = %s %+v, want incomplete for the output limit", resp.Status, resp.IncompleteDetails)
+	}
+	if got := text(resp); got != "part one" {
+		t.Errorf("text = %q", got)
+	}
+	// The session goes on.
+	req = request(append(input, openresponses.UserText("turns"))...)
+	req.MaxOutputTokens = &limit
+	resp, _ = ask(t, m, req)
+	if got := text(resp); got != "turns: 2" {
+		t.Errorf("text = %q, want the same session", got)
+	}
+}
+
+// A used-up subscription window is a quota error that names the window
+// and its reset; a throttled request is a 429.
+func TestRateLimits(t *testing.T) {
+	m, _ := newModel(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, err := openresponses.CollectStream(ctx, m, request(openresponses.UserText("limit")))
+	var oe *openresponses.Error
+	if !errors.As(err, &oe) || !openresponses.IsInsufficientQuota(err) {
+		t.Fatalf("err = %v, want insufficient_quota", err)
+	}
+	for _, want := range []string{"five-hour limit is used up", "resets at", "extra usage is off (org level disabled)", "You've hit your session limit"} {
+		if !strings.Contains(oe.Message, want) {
+			t.Errorf("message %q lacks %q", oe.Message, want)
+		}
+	}
+	meta, _ := oe.Extra["metadata"].(map[string]any)
+	if meta["limit_source"] != "claude_subscription" || !strings.Contains(fmt.Sprint(meta["remedy_hint"]), "2100-01-01T00:00:00Z") {
+		t.Errorf("metadata = %v", meta)
+	}
+	if oe.Headers.Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+	// A session the CLI has said nothing of the limits in.
+	m, _ = newModel(t)
+	_, err = openresponses.CollectStream(ctx, m, request(openresponses.UserText("throttle")))
+	if !errors.As(err, &oe) || oe.Type != openresponses.ErrorTypeTooManyRequests || openresponses.IsInsufficientQuota(err) {
+		t.Fatalf("err = %v, want a plain 429", err)
+	}
+}
+
+// A session left waiting on a call (dax was killed while it ran) is
+// resumed: the CLI answers the call itself, and the loop's note that
+// the call did not finish stands for it. A real result that was never
+// delivered goes in a written file instead.
+func TestAbandonedCall(t *testing.T) {
+	for _, tc := range []struct {
+		name, output string
+		resumed      bool
+	}{
+		{"a note", "[interrupted: the session ended before this call finished]", true},
+		{"a result", "the real result", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, logs := newModel(t)
+			held, input := ask(t, m, request(openresponses.UserText("call alpha")))
+			var call *openresponses.FunctionCall
+			for _, it := range held.Output {
+				if fc, ok := it.(*openresponses.FunctionCall); ok {
+					call = fc
+				}
+			}
+			id := m.convs[0].sessionID
+			_ = m.Close() // the process is gone with the call unanswered
+			m2, err := New(m.o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = m2.Close() })
+			m2.o.Logf = m.o.Logf
+			resp, _ := ask(t, m2, request(append(input, openresponses.NewFunctionCallOutput(call.CallID, tc.output), openresponses.UserText("history"))...))
+			if got := m2.convs[0].sessionID == id; got != tc.resumed {
+				t.Errorf("resumed = %v, want %v (%v)", got, tc.resumed, *logs)
+			}
+			if !tc.resumed {
+				if got, want := text(resp), "user:text(call alpha) > assistant:tool_use(mcp__dax__alpha toolu_a) > user:tool_result(toolu_a) chain=ok"; got != want {
+					t.Errorf("the written session held\n %s\nwant\n %s", got, want)
+				}
+			}
+		})
+	}
+}
+
+// Tools that arrive in the middle of a tool loop are the CLI's before
+// the results that start the model's next request are let go.
+func TestToolsChangeMidLoop(t *testing.T) {
+	m, logs := newModel(t)
+	one := openresponses.Tools{tools[0]}
+	req := request(openresponses.UserText("call alpha"))
+	req.Tools = one
+	held, input := ask(t, m, req)
+	var call *openresponses.FunctionCall
+	for _, it := range held.Output {
+		if fc, ok := it.(*openresponses.FunctionCall); ok {
+			call = fc
+		}
+	}
+	// The result comes with a second tool.
+	_, input = ask(t, m, request(append(input, openresponses.NewFunctionCallOutput(call.CallID, "ra"))...))
+	if !logged(logs, "the tool list changed", "read again: true") {
+		t.Errorf("logs = %v", *logs)
+	}
+	resp, _ := ask(t, m, request(append(input, openresponses.UserText("settings"))...))
+	if got, want := field(text(resp), "tools"), "mcp__dax__alpha,mcp__dax__beta"; got != want {
+		t.Errorf("the CLI offers %q, want %q", got, want)
+	}
+	if len(m.convs) != 1 {
+		t.Errorf("%d sessions", len(m.convs))
+	}
 }

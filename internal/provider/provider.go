@@ -245,7 +245,7 @@ func New(ctx context.Context, spec Spec) (Model, error) {
 			}
 		}
 	case "claudecode":
-		// SPIKE: the user's own Claude Code as the model. It takes no
+		// The user's own Claude Code as the model. It takes no
 		// key and no URL: the CLI is on whatever login it has.
 		if spec.KeyEnv != "" || len(spec.KeyCommand) > 0 || spec.KeyLogin != "" {
 			return m, errors.New("claudecode: it takes no key; the claude CLI uses its own login")
@@ -508,7 +508,12 @@ type claudecodeDescriber struct{ m *claudecode.Model }
 const assumedWindow = 200_000
 
 func (d claudecodeDescriber) Describe(_ context.Context, model string) (modelinfo.Info, error) {
-	info := modelinfo.Info{Model: model, Source: "claudecode", ContextWindow: assumedWindow, WindowFrom: "claudecode default"}
+	info := modelinfo.Info{Model: model, Source: "claudecode", ContextWindow: assumedWindow, WindowFrom: "claudecode default",
+		// What the CLI's --effort takes; none leaves thinking out of
+		// the request.
+		Reasons: modelinfo.Yes,
+		Efforts: []openresponses.ReasoningEffort{openresponses.ReasoningEffortNone, openresponses.ReasoningEffortLow, openresponses.ReasoningEffortMedium, openresponses.ReasoningEffortHigh, openresponses.ReasoningEffortXHigh},
+	}
 	if got, ok := d.m.Info(model); ok && got.ContextWindow > 0 {
 		info.ContextWindow, info.MaxOutput, info.WindowFrom = got.ContextWindow, got.MaxOutputTokens, ""
 	}

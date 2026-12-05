@@ -17,20 +17,28 @@
 // sends the new items alone. A request that continues a session whose
 // process is gone (dax restarted, or the process was stopped to make
 // room) resumes it with --resume: what each session has seen is kept
-// in a file beside it. One that continues no session (the history was
-// compacted, forked or edited, the instructions or the model changed,
-// or the session began under another provider) has its earlier history
-// written as a CLI session file, which the CLI resumes like its own
-// (synth.go); only if the CLI refuses the file does its first message
-// carry the history as plain text. See [Model.acquire].
+// in a file beside it. A history that is the start of a session the CLI
+// has, up to the end of a turn (a fork, a head moved back), starts from
+// that session cut there. One that continues no session (the history
+// was compacted or edited, or the session began under another provider)
+// has its earlier history written as a CLI session file, which the CLI
+// resumes like its own (synth.go); only if the CLI refuses the file
+// does its first message carry the history as plain text. See
+// [Model.acquire].
+//
+// A request's settings are the request's (settings.go): a change of
+// the model, the effort, thinking, the output limit, the instructions
+// or the answer's schema keeps the CLI session, in the same process or
+// a new one, and what the CLI has no setting for (temperature,
+// tool_choice other than auto and the like) is refused by name.
 //
 // Compaction is the loop's: the CLI's own is turned off, and a fold's
 // summary request is answered by a session of its own that is closed
 // when it has answered.
 //
-// SPIKE: this package is an experiment. It ignores what the CLI offers
-// no flag for (max_output_tokens, tool_choice, structured output,
-// temperature) and says so nowhere but here.
+// Much of this rests on behaviour of the CLI that is not documented
+// (control requests, the session file's rows, --resume-session-at), so
+// each has a fallback and a CLI update can break any of it.
 package claudecode
 
 import (
@@ -282,6 +290,13 @@ type conv struct {
 	// cuts is state.Cuts.
 	cuts    map[int]string
 	checked bool // the request the CLI recorded was compared with the bridge's tools
+	// set is what the process runs with.
+	set settings
+	// stale says the CLI was seen without one of the session's tools:
+	// its process is started again when next it is between turns.
+	stale bool
+	// limit is the CLI's last word on the subscription's limits.
+	limit *rateLimit
 
 	sessionID string // the CLI's session
 	resolved  string // the model the CLI says it runs
@@ -308,6 +323,11 @@ type state struct {
 	// seen, the row of the CLI's session file that ends them, which is
 	// the end of a turn of the model's.
 	Cuts map[int]string `json:"cuts,omitempty"`
+	// Pending is the calls the session waited on when it was last
+	// saved. A process that resumes the session cannot answer them:
+	// the CLI answers each itself, with a result that says the call
+	// was interrupted.
+	Pending []string `json:"pending,omitempty"`
 }
 
 func statePath(dir, sessionID string) string {
@@ -319,7 +339,7 @@ func (c *conv) save() {
 	if c.stateDir == "" || c.sessionID == "" || !c.announced {
 		return
 	}
-	data, err := json.Marshal(state{SessionID: c.sessionID, Key: c.key, Model: c.model, Resolved: c.resolved, Instr: c.instr, Effort: c.effort, Seen: c.seen, Idle: len(c.pending) == 0 && !c.dead, Cuts: c.cuts})
+	data, err := json.Marshal(state{SessionID: c.sessionID, Key: c.key, Model: c.model, Resolved: c.resolved, Instr: c.instr, Effort: c.effort, Seen: c.seen, Idle: len(c.pending) == 0 && !c.dead, Cuts: c.cuts, Pending: slices.Sorted(maps.Keys(c.pending))})
 	if err != nil {
 		return
 	}
@@ -351,9 +371,13 @@ func (c *conv) close() {
 // CreateStream answers req from the CLI session that matches it,
 // starting one if none does.
 func (m *Model) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	want, err := settingsOf(req)
+	if err != nil {
+		return err
+	}
 	items := significant(req.Input)
 	for attempt := 0; ; attempt++ {
-		c, tail, err := m.acquire(ctx, req, items, attempt)
+		c, tail, err := m.acquire(ctx, req, items, attempt, want)
 		if err != nil {
 			return err
 		}
@@ -406,10 +430,10 @@ func (s *countingSink) Send(ev openresponses.StreamEvent) error {
 
 // acquire returns the conversation req continues, locked, and the
 // items of req it has not seen.
-func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []sigItem, attempt int) (*conv, []sigItem, error) {
+func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []sigItem, attempt int, want settings) (*conv, []sigItem, error) {
 	key := session.SessionIDFromContext(ctx)
-	instr := hash(req.Instructions)
-	effort := effortFlag(req.Reasoning)
+	instr := want.instr
+	effort := want.effort
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -427,12 +451,28 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 		if fold || c.key != key || !c.busy.TryLock() {
 			continue
 		}
-		if !c.dead && c.model == req.Model && c.instr == instr && c.p.alive() {
+		if !c.dead && c.p.alive() {
 			if tail, ok := c.continues(items); ok {
-				if c.effort != effort {
-					m.o.Logf("claudecode: effort %q asked of a CLI session started at %q; it keeps its own", effort, c.effort)
+				// The session goes on under what this request asks:
+				// in the same process where the CLI takes the change,
+				// else in a new one on the same session.
+				restart, _ := c.adopt(ctx, want)
+				restart = restart || (c.stale && len(c.pending) == 0)
+				if !restart {
+					return c, tail, nil
 				}
-				return c, tail, nil
+				if len(c.pending) == 0 {
+					if err := m.relaunch(c, req, want); err == nil {
+						m.o.Logf("claudecode: the request's settings changed; CLI session %s goes on in a new process", c.sessionID)
+						return c, tail, nil
+					} else {
+						m.o.Logf("claudecode: restarting CLI session %s: %v", c.sessionID, err)
+					}
+				}
+				// A process held on calls cannot be started again
+				// without losing them: the history, the calls and
+				// their results with it, starts a session of its own.
+				c.dead = true
 			}
 		}
 		// A session left waiting on calls that this request does not
@@ -454,7 +494,10 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 		if st.Cuts == nil {
 			st.Cuts = map[int]string{}
 		}
-		c := &conv{m: m, id: newUUID(), key: key, model: st.Model, instr: instr, effort: st.Effort, seen: st.Seen, cuts: st.Cuts, pending: map[string]bool{}, sessionID: st.SessionID, resolved: st.Resolved, announced: true, stateDir: m.o.Dir}
+		c := &conv{m: m, id: newUUID(), key: key, model: want.model, instr: instr, effort: effort, set: want, seen: st.Seen, cuts: st.Cuts, pending: map[string]bool{}, sessionID: st.SessionID, resolved: st.Resolved, announced: true, stateDir: m.o.Dir}
+		if st.Model != want.model {
+			c.resolved = ""
+		}
 		if err := m.launch(c, req, []string{"--resume", st.SessionID}); err == nil {
 			m.o.Logf("claudecode: resuming CLI session %s (named by an item in the input: %v)", st.SessionID, pointed(req.Input, st.SessionID))
 			c.busy.Lock()
@@ -476,7 +519,7 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 	if fold {
 		key = "" // nothing continues it
 	}
-	c := &conv{m: m, id: newUUID(), key: key, model: req.Model, instr: instr, effort: effort, pending: map[string]bool{}, cuts: map[int]string{}, stateDir: m.o.Dir}
+	c := &conv{m: m, id: newUUID(), key: key, model: req.Model, instr: instr, effort: effort, set: want, pending: map[string]bool{}, cuts: map[int]string{}, stateDir: m.o.Dir}
 	c.sessionID = newUUID()
 	sessionArgs := []string{"--session-id", c.sessionID}
 	if len(history) > 0 {
@@ -493,7 +536,7 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 		// the CLI then sends begins as the session's own did, so the
 		// provider's cache of it is read, where a written file's
 		// request is new from its first message.
-		donor, at := m.cut(req, instr, effort, history)
+		donor, at := m.cut(history)
 		if donor != nil {
 			ways = append([]string{"cut"}, ways...)
 		}
@@ -538,37 +581,57 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 	return c, tail, nil
 }
 
-// launch starts c's bridge and process.
+// launch starts c's bridge, if its request has tools, and its process.
 func (m *Model) launch(c *conv, req openresponses.Request, sessionArgs []string) error {
 	var cfg []byte
-	if len(req.Tools) > 0 {
-		b, err := newBridge()
-		if err != nil {
+	if c.set.bridge {
+		if c.bridge == nil {
+			b, err := newBridge()
+			if err != nil {
+				return err
+			}
+			c.bridge = b
+		}
+		_, _ = c.bridge.setTools(req.Tools)
+		var err error
+		if cfg, err = c.bridge.config(); err != nil {
+			c.bridge.close()
+			c.bridge = nil
 			return err
 		}
-		c.bridge = b
-		b.setTools(req.Tools)
-		if cfg, err = b.config(); err != nil {
-			b.close()
-			return err
-		}
 	}
-	args := slices.Clone(sessionArgs)
-	if c.model != "" {
-		args = append(args, "--model", c.model)
-	}
-	if c.effort != "" {
-		args = append(args, "--effort", c.effort)
-	}
-	p, err := start(m.o, c.id, args, req.Instructions, cfg)
+	flags, env := c.set.flags()
+	p, err := start(m.o, c.id, append(slices.Clone(sessionArgs), flags...), req.Instructions, cfg, env)
 	if err != nil {
 		if c.bridge != nil {
 			c.bridge.close()
+			c.bridge = nil
 		}
 		return err
 	}
 	c.p = p
 	c.used = time.Now()
+	return nil
+}
+
+// relaunch stops c's process and starts one on the same CLI session
+// with what the request asks. The session must not be waiting on
+// calls. The bridge stays, so its address and token do.
+func (m *Model) relaunch(c *conv, req openresponses.Request, want settings) error {
+	if c.p != nil {
+		c.p.stop()
+		_ = os.RemoveAll(c.p.dir)
+	}
+	if c.bridge != nil {
+		c.bridge.forget()
+	}
+	c.set, c.model, c.instr, c.effort = want, want.model, want.instr, want.effort
+	c.checked, c.stale = false, false
+	c.id = newUUID()
+	if err := m.launch(c, req, []string{"--resume", c.sessionID}); err != nil {
+		c.dead = true
+		return err
+	}
 	return nil
 }
 
@@ -607,7 +670,7 @@ func (m *Model) resumable(key string, req openresponses.Request, instr string, i
 			continue
 		}
 		st := &state{}
-		if json.Unmarshal(data, st) != nil || st.SessionID != id || !st.Idle || st.Model != req.Model || st.Instr != instr {
+		if json.Unmarshal(data, st) != nil || st.SessionID != id {
 			continue
 		}
 		if st.Key != key && (key != "" || !pointed(req.Input, id)) {
@@ -615,7 +678,10 @@ func (m *Model) resumable(key string, req openresponses.Request, instr string, i
 			// (see cut), so the two do not write one CLI session.
 			continue
 		}
-		if len(items) <= len(st.Seen) || !prefix(st.Seen, items) || !allInput(items[len(st.Seen):]) {
+		if !st.Idle && !abandoned(st, items) {
+			continue
+		}
+		if len(items) <= len(st.Seen) || !prefix(st.Seen, items) || (st.Idle && !allInput(items[len(st.Seen):])) {
 			continue
 		}
 		if m.running(id) {
@@ -628,16 +694,26 @@ func (m *Model) resumable(key string, req openresponses.Request, instr string, i
 	if best == nil {
 		return nil, nil
 	}
-	return best, items[len(best.Seen):]
+	tail := items[len(best.Seen):]
+	if !best.Idle {
+		// The CLI answers the abandoned calls; the loop's notes for
+		// them are accounted for, and the input after them is new.
+		for len(tail) > 0 && tail[0].kind == kindOutput {
+			best.Seen = append(best.Seen, tail[0].fp)
+			tail = tail[1:]
+		}
+	}
+	return best, tail
 }
 
 // cut finds a CLI session that history is the start of, up to the end
-// of a turn: one that is live, or one whose state is kept, of the same
-// model, instructions and effort. It returns the session's state and
+// of a turn: one that is live, or one whose state is kept. The model
+// and the instructions may differ: the new process says its own, and
+// the cache is lost only as far as they change the request. It returns the session's state and
 // the row to cut it at. The caller holds m.mu.
-func (m *Model) cut(req openresponses.Request, instr, effort string, history []sigItem) (*state, string) {
+func (m *Model) cut(history []sigItem) (*state, string) {
 	fits := func(st *state) (string, bool) {
-		if st.Model != req.Model || st.Instr != instr || st.Effort != effort || len(st.Seen) < len(history) || !prefix(st.Seen[:len(history)], history) {
+		if len(st.Seen) < len(history) || !prefix(st.Seen[:len(history)], history) {
 			return "", false
 		}
 		at, ok := st.Cuts[len(history)]
@@ -680,6 +756,51 @@ func (m *Model) cut(req openresponses.Request, instr, effort string, history []s
 		}
 	}
 	return nil, ""
+}
+
+// abandoned reports whether items continues a session that was left
+// waiting on calls (dax exited, or was killed, while it ran them) in a
+// way the CLI's own resume serves: the history after what the session
+// saw holds no result of those calls that says anything, only what a
+// loop writes for a call it never finished, and then input. The CLI
+// answers such calls itself when it resumes, saying they were
+// interrupted, which is what happened. A real result that was recorded
+// but never delivered is not abandoned: that history is written as a
+// file, so the model sees the result.
+func abandoned(st *state, items []sigItem) bool {
+	if len(st.Pending) == 0 || len(items) <= len(st.Seen) || !prefix(st.Seen, items) {
+		return false
+	}
+	input := false
+	for _, it := range items[len(st.Seen):] {
+		switch it.kind {
+		case kindOutput:
+			out := it.item.(*openresponses.FunctionCallOutput)
+			if input || !slices.Contains(st.Pending, out.CallID) || !unfinished(out.Output.String()) {
+				return false
+			}
+		case kindInput:
+			input = true
+		default:
+			return false
+		}
+	}
+	return input
+}
+
+// unfinished reports whether a call's output is a loop's note that the
+// call did not finish, not a result.
+func unfinished(out string) bool {
+	out = strings.ToLower(strings.TrimSpace(out))
+	if len(out) > 300 {
+		return false
+	}
+	for _, mark := range []string{"interrupted", "aborted", "abandoned", "cancelled", "canceled", "did not finish", "not completed", "no result", "no output"} {
+		if strings.Contains(out, mark) {
+			return true
+		}
+	}
+	return out == ""
 }
 
 // pointed reports whether in holds a claudecode.session item for id.
@@ -802,8 +923,20 @@ func (c *conv) turn(ctx context.Context, req openresponses.Request, tail []sigIt
 		c.seen = c.seen[:before]
 	}()
 
-	if c.bridge != nil && c.bridge.setTools(req.Tools) {
-		logf("claudecode: the tool list changed; the bridge told the CLI")
+	if c.bridge != nil {
+		// The bridge tells the CLI of a change, and the results that
+		// start the model's next request are held back until the CLI
+		// has read the new list.
+		if changed, mark := c.bridge.setTools(req.Tools); changed {
+			read := c.bridge.awaitList(mark, 5*time.Second)
+			if read {
+				time.Sleep(50 * time.Millisecond) // the CLI's own bookkeeping
+			} else {
+				c.stale = true
+			}
+			c.checked = false
+			logf("claudecode: the tool list changed; the bridge told the CLI (read again: %v)", read)
+		}
 	}
 	var blocks []map[string]any
 	if c.preamble != "" {
@@ -944,11 +1077,13 @@ type turnState struct {
 	em   *openresponses.Emitter
 	logf func(string, ...any)
 
-	msg  *openresponses.MessageWriter
-	fc   *openresponses.FunctionCallWriter
-	rs   *openresponses.ReasoningWriter
-	sig  strings.Builder
-	kind string // the open content block's type
+	msg *openresponses.MessageWriter
+	// structured is the message a schema's answer is written to.
+	structured *openresponses.MessageWriter
+	fc         *openresponses.FunctionCallWriter
+	rs         *openresponses.ReasoningWriter
+	sig        strings.Builder
+	kind       string // the open content block's type
 
 	version string // the CLI's, from the init line
 	tools   int    // how many tools the init line listed
@@ -976,10 +1111,10 @@ func (t *turnState) handle(l *line) (bool, error) {
 			return false, t.em.Item(extension("compact_boundary", map[string]any{"metadata": l.Compact}))
 		}
 	case "rate_limit_event":
-		var info struct {
-			Status string `json:"status"`
+		info := &rateLimit{}
+		if json.Unmarshal(l.RateLimit, info) == nil && info.Status != "" {
+			t.c.limit = info
 		}
-		_ = json.Unmarshal(l.RateLimit, &info)
 		if info.Status != "" && info.Status != "allowed" {
 			return false, t.em.Item(extension("rate_limit", map[string]any{"rate_limit_info": l.RateLimit}))
 		}
@@ -995,8 +1130,20 @@ func (t *turnState) handle(l *line) (bool, error) {
 			}
 			t.c.m.note(t.c.model, t.c.resolved, used)
 		}
+		if l.IsError && l.APIError == "max_output_tokens" {
+			// The CLI asked again after the limit cut the answer and
+			// gave up; what was said stands, cut short.
+			t.stop = "max_tokens"
+			t.c.record(t.em.Response().Output)
+			return true, t.em.Incomplete(openresponses.IncompleteReasonMaxOutputTokens)
+		}
 		if l.IsError {
-			return false, resultError(l)
+			return false, resultError(l, t.c.limit)
+		}
+		if t.structured != nil && len(l.Structured) > 0 && t.structured.Item().Text() == "" {
+			if err := t.structured.Text(string(l.Structured)); err != nil {
+				return false, err
+			}
 		}
 		if l.QueuedTurns > 0 {
 			// A message sent with the tools' results starts a turn
@@ -1025,6 +1172,11 @@ func (t *turnState) init(l *line) error {
 		c.sessionID = l.SessionID
 	}
 	if l.Model != "" {
+		// A turn's init line names the model it runs, which a change
+		// of the request's model changes.
+		if t.em.Response().Model == c.resolved || t.em.Response().Model == c.model {
+			t.em.Response().Model = l.Model
+		}
 		c.resolved = l.Model
 	}
 	if l.Version != "" {
@@ -1051,7 +1203,25 @@ func (t *turnState) init(l *line) error {
 	if extra := c.extraTools(l.Tools); len(extra) > 0 {
 		return c.refuse(fmt.Sprintf("the claude CLI offers the model tools that are not this session's: %s", strings.Join(extra, ", ")))
 	}
+	if missing := c.missingTools(l.Tools); len(missing) > 0 {
+		c.stale = true
+		t.logf("claudecode: the claude CLI does not offer the model %s; its process is started again after this turn", strings.Join(missing, ", "))
+	}
 	return nil
+}
+
+// missingTools is the session's tools that offered lacks.
+func (c *conv) missingTools(offered []string) []string {
+	if c.bridge == nil {
+		return nil
+	}
+	var missing []string
+	for _, name := range c.bridge.names() {
+		if !slices.Contains(offered, toolPrefix+name) {
+			missing = append(missing, name)
+		}
+	}
+	return missing
 }
 
 // announce emits the item that names the CLI session, once, when the
@@ -1090,6 +1260,9 @@ func (c *conv) extraTools(offered []string) []string {
 			have[toolPrefix+name] = true
 		}
 		c.bridge.mu.Unlock()
+	}
+	if c.set.schema != "" {
+		have[structuredTool] = true
 	}
 	for _, name := range offered {
 		if !have[name] {
@@ -1162,6 +1335,10 @@ func (c *conv) checkRequest() error {
 	if extra := c.extraTools(sent); len(extra) > 0 {
 		return c.refuse(fmt.Sprintf("the claude CLI sent the model tools that are not this session's: %s", strings.Join(extra, ", ")))
 	}
+	if missing := c.missingTools(sent); len(missing) > 0 {
+		c.stale = true
+		c.m.o.Logf("claudecode: the claude CLI's last request did not offer the model %s; its process is started again when the turn is over", strings.Join(missing, ", "))
+	}
 	return nil
 }
 
@@ -1182,6 +1359,12 @@ func (t *turnState) event(e *streamEvent) (bool, error) {
 		var err error
 		switch t.kind {
 		case "text":
+			if t.structured != nil {
+				// Whatever the model says beside the structured
+				// answer is not the answer.
+				t.kind = ""
+				break
+			}
 			if t.msg, err = t.em.Message(""); err == nil && e.ContentBlock.Text != "" {
 				err = t.msg.Text(e.ContentBlock.Text)
 			}
@@ -1191,6 +1374,15 @@ func (t *turnState) event(e *streamEvent) (bool, error) {
 				t.rs.Item().SetIssuer("anthropic")
 			}
 		case "tool_use":
+			if e.ContentBlock.Name == structuredTool && t.c.set.schema != "" {
+				// The CLI's tool for an answer that must match a
+				// schema: its input is the answer.
+				t.kind = "structured"
+				if t.structured == nil {
+					t.structured, err = t.em.Message("")
+				}
+				break
+			}
 			t.calls++
 			t.fc, err = t.em.FunctionCall(e.ContentBlock.ID, strings.TrimPrefix(e.ContentBlock.Name, toolPrefix))
 		}
@@ -1205,14 +1397,17 @@ func (t *turnState) event(e *streamEvent) (bool, error) {
 				return false, t.msg.Text(e.Delta.Text)
 			}
 		case "input_json_delta":
+			if t.kind == "structured" && t.structured != nil && e.Delta.PartialJSON != "" {
+				return false, t.structured.Text(e.Delta.PartialJSON)
+			}
 			if t.fc != nil && e.Delta.PartialJSON != "" {
 				return false, t.fc.Arguments(e.Delta.PartialJSON)
 			}
 		case "thinking_delta":
-			// The CLI sends the thinking's size, not its text; this
-			// is for the day it sends the text.
+			// The provider's summary of the thinking, which the CLI
+			// is asked for (--thinking-display summarized).
 			if t.rs != nil && e.Delta.Thinking != "" {
-				return false, t.rs.Text(e.Delta.Thinking)
+				return false, t.rs.Summary(e.Delta.Thinking)
 			}
 		case "signature_delta":
 			t.sig.WriteString(e.Delta.Signature)
@@ -1252,6 +1447,12 @@ func (t *turnState) event(e *streamEvent) (bool, error) {
 	case "message_stop":
 		if t.stop == "tool_use" && t.calls > 0 {
 			return true, t.finish()
+		}
+		if t.stop == "max_tokens" {
+			// The CLI would ask the model to go on, up to three
+			// times, so the limit would not hold: it is stopped
+			// here, and the response is incomplete.
+			return true, t.cutShort()
 		}
 		// Any other stop ends the CLI's turn, which its result line
 		// says; the response ends there.
@@ -1304,8 +1505,44 @@ func (t *turnState) count(end *usage) {
 	t.total.TotalTokens = t.total.InputTokens + t.total.OutputTokens
 }
 
+// cutShort ends a response the output limit cut: the CLI's turn is
+// interrupted, as a cancelled one is, and the response is incomplete.
+func (t *turnState) cutShort() error {
+	c := t.c
+	if t.used {
+		u := t.total
+		t.em.Response().Usage = &u
+	}
+	c.record(t.em.Response().Output)
+	if c.p == nil || c.p.interrupt() != nil {
+		c.dead = true
+		return t.em.Incomplete(openresponses.IncompleteReasonMaxOutputTokens)
+	}
+	deadline := time.After(15 * time.Second)
+	for done := false; !done; {
+		select {
+		case l := <-c.p.lines:
+			done = l.Type == "result"
+		case <-c.p.done:
+			c.dead, done = true, true
+		case <-deadline:
+			c.dead, done = true, true
+		}
+	}
+	c.pending = map[string]bool{}
+	if c.bridge != nil {
+		c.bridge.forget()
+	}
+	return t.em.Incomplete(openresponses.IncompleteReasonMaxOutputTokens)
+}
+
 // finish completes the response and counts its output as seen.
 func (t *turnState) finish() error {
+	if t.structured != nil {
+		if err := t.structured.Close(); err != nil {
+			return err
+		}
+	}
 	if t.used {
 		u := t.total
 		t.em.Response().Usage = &u
@@ -1320,8 +1557,9 @@ func (t *turnState) finish() error {
 	return t.em.Complete()
 }
 
-// resultError is the error a result line reports.
-func resultError(l *line) error {
+// resultError is the error a result line reports. limit is the CLI's
+// last word on the subscription's limits.
+func resultError(l *line, limit *rateLimit) error {
 	msg := strings.TrimSpace(l.Result)
 	if msg == "" {
 		msg = l.Subtype
@@ -1330,16 +1568,23 @@ func resultError(l *line) error {
 		}
 	}
 	msg = "claude CLI: " + msg
+	low := strings.ToLower(msg)
+	status := 0
 	if l.APIErrorStatus != nil {
-		switch *l.APIErrorStatus {
-		case 429:
-			return openresponses.TooManyRequests("rate_limit_exceeded", msg)
-		case 400, 413:
-			if strings.Contains(strings.ToLower(msg), "too long") || strings.Contains(strings.ToLower(msg), "context") {
-				return openresponses.ContextLengthExceeded(msg)
-			}
-			return openresponses.InvalidRequest("claudecode_"+l.Subtype, msg, "")
+		status = *l.APIErrorStatus
+	}
+	limited := limit != nil && limit.Status == "rejected"
+	switch {
+	case status == 429, limited && status == 0,
+		strings.Contains(low, "usage limit"), strings.Contains(low, "hit your"), strings.Contains(low, "reached your"), strings.Contains(low, "out of usage"), strings.Contains(low, "rate limited"):
+		return limitError(limit, msg, time.Now())
+	case status == 400, status == 413:
+		if strings.Contains(low, "too long") || strings.Contains(low, "context") {
+			return openresponses.ContextLengthExceeded(msg)
 		}
+		return openresponses.InvalidRequest("claudecode_"+l.Subtype, msg, "")
+	case status == 401, status == 403:
+		return openresponses.NewError(openresponses.ErrorTypeInvalidRequest, "claudecode_login", msg+"; run `claude` and log in")
 	}
 	return openresponses.ServerError("claudecode_"+l.Subtype, msg)
 }
