@@ -73,6 +73,19 @@ bash|zsh|fish|powershell` prints a shell completion script.
 | `anthropic` | `claude-sonnet-5-5` | `ANTHROPIC_API_KEY` | default `https://api.anthropic.com`; another server that speaks the Messages API (the URL without `/v1`, which is added; the key goes as a bearer token) |
 | `gemini` | `gemini-2.5-pro` | `GEMINI_API_KEY` | not supported |
 | `vertex` | `claude-sonnet-5-5` | none; Google Application Default Credentials | not supported |
+| `claudecode` (experimental) | `sonnet` | none; the `claude` CLI's own login | not supported |
+
+`claudecode` asks no API: it runs the `claude` command (Claude Code,
+which must be installed and signed in) as the model, one process a
+session, and `--model` is whatever `claude --model` takes. The CLI gets
+none of its own tools, only the session's, which it reaches through a
+local MCP server dax starts; each call is held there until dax's loop
+has run the tool under its policy, so tools, permissions and the record
+are dax's as with any provider. It is experimental and rests in part on
+behaviour of the CLI that is not documented, so a CLI update can break
+it. Whether your plan's terms allow this use is for you to check. It
+keeps its files in `~/.dax/claudecode` and its sessions beside the
+CLI's own, and removes those older than seven days.
 
 A provider is a vendor: `openai` is OpenAI, and `openrouter` is
 OpenRouter, whose models are named `vendor/model`. Any other server that
