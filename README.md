@@ -73,6 +73,31 @@ bash|zsh|fish|powershell` prints a shell completion script.
 | `anthropic` | `claude-sonnet-5-5` | `ANTHROPIC_API_KEY` | default `https://api.anthropic.com`; another server that speaks the Messages API (the URL without `/v1`, which is added; the key goes as a bearer token) |
 | `gemini` | `gemini-2.5-pro` | `GEMINI_API_KEY` | not supported |
 | `vertex` | `claude-sonnet-5-5` | none; Google Application Default Credentials | not supported |
+| `claude-cli` (experimental) | `sonnet` | none; the `claude` CLI's own login | not supported |
+
+`claude-cli` asks no API: it runs the `claude` command (Claude Code,
+which you install and sign in to yourself) as the model, one process a
+session, and `--model` is whatever `claude --model` takes. It is the
+[claude-cli-openresponses-provider](https://github.com/ChristopherDavenport/claude-cli-openresponses-provider)
+module: dax never reads or stores the CLI's login, makes no request to
+Anthropic itself, and leaves the CLI to sign in however it does from
+your shell. It is never the default; you choose it by name. The CLI gets
+none of its own tools, only the session's, which it reaches through a
+local MCP server dax starts; each call is held there until dax's loop
+has run the tool under its policy, so tools, permissions and the record
+are dax's as with any provider. A request's settings are honoured or
+refused by name: the model, the effort, the instructions, an output
+limit and a JSON schema for the answer work, and the model's thinking
+is shown as the summary the CLI gives; sampling settings (`temperature`
+and the like), a forced `tool_choice` and hosted tools are refused,
+since the CLI has no way to pass them. The context window and the
+efforts are the CLI's own answer for the model. The subscription's
+usage limit ends a run with the time it resets. It is experimental and rests in part on
+behaviour of the CLI that is not documented, so a CLI update can break
+it. Your use is under Anthropic's terms for your account, which are
+yours to check; the module's README says what it does and does not do. It
+keeps its files in `~/.dax/claude-cli` and its sessions beside the
+CLI's own, and removes those older than seven days.
 
 A provider is a vendor: `openai` is OpenAI, and `openrouter` is
 OpenRouter, whose models are named `vendor/model`. Any other server that

@@ -68,6 +68,10 @@ func DefaultModel(provider string) string {
 		return "claude-sonnet-5-5"
 	case "gemini":
 		return "gemini-2.5-pro"
+	case "claude-cli":
+		// The CLI's own alias, so the model is whatever the user's
+		// Claude Code calls sonnet.
+		return "sonnet"
 	}
 	return "qwen3.5:9b"
 }
@@ -174,6 +178,9 @@ type Model struct {
 	// Describer asks the vendor what a model supports; nil for a vendor
 	// that publishes nothing (OpenAI, an openresponses server).
 	Describer modelinfo.Describer
+	// Close stops what the model runs beside the session, such as a
+	// provider's child processes; nil for a model that runs nothing.
+	Close func() error
 	// KeyStderr sends the key command's standard error to w as it runs,
 	// os.Stderr until it is called; nil keeps it only for the error, for
 	// a front that owns the screen. It is nil without a key command.
@@ -232,6 +239,10 @@ func New(ctx context.Context, spec Spec) (Model, error) {
 					return m, errVertexModel(name)
 				}
 			}
+		}
+	case "claude-cli":
+		if err := claudecliCheck(spec); err != nil {
+			return m, err
 		}
 	default:
 		return m, fmt.Errorf("unknown provider %q", spec.Provider)
@@ -361,6 +372,10 @@ func New(ctx context.Context, spec Spec) (Model, error) {
 		m.SubagentStreamer = vertexModels{claude: sub, gemini: g}
 		m.Endpoint = "vertex ai " + project + "/" + location
 		m.Describer = vertexDescriber{}
+	case "claude-cli":
+		if err := claudecliModel(&m, spec); err != nil {
+			return m, err
+		}
 	case "gemini":
 		client, err := genai.NewClient(ctx, geminiConfig(key, keys, transport(spec, keys, googAPIKey, nil)))
 		if err != nil {

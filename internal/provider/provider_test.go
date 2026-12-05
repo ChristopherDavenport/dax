@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -338,5 +340,46 @@ func TestKeyCommandRefusals(t *testing.T) {
 	_, err = New(context.Background(), Spec{Provider: "openai", KeyLogin: "my-token-helper login", Getenv: env(map[string]string{"OPENAI_API_KEY": "x"})})
 	if err == nil || !strings.Contains(err.Error(), "api_key_login is for api_key_command") {
 		t.Errorf("login without a command: %v", err)
+	}
+}
+
+// claude-cli is the claude CLI on its own login: a key, a URL or a
+// header is refused before anything is started, and without them the
+// model is built with nothing run.
+func TestClaudecode(t *testing.T) {
+	for _, tc := range []struct {
+		spec Spec
+		want string
+	}{
+		{Spec{Provider: "claude-cli", KeyEnv: "K"}, "it takes no key"},
+		{Spec{Provider: "claude-cli", KeyCommand: []string{"helper"}}, "it takes no key"},
+		{Spec{Provider: "claude-cli", BaseURL: "https://x"}, "base_url, session_header and client_header are not supported"},
+		{Spec{Provider: "claude-cli", SessionHeader: "X-Session-Id"}, "base_url, session_header and client_header are not supported"},
+		{Spec{Provider: "claude-cli", ClientHeader: "X-Client"}, "base_url, session_header and client_header are not supported"},
+		{Spec{Provider: "claude-cli", CacheTTL: "1h"}, "cache_ttl is for Claude's prompt cache"},
+	} {
+		if _, err := New(context.Background(), tc.spec); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%+v: err = %v, want %q", tc.spec, err, tc.want)
+		}
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	m, err := New(context.Background(), Spec{Provider: "claude-cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if m.Name != "sonnet" || m.Streamer == nil || m.Close == nil || m.Describer == nil {
+		t.Fatalf("model = %+v", m)
+	}
+	// No claude on the path: the window is assumed, and said to be.
+	t.Setenv("PATH", t.TempDir())
+	info, err := m.Describer.Describe(context.Background(), "sonnet")
+	if err != nil || info.ContextWindow != 200_000 || info.WindowFrom == "" {
+		t.Errorf("Describe = %+v, %v: want the assumed window, said to be assumed", info, err)
+	}
+	// Nothing is started, or written, until a request is made.
+	if entries, _ := os.ReadDir(filepath.Join(home, ".dax", "claude-cli", "run")); len(entries) != 0 {
+		t.Errorf("a process's files exist before any request: %v", entries)
 	}
 }

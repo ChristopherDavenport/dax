@@ -124,7 +124,7 @@ type sessionFlags struct {
 
 func (s *sessionFlags) defs() []flagDef {
 	return []flagDef{
-		flagOf(&s.provider, "provider", "", "model provider: ollama (default), openai, openrouter, openresponses, anthropic, gemini or vertex").
+		flagOf(&s.provider, "provider", "", "model provider: ollama (default), openai, openrouter, openresponses, anthropic, gemini, vertex or claude-cli").
 			to(func(f *config.Flags) { f.Provider = &s.provider }),
 		flagOf(&s.model, "model", "", "model name; empty takes the provider's default").
 			to(func(f *config.Flags) { f.Model = &s.model }),

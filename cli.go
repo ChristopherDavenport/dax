@@ -368,6 +368,12 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if err != nil {
 		return err
 	}
+	if m.Close != nil {
+		// A model that runs processes of its own (claude-cli's CLI) is
+		// closed however dax ends: on return, on an exit a front makes
+		// itself (exitNow), and when the terminal goes away.
+		defer closeAtExit(m.Close)()
+	}
 	hookOpts, err := hookOptions(settings.Hooks)
 	if err != nil {
 		return err

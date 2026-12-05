@@ -527,6 +527,14 @@ func TestResolveRefusals(t *testing.T) {
 		{"blank word in the flag", nil, Flags{Provider: ptr("openai"), APIKeyCommand: []string{"helper", " "}}, "an empty word"},
 		{"session_header with vertex", nil, Flags{Provider: ptr("vertex"), SessionHeader: ptr("X-Session-Id")}, "session_header is not supported by the vertex provider (flag)"},
 		{"client_header with vertex", []Layer{parse(t, `{"provider":"vertex","client_header":"X-Client"}`, false)}, Flags{}, "client_header is not supported by the vertex provider (/home/u/.config/dax/config.json)"},
+		// claude-cli is the claude CLI on its own login: it takes no
+		// key, no URL, no header and no cache setting.
+		{"api_key_command with claude-cli", nil, Flags{Provider: ptr("claude-cli"), APIKeyCommand: []string{"helper"}}, "api_key_command is for a provider that takes a key, not claude-cli (flag)"},
+		{"api_key_env with claude-cli", []Layer{parse(t, `{"provider":"claude-cli","api_key_env":"K"}`, false)}, Flags{}, "api_key_env is for the openresponses provider, not claude-cli"},
+		{"base url with claude-cli", nil, Flags{Provider: ptr("claude-cli"), BaseURL: ptr("https://x")}, "not claude-cli (flag)"},
+		{"session_header with claude-cli", nil, Flags{Provider: ptr("claude-cli"), SessionHeader: ptr("X-Session-Id")}, "session_header is not supported by the claude-cli provider (flag)"},
+		{"client_header with claude-cli", []Layer{parse(t, `{"provider":"claude-cli","client_header":"X-Client"}`, false)}, Flags{}, "client_header is not supported by the claude-cli provider (/home/u/.config/dax/config.json)"},
+		{"cache_ttl with claude-cli", nil, Flags{Provider: ptr("claude-cli"), CacheTTL: ptr("1h")}, "cache_ttl is for Claude's prompt cache, on the anthropic or vertex provider, not claude-cli (flag)"},
 		{"bad session_header flag", nil, Flags{Provider: ptr("openai"), SessionHeader: ptr("Cookie")}, "session_header: Cookie is a header the client sets itself"},
 		{"cache_ttl with openrouter", []Layer{parse(t, `{"provider":"openrouter","cache_ttl":"1h"}`, false)}, Flags{}, "cache_ttl is for Claude's prompt cache, on the anthropic or vertex provider, not openrouter (/home/u/.config/dax/config.json)"},
 		{"subagent_cache_ttl flag with gemini", nil, Flags{Provider: ptr("gemini"), SubagentCacheTTL: ptr("1h")}, "subagent_cache_ttl is for Claude's prompt cache, on the anthropic or vertex provider, not gemini (flag)"},
