@@ -35,9 +35,13 @@ type line struct {
 	APIErrorStatus  *int            `json:"api_error_status"`
 	TerminalReason  string          `json:"terminal_reason"`
 	QueuedTurns     int             `json:"queued_turn_count"`
-	RateLimit       json.RawMessage `json:"rate_limit_info"`
-	Compact         json.RawMessage `json:"compact_metadata"`
-	Response        json.RawMessage `json:"response"`
+	ModelUsage      map[string]struct {
+		ContextWindow   int64 `json:"contextWindow"`
+		MaxOutputTokens int64 `json:"maxOutputTokens"`
+	} `json:"modelUsage"`
+	RateLimit json.RawMessage `json:"rate_limit_info"`
+	Compact   json.RawMessage `json:"compact_metadata"`
+	Response  json.RawMessage `json:"response"`
 
 	raw []byte
 }
@@ -181,7 +185,11 @@ func childEnv(o Options) []string {
 	// built-in tools the CLI still adds two entries to each request: a
 	// placeholder that keeps its deferred tool loading on, and the
 	// advisor, a tool the provider runs. These take them out.
-	return append(env, "ENABLE_TOOL_SEARCH=false", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1")
+	env = append(env, "ENABLE_TOOL_SEARCH=false", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1")
+	// Compaction is the loop's: it folds the transcript it records, and
+	// a fold of the CLI's own would leave the model a context the
+	// record does not show.
+	return append(env, "DISABLE_AUTO_COMPACT=1")
 }
 
 // noise is the output a response is never made from, dropped as it is

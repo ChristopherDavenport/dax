@@ -393,6 +393,7 @@ func New(ctx context.Context, spec Spec) (Model, error) {
 		}
 		m.Streamer = cc
 		m.Close = cc.Close
+		m.Describer = claudecodeDescriber{cc}
 		m.Endpoint = "claude CLI (its own login)"
 	case "gemini":
 		client, err := genai.NewClient(ctx, geminiConfig(key, keys, transport(spec, keys, googAPIKey, nil)))
@@ -494,4 +495,22 @@ func fileLog(path string) func(string, ...any) {
 		defer f.Close()
 		fmt.Fprintf(f, "%s "+format+"\n", append([]any{time.Now().Format(time.RFC3339)}, args...)...)
 	}
+}
+
+// claudecodeDescriber says what the claude CLI reported of a model the
+// last time a turn ran on it: its context window, which sizes dax's
+// compaction now that the CLI's own is off. The CLI has nothing to ask
+// before a first turn, so a model it has not run yet is taken at
+// assumedWindow, the smallest window a current Claude model has, until
+// the next start.
+type claudecodeDescriber struct{ m *claudecode.Model }
+
+const assumedWindow = 200_000
+
+func (d claudecodeDescriber) Describe(_ context.Context, model string) (modelinfo.Info, error) {
+	info := modelinfo.Info{Model: model, Source: "claudecode", ContextWindow: assumedWindow, WindowFrom: "claudecode default"}
+	if got, ok := d.m.Info(model); ok && got.ContextWindow > 0 {
+		info.ContextWindow, info.MaxOutput, info.WindowFrom = got.ContextWindow, got.MaxOutputTokens, ""
+	}
+	return info, nil
 }

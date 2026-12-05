@@ -22,6 +22,7 @@ const (
 // whether two requests share a history, and no more, so that a loop
 // that normalises what it replays still matches.
 type sigItem struct {
+	idx    int // its index in the input
 	kind   int
 	fp     string
 	callID string
@@ -31,20 +32,20 @@ type sigItem struct {
 // significant is the items of in that a session accounts for.
 func significant(in openresponses.Items) []sigItem {
 	var out []sigItem
-	for _, it := range in {
+	for i, it := range in {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			if v.Role == openresponses.RoleAssistant {
-				out = append(out, sigItem{kind: kindAssistant, fp: "assistant", item: it})
+				out = append(out, sigItem{idx: i, kind: kindAssistant, fp: "assistant", item: it})
 			} else {
-				out = append(out, sigItem{kind: kindInput, fp: string(v.Role) + ":" + hash(v.Text()), item: it})
+				out = append(out, sigItem{idx: i, kind: kindInput, fp: string(v.Role) + ":" + hash(v.Text()), item: it})
 			}
 		case *openresponses.FunctionCall:
-			out = append(out, sigItem{kind: kindCall, fp: "call:" + v.CallID + ":" + v.Name, callID: v.CallID, item: it})
+			out = append(out, sigItem{idx: i, kind: kindCall, fp: "call:" + v.CallID + ":" + v.Name, callID: v.CallID, item: it})
 		case *openresponses.FunctionCallOutput:
-			out = append(out, sigItem{kind: kindOutput, fp: "output:" + v.CallID, callID: v.CallID, item: it})
+			out = append(out, sigItem{idx: i, kind: kindOutput, fp: "output:" + v.CallID, callID: v.CallID, item: it})
 		case *openresponses.Compaction, *openresponses.ItemReference:
-			out = append(out, sigItem{kind: kindOther, fp: it.ItemType() + ":" + hash(fmt.Sprint(it)), item: it})
+			out = append(out, sigItem{idx: i, kind: kindOther, fp: it.ItemType() + ":" + hash(fmt.Sprint(it)), item: it})
 		}
 	}
 	return out

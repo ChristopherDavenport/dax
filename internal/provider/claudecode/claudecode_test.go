@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ChristopherDavenport/agentturn/compact"
 	"github.com/ChristopherDavenport/openresponses"
 )
 
@@ -35,14 +36,21 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func newModel(t *testing.T) (*Model, *[]string) {
+// newModel is a model over the stand-in CLI, which is told the extra
+// variables in env.
+func newModel(t *testing.T, env ...string) (*Model, *[]string) {
 	t.Helper()
 	var mu sync.Mutex
 	logs := &[]string{}
+	dir := t.TempDir()
+	sessions := filepath.Join(dir, "cli-sessions")
 	m, err := New(Options{
-		Command: []string{os.Args[0]},
-		Dir:     t.TempDir(),
-		Environ: func() []string { return append(os.Environ(), fakeEnv+"=1") },
+		Command:     []string{os.Args[0]},
+		Dir:         dir,
+		SessionsDir: sessions,
+		Environ: func() []string {
+			return append(append(os.Environ(), fakeEnv+"=1", "FAKE_SESSIONS_DIR="+sessions), env...)
+		},
 		Logf: func(f string, a ...any) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -205,23 +213,35 @@ func TestInterruptLeavesSessionUsable(t *testing.T) {
 	}
 }
 
-// A request whose history the session never saw starts a new session
-// that is given the history as text.
-func TestMismatchRestartsWithHistoryAsText(t *testing.T) {
+// logged reports whether a log line holds every one of parts.
+func logged(logs *[]string, parts ...string) bool {
+	return slices.ContainsFunc(*logs, func(l string) bool {
+		for _, p := range parts {
+			if !strings.Contains(l, p) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// A request whose history no session saw starts a session that resumes
+// a file of that history; the session it diverged from stays.
+func TestMismatchResumesAWrittenSession(t *testing.T) {
 	m, logs := newModel(t)
 	_, input := ask(t, m, request(openresponses.UserText("say one")))
 	first := m.convs[0].sessionID
-	// The same dax session, another history: an edit, a compaction.
-	edited := openresponses.Items{openresponses.UserText("an earlier question"), openresponses.AssistantText("an earlier answer"), openresponses.UserText("echo")}
+	// The same dax session, another history: an edit.
+	edited := openresponses.Items{openresponses.UserText("an earlier question"), openresponses.AssistantText("an earlier answer"), openresponses.UserText("history")}
 	resp, _ := ask(t, m, request(edited...))
-	got := text(resp)
-	for _, want := range []string{"<earlier-conversation>", "an earlier question", "an earlier answer", "echo"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the new session's first message lacks %q:\n%s", want, got)
-		}
+	if got, want := text(resp), "user:text(an earlier question) > assistant:text(an earlier answer) chain=ok"; got != want {
+		t.Errorf("the session file held\n %s\nwant\n %s", got, want)
 	}
-	if !slices.ContainsFunc(*logs, func(l string) bool { return strings.Contains(l, "as text") }) {
-		t.Errorf("no log of the restart: %v", *logs)
+	if !logged(logs, "2 earlier items as file") || logged(logs, "as text") {
+		t.Errorf("logs = %v", *logs)
+	}
+	if got := types(resp.Output); !slices.Contains(got, "claudecode.session") {
+		t.Errorf("output = %v: the new session is not announced", got)
 	}
 	// The first session is still there for its own history.
 	resp, _ = ask(t, m, request(append(input, openresponses.UserText("say two"))...))
@@ -230,6 +250,260 @@ func TestMismatchRestartsWithHistoryAsText(t *testing.T) {
 	}
 	if !slices.ContainsFunc(m.convs, func(c *conv) bool { return c.sessionID == first }) {
 		t.Error("the first session was dropped")
+	}
+}
+
+// A CLI that will not resume the written file is given the history as
+// text.
+func TestRefusedFileFallsBackToText(t *testing.T) {
+	m, logs := newModel(t, "FAKE_REFUSE_FILE=1")
+	edited := openresponses.Items{openresponses.UserText("an earlier question"), openresponses.AssistantText("an earlier answer"), openresponses.UserText("echo")}
+	resp, _ := ask(t, m, request(edited...))
+	got := text(resp)
+	for _, want := range []string{"<earlier-conversation>", "an earlier question", "an earlier answer", "echo"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the session's first message lacks %q:\n%s", want, got)
+		}
+	}
+	if !logged(logs, "did not take the history as file") || !logged(logs, "as text") {
+		t.Errorf("logs = %v", *logs)
+	}
+	if n := len(m.convs); n != 1 {
+		t.Errorf("%d processes, want only the one that answered", n)
+	}
+	if entries, _ := os.ReadDir(m.o.SessionsDir); len(entries) != 0 {
+		t.Errorf("the refused session file was left: %v", entries)
+	}
+}
+
+// reasoning is a reasoning item Claude issued.
+func reasoning(sig string) *openresponses.ReasoningItem {
+	r := &openresponses.ReasoningItem{Summary: openresponses.Contents{}, EncryptedContent: sig}
+	r.SetIssuer("anthropic")
+	return r
+}
+
+// pointer is the item a CLI session asked for model announced itself
+// with.
+func pointer(model string) openresponses.Item {
+	return extension("session", map[string]any{"session_id": "s", "model": model + "-resolved", "requested_model": model})
+}
+
+// Histories of the shapes the loop makes, as the rows the CLI is handed.
+func TestWrittenSession(t *testing.T) {
+	call := func(id, name, args string) *openresponses.FunctionCall {
+		return &openresponses.FunctionCall{CallID: id, Name: name, Arguments: args}
+	}
+	for _, tc := range []struct {
+		name  string
+		model string
+		env   []string
+		input openresponses.Items
+		want  string
+		logs  []string
+	}{
+		{
+			name: "a tool loop",
+			input: openresponses.Items{
+				openresponses.UserText("q1"),
+				openresponses.AssistantText("looking"), call("toolu_1", "alpha", `{"x":"1"}`), call("toolu_2", "beta", `{}`),
+				openresponses.NewFunctionCallOutput("toolu_2", "rb"), openresponses.NewFunctionCallOutput("toolu_1", "ra"),
+				openresponses.AssistantText("done"),
+			},
+			want: "user:text(q1) > assistant:text(looking),tool_use(mcp__dax__alpha toolu_1),tool_use(mcp__dax__beta toolu_2) > user:tool_result(toolu_2),tool_result(toolu_1) > assistant:text(done) chain=ok",
+		},
+		{
+			// A fold: the summary, the person's own messages, then the
+			// kept tail, which may open on a result whose call was
+			// folded.
+			name: "compacted",
+			input: openresponses.Items{
+				openresponses.UserText("Summary of the conversation so far: they looked at notes."),
+				openresponses.UserText("q1"),
+				openresponses.NewFunctionCallOutput("toolu_folded", "an old result"),
+				openresponses.AssistantText("kept answer"),
+			},
+			want: "user:text(Summary of the conversation so far: they looked at notes.),text(q1),text([Result of an earlier tool call]\nan old result) > assistant:text(kept answer) chain=ok",
+		},
+		{
+			// A fork or a head moved back while a call was unanswered.
+			name: "ends on unanswered calls",
+			input: openresponses.Items{
+				openresponses.UserText("q1"),
+				call("toolu_1", "alpha", `{}`),
+			},
+			want: "user:text(q1) > assistant:tool_use(mcp__dax__alpha toolu_1) > user:tool_result(toolu_1) chain=ok",
+		},
+		{
+			name: "begun under another provider",
+			input: openresponses.Items{
+				openresponses.AssistantText("hello"),
+				openresponses.UserText("q1"),
+				reasoning("another-providers"),
+				call("call.abc:1", "alpha", `not json`),
+				openresponses.NewFunctionCallOutput("call.abc:1", "ra"),
+			},
+			want: "user:text([The conversation continues from an earlier point.]) > assistant:text(hello) > user:text(q1) > assistant:tool_use(mcp__dax__alpha call_abc_1) > user:tool_result(call_abc_1) chain=ok",
+		},
+		{
+			name: "same model keeps its thinking",
+			input: openresponses.Items{
+				pointer("sonnet"), openresponses.UserText("q1"), reasoning("sig-1"), openresponses.AssistantText("a1"),
+			},
+			want: "user:text(q1) > assistant:thinking(sig-1),text(a1) chain=ok",
+			logs: []string{"as file with thinking"},
+		},
+		{
+			name:  "another model drops the thinking",
+			model: "opus",
+			input: openresponses.Items{
+				pointer("sonnet"), openresponses.UserText("q1"), reasoning("sig-1"), openresponses.AssistantText("a1"),
+			},
+			want: "user:text(q1) > assistant:text(a1) chain=ok",
+		},
+		{
+			name: "thinking the API refuses is left out",
+			env:  []string{"FAKE_REFUSE_THINKING=1"},
+			input: openresponses.Items{
+				pointer("sonnet"), openresponses.UserText("q1"), reasoning("sig-1"), openresponses.AssistantText("a1"),
+			},
+			want: "user:text(q1) > assistant:text(a1) chain=ok",
+			logs: []string{"did not take the history as file with thinking", "1 earlier items as file"[:0] + "as file"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, logs := newModel(t, tc.env...)
+			req := request(append(tc.input, openresponses.UserText("history"))...)
+			if tc.model != "" {
+				req.Model = tc.model
+			}
+			resp, _ := ask(t, m, req)
+			if got := text(resp); got != tc.want {
+				t.Errorf("the session file held\n %s\nwant\n %s", got, tc.want)
+			}
+			for _, want := range tc.logs {
+				if !logged(logs, want) {
+					t.Errorf("no log of %q in %v", want, *logs)
+				}
+			}
+			if logged(logs, "as text") {
+				t.Errorf("fell back to text: %v", *logs)
+			}
+		})
+	}
+}
+
+// A fork continues the first session's history from its middle: the
+// fork gets a session of its own, and the first one goes on.
+func TestForkGetsItsOwnSession(t *testing.T) {
+	m, _ := newModel(t)
+	_, input := ask(t, m, request(openresponses.UserText("say one")))
+	_, input = ask(t, m, request(append(input, openresponses.UserText("say two"))...))
+	// input is [user, session, assistant, user, assistant]; the fork
+	// keeps the first exchange.
+	fork := append(slices.Clone(input[:3]), openresponses.UserText("history"))
+	resp, _ := ask(t, m, request(fork...))
+	if got, want := text(resp), "user:text(say one) > assistant:text(one) chain=ok"; got != want {
+		t.Errorf("the fork's session file held\n %s\nwant\n %s", got, want)
+	}
+	if n := len(m.convs); n != 2 {
+		t.Errorf("%d processes, want the first session and the fork's", n)
+	}
+	resp, _ = ask(t, m, request(append(input, openresponses.UserText("turns"))...))
+	if got := text(resp); got != "turns: 3" {
+		t.Errorf("the first session answered %q, want its third turn", got)
+	}
+}
+
+// A fold's summary request is answered by a session that is gone when
+// it has answered, with its file.
+func TestFoldSessionIsClosed(t *testing.T) {
+	m, _ := newModel(t)
+	ctx, cancel := context.WithTimeout(compact.MarkFold(context.Background()), 30*time.Second)
+	defer cancel()
+	req := openresponses.Request{Model: "sonnet", Input: openresponses.Items{openresponses.UserText("q1"), openresponses.AssistantText("a1"), openresponses.UserText("history")}}
+	resp, err := openresponses.CollectStream(ctx, m, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := text(resp), "user:text(q1) > assistant:text(a1) chain=ok"; got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+	if n := len(m.convs); n != 0 {
+		t.Errorf("%d processes left after the fold", n)
+	}
+	if entries, _ := os.ReadDir(m.o.SessionsDir); len(entries) != 0 {
+		t.Errorf("the fold's session file was left: %v", entries)
+	}
+}
+
+func TestExtraToolIsRefused(t *testing.T) {
+	for _, tc := range []struct{ name, env, want string }{
+		{"offered at start", "FAKE_EXTRA_TOOL=1", "offers the model tools that are not this session's: Bash"},
+		{"sent with the request", "FAKE_SENT_EXTRA=1", "sent the model tools that are not this session's: advisor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := newModel(t, tc.env)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, err := openresponses.CollectStream(ctx, m, request(openresponses.UserText("say one")))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+			// And nothing is answered after it.
+			_, err = openresponses.CollectStream(ctx, m, request(openresponses.UserText("say two")))
+			if err == nil || !strings.Contains(err.Error(), "not this session's") {
+				t.Fatalf("the next request: err = %v, want it refused", err)
+			}
+		})
+	}
+}
+
+func TestPrune(t *testing.T) {
+	dir := t.TempDir()
+	sessions := filepath.Join(dir, "cli-sessions")
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	var stale, fresh []string
+	for _, f := range []struct {
+		path string
+		old  bool
+	}{
+		{filepath.Join(sessions, "old.jsonl"), true}, {filepath.Join(sessions, "new.jsonl"), false},
+		{filepath.Join(sessions, "memory", "keep.md"), true},
+		{filepath.Join(dir, "state", "old.json"), true}, {filepath.Join(dir, "state", "new.json"), false},
+		{filepath.Join(dir, "run", "old", "mcp.json"), true},
+	} {
+		if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f.path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if f.old {
+			_ = os.Chtimes(f.path, old, old)
+			_ = os.Chtimes(filepath.Dir(f.path), old, old)
+			stale = append(stale, f.path)
+		} else {
+			fresh = append(fresh, f.path)
+		}
+	}
+	// The sessions directory itself is new: it holds a new file.
+	now := time.Now()
+	_ = os.Chtimes(sessions, now, now)
+	_ = os.Chtimes(filepath.Join(dir, "state"), now, now)
+	if _, err := New(Options{Command: []string{os.Args[0]}, Dir: dir, SessionsDir: sessions}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range stale {
+		_, err := os.Stat(p)
+		if kept := strings.Contains(p, "memory"); (err == nil) != kept {
+			t.Errorf("%s: stat = %v, kept should be %v", p, err, kept)
+		}
+	}
+	for _, p := range fresh {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s was removed: %v", p, err)
+		}
 	}
 }
 
@@ -282,7 +556,7 @@ func TestChildEnvDropsWhatMovesTheLogin(t *testing.T) {
 		},
 		Scrub: []string{"SECRET"},
 	})
-	want := []string{"PATH=/bin", "HOME=/h", "MCP_TOOL_TIMEOUT=86400000", "ENABLE_TOOL_SEARCH=false", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1"}
+	want := []string{"PATH=/bin", "HOME=/h", "MCP_TOOL_TIMEOUT=86400000", "ENABLE_TOOL_SEARCH=false", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1", "DISABLE_AUTO_COMPACT=1"}
 	if !slices.Equal(env, want) {
 		t.Errorf("env = %v, want %v", env, want)
 	}
@@ -300,6 +574,7 @@ func TestRecordedStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.close()
+	b.setTools(openresponses.Tools{openresponses.NewFunctionTool("hold", "", nil)})
 	c := &conv{pending: map[string]bool{}, bridge: b, model: "sonnet"}
 	var responses []*openresponses.Response
 	var acc *openresponses.Accumulator
@@ -368,13 +643,70 @@ func fakeCLI() {
 		}
 		return ""
 	}
+	if slices.Contains(args, "--version") {
+		fmt.Println("9.9.9 (fake)")
+		return
+	}
 	sessionID := arg("--session-id")
+	// rows is the session file the CLI is told to resume, when it is
+	// not a session of its own.
+	var rows []map[string]any
+	sessionFile := ""
 	if r := arg("--resume"); r != "" {
 		sessionID = r
-		if _, err := os.Stat(sessionID + ".turns"); err != nil {
+		sessionFile = filepath.Join(os.Getenv("FAKE_SESSIONS_DIR"), r+".jsonl")
+		data, ferr := os.ReadFile(sessionFile)
+		_, terr := os.Stat(sessionID + ".turns")
+		if (ferr != nil && terr != nil) || (ferr == nil && terr != nil && os.Getenv("FAKE_REFUSE_FILE") != "") {
 			fmt.Fprintln(os.Stderr, "No conversation found with session ID", sessionID)
 			os.Exit(1)
 		}
+		for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			var row map[string]any
+			if json.Unmarshal([]byte(l), &row) == nil {
+				rows = append(rows, row)
+			}
+		}
+	}
+	// described is the resumed file as one line: each row's role and
+	// blocks, and whether the rows are chained.
+	described := func() string {
+		var parts []string
+		chain := "ok"
+		var parent any
+		for _, row := range rows {
+			if row["parentUuid"] != parent || row["sessionId"] != sessionID || row["cwd"] == "" || row["version"] != "9.9.9" {
+				chain = "broken"
+			}
+			parent = row["uuid"]
+			msg, _ := row["message"].(map[string]any)
+			if row["type"] != msg["role"] {
+				chain = "broken"
+			}
+			var blocks []string
+			switch c := msg["content"].(type) {
+			case string:
+				blocks = append(blocks, "text("+c+")")
+			case []any:
+				for _, b := range c {
+					blk, _ := b.(map[string]any)
+					switch blk["type"] {
+					case "text":
+						blocks = append(blocks, fmt.Sprintf("text(%v)", blk["text"]))
+					case "tool_use":
+						blocks = append(blocks, fmt.Sprintf("tool_use(%v %v)", blk["name"], blk["id"]))
+					case "tool_result":
+						blocks = append(blocks, fmt.Sprintf("tool_result(%v)", blk["tool_use_id"]))
+					case "thinking":
+						blocks = append(blocks, fmt.Sprintf("thinking(%v)", blk["signature"]))
+					default:
+						blocks = append(blocks, fmt.Sprint(blk["type"]))
+					}
+				}
+			}
+			parts = append(parts, fmt.Sprintf("%v:%s", row["type"], strings.Join(blocks, ",")))
+		}
+		return strings.Join(parts, " > ") + " chain=" + chain
 	}
 	for _, want := range []string{"-p", "--strict-mcp-config", "--system-prompt-file", "--include-partial-messages"} {
 		if !slices.Contains(args, want) {
@@ -527,7 +859,24 @@ func fakeCLI() {
 			turns++
 		}
 		_ = os.WriteFile(sessionID+".turns", []byte(fmt.Sprint(turns)), 0o600)
-		emit(map[string]any{"type": "system", "subtype": "init", "session_id": sessionID, "model": "fake-model-1", "claude_code_version": "0.0.0-fake", "apiKeySource": "none", "tools": []string{"mcp__dax__alpha", "mcp__dax__beta"}, "mcp_servers": servers})
+		offered := []string{}
+		if mcpSession != nil {
+			offered = append(offered, "mcp__dax__alpha", "mcp__dax__beta")
+		}
+		if os.Getenv("FAKE_EXTRA_TOOL") != "" {
+			offered = append(offered, "Bash")
+		}
+		emit(map[string]any{"type": "system", "subtype": "init", "session_id": sessionID, "model": "fake-model-1", "claude_code_version": "0.0.0-fake", "apiKeySource": "none", "tools": offered, "mcp_servers": servers})
+		if os.Getenv("FAKE_SENT_EXTRA") != "" {
+			// What the real CLI records of each request it sends.
+			_ = os.MkdirAll(os.Getenv("FAKE_SESSIONS_DIR"), 0o700)
+			_ = os.WriteFile(filepath.Join(os.Getenv("FAKE_SESSIONS_DIR"), sessionID+".jsonl"), []byte(`{"type":"api-request-shape","shape":{"tools":[{"name":"mcp__dax__alpha"},{"name":"mcp__dax__beta"},{"name":"advisor","type":"advisor_20260301"}]}}`+"\n"), 0o600)
+		}
+		if os.Getenv("FAKE_REFUSE_THINKING") != "" && strings.Contains(described(), "thinking(") {
+			status := 400
+			emit(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "session_id": sessionID, "api_error_status": status, "result": "API Error: 400 thinking signature invalid"})
+			continue
+		}
 		emit(map[string]any{"type": "system", "subtype": "status", "status": "requesting"})
 		idx = 0
 		switch {
@@ -537,6 +886,8 @@ func fakeCLI() {
 			})
 		case last == "echo":
 			message("end_turn", func() { textBlock(said) })
+		case last == "history":
+			message("end_turn", func() { textBlock(described()) })
 		case last == "turns":
 			message("end_turn", func() { textBlock(fmt.Sprint("turns: ", turns)) })
 		case last == "think":
