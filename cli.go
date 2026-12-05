@@ -104,9 +104,21 @@ func newRootCmd(p program) *cobra.Command {
 
 // execute runs the command args name in root's tree. A flag written as
 // the old command line wrote it is refused with what to write now,
-// before anything parses it.
+// before anything parses it. No args is no arguments, never the
+// process's.
 func execute(ctx context.Context, root *cobra.Command, args []string) error {
+	if args == nil {
+		// cobra reads os.Args for nil.
+		args = []string{}
+	}
 	root.SetArgs(args)
+	// A completion request is the shell's line, not the user's: cobra
+	// completes it as written.
+	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
+		return root.ExecuteContext(ctx)
+	}
+	// dax help <command> is found as cobra's help, not as root's line.
+	root.InitDefaultHelpCmd()
 	cmd, _, err := root.Find(args)
 	if err != nil {
 		cmd = root
@@ -187,7 +199,7 @@ func newSessionsCmd(p program) *cobra.Command {
 	verify := &cobra.Command{
 		Use:   "verify <id>",
 		Short: "verify the request hashes of a session",
-		Args:  cobra.ExactArgs(1),
+		Args:  oneArg("the session's ID"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runVerify(cmd.Context(), root, args[0])
 		},
@@ -197,7 +209,7 @@ func newSessionsCmd(p program) *cobra.Command {
 	export := &cobra.Command{
 		Use:   "export <id>",
 		Short: "write a session as a JSONL file into --out",
-		Args:  cobra.ExactArgs(1),
+		Args:  oneArg("the session's ID"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path, err := agent.Project(cmd.Context(), root, args[0], out)
 			if err == nil {
@@ -211,7 +223,7 @@ func newSessionsCmd(p program) *cobra.Command {
 	importCmd := &cobra.Command{
 		Use:   "import <file>",
 		Short: "read a JSONL session file an earlier dax wrote into the store",
-		Args:  cobra.ExactArgs(1),
+		Args:  oneArg("the JSONL file"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := agent.Import(cmd.Context(), root, args[0])
 			if err == nil {
@@ -224,7 +236,7 @@ func newSessionsCmd(p program) *cobra.Command {
 	repair := &cobra.Command{
 		Use:   "repair <id>",
 		Short: "rewrite a session's damaged log from what still reads",
-		Args:  cobra.ExactArgs(1),
+		Args:  oneArg("the session's ID"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			rep, err := agent.Repair(cmd.Context(), root, args[0])
 			if err != nil {
@@ -246,7 +258,7 @@ func newSessionsCmd(p program) *cobra.Command {
 		Use:       "gc pack|sweep",
 		Short:     "pack the store's loose objects (pack), or repack and drop what no session needs (sweep)",
 		ValidArgs: []string{"pack", "sweep"},
-		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
+		Args:      cobra.MatchAll(oneArg("pack or sweep"), cobra.OnlyValidArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			n, err := agent.GC(cmd.Context(), root, args[0] == "sweep", time.Hour)
 			if err == nil {

@@ -341,6 +341,17 @@ func (r relations) check(fs *pflag.FlagSet, args []string) error {
 	return nil
 }
 
+// oneArg takes exactly one argument, what; without it the refusal
+// names the command and what to give.
+func oneArg(what string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return fmt.Errorf("%s: give %s", commandName(cmd), what)
+		}
+		return argsAtMost(1)(cmd, args)
+	}
+}
+
 // argsAtMost takes at most n arguments, refusing the first past them
 // as the command's.
 func argsAtMost(n int) cobra.PositionalArgs {
@@ -357,15 +368,19 @@ func commandName(cmd *cobra.Command) string {
 	return strings.TrimPrefix(cmd.CommandPath(), cmd.Root().Name()+" ")
 }
 
-// flagOn reports whether the flag called name was given a value other
-// than "" or false.
+// flagOn reports whether the flag called name was given and is on: a
+// bool flag true, any other flag not "" (the prompt "false" is a
+// prompt).
 func flagOn(fs *pflag.FlagSet, name string) bool {
 	f := fs.Lookup(name)
 	if f == nil || !f.Changed {
 		return false
 	}
 	v := f.Value.String()
-	return v != "" && v != "false"
+	if f.Value.Type() == "bool" {
+		return v != "false"
+	}
+	return v != ""
 }
 
 // flagName is a flag as the user types it: its shorthand if it has one
@@ -416,8 +431,14 @@ func flagGuidance(root, cmd *cobra.Command, args []string) error {
 		}
 		return c.InheritedFlags().ShorthandLookup(s)
 	}
+	// takesNext reports whether f, written without "=value", takes the
+	// next argument as its value, as pflag does.
+	takesNext := func(f *pflag.Flag, a string) bool {
+		return f != nil && f.NoOptDefVal == "" && !strings.Contains(a, "=")
+	}
 	serve, _, _ := root.Find([]string{"serve"})
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if a == "--" {
 			break
 		}
@@ -428,13 +449,20 @@ func flagGuidance(root, cmd *cobra.Command, args []string) error {
 		switch {
 		case strings.HasPrefix(a, "--"):
 			name, _, _ = strings.Cut(a[2:], "=")
-			if lookup(cmd, name) != nil {
+			if f := lookup(cmd, name); f != nil {
+				if takesNext(f, a) {
+					i++ // its value, whatever it looks like
+				}
 				continue
 			}
 		case len(a) == 2:
 			// A shorthand: one of dax's front given to dax serve.
-			if cmd == serve && short(cmd, a[1:]) == nil && short(root, a[1:]) != nil {
+			f := short(cmd, a[1:])
+			if cmd == serve && f == nil && short(root, a[1:]) != nil {
 				return fmt.Errorf("dax serve has no front of its own: drop -%s, and attach with dax attach", a[1:])
+			}
+			if takesNext(f, a) {
+				i++
 			}
 			continue
 		default:

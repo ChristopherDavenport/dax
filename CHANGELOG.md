@@ -40,9 +40,12 @@ versions may break flags and the config file.
   it whatever its value: `dax serve --a2a-escalate=false` without
   `--a2a`, `dax execute --insecure-no-auth=false` without `--listen`
   and `dax box down --config "" NAME` are refused now, as
-  `--snapshot=false` without `-p` already was. `dax box` and
-  `dax sessions` with no verb print their help; an unknown verb is
-  cobra's `unknown command`. `--help` is cobra's, each command's flags
+  `--snapshot=false` without `-p` already was. An empty value is given
+  too: `dax serve --tls-cert ""` (or `dax workspace --tls-cert ""`)
+  without `--tls-key`, `dax box serve --checkout "" --project X` and
+  `dax box serve --ref ""` without `--checkout` are refused now.
+  `dax box` and `dax sessions` with no verb print their help; an
+  unknown verb is cobra's `unknown command`. `--help` is cobra's, each command's flags
   in alphabetical order.
 - Added: `dax completion bash|zsh|fish|powershell` prints a shell
   completion script, and `dax help <command>` (or `dax <command>

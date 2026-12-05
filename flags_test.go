@@ -3,6 +3,7 @@ package dax
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -44,6 +45,9 @@ func TestFlagRelations(t *testing.T) {
 		{[]string{"--timeout", "1m", "-p", "hi"}, rootRelations, ""},
 		{[]string{"--result", "r.json", "--trajectory", "t.json", "--snapshot=false", "--prompt", "hi"}, rootRelations, ""},
 		{[]string{"-p", "hi"}, rootRelations, ""},
+		// A prompt is a string: "false" is a prompt like any other.
+		{[]string{"-p", "false", "--result", "r.json"}, rootRelations, ""},
+		{[]string{"--prompt=false", "--timeout", "1m", "--snapshot=false"}, rootRelations, ""},
 		{[]string{"serve", "--a2a-escalate"}, serveRelations, "--a2a-escalate goes with --a2a"},
 		{[]string{"serve", "--a2a=false", "--a2a-escalate"}, serveRelations, "--a2a-escalate goes with --a2a"},
 		{[]string{"serve", "--a2a", "--a2a-escalate"}, serveRelations, ""},
@@ -153,14 +157,16 @@ func TestSessionsCommandsArgs(t *testing.T) {
 		args []string
 		want string // in the error; empty: none
 	}{
-		{[]string{"sessions", "verify"}, "accepts 1 arg(s), received 0"},
-		{[]string{"sessions", "verify", "a", "b"}, "accepts 1 arg(s), received 2"},
-		{[]string{"sessions", "export"}, "accepts 1 arg(s), received 0"},
-		{[]string{"sessions", "import"}, "accepts 1 arg(s), received 0"},
-		{[]string{"sessions", "repair"}, "accepts 1 arg(s), received 0"},
-		{[]string{"sessions", "gc"}, "accepts 1 arg(s), received 0"},
+		{[]string{"sessions", "verify"}, "sessions verify: give the session's ID"},
+		{[]string{"sessions", "verify", "a", "b"}, `sessions verify: unexpected argument "b"`},
+		{[]string{"sessions", "export"}, "sessions export: give the session's ID"},
+		{[]string{"sessions", "export", "--out", "d"}, "sessions export: give the session's ID"},
+		{[]string{"sessions", "import"}, "sessions import: give the JSONL file"},
+		{[]string{"sessions", "repair"}, "sessions repair: give the session's ID"},
+		{[]string{"sessions", "repair", "a", "b"}, `sessions repair: unexpected argument "b"`},
+		{[]string{"sessions", "gc"}, "sessions gc: give pack or sweep"},
 		{[]string{"sessions", "gc", "nonsense"}, `invalid argument "nonsense"`},
-		{[]string{"sessions", "gc", "pack", "sweep"}, "accepts 1 arg(s), received 2"},
+		{[]string{"sessions", "gc", "pack", "sweep"}, `sessions gc: unexpected argument "sweep"`},
 		{[]string{"sessions", "list", "extra"}, `unknown command "extra"`},
 		{[]string{"sessions", "bogus"}, `unknown command "bogus"`},
 		{[]string{"sessions", "list", "--sessions", store}, ""},
@@ -236,6 +242,91 @@ func TestOldFlagSpellingsSayWhatToWrite(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+// A flag's value is the flag's, whatever it looks like: only a word in
+// a flag's place is checked for an old spelling.
+func TestOldFlagSpellingsSkipFlagValues(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string // in the error; empty: none
+	}{
+		{[]string{"-p", "-verbose"}, ""},
+		{[]string{"-p", "--list"}, ""},
+		{[]string{"--prompt", "-model"}, ""},
+		{[]string{"--resume", "-gc"}, ""},
+		{[]string{"--model", "--listen"}, ""},
+		{[]string{"serve", "--sessions", "-verbose"}, ""},
+		{[]string{"sessions", "export", "--out", "-out", "id"}, ""},
+		// Refused where a flag stands.
+		{[]string{"-model", "x"}, "-model: flags take two dashes now: --model"},
+		{[]string{"-p", "hi", "-model", "x"}, "-model: flags take two dashes now: --model"},
+		{[]string{"--prompt=hi", "-model", "x"}, "-model: flags take two dashes now: --model"},
+		{[]string{"--resume=x", "-gc", "pack"}, "--gc is dax sessions gc pack|sweep now"},
+		// A bool flag takes no value: the next word is in a flag's place.
+		{[]string{"--think", "-list"}, "--list is dax sessions list now"},
+		{[]string{"-v", "--listen", "x"}, "--listen is dax serve's"},
+	} {
+		root := newRootCmd(program{name: "dax", version: "test"})
+		cmd, _, err := root.Find(tc.args)
+		if err != nil {
+			cmd = root
+		}
+		err = flagGuidance(root, cmd, tc.args)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}
+
+// Shell completion is cobra's, of the line as the shell wrote it: a
+// serve-only flag's value completes as any other.
+func TestCompletionIsNotCheckedForOldSpellings(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string // in the output
+	}{
+		{[]string{cobra.ShellCompRequestCmd, "serve", "--listen", ""}, ":"},
+		{[]string{cobra.ShellCompNoDescRequestCmd, "serve", "--tls-cert", ""}, ":"},
+		{[]string{cobra.ShellCompRequestCmd, "sessions", "export", "id", "--out", ""}, ":"},
+		{[]string{cobra.ShellCompRequestCmd, "sessions", "gc", ""}, "sweep"},
+		{[]string{"completion", "zsh"}, "#compdef dax"},
+		{[]string{"help", "serve"}, "--listen"},
+	} {
+		var out bytes.Buffer
+		root := newRootCmd(program{name: "dax", version: "test"})
+		root.SetOut(&out)
+		if err := execute(context.Background(), root, tc.args); err != nil {
+			t.Errorf("%v: %v", tc.args, err)
+			continue
+		}
+		if !strings.Contains(out.String(), tc.want) {
+			t.Errorf("%v: no %q in\n%s", tc.args, tc.want, out.String())
+		}
+	}
+}
+
+// No arguments is a line with none: never the process's own, which
+// cobra would read for nil.
+func TestNilArgsAreNoArguments(t *testing.T) {
+	// The test binary's own -test.* flags are ones pflag skips: give the
+	// process an argument dax would refuse.
+	saved := os.Args
+	os.Args = []string{"program", "--its-own-flag", "its-argument"}
+	t.Cleanup(func() { os.Args = saved })
+	root := newRootCmd(program{name: "dax", version: "test"})
+	var got []string
+	ran := false
+	root.RunE = func(_ *cobra.Command, args []string) error {
+		ran, got = true, args
+		return nil
+	}
+	if err := execute(context.Background(), root, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !ran || len(got) != 0 {
+		t.Errorf("ran %v with %q, want a run with no arguments", ran, got)
 	}
 }
 

@@ -41,7 +41,9 @@ package's doc comment have the detail; read them before changing a
 package's shape.
 
 - `dax` (root): `dax.go`, `Main`, its options and the default
-  extensions; `cli.go`, flags, admin modes, settings, the front; the
+  extensions; `cli.go`, the command tree, the session and `dax
+  sessions`; `flags.go`, the flag definitions, the rules between flags
+  and the two-dashes guidance; the
   fronts `front.go` (REPL, `-p`), `tui.go` (agentconsole), `acp.go`
   (`--front acp`), `attach.go`, with `commands.go` (slash commands) and
   `status.go`; the served modes `serve.go` and `serve_a2a.go` (`dax
