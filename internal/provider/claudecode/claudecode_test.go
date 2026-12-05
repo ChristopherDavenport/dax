@@ -282,7 +282,7 @@ func TestChildEnvDropsWhatMovesTheLogin(t *testing.T) {
 		},
 		Scrub: []string{"SECRET"},
 	})
-	want := []string{"PATH=/bin", "HOME=/h", "MCP_TOOL_TIMEOUT=86400000"}
+	want := []string{"PATH=/bin", "HOME=/h", "MCP_TOOL_TIMEOUT=86400000", "ENABLE_TOOL_SEARCH=false", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1"}
 	if !slices.Equal(env, want) {
 		t.Errorf("env = %v, want %v", env, want)
 	}

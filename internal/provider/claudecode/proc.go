@@ -176,7 +176,12 @@ func childEnv(o Options) []string {
 	}
 	// A held call waits for the user's approval and the tool's run, so
 	// the CLI's own limit on a tool call must not be the shorter.
-	return append(env, "MCP_TOOL_TIMEOUT=86400000")
+	env = append(env, "MCP_TOOL_TIMEOUT=86400000")
+	// The model is to have the session's tools and no other. With no
+	// built-in tools the CLI still adds two entries to each request: a
+	// placeholder that keeps its deferred tool loading on, and the
+	// advisor, a tool the provider runs. These take them out.
+	return append(env, "ENABLE_TOOL_SEARCH=false", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1")
 }
 
 // noise is the output a response is never made from, dropped as it is
