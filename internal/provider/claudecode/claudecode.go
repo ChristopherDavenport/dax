@@ -15,10 +15,12 @@
 // its input but from that session, and its input is only compared with
 // what the session has seen. A request that continues a live session
 // sends the new items alone. One that does not (the history was
-// compacted, forked or edited, the instructions or the model changed,
-// or dax restarted) starts a new CLI session whose first message
-// carries the earlier history as plain text; see [Model.acquire] for
-// the seam where --resume could do better.
+// compacted, forked or edited, or the instructions or the model
+// changed) starts a new CLI session whose first message carries the
+// earlier history as plain text. A request that continues a session
+// whose process is gone (dax restarted, or the process was stopped to
+// make room) resumes it with --resume: what each session has seen is
+// kept in a file beside it. See [Model.acquire].
 //
 // SPIKE: this package is an experiment. It ignores what the CLI offers
 // no flag for (max_output_tokens, tool_choice, structured output,
@@ -51,9 +53,12 @@ type Options struct {
 	// Command is the CLI and any leading arguments; empty is "claude"
 	// from PATH.
 	Command []string
-	// Dir is where each CLI process gets a private directory, for its
-	// working directory, its system prompt and the bridge's address;
-	// empty is a directory under the user's cache directory.
+	// Dir is the provider's own directory: cwd, the empty working
+	// directory every CLI process runs in (the CLI files its sessions
+	// by working directory, so one directory keeps them resumable and
+	// in one place); run, each process's system prompt and bridge
+	// address; and state, what each CLI session has seen. Empty is a
+	// directory under the user's cache directory.
 	Dir string
 	// Scrub names variables the CLI's environment loses, beside the
 	// ones that would move it off the user's login.
@@ -64,8 +69,8 @@ type Options struct {
 	// session started, restarted or resumed. Nil discards it.
 	Logf func(format string, args ...any)
 	// MaxProcesses is how many CLI processes may run at once; the
-	// least recently used idle one is stopped, and resumed if its
-	// conversation comes back. Zero is 6.
+	// least recently used idle one is stopped, and its session resumed
+	// if its conversation comes back. Zero is 6.
 	MaxProcesses int
 }
 
@@ -77,7 +82,6 @@ type Model struct {
 
 	mu     sync.Mutex
 	convs  []*conv
-	parked []*parkedConv
 	closed bool
 }
 
@@ -108,13 +112,9 @@ func (m *Model) Close() error {
 	defer m.mu.Unlock()
 	m.closed = true
 	for _, c := range m.convs {
-		c.close(true)
+		c.close()
 	}
 	m.convs = nil
-	for _, p := range m.parked {
-		_ = os.RemoveAll(filepath.Join(m.o.Dir, p.id))
-	}
-	m.parked = nil
 	return nil
 }
 
@@ -141,29 +141,64 @@ type conv struct {
 	preamble string
 
 	sessionID string // the CLI's session
+	resolved  string // the model the CLI says it runs
 	announced bool   // the claudecode.session item was emitted
 	dead      bool
 	used      time.Time
+	stateDir  string
 }
 
-// parkedConv is a conversation whose process was stopped to make room;
-// its CLI session is on disk and can be resumed.
-type parkedConv struct {
-	id, key, model, instr, effort, sessionID string
-	seen                                     []string
+// state is what a CLI session has seen, kept in a file so that the
+// session can be resumed by a process that did not start it. Idle says
+// the CLI is between turns: a session stopped while it waited on tool
+// results cannot be handed them later.
+type state struct {
+	SessionID string   `json:"session_id"`
+	Key       string   `json:"key"`
+	Model     string   `json:"model"`
+	Resolved  string   `json:"resolved_model,omitempty"`
+	Instr     string   `json:"instructions"`
+	Effort    string   `json:"effort,omitempty"`
+	Seen      []string `json:"seen"`
+	Idle      bool     `json:"idle"`
 }
 
-func (c *conv) close(remove bool) {
-	c.dead = true
+func statePath(dir, sessionID string) string {
+	return filepath.Join(dir, "state", sessionID+".json")
+}
+
+// save writes c's state. A session that never answered has none.
+func (c *conv) save() {
+	if c.stateDir == "" || c.sessionID == "" || !c.announced {
+		return
+	}
+	data, err := json.Marshal(state{SessionID: c.sessionID, Key: c.key, Model: c.model, Resolved: c.resolved, Instr: c.instr, Effort: c.effort, Seen: c.seen, Idle: len(c.pending) == 0 && !c.dead})
+	if err != nil {
+		return
+	}
+	path := statePath(c.stateDir, c.sessionID)
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, data, 0o600) == nil {
+		_ = os.Rename(tmp, path)
+	}
+}
+
+func (c *conv) close() {
 	if c.bridge != nil {
 		c.bridge.close()
 	}
 	if c.p != nil {
 		c.p.stop()
-		if remove {
-			_ = os.RemoveAll(c.p.dir)
-		}
+		_ = os.RemoveAll(c.p.dir)
 	}
+	if len(c.pending) > 0 {
+		c.dead = true
+		c.save()
+	}
+	c.dead = true
 }
 
 // CreateStream answers req from the CLI session that matches it,
@@ -177,6 +212,7 @@ func (m *Model) CreateStream(ctx context.Context, req openresponses.Request, sin
 	defer c.busy.Unlock()
 	err = c.turn(ctx, req, tail, sink, m.o.Logf)
 	c.used = time.Now()
+	c.save()
 	if c.dead {
 		m.drop(c)
 	}
@@ -215,47 +251,39 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 		c.busy.Unlock()
 	}
 	for _, c := range stale {
-		c.close(true)
+		c.close()
 		m.convs = slices.DeleteFunc(m.convs, func(o *conv) bool { return o == c })
 	}
 	m.evict()
 
-	// A parked session that this request continues is resumed.
-	for i, p := range m.parked {
-		if p.key != key || p.model != req.Model || p.instr != instr || len(items) <= len(p.seen) || !prefix(p.seen, items) {
-			continue
+	// A session whose process is gone, and which this request
+	// continues, is resumed: the CLI has its history on disk.
+	if st, tail := m.resumable(key, req, instr, items); st != nil {
+		c := &conv{id: newUUID(), key: key, model: st.Model, instr: instr, effort: st.Effort, seen: st.Seen, pending: map[string]bool{}, sessionID: st.SessionID, resolved: st.Resolved, announced: true, stateDir: m.o.Dir}
+		if err := m.launch(c, req, []string{"--resume", st.SessionID}); err == nil {
+			m.o.Logf("claudecode: resuming CLI session %s", st.SessionID)
+			c.busy.Lock()
+			m.convs = append(m.convs, c)
+			return c, tail, nil
+		} else {
+			m.o.Logf("claudecode: resume %s: %v; starting a new session", st.SessionID, err)
 		}
-		tail := items[len(p.seen):]
-		if !allInput(tail) {
-			continue
-		}
-		c := &conv{id: p.id, key: key, model: p.model, instr: instr, effort: p.effort, seen: p.seen, pending: map[string]bool{}, sessionID: p.sessionID, announced: true}
-		if err := m.launch(c, req, []string{"--resume", p.sessionID}); err != nil {
-			m.o.Logf("claudecode: resume %s: %v; starting a new session", p.sessionID, err)
-			break
-		}
-		m.parked = slices.Delete(m.parked, i, i+1)
-		m.o.Logf("claudecode: resumed CLI session %s", p.sessionID)
-		c.busy.Lock()
-		m.convs = append(m.convs, c)
-		return c, tail, nil
 	}
 
 	// A new session. Its first message is the trailing input; anything
 	// before that is history the CLI has never seen.
 	//
-	// SEAM: this is where a session whose pointer (the
-	// claudecode.session item) is in the input could be resumed with
-	// --resume, or branched with --resume and --fork-session, in place
-	// of replaying the history as text. It needs a way to know that the
-	// CLI's session and the input still agree, which a restart of dax
-	// loses with this process's memory of what each session saw.
+	// SEAM: a request that branches from the middle of a CLI session
+	// (a fork, a head moved back) could resume it at that point with
+	// --resume and --fork-session, if the CLI can be told where to cut;
+	// until then such a request, like one whose history was compacted
+	// or edited, replays the history as text.
 	split := len(items)
 	for split > 0 && items[split-1].kind == kindInput {
 		split--
 	}
 	history, tail := items[:split], items[split:]
-	c := &conv{id: newUUID(), key: key, model: req.Model, instr: instr, effort: effort, pending: map[string]bool{}}
+	c := &conv{id: newUUID(), key: key, model: req.Model, instr: instr, effort: effort, pending: map[string]bool{}, stateDir: m.o.Dir}
 	c.sessionID = newUUID()
 	if len(history) > 0 {
 		c.preamble = render(history)
@@ -304,8 +332,85 @@ func (m *Model) launch(c *conv, req openresponses.Request, sessionArgs []string)
 	return nil
 }
 
+// resumable finds the stored session that req continues: one the
+// input points at with a claudecode.session item, or one of the same
+// dax session, that is idle, was started with the same model and
+// instructions, and has seen exactly the input but its trailing
+// messages. It returns the longest such, and the tail it has not seen.
+func (m *Model) resumable(key string, req openresponses.Request, instr string, items []sigItem) (*state, []sigItem) {
+	var ids []string
+	for _, it := range req.Input {
+		if u, ok := it.(*openresponses.UnknownItem); ok && u.Type == Slug+"session" {
+			var p struct {
+				SessionID string `json:"session_id"`
+			}
+			if json.Unmarshal(u.Raw, &p) == nil && p.SessionID != "" {
+				ids = append(ids, p.SessionID)
+			}
+		}
+	}
+	if key != "" {
+		entries, _ := os.ReadDir(filepath.Join(m.o.Dir, "state"))
+		for _, e := range entries {
+			if id, ok := strings.CutSuffix(e.Name(), ".json"); ok && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	var best *state
+	for _, id := range ids {
+		if strings.ContainsAny(id, "/\\.") {
+			continue
+		}
+		data, err := os.ReadFile(statePath(m.o.Dir, id))
+		if err != nil {
+			continue
+		}
+		st := &state{}
+		if json.Unmarshal(data, st) != nil || st.SessionID != id || !st.Idle || st.Model != req.Model || st.Instr != instr {
+			continue
+		}
+		if st.Key != key && !pointed(req.Input, id) {
+			continue
+		}
+		if len(items) <= len(st.Seen) || !prefix(st.Seen, items) || !allInput(items[len(st.Seen):]) {
+			continue
+		}
+		if m.running(id) {
+			continue
+		}
+		if best == nil || len(st.Seen) > len(best.Seen) {
+			best = st
+		}
+	}
+	if best == nil {
+		return nil, nil
+	}
+	return best, items[len(best.Seen):]
+}
+
+// pointed reports whether in holds a claudecode.session item for id.
+func pointed(in openresponses.Items, id string) bool {
+	for _, it := range in {
+		if u, ok := it.(*openresponses.UnknownItem); ok && u.Type == Slug+"session" && strings.Contains(string(u.Raw), `"`+id+`"`) {
+			return true
+		}
+	}
+	return false
+}
+
+// running reports whether a live process has the CLI session id.
+func (m *Model) running(id string) bool {
+	for _, c := range m.convs {
+		if c.sessionID == id && !c.dead {
+			return true
+		}
+	}
+	return false
+}
+
 // evict stops the least recently used idle conversations beyond the
-// limit, keeping what is needed to resume them. m.mu is held.
+// limit; their sessions stay resumable. m.mu is held.
 func (m *Model) evict() {
 	for len(m.convs) >= m.o.MaxProcesses {
 		var lru *conv
@@ -318,25 +423,16 @@ func (m *Model) evict() {
 		if lru == nil || !lru.busy.TryLock() {
 			return
 		}
-		if !lru.dead && lru.sessionID != "" && lru.announced {
-			m.parked = append(m.parked, &parkedConv{id: lru.id, key: lru.key, model: lru.model, instr: lru.instr, effort: lru.effort, sessionID: lru.sessionID, seen: lru.seen})
-			lru.close(false)
-		} else {
-			lru.close(true)
-		}
+		lru.close()
 		lru.busy.Unlock()
 		m.convs = slices.DeleteFunc(m.convs, func(o *conv) bool { return o == lru })
-		for len(m.parked) > 16 {
-			_ = os.RemoveAll(filepath.Join(m.o.Dir, m.parked[0].id))
-			m.parked = m.parked[1:]
-		}
 	}
 }
 
 func (m *Model) drop(c *conv) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	c.close(true)
+	c.close()
 	m.convs = slices.DeleteFunc(m.convs, func(o *conv) bool { return o == c })
 }
 
@@ -429,7 +525,13 @@ func (c *conv) turn(ctx context.Context, req openresponses.Request, tail []sigIt
 		}
 	}
 
-	t := &turnState{c: c, em: openresponses.NewEmitter(sink, openresponses.NewResponse(req)), logf: logf}
+	resp := openresponses.NewResponse(req)
+	if c.resolved != "" {
+		// The request names the CLI's alias; the response names the
+		// model that answered.
+		resp.Model = c.resolved
+	}
+	t := &turnState{c: c, em: openresponses.NewEmitter(sink, resp), logf: logf}
 	for {
 		l, err := c.p.next(ctx)
 		if err != nil {
@@ -587,6 +689,9 @@ func (t *turnState) init(l *line) error {
 	if l.SessionID != "" {
 		c.sessionID = l.SessionID
 	}
+	if l.Model != "" {
+		c.resolved = l.Model
+	}
 	if l.APIKeySource != "" && l.APIKeySource != "none" {
 		t.logf("claudecode: the CLI is not on its own login (apiKeySource %q)", l.APIKeySource)
 	}
@@ -605,6 +710,9 @@ func (t *turnState) init(l *line) error {
 		return nil
 	}
 	c.announced = true
+	if t.em.Response().Model == c.model && c.resolved != "" {
+		t.em.Response().Model = c.resolved
+	}
 	t.logf("claudecode: CLI session %s (claude %s, model %s, %d tools)", c.sessionID, l.Version, l.Model, len(l.Tools))
 	return t.em.Item(extension("session", map[string]any{
 		"session_id":          c.sessionID,

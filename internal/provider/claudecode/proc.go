@@ -102,15 +102,17 @@ type proc struct {
 	dir    string
 }
 
-// start runs the CLI in a private, empty directory under root, with the
-// system prompt and the MCP config in files beside it: the prompt can
-// be longer than one argument may be, and the config holds the
-// bridge's token.
+// start runs the CLI in the provider's empty working directory, with
+// the system prompt and the MCP config in files of the process's own:
+// the prompt can be longer than one argument may be, and the config
+// holds the bridge's token.
 func start(o Options, id string, args []string, prompt string, mcpConfig []byte) (*proc, error) {
-	dir := filepath.Join(o.Dir, id)
-	work := filepath.Join(dir, "cwd")
-	if err := os.MkdirAll(work, 0o700); err != nil {
-		return nil, err
+	dir := filepath.Join(o.Dir, "run", id)
+	work := filepath.Join(o.Dir, "cwd")
+	for _, d := range []string{dir, work} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
 	}
 	argv := append([]string{}, o.Command[1:]...)
 	argv = append(argv,
