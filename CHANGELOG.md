@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.49 - 2026-12-05
 
 - Changed: dax's command line is GNU style, on cobra. Flags take two
   dashes (`dax --model m`, `dax execute --root /work`); the one-letter
