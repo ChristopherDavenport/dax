@@ -1,6 +1,6 @@
 package dax
 
-// This file is dax serve -a2a: agentturn's front/a2a mounted beside the
+// This file is dax serve --a2a: agentturn's front/a2a mounted beside the
 // served session's control, so another agent (a dax with the dax-a2a
 // extension, or any A2A client) can call this one. Each A2A context is
 // a conversation of its own, run on an agent of its own under the
@@ -57,7 +57,7 @@ const (
 )
 
 // a2aTokenEnv names the variable that holds the A2A token. Without it,
-// dax serve -a2a makes one and writes it beside serve's.
+// dax serve --a2a makes one and writes it beside serve's.
 const a2aTokenEnv = "DAX_SERVE_A2A_TOKEN"
 
 // a2aPeers is front/a2a over a served session: the executor, the card,
@@ -68,7 +68,7 @@ type a2aPeers struct {
 	exec    *fronta2a.Executor
 	cfg     agentturn.Config
 	version string
-	// base is the URL the card names the endpoint under (-a2a-url); nil
+	// base is the URL the card names the endpoint under (--a2a-url); nil
 	// is the origin each request reached.
 	base *url.URL
 
@@ -84,7 +84,7 @@ type a2aPeers struct {
 
 // a2aOptions are what serve mounts front/a2a with.
 type a2aOptions struct {
-	// base is the public base URL the card names (-a2a-url), checked by
+	// base is the public base URL the card names (--a2a-url), checked by
 	// checkA2AURL; nil names the origin each request reached.
 	base    *url.URL
 	version string
@@ -150,9 +150,9 @@ func checkA2AWorkspace(ws workspace.Descriptor, own ...string) error {
 		mine := resolved(p)
 		switch {
 		case within(root, mine):
-			return fmt.Errorf("dax serve -a2a: the workspace %s holds %s, which is yours (dax's user directory, memory or sessions): an A2A caller's reads and searches there would reach it; serve from a project directory, or keep it out of the workspace", ws.Root, p)
+			return fmt.Errorf("dax serve --a2a: the workspace %s holds %s, which is yours (dax's user directory, memory or sessions): an A2A caller's reads and searches there would reach it; serve from a project directory, or keep it out of the workspace", ws.Root, p)
 		case within(mine, root):
-			return fmt.Errorf("dax serve -a2a: the workspace %s is inside %s, which is yours (dax's user directory, memory or sessions): an A2A caller's reads and searches there would reach it; serve from a project directory", ws.Root, p)
+			return fmt.Errorf("dax serve --a2a: the workspace %s is inside %s, which is yours (dax's user directory, memory or sessions): an A2A caller's reads and searches there would reach it; serve from a project directory", ws.Root, p)
 		}
 	}
 	return nil
@@ -201,7 +201,7 @@ func (p *a2aPeers) accepting(next http.Handler) http.Handler {
 
 // card is the agent card a request is answered with: the agent's tools
 // as they are now, an MCP server added since serve started included,
-// and the endpoint at -a2a-url, else at the origin the request reached,
+// and the endpoint at --a2a-url, else at the origin the request reached,
 // which a caller holds the endpoint to (dax-a2a does).
 func (p *a2aPeers) card(r *http.Request) *a2a.AgentCard {
 	u := url.URL{Scheme: "http", Host: r.Host, Path: a2aPath}
@@ -229,23 +229,23 @@ func (p *a2aPeers) serveCard(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
-// checkA2AURL checks -a2a-url, the base URL a caller reaches serve at,
+// checkA2AURL checks --a2a-url, the base URL a caller reaches serve at,
 // which the card names: https, or http to loopback, with a host and no
 // credentials, query or fragment. A path is a prefix a proxy strips.
 func checkA2AURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("-a2a-url: %w", err)
+		return nil, fmt.Errorf("--a2a-url: %w", err)
 	}
 	switch {
 	case u.Host == "" || u.Opaque != "":
-		return nil, fmt.Errorf("-a2a-url %q: want an absolute URL with a host", raw)
+		return nil, fmt.Errorf("--a2a-url %q: want an absolute URL with a host", raw)
 	case u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
-		return nil, fmt.Errorf("-a2a-url %q: want no credentials, query or fragment", raw)
+		return nil, fmt.Errorf("--a2a-url %q: want no credentials, query or fragment", raw)
 	case u.Scheme == "https":
 	case u.Scheme == "http" && loopbackHost(u.Hostname()):
 	default:
-		return nil, fmt.Errorf("-a2a-url %q: want https, or http to loopback; a token sent in the clear to another host is anyone's", raw)
+		return nil, fmt.Errorf("--a2a-url %q: want https, or http to loopback; a token sent in the clear to another host is anyone's", raw)
 	}
 	return u, nil
 }
@@ -362,7 +362,7 @@ func a2aDir(root, host string, ws workspace.Descriptor) string {
 
 // storeRoot is the root of the session's store, resolved, so two
 // spellings of one directory are one key: the store's own when it says,
-// else flag, the -sessions it was opened from.
+// else flag, the --sessions it was opened from.
 func storeRoot(sess *agent.Session, flag string) string {
 	root := flag
 	if r, ok := sess.Recorder().Store().(interface{ Root() string }); ok {
@@ -449,7 +449,7 @@ var errLockHeld = errors.New("the lock is held")
 // without locks gives.
 func lockError(dir string, err error) error {
 	if errors.Is(err, errLockHeld) {
-		return fmt.Errorf("a2a: another dax serve -a2a keeps its conversations in %s; stop it, or serve elsewhere", dir)
+		return fmt.Errorf("a2a: another dax serve --a2a keeps its conversations in %s; stop it, or serve elsewhere", dir)
 	}
 	return fmt.Errorf("a2a: locking %s: %w", dir, err)
 }

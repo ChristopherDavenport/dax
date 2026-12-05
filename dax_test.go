@@ -157,7 +157,7 @@ func TestTheTUIRunsAndDrawsAnExtensionsTool(t *testing.T) {
 	r.waitOutput("rolling out to staging")
 	r.waitOutput("landed: deployed to staging")
 	r.quit()
-	if out := r.pre.String(); !strings.Contains(out, "To resume this session: acme -resume ") {
+	if out := r.pre.String(); !strings.Contains(out, "To resume this session: acme --resume ") {
 		t.Errorf("the resume command is not the program's:\n%s", out)
 	}
 }
@@ -186,7 +186,7 @@ func TestWithNameNamesTheProgram(t *testing.T) {
 }
 
 func TestMainReportsAnErrorUnderTheProgramsName(t *testing.T) {
-	if got := Main(context.Background(), []string{"-gc", "nonsense"}, WithName("acme", "")); got != 1 {
+	if got := Main(context.Background(), []string{"sessions", "gc", "nonsense"}, WithName("acme", "")); got != 1 {
 		t.Errorf("Main = %d, want 1", got)
 	}
 	if got := Main(context.Background(), []string{"-h"}); got != 0 {

@@ -263,7 +263,7 @@ func TestAnA2ACallersCatalogueLeavesOutLearnedSkills(t *testing.T) {
 	}
 }
 
-// dax serve -a2a does not start over this machine's directory when it
+// dax serve --a2a does not start over this machine's directory when it
 // holds the person's own files: the user directory, the memory or the
 // session store, or is inside one of them; a project beside them, or a
 // workspace elsewhere, is served (#157's review, L-a; round 2, R2-2c).

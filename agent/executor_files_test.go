@@ -68,7 +68,7 @@ func TestASessionReadsTheProjectThroughTheExecutor(t *testing.T) {
 				// says it acts in: still nothing above it is read here.
 				o.Dir = dir
 			}
-			// What the command line does with -executor: the project's
+			// What the command line does with --executor: the project's
 			// layer read through the executor's workspace.
 			proj, err := config.LoadProject(ex.Workspace())
 			if err != nil {

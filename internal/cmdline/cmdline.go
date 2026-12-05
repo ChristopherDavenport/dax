@@ -1,8 +1,8 @@
 // Package cmdline splits a command line into a program and its
 // arguments the way a POSIX shell splits words, and does nothing else a
 // shell does. dax runs such a command without a shell: the executor's
-// launcher (-executor, executor.command), an MCP server (-mcp,
-// mcp_servers, /mcp add) and the key command (-api-key-command). One
+// launcher (--executor, executor.command), an MCP server (--mcp,
+// mcp_servers, /mcp add) and the key command (--api-key-command). One
 // splitter for all of them, so a line means the same wherever it is
 // given.
 package cmdline

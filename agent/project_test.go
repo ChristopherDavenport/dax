@@ -16,7 +16,7 @@ import (
 )
 
 // projectExecutor is an executor over dir that says its workspace is
-// d and its project p (dax execute -project), dialed in memory.
+// d and its project p (dax execute --project), dialed in memory.
 func projectExecutor(t *testing.T, dir string, d workspace.Descriptor, p string) *Executor {
 	t.Helper()
 	ws, err := workspace.NewLocal(dir, tool.DefaultEnv(nil))

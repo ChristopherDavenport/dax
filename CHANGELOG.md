@@ -7,6 +7,51 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: dax's command line is GNU style, on cobra. Flags take two
+  dashes (`dax --model m`, `dax execute --root /work`); the one-letter
+  flags are `-p`/`--prompt` and `-v`/`--verbose`. A flag spelled with
+  one dash (`-model`) is refused, with what to write (`-model: flags
+  take two dashes now: --model`); nothing rewrites it. Scripts, and a
+  saved `--executor` line or `executor.command` that starts
+  `dax execute -root ...`, must say `--root` and the rest. dax runs
+  itself with two dashes too (the box host, the box's executor and its
+  proxy): an older dax reads those, since Go's flag package takes either
+  spelling, but this dax refuses the one-dash words an older dax sends.
+  So with `--box` over ssh this dax starts a box host that runs an
+  older dax, but an older dax cannot start one that runs this dax:
+  update the dax that starts the session first, or run one version on
+  both machines. A box an older dax made is made again with this dax
+  mounted, as after any change of the binary.
+  `dax sessions list --box` also finds the box's sessions an older dax
+  recorded (under its one-dash box host command). An `--executor` line
+  rewritten from one dash to two is a new address: `dax sessions list
+  --executor` with the old line lists what was recorded under it, and
+  once a session runs under the new line it lists all of that
+  project's sessions.
+- Changed: the session store's admin flags are commands under
+  `dax sessions`, which takes `--sessions DIR`: `-list` is `dax sessions
+  list` (with `--config`, `--executor`, `--box`, `--workspace`),
+  `-verify ID` is `dax sessions verify ID`, `-project ID -out DIR` is
+  `dax sessions export ID --out DIR`, `-import FILE` is `dax sessions
+  import FILE`, `-repair ID` is `dax sessions repair ID`, and `-gc
+  pack|sweep` is `dax sessions gc pack|sweep`. An old admin flag is
+  refused naming its command.
+- Changed: a flag that goes with another is refused when given without
+  it whatever its value: `dax serve --a2a-escalate=false` without
+  `--a2a`, `dax execute --insecure-no-auth=false` without `--listen`
+  and `dax box down --config "" NAME` are refused now, as
+  `--snapshot=false` without `-p` already was. An empty value is given
+  too: `dax serve --tls-cert ""` (or `dax workspace --tls-cert ""`)
+  without `--tls-key`, `dax box serve --checkout "" --project X` and
+  `dax box serve --ref ""` without `--checkout` are refused now.
+  `dax box` and `dax sessions` with no verb print their help; an
+  unknown verb is cobra's `unknown command`. `--help` is cobra's, each command's flags
+  in alphabetical order.
+- Added: `dax completion bash|zsh|fish|powershell` prints a shell
+  completion script, and `dax help <command>` (or `dax <command>
+  --help`) each command's own flags.
+- Dependencies: github.com/spf13/cobra v1.10.2 and
+  github.com/spf13/pflag v1.0.9, new, for the command line.
 - Fixed: a prompt template named for one of dax's newer commands
   (`/new`, `/clear`, `/name`, `/resume`, `/mode`, `/permissions`,
   `/skills`, `/memory`) is left out with a warning, as one named for

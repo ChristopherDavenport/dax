@@ -28,7 +28,7 @@ import (
 // extension in this process; it decides each call under its own policy
 // and sends it there. It is exported so that a program built on dax
 // can start its session against a sandbox as dax's command line does
-// with -executor. The caller closes it, after the session.
+// with --executor. The caller closes it, after the session.
 type Executor struct {
 	r    *executor.Remote
 	view *executorView
@@ -64,7 +64,7 @@ type ExecutorOptions struct {
 	LauncherEnv []string
 	// MaxReadBytes is the session's max_read_bytes, Options.MaxReadBytes
 	// as the executor's tools are to take it: the most bytes of a file
-	// they read, which the executor caps at its own -max-read-bytes.
+	// they read, which the executor caps at its own --max-read-bytes.
 	// Zero is tool.DefaultMaxRead. The executor's tools are built when
 	// it is dialed, so it is given here, not in Options. When the
 	// executor caps it lower, or is a dax execute older than the
@@ -81,7 +81,7 @@ type ExecutorOptions struct {
 // DialExecutor starts the program argv[0] with the arguments argv[1:],
 // used exactly and with no shell, which runs `dax execute` where the
 // tools are to act ({"docker", "exec", "-i", "box", "dax", "execute",
-// "-root", "/work"}), and connects to it over its standard input and
+// "--root", "/work"}), and connects to it over its standard input and
 // output. The pipe is the credential: there is no listener and no
 // token. What it writes to standard error is cleaned and goes where
 // dax warns at the time (CaptureWarnings). A program that is not a dax
@@ -125,7 +125,7 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 	return ex, nil
 }
 
-// DialExecutorURL connects to `dax execute -listen` serving at
+// DialExecutorURL connects to `dax execute --listen` serving at
 // endpoint, an http or https URL, over MCP's streamable HTTP transport,
 // and refuses what is not a dax executor as DialExecutor does. Nothing
 // here starts it, so of o only Name, Version and MaxReadBytes apply. It
@@ -176,7 +176,7 @@ func connectExecutor(ctx context.Context, dial executor.Dialer, o executor.Conne
 	if err != nil {
 		return nil, err
 	}
-	// The view is the project's identity, which the header, -list,
+	// The view is the project's identity, which the header, dax sessions list,
 	// memory, trust and grants go by: the ref, or the project the
 	// executor names beside it (a box's name beside its image's
 	// digest). The env entry records the descriptor as served.

@@ -112,7 +112,7 @@ func startServeFront(t *testing.T, m *steps, rules policy.Rules, tweak func(*age
 
 func (s *served) tokenFile() string { return filepath.Join(s.dir, s.rig.sess.ID()+".token") }
 
-// a2aTokenFile is where dax serve -a2a wrote the A2A token, and
+// a2aTokenFile is where dax serve --a2a wrote the A2A token, and
 // a2aToken the token.
 func (s *served) a2aTokenFile() string { return filepath.Join(s.dir, s.rig.sess.ID()+".a2a.token") }
 
@@ -170,7 +170,7 @@ func TestAnAttachedViewDrivesTheServedSession(t *testing.T) {
 	if strings.Contains(s.out.String(), s.token) {
 		t.Error("dax serve printed its token")
 	}
-	for _, want := range []string{"serving at " + s.url, "token: " + s.tokenFile(), "attach: dax attach -token-file " + s.tokenFile() + " " + s.url} {
+	for _, want := range []string{"serving at " + s.url, "token: " + s.tokenFile(), "attach: dax attach --token-file " + s.tokenFile() + " " + s.url} {
 		if !strings.Contains(s.out.String(), want) {
 			t.Errorf("dax serve's lines lack %q:\n%s", want, s.out.String())
 		}
@@ -542,26 +542,27 @@ func TestServeAndAttachRefusalsOnTheCommandLine(t *testing.T) {
 		args  []string
 		wants string
 	}{
-		{[]string{"-listen", "127.0.0.1:0", "-p", "hi"}, "-listen is dax serve's"},
+		{[]string{"--listen", "127.0.0.1:0", "-p", "hi"}, "--listen is dax serve's"},
 		{[]string{"serve", "-p", "hi"}, "dax serve has no front of its own"},
-		{[]string{"serve", "-front", "repl"}, "dax serve has no front of its own"},
-		{[]string{"serve", "-sessions", ""}, "dax serve needs a session store"},
-		{[]string{"serve", "-listen", "0.0.0.0:7878"}, "ssh -L 7878:127.0.0.1:7878"},
-		{[]string{"serve", "-listen", ":0"}, "loopback only"},
+		{[]string{"serve", "--front", "repl"}, "dax serve has no front of its own"},
+		{[]string{"serve", "--sessions", ""}, "dax serve needs a session store"},
+		{[]string{"serve", "--listen", "0.0.0.0:7878"}, "ssh -L 7878:127.0.0.1:7878"},
+		{[]string{"serve", "--listen", ":0"}, "loopback only"},
 		{[]string{"attach"}, "want the URL dax serve printed"},
 		{[]string{"attach", "http://127.0.0.1:1"}, "no token"},
-		{[]string{"serve", "-tls-cert", "cert.pem"}, "-tls-cert and -tls-key go together"},
-		{[]string{"serve", "-tls-key", "key.pem", "-listen", "0.0.0.0:0"}, "-tls-cert and -tls-key go together"},
-		{[]string{"-tls-cert", "cert.pem", "-tls-key", "key.pem", "-p", "hi"}, "-tls-cert is dax serve's"},
-		{[]string{"-a2a", "-p", "hi"}, "-a2a is dax serve's"},
-		{[]string{"-a2a-escalate", "-p", "hi"}, "-a2a-escalate is dax serve's"},
-		{[]string{"serve", "-a2a-escalate"}, "-a2a-escalate goes with -a2a"},
-		{[]string{"-a2a-url", "https://agent.example", "-p", "hi"}, "-a2a-url is dax serve's"},
-		{[]string{"serve", "-a2a-url", "https://agent.example"}, "-a2a-url goes with -a2a"},
-		{[]string{"serve", "-a2a", "-a2a-url", "http://agent.example"}, "want https, or http to loopback"},
+		{[]string{"serve", "--tls-cert", "cert.pem"}, "--tls-cert and --tls-key go together"},
+		{[]string{"serve", "--tls-key", "key.pem", "--listen", "0.0.0.0:0"}, "--tls-cert and --tls-key go together"},
+		{[]string{"--tls-cert", "cert.pem", "--tls-key", "key.pem", "-p", "hi"}, "--tls-cert is dax serve's"},
+		{[]string{"--a2a", "-p", "hi"}, "--a2a is dax serve's"},
+		{[]string{"--a2a-escalate", "-p", "hi"}, "--a2a-escalate is dax serve's"},
+		{[]string{"serve", "--a2a-escalate"}, "--a2a-escalate goes with --a2a"},
+		{[]string{"--a2a-url", "https://agent.example", "-p", "hi"}, "--a2a-url is dax serve's"},
+		{[]string{"serve", "--a2a-url", "https://agent.example"}, "--a2a-url goes with --a2a"},
+		{[]string{"serve", "--a2a", "--a2a-url", "http://agent.example"}, "want https, or http to loopback"},
 		{[]string{"attach", "http://192.0.2.1:7878"}, "in the clear"},
-		{[]string{"attach", "-tls-ca", "ca.pem", "http://127.0.0.1:1"}, "-tls-ca is for an https URL"},
-		{[]string{"attach", "-token-file", filepath.Join(t.TempDir(), "missing"), "http://127.0.0.1:1"}, "-token-file"},
+		{[]string{"attach", "--tls-ca", "ca.pem", "http://127.0.0.1:1"}, "--tls-ca is for an https URL"},
+		{[]string{"attach", "--token-file", filepath.Join(t.TempDir(), "missing"), "http://127.0.0.1:1"}, "--token-file"},
+		{[]string{"attach", "http://127.0.0.1:1", "extra"}, "want the URL dax serve printed"},
 	} {
 		err := run(context.Background(), tc.args, p)
 		if err == nil || !strings.Contains(err.Error(), tc.wants) {
@@ -774,8 +775,8 @@ func TestServingOverTLSTakesAnyAddress(t *testing.T) {
 	if !strings.HasPrefix(s.url, "https://") {
 		t.Fatalf("dax serve printed %s, want an https URL", s.url)
 	}
-	if !strings.Contains(s.out.String(), "attach: dax attach [-tls-ca <the certificate's CA>] -token-file ") {
-		t.Errorf("dax serve's attach line does not name -tls-ca:\n%s", s.out.String())
+	if !strings.Contains(s.out.String(), "attach: dax attach [--tls-ca <the certificate's CA>] --token-file ") {
+		t.Errorf("dax serve's attach line does not name --tls-ca:\n%s", s.out.String())
 	}
 	s.attachURL = "https://127.0.0.1:" + portOf(t, s.url)
 	hc, err := attachHTTPClient(s.attachURL, cert)
@@ -843,9 +844,9 @@ func TestAttachTakesOnlyAURLItCanSendTheTokenTo(t *testing.T) {
 		{"http://example.com", "", "in the clear"},
 		{"http://[2001:db8::1]:80", "", "in the clear"},
 		{"ftp://127.0.0.1:1", "", "want the http or https URL"},
-		{"http://127.0.0.1:1", cert, "-tls-ca is for an https URL"},
-		{"https://127.0.0.1:1", filepath.Join(t.TempDir(), "missing"), "-tls-ca"},
-		{"https://127.0.0.1:1", cert + "-not-pem", "-tls-ca"},
+		{"http://127.0.0.1:1", cert, "--tls-ca is for an https URL"},
+		{"https://127.0.0.1:1", filepath.Join(t.TempDir(), "missing"), "--tls-ca"},
+		{"https://127.0.0.1:1", cert + "-not-pem", "--tls-ca"},
 	} {
 		if tc.ca == cert+"-not-pem" {
 			if err := os.WriteFile(tc.ca, []byte("not a certificate"), 0o600); err != nil {
@@ -853,7 +854,7 @@ func TestAttachTakesOnlyAURLItCanSendTheTokenTo(t *testing.T) {
 			}
 		}
 		if _, err := attachHTTPClient(tc.url, tc.ca); err == nil || !strings.Contains(err.Error(), tc.wants) {
-			t.Errorf("%s with -tls-ca %q: %v, want %q", tc.url, tc.ca, err, tc.wants)
+			t.Errorf("%s with --tls-ca %q: %v, want %q", tc.url, tc.ca, err, tc.wants)
 		}
 	}
 	for _, ok := range []string{"http://127.0.0.1:1", "http://localhost:1", "http://[::1]:1", "https://example.com"} {

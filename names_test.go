@@ -17,7 +17,7 @@ import (
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
 
-// #164: /name names the session and -list shows it; /resume lists this
+// #164: /name names the session and dax sessions list shows it; /resume lists this
 // project's sessions, newest first and named, and /resume <name> moves
 // the REPL to that session's head, over the live settings.
 func TestTheREPLNamesAndResumesASession(t *testing.T) {
@@ -79,7 +79,7 @@ func TestTheREPLNamesAndResumesASession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(b.String(), first+`  "auth refactor"`) {
-		t.Errorf("-list:\n%s\nwant the name after its ID", b.String())
+		t.Errorf("dax sessions list:\n%s\nwant the name after its ID", b.String())
 	}
 }
 

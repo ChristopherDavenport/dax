@@ -192,7 +192,7 @@ func TestTheWorkspacesOwnServers(t *testing.T) {
 }
 
 // A project's servers start only once the user trusts the project's
-// set: -trust-mcp trusts and records it, the same set is trusted after,
+// set: --trust-mcp trusts and records it, the same set is trusted after,
 // a changed set or another project is not, and the user's own servers
 // start either way.
 func TestAProjectsServersNeedTrust(t *testing.T) {
@@ -214,11 +214,11 @@ func TestAProjectsServersNeedTrust(t *testing.T) {
 	if got := names(trusted([]MCPServer{mine, lint, docs}, here, false, file, false)); got != "mine" {
 		t.Errorf("untrusted: %s", got)
 	}
-	if w := warned.String(); !strings.Contains(w, "lint, docs") || !strings.Contains(w, "-trust-mcp") {
+	if w := warned.String(); !strings.Contains(w, "lint, docs") || !strings.Contains(w, "--trust-mcp") {
 		t.Errorf("warning %q", w)
 	}
 	if got := names(trusted([]MCPServer{mine, lint, docs}, here, false, file, true)); got != "mine,lint,docs" {
-		t.Errorf("with -trust-mcp: %s", got)
+		t.Errorf("with --trust-mcp: %s", got)
 	}
 	fi, err := os.Stat(file)
 	if err != nil || fi.Mode().Perm() != 0o600 {
@@ -316,7 +316,7 @@ func TestATrustFileOthersCouldWriteTrustsNothing(t *testing.T) {
 }
 
 // Two servers whose tools would be named alike do not both start: the
-// -mcp flag's "cli" beside a configured "cli", or "a" beside "a_"; and
+// --mcp flag's "cli" beside a configured "cli", or "a" beside "a_"; and
 // /mcp add may not take a configured server's name.
 func TestServersNamedAlikeAreRefused(t *testing.T) {
 	ctx := context.Background()

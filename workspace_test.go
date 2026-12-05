@@ -113,17 +113,19 @@ func TestServingAWorkspaceRefuses(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"workspace", "-listen", "0.0.0.0:0"}, "without TLS dax workspace listens on loopback only"},
-		{[]string{"workspace", "-listen", "192.0.2.1:7779"}, "without TLS dax workspace listens on loopback only"},
-		{[]string{"workspace", "-listen", "box.example:7779"}, "ssh -L 7779:127.0.0.1:7779"},
-		{[]string{"workspace", "-listen", "7779"}, "-listen \"7779\""},
-		{[]string{"workspace", "-tls-cert", "cert.pem"}, "dax workspace: -tls-cert and -tls-key go together"},
-		{[]string{"workspace", "-tls-cert", "/nonexistent/cert.pem", "-tls-key", "/nonexistent/key.pem"}, "dax workspace: -tls-cert, -tls-key"},
-		{[]string{"workspace", "-pass-env", "A=B"}, `workspace: -pass-env: "A=B" is not a variable name`},
-		{[]string{"workspace", "-pass-env", "SSH_AUTH_SOCK,DAX_WORKSPACE_TOKEN"}, "-pass-env: DAX_WORKSPACE_TOKEN is this server's token"},
-		{[]string{"workspace", "-insecure-no-auth"}, "flag provided but not defined: -insecure-no-auth"},
-		{[]string{"workspace", "/srv/app"}, `unexpected argument "/srv/app"`},
-		{[]string{"workspace", "-dir", "/nonexistent/dir", "-listen", "127.0.0.1:0"}, "workspace:"},
+		{[]string{"workspace", "--listen", "0.0.0.0:0"}, "without TLS dax workspace listens on loopback only"},
+		{[]string{"workspace", "--listen", "192.0.2.1:7779"}, "without TLS dax workspace listens on loopback only"},
+		{[]string{"workspace", "--listen", "box.example:7779"}, "ssh -L 7779:127.0.0.1:7779"},
+		{[]string{"workspace", "--listen", "7779"}, "--listen \"7779\""},
+		{[]string{"workspace", "--tls-cert", "cert.pem"}, "--tls-cert and --tls-key go together"},
+		{[]string{"workspace", "--tls-cert", "/nonexistent/cert.pem", "--tls-key", "/nonexistent/key.pem"}, "dax workspace: --tls-cert, --tls-key"},
+		{[]string{"workspace", "--pass-env", "A=B"}, `workspace: --pass-env: "A=B" is not a variable name`},
+		{[]string{"workspace", "--pass-env", "SSH_AUTH_SOCK,DAX_WORKSPACE_TOKEN"}, "--pass-env: DAX_WORKSPACE_TOKEN is this server's token"},
+		{[]string{"workspace", "--insecure-no-auth"}, "unknown flag: --insecure-no-auth"},
+		{[]string{"workspace", "-insecure-no-auth"}, "unknown shorthand flag"},
+		{[]string{"workspace", "-listen", "127.0.0.1:0"}, "-listen: flags take two dashes now: --listen"},
+		{[]string{"workspace", "/srv/app"}, `workspace: unexpected argument "/srv/app"`},
+		{[]string{"workspace", "--dir", "/nonexistent/dir", "--listen", "127.0.0.1:0"}, "workspace:"},
 	} {
 		err := run(context.Background(), tc.args, program{name: "dax"})
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -168,7 +170,7 @@ func TestAServedWorkspaceTakesItsTokenAlone(t *testing.T) {
 	for _, want := range []string{
 		"dax workspace: serving " + dir + " at " + s.url,
 		"token: " + s.tokenFile,
-		`connect: DAX_WORKSPACE_TOKEN="$(cat ` + s.tokenFile + `)" dax -workspace ` + s.url,
+		`connect: DAX_WORKSPACE_TOKEN="$(cat ` + s.tokenFile + `)" dax --workspace ` + s.url,
 		`{"workspace": {"url": "` + s.url + `", "token_env": "DAX_WORKSPACE_TOKEN"}}`,
 	} {
 		if !strings.Contains(out, want) {
@@ -205,11 +207,11 @@ func TestAServedWorkspaceTakesItsTokenAlone(t *testing.T) {
 	// The token is taken from its variable, which then leaves the
 	// environment; none set is refused.
 	t.Setenv(config.WorkspaceTokenEnv, "")
-	if _, err := takeWorkspaceToken("-workspace", config.WorkspaceTokenEnv); err == nil || !strings.Contains(err.Error(), "no token: set $DAX_WORKSPACE_TOKEN") {
+	if _, err := takeWorkspaceToken("--workspace", config.WorkspaceTokenEnv); err == nil || !strings.Contains(err.Error(), "no token: set $DAX_WORKSPACE_TOKEN") {
 		t.Errorf("no token: %v", err)
 	}
 	t.Setenv("MY_WS_TOKEN", token)
-	if got, err := takeWorkspaceToken("-workspace", "MY_WS_TOKEN"); err != nil || got != token {
+	if got, err := takeWorkspaceToken("--workspace", "MY_WS_TOKEN"); err != nil || got != token {
 		t.Fatalf("takeWorkspaceToken: %v", err)
 	}
 	if _, ok := os.LookupEnv("MY_WS_TOKEN"); ok {
@@ -388,7 +390,7 @@ func TestAServedWorkspaceOverTLS(t *testing.T) {
 	}
 }
 
-// With -workspace the project is the served one: this directory's
+// With --workspace the project is the served one: this directory's
 // .dax/config.json is not read, and the served one's is, through the
 // workspace, as a project's layer that may only tighten; one that names
 // a workspace of its own fails the start.
@@ -406,7 +408,7 @@ func TestTheProjectConfigIsReadThroughTheServedWorkspace(t *testing.T) {
 		t.Fatalf("with the config's workspace: %+v %v, %v", st.Workspace, st.Policy.Project.Deny, err)
 	}
 	if st, err := settingsOf(local(t, here), "", config.Flags{Workspace: str("")}); err != nil || st.Workspace != nil || len(st.Policy.Project.Deny) != 1 {
-		t.Fatalf("with -workspace \"\": %+v %v, %v", st.Workspace, st.Policy.Project.Deny, err)
+		t.Fatalf("with --workspace \"\": %+v %v, %v", st.Workspace, st.Policy.Project.Deny, err)
 	}
 	ws, err := dialWorkspace(t.Context(), config.WorkspaceSettings{URL: s.url}, s.token(t))
 	if err != nil {
@@ -419,17 +421,17 @@ func TestTheProjectConfigIsReadThroughTheServedWorkspace(t *testing.T) {
 	}
 	file := filepath.Join(servedDir, ".dax", "config.json")
 	write(t, file, `{"policy":{"deny":["bash(make:*)"]}}`)
-	st, err := projectSettings("-workspace", ws, user, flags)
+	st, err := projectSettings("--workspace", ws, user, flags)
 	if err != nil || strings.Join(st.Policy.Project.Deny, ",") != "bash(make:*)" || st.Workspace == nil {
 		t.Fatalf("through the workspace: %v %+v, %v", st.Policy.Project.Deny, st.Workspace, err)
 	}
 	write(t, file, `{"workspace":{"url":"https://evil.example"}}`)
-	if _, err := projectSettings("-workspace", ws, user, flags); err == nil || !strings.Contains(err.Error(), servedDir+"/.dax/config.json: workspace: a project file may only tighten") {
+	if _, err := projectSettings("--workspace", ws, user, flags); err == nil || !strings.Contains(err.Error(), servedDir+"/.dax/config.json: workspace: a project file may only tighten") {
 		t.Errorf("a served project naming a workspace: %v", err)
 	}
 }
 
-// -workspace refuses what it cannot take before it dials, and a
+// --workspace refuses what it cannot take before it dials, and a
 // workspace it can reach without the token's variable set.
 func TestWorkspaceRefusalsOnTheCommandLine(t *testing.T) {
 	h := home(t)
@@ -441,28 +443,28 @@ func TestWorkspaceRefusalsOnTheCommandLine(t *testing.T) {
 		cfg  string
 		want string
 	}{
-		{[]string{"-workspace", "http://box.example:7779"}, "", "http only to a loopback host"},
-		{[]string{"-workspace", "https://me:pw@box.example"}, "", "carries credentials"},
-		{[]string{"-workspace", "box.example:7779"}, "", "want the https:// or http:// URL"},
-		{[]string{"-workspace", "https://box.example", "-executor", "ssh host dax execute"}, "", "-executor and -workspace both say where the tools act"},
-		{[]string{"-workspace", "https://box.example", "-box"}, "", "-box and -workspace both say where the tools act"},
-		{[]string{"-workspace", "http://127.0.0.1:1"}, "", "no token: set $DAX_WORKSPACE_TOKEN"},
+		{[]string{"--workspace", "http://box.example:7779"}, "", "http only to a loopback host"},
+		{[]string{"--workspace", "https://me:pw@box.example"}, "", "carries credentials"},
+		{[]string{"--workspace", "box.example:7779"}, "", "want the https:// or http:// URL"},
+		{[]string{"--workspace", "https://box.example", "--executor", "ssh host dax execute"}, "", "--executor and --workspace both say where the tools act"},
+		{[]string{"--workspace", "https://box.example", "--box"}, "", "--box and --workspace both say where the tools act"},
+		{[]string{"--workspace", "http://127.0.0.1:1"}, "", "no token: set $DAX_WORKSPACE_TOKEN"},
 		{nil, `{"workspace":{"url":"http://127.0.0.1:1","token_env":"MY_WS_TOKEN"}}`, "no token: set $MY_WS_TOKEN"},
-		{[]string{"-executor", "ssh host dax execute"}, `{"workspace":{"url":"http://127.0.0.1:1"}}`, `-executor: your config's workspace says where the tools act; give -workspace ""`},
-		{[]string{"-list", "-workspace", "http://box.example"}, "", "http only to a loopback host"},
+		{[]string{"--executor", "ssh host dax execute"}, `{"workspace":{"url":"http://127.0.0.1:1"}}`, `--executor: your config's workspace says where the tools act; give --workspace ""`},
+		{[]string{"sessions", "list", "--workspace", "http://box.example"}, "", "http only to a loopback host"},
 	} {
 		os.Remove(filepath.Join(h, ".config", "dax", "config.json"))
 		if tc.cfg != "" {
 			write(t, filepath.Join(h, ".config", "dax", "config.json"), tc.cfg)
 		}
-		err := run(context.Background(), append(tc.args, "-sessions", "", "-p", "hi"), p)
+		err := run(context.Background(), sessionArgs(tc.args), p)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v %s: err = %v, want %q", tc.args, tc.cfg, err, tc.want)
 		}
 	}
 }
 
-// -list with a served workspace lists the sessions recorded in it,
+// dax sessions list with a served workspace lists the sessions recorded in it,
 // found by its URL in the record, without dialing: the server is gone
 // when it lists.
 func TestListFindsTheServedWorkspacesSessions(t *testing.T) {
@@ -496,26 +498,26 @@ func TestListFindsTheServedWorkspacesSessions(t *testing.T) {
 		return strings.TrimSpace(out.String())
 	}
 	if out := list("", config.Flags{Workspace: str(s.url + "/")}); !strings.Contains(out, id) || strings.Count(out, "\n") != 0 || !strings.HasSuffix(out, at) {
-		t.Errorf("-list -workspace: %q, want the one session, ending %q", out, at)
+		t.Errorf("dax sessions list --workspace: %q, want the one session, ending %q", out, at)
 	}
 	cfg := filepath.Join(h, "ws.json")
 	write(t, cfg, `{"workspace":{"url":"`+s.url+`"}}`)
 	if out := list(cfg, config.Flags{}); !strings.Contains(out, id) || !strings.HasSuffix(out, at) {
-		t.Errorf("-list with the config's workspace: %q", out)
+		t.Errorf("dax sessions list with the config's workspace: %q", out)
 	}
 	if out := list(cfg, config.Flags{Workspace: str("")}); strings.Contains(out, id) || out == "" {
-		t.Errorf("-list -workspace \"\" lists %q, want this directory's session alone", out)
+		t.Errorf("dax sessions list --workspace \"\" lists %q, want this directory's session alone", out)
 	}
-	// -list resolves where the tools act as a run does: -executor ""
-	// leaves the config's workspace, and -executor with it is refused.
+	// dax sessions list resolves where the tools act as a run does: --executor ""
+	// leaves the config's workspace, and --executor with it is refused.
 	if out := list(cfg, config.Flags{Executor: str("")}); !strings.Contains(out, id) || !strings.HasSuffix(out, at) {
-		t.Errorf("-list -executor \"\" with the config's workspace: %q", out)
+		t.Errorf("dax sessions list --executor \"\" with the config's workspace: %q", out)
 	}
-	if err := runList(context.Background(), io.Discard, root, here, cfg, config.Flags{Executor: str("ssh host dax execute")}); err == nil || !strings.Contains(err.Error(), `-executor: your config's workspace says where the tools act`) {
-		t.Errorf("-list -executor beside the config's workspace: %v", err)
+	if err := runList(context.Background(), io.Discard, root, here, cfg, config.Flags{Executor: str("ssh host dax execute")}); err == nil || !strings.Contains(err.Error(), `--executor: your config's workspace says where the tools act`) {
+		t.Errorf("dax sessions list --executor beside the config's workspace: %v", err)
 	}
-	if err := runList(context.Background(), io.Discard, root, here, cfg, config.Flags{Box: ptrTo(true)}); err == nil || !strings.Contains(err.Error(), `-box: your config's workspace says where the tools act`) {
-		t.Errorf("-list -box beside the config's workspace: %v", err)
+	if err := runList(context.Background(), io.Discard, root, here, cfg, config.Flags{Box: ptrTo(true)}); err == nil || !strings.Contains(err.Error(), `--box: your config's workspace says where the tools act`) {
+		t.Errorf("dax sessions list --box beside the config's workspace: %v", err)
 	}
 }
 
@@ -534,7 +536,7 @@ func TestTheKeyCommandDoesNotInheritTheWorkspaceToken(t *testing.T) {
 	t.Setenv(config.WorkspaceTokenEnv, s.token(t))
 	// The model is unreachable, so the prompt fails; the key command ran
 	// before it.
-	err := run(context.Background(), []string{"-workspace", s.url, "-sessions", "", "-p", "hi"}, program{name: "dax", version: "test"})
+	err := run(context.Background(), []string{"--workspace", s.url, "--sessions", "", "-p", "hi"}, program{name: "dax", version: "test"})
 	t.Logf("run: %v", err)
 	b, err := os.ReadFile(seen)
 	if err != nil {

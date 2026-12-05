@@ -37,7 +37,7 @@ func (w *truncationWatch) handle(_ context.Context, ev agentturn.Event) error {
 		defer w.mu.Unlock()
 		if !w.warned && w.tokens > 0 && w.pending > w.items && in < w.tokens {
 			w.warned = true
-			w.log("[the server counted fewer input tokens (%d) than for the call before (%d) while the conversation grew: it may be dropping the oldest messages past the window it runs the model at; set context_window or -compact below that window]", in, w.tokens)
+			w.log("[the server counted fewer input tokens (%d) than for the call before (%d) while the conversation grew: it may be dropping the oldest messages past the window it runs the model at; set context_window or --compact below that window]", in, w.tokens)
 		}
 		w.items, w.tokens = w.pending, in
 	}

@@ -49,17 +49,27 @@ Go 1.26 or later. With no flags dax talks to Ollama on
 ```sh
 dax                          # REPL in the current directory; Ctrl-C aborts a run in flight
 dax -p "what is in go.mod"   # one prompt, then exit
-dax -provider anthropic      # a hosted model
+dax --provider anthropic     # a hosted model
+dax help                     # the commands and flags
 ```
+
+Flags take two dashes (`--model`); `-p` (`--prompt`) and `-v`
+(`--verbose`) have a one-letter form too. A flag written with one dash,
+as dax v0.0.48 and earlier took them, is refused with what to write
+instead. Beside the session itself there are `dax serve`, `dax attach`,
+`dax execute`, `dax workspace`, `dax box` and `dax sessions` (the store's
+admin commands, see [Sessions](#sessions)); `dax help <command>` (or
+`dax <command> --help`) lists one's flags, and `dax completion
+bash|zsh|fish|powershell` prints a shell completion script.
 
 ## Providers and keys
 
-| `-provider` | default model | key (environment or `api_key_command`) | `-base-url` |
+| `--provider` | default model | key (environment or `api_key_command`) | `--base-url` |
 |---|---|---|---|
 | `ollama` (default) | `qwen3.5:9b` | none | default `http://localhost:11434/v1`; another Ollama host |
 | `openai` | `gpt-5` | `OPENAI_API_KEY` | not supported |
 | `openrouter` | `deepseek/deepseek-v4-pro-0813`; sub-agents `deepseek/deepseek-v4.1-flash` | `OPENROUTER_API_KEY` | not supported |
-| `openresponses` | none; `-model` is required | the variable `-api-key-env` names, or none | required |
+| `openresponses` | none; `--model` is required | the variable `--api-key-env` names, or none | required |
 | `anthropic` | `claude-sonnet-5-5` | `ANTHROPIC_API_KEY` | default `https://api.anthropic.com`; another server that speaks the Messages API (the URL without `/v1`, which is added; the key goes as a bearer token) |
 | `gemini` | `gemini-2.5-pro` | `GEMINI_API_KEY` | not supported |
 | `vertex` | `claude-sonnet-5-5` | none; Google Application Default Credentials | not supported |
@@ -67,11 +77,11 @@ dax -provider anthropic      # a hosted model
 A provider is a vendor: `openai` is OpenAI, and `openrouter` is
 OpenRouter, whose models are named `vendor/model`. Any other server that
 speaks the Open Responses (OpenAI Responses) API, such as vLLM, LM Studio
-or a proxy, is `openresponses`, with its `-base-url`, a `-model`, and
-`-api-key-env` naming the variable its key is in, if it takes one:
+or a proxy, is `openresponses`, with its `--base-url`, a `--model`, and
+`--api-key-env` naming the variable its key is in, if it takes one:
 
 ```sh
-LITELLM_KEY=... dax -provider openresponses -base-url https://llm.internal/v1 -model qwen3-coder -api-key-env LITELLM_KEY
+LITELLM_KEY=... dax --provider openresponses --base-url https://llm.internal/v1 --model qwen3-coder --api-key-env LITELLM_KEY
 ```
 
 A request the key's or account's credit or spend limit cannot cover
@@ -83,7 +93,7 @@ prompt may fit what is left, and at the REPL and in the terminal client
 `/compact` (`-p` has none). `dax attach` still shows the error as the
 served session reports it.
 
-`-model` names another model. `-subagent-model` names the one the
+`--model` names another model. `--subagent-model` names the one the
 sub-agents run; without it a sub-agent runs the provider's default for
 sub-agents, where it has one, else the main model.
 A missing key is an error before any request
@@ -95,7 +105,7 @@ removed from the environment of bash commands and MCP servers, whatever
 it is called, unless `pass_env` names it.
 
 For a key that expires, such as a short-lived access token, set
-`api_key_command` in your config (or `-api-key-command`) to a program
+`api_key_command` in your config (or `--api-key-command`) to a program
 that prints the key, in place of the variable:
 
 ```json
@@ -117,7 +127,7 @@ key is held in memory only: it is never written down or printed, and
 never put in any environment, so bash commands and MCP servers cannot
 see it. It is for the providers that take a key (not `ollama` or
 `vertex`), and is one source or the other with `api_key_env`.
-`-api-key-command ""` turns off a command your config sets.
+`--api-key-command ""` turns off a command your config sets.
 
 When the command fails, or the server refuses even a fresh key, the
 turn ends with an error that starts `authentication failed` and carries
@@ -166,8 +176,8 @@ session ID each request carries as `prompt_cache_key` only opts it in.
 The cache lasts 5 minutes from its last use, and each hit starts the 5
 minutes again, so it stays warm while a run goes on.
 
-`cache_ttl` (`-cache-ttl`) keeps the main conversation's cache for `1h`
-in place of `5m`, and `subagent_cache_ttl` (`-subagent-cache-ttl`) does
+`cache_ttl` (`--cache-ttl`) keeps the main conversation's cache for `1h`
+in place of `5m`, and `subagent_cache_ttl` (`--subagent-cache-ttl`) does
 the same for the sub-agents' requests. A one-hour cache costs more to
 write, twice the input price against 1.25 times for five minutes (a read
 costs the same either way), so it pays when you come back to a session
@@ -199,7 +209,7 @@ back to the credentials' own project, and the location from
 ```sh
 gcloud auth application-default login
 export GOOGLE_CLOUD_PROJECT=my-project GOOGLE_CLOUD_LOCATION=global
-dax -provider vertex -model claude-opus-5-5 -subagent-model gemini-3.5-flash
+dax --provider vertex --model claude-opus-5-5 --subagent-model gemini-3.5-flash
 ```
 
 Vertex publishes no model capabilities, so what dax knows is read off
@@ -210,7 +220,7 @@ the model ID's generation, from what Vertex accepted from each model:
 | Claude before 4.6 (`claude-haiku-4-5`, `claude-opus-4-5`) | none | reasoning is off; the adapter sends an effort as adaptive thinking, which they do not take |
 | Claude 4.6 | none to high | `xhigh` asks for `high` |
 | Claude 4.7 to 5 | not described | sent as configured |
-| Claude 5.5 and later | minimal to xhigh | `-think=false` asks for `minimal`: they refuse the way the adapter turns thinking off |
+| Claude 5.5 and later | minimal to xhigh | `--think=false` asks for `minimal`: they refuse the way the adapter turns thinking off |
 | Gemini | low to high | `none` and `minimal` ask for `low`, `xhigh` for `high` |
 
 ### What the model takes
@@ -230,7 +240,7 @@ model is not loaded yet). Past the window it runs at, Ollama drops the
 oldest messages, the task first, and answers as if nothing happened, so
 a budget sized from the trained length would never fold: give the
 window the server runs (`OLLAMA_CONTEXT_LENGTH`) as `context_window`
-or `-context-window`. A model not loaded when dax starts, its usual
+or `--context-window`. A model not loaded when dax starts, its usual
 state, still gets the trained length, since the server says nothing
 else of it yet. Whatever the provider, when the server counts
 fewer input tokens for a call than for the one before while the
@@ -239,16 +249,16 @@ conversation grew, dax says so once.
 The reasoning effort dax asks for is then fitted to the answer: an
 effort the model does not take becomes the nearest one it does, and dax
 says so once, `[qwen3-coder:30b: reasoning effort low is not accepted;
-asking for none (ollama)]`. So `-think` on a model that cannot reason
-turns reasoning off instead of failing, and `-think=false` on one that
+asking for none (ollama)]`. So `--think` on a model that cannot reason
+turns reasoning off instead of failing, and `--think=false` on one that
 always reasons asks for its least effort. The fitting is done where each
 configuration is made (the main agent's, the sub-agents', a fold's
 summary, `/think` and `/model`), never to a request on its way out, so
 the session records the effort that was sent. When the vendor cannot be
 asked, or does not know the model, the effort is asked for as
-configured. `-think` (default on)
-asks for the `-effort` (`minimal`, `low` by default, `medium`, `high` or
-`xhigh`) with summaries and shows the reasoning; `-think=false` turns
+configured. `--think` (default on)
+asks for the `--effort` (`minimal`, `low` by default, `medium`, `high` or
+`xhigh`) with summaries and shows the reasoning; `--think=false` turns
 reasoning off. The effort is fitted like any other, so `medium` on a model
 that takes only `low` and `high` asks for `low`.
 
@@ -302,7 +312,7 @@ workspace lock, so two sub-agents editing one file cannot lose an edit,
 though they can still make changes that do not fit together; the
 sub-agent is told to change only the files its task is about.
 
-Both are offered by default; `-agents=false` or `"agents": false`
+Both are offered by default; `--agents=false` or `"agents": false`
 turns them off. They are the `dax-agents` extension, which ships an
 allow rule for starting one, since what a sub-agent then does is decided
 call by call by the same policy.
@@ -341,14 +351,14 @@ tools act in (a box at `/work` is not another box at `/work`), never
 the calling session, which the model has in context, and never another
 project's. It runs unasked, as `memory_search` does, and its results
 are marked as untrusted text, since earlier models, tools and pages
-wrote them. It is dax-memory's, so `-memory off` and `-bare` leave it
+wrote them. It is dax-memory's, so `--memory off` and `--bare` leave it
 out; an A2A caller cannot use it, nor any memory tool, and its
 requests carry no memory block (see Serving peers).
 
 ### The background pass
 
 With `"memory": {"background": "auto"}` in your config (or
-`-memory-background auto`), a pass runs after a run that called a tool
+`--memory-background auto`), a pass runs after a run that called a tool
 or wrote 500 output tokens or more (`background_trivial_tokens`): a
 child agent with the memory tools alone, on the sub-agent model, reads
 the conversation since the last pass and keeps the memory current. It
@@ -401,10 +411,10 @@ so a call of its can be decided before a reload and served after it;
 it reads only installed skills, so what it can see change is a learned
 skill's line in its catalogue, or an installed skill you edited since.
 
-A skill the model wrote grants nothing, even under `-trust-skills`,
+A skill the model wrote grants nothing, even under `--trust-skills`,
 until you approve it: `/skills approve <name>` records its
 frontmatter's digest in `~/.dax/skill-approvals.json`, and its
-`allowed-tools` then grant at its next read under `-trust-skills`, as a
+`allowed-tools` then grant at its next read under `--trust-skills`, as a
 skill you installed does. A change to its frontmatter needs approving
 again. The model has no route to the approvals.
 
@@ -476,7 +486,7 @@ config.
 
 Settings come from three layers, each overriding the one before:
 
-1. `~/.config/dax/config.json` (`$XDG_CONFIG_HOME/dax/config.json`; `-config path` names another)
+1. `~/.config/dax/config.json` (`$XDG_CONFIG_HOME/dax/config.json`; `--config path` names another)
 2. `.dax/config.json` in the working directory, read through the workspace, which can only tighten the policy
 3. flags
 
@@ -510,8 +520,8 @@ Settings come from three layers, each overriding the one before:
 `model`, `subagent_model`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl` and `subagent_cache_ttl` belong to the provider in force
 where they are set. A later layer that switches the provider leaves them
 behind, so with `"model": "qwen3-coder:30b"` in your config,
-`dax -provider openrouter` runs OpenRouter's default model rather than
-asking OpenRouter for an Ollama one; `-model` beside `-provider` names
+`dax --provider openrouter` runs OpenRouter's default model rather than
+asking OpenRouter for an Ollama one; `--model` beside `--provider` names
 another.
 
 Every field is optional. The files are strict: an unknown field, a bad
@@ -533,31 +543,31 @@ names the file and the field.
 | `instructions_file` | your own instructions, added to the system prompt after dax's; a relative path is relative to the file that names it |
 | `skills_dirs` | more skill directories, after `.dax/skills` and `~/.dax/skills`; one that does not exist is an error |
 | `agents_md_global` | your own instruction files for every session, whatever the repository holds, such as an `AGENTS.md` in a directory above your checkouts: read on this machine after `~/.dax/AGENTS.md` and before the repository's `AGENTS.md` chain, in order; a missing one is skipped; a relative path is relative to the file that names it |
-| `agents_md_budget` | the most bytes the `AGENTS.md` files may take together, yours first (`~/.dax/AGENTS.md`, `agents_md_global`), then the repository's from its root down; default 65536. The first file that would take the total past it is cut at the last line that fits, with a line saying how many of its bytes were left out, and every file after it is left out whole; the session says so as it starts, in the terminal client, the REPL, on `-p`'s standard error, and to an editor (`-front acp`) as a message ahead of the first reply and on standard error, naming the file, where it was cut and how much went (or, for a file left out whole, its size) and the budget. 1024 to 1048576. A project's file may set it only lower, and then it bounds the repository's files alone, after yours: a repository can make its own instructions cost less, never raise the total or push yours out |
+| `agents_md_budget` | the most bytes the `AGENTS.md` files may take together, yours first (`~/.dax/AGENTS.md`, `agents_md_global`), then the repository's from its root down; default 65536. The first file that would take the total past it is cut at the last line that fits, with a line saying how many of its bytes were left out, and every file after it is left out whole; the session says so as it starts, in the terminal client, the REPL, on `-p`'s standard error, and to an editor (`--front acp`) as a message ahead of the first reply and on standard error, naming the file, where it was cut and how much went (or, for a file left out whole, its size) and the budget. 1024 to 1048576. A project's file may set it only lower, and then it bounds the repository's files alone, after yours: a repository can make its own instructions cost less, never raise the total or push yours out |
 | `memory_dir` | where the model's memory lives; `""` turns memory off. Default `~/.dax/memory` |
-| `memory` | the background memory pass (see [The background pass](#the-background-pass)): `{"background": "off", "background_every": 1, "background_max_tokens": 8000, "background_trivial_tokens": 500, "index_scopes": []}`, those the defaults. `background` is `off`, `propose` or `auto`; `-memory-background` overrides it. `index_scopes` names the scopes, `user` and `project`, the memory block renders as an index, each entry its heading alone, read whole with `memory_read` (see [Memory](#memory)). Not in a project file: a repository cannot turn on writes to your memory |
+| `memory` | the background memory pass (see [The background pass](#the-background-pass)): `{"background": "off", "background_every": 1, "background_max_tokens": 8000, "background_trivial_tokens": 500, "index_scopes": []}`, those the defaults. `background` is `off`, `propose` or `auto`; `--memory-background` overrides it. `index_scopes` names the scopes, `user` and `project`, the memory block renders as an index, each entry its heading alone, read whole with `memory_read` (see [Memory](#memory)). Not in a project file: a repository cannot turn on writes to your memory |
 | `pricing_file` | a JSON file of model prices (`"model": {"input","cached","output"}` in USD per million tokens), used by the terminal client's status line and session pane to show cost; without it the client shows token usage but no cost |
-| `mcp_servers` | MCP servers by name; the name prefixes their tools, `mcp__<name>__<tool>`. Each is a `command`, split as `executor`'s string is, or a `url`, not both. A command's `in` is `workspace` (the default: in the workspace, or the executor or box, when it can start a process, here when it cannot) or `host` (on this machine, with its credentials scrubbed, even beside an executor). A `url` is a streamable HTTP server called from this machine, https or http to loopback, or an older HTTP+SSE one (a server that answers the first `initialize` with a 4xx other than 401, 403, 408 or 429, and then a GET with an SSE stream whose first event is `endpoint`, is reached over SSE from then on, and you are told once), and `token_env` names the variable whose token is sent to its origin alone and which no child process gets; `oauth` signs in instead (below). A project's file may name servers too (no `token_env`, no `secret_env`, and no name yours has), which start only once you trust the project's set with `-trust-mcp`. The same shape is `dax workspace -servers`' file, so one definition moves between your config and a workspace's offer unchanged |
+| `mcp_servers` | MCP servers by name; the name prefixes their tools, `mcp__<name>__<tool>`. Each is a `command`, split as `executor`'s string is, or a `url`, not both. A command's `in` is `workspace` (the default: in the workspace, or the executor or box, when it can start a process, here when it cannot) or `host` (on this machine, with its credentials scrubbed, even beside an executor). A `url` is a streamable HTTP server called from this machine, https or http to loopback, or an older HTTP+SSE one (a server that answers the first `initialize` with a 4xx other than 401, 403, 408 or 429, and then a GET with an SSE stream whose first event is `endpoint`, is reached over SSE from then on, and you are told once), and `token_env` names the variable whose token is sent to its origin alone and which no child process gets; `oauth` signs in instead (below). A project's file may name servers too (no `token_env`, no `secret_env`, and no name yours has), which start only once you trust the project's set with `--trust-mcp`. The same shape is `dax workspace --servers`' file, so one definition moves between your config and a workspace's offer unchanged |
 | `mcp_servers.<name>.defer` | `true` or `false`: whether the server's tools are held back until the model asks for them. Held back, each is listed in the instructions by its name and the first sentence of its description, and the model loads the ones it needs with `tool_search` (`"select:mcp__web__search"` or keywords); a loaded tool is sent from the next request on, after the tools already sent, and stays for the session, so the cached prefix holds, and the session records it as the config entry's `tools_added`, which `/resume` restores, with a load a run made before it stopped. A held server's own instructions are sent from the request that first carries one of its tools. Left out, dax decides by size: a server whose tool definitions pass 8 KiB (about 2,000 tokens; a web search's eight tools are 33 KiB, a browser's seventeen 26 KiB) is held back, a smaller one sent whole, decided once per session. `false` sends every definition in every request. A held tool's calls are decided by its rules as before; `tool_search` itself is allowed (dax-toolsearch's rule; `"builtin": false` drops it). A project's file may set `true` alone. `/mcp` shows how many of a server's tools are deferred and loaded, `/tools` marks each `deferred` or `loaded` |
-| `mcp_servers.<name>.events` | `{"types": [{"name": "build", "arguments": {"repo": "dax"}}], "session": "current"}`: take the server's MCP Events (SEP-3415, experimental) by poll, so something that happens there reaches the session you are working in. Each of `types` is an event type the server lists and the arguments (a JSON object) its subscription takes, at most 16 a server; dax polls each, keeps where it left off in `~/.dax/mcp-events.json` (private, per server, type and arguments, under a lock on `mcp-events.json.lock`) so a restart resumes from there and a first poll starts from now, and warns when the server does not serve events or lacks a type. An event that arrives while no run is going starts one; one that arrives during a run waits and is taken when the run would otherwise end, never steering it. The model reads each event as a user message that says in a fixed frame that the payload (at most 4 KiB, the rest cut) is untrusted data from the server and not instructions; the record marks it with the trigger `mcp-event` (source the server, ref the event id, the event's type and time beside), never as your words, and the labels `untrusted`. **An event-started run is decided by the session's current policy, as any run is**: dax does not hold back calls after untrusted input, so event text can lead to calls your rules allow; put such servers behind `ask` rules. At most 8 events a subscription wait for a busy run: the oldest are dropped, and the next delivery says how many. `session` is `current` (the default) or `dedicated` (a session record of its own per server, which `dax attach` follows; defined and validated but **not yet served**: a session that names it fails to start). Not with `-p`. Your file only: a project may not have events start runs, nor may `dax workspace -servers` |
-| `mcp_servers.<name>.description` | what the server is for, shown where servers are listed (`dax workspace -servers` says it at start, and a served workspace lists it with the name); at most 1024 bytes, no control characters |
+| `mcp_servers.<name>.events` | `{"types": [{"name": "build", "arguments": {"repo": "dax"}}], "session": "current"}`: take the server's MCP Events (SEP-3415, experimental) by poll, so something that happens there reaches the session you are working in. Each of `types` is an event type the server lists and the arguments (a JSON object) its subscription takes, at most 16 a server; dax polls each, keeps where it left off in `~/.dax/mcp-events.json` (private, per server, type and arguments, under a lock on `mcp-events.json.lock`) so a restart resumes from there and a first poll starts from now, and warns when the server does not serve events or lacks a type. An event that arrives while no run is going starts one; one that arrives during a run waits and is taken when the run would otherwise end, never steering it. The model reads each event as a user message that says in a fixed frame that the payload (at most 4 KiB, the rest cut) is untrusted data from the server and not instructions; the record marks it with the trigger `mcp-event` (source the server, ref the event id, the event's type and time beside), never as your words, and the labels `untrusted`. **An event-started run is decided by the session's current policy, as any run is**: dax does not hold back calls after untrusted input, so event text can lead to calls your rules allow; put such servers behind `ask` rules. At most 8 events a subscription wait for a busy run: the oldest are dropped, and the next delivery says how many. `session` is `current` (the default) or `dedicated` (a session record of its own per server, which `dax attach` follows; defined and validated but **not yet served**: a session that names it fails to start). Not with `-p`. Your file only: a project may not have events start runs, nor may `dax workspace --servers` |
+| `mcp_servers.<name>.description` | what the server is for, shown where servers are listed (`dax workspace --servers` says it at start, and a served workspace lists it with the name); at most 1024 bytes, no control characters |
 | `mcp_servers.<name>.oauth` | `{}`, or `{"client_id": "dax", "client_secret_env": "CORP_MCP_SECRET", "callback_port": 8765}`: sign in to a `url`'s server with OAuth when it answers 401 naming its metadata (RFC 9728, RFC 8414), in place of `token_env`. `{}` registers dax with the authorization server the metadata names (RFC 7591); `client_id` is a client registered for you there, with its secret's variable (which no child gets, read each time it is needed and never written to the tokens file) and the loopback port its registered redirect names. As the session starts dax prints the URL to sign in at, and waits up to five minutes for the browser's redirect to `http://127.0.0.1:<port>/callback` (the port bound as the session starts and held until it has opened; only the redirect carrying the sign-in's `state` is taken, any other request to the port turned away); the grant is kept in `~/.dax/mcp-tokens.json` (private, by the server's URL and your user, saved under a lock on `mcp-tokens.json.lock` so two dax processes signing in at once keep both grants) and refreshed from there by later sessions, so you sign in once. The access token goes to the server's origin alone; discovery, registration and the token exchange go only to the server's origin and the authorization servers its metadata names, with no redirect off them, and to an authorization server on this machine's loopback only when the server is on loopback too, so a hosted server cannot point the sign-in at a local service. A sign-in needed after the session started (a server started again whose grant cannot be refreshed, `/new`, `/resume`) fails and says to start dax again. Your file only; not with `token_env` |
-| `mcp_servers.<name>.secret_env` | `["GH_TOKEN"]`: variables a command's server is given from the environment of the process that starts it (dax for your config's, `dax workspace` for the servers it offers), while every other child loses them (bash, the other servers, the key command, the box host's launcher), and whose values are redacted (`[REDACTED GH_TOKEN]`, in every JSON spelling) from what it writes, standard output and standard error, standard error cleaned of terminal controls first, before the session, the model or the record sees any of it. **A secret stays on the machine whose environment holds it**: in your config a server with `secret_env` must say `"in": "host"`, and runs on this machine whatever the workspace, executor or box; one that would run in a workspace (this directory's included, where bash runs beside it as its user) is refused. To use a secret another machine holds, have that machine offer the server with `dax workspace -servers`. A value not set, or shorter than 8 bytes (too short to redact without breaking the server's own messages), fails the start. Your file only (a repository must not name your secrets), not for a `url` (its token is `token_env`'s), and none may be the model's key's variable, a `token_env`, an extension's secret, `DAX_WORKSPACE_TOKEN`, `DAX_TUNNEL_TOKEN`, `DAX_SERVERS_WORKSPACE_TOKEN`, `DAX_SERVERS_TUNNEL_TOKEN`, a `token_env` of `workspace` or `servers_workspace`, or one `pass_env` names. The redaction is a backstop: a value the server encodes otherwise (base64, split across messages) passes |
-| `context_window` | the window, in tokens, a model is served at, by model: `{"qwen3.5:9b": 65536}`, for a server that cannot say or says the wrong one; it sizes the default `-compact` budget (three quarters of it). A project's file may only lower one, and to no less than 4096 |
+| `mcp_servers.<name>.secret_env` | `["GH_TOKEN"]`: variables a command's server is given from the environment of the process that starts it (dax for your config's, `dax workspace` for the servers it offers), while every other child loses them (bash, the other servers, the key command, the box host's launcher), and whose values are redacted (`[REDACTED GH_TOKEN]`, in every JSON spelling) from what it writes, standard output and standard error, standard error cleaned of terminal controls first, before the session, the model or the record sees any of it. **A secret stays on the machine whose environment holds it**: in your config a server with `secret_env` must say `"in": "host"`, and runs on this machine whatever the workspace, executor or box; one that would run in a workspace (this directory's included, where bash runs beside it as its user) is refused. To use a secret another machine holds, have that machine offer the server with `dax workspace --servers`. A value not set, or shorter than 8 bytes (too short to redact without breaking the server's own messages), fails the start. Your file only (a repository must not name your secrets), not for a `url` (its token is `token_env`'s), and none may be the model's key's variable, a `token_env`, an extension's secret, `DAX_WORKSPACE_TOKEN`, `DAX_TUNNEL_TOKEN`, `DAX_SERVERS_WORKSPACE_TOKEN`, `DAX_SERVERS_TUNNEL_TOKEN`, a `token_env` of `workspace` or `servers_workspace`, or one `pass_env` names. The redaction is a backstop: a value the server encodes otherwise (base64, split across messages) passes |
+| `context_window` | the window, in tokens, a model is served at, by model: `{"qwen3.5:9b": 65536}`, for a server that cannot say or says the wrong one; it sizes the default `--compact` budget (three quarters of it). A project's file may only lower one, and to no less than 4096 |
 | `bash_max_output`, `mcp_max_output` | the most bytes of a `bash` call's result (default 30000), and of a result of a tool that is not dax's own (an MCP server's, a sub-agent's, a peer's; default 100000), the model is sent: a longer one is sent as its first and last halves, with how much was left out between them, so the end of a log, where the error is, arrives. The whole is kept with the session, never in the workspace, named in the result by an output id (`out_…`; the session's record maps it to the blob in a `dax.output_kept` entry), and the model reads it with `read_output`. 2048 to 1048576; a project's file may only lower them |
 | `max_turns` | stop each run after this many turns (`[stopped: max_turns]`, exit 3 under `-p`); default none. A project's file may set it only lower than yours |
-| `snapshot_max_bytes` | the most bytes of a run-end snapshot's patch (`-p`'s `-snapshot`) the session keeps; default 8388608 (8 MiB). A patch past it is recorded with its size and no patch, its error `too large`. 1024 to 268435456. Your file only: a repository cannot raise what goes into every session |
-| `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `-max-read-bytes` |
+| `snapshot_max_bytes` | the most bytes of a run-end snapshot's patch (`-p`'s `--snapshot`) the session keeps; default 8388608 (8 MiB). A patch past it is recorded with its size and no patch, its error `too large`. 1024 to 268435456. Your file only: a repository cannot raise what goes into every session |
+| `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |
-| `executor` | `{"command": "docker exec -i box dax execute -root /work"}`: run the tools, and the MCP servers, in `dax execute` started by that command (see below), or `{"url": "http://127.0.0.1:7777"}` in `dax execute -listen` already serving there; one or the other. `command` is a command line, split as a shell splits words (`'…'`, `"…"`, `\`) with nothing expanded (no `$VAR`, `~` or globs), or an array, `["docker", "exec", "-i", "box", "dax", "execute", "-root", "/my work"]`, used exactly; no shell runs either |
+| `executor` | `{"command": "docker exec -i box dax execute --root /work"}`: run the tools, and the MCP servers, in `dax execute` started by that command (see below), or `{"url": "http://127.0.0.1:7777"}` in `dax execute --listen` already serving there; one or the other. `command` is a command line, split as a shell splits words (`'…'`, `"…"`, `\`) with nothing expanded (no `$VAR`, `~` or globs), or an array, `["docker", "exec", "-i", "box", "dax", "execute", "--root", "/my work"]`, used exactly; no shell runs either |
 | `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, which a box host (`dax box serve`, here or over ssh) makes from its own config, `~/.config/dax/box-host.json` on its machine, and relays the session to (see below); `{}` is a local box host's default profile. `host` is `local` or `ssh://[user@]host[:port]`; `profile` names one of the box host's; `mcp` which of its MCP units (each an MCP server the box host runs in a container of its own, with its own files, internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. With `local`, `host_config` names another box host config; with ssh, `project` (the path there) or `checkout` (`{"url", "ref"}`: a repository the box host clones and keeps, within its config's `checkouts.allow`; no credentials in the URL), `remote_dax` (dax there) and `ssh` (more ssh arguments). The image, runtime and internet's ceiling are the box host's. `confine` (`off`, `units`, `workspace`) has the policy take the box's tools as confined where their envelope allows, so a bare ask for them does not ask; `workspace` also has the box host hold the repository's `.git` read-only in the box, the git guard (git that writes then fails there; commit outside it), and claims nothing for the workspace without it (docs/sandbox.md, "Fewer questions in a box"). Not with `executor` (its `pass_env` alone may stay, for the box host's launcher) |
 | `workspace` | `{"url": "https://box.example:7779", "token_env": "DAX_WORKSPACE_TOKEN", "tls_ca": "ca.pem"}`: run the tools here, in a workspace `dax workspace` serves there (see [A served workspace](#a-served-workspace-dax-workspace)). `url` is https, or http to a loopback host, with no user, password, query or fragment; `token_env` names the variable holding its token (default `DAX_WORKSPACE_TOKEN`), which only the workspace is sent and `pass_env` may not name; `tls_ca`, for https, a CA certificate to verify its certificate against in place of the system's. Your file only; not with `executor` or `box` |
-| `workspace.hub` | `{"listen": ":7780", "name": "build", "token_env": "DAX_TUNNEL_TOKEN", "tls_cert": "hub.pem", "tls_key": "hub-key.pem", "wait": "60s"}`, in place of `workspace.url`: host a hub for a workspace that dials in (`dax workspace -connect`, see [A workspace that dials in](#a-workspace-that-dials-in-dax-workspace--connect)), and act in it once it does. `listen` is a loopback address unless `tls_cert` and `tls_key` are given; the upgrade path is `/tunnel`. `name` is the workspace's name and identity, a DNS label; `token_env` the variable holding the one token that enrolls it (default `DAX_TUNNEL_TOKEN`, at least 32 bytes, taken out of the environment before any process starts, and no other credential's variable); `wait` how long to wait for it (default `60s`). Your file only; not with `url`, `executor` or `box` |
+| `workspace.hub` | `{"listen": ":7780", "name": "build", "token_env": "DAX_TUNNEL_TOKEN", "tls_cert": "hub.pem", "tls_key": "hub-key.pem", "wait": "60s"}`, in place of `workspace.url`: host a hub for a workspace that dials in (`dax workspace --connect`, see [A workspace that dials in](#a-workspace-that-dials-in-dax-workspace---connect)), and act in it once it does. `listen` is a loopback address unless `tls_cert` and `tls_key` are given; the upgrade path is `/tunnel`. `name` is the workspace's name and identity, a DNS label; `token_env` the variable holding the one token that enrolls it (default `DAX_TUNNEL_TOKEN`, at least 32 bytes, taken out of the environment before any process starts, and no other credential's variable); `wait` how long to wait for it (default `60s`). Your file only; not with `url`, `executor` or `box` |
 | `servers_workspaces` | `{"github": {"url": "https://gh.example:7781", "token_env": "GH_WS_TOKEN"}}`: more servers workspaces, by name (a DNS label, not `servers`), each as `servers_workspace` with a `token_env` of its own required (a hub's `hub.token_env`); no token, variable, server name, workspace or hub port shared between any two (see [A secret another machine holds](#a-secret-another-machine-holds-servers_workspace)). Your file only |
 | `servers_workspace` | `{"url": "http://127.0.0.1:7781", "token_env": "DAX_SERVERS_WORKSPACE_TOKEN"}`, or `{"hub": {...}}` as `workspace.hub`: a second served workspace, beside wherever the tools act (this directory, `workspace`, an executor or a box), whose offered MCP servers the session connects and nothing else (see [A secret another machine holds](#a-secret-another-machine-holds-servers_workspace)). The same fields as `workspace`, checked the same way, with their own default variables, `DAX_SERVERS_WORKSPACE_TOKEN` and, for a hub, `DAX_SERVERS_TUNNEL_TOKEN` (no other connection's, nor any other credential's). The session refuses one whose grant is more than `servers`: with `read`, `write` or `exec` its servers' secrets are not safe there. Not the session's own workspace, and two hubs need two ports. Your file only |
 | `peers` | remote A2A agents offered as tools, by tool name: `{"reviewer": {"url": "https://…", "relation": "subsession", "token_env": "REVIEWER_TOKEN"}}`; see [Peers](#peers-other-agents-over-a2a). Your file only; a token's variable may not be in `pass_env` |
-| `executor.url` | the `http://` or `https://` URL where `dax execute -listen` serves, in place of `command`; no user, password, query or fragment. Nothing authenticates the session to it yet, so keep it on loopback and tunnel to it. It takes no `pass_env` |
-| `executor.pass_env` | variables, credentials included, that only the command starting the executor is given, by name: `SSH_AUTH_SOCK` for ssh's agent, the token a kubectl credential plugin reads. bash and MCP servers never get them, here or in the sandbox; the model's key may not be one. It may be set without `command`, for a `-executor` given each time |
+| `executor.url` | the `http://` or `https://` URL where `dax execute --listen` serves, in place of `command`; no user, password, query or fragment. Nothing authenticates the session to it yet, so keep it on loopback and tunnel to it. It takes no `pass_env` |
+| `executor.pass_env` | variables, credentials included, that only the command starting the executor is given, by name: `SSH_AUTH_SOCK` for ssh's agent, the token a kubectl credential plugin reads. bash and MCP servers never get them, here or in the sandbox; the model's key may not be one. It may be set without `command`, for a `--executor` given each time |
 | `status` | the terminal client's status line: `{"position": "bottom", "style": "powerline", "segments": ["user", "dir", "git", "model", "context", "cost"], "colors": {"git": "cyan", "context": {"50": "yellow", "80": "red"}}}`; see [The status line](#the-status-line). Your file only |
 | `hooks` | your own PreToolUse and PostToolUse hooks, in Claude Code's settings shape: `{"PreToolUse": [{"matcher": "bash", "hooks": [{"type": "command", "command": "~/bin/no-force-push", "timeout": 10}]}]}`; see [Hooks](#hooks). `matcher` is a regular expression over dax's whole tool name (`bash`, `write|edit`, `mcp__github__.*`; empty or `*` is every tool); `command` a shell command line, run by `/bin/sh -c` as Claude Code runs it (pipes, `&&`, `~` and `$CLAUDE_PROJECT_DIR` work), or an array, the program and its arguments with no shell; a program named by a relative path (`./guard`, `hooks/check`) is the one beside your config file, never the repository's; `timeout` seconds, 60 by default. Other events (`Stop`, `UserPromptSubmit`) are refused by name. Not in a project file: a repository does not add code that runs |
 | `policy` | see below; `policy.default_mode` is the [permission mode](#permission-modes) a session starts in |
@@ -578,9 +588,9 @@ keys somewhere; a repository does not get to make them.)
 
 The one exception is `mcp_servers`: a project may name the servers its
 work needs, but they start only once you have trusted that exact set
-for that project. Run `dax -trust-mcp` after reading them in the
+for that project. Run `dax --trust-mcp` after reading them in the
 project's `.dax/config.json`: it starts them and records the trust in
-`~/.dax/mcp-trust.json`, keyed by the project's workspace (as `-list`
+`~/.dax/mcp-trust.json`, keyed by the project's workspace (as `dax sessions list`
 names it) and a hash of the set, so later sessions start them without
 the flag. A set that changes in any way, a command, a URL, a placement
 or a server more, is untrusted again; until it is trusted, dax starts
@@ -594,42 +604,42 @@ no other account could have written it.
 
 | flag | |
 |---|---|
-| `-provider`, `-model`, `-subagent-model`, `-base-url`, `-api-key-env`, `-think`, `-effort` | override the config |
-| `-show-reasoning` | overrides `show_reasoning`: the terminal client starts with reasoning expanded; `-show-reasoning=false` starts it collapsed |
-| `-api-key-command 'program arg ...'` | overrides `api_key_command`, split as a shell splits words with nothing expanded; `""` turns it off, and `api_key_login` with it |
-| `-api-key-login hint` | overrides `api_key_login` |
-| `-session-header name`, `-client-header name` | override `session_header` and `client_header`; `""` turns one off |
-| `-cache-ttl 5m\|1h`, `-subagent-cache-ttl 5m\|1h` | override `cache_ttl` and `subagent_cache_ttl`; `""` turns one off |
-| `-config path` | the user config file |
-| `-memory dir` | memory directory; `off` or empty disables it |
-| `-executor 'command ...'` | overrides `executor`: the command line that starts `dax execute` where the tools act, split as a shell splits words (`-root "/my work"`) with nothing expanded, or the `http://` or `https://` URL where `dax execute -listen` serves; `""` clears it |
-| `-executor-pass-env NAME,NAME` | overrides `executor.pass_env`; `""` clears it |
-| `-workspace URL` | overrides `workspace.url` (or `workspace.hub`, dialing the URL in its place): the URL where `dax workspace` serves, its token from `$DAX_WORKSPACE_TOKEN` or `workspace.token_env`; `""` clears the config's. Refused with an executor or a box: clear the config's with `-executor ""` or `-box=false` |
-| `-servers-workspace URL` | overrides `servers_workspace.url` (or its `hub`): a `dax workspace` granted servers alone, whose offered MCP servers the session connects beside wherever its tools act, its token from `$DAX_SERVERS_WORKSPACE_TOKEN` or `servers_workspace.token_env`; `""` clears the config's. Stands beside `-workspace`, `-executor` and `-box` |
-| `-box` | run the tools in this project's box (see below), with `box`'s settings or a local box host's default profile; `-box=false` runs here despite the config's `box`. Refused with an executor: clear the config's with `-executor ""` |
-| `-box-host local\|ssh://[user@]host[:port]`, `-box-profile NAME` | with `-box` or a `box` in your config, override `box.host` and `box.profile` |
-| `-box-confine off\|units\|workspace` | with `-box`, `box.confine` for this run |
-| `-box-internet off\|allow\|on` | with `-box`, narrow the profile's internet for this run; `allow` keeps the profile's hosts (or `box.tighten`'s). It is the box's, so it applies to every session in it |
-| `-pricing-file path` | JSON file of model prices for the terminal client's session cost, and for `-max-cost` |
-| `-max-turns N` | overrides `max_turns`; `0` turns it off |
-| `-max-tokens N`, `-max-cost USD` | stop a run before its next model call once the session's model calls have used `N` tokens (input and output) or cost `USD` by the pricing file: stopped, cause `guard`, exit 3 under `-p`. A sub-agent's calls count, and its next call is refused once the limit is reached. A server's compaction counts too, and a resumed session goes on from what its record says it spent. The limits are each session's: `/new` starts from nothing and `/resume` from what that session's record says, as `-resume` does, since a fresh `dax` would too. Under `-max-cost` the pricing file must price the model and the sub-agents' model, or dax does not start; a call to a model it does not price (after `/model`, say) stops the run too |
-| `-mode NAME` | the permission mode to start in: `default`, `acceptEdits`, `dontAsk` or `bypassPermissions` (see [Permission modes](#permission-modes)); over `policy.default_mode` |
-| `-no-policy` | the old name of `-mode bypassPermissions`: every call no deny rule refuses runs without asking. The deny rules hold, and `/mode` can leave it |
-| `-front tui\|repl` | the front end; default `tui` when standard input and output are both terminals and a session is recorded, `repl` otherwise (so `-sessions ""` gives the REPL); `-front tui` without a terminal or a session store is refused; `-p` always prints |
-| `-timeout D` | with `-p`, abort the run after `D` (`12m`, `90s`): it ends aborted, its cause the timeout, on the record and in the end line, so a harness can set it below its own kill |
-| `-trajectory PATH` | with `-p`, write the session as an ATIF trajectory to `PATH` once the run ends (agentsession's export, the RFC 0001 projection), each sub-agent's session embedded and priced by the pricing file when there is one; needs a session store |
-| `-result PATH` | with `-p`, write how the run ended to `PATH` as JSON and exit 0 however it ended (see [Exit status](#exit-status)) |
-| `-snapshot` | with `-p`, in a git work tree, record the workspace's change when the run ends, against the commit it started from, as a snapshot entry the session keeps (see [The workspace a run left](#the-workspace-a-run-left)); on by default, `-snapshot=false` records none |
-| `-v` | the terminal client prints its start lines before it takes the screen and what dax noted during the run after it exits; without it, only the executor's line and warnings before, and warnings that came while it had the screen and the resume command after |
-| `-agents-md-global 'a.md:b.md'` | overrides `agents_md_global`, split on `:` as `PATH` is, so a path may hold a space; `""` clears it |
-| `-bare` | a run that does not depend on your home directory, for an eval or a comparison: leaves out your config (and with it your MCP servers, peers and rules), `~/.dax/AGENTS.md`, `agents_md_global`, skills and memory. The repository's `AGENTS.md` files and `.dax/config.json` stay, as part of the task. `-config`, `-agents-md`, `-agents-md-global`, `-skills` or `-memory` beside it brings that one source back. Your config is not even parsed unless `-config` brings it back, and `~/.dax/mcp-trust.json` is neither read nor written: a project's MCP servers start only with `-trust-mcp`, for that run. The session's header records the run as bare and what it left out (`dax.profile`) |
-| `-agents-md`, `-skills`, `-trust-skills` | the AGENTS.md files (`~/.dax/AGENTS.md`, `agents_md_global` and the repository's chain; an `AGENTS.md` below where the session starts reaches the model, and a sub-agent, the turn after a file tool touches a path in its directory or a `bash` line reads or writes one (`cat svc/main.go`, a redirect), once, as a message the record holds as composed from that file, never as your words), skills, and a skill's `allowed-tools` running unasked until the next message, for skills in `~/.dax/skills` and `skills_dirs` only, never the repository's |
-| `-context-window N` | the start model's window for this run, over `context_window` and what the vendor says; a model `/model` or plan mode switches to takes its own window, the vendor's or `context_window`'s, and the start model this one again; under `dax serve -a2a` the callers stay on the start model, and its budget bounds the one a switch sizes |
-| `-compact N`, `-compact-server` | fold the transcript above N estimated tokens, locally or through the server; without `-compact`, N is three quarters of the model's context window when the vendor reports the window, and sized again from the new model's on a switch of model; with no window known nothing folds for its size until a switch to a model whose window is known, but `/compact` and a context-length refusal still fold. `-compact N` is kept through a switch, and `-compact 0` turns compaction off. Under `dax serve -a2a` the budget a switch sizes is held to the A2A callers' too (see [Serving peers](#serving-peers-dax-serve--a2a)). Every message the record holds as yours (a prompt, a steer, a note with an answer you typed; see [Sessions](#sessions)) up to 8 KiB is kept verbatim through every fold, after the summary, the newest of them up to a quarter of N in all, so the task's exact words outlive it; so is `-p`'s prompt, which claims nobody, and the request a prompt template or an MCP prompt sent, which is composed but is what you chose to send, after `-resume` or a head move too. The compaction entry records what it kept. A longer one, a pasted log, and any other message dax composed are folded like the rest |
-| `-mcp "cmd"` | one more stdio MCP server, as `mcp__cli__<tool>`; split as `-executor` is |
-| `-trust-mcp` | start the MCP servers the project's config names, and trust that set for the project from now on (`~/.dax/mcp-trust.json`) |
-| `-agents` | offer the `explore` and `task` sub-agents (default on; `-agents=false` turns them off) |
-| `-sessions dir`, `-sync append\|response\|never` | the session store (`-sessions ""` disables recording) and when appends are durable |
+| `--provider`, `--model`, `--subagent-model`, `--base-url`, `--api-key-env`, `--think`, `--effort` | override the config |
+| `--show-reasoning` | overrides `show_reasoning`: the terminal client starts with reasoning expanded; `--show-reasoning=false` starts it collapsed |
+| `--api-key-command 'program arg ...'` | overrides `api_key_command`, split as a shell splits words with nothing expanded; `""` turns it off, and `api_key_login` with it |
+| `--api-key-login hint` | overrides `api_key_login` |
+| `--session-header name`, `--client-header name` | override `session_header` and `client_header`; `""` turns one off |
+| `--cache-ttl 5m\|1h`, `--subagent-cache-ttl 5m\|1h` | override `cache_ttl` and `subagent_cache_ttl`; `""` turns one off |
+| `--config path` | the user config file |
+| `--memory dir` | memory directory; `off` or empty disables it |
+| `--executor 'command ...'` | overrides `executor`: the command line that starts `dax execute` where the tools act, split as a shell splits words (`--root "/my work"`) with nothing expanded, or the `http://` or `https://` URL where `dax execute --listen` serves; `""` clears it |
+| `--executor-pass-env NAME,NAME` | overrides `executor.pass_env`; `""` clears it |
+| `--workspace URL` | overrides `workspace.url` (or `workspace.hub`, dialing the URL in its place): the URL where `dax workspace` serves, its token from `$DAX_WORKSPACE_TOKEN` or `workspace.token_env`; `""` clears the config's. Refused with an executor or a box: clear the config's with `--executor ""` or `--box=false` |
+| `--servers-workspace URL` | overrides `servers_workspace.url` (or its `hub`): a `dax workspace` granted servers alone, whose offered MCP servers the session connects beside wherever its tools act, its token from `$DAX_SERVERS_WORKSPACE_TOKEN` or `servers_workspace.token_env`; `""` clears the config's. Stands beside `--workspace`, `--executor` and `--box` |
+| `--box` | run the tools in this project's box (see below), with `box`'s settings or a local box host's default profile; `--box=false` runs here despite the config's `box`. Refused with an executor: clear the config's with `--executor ""` |
+| `--box-host local\|ssh://[user@]host[:port]`, `--box-profile NAME` | with `--box` or a `box` in your config, override `box.host` and `box.profile` |
+| `--box-confine off\|units\|workspace` | with `--box`, `box.confine` for this run |
+| `--box-internet off\|allow\|on` | with `--box`, narrow the profile's internet for this run; `allow` keeps the profile's hosts (or `box.tighten`'s). It is the box's, so it applies to every session in it |
+| `--pricing-file path` | JSON file of model prices for the terminal client's session cost, and for `--max-cost` |
+| `--max-turns N` | overrides `max_turns`; `0` turns it off |
+| `--max-tokens N`, `--max-cost USD` | stop a run before its next model call once the session's model calls have used `N` tokens (input and output) or cost `USD` by the pricing file: stopped, cause `guard`, exit 3 under `-p`. A sub-agent's calls count, and its next call is refused once the limit is reached. A server's compaction counts too, and a resumed session goes on from what its record says it spent. The limits are each session's: `/new` starts from nothing and `/resume` from what that session's record says, as `--resume` does, since a fresh `dax` would too. Under `--max-cost` the pricing file must price the model and the sub-agents' model, or dax does not start; a call to a model it does not price (after `/model`, say) stops the run too |
+| `--mode NAME` | the permission mode to start in: `default`, `acceptEdits`, `dontAsk` or `bypassPermissions` (see [Permission modes](#permission-modes)); over `policy.default_mode` |
+| `--no-policy` | the old name of `--mode bypassPermissions`: every call no deny rule refuses runs without asking. The deny rules hold, and `/mode` can leave it |
+| `--front tui\|repl` | the front end; default `tui` when standard input and output are both terminals and a session is recorded, `repl` otherwise (so `--sessions ""` gives the REPL); `--front tui` without a terminal or a session store is refused; `-p` always prints |
+| `--timeout D` | with `-p`, abort the run after `D` (`12m`, `90s`): it ends aborted, its cause the timeout, on the record and in the end line, so a harness can set it below its own kill |
+| `--trajectory PATH` | with `-p`, write the session as an ATIF trajectory to `PATH` once the run ends (agentsession's export, the RFC 0001 projection), each sub-agent's session embedded and priced by the pricing file when there is one; needs a session store |
+| `--result PATH` | with `-p`, write how the run ended to `PATH` as JSON and exit 0 however it ended (see [Exit status](#exit-status)) |
+| `--snapshot` | with `-p`, in a git work tree, record the workspace's change when the run ends, against the commit it started from, as a snapshot entry the session keeps (see [The workspace a run left](#the-workspace-a-run-left)); on by default, `--snapshot=false` records none |
+| `-v`, `--verbose` | the terminal client prints its start lines before it takes the screen and what dax noted during the run after it exits; without it, only the executor's line and warnings before, and warnings that came while it had the screen and the resume command after |
+| `--agents-md-global 'a.md:b.md'` | overrides `agents_md_global`, split on `:` as `PATH` is, so a path may hold a space; `""` clears it |
+| `--bare` | a run that does not depend on your home directory, for an eval or a comparison: leaves out your config (and with it your MCP servers, peers and rules), `~/.dax/AGENTS.md`, `agents_md_global`, skills and memory. The repository's `AGENTS.md` files and `.dax/config.json` stay, as part of the task. `--config`, `--agents-md`, `--agents-md-global`, `--skills` or `--memory` beside it brings that one source back. Your config is not even parsed unless `--config` brings it back, and `~/.dax/mcp-trust.json` is neither read nor written: a project's MCP servers start only with `--trust-mcp`, for that run. The session's header records the run as bare and what it left out (`dax.profile`) |
+| `--agents-md`, `--skills`, `--trust-skills` | the AGENTS.md files (`~/.dax/AGENTS.md`, `agents_md_global` and the repository's chain; an `AGENTS.md` below where the session starts reaches the model, and a sub-agent, the turn after a file tool touches a path in its directory or a `bash` line reads or writes one (`cat svc/main.go`, a redirect), once, as a message the record holds as composed from that file, never as your words), skills, and a skill's `allowed-tools` running unasked until the next message, for skills in `~/.dax/skills` and `skills_dirs` only, never the repository's |
+| `--context-window N` | the start model's window for this run, over `context_window` and what the vendor says; a model `/model` or plan mode switches to takes its own window, the vendor's or `context_window`'s, and the start model this one again; under `dax serve --a2a` the callers stay on the start model, and its budget bounds the one a switch sizes |
+| `--compact N`, `--compact-server` | fold the transcript above N estimated tokens, locally or through the server; without `--compact`, N is three quarters of the model's context window when the vendor reports the window, and sized again from the new model's on a switch of model; with no window known nothing folds for its size until a switch to a model whose window is known, but `/compact` and a context-length refusal still fold. `--compact N` is kept through a switch, and `--compact 0` turns compaction off. Under `dax serve --a2a` the budget a switch sizes is held to the A2A callers' too (see [Serving peers](#serving-peers-dax-serve---a2a)). Every message the record holds as yours (a prompt, a steer, a note with an answer you typed; see [Sessions](#sessions)) up to 8 KiB is kept verbatim through every fold, after the summary, the newest of them up to a quarter of N in all, so the task's exact words outlive it; so is `-p`'s prompt, which claims nobody, and the request a prompt template or an MCP prompt sent, which is composed but is what you chose to send, after `--resume` or a head move too. The compaction entry records what it kept. A longer one, a pasted log, and any other message dax composed are folded like the rest |
+| `--mcp "cmd"` | one more stdio MCP server, as `mcp__cli__<tool>`; split as `--executor` is |
+| `--trust-mcp` | start the MCP servers the project's config names, and trust that set for the project from now on (`~/.dax/mcp-trust.json`) |
+| `--agents` | offer the `explore` and `task` sub-agents (default on; `--agents=false` turns them off) |
+| `--sessions dir`, `--sync append\|response\|never` | the session store (`--sessions ""` disables recording) and when appends are durable |
 
 ## Tools
 
@@ -682,24 +692,24 @@ server writes.
 ## The tools in a sandbox: `dax execute`
 
 `dax execute` serves dax's tools over MCP on its standard input and
-output, or over HTTP with `-listen`, from inside the place they should
+output, or over HTTP with `--listen`, from inside the place they should
 act: a container, a VM, another host. It runs no model, no policy and
 no session. A session elsewhere decides each call under its own policy
-and sends it there to run: start that session with `-executor` (or
+and sends it there to run: start that session with `--executor` (or
 `"executor"` in your config) set to the command that starts `dax
 execute`, or to the URL where it listens.
 
 ```sh
-dax -executor "docker exec -i box dax execute -root /work -kind container -ref $(docker inspect -f '{{.Image}}' box) -instance $(docker inspect -f '{{.Id}}' box) -project box"
+dax --executor "docker exec -i box dax execute --root /work --kind container --ref $(docker inspect -f '{{.Image}}' box) --instance $(docker inspect -f '{{.Id}}' box) --project box"
 ```
 
 ```sh
-docker exec -i box dax execute -root /work -kind container -ref sha256:<image digest> -instance <container ID> -project box
-ssh build-host dax execute -root /home/me/src/app
-kubectl exec -i pod/agent -- dax execute -root /work -kind container -ref sha256:<image digest> -instance <pod UID> -project pod/agent
+docker exec -i box dax execute --root /work --kind container --ref sha256:<image digest> --instance <container ID> --project box
+ssh build-host dax execute --root /home/me/src/app
+kubectl exec -i pod/agent -- dax execute --root /work --kind container --ref sha256:<image digest> --instance <pod UID> --project pod/agent
 ```
 
-`-box` does all of that for one project. It starts a box host, `dax
+`--box` does all of that for one project. It starts a box host, `dax
 box serve`: this dax as a child, or the dax on another machine over
 ssh. The box host makes, or reuses, a container named for the project
 (`dax-<base>-<hash>`) from a profile of its own config, under the
@@ -730,10 +740,10 @@ and then only HTTP and HTTPS through its sidecar's proxy, never the
 box host's machine or a private network.
 
 ```sh
-dax -box                               # this directory's box, made on first use
-dax -box -box-profile big              # another of the box host's profiles
-dax -box -box-internet=off             # this run, no internet whatever the profile gives
-dax -box -box-host ssh://me@build-host # the box on another machine
+dax --box                               # this directory's box, made on first use
+dax --box --box-profile big              # another of the box host's profiles
+dax --box --box-internet=off             # this run, no internet whatever the profile gives
+dax --box --box-host ssh://me@build-host # the box on another machine
 dax box status                         # the box, its units and its checkout, through the box host
 dax box pull                           # the box host's checkout's head into dax-box/<repository> here
 dax box down
@@ -751,12 +761,12 @@ runs in it, anyone who can start it can run whatever its tools run,
 which is no more than anyone who can already `docker exec` or `ssh`
 there.
 
-With `-listen` it is a server instead, started once and left running,
+With `--listen` it is a server instead, started once and left running,
 which sessions connect to by URL:
 
 ```sh
-dax execute -listen 127.0.0.1:7777 -root ~/src/app -kind remote -ref build-host   # there
-dax -executor http://127.0.0.1:7777                                                # here
+dax execute --listen 127.0.0.1:7777 --root ~/src/app --kind remote --ref build-host   # there
+dax --executor http://127.0.0.1:7777                                                # here
 ```
 
 It speaks MCP's streamable HTTP transport, and each client is a session
@@ -764,7 +774,7 @@ of its own, with its own processes, over the one workspace. **Nothing
 authenticates a client yet**: whoever reaches the address runs the
 tools. So it listens on a loopback address only (`127.0.0.1`, `::1`,
 `localhost`), and another machine reaches it through a tunnel, `ssh -o ExitOnForwardFailure=yes -L
-7777:127.0.0.1:7777 build-host`; `-insecure-no-auth` takes any address,
+7777:127.0.0.1:7777 build-host`; `--insecure-no-auth` takes any address,
 and says on standard error that anyone who can reach it can run
 commands. A request from a web page is refused (another origin, or a
 host name other than the loopback address it reached). A session that
@@ -774,15 +784,15 @@ closed. A signal stops it, and every session's processes with it.
 
 | Flag | Default | |
 |---|---|---|
-| `-root` | the current directory | where the tools act |
-| `-max-read-bytes` | 2 MiB | the most a session's `max_read_bytes` may be: each session's tools read what its config says, up to this; a dax older than the setting sends none and gets this |
-| `-pass-env` | none | comma-separated variables to pass to commands though they look like credentials, as `pass_env` |
-| `-kind` | `remote` | the workspace's kind as the session records it: `local`, `container` or `remote` |
-| `-ref` | this host's name | the workspace's ref as the session records it. With `-kind container` it is required and is the digest of the image the container runs, `sha256:<64 hex>` (`docker inspect -f '{{.Image}}' <container>`), never the container's name or ID, which go in `-instance` (agentworkspace RFC 0001 §12); otherwise a host's name. With `-kind` and `-root` it is the project's identity for `-list` and memory unless `-project` names one, which a container needs: give a name that outlives a rebuilt image |
-| `-project` | the ref | the project's identity, for `-list`, memory, the MCP trust, saved grants and the header's `dax:workspace`, when `-ref` is not it: the box host passes a box's name here and the image's digest as `-ref`, so a rebuilt image is on the record and the project stays one |
-| `-host`, `-instance` | none | the machine the workspace is on and its file system's instance (a container's ID), which the session's env entry records beside kind and ref (`workspace.host`, `workspace.instance`), so a restart into a new file system is on the record; not part of the project's identity |
-| `-listen` | none: standard input and output | serve over HTTP at this address, a loopback one unless `-insecure-no-auth`; the address is printed on standard error |
-| `-insecure-no-auth` | off | with `-listen`, take an address that is not loopback; nothing authenticates a client |
+| `--root` | the current directory | where the tools act |
+| `--max-read-bytes` | 2 MiB | the most a session's `max_read_bytes` may be: each session's tools read what its config says, up to this; a dax older than the setting sends none and gets this |
+| `--pass-env` | none | comma-separated variables to pass to commands though they look like credentials, as `pass_env` |
+| `--kind` | `remote` | the workspace's kind as the session records it: `local`, `container` or `remote` |
+| `--ref` | this host's name | the workspace's ref as the session records it. With `--kind container` it is required and is the digest of the image the container runs, `sha256:<64 hex>` (`docker inspect -f '{{.Image}}' <container>`), never the container's name or ID, which go in `--instance` (agentworkspace RFC 0001 §12); otherwise a host's name. With `--kind` and `--root` it is the project's identity for `dax sessions list` and memory unless `--project` names one, which a container needs: give a name that outlives a rebuilt image |
+| `--project` | the ref | the project's identity, for `dax sessions list`, memory, the MCP trust, saved grants and the header's `dax:workspace`, when `--ref` is not it: the box host passes a box's name here and the image's digest as `--ref`, so a rebuilt image is on the record and the project stays one |
+| `--host`, `--instance` | none | the machine the workspace is on and its file system's instance (a container's ID), which the session's env entry records beside kind and ref (`workspace.host`, `workspace.instance`), so a restart into a new file system is on the record; not part of the project's identity |
+| `--listen` | none: standard input and output | serve over HTTP at this address, a loopback one unless `--insecure-no-auth`; the address is printed on standard error |
+| `--insecure-no-auth` | off | with `--listen`, take an address that is not loopback; nothing authenticates a client |
 
 It reads no config file: the sandbox holds the files it would read,
 and the policy is the session's. Commands get its environment with
@@ -836,9 +846,9 @@ started is refused; a write is at most 1 MiB and a read's reply at most
 64 KiB; standard error it holds unread is bounded, and past the bound
 dropped. When the session's connection closes, or a signal stops `dax
 execute`, every process it started for the session ends with it. A
-session started with `-executor` runs its MCP servers this way.
+session started with `--executor` runs its MCP servers this way.
 
-With `-executor`, the session starts the command with this machine's
+With `--executor`, the session starts the command with this machine's
 environment less its credentials, but those `pass_env` and
 `executor.pass_env` name, and never the model's key's variable, so the
 key stays here. What the command and `dax execute` write to standard
@@ -854,13 +864,13 @@ gone) the call is blocked, never allowed. The banner and the record name
 the executor's workspace, and the model is told its root.
 
 The MCP servers run in the sandbox too: every command in your config's
-`mcp_servers` (but those with `"in": "host"`), `-mcp` and `/mcp add`
+`mcp_servers` (but those with `"in": "host"`), `--mcp` and `/mcp add`
 starts in `dax execute`, at its root and with the environment its
 commands get, never on this machine. A server with `"in": "host"` or a
 `url` is called independently of the sandbox, from this machine.
 Which servers start is said here: the executor keeps no list and reads
 no config, a box host offers its units, and a project's
-`.dax/config.json` names servers only you have trusted (`-trust-mcp`). Their tools are `mcp__<name>__<tool>` as anywhere, decided here by
+`.dax/config.json` names servers only you have trusted (`--trust-mcp`). Their tools are `mcp__<name>__<tool>` as anywhere, decided here by
 name under your rules (they ask by default; an MCP server's tools make
 no claim of what they would touch), and recorded here. Their standard
 error comes back cleaned, and `/mcp remove`, the session's end or the
@@ -890,12 +900,12 @@ where it runs.
 
 An executor at a URL is already running, so nothing here starts it:
 no environment goes to it, `executor.pass_env` and
-`-executor-pass-env` do not apply (naming either with a URL is an
+`--executor-pass-env` do not apply (naming either with a URL is an
 error), and no standard error comes back; it is on the terminal where
-`dax execute -listen` runs. The URL carries no user or password, since
+`dax execute --listen` runs. The URL carries no user or password, since
 the executor takes no credential yet.
 
-What `-executor` does not do yet:
+What `--executor` does not do yet:
 
 - A `unix:` address is refused.
 - No restart of a call that ran over a broken connection: dax connects
@@ -916,7 +926,7 @@ captured. Logs and errors go to standard error.
 `dax workspace` serves a directory, whole, over HTTP: its files, its
 writes, its environment, its commands and its long-lived processes,
 each crossing the wire on its own (agentworkspace's `remote`). A
-session started with `-workspace` (or `"workspace"` in your config)
+session started with `--workspace` (or `"workspace"` in your config)
 acts in it, while its tools, their checks and the policy run here.
 `dax execute` cuts at the tool calls, so the tools run where they act;
 this cuts at the primitives, so the tools run here and only what they
@@ -924,32 +934,32 @@ touch is there. [docs/sandbox.md](docs/sandbox.md#a-served-workspace-dax-workspa
 compares the two.
 
 ```sh
-dax workspace -dir ~/src/app                    # there
+dax workspace --dir ~/src/app                    # there
 # dax workspace: serving /home/me/src/app at http://127.0.0.1:7779
 # token: /home/me/.dax/serve/workspace-7779-1a2b3c4d.token
-# connect: DAX_WORKSPACE_TOKEN="$(cat /home/me/.dax/serve/workspace-7779-1a2b3c4d.token)" dax -workspace http://127.0.0.1:7779
+# connect: DAX_WORKSPACE_TOKEN="$(cat /home/me/.dax/serve/workspace-7779-1a2b3c4d.token)" dax --workspace http://127.0.0.1:7779
 
 ssh -N -o ExitOnForwardFailure=yes -L 7779:127.0.0.1:7779 build-host &      # here
-DAX_WORKSPACE_TOKEN=... dax -workspace http://127.0.0.1:7779
+DAX_WORKSPACE_TOKEN=... dax --workspace http://127.0.0.1:7779
 ```
 
 | `dax workspace` flag | |
 |---|---|
-| `-dir DIR` | the directory to serve; default the current one |
-| `-listen ADDR` | where to serve; default `127.0.0.1:7779`, port 0 picks one. A loopback address unless `-tls-cert` and `-tls-key` are given |
-| `-tls-cert FILE`, `-tls-key FILE` | serve HTTPS with this certificate and key (PEM); then `-listen` may be any address |
-| `-pass-env NAME,NAME` | credential-looking variables the workspace's commands keep anyway, as `dax execute`'s; not a served server's `secret_env` |
-| `-scopes read,write,exec` | what the token's holder may do here, the same at an address and through a hub: `read` the files, `write` them, `exec` commands (bash and the session's own MCP servers), `servers` the MCP servers `-servers` offers. Default `read,write,exec`, and `servers` too with `-servers`. `write` and `exec` need `read`: the session must read the project's rules where it acts. Without `exec`, bash and every command fail as forbidden, and the session's own MCP servers run on its machine; without `read`, every file tool fails as forbidden, the project's `AGENTS.md`, skills and config are not read, and the session is told the directory's last name alone |
-| `-servers FILE` | MCP servers to offer the session, in your config's shape, `{"mcp_servers": {"<name>": {...}}}` (see [Offering MCP servers](#offering-mcp-servers-dax-workspace--servers)) |
+| `--dir DIR` | the directory to serve; default the current one |
+| `--listen ADDR` | where to serve; default `127.0.0.1:7779`, port 0 picks one. A loopback address unless `--tls-cert` and `--tls-key` are given |
+| `--tls-cert FILE`, `--tls-key FILE` | serve HTTPS with this certificate and key (PEM); then `--listen` may be any address |
+| `--pass-env NAME,NAME` | credential-looking variables the workspace's commands keep anyway, as `dax execute`'s; not a served server's `secret_env` |
+| `--scopes read,write,exec` | what the token's holder may do here, the same at an address and through a hub: `read` the files, `write` them, `exec` commands (bash and the session's own MCP servers), `servers` the MCP servers `--servers` offers. Default `read,write,exec`, and `servers` too with `--servers`. `write` and `exec` need `read`: the session must read the project's rules where it acts. Without `exec`, bash and every command fail as forbidden, and the session's own MCP servers run on its machine; without `read`, every file tool fails as forbidden, the project's `AGENTS.md`, skills and config are not read, and the session is told the directory's last name alone |
+| `--servers FILE` | MCP servers to offer the session, in your config's shape, `{"mcp_servers": {"<name>": {...}}}` (see [Offering MCP servers](#offering-mcp-servers-dax-workspace---servers)) |
 
 It reads no config. Every request needs its one token, whose holder may
-do what `-scopes` grants, by default read and write the directory and
+do what `--scopes` grants, by default read and write the directory and
 run any command as its user there:
-`$DAX_WORKSPACE_TOKEN` (at least 32 bytes, and not one `-pass-env`
+`$DAX_WORKSPACE_TOKEN` (at least 32 bytes, and not one `--pass-env`
 may name), or one it makes and writes to a file only you can read
 under `~/.dax/serve`, removed when it stops; it prints the file's path,
 never the token.
-Authentication is always on: there is no `-insecure-no-auth`. Without
+Authentication is always on: there is no `--insecure-no-auth`. Without
 TLS it listens on loopback only, and another machine tunnels to it.
 A request from a web page is refused. A signal stops it, and every
 process a session started in it ends first.
@@ -962,20 +972,20 @@ prints or records it. The URL is https, verified against the system's roots or
 `workspace.tls_ca`, or http to a loopback host; only your config and
 the flags can name it, never a project's, and not beside an executor
 or a box. The session's header records the workspace as `remote`, the
-URL as its ref and the served root, and `-list -workspace URL` lists
+URL as its ref and the served root, and `dax sessions list --workspace URL` lists
 its sessions without connecting. The project's `AGENTS.md`,
 `.dax/skills` and `.dax/config.json` are the served directory's, read
 through it; your MCP servers start there, through the workspace (a
 token without `exec` cannot start them, and then your own run here and
 the project's not at all). The servers the workspace offers of its
-own (`-servers`) are connected beside yours, as a box host's units
+own (`--servers`) are connected beside yours, as a box host's units
 are. A workspace that offers servers alone is better a servers
 workspace beside the session's own (`servers_workspace`, below).
 
-### Offering MCP servers: `dax workspace -servers`
+### Offering MCP servers: `dax workspace --servers`
 
 An MCP server can run where the workspace is and be offered from
-there: `-servers FILE` names them in your config's own shape, each a
+there: `--servers FILE` names them in your config's own shape, each a
 command run in the served directory, at its root and with its
 environment. A session that dials the workspace, or whose hub it dials,
 connects each one it is granted (`servers`) beside its own, as
@@ -1004,7 +1014,7 @@ the directory (and `/proc` too, with `/` served), `dax workspace`
 refuses to offer a secret-holding server under a grant with `exec`,
 `write` or `read`, and refuses to offer it beside any other server,
 which would run as its user beside it: serve it alone, from a
-`-servers` file and a `dax workspace` of its own, with `-scopes
+`--servers` file and a `dax workspace` of its own, with `--scopes
 servers`, as the box host gives each unit a container of its own.
 
 On the host that holds the token, `~/gh-servers.json`:
@@ -1018,7 +1028,7 @@ On the host that holds the token, `~/gh-servers.json`:
 ```
 
 ```sh
-GITHUB_PERSONAL_ACCESS_TOKEN=... dax workspace -dir ~/empty -listen 127.0.0.1:7781 -servers ~/gh-servers.json -scopes servers
+GITHUB_PERSONAL_ACCESS_TOKEN=... dax workspace --dir ~/empty --listen 127.0.0.1:7781 --servers ~/gh-servers.json --scopes servers
 # dax workspace: serving /home/me/empty at http://127.0.0.1:7781, which may servers
 # dax workspace: offers MCP server gh: GitHub, as me (given $GITHUB_PERSONAL_ACCESS_TOKEN, redacted from its output)
 ```
@@ -1027,7 +1037,7 @@ Its start line says how to reach it: since the grant is servers
 alone, as a servers workspace (below). The same entry, with
 `"in": "host"` added, in your own config's `mcp_servers` runs the
 server on your machine beside the session instead, with the token from
-your environment and the same redaction; and `-connect` offers it
+your environment and the same redaction; and `--connect` offers it
 through a hub just the same.
 
 #### A secret another machine holds: `servers_workspace`
@@ -1035,16 +1045,16 @@ through a hub just the same.
 A session's tools act in one workspace, and a secret holder is offered
 only under a grant of `servers` alone, so the workspace that offers it
 is not one the tools can act in. `servers_workspace` (or
-`-servers-workspace URL`) connects it as a second workspace beside the
+`--servers-workspace URL`) connects it as a second workspace beside the
 session's own, for its offered servers alone:
 
 ```sh
-DAX_SERVERS_WORKSPACE_TOKEN="$(cat ~/.dax/serve/workspace-7781-....token)" dax -servers-workspace http://127.0.0.1:7781
+DAX_SERVERS_WORKSPACE_TOKEN="$(cat ~/.dax/serve/workspace-7781-....token)" dax --servers-workspace http://127.0.0.1:7781
 ```
 
 or in your config `{"servers_workspace": {"url": "http://127.0.0.1:7781"}}`,
 or `{"servers_workspace": {"hub": {"listen": "127.0.0.1:7781", "name": "gh"}}}`
-for a host that dials in with `dax workspace -connect` (its token from
+for a host that dials in with `dax workspace --connect` (its token from
 `$DAX_SERVERS_TUNNEL_TOKEN` here, `$DAX_TUNNEL_TOKEN` there). The
 session gets `mcp__gh__*` as from any workspace that offers it, through
 the same path, names, rules, restarts and redaction, while the file
@@ -1063,30 +1073,30 @@ project's config and `AGENTS.md` are not the session's.
   session's workspace offers or that is a box host's unit is refused, as
   between any two servers; `/mcp add` cannot take one either.
 - **Trust.** Like the servers the session's own workspace offers, its
-  servers start without `-trust-mcp`: that trust is for servers a
+  servers start without `--trust-mcp`: that trust is for servers a
   project's config names, and only your config and the flags name a
   servers workspace. A project's trust stays keyed on the session's own
   workspace, where its servers run.
 - **The record.** The session's header records it as
   `dax:servers_workspace`, by its identity (a URL as `workspace`'s is
   normalised, a hub's workspace by its name) and the servers it
-  offered, never its token; `-list` ends a session's line with
+  offered, never its token; `dax sessions list` ends a session's line with
   `servers remote <identity>`, and every front's start line says
   `servers: ... · its servers alone`, with or without `-v`. The header
-  keeps the one the session started with: `-resume` with another, or
+  keeps the one the session started with: `--resume` with another, or
   none, says so in a warning, as for the workspace.
 - **A drop** is a server that stopped: the next call to one of its
   tools tries to start it again, with the same warning and
   `dax.mcp.restart` entry as any server's, and fails until the
   workspace is back. The session, and its own workspace, go on, and
   the exit waits on it no longer than on a hub's (3 seconds). Through a
-  hub, "back" means the same `dax workspace -connect` run reconnecting:
+  hub, "back" means the same `dax workspace --connect` run reconnecting:
   the hub holds to the first instance that enrolled, so a restarted run
   is refused (403) for the rest of the session; start the session again
   to take a new one.
 - **Through a hub,** the session prints what to run on the servers'
   host, with the grant it needs: `DAX_TUNNEL_TOKEN=... dax workspace
-  -connect <url> -scopes servers -servers FILE`.
+  --connect <url> --scopes servers --servers FILE`.
 - **Several.** `dax workspace` offers a secret holder alone, so two
   servers that each hold a secret need two `dax workspace` processes.
   `servers_workspaces` names more, by name, each as `servers_workspace`
@@ -1099,7 +1109,7 @@ project's config and `AGENTS.md` are not the session's.
   }
   ```
 
-  A name is a DNS label, the one the record, `-list` and messages give
+  A name is a DNS label, the one the record, `dax sessions list` and messages give
   it (`servers_workspace` goes by `servers` beside them). Each names its
   own `token_env` (a hub's `hub.token_env`): no default variable is
   shared, and no two connections may hold one token or one variable. No
@@ -1107,15 +1117,15 @@ project's config and `AGENTS.md` are not the session's.
   two hubs take one port. The header records them under
   `dax:servers_workspaces` as an object by name, and
   `servers_workspace` beside them keeps its own form under
-  `dax:servers_workspace`, which a dax that knows only one reads; `-list` ends a line with `servers
+  `dax:servers_workspace`, which a dax that knows only one reads; `dax sessions list` ends a line with `servers
   <name>=<identity>` for each, and the start line names each.
-  `-servers-workspace` replaces `servers_workspace` alone.
+  `--servers-workspace` replaces `servers_workspace` alone.
 
-### A workspace that dials in: `dax workspace -connect`
+### A workspace that dials in: `dax workspace --connect`
 
 A host behind NAT or a firewall, which the session cannot dial, dials
 the session instead. The session hosts a hub (`workspace.hub` in your
-config), and `dax workspace -connect` on the workspace's host dials out
+config), and `dax workspace --connect` on the workspace's host dials out
 to it over a WebSocket, serving the directory through that connection
 (agentworkspace's `tunnel`, which carries `remote` unchanged). From
 there it is a served workspace like any other: the tools, their checks
@@ -1135,53 +1145,53 @@ On the session's machine, `build.example` with a certificate, in
 ```sh
 export DAX_TUNNEL_TOKEN="$(openssl rand -base64 32)"   # here, and the same value there
 dax
-# workspace.hub: waiting up to 1m0s for workspace build at wss://build.example:7780/tunnel; on its host run: DAX_TUNNEL_TOKEN=... dax workspace -connect wss://build.example:7780/tunnel -name build
+# workspace.hub: waiting up to 1m0s for workspace build at wss://build.example:7780/tunnel; on its host run: DAX_TUNNEL_TOKEN=... dax workspace --connect wss://build.example:7780/tunnel --name build
 ```
 
 On the host behind NAT:
 
 ```sh
-DAX_TUNNEL_TOKEN=... dax workspace -dir ~/src/app -connect wss://build.example:7780/tunnel -name build
+DAX_TUNNEL_TOKEN=... dax workspace --dir ~/src/app --connect wss://build.example:7780/tunnel --name build
 # dax workspace: serving /home/me/src/app to the hub at wss://build.example:7780/tunnel, which may read, write, exec
 ```
 
-| `dax workspace -connect` flag | |
+| `dax workspace --connect` flag | |
 |---|---|
-| `-connect URL` | dial the session's hub at this URL in place of `-listen`: `wss://`, or `ws://` to a loopback host alone, no user, password, query or fragment. Not with `-listen`, `-tls-cert` or `-tls-key` |
-| `-name NAME` | the workspace's name the hub enrolls (its `name`; the hub's waiting line gives the whole command). Required with `-connect`: the proof is bound to it |
-| `-tls-ca FILE` | for a `wss://` hub, a CA certificate (PEM) to verify the hub's certificate against, in place of the system's roots, as `workspace.tls_ca` and `attach -tls-ca` do; refused with `ws://` |
-| `-dir`, `-pass-env`, `-scopes`, `-servers` | as without `-connect`; `-scopes` is the grant the hub's session gets |
+| `--connect URL` | dial the session's hub at this URL in place of `--listen`: `wss://`, or `ws://` to a loopback host alone, no user, password, query or fragment. Not with `--listen`, `--tls-cert` or `--tls-key` |
+| `--name NAME` | the workspace's name the hub enrolls (its `name`; the hub's waiting line gives the whole command). Required with `--connect`: the proof is bound to it |
+| `--tls-ca FILE` | for a `wss://` hub, a CA certificate (PEM) to verify the hub's certificate against, in place of the system's roots, as `workspace.tls_ca` and `attach --tls-ca` do; refused with `ws://` |
+| `--dir`, `--pass-env`, `--scopes`, `--servers` | as without `--connect`; `--scopes` is the grant the hub's session gets |
 
 The token is `$DAX_TUNNEL_TOKEN` at both ends, at least 32 bytes, and
-neither end sends it: `dax workspace -connect` asks the hub for a
+neither end sends it: `dax workspace --connect` asks the hub for a
 nonce, and its upgrade carries an HMAC under the token of the name,
 that nonce and the run's id, which the hub takes only for a nonce it
 issued within 30 seconds, once; the hub's answer carries its own HMAC
-of them, which `-connect` checks before it serves anything. A hub that
+of them, which `--connect` checks before it serves anything. A hub that
 cannot answer, at the first dial or after a drop, is not the session's:
-`-connect` serves it nothing and stops, saying so, and so it does after
+`--connect` serves it nothing and stops, saying so, and so it does after
 three upgrades in a row taken and dropped unanswered, which no hub
 does; a hub not up yet, or answering 5xx, 429 or 408 for a while, is
 dialled again ([Proving the hub](docs/sandbox.md#proving-the-hub) has
 the wire and what it does and does not prove).
-`-connect` takes the token out of its environment before it starts
-anything, never prints it, and refuses `-pass-env` naming it; the hub
+`--connect` takes the token out of its environment before it starts
+anything, never prints it, and refuses `--pass-env` naming it; the hub
 takes the one token from `workspace.hub.token_env` and refuses any
 other. The
-hub holds its workspace to the first `dax workspace -connect` run that
+hub holds its workspace to the first `dax workspace --connect` run that
 connects: another, on another host or in another directory, is refused
 for the session's life and stops, saying the workspace is held. The
 host dials again whenever the connection drops, and a session's
 processes there outlive a drop shorter than their lease; it stops at
 once on what no redial would change (a token refused, a hub that fails
-the proof, a certificate `-tls-ca` does not verify, no hub at the
+the proof, a certificate `--tls-ca` does not verify, no hub at the
 path). The session shows the
 hub's connects, drops and refusals among its warnings, and a request
 made while the host is away fails after 10 seconds.
 
 Without a certificate the hub listens on loopback only, and the host
 reaches it through a tunnel of its own (`ssh -o ExitOnForwardFailure=yes -R 7780:127.0.0.1:7780 host`, then
-`-connect ws://127.0.0.1:7780/tunnel -name build` there). Over `ws://`
+`--connect ws://127.0.0.1:7780/tunnel --name build` there). Over `ws://`
 the hub's proof is what keeps a user of the workspace's host who binds
 that port first from getting the workspace: nothing is served to them,
 and the upgrade they capture is over a nonce they made up, which the
@@ -1192,14 +1202,14 @@ sit in the middle of a plain connection (so give each session's hub
 its own token, or name), and one who fetched nonces from the hub while
 the forward was up and takes the port after a drop can replay up to
 three upgrades, each within its nonce's 30 seconds. The token is not
-exposed: after `-connect` stops at a hub that failed the proof, wait 30
+exposed: after `--connect` stops at a hub that failed the proof, wait 30
 seconds, or restart the session's hub, before bringing the forward
 back, and rotate the token only if it may have leaked some other way. Where the hub
 is reachable other than through the forward, give it a certificate and
-dial `wss://` with `-tls-ca`. `-connect` says so on standard error
+dial `wss://` with `--tls-ca`. `--connect` says so on standard error
 whenever it dials `ws://`. The session's record names
 the workspace `remote` at `http://build.tunnel.invalid`, and
-`-list` with the config's hub lists its sessions without listening.
+`dax sessions list` with the config's hub lists its sessions without listening.
 If the workspace does not connect within `wait`, the session stops,
 saying the command to run on its host. [docs/sandbox.md](docs/sandbox.md#a-workspace-that-dials-in)
 has who dials whom, scopes and the limits.
@@ -1374,11 +1384,11 @@ Your answer is recorded in the session as a person's.
 ### Permission modes
 
 A mode is the same rules made stricter or looser as a whole, which you
-pick at start (`-mode`, or `policy.default_mode` in your config) and
+pick at start (`--mode`, or `policy.default_mode` in your config) and
 change in the session with `/mode NAME`, or Shift-Tab in the terminal
 client, which moves to the next of `default`, `acceptEdits`, `plan` and
 `dontAsk` (`bypassPermissions` is reached only by its name, with
-`/mode`, `-mode` or `-no-policy`, and Shift-Tab from it goes to
+`/mode`, `--mode` or `--no-policy`, and Shift-Tab from it goes to
 `default`):
 
 | mode | what it does |
@@ -1387,15 +1397,15 @@ client, which moves to the next of `default`, `acceptEdits`, `plan` and
 | `acceptEdits` | `write` and `edit` run without asking, but for a path that changes what runs or is trusted (`.git`, `.dax`, `.github`, `.circleci`, `.husky`, `.vscode`, `.idea`, `.gitlab-ci.yml`, `.pre-commit-config.yaml`, at any depth) or looks like a secret (the paths a read asks about, `.env*` among them); commands and other tools still ask |
 | `plan` | for reading and planning: what would ask is refused without asking, in plan's words, as in `dontAsk`, and `write` and `edit` are denied even where your own rules allow them, so only reads and the read-only commands run. The one call that asks is `exit_plan_mode`, with which the model puts its plan to you: the plan is shown whole (in the terminal client above the permission panel, in the REPL before the question). Approve it and the session moves to `acceptEdits` from the model's next turn and to `act_model` when you set one (with `plan_model` set and no `act_model`, back to the model you had before plan mode, unless you chose another in it), the switch recorded as `plan approved`, and the model carries the plan out; refuse it with a reason and it stays in plan mode and is told why. `plan_model` is the model plan mode moves to; leave plan mode another way (Shift-Tab, `/mode`) and the model you had before it comes back, unless you chose another meanwhile. `exit_plan_mode` is refused bare in every other mode, and an A2A caller is refused it in any |
 | `dontAsk` | what would ask is refused without asking, and the model is told not to work around it: only what a rule allows runs. The rules are `default`'s, so a carve-out lifts no more than it does there, and in a box under `box.confine` a confined call still runs. It is what `-p` does with every question once its input ends |
-| `bypassPermissions` | nothing asks: what no deny rule refuses runs. The asks become allows and the fallback is set aside, so under `"fallback": "deny"` (yours or a project's) a call no rule names runs too, as it did under `-no-policy` before modes |
+| `bypassPermissions` | nothing asks: what no deny rule refuses runs. The asks become allows and the fallback is set aside, so under `"fallback": "deny"` (yours or a project's) a call no rule names runs too, as it did under `--no-policy` before modes |
 
-A mode never loosens what an A2A caller of `dax serve -a2a` may do: it
+A mode never loosens what an A2A caller of `dax serve --a2a` may do: it
 is held to the stricter of `default` and your mode (see [Serving
-peers](#serving-peers-dax-serve--a2a)).
+peers](#serving-peers-dax-serve---a2a)).
 A deny rule, an extension's or yours, holds in every mode, and a grant
 for the session (a skill's) survives a switch. A project's
 `default_mode` may only be stricter than yours (`plan` or `dontAsk`), and
-`-mode` is over both. The policy changes for the next call decided: a
+`--mode` is over both. The policy changes for the next call decided: a
 switch typed during a run waits for the run's next turn, so no batch of
 calls is decided under two policies. Each switch is on the record, as
 agentpolicy's replacement of the policy (`replaced the policy: mode
@@ -1412,7 +1422,7 @@ same way.
 A permission can be approved for more than the call. Where dax offers a
 rule beside the question, `a` approves the call and grants the rule for
 the rest of the session, and `A` keeps it for the project, in
-`~/.dax/grants.json` (private, by the project's identity, as `-list`
+`~/.dax/grants.json` (private, by the project's identity, as `dax sessions list`
 has it), for every later session there too. For a command line dax's
 analyzer reads, the rule is a prefix only for `ls`, `wc`, `du` and
 `df`, listing tools no flag makes run a command: when every command
@@ -1436,7 +1446,7 @@ set under the conversation's scope, on the record with that scope; it
 holds across a mode switch, reaches the session's sub-agents (a
 sub-agent's call it covers runs unasked, its verdict naming the grant;
 an A2A caller's conversation is not the session's and asks), and ends
-with the session. A resumed session (`-resume`, `/resume`) makes the
+with the session. A resumed session (`--resume`, `/resume`) makes the
 grants again, rebuilt from the record's activations and revocations,
 and says on standard error which came back; a sub-agent's own grant
 does not come back. A kept one is the
@@ -1462,7 +1472,7 @@ reaches it on standard input alone, never in its command line.
   `"ask"` asks about the call. `"allow"` answers the policy's own ask
   as your yes would, but only where that ask is the project's rules'
   or the fallback's: never your own ask rules, an extension's (dax-coding's
-  secret paths), a deny, or an [A2A caller's](#serving-peers-dax-serve--a2a)
+  secret paths), a deny, or an [A2A caller's](#serving-peers-dax-serve---a2a)
   call. `additionalContext` is said to the model beside the call's
   result. Several hooks fold deny over ask over allow.
 - **PostToolUse** runs after each call it matches, the main agent's
@@ -1479,7 +1489,7 @@ reaches it on standard input alone, never in its command line.
   PostToolUse hook that fails leaves the result as it was.
 - Esc or Ctrl-C during a hook kills it and every process it started.
 
-A hook is yours: dax reads `hooks` from your config alone, `-bare`
+A hook is yours: dax reads `hooks` from your config alone, `--bare`
 leaves them out with it, and it runs on this machine whatever the
 workspace, in the directory dax started in, with the environment every
 child gets, less every secret (see
@@ -1571,7 +1581,7 @@ machine matters.
   holds, and a `.env` or key that was ever committed is in it. Keep
   secrets out of history (and rotate one that got in); dax cannot tell
   which lines of a diff are keys.
-- **`-trust-skills` trusts the skills in directories you named**
+- **`--trust-skills` trusts the skills in directories you named**
   (`~/.dax/skills` and your config's `skills_dirs`) and never the
   repository's: a skill in `.dax/skills` is text from the repository, and
   its `allowed-tools` are withheld, so it cannot run anything unasked. A
@@ -1601,7 +1611,7 @@ the run's live deltas on top. When it exits it leaves one line on the
 terminal, the command that resumes the session:
 
 ```
-To resume this session: dax -resume 01a112e5-b4df-7081-bd11-baac746b29cc
+To resume this session: dax --resume 01a112e5-b4df-7081-bd11-baac746b29cc
 ```
 
 Any warning, such as a store whose permissions were fixed, is printed
@@ -1609,7 +1619,7 @@ before the client takes the screen, and dax waits for Enter, since the
 client uses the alternate screen. A warning that comes while the client
 has the screen, such as what the executor's launcher writes to standard
 error, is held and printed when it exits, above the resume command.
-With `-executor`, the executor's line (its name and version, kind and
+With `--executor`, the executor's line (its name and version, kind and
 ref, and root) is printed before the client either way, and stays on
 the terminal when it exits. With `-v` dax also prints its start lines
 (provider and model, the session, the policy in force, the tools, any
@@ -1690,7 +1700,7 @@ drawn as the client draws any call, its name and arguments.
 | `y` / `n` / `s` | approve / refuse the permission asked and let the run go on / refuse it and stop the run; `n` and `s` then take an optional reason and Enter. A refusal is told to the model in the REPL's words, not to get the same result another way and to say so if it is still needed, with your reason after. A panel takes no answer for half a second after it opens, so a `y` typed in the middle of a line is not an approval |
 | `y` / `a` / `n` | on a question: allow, allow with a note, refuse with an optional reason; the note or the reason is typed, then Enter |
 | PgUp, PgDn, Ctrl-Up/Down, Ctrl-Home/End, mouse wheel | scroll the conversation |
-| Ctrl-R / Ctrl-O | show reasoning / tool arguments and output in full: the selected row's, or with no row selected every row's; `show_reasoning` (`-show-reasoning`) starts with every reasoning row shown |
+| Ctrl-R / Ctrl-O | show reasoning / tool arguments and output in full: the selected row's, or with no row selected every row's; `show_reasoning` (`--show-reasoning`) starts with every reasoning row shown |
 | Ctrl-T | the tree of the session's branches; Enter views one, `c` continues from it |
 | Ctrl-P, Ctrl-N, Ctrl-B, Tab | move over the rows, continue from a row, open its detail (policy decision, who decided, verification) |
 | click | select the row under the pointer; a click on the selected row expands or collapses it |
@@ -1763,14 +1773,14 @@ model wrote.
   sent only when you type its command. `/help` lists the templates and
   marks the project's. A name is lowercase letters, digits, `-` and `_`;
   one of dax's own commands, or a file over 64 KiB, is left out and
-  said once. `-bare` leaves out yours; `dax attach` offers none.
+  said once. `--bare` leaves out yours; `dax attach` offers none.
 - `/<skill> args` reads a skill for you: the read the model makes with
   its `skill` tool, made on your behalf. Its instructions and file list
   are sent with your arguments after them, as a prompt, or a steer
   while a run goes, recorded as composed from the skill
   (`instructions_part`, source `agentskill`), never as words you wrote,
   with the read beside it marked as made for you (`by: "user"`). The
-  read grants what the model's read grants: under `-trust-skills` the
+  read grants what the model's read grants: under `--trust-skills` the
   skill's `allowed-tools` run unasked until your next message, for a
   skill in `~/.dax/skills` or `skills_dirs`, or one the model wrote
   that you approved. A repository's skill grants nothing and is sent
@@ -1818,7 +1828,7 @@ model wrote.
   `act_model` or an attached view, also takes the new model's context
   window (the vendor's, under `context_window` for it), and a
   compaction budget sized from the window is sized again from the new
-  one and said; a `-compact` budget stays. The next fold's summary is
+  one and said; a `--compact` budget stays. The next fold's summary is
   asked of the new model.
 - `/memory undo` reverts the latest background memory pass of this
   project's (see [The background pass](#the-background-pass)), each
@@ -1865,7 +1875,7 @@ model wrote.
   is shown by its scheme and host alone, since a hosted server's key is
   often in its path. A server a workspace offers is marked `holds
   secrets there` when the workspace says its offering gives it secrets
-  (a `dax workspace -servers` server with `secret_env`); the mark only
+  (a `dax workspace --servers` server with `secret_env`); the mark only
   informs, since an older workspace says nothing. Each field is the server's, its offerer's or a served
   workspace's text, so it is cleaned, kept to one line and cut, a
   description at 160 columns and the rest at 80. Attached to a `dax
@@ -1878,13 +1888,13 @@ model wrote.
   sessions and `/resume <n|ID|name>` continues one here (see
   [Sessions](#sessions)).
 - `/new` (or `/clear`) starts a new session in place, in this
-  project: a new conversation recorded as one of its own, which `-list`
+  project: a new conversation recorded as one of its own, which `dax sessions list`
   shows beside this one. It keeps what you changed during this
   session, the model (`/model`), reasoning (`/think`), the permission
   mode (`/mode`, Shift-Tab) and the servers `/mcp add` started, which
   start again with labels of their own; it does not keep this session's
   grants (`a`), its `/port` forwards, or calls left waiting, which stay
-  with this session's record for a `-resume`. It waits for the run to
+  with this session's record for a `--resume`. It waits for the run to
   end, and `dax attach` refuses it: every attached view acts on the one
   conversation the host serves.
 - `/follow text` queues a follow-up that runs once the model would have
@@ -1908,26 +1918,26 @@ during one. An unknown command is an error, not a
 prompt.
 
 `/compact [instructions]` has the next request fold the conversation
-whatever the `-compact` budget, as a fold over budget does (your
+whatever the `--compact` budget, as a fold over budget does (your
 messages up to 8 KiB kept, the fold noted and recorded), with what
 follows the command as instructions for that fold's summary alone:
 `/compact keep the failing test names`. It waits for the run to end
 and folds at the next prompt's first model call, the main agent's,
 before any sub-agent's. A conversation whose older part is under an
 eighth of the budget is left as it is, as it would be over budget. With
-compaction off (`-compact 0`, or a model
+compaction off (`--compact 0`, or a model
 whose window is not known) it says so. `dax attach` sends it to the
 served session.
 
-## In an editor: `-front acp`
+## In an editor: `--front acp`
 
-`dax -front acp` speaks the Agent Client Protocol (v1) on standard
+`dax --front acp` speaks the Agent Client Protocol (v1) on standard
 input and output, so an editor that runs external agents drives it. In
 Zed, add to `settings.json`:
 
 ```json
 "agent_servers": {
-  "dax": { "command": "dax", "args": ["-front", "acp"] }
+  "dax": { "command": "dax", "args": ["--front", "acp"] }
 }
 ```
 
@@ -1946,8 +1956,8 @@ a failed call marked failed; one already open in this dax is refused,
 since two sessions would then record one conversation. The editor's working directory must be
 given, and be the one dax started in or below it: start dax there (the
 editor does).
-The editor's MCP servers start only under `-trust-mcp` (`"args":
-["-front", "acp", "-trust-mcp"]`), stdio ones alone, on this machine
+The editor's MCP servers start only under `--trust-mcp` (`"args":
+["--front", "acp", "--trust-mcp"]`), stdio ones alone, on this machine
 whatever the workspace, with the `env` the editor gives handed to that
 server alone and redacted from its output, as `secret_env` is (a value
 under 8 bytes is refused, as there); a name your config gives is
@@ -1960,18 +1970,18 @@ notes go to standard error, which the editor keeps in its log.
 
 `dax serve` runs a session with no front of its own and serves it, so a
 terminal elsewhere can drive it with `dax attach`. It takes the same
-flags as `dax` (the provider, the model, `-resume`, `-executor` and the
-rest), `-listen`, the address (default `127.0.0.1:0`, a free port), and
-`-a2a` and `-a2a-escalate`, which serve the agent to other agents
-([Serving peers](#serving-peers-dax-serve--a2a)):
+flags as `dax` (the provider, the model, `--resume`, `--executor` and the
+rest), `--listen`, the address (default `127.0.0.1:0`, a free port), and
+`--a2a` and `--a2a-escalate`, which serve the agent to other agents
+([Serving peers](#serving-peers-dax-serve---a2a)):
 
 ```sh
-dax serve -resume 01a112e5-b4df-7081-bd11-baac746b29cc
+dax serve --resume 01a112e5-b4df-7081-bd11-baac746b29cc
 # serving at http://127.0.0.1:41753
 # token: /home/you/.dax/serve/01a112e5-....token
-# attach: dax attach -token-file /home/you/.dax/serve/01a112e5-....token http://127.0.0.1:41753
+# attach: dax attach --token-file /home/you/.dax/serve/01a112e5-....token http://127.0.0.1:41753
 
-dax attach -token-file ~/.dax/serve/01a112e5-....token http://127.0.0.1:41753
+dax attach --token-file ~/.dax/serve/01a112e5-....token http://127.0.0.1:41753
 ```
 
 - **Loopback, unless it has a certificate.** Without TLS, dax serve
@@ -1984,19 +1994,19 @@ dax attach -token-file ~/.dax/serve/01a112e5-....token http://127.0.0.1:41753
   dax serve serves HTTPS and may listen on any address:
 
   ```sh
-  dax serve -listen 0.0.0.0:7878 -tls-cert host.pem -tls-key host-key.pem
-  dax attach -token-file host.token https://host.example:7878
+  dax serve --listen 0.0.0.0:7878 --tls-cert host.pem --tls-key host-key.pem
+  dax attach --token-file host.token https://host.example:7878
   ```
 
   dax attach verifies the certificate against the system's roots, or
-  against the CA you give it with `-tls-ca ca.pem` for a certificate of
+  against the CA you give it with `--tls-ca ca.pem` for a certificate of
   your own; nothing skips the check. It refuses an `http://` URL to a
   host that is not loopback, since the token would cross the network in
   the clear. The certificate must name the host you attach to.
 - **One token.** Every request needs it. It is `$DAX_SERVE_TOKEN` if
   set; otherwise dax serve makes one and writes it to a file under
   `~/.dax/serve` that only you can read, removed when it stops. The
-  token is never printed; attach reads it from `-token-file` or
+  token is never printed; attach reads it from `--token-file` or
   `$DAX_SERVE_TOKEN`. Its holder is you: what you type in an attached
   view, and your answers, are recorded as your words (kind `human`,
   source `terminal`, naming the token's principal `attach`), as at the
@@ -2024,15 +2034,15 @@ dax attach -token-file ~/.dax/serve/01a112e5-....token http://127.0.0.1:41753
   refuses, while a run goes or from a call whose output is not on the
   path, is shown in the view that asked.
 
-### Serving peers: `dax serve -a2a`
+### Serving peers: `dax serve --a2a`
 
-`-a2a` serves the session's agent over [A2A](https://a2a-protocol.org)
+`--a2a` serves the session's agent over [A2A](https://a2a-protocol.org)
 as well, so another agent (a dax with this one in its `peers`, or any
 A2A client) can call it. It is off by default: it lends the agent's
 tools, in this workspace, to whoever holds the A2A token.
 
 ```sh
-dax serve -a2a -listen 127.0.0.1:7878
+dax serve --a2a --listen 127.0.0.1:7878
 # serving at http://127.0.0.1:7878
 # a2a: http://127.0.0.1:7878/a2a, card at http://127.0.0.1:7878/.well-known/agent-card.json
 # a2a token: /home/you/.dax/serve/01a112e5-....a2a.token
@@ -2040,9 +2050,9 @@ dax serve -a2a -listen 127.0.0.1:7878
 
 | Flag | What it does |
 |---|---|
-| `-a2a` | mount A2A's JSON-RPC at `/a2a` and the agent card at `/.well-known/agent-card.json`, on serve's listener and TLS, behind the A2A token |
-| `-a2a-escalate` | with `-a2a`: put a call the model makes that the policy asks about to the caller instead of the attached views, for a host nobody attaches to |
-| `-a2a-url URL` | with `-a2a`: the base URL callers reach serve at, which the card names (https, or http to loopback), for serve behind a proxy that ends TLS; without it the card names the origin each request reached, `https` when serve itself serves TLS |
+| `--a2a` | mount A2A's JSON-RPC at `/a2a` and the agent card at `/.well-known/agent-card.json`, on serve's listener and TLS, behind the A2A token |
+| `--a2a-escalate` | with `--a2a`: put a call the model makes that the policy asks about to the caller instead of the attached views, for a host nobody attaches to |
+| `--a2a-url URL` | with `--a2a`: the base URL callers reach serve at, which the card names (https, or http to loopback), for serve behind a proxy that ends TLS; without it the card names the origin each request reached, `https` when serve itself serves TLS |
 
 - **Two tokens.** serve's token (`<id>.token`, or `$DAX_SERVE_TOKEN`)
   is the control and the store: whoever holds it drives the session,
@@ -2059,7 +2069,7 @@ dax serve -a2a -listen 127.0.0.1:7878
   browser cannot read it.
 - **A conversation is a session.** Each A2A context is a conversation
   of its own, recorded in a dax session of its own in the store, with
-  the served session's working directory: `dax -list` in the project
+  the served session's working directory: `dax sessions list` in the project
   shows it, and each run names the caller (a trigger `a2a/a2a`).
   Nothing of it is written into the served session, and a view attached
   to that session does not see its transcript. A conversation belongs to
@@ -2068,7 +2078,7 @@ dax serve -a2a -listen 127.0.0.1:7878
   to its caller and the task each waits on are kept under `~/.dax/a2a/`
   (one directory per session store, working directory and workspace,
   only you can read it), so a restart in the same place continues them
-  in the same sessions. One `dax serve -a2a` at a time keeps a
+  in the same sessions. One `dax serve --a2a` at a time keeps a
   directory: a second in the same place refuses to start. When dax
   serve stops it refuses new A2A requests (503) before it ends the
   conversations' runs. The tasks themselves are not kept:
@@ -2092,7 +2102,7 @@ dax serve -a2a -listen 127.0.0.1:7878
 - **Never looser than `default`.** A conversation's calls, and its
   sub-agents', are decided by the stricter of the `default`
   [permission mode](#permission-modes) and yours: under `acceptEdits`,
-  `bypassPermissions` or `-no-policy` a caller's `write` or `bash`
+  `bypassPermissions` or `--no-policy` a caller's `write` or `bash`
   still asks an attached view, and is refused with none; under
   `dontAsk` (yours, or a project's `default_mode`) it is refused
   without asking anyone. Your
@@ -2105,7 +2115,7 @@ dax serve -a2a -listen 127.0.0.1:7878
 - **Not your conversations.** A caller's `conversation_search`, or its
   sub-agents', fails before anything is searched: the store holds every
   session you had, and a caller reads none of them.
-- **Not your files under `~/.dax`.** `dax serve -a2a` does not start
+- **Not your files under `~/.dax`.** `dax serve --a2a` does not start
   when the workspace is this machine's directory and holds dax's user
   directory (`~/.dax`: memory, learned skills, grants), a `memory_dir`
   or the session store, as serving from your home directory would, or
@@ -2120,7 +2130,7 @@ dax serve -a2a -listen 127.0.0.1:7878
   files inside the project, which look like the project's own
   directories and files; and a workspace that is not this machine's
   directory by kind but is this machine's home all the same, a
-  `dax execute -root ~` executor, a `dax workspace` served on loopback
+  `dax execute --root ~` executor, a `dax workspace` served on loopback
   from `~`, or a box whose project is your home directory. Other files
   of yours, `~/.config/dax` and your `skills_dirs`, are not checked;
   serving from your home directory is refused anyway, since `~/.dax`
@@ -2159,7 +2169,7 @@ dax serve -a2a -listen 127.0.0.1:7878
   after a broken connection, and is shown again when one does; past that
   it is refused. The conversation's record holds the refusal, and a
   reply given first stands. Nothing is allowed in anyone's place. With
-  `-a2a-escalate` a call the model makes that the policy asks about goes
+  `--a2a-escalate` a call the model makes that the policy asks about goes
   to the caller instead: the task waits for input, listing the call and
   the policy's reason, and the caller's approval runs the call as the
   policy decided it, its refusal refuses it, both on the record under
@@ -2186,15 +2196,15 @@ BUILDER_TOKEN=$(cat ~/.dax/serve/<id>.a2a.token) dax
 
 dax-a2a holds the card's endpoint to the configured `url`'s origin, so
 the `url` is the one dax serve printed or, from another machine, the
-tunnel's end, the name the certificate is for, or `-a2a-url` behind a
-proxy. With `-a2a-url` every caller, one on this machine too, is given
+tunnel's end, the name the certificate is for, or `--a2a-url` behind a
+proxy. With `--a2a-url` every caller, one on this machine too, is given
 that URL on the card, so configure the peer with it. Set
 `DAX_SERVE_A2A_TOKEN` on the serving side to keep one A2A token across
 restarts.
 
 ## In the REPL
 
-`dax -front repl` (the default when not on a terminal) is a line REPL
+`dax --front repl` (the default when not on a terminal) is a line REPL
 with the same commands; a permission or a question is answered with `y`
 or `n` on the next line, and what follows the first word is what you say
 with the answer, which the model is told: `y keep it short` allows with a
@@ -2209,7 +2219,7 @@ asked while a call runs has no run to end, so `s` declines it as `n`
 does. Only a line typed after a question is shown answers it: one typed
 ahead (a steer such as "yes, also fix the tests" that crossed a
 sub-agent's question) goes on as the message it was, and the question
-is shown again. When `-p`'s input has ended, or `-timeout` ends the
+is shown again. When `-p`'s input has ended, or `--timeout` ends the
 wait, nobody answered: the call is refused, or the question declined,
 by dax's rule, and the record names the rule (`policy`), not you, as
 the decider. The model is told nobody was there to approve the call,
@@ -2231,7 +2241,7 @@ project; `-p` takes them too.
 | 1 | failed, or dax could not start it (the error is on standard error) |
 | 3 | stopped: the loop ended it (the end line says why, `[stopped: max_turns]`) |
 | 4 | requires input: a call waits on an answer nobody gave |
-| 5 | was aborted: Ctrl-C, SIGTERM or `-timeout` (`[timeout: -timeout 12m0s reached]`) |
+| 5 | was aborted: Ctrl-C, SIGTERM or `--timeout` (`[timeout: --timeout 12m0s reached]`) |
 | 6 | was refused: the provider's content filter stopped the response; dax prints the refusal and its category, `[refused: cyber] ...`, and ends `[refused · ...]` |
 | 7 | was cut: the model's output limit cut its final answer (`max_output_tokens`), printed as far as it went; the end line is `[cut · ...]` |
 
@@ -2246,17 +2256,17 @@ records, `session: <id>`, so a harness whose runs share a store finds
 each one's own, even of a run it killed.
 
 A harness that counts any status but 0 as its own failure gives
-`-result PATH`: dax then writes the run's end to `PATH`, private to you,
+`--result PATH`: dax then writes the run's end to `PATH`, private to you,
 and exits 0 for a run that ended done, stopped, refused, cut, requiring input or
 aborted; a run that ended in an error (the model call failed, say) is
-in the file too, and exits 1 as without it. `-timeout` also ends a wait
+in the file too, and exits 1 as without it. `--timeout` also ends a wait
 on standard input for an answer, as no answer:
 
 ```json
 {
   "session": "01a112e5-b4df-7081-bd11-baac746b29cc",
   "reason": "aborted",
-  "error": "timeout: -timeout 12m0s reached",
+  "error": "timeout: --timeout 12m0s reached",
   "pending": [],
   "exit": 5,
   "usage": { "model_calls": 147, "input_tokens": 5390000, "cached_tokens": 0, "output_tokens": 41200 }
@@ -2316,8 +2326,8 @@ sandbox's):
 
 The patch holds the files under the directory dax works in, tracked
 and untracked; a file git ignores is not in it. It is read through the
-workspace the tools act in, so it works the same with `-executor`,
-`-box` and `-workspace`. dax reads it through an index of its own, a
+workspace the tools act in, so it works the same with `--executor`,
+`--box` and `--workspace`. dax reads it through an index of its own, a
 copy in a temporary directory that the `git add -A -N` it runs goes
 to, so your repository's index, its objects and the work tree are left
 as they were. A
@@ -2325,8 +2335,8 @@ repository whose own config names a program git would run (a clean
 filter, say) is not read, as the status line does not read it: the
 entry says `withheld` and why. A patch over `snapshot_max_bytes` (8 MiB
 by default) is recorded with its base, its size and no patch. Outside a git work
-tree, or with `-sessions ""`, nothing is recorded, and `-snapshot=false`
-turns it off. A `-box` run's `env` entry already names the image it
+tree, or with `--sessions ""`, nothing is recorded, and `--snapshot=false`
+turns it off. A `--box` run's `env` entry already names the image it
 ran, by its digest, as the workspace's `ref`.
 
 The patch is what the run's files hold, so it holds what the run wrote
@@ -2377,7 +2387,7 @@ to, and a replay can rebuild each one:
   before an unasked git command in one.
 - A workspace with no git installed records no `checkouts`, and dax
   says so once. Outside a git work tree with nothing followed the list
-  is empty. `-sessions ""` records nothing.
+  is empty. `--sessions ""` records nothing.
 
 ## Sessions
 
@@ -2385,17 +2395,21 @@ Every run is recorded in one content-addressed store,
 `~/.dax/sessions`, for every project. Admin commands:
 
 ```sh
-dax -list                          # sessions of this project, with their names: this directory, or the executor's (docs/sandbox.md)
-dax -resume <id>                   # continue one, answering any call an abort cut off
-dax -verify <id>                   # rebuild every request and check its hash
-dax -project <id> -out dir         # write one as a JSONL file (RFC 0001)
-dax -import old.jsonl              # bring a JSONL session into the store
-dax -gc pack                       # pack loose objects; -gc sweep also drops what no session needs
-dax -repair <id>                   # rewrite a damaged log from what still reads
+dax sessions list                  # sessions of this project, with their names: this directory, or the executor's (docs/sandbox.md)
+dax --resume <id>                  # continue one, answering any call an abort cut off
+dax sessions verify <id>           # rebuild every request and check its hash
+dax sessions export <id> --out dir # write one as a JSONL file (RFC 0001)
+dax sessions import old.jsonl      # bring a JSONL session into the store
+dax sessions gc pack               # pack loose objects; gc sweep also drops what no session needs
+dax sessions repair <id>           # rewrite a damaged log from what still reads
 ```
 
-`-list`, `-verify` and `-project` open the store read-only, so they work
-beside a running dax. `-sessions ""` disables recording.
+`dax sessions` takes `--sessions DIR` for another store (default
+`~/.dax/sessions`), and `dax sessions list` the `--config`,
+`--executor`, `--box` and `--workspace` a run would take, to list the
+project that run would act in. `dax sessions list`, `verify` and
+`export` open the store read-only, so they work
+beside a running dax. `--sessions ""` disables recording.
 
 A session keeps its media apart from its log (agentsession's sidecar
 media, the header's `"media": "sidecar"`): an image a `read` returned
@@ -2405,7 +2419,7 @@ into the request. A fold weighs an image by its pixels, not its
 encoded size (agentturn's default estimate).
 
 Inside a session, `/name <text>` names it (an `info` entry on its
-record; a later one replaces it), and `-list`, `/resume` and the start
+record; a later one replaces it), and `dax sessions list`, `/resume` and the start
 line of a resume show the name. `/resume` lists this project's
 sessions, newest first and numbered, the one you are in marked `*`;
 `/resume <n|ID|name>` continues one in place: its number in that list,
@@ -2414,10 +2428,10 @@ one session's name alone (`/resume auth` for "auth refactor"). Like
 `/new`, it keeps the model, reasoning, mode and `/mcp add` servers you
 set, and leaves this session's record as it is. `dax attach` refuses
 both: an attached view cannot move the served host to another session.
-An A2A caller's conversation (`dax serve -a2a`) is in the same store,
+An A2A caller's conversation (`dax serve --a2a`) is in the same store,
 its header marked `"dax:origin": "a2a"`, and `/resume` neither lists
 nor continues it: its words are the caller's, not yours to carry on
-under your mode. One recorded before that mark is listed; `-resume ID`
+under your mode. One recorded before that mark is listed; `--resume ID`
 still opens any session by its ID.
 
 The record says whose words each message is. What you type at the
@@ -2430,7 +2444,7 @@ message dax composes (a prompt template's, an MCP prompt's, an
 words; the output of a `!` command claims nobody. `-p`'s prompt claims
 nobody either, since a script may have given it, though a compaction
 keeps it as it keeps yours. A session recorded before this release
-claims no line as yours; after `-resume` (or a head move) a compaction
+claims no line as yours; after `--resume` (or a head move) a compaction
 keeps such an unclaimed prompt, and `-p`'s, as it keeps yours, within
 the same 8 KiB and quarter of the budget, but never a `!` command's
 output or a message dax composed.
@@ -2486,7 +2500,7 @@ dax's own extensions are built the same way, from the same fields:
 |---|---|---|
 | `dax-coding` | `ext/coding` | read, write, edit, glob, grep, ls and bash; the allow list, the secret-path asks, the matchers and the aliases (`Bash`, `Read`, `Edit`, `Write`) for them; the stamp that holds an auto-allowed bash call to the plan and the facts the policy approved |
 | `dax-agents` | `ext/agents` | the `explore` and `task` sub-agents, given every extension's tools (the read-only ones for `explore`), its sub-agent tools, and the memory block as the kit's parts |
-| `dax-skills` | `ext/skills` | the `skill` tool and catalogue; grants under `-trust-skills`; `skill_manage` over `~/.dax/learned` |
+| `dax-skills` | `ext/skills` | the `skill` tool and catalogue; grants under `--trust-skills`; `skill_manage` over `~/.dax/learned` |
 | `dax-memory` | `ext/memory` | the memory tools and block; `memory_search` for the sub-agents; `conversation_search`, scoped by `Env.SearchScope` |
 | `dax-a2a` | `ext/a2a` | a tool per configured peer, added through its kit as memory's are; their renderers; no rules |
 
@@ -2666,7 +2680,7 @@ interface, and the rest of dax cannot tell them apart:
 `agent.Options.Workspace` takes one; without it the session opens a
 `workspace.Local` over `Dir` and closes it. `agent.Options.Executor`
 takes an executor in its place (`agent.DialExecutor`, which starts `dax
-execute` as `-executor` does), whose tools act where it runs; the
+execute` as `--executor` does), whose tools act where it runs; the
 caller closes it. `agent.Options.Store` takes
 the session store the same way: an `agentsession.Store` the caller
 opened and closes, or, without it, the content-addressed store at
@@ -2676,9 +2690,9 @@ there.
 What is not there yet:
 
 - dax serves `workspace.Local` and dials agentworkspace's `remote`
-  (`dax workspace`, `-workspace`); a container workspace is a
+  (`dax workspace`, `--workspace`); a container workspace is a
   program's to provide until agentworkspace ships one. `dax execute`
-  serves the tools from inside a sandbox and `-executor`
+  serves the tools from inside a sandbox and `--executor`
   (`agent.Options.Executor`, `agent.DialExecutor`) runs a session's
   tools and MCP servers there and reads the project's files through
   it.

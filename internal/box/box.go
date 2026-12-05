@@ -159,18 +159,18 @@ type Box struct {
 // container): the workspace's kind container, its ref the digest of
 // the image the box runs, its instance the container's ID, its host
 // host, the box host's machine, its root the project's directory, and
-// the box's name as the project's identity (-project), which -list and
-// memory go by and a rebuild does not change. A box whose image digest
-// and container docker did not report has none: dax execute refuses a
-// container named by anything but its image's digest, so the box host
-// refuses it first, saying why.
+// the box's name as the project's identity (--project), which dax
+// sessions list and memory go by and a rebuild does not change. A box
+// whose image digest and container docker did not report has none: dax
+// execute refuses a container named by anything but its image's
+// digest, so the box host refuses it first, saying why.
 func (b Box) HostedCommand(host string) ([]string, error) {
 	if b.Image == "" || b.ID == "" {
 		return nil, fmt.Errorf("docker did not report box %s's image digest and container ID, which its executor names (agentworkspace RFC 0001 §12); see docker container inspect %s", b.Name, b.Name)
 	}
-	argv := []string{"docker", "exec", "-i", b.Name, Binary, "execute", "-root", b.Dir, "-kind", "container", "-ref", b.Image, "-instance", b.ID, "-project", b.Name}
+	argv := []string{"docker", "exec", "-i", b.Name, Binary, "execute", "--root", b.Dir, "--kind", "container", "--ref", b.Image, "--instance", b.ID, "--project", b.Name}
 	if host != "" {
-		argv = append(argv, "-host", host)
+		argv = append(argv, "--host", host)
 	}
 	return argv, nil
 }
@@ -310,7 +310,7 @@ type Client struct {
 	// DataDir is where each unit's state directory is kept, named for
 	// its container, apart from the rules a sidecar reads; empty is
 	// dax/box-state under the user's cache directory. It outlives the
-	// container: `dax box down -state` removes it.
+	// container: `dax box down --state` removes it.
 	DataDir string
 	// LookupEnv resolves an env: secret; nil is os.LookupEnv, the box
 	// host's own environment.
@@ -408,7 +408,7 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
 	}
 	b.Image, b.ID = c.running(ctx, spec.Name)
 	if spec.Rules.Internet == InternetOff {
-		c.notice(fmt.Sprintf("box %s has no internet; a box host profile with internet (-box-profile) opens it", spec.Name))
+		c.notice(fmt.Sprintf("box %s has no internet; a box host profile with internet (--box-profile) opens it", spec.Name))
 	}
 	if b.Guard == GuardOn {
 		c.notice(fmt.Sprintf("box %s: the repository is read-only in this box (box.confine workspace); commit outside it", spec.Name))
@@ -875,7 +875,7 @@ func SidecarArgs(spec Spec, bin, ip, rulesDir string) []string {
 		"-v", spec.Binary + ":" + Binary + ":ro",
 		"-v", rulesDir + ":" + RulesMount + ":ro",
 		image,
-		Binary, "box", "proxy", "-listen", ip + ":" + ProxyPort, "-rules", RulesMount + "/" + RulesFile,
+		Binary, "box", "proxy", "--listen", ip + ":" + ProxyPort, "--rules", RulesMount + "/" + RulesFile,
 	}
 }
 
@@ -1041,7 +1041,7 @@ func (c *Client) check(ctx context.Context, spec Spec, ip string) error {
 		logs, _ := c.Runner.Docker(ctx, "logs", "--tail", "20", spec.Name)
 		return fmt.Errorf("box %s did not stay up (its image needs sleep): %s", spec.Name, strings.TrimSpace(string(logs)))
 	}
-	if _, err := c.Runner.Docker(ctx, "exec", spec.Name, Binary, "execute", "-h"); err != nil {
+	if _, err := c.Runner.Docker(ctx, "exec", spec.Name, Binary, "execute", "--help"); err != nil {
 		return fmt.Errorf("box %s cannot run dax (%w): its image needs bash, sh, git and a glibc at least as new as the one dax was built against; an image without glibc (alpine) needs a dax built with CGO_ENABLED=0", spec.Name, err)
 	}
 	return c.checkProxy(ctx, spec, ip)
@@ -1049,7 +1049,7 @@ func (c *Client) check(ctx context.Context, spec Spec, ip string) error {
 
 // checkProxy asks, from inside the box, whether its sidecar answers.
 func (c *Client) checkProxy(ctx context.Context, spec Spec, ip string) error {
-	if _, err := c.Runner.Docker(ctx, "exec", spec.Name, Binary, "box", "proxy", "-check", ip+":"+ProxyPort); err != nil {
+	if _, err := c.Runner.Docker(ctx, "exec", spec.Name, Binary, "box", "proxy", "--check", ip+":"+ProxyPort); err != nil {
 		logs, _ := c.Runner.Docker(ctx, "logs", "--tail", "20", ProxyName(spec.Name))
 		return fmt.Errorf("box %s: its sidecar %s does not answer (%w): %s", spec.Name, ProxyName(spec.Name), err, strings.TrimSpace(string(logs)))
 	}

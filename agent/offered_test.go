@@ -70,7 +70,7 @@ func addPlacementTools(srv *mcp.Server) {
 func servedEnv() []string { return append(tool.DefaultEnv(nil), "DAX_TEST_MCP_SERVER=1") }
 
 // offeringOf is dir offering the servers file names, as dax workspace
-// -servers offers them: the file read by config.ParseOffered and
+// --servers offers them: the file read by config.ParseOffered and
 // offered through internal/offer.
 func offeringOf(t *testing.T, dir, file string) *offer.Offering {
 	t.Helper()
@@ -101,7 +101,7 @@ func offeringOf(t *testing.T, dir, file string) *offer.Offering {
 }
 
 // serveWS serves ws over remote behind one token holding scopes, as dax
-// workspace -listen does, and dials it.
+// workspace --listen does, and dials it.
 func serveWS(t *testing.T, ws workspace.Workspace, scopes ...remote.Scope) remote.Workspace {
 	t.Helper()
 	const token = "the-served-token"
@@ -123,7 +123,7 @@ func serveWS(t *testing.T, ws workspace.Workspace, scopes ...remote.Scope) remot
 }
 
 // tunnelWS serves ws through a hub under scopes, as dax workspace
-// -connect does to a session's workspace.hub, and returns the hub's
+// --connect does to a session's workspace.hub, and returns the hub's
 // workspace.
 func tunnelWS(t *testing.T, ws workspace.Workspace, scopes ...remote.Scope) remote.Workspace {
 	t.Helper()
@@ -161,7 +161,7 @@ func tunnelWS(t *testing.T, ws workspace.Workspace, scopes ...remote.Scope) remo
 	return c
 }
 
-// serversFile writes a -servers file offering the test binary as p,
+// serversFile writes a --servers file offering the test binary as p,
 // holding secrets when it names any, and returns its path.
 func serversFile(t *testing.T, secrets ...string) string {
 	t.Helper()
@@ -197,7 +197,7 @@ func servedLocal(t *testing.T) remote.Workspace {
 // placements are the places one MCP server called p runs: configured as
 // a command on this machine, configured as a command in a served
 // workspace, or beside one that cannot run it (on this machine),
-// offered by a served workspace (-servers) over -workspace URL, offered
+// offered by a served workspace (--servers) over --workspace URL, offered
 // through a hub (workspace.hub), and offered by a servers workspace
 // beside the session's own (servers_workspace), at an address or
 // through a hub.

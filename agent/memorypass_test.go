@@ -335,7 +335,7 @@ func TestAPassWriteLandsOnlyOnWhatItReadWhenItAsked(t *testing.T) {
 	}
 }
 
-// Under -trust-skills agentkit ends every child grant scope at each new
+// Under --trust-skills agentkit ends every child grant scope at each new
 // message of the person's, the pass's among them; the pass's "yes,
 // always" lasts the session all the same: the pass after the next
 // prompt still writes unasked. (#160)

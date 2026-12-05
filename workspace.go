@@ -2,12 +2,12 @@ package dax
 
 // This file is the served workspace, both ends: `dax workspace`, a
 // directory on this machine served whole over HTTP (agentworkspace's
-// remote), and -workspace, a session whose tools act in one. It is the
+// remote), and --workspace, a session whose tools act in one. It is the
 // primitive cut: every stat, read, write and process crosses the wire
 // on its own, and the tools, their facts and the policy stay with the
 // session. `dax execute` is the other cut, at the tool calls, where the
 // tools run where they act. tunnel.go turns it around, for a workspace
-// the session cannot dial: `dax workspace -connect` dials the session's
+// the session cannot dial: `dax workspace --connect` dials the session's
 // hub (workspace.hub).
 
 import (
@@ -17,7 +17,6 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"maps"
@@ -35,6 +34,7 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	wsremote "github.com/ChristopherDavenport/agentworkspace/remote"
 	wstunnel "github.com/ChristopherDavenport/agentworkspace/tunnel"
+	"github.com/spf13/cobra"
 
 	"github.com/ChristopherDavenport/dax/internal/authn"
 	"github.com/ChristopherDavenport/dax/internal/config"
@@ -50,64 +50,90 @@ const workspaceListen = "127.0.0.1:7779"
 // holder of its token, who may read, write and run anything.
 const workspacePrincipal = "dax"
 
+// workspaceFlags are dax workspace's.
+type workspaceFlags struct {
+	dir, listen, passEnv, tlsCert, tlsKey string
+	connect, hubName, tlsCA               string
+	scopes, servers                       string
+}
+
+func (f *workspaceFlags) defs() []flagDef {
+	return []flagDef{
+		flagOf(&f.dir, "dir", "", "directory to serve; default the current directory"),
+		flagOf(&f.listen, "listen", workspaceListen, "address to serve at; a loopback address unless --tls-cert and --tls-key are given; port 0 picks one"),
+		flagOf(&f.passEnv, "pass-env", "", "comma-separated variables that look like credentials to pass to the workspace's processes anyway"),
+		flagOf(&f.tlsCert, "tls-cert", "", "serve HTTPS with this certificate (PEM), with --tls-key; then --listen may be any address"),
+		flagOf(&f.tlsKey, "tls-key", "", "the private key (PEM) of --tls-cert"),
+		flagOf(&f.connect, "connect", "", "in place of --listen, dial out to a session's hub (workspace.hub) at this wss:// URL, or ws:// to a loopback host, and serve the directory through that connection; the token from $"+config.TunnelTokenEnv),
+		flagOf(&f.hubName, "name", "", "with --connect, the workspace's name the hub enrolls (its workspace.hub.name, which its waiting line gives); the proof is bound to it, so a hub of another name refuses it"),
+		flagOf(&f.tlsCA, "tls-ca", "", "with a wss:// --connect, a CA certificate (PEM) to verify the hub's certificate against, in place of the system's roots"),
+		flagOf(&f.scopes, "scopes", "read,write,exec", "what the session may do here: a comma-separated list of read, write, exec and servers; servers is added to the default with --servers, and a server that names secret_env is offered only to a grant without exec and write"),
+		flagOf(&f.servers, "servers", "", `a file of MCP servers to offer the session, in dax's config shape, {"mcp_servers": {"<name>": {"command": "..."}}}: each a command run in the served directory, its secret_env given from this environment and redacted from its output`),
+	}
+}
+
+// workspaceRelations: --listen serves at an address, --connect dials a
+// hub, and each has its own TLS flags.
+var workspaceRelations = relations{
+	goesWith: []rule{{"tls-ca", "connect", ""}, {"name", "connect", ""}},
+	exclusive: []rule{
+		{"listen", "connect", "one serves at an address, the other dials a session's hub"},
+		{"tls-cert", "connect", "--tls-cert and --tls-key are --listen's; with --connect the hub has the certificate, which --tls-ca verifies"},
+		{"tls-key", "connect", "--tls-cert and --tls-key are --listen's; with --connect the hub has the certificate, which --tls-ca verifies"},
+	},
+	together: [][]string{{"tls-cert", "tls-key"}},
+}
+
+// newWorkspaceCmd is dax workspace (runWorkspace).
+func newWorkspaceCmd(p program) *cobra.Command {
+	f := &workspaceFlags{}
+	cmd := &cobra.Command{
+		Use:   "workspace",
+		Short: "serve this directory over HTTP for --workspace, or with --connect through a session's workspace.hub",
+		Long: "Serves a directory over HTTP as a workspace, for a session started elsewhere with --workspace " +
+			"to run its tools in, or with --connect through a session's hub (workspace.hub) it dials; reads no config file.",
+		Args:    argsAtMost(0),
+		PreRunE: workspaceRelations.preRun,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runWorkspace(cmd.Context(), f, cmd.Flags().Changed, p)
+		},
+	}
+	defineFlags(cmd.Flags(), f.defs())
+	return cmd
+}
+
 // runWorkspace is dax workspace, a mode with flags of its own that
 // reads no config: it serves a directory as a workspace.Local over
 // HTTP behind one bearer token, until a signal comes. The token is
 // $DAX_WORKSPACE_TOKEN, or one made here and written to a file only the
 // user can read, whose path alone is printed. It listens on loopback
-// unless it is given a certificate; authentication is always on.
-func runWorkspace(ctx context.Context, args []string, p program) error {
-	fs := flag.NewFlagSet(p.name+" workspace", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: %s workspace [flags]\n\nserves a directory over HTTP as a workspace, for a session started elsewhere with -workspace to run its tools in, or with -connect through a session's hub (workspace.hub) it dials; reads no config file.\n", p.name)
-		fs.PrintDefaults()
-	}
-	dir := fs.String("dir", "", "directory to serve; default the current directory")
-	listen := fs.String("listen", workspaceListen, "address to serve at; a loopback address unless -tls-cert and -tls-key are given; port 0 picks one")
-	passEnv := fs.String("pass-env", "", "comma-separated variables that look like credentials to pass to the workspace's processes anyway")
-	tlsCert := fs.String("tls-cert", "", "serve HTTPS with this certificate (PEM), with -tls-key; then -listen may be any address")
-	tlsKey := fs.String("tls-key", "", "the private key (PEM) of -tls-cert")
-	connect := fs.String("connect", "", "in place of -listen, dial out to a session's hub (workspace.hub) at this wss:// URL, or ws:// to a loopback host, and serve the directory through that connection; the token from $"+config.TunnelTokenEnv)
-	hubName := fs.String("name", "", "with -connect, the workspace's name the hub enrolls (its workspace.hub.name, which its waiting line gives); the proof is bound to it, so a hub of another name refuses it")
-	tlsCA := fs.String("tls-ca", "", "with a wss:// -connect, a CA certificate (PEM) to verify the hub's certificate against, in place of the system's roots")
-	scopes := fs.String("scopes", "read,write,exec", "what the session may do here: a comma-separated list of read, write, exec and servers; servers is added to the default with -servers, and a server that names secret_env is offered only to a grant without exec and write")
-	servers := fs.String("servers", "", `a file of MCP servers to offer the session, in dax's config shape, {"mcp_servers": {"<name>": {"command": "..."}}}: each a command run in the served directory, its secret_env given from this environment and redacted from its output`)
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("workspace: unexpected argument %q", fs.Arg(0))
-	}
-	given := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	pass, err := splitPassEnv("workspace", *passEnv)
+// unless it is given a certificate; authentication is always on. given
+// reports whether the flag called name was.
+func runWorkspace(ctx context.Context, f *workspaceFlags, given func(string) bool, p program) error {
+	pass, err := splitPassEnv("workspace", f.passEnv)
 	if err != nil {
 		return err
 	}
 	for _, env := range []string{config.WorkspaceTokenEnv, config.TunnelTokenEnv} {
 		if slices.Contains(pass, env) {
-			return fmt.Errorf("workspace: -pass-env: %s is this server's token, which no command it runs may be given", env)
+			return fmt.Errorf("workspace: --pass-env: %s is this server's token, which no command it runs may be given", env)
 		}
 	}
-	w := &workspaceServer{name: p.name, dir: *dir, addr: *listen, tlsCert: *tlsCert, tlsKey: *tlsKey, pass: pass, signals: true}
-	if given["servers"] {
-		if w.offered, err = readOffered(*servers); err != nil {
+	w := &workspaceServer{name: p.name, dir: f.dir, addr: f.listen, tlsCert: f.tlsCert, tlsKey: f.tlsKey, pass: pass, signals: true}
+	if given("servers") {
+		if w.offered, err = readOffered(f.servers); err != nil {
 			return err
 		}
 		for _, o := range w.offered {
 			for _, v := range o.SecretEnv {
 				if slices.Contains(pass, v) {
-					return fmt.Errorf("workspace: -pass-env: %s is server %s's secret (secret_env), which only that server is given", v, o.Name)
+					return fmt.Errorf("workspace: --pass-env: %s is server %s's secret (secret_env), which only that server is given", v, o.Name)
 				}
 			}
 		}
 	}
-	if given["scopes"] {
-		if w.scopes, err = parseScopes(*scopes); err != nil {
+	if given("scopes") {
+		if w.scopes, err = parseScopes(f.scopes); err != nil {
 			return err
 		}
 	}
@@ -115,34 +141,22 @@ func runWorkspace(ctx context.Context, args []string, p program) error {
 	if err := w.settle(); err != nil {
 		return err
 	}
-	if !given["connect"] {
-		if given["tls-ca"] {
-			return errors.New("workspace: -tls-ca goes with -connect")
-		}
-		if given["name"] {
-			return errors.New("workspace: -name goes with -connect")
-		}
+	if !given("connect") {
 		return w.run(ctx)
 	}
-	switch {
-	case given["listen"]:
-		return errors.New("workspace: -listen and -connect are exclusive: one serves at an address, the other dials a session's hub")
-	case given["tls-cert"] || given["tls-key"]:
-		return errors.New("workspace: -tls-cert and -tls-key are -listen's; with -connect the hub has the certificate, which -tls-ca verifies")
-	}
-	if err := checkConnectURL(*connect); err != nil {
+	if err := checkConnectURL(f.connect); err != nil {
 		return err
 	}
-	if *tlsCA != "" && strings.HasPrefix(*connect, "ws://") {
-		return errors.New("workspace: -tls-ca is for a wss:// hub; ws:// has no certificate to verify")
+	if f.tlsCA != "" && strings.HasPrefix(f.connect, "ws://") {
+		return errors.New("workspace: --tls-ca is for a wss:// hub; ws:// has no certificate to verify")
 	}
-	if !wstunnel.ValidName(*hubName) {
-		return fmt.Errorf("workspace: -connect: give -name, the workspace's name the hub enrolls (the hub's waiting line says it: -name NAME), a DNS label; got %q", *hubName)
+	if !wstunnel.ValidName(f.hubName) {
+		return fmt.Errorf("workspace: --connect: give --name, the workspace's name the hub enrolls (the hub's waiting line says it: --name NAME), a DNS label; got %q", f.hubName)
 	}
-	w.connect, w.tlsCA, w.hubName = *connect, *tlsCA, *hubName
+	w.connect, w.tlsCA, w.hubName = f.connect, f.tlsCA, f.hubName
 	// The token leaves the environment before the workspace is made,
 	// whose processes inherit what is left of it.
-	if w.token, err = takeTunnelToken("workspace -connect", config.TunnelTokenEnv); err != nil {
+	if w.token, err = takeTunnelToken("workspace --connect", config.TunnelTokenEnv); err != nil {
 		return err
 	}
 	return w.run(ctx)
@@ -159,7 +173,7 @@ type workspaceServer struct {
 	// HTTPS with; with neither it serves HTTP on loopback only.
 	tlsCert, tlsKey string
 	// pass are the credential-looking variables the workspace's
-	// processes keep (-pass-env).
+	// processes keep (--pass-env).
 	pass []string
 	// out is where it says where it serves; nil is standard error.
 	out io.Writer
@@ -175,30 +189,30 @@ type workspaceServer struct {
 	// three seconds.
 	drain time.Duration
 	// connect, in place of addr, is the hub it dials and serves the
-	// workspace through (-connect), with token, verified against the
+	// workspace through (--connect), with token, verified against the
 	// system's roots and tlsCA's certificate.
 	connect, tlsCA string
 	token          string
-	// hubName is the workspace's name the hub enrolls (-name), which
+	// hubName is the workspace's name the hub enrolls (--name), which
 	// the proof is bound to.
 	hubName string
 	// scopes are what the session may do, at addr or through the hub
-	// (-scopes); nil is the default (settle).
+	// (--scopes); nil is the default (settle).
 	scopes []wsremote.Scope
-	// offered are the MCP servers the workspace offers (-servers).
+	// offered are the MCP servers the workspace offers (--servers).
 	offered []offer.Server
 }
 
-// readOffered is -servers: the file's servers, as config.ParseOffered
+// readOffered is --servers: the file's servers, as config.ParseOffered
 // checks them, in name order.
 func readOffered(file string) ([]offer.Server, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return nil, fmt.Errorf("workspace: -servers: %w", err)
+		return nil, fmt.Errorf("workspace: --servers: %w", err)
 	}
 	servers, err := config.ParseOffered(data, file)
 	if err != nil {
-		return nil, fmt.Errorf("workspace: -servers: %w", err)
+		return nil, fmt.Errorf("workspace: --servers: %w", err)
 	}
 	var out []offer.Server
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
@@ -234,14 +248,14 @@ func (w *workspaceServer) settle() error {
 		if slices.Contains(w.scopes, sc) && !reads {
 			// The session would act on the project unable to read its
 			// config, whose rules would then not apply.
-			return fmt.Errorf("workspace: -scopes: %s without read: the session would act on files it may not read, its project's rules among them; add read", sc)
+			return fmt.Errorf("workspace: --scopes: %s without read: the session would act on files it may not read, its project's rules among them; add read", sc)
 		}
 	}
 	switch {
 	case grants && len(w.offered) == 0:
-		return errors.New("workspace: -scopes servers: the workspace offers none; name them with -servers FILE")
+		return errors.New("workspace: --scopes servers: the workspace offers none; name them with --servers FILE")
 	case !grants && len(w.offered) > 0:
-		return errors.New("workspace: -servers: -scopes does not grant servers, so no session could start them; add servers to -scopes")
+		return errors.New("workspace: --servers: --scopes does not grant servers, so no session could start them; add servers to --scopes")
 	}
 	for _, o := range w.offered {
 		if len(o.SecretEnv) == 0 {
@@ -251,11 +265,11 @@ func (w *workspaceServer) settle() error {
 			// Every server runs as the same user, in the same directory:
 			// one that runs commands or writes files would hand the
 			// session the secret through /proc or the holder's code.
-			return fmt.Errorf("workspace: -servers: server %s holds secrets (secret_env), and a secret holder is offered alone, as the box host offers each unit in a container of its own: the others run beside it as its user, and one that runs a command or writes a file reads its secret; give it a -servers file and a dax workspace of its own", o.Name)
+			return fmt.Errorf("workspace: --servers: server %s holds secrets (secret_env), and a secret holder is offered alone, as the box host offers each unit in a container of its own: the others run beside it as its user, and one that runs a command or writes a file reads its secret; give it a --servers file and a dax workspace of its own", o.Name)
 		}
 		for _, sc := range []wsremote.Scope{wsremote.ScopeExec, wsremote.ScopeWrite, wsremote.ScopeRead} {
 			if slices.Contains(w.scopes, sc) {
-				return fmt.Errorf("workspace: server %s holds secrets (secret_env), which a session granted %s could take: with exec it reads the running server's environment through /proc, with write it changes the server's code or config to print them past the redaction, and with read it reads what the server keeps in the directory (and /proc too, with / served); offer a secret-holding server with -scopes servers alone, on a workspace of its own, as a session's servers_workspace", o.Name, sc)
+				return fmt.Errorf("workspace: server %s holds secrets (secret_env), which a session granted %s could take: with exec it reads the running server's environment through /proc, with write it changes the server's code or config to print them past the redaction, and with read it reads what the server keeps in the directory (and /proc too, with / served); offer a secret-holding server with --scopes servers alone, on a workspace of its own, as a session's servers_workspace", o.Name, sc)
 			}
 		}
 	}
@@ -270,7 +284,7 @@ func (w *workspaceServer) serversOnly() bool {
 
 // open is the workspace served: the directory as a workspace.Local
 // whose processes get this machine's environment less its credentials
-// and the offered servers' secrets, but those -pass-env names; with
+// and the offered servers' secrets, but those --pass-env names; with
 // servers offered, an Offering over it (internal/offer), each server
 // given its secret_env from this process's environment and its output
 // redacted of their values here, before any of it is served.
@@ -296,7 +310,7 @@ func (w *workspaceServer) open() (workspace.Workspace, error) {
 	o, err := offer.Offer(local, w.offered, os.LookupEnv)
 	if err != nil {
 		local.Close()
-		return nil, fmt.Errorf("workspace: -servers: %w", err)
+		return nil, fmt.Errorf("workspace: --servers: %w", err)
 	}
 	return o, nil
 }
@@ -386,9 +400,9 @@ func (w *workspaceServer) run(ctx context.Context) error {
 	}
 	// A grant of servers alone is for a session's servers
 	// workspace, beside the workspace its tools act in.
-	env, flag, field := config.WorkspaceTokenEnv, "-workspace", "workspace"
+	env, flag, field := config.WorkspaceTokenEnv, "--workspace", "workspace"
 	if w.serversOnly() {
-		env, flag, field = config.ServersWorkspaceTokenEnv, "-servers-workspace", config.ServersField
+		env, flag, field = config.ServersWorkspaceTokenEnv, "--servers-workspace", config.ServersField
 	}
 	if tokenFile != "" {
 		fmt.Fprintln(out, "token: "+view.Clean(tokenFile))
@@ -470,25 +484,25 @@ func (w *workspaceServer) run(ctx context.Context) error {
 func listenWorkspace(addr string, cfg *tls.Config) (net.Listener, string, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, "", fmt.Errorf("workspace: -listen %q: %w", addr, err)
+		return nil, "", fmt.Errorf("workspace: --listen %q: %w", addr, err)
 	}
 	if cfg != nil {
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
-			return nil, "", fmt.Errorf("workspace: -listen: %w", err)
+			return nil, "", fmt.Errorf("workspace: --listen: %w", err)
 		}
 		return tls.NewListener(ln, cfg), "https", nil
 	}
 	if port == "" || port == "0" {
 		port = "7779"
 	}
-	refuse := fmt.Errorf("workspace: -listen %q: without TLS dax workspace listens on loopback only (127.0.0.1, ::1 or localhost), since its token and the files would cross the network in the clear; from another machine, tunnel to it: ssh -L %s:127.0.0.1:%s <this host>, or serve with -tls-cert and -tls-key", addr, port, port)
+	refuse := fmt.Errorf("workspace: --listen %q: without TLS dax workspace listens on loopback only (127.0.0.1, ::1 or localhost), since its token and the files would cross the network in the clear; from another machine, tunnel to it: ssh -L %s:127.0.0.1:%s <this host>, or serve with --tls-cert and --tls-key", addr, port, port)
 	if !isLoopbackHost(host) {
 		return nil, "", refuse
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return nil, "", fmt.Errorf("workspace: -listen: %w", err)
+		return nil, "", fmt.Errorf("workspace: --listen: %w", err)
 	}
 	if a, ok := ln.Addr().(*net.TCPAddr); !ok || !a.IP.IsLoopback() {
 		ln.Close()
@@ -582,7 +596,7 @@ func (b *abandonableBody) Close() error {
 }
 
 // identify is ws under the identity dax records (config.WorkspaceRef):
-// its descriptor's ref the URL normalised, so the record, -list, memory
+// its descriptor's ref the URL normalised, so the record, dax sessions list, memory
 // and the MCP trust take spellings of one address as one workspace. It
 // hides nothing ws is: a Starter when ws is, a ServerProvider (the MCP
 // servers the served workspace offers, under the servers scope) when ws
@@ -674,7 +688,7 @@ func (w identifiedStarterServers) StartServer(ctx context.Context, name string, 
 	return w.sp.StartServer(ctx, name, stderr)
 }
 
-// workspaceHTTPClient is the client -workspace (or the setting field
+// workspaceHTTPClient is the client --workspace (or the setting field
 // names, servers_workspace) reaches base with: no Timeout, which would
 // cut the streams, no redirect followed, and for https TLS 1.2 at
 // least, verified against the system's roots or the CA in caFile.

@@ -79,7 +79,7 @@ func TestPrecedenceIsFileThenFlags(t *testing.T) {
 }
 
 // The user's "model": "qwen3-coder:30b" was sent to OpenRouter by
-// dax -provider openrouter: a model, endpoint or key variable is the
+// dax --provider openrouter: a model, endpoint or key variable is the
 // provider's that was in force where it was set.
 func TestSwitchingProviderLeavesItsSettingsBehind(t *testing.T) {
 	user := func(js string) []Layer { return []Layer{parse(t, js, false)} }
@@ -241,7 +241,7 @@ func TestAProjectCanOnlyTighten(t *testing.T) {
 func TestNoPolicyFlag(t *testing.T) {
 	s, _ := Resolve(nil, Flags{NoPolicy: true}, "")
 	if s.Policy.Mode != "bypassPermissions" {
-		t.Fatal("-no-policy is not -mode bypassPermissions")
+		t.Fatal("--no-policy is not --mode bypassPermissions")
 	}
 }
 
@@ -314,7 +314,7 @@ func TestValidation(t *testing.T) {
 		{"executor URL as a command", `{"executor":{"command":"https://box.example:7000"}}`, false, "executor.command \"https://box.example:7000\": a URL, not a command; give it as executor.url"},
 		{"executor over a unix socket", `{"executor":{"command":"unix:/run/dax.sock"}}`, false, "an executor over unix is not supported yet"},
 		{"executor over http as an array", `{"executor":{"command":["https://box.example:7000"]}}`, false, "a URL, not a command"},
-		{"executor with an open quote", `{"executor":{"command":"docker exec -i box dax execute -root '/my work"}}`, false, "executor.command: a single quote is not closed"},
+		{"executor with an open quote", `{"executor":{"command":"docker exec -i box dax execute --root '/my work"}}`, false, "executor.command: a single quote is not closed"},
 		{"executor as an empty array", `{"executor":{"command":[]}}`, false, "executor.command is required"},
 		{"executor with an empty program", `{"executor":{"command":["", "exec"]}}`, false, "executor.command \" exec\": an empty program"},
 		{"executor as a number", `{"executor":{"command":5}}`, false, "command: want a command line"},
@@ -460,7 +460,7 @@ func TestSecretEnvOverlaps(t *testing.T) {
 	}
 }
 
-// The -servers file is dax's own config shape holding mcp_servers
+// The --servers file is dax's own config shape holding mcp_servers
 // alone, each checked as the user's layer checks it, and refused where
 // a workspace cannot offer it: at a url, on the host, or under a name
 // it could not be offered by.
@@ -841,7 +841,7 @@ func TestAgentsMDGlobalPrecedence(t *testing.T) {
 			}
 		})
 	}
-	if _, err := Resolve(nil, Flags{AgentsMDGlobal: []string{"a.md", ""}}, "/mem"); err == nil || !strings.Contains(err.Error(), "-agents-md-global: an empty path") {
+	if _, err := Resolve(nil, Flags{AgentsMDGlobal: []string{"a.md", ""}}, "/mem"); err == nil || !strings.Contains(err.Error(), "--agents-md-global: an empty path") {
 		t.Errorf("an empty flag entry: %v", err)
 	}
 }
@@ -852,8 +852,8 @@ func TestExecutorPrecedence(t *testing.T) {
 	if err != nil || s.Executor != nil || s.ExecutorPassEnv != nil {
 		t.Fatalf("default: %q %q, %v", s.Executor, s.ExecutorPassEnv, err)
 	}
-	user := parse(t, `{"executor":{"command":"docker exec -i box dax execute -root /work","pass_env":["SSH_AUTH_SOCK"]}}`, false)
-	if s, err = Resolve([]Layer{user}, Flags{}, ""); err != nil || join(s.Executor) != "docker|exec|-i|box|dax|execute|-root|/work" || join(s.ExecutorPassEnv) != "SSH_AUTH_SOCK" {
+	user := parse(t, `{"executor":{"command":"docker exec -i box dax execute --root /work","pass_env":["SSH_AUTH_SOCK"]}}`, false)
+	if s, err = Resolve([]Layer{user}, Flags{}, ""); err != nil || join(s.Executor) != "docker|exec|-i|box|dax|execute|--root|/work" || join(s.ExecutorPassEnv) != "SSH_AUTH_SOCK" {
 		t.Fatalf("file: %q %q, %v", s.Executor, s.ExecutorPassEnv, err)
 	}
 	if !HasExecutor(user, Flags{}) {
@@ -861,12 +861,12 @@ func TestExecutorPrecedence(t *testing.T) {
 	}
 	// The string form is split as a shell splits words, with nothing
 	// expanded; the array form is used exactly.
-	quoted := parse(t, `{"executor":{"command":"docker exec -i box dax execute -root '/my work' -ref $HOME"}}`, false)
-	if s, err = Resolve([]Layer{quoted}, Flags{}, ""); err != nil || join(s.Executor) != "docker|exec|-i|box|dax|execute|-root|/my work|-ref|$HOME" {
+	quoted := parse(t, `{"executor":{"command":"docker exec -i box dax execute --root '/my work' --ref $HOME"}}`, false)
+	if s, err = Resolve([]Layer{quoted}, Flags{}, ""); err != nil || join(s.Executor) != "docker|exec|-i|box|dax|execute|--root|/my work|--ref|$HOME" {
 		t.Fatalf("a quoted string: %q, %v", s.Executor, err)
 	}
-	array := parse(t, `{"executor":{"command":["docker","exec","-i","box","dax","execute","-root","/my work","'x'"]}}`, false)
-	if s, err = Resolve([]Layer{array}, Flags{}, ""); err != nil || join(s.Executor) != "docker|exec|-i|box|dax|execute|-root|/my work|'x'" {
+	array := parse(t, `{"executor":{"command":["docker","exec","-i","box","dax","execute","--root","/my work","'x'"]}}`, false)
+	if s, err = Resolve([]Layer{array}, Flags{}, ""); err != nil || join(s.Executor) != "docker|exec|-i|box|dax|execute|--root|/my work|'x'" {
 		t.Fatalf("an array: %q, %v", s.Executor, err)
 	}
 	// A file may name what the launcher gets without naming the
@@ -878,8 +878,8 @@ func TestExecutorPrecedence(t *testing.T) {
 	if s, err = Resolve([]Layer{envOnly}, Flags{Executor: ptr("ssh host dax execute")}, ""); err != nil || join(s.Executor) != "ssh|host|dax|execute" || join(s.ExecutorPassEnv) != "SSH_AUTH_SOCK" {
 		t.Fatalf("pass_env alone and the flag: %q %q, %v", s.Executor, s.ExecutorPassEnv, err)
 	}
-	flag := Flags{Executor: ptr(`ssh host "dax execute -root '/my work'"`), ExecutorPassEnv: []string{"AWS_SESSION_TOKEN"}}
-	if s, err = Resolve([]Layer{user}, flag, ""); err != nil || join(s.Executor) != "ssh|host|dax execute -root '/my work'" || join(s.ExecutorPassEnv) != "AWS_SESSION_TOKEN" {
+	flag := Flags{Executor: ptr(`ssh host "dax execute --root '/my work'"`), ExecutorPassEnv: []string{"AWS_SESSION_TOKEN"}}
+	if s, err = Resolve([]Layer{user}, flag, ""); err != nil || join(s.Executor) != "ssh|host|dax execute --root '/my work'" || join(s.ExecutorPassEnv) != "AWS_SESSION_TOKEN" {
 		t.Fatalf("flag: %q %q, %v", s.Executor, s.ExecutorPassEnv, err)
 	}
 	if !HasExecutor(user, flag) {
@@ -897,15 +897,15 @@ func TestExecutorPrecedence(t *testing.T) {
 		flags Flags
 		want  string
 	}{
-		{"a unix socket", Flags{Executor: ptr("unix:/run/dax.sock")}, "-executor \"unix:/run/dax.sock\": an executor over unix is not supported yet"},
-		{"a URL with a user", Flags{Executor: ptr("http://me:pw@box:7000")}, "-executor \"http://me:pw@box:7000\": a URL with a user or password"},
-		{"a URL with no host", Flags{Executor: ptr("http:///x")}, "-executor \"http:///x\": no host"},
+		{"a unix socket", Flags{Executor: ptr("unix:/run/dax.sock")}, "--executor \"unix:/run/dax.sock\": an executor over unix is not supported yet"},
+		{"a URL with a user", Flags{Executor: ptr("http://me:pw@box:7000")}, "--executor \"http://me:pw@box:7000\": a URL with a user or password"},
+		{"a URL with no host", Flags{Executor: ptr("http:///x")}, "--executor \"http:///x\": no host"},
 		{"a URL with a query", Flags{Executor: ptr("http://box:7000/?a=1")}, "a query or fragment"},
-		{"a URL and the launcher's variables", Flags{Executor: ptr("http://box:7000"), ExecutorPassEnv: []string{"SSH_AUTH_SOCK"}}, "-executor-pass-env: an executor at a URL is started by no command here"},
-		{"an open quote", Flags{Executor: ptr(`ssh host "dax execute`)}, "-executor: a double quote is not closed"},
-		{"an empty program", Flags{Executor: ptr(`'' dax`)}, "-executor \"'' dax\": an empty program"},
-		{"a pass_env that is not a name", Flags{ExecutorPassEnv: []string{"A", "$(id)"}}, `-executor-pass-env: "$(id)" is not a variable name`},
-		{"a pass_env that is empty", Flags{ExecutorPassEnv: []string{""}}, `-executor-pass-env: "" is not a variable name`},
+		{"a URL and the launcher's variables", Flags{Executor: ptr("http://box:7000"), ExecutorPassEnv: []string{"SSH_AUTH_SOCK"}}, "--executor-pass-env: an executor at a URL is started by no command here"},
+		{"an open quote", Flags{Executor: ptr(`ssh host "dax execute`)}, "--executor: a double quote is not closed"},
+		{"an empty program", Flags{Executor: ptr(`'' dax`)}, "--executor \"'' dax\": an empty program"},
+		{"a pass_env that is not a name", Flags{ExecutorPassEnv: []string{"A", "$(id)"}}, `--executor-pass-env: "$(id)" is not a variable name`},
+		{"a pass_env that is empty", Flags{ExecutorPassEnv: []string{""}}, `--executor-pass-env: "" is not a variable name`},
 		// The model's key never reaches the launcher, from whichever
 		// layer names it.
 		{"the key's variable", Flags{Provider: ptr("openresponses"), BaseURL: ptr("https://x"), APIKeyEnv: ptr("MY_KEY"), ExecutorPassEnv: []string{"MY_KEY"}}, "executor.pass_env: MY_KEY holds the model's key"},
@@ -1008,7 +1008,7 @@ func TestPeersPrecedence(t *testing.T) {
 // one argv, a URL replaces it, and the flag replaces the file's or
 // clears it.
 func TestExecutorOfIsResolves(t *testing.T) {
-	argv := []string{"docker", "exec", "-i", "box", "dax", "execute", "-root", "/my work"}
+	argv := []string{"docker", "exec", "-i", "box", "dax", "execute", "--root", "/my work"}
 	for _, tc := range []struct {
 		name, file string
 		flag       *string
@@ -1016,10 +1016,10 @@ func TestExecutorOfIsResolves(t *testing.T) {
 		url        string
 	}{
 		{"none", `{}`, nil, nil, ""},
-		{"a string", `{"executor":{"command":"docker exec -i box dax execute -root '/my work'"}}`, nil, argv, ""},
-		{"an array", `{"executor":{"command":["docker","exec","-i","box","dax","execute","-root","/my work"]}}`, nil, argv, ""},
+		{"a string", `{"executor":{"command":"docker exec -i box dax execute --root '/my work'"}}`, nil, argv, ""},
+		{"an array", `{"executor":{"command":["docker","exec","-i","box","dax","execute","--root","/my work"]}}`, nil, argv, ""},
 		{"a URL", `{"executor":{"url":"http://127.0.0.1:7777"}}`, nil, nil, "http://127.0.0.1:7777"},
-		{"the flag's command", `{"executor":{"url":"http://127.0.0.1:7777"}}`, ptr("docker exec -i box dax execute -root '/my work'"), argv, ""},
+		{"the flag's command", `{"executor":{"url":"http://127.0.0.1:7777"}}`, ptr("docker exec -i box dax execute --root '/my work'"), argv, ""},
 		{"the flag's URL", `{"executor":{"command":"ssh box dax execute"}}`, ptr(" http://box:7777 "), nil, "http://box:7777"},
 		{"the flag clears", `{"executor":{"command":"ssh box dax execute"}}`, ptr(""), nil, ""},
 	} {
@@ -1068,33 +1068,33 @@ func TestBoxPrecedence(t *testing.T) {
 	}{
 		{"none", Layer{}, Flags{}, nil, ""},
 		{"the file's confine", confined, Flags{}, &fromConfined, ""},
-		{"-box-confine replaces the file's", confined, Flags{BoxConfine: ptr("workspace")}, &flagConfine, ""},
-		{"-box-confine off", confined, Flags{BoxConfine: ptr("off")}, &flagConfineOff, ""},
-		{"a bad -box-confine", Layer{}, Flags{Box: ptr(true), BoxConfine: ptr("everything")}, nil, "want off, units or workspace"},
-		{"-box-confine without a box", Layer{}, Flags{BoxConfine: ptr("workspace")}, nil, "-box-confine goes with -box"},
+		{"--box-confine replaces the file's", confined, Flags{BoxConfine: ptr("workspace")}, &flagConfine, ""},
+		{"--box-confine off", confined, Flags{BoxConfine: ptr("off")}, &flagConfineOff, ""},
+		{"a bad --box-confine", Layer{}, Flags{Box: ptr(true), BoxConfine: ptr("everything")}, nil, "want off, units or workspace"},
+		{"--box-confine without a box", Layer{}, Flags{BoxConfine: ptr("workspace")}, nil, "--box-confine goes with --box"},
 		{"the flag alone is a local box host's default profile", Layer{}, Flags{Box: ptr(true)}, &local, ""},
 		{"an empty box in the file", empty, Flags{}, &local, ""},
 		{"the file's profile and tightenings", user, Flags{}, &fromFile, ""},
 		{"an ssh box host", remote, Flags{}, &fromRemote, ""},
 		{"a checkout, its URL as the box host matches it", checkout, Flags{}, &fromCheckout, ""},
-		{"a checkout with -box-host local", checkout, Flags{BoxHost: ptr("local")}, nil, "-box-host: box.checkout goes with an ssh box.host"},
-		{"-box=false runs here despite the file", user, Flags{Box: ptr(false)}, nil, ""},
-		{"-box-profile replaces the file's", user, Flags{BoxProfile: ptr("big")}, &flagProfile, ""},
-		{"-box-host replaces the file's", Layer{}, Flags{Box: ptr(true), BoxHost: ptr("ssh://other")}, &flagHost, ""},
-		{"-box-host local with the file's ssh settings", remote, Flags{BoxHost: ptr("local")}, nil, "-box-host: box.project"},
-		{"-box-internet on in place of the file's hosts", user, Flags{BoxInternet: ptr("on")}, &flagOn, ""},
-		{"-box-internet allow keeps the file's hosts", user, Flags{BoxInternet: ptr("allow")}, &flagAllow, ""},
-		{"a bad -box-internet", Layer{}, Flags{Box: ptr(true), BoxInternet: ptr("sideways")}, nil, "want off, on or allow"},
-		{"a bad -box-profile", Layer{}, Flags{Box: ptr(true), BoxProfile: ptr("go --x")}, nil, "-box-profile"},
-		{"a bad -box-host", Layer{}, Flags{Box: ptr(true), BoxHost: ptr("ssh://-oProxyCommand=x")}, nil, "box.host"},
+		{"a checkout with --box-host local", checkout, Flags{BoxHost: ptr("local")}, nil, "--box-host: box.checkout goes with an ssh box.host"},
+		{"--box=false runs here despite the file", user, Flags{Box: ptr(false)}, nil, ""},
+		{"--box-profile replaces the file's", user, Flags{BoxProfile: ptr("big")}, &flagProfile, ""},
+		{"--box-host replaces the file's", Layer{}, Flags{Box: ptr(true), BoxHost: ptr("ssh://other")}, &flagHost, ""},
+		{"--box-host local with the file's ssh settings", remote, Flags{BoxHost: ptr("local")}, nil, "--box-host: box.project"},
+		{"--box-internet on in place of the file's hosts", user, Flags{BoxInternet: ptr("on")}, &flagOn, ""},
+		{"--box-internet allow keeps the file's hosts", user, Flags{BoxInternet: ptr("allow")}, &flagAllow, ""},
+		{"a bad --box-internet", Layer{}, Flags{Box: ptr(true), BoxInternet: ptr("sideways")}, nil, "want off, on or allow"},
+		{"a bad --box-profile", Layer{}, Flags{Box: ptr(true), BoxProfile: ptr("go --x")}, nil, "--box-profile"},
+		{"a bad --box-host", Layer{}, Flags{Box: ptr(true), BoxHost: ptr("ssh://-oProxyCommand=x")}, nil, "box.host"},
 		{"executor.pass_env alone stays beside a box", envOnly, Flags{}, &local, ""},
-		{"-box-host without a box", Layer{}, Flags{BoxHost: ptr("local")}, nil, "-box-host goes with -box"},
-		{"-box-profile without a box", user, Flags{Box: ptr(false), BoxProfile: ptr("go")}, nil, "-box-profile goes with -box"},
-		{"-box-internet without a box", Layer{}, Flags{BoxInternet: ptr("on")}, nil, "-box-internet goes with -box"},
-		{"-box with the file's executor", executor, Flags{Box: ptr(true)}, nil, `give -executor "" to run them in a box`},
-		{"-box with the file's executor cleared", executor, Flags{Box: ptr(true), Executor: ptr("")}, &local, ""},
-		{"-executor with the file's box", user, Flags{Executor: ptr("ssh host dax execute")}, nil, "give -box=false to use this executor"},
-		{"-executor with the file's box turned off", user, Flags{Executor: ptr("ssh host dax execute"), Box: ptr(false)}, nil, ""},
+		{"--box-host without a box", Layer{}, Flags{BoxHost: ptr("local")}, nil, "--box-host goes with --box"},
+		{"--box-profile without a box", user, Flags{Box: ptr(false), BoxProfile: ptr("go")}, nil, "--box-profile goes with --box"},
+		{"--box-internet without a box", Layer{}, Flags{BoxInternet: ptr("on")}, nil, "--box-internet goes with --box"},
+		{"--box with the file's executor", executor, Flags{Box: ptr(true)}, nil, `give --executor "" to run them in a box`},
+		{"--box with the file's executor cleared", executor, Flags{Box: ptr(true), Executor: ptr("")}, &local, ""},
+		{"--executor with the file's box", user, Flags{Executor: ptr("ssh host dax execute")}, nil, "give --box=false to use this executor"},
+		{"--executor with the file's box turned off", user, Flags{Executor: ptr("ssh host dax execute"), Box: ptr(false)}, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := BoxOf(tc.user, tc.flags)
@@ -1261,7 +1261,7 @@ func TestWorkspacePrecedence(t *testing.T) {
 		t.Fatalf("the empty flag clears it: %+v, %v", s.Workspace, err)
 	}
 	if HasWorkspace(user, Flags{Workspace: ptr("")}) {
-		t.Error("HasWorkspace with -workspace \"\"")
+		t.Error("HasWorkspace with --workspace \"\"")
 	}
 	if s, err = Resolve(nil, Flags{Workspace: ptr("http://127.0.0.1:7779")}, ""); err != nil || !reflect.DeepEqual(s.Workspace, &WorkspaceSettings{URL: "http://127.0.0.1:7779", TokenEnv: WorkspaceTokenEnv}) {
 		t.Fatalf("the flag alone: %+v, %v", s.Workspace, err)
@@ -1284,17 +1284,17 @@ func TestWorkspacePrecedence(t *testing.T) {
 		flags Flags
 		want  string
 	}{
-		{"a flag that is not a URL", Layer{}, Flags{Workspace: ptr("box:7779")}, "-workspace \"box:7779\": want the https:// or http:// URL"},
+		{"a flag that is not a URL", Layer{}, Flags{Workspace: ptr("box:7779")}, "--workspace \"box:7779\": want the https:// or http:// URL"},
 		{"a flag over http elsewhere", Layer{}, Flags{Workspace: ptr("http://box.example:7779")}, "http only to a loopback host"},
 		{"a flag with a password", Layer{}, Flags{Workspace: ptr("https://me:pw@box.example")}, "carries credentials"},
 		{"a flag with a query", Layer{}, Flags{Workspace: ptr("https://box.example/?t=x")}, "a query or fragment"},
 		{"a flag over http and the file's tls_ca", user, Flags{Workspace: ptr("http://127.0.0.1:7779")}, "workspace.tls_ca is for an https URL"},
-		{"both flags with an executor", Layer{}, Flags{Workspace: ptr("https://box.example"), Executor: ptr("ssh host dax execute")}, "-executor and -workspace both"},
-		{"the flag and the file's executor", executor, Flags{Workspace: ptr("https://box.example")}, `-workspace: your config's executor says where the tools run; give -executor ""`},
-		{"-executor and the file's workspace", user, Flags{Executor: ptr("http://127.0.0.1:7777")}, `-executor: your config's workspace says where the tools act; give -workspace ""`},
-		{"both flags with a box", Layer{}, Flags{Workspace: ptr("https://box.example"), Box: ptr(true)}, "-box and -workspace both"},
-		{"the flag and the file's box", boxed, Flags{Workspace: ptr("https://box.example")}, "-workspace: your config's box says where the tools run; give -box=false"},
-		{"-box and the file's workspace", user, Flags{Box: ptr(true)}, `-box: your config's workspace says where the tools act; give -workspace ""`},
+		{"both flags with an executor", Layer{}, Flags{Workspace: ptr("https://box.example"), Executor: ptr("ssh host dax execute")}, "--executor and --workspace both"},
+		{"the flag and the file's executor", executor, Flags{Workspace: ptr("https://box.example")}, `--workspace: your config's executor says where the tools run; give --executor ""`},
+		{"--executor and the file's workspace", user, Flags{Executor: ptr("http://127.0.0.1:7777")}, `--executor: your config's workspace says where the tools act; give --workspace ""`},
+		{"both flags with a box", Layer{}, Flags{Workspace: ptr("https://box.example"), Box: ptr(true)}, "--box and --workspace both"},
+		{"the flag and the file's box", boxed, Flags{Workspace: ptr("https://box.example")}, "--workspace: your config's box says where the tools run; give --box=false"},
+		{"--box and the file's workspace", user, Flags{Box: ptr(true)}, `--box: your config's workspace says where the tools act; give --workspace ""`},
 		{"pass_env names the token", parse(t, `{"workspace":{"url":"https://box.example"},"pass_env":["DAX_WORKSPACE_TOKEN"]}`, false), Flags{}, "pass_env: DAX_WORKSPACE_TOKEN holds the workspace's token"},
 		{"the model's key's variable", parse(t, `{"provider":"openresponses","model":"m","base_url":"https://x","api_key_env":"SHARED","workspace":{"url":"https://box.example","token_env":"SHARED"}}`, false), Flags{}, "workspace.token_env: SHARED is api_key_env too"},
 		{"an MCP server's token", parse(t, `{"mcp_servers":{"docs":{"url":"https://docs.example/mcp","token_env":"DAX_WORKSPACE_TOKEN"}},"workspace":{"url":"https://box.example"}}`, false), Flags{}, "workspace.token_env: DAX_WORKSPACE_TOKEN is MCP server docs's token_env too"},
@@ -1313,15 +1313,15 @@ func TestWorkspacePrecedence(t *testing.T) {
 		user  Layer
 		flags Flags
 	}{
-		{"-executor \"\" beside the file's executor", executor, Flags{Workspace: ptr("https://box.example"), Executor: ptr("")}},
-		{"-box=false beside the file's box", boxed, Flags{Workspace: ptr("https://box.example"), Box: ptr(false)}},
+		{"--executor \"\" beside the file's executor", executor, Flags{Workspace: ptr("https://box.example"), Executor: ptr("")}},
+		{"--box=false beside the file's box", boxed, Flags{Workspace: ptr("https://box.example"), Box: ptr(false)}},
 	} {
 		if s, err := Resolve([]Layer{tc.user}, tc.flags, ""); err != nil || s.Workspace == nil || s.Box != nil || len(s.Executor) > 0 {
 			t.Errorf("%s: %+v %+v %q, %v", tc.name, s.Workspace, s.Box, s.Executor, err)
 		}
 	}
 	if s, err := Resolve([]Layer{user}, Flags{Workspace: ptr(""), Executor: ptr("ssh host dax execute")}, ""); err != nil || s.Workspace != nil || len(s.Executor) != 4 {
-		t.Errorf("-workspace \"\" beside -executor: %+v %q, %v", s.Workspace, s.Executor, err)
+		t.Errorf("--workspace \"\" beside --executor: %+v %q, %v", s.Workspace, s.Executor, err)
 	}
 }
 
@@ -1359,7 +1359,7 @@ func TestWorkspaceHubValidation(t *testing.T) {
 		`{"workspace":{"hub":{"listen":"localhost:0","name":"b-1"}}}`,
 		`{"workspace":{"hub":{"listen":"[::1]:7780","name":"build","wait":"5m"}}}`,
 		`{"workspace":{"hub":{"listen":":7780","name":"build","tls_cert":"c.pem","tls_key":"k.pem","token_env":"BUILD_TUNNEL"}}}`,
-		// workspace.token_env stays for a -workspace URL given over it.
+		// workspace.token_env stays for a --workspace URL given over it.
 		`{"workspace":{"token_env":"BOX_TOKEN","hub":{"listen":"127.0.0.1:7780","name":"build"}}}`,
 	} {
 		if _, err := Parse([]byte(ok), "/u/config.json", false); err != nil {
@@ -1374,7 +1374,7 @@ func TestWorkspaceHubValidation(t *testing.T) {
 }
 
 // The hub's defaults: DAX_TUNNEL_TOKEN and 60 seconds, its certificate
-// and key relative to the file; -workspace URL dials that URL in its
+// and key relative to the file; --workspace URL dials that URL in its
 // place and "" clears it; a project's layer names none; the hub beside
 // an executor or a box is refused whichever names each; and its token's
 // variable is no other credential's and goes to no child.
@@ -1418,8 +1418,8 @@ func TestWorkspaceHubPrecedence(t *testing.T) {
 		flags Flags
 		want  string
 	}{
-		{"-executor and the file's hub", []Layer{user}, Flags{Executor: ptr("http://127.0.0.1:7777")}, `-executor: your config's workspace says where the tools act; give -workspace ""`},
-		{"-box and the file's hub", []Layer{user}, Flags{Box: ptr(true)}, `-box: your config's workspace says where the tools act; give -workspace ""`},
+		{"--executor and the file's hub", []Layer{user}, Flags{Executor: ptr("http://127.0.0.1:7777")}, `--executor: your config's workspace says where the tools act; give --workspace ""`},
+		{"--box and the file's hub", []Layer{user}, Flags{Box: ptr(true)}, `--box: your config's workspace says where the tools act; give --workspace ""`},
 		{"the hub and an executor in another file", []Layer{executor, user}, Flags{}, `workspace.hub: your config's executor says where the tools run`},
 		{"the hub and a box in another file", []Layer{boxed, user}, Flags{}, `workspace.hub: your config's box says where the tools run`},
 		{"pass_env names the token", []Layer{parse(t, `{`+hub+`,"pass_env":["DAX_TUNNEL_TOKEN"]}`, false)}, Flags{}, "pass_env: DAX_TUNNEL_TOKEN holds the token that enrolls the workspace at the hub"},
@@ -1522,7 +1522,7 @@ func TestServersWorkspacePrecedence(t *testing.T) {
 	if s, err = Resolve(nil, Flags{ServersWorkspace: ptr("http://127.0.0.1:7781")}, ""); err != nil || !reflect.DeepEqual(s.ServersWorkspace, &WorkspaceSettings{URL: "http://127.0.0.1:7781", TokenEnv: ServersWorkspaceTokenEnv, Field: ServersField}) {
 		t.Fatalf("the flag alone: %+v, %v", s.ServersWorkspace, err)
 	}
-	if got := s.ServersWorkspace; got.Name() != "servers_workspace" || got.Flag() != "-servers-workspace" {
+	if got := s.ServersWorkspace; got.Name() != "servers_workspace" || got.Flag() != "--servers-workspace" {
 		t.Errorf("named %s, %s", got.Name(), got.Flag())
 	}
 	hub := parse(t, `{"servers_workspace":{"hub":{"listen":"127.0.0.1:7781","name":"gh"}}}`, false)
@@ -1565,7 +1565,7 @@ func TestServersWorkspacePrecedence(t *testing.T) {
 		{"the session's workspace", `{"workspace":{"url":"https://box.example"},"servers_workspace":{"url":"https://BOX.example:443/"}}`, Flags{}, "servers_workspace https://box.example is the session's workspace too"},
 		{"the session's hub", `{"workspace":{"hub":{"listen":"127.0.0.1:7780","name":"gh"}},"servers_workspace":{"hub":{"listen":"127.0.0.1:7781","name":"gh"}}}`, Flags{}, "is the session's workspace too"},
 		{"two hubs on one port", `{"workspace":{"hub":{"listen":"127.0.0.1:7780","name":"build"}},"servers_workspace":{"hub":{"listen":"localhost:7780","name":"gh"}}}`, Flags{}, `servers_workspace.hub.listen "localhost:7780": port 7780 is workspace.hub's too`},
-		{"a flag over http elsewhere", `{}`, Flags{ServersWorkspace: ptr("http://gh.example")}, "-servers-workspace \"http://gh.example\": http only to a loopback host"},
+		{"a flag over http elsewhere", `{}`, Flags{ServersWorkspace: ptr("http://gh.example")}, "--servers-workspace \"http://gh.example\": http only to a loopback host"},
 		{"a flag over http and the file's tls_ca", `{"servers_workspace":{"url":"https://gh.example","tls_ca":"/ca.pem"}}`, Flags{ServersWorkspace: ptr("http://127.0.0.1:7781")}, "servers_workspace.tls_ca is for an https URL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,13 +1,12 @@
 package dax
 
 // This file is `execute`: the extensions' tools served over MCP on
-// standard input and output, or over HTTP with -listen, run inside the
+// standard input and output, or over HTTP with --listen, run inside the
 // sandbox where they are to act, for a session elsewhere to drive.
 
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +20,7 @@ import (
 
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/spf13/cobra"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/executor"
@@ -31,8 +31,50 @@ import (
 // names it (agentworkspace RFC 0001 §12).
 var imageDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// executeKinds are the workspace kinds -kind takes.
+// executeKinds are the workspace kinds --kind takes.
 var executeKinds = []string{workspace.KindLocal, workspace.KindContainer, workspace.KindRemote}
+
+// executeFlags are dax execute's.
+type executeFlags struct {
+	root, passEnv, kind, ref, host, project, instance, listen string
+	maxRead                                                   int64
+	insecure                                                  bool
+}
+
+func (f *executeFlags) defs() []flagDef {
+	return []flagDef{
+		flagOf(&f.root, "root", "", "directory the tools act in; default the current directory"),
+		flagOf(&f.maxRead, "max-read-bytes", 0, fmt.Sprintf("the most a session's max_read_bytes may be (the most bytes of a file the read tool scans, edit rewrites and the bash analyzer reads): a session gets its own setting up to this, and a dax older than the setting gets this; 0 is dax's default, %d", tool.DefaultMaxRead)),
+		flagOf(&f.passEnv, "pass-env", "", "comma-separated variables that look like credentials to pass to the tools' processes anyway"),
+		flagOf(&f.kind, "kind", workspace.KindRemote, "the workspace's kind as the session records it: "+strings.Join(executeKinds, ", ")),
+		flagOf(&f.ref, "ref", "", "the workspace's ref as the session records it: with --kind container the digest of the image the container runs (sha256:<64 hex>, docker inspect -f '{{.Image}}' <container>), required; otherwise the host's name, its default"),
+		flagOf(&f.host, "host", "", "the machine the workspace is on, as the session records it (workspace.host); default none"),
+		flagOf(&f.project, "project", "", "the project's identity, for dax sessions list, memory and the session's header, when --ref is not it: a box's name beside the image digest --ref names; default the ref"),
+		flagOf(&f.instance, "instance", "", "the file system's instance as the session records it (workspace.instance): a container's ID, set when a restart gives a new file system; default none"),
+		flagOf(&f.listen, "listen", "", "serve over HTTP at this address (127.0.0.1:7777) instead of on standard input and output; a loopback address unless --insecure-no-auth"),
+		flagOf(&f.insecure, "insecure-no-auth", false, "with --listen, take an address that is not loopback: nothing authenticates a client, so anyone who can reach it can run commands here"),
+	}
+}
+
+var executeRelations = relations{goesWith: []rule{{"insecure-no-auth", "listen", ""}}}
+
+// newExecuteCmd is dax execute (runExecute).
+func newExecuteCmd(p program) *cobra.Command {
+	f := &executeFlags{}
+	cmd := &cobra.Command{
+		Use:   "execute",
+		Short: "serve the tools over MCP, on stdio or with --listen over HTTP",
+		Long: "Serves the tools over MCP on standard input and output, or over HTTP with --listen, " +
+			"for a session started with its executor here; reads no config file.",
+		Args:    argsAtMost(0),
+		PreRunE: executeRelations.preRun,
+		RunE:    func(cmd *cobra.Command, _ []string) error { return runExecute(cmd.Context(), f, p) },
+		// A box's dax runs it with the words the box host's dax gives.
+		Annotations: map[string]string{olderCaller: "an --executor command line takes --flags now, and a box host that sends -flags is an older dax: start the session with this one, whose box host makes the box again with it"},
+	}
+	defineFlags(cmd.Flags(), f.defs())
+	return cmd
+}
 
 // runExecute serves the tools of every extension that has Tools,
 // dax-coding and the program's less those it left out, over MCP on
@@ -41,11 +83,11 @@ var executeKinds = []string{workspace.KindLocal, workspace.KindContainer, worksp
 // docker exec, an ssh, a kubectl exec) is the client, so there is no
 // listener and no token.
 //
-// With -listen it serves over MCP's streamable HTTP transport instead,
+// With --listen it serves over MCP's streamable HTTP transport instead,
 // each client a session of its own over the same workspace, until a
 // signal comes. Nothing authenticates a client yet, so the address
 // must be a loopback one, reached from elsewhere through a tunnel,
-// unless -insecure-no-auth says to serve whoever reaches it.
+// unless --insecure-no-auth says to serve whoever reaches it.
 //
 // No config file is read. The sandbox controls the files a config would
 // be read from, and the policy is the controlling session's, so the
@@ -57,55 +99,27 @@ var executeKinds = []string{workspace.KindLocal, workspace.KindContainer, worksp
 // server runs, os.Stdout is standard error, so a stray print cannot
 // corrupt the stream, and the tools' processes get no standard input
 // and have their output captured.
-func runExecute(ctx context.Context, args []string, p program) error {
-	fs := flag.NewFlagSet(p.name+" execute", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: %s execute [flags]\n\nserves the tools over MCP on standard input and output, or over HTTP with -listen, for a session started with its executor here; reads no config file.\n", p.name)
-		fs.PrintDefaults()
+func runExecute(ctx context.Context, f *executeFlags, p program) error {
+	if !slices.Contains(executeKinds, f.kind) {
+		return fmt.Errorf("execute: --kind %q: want one of %s", f.kind, strings.Join(executeKinds, ", "))
 	}
-	root := fs.String("root", "", "directory the tools act in; default the current directory")
-	maxRead := fs.Int64("max-read-bytes", 0, fmt.Sprintf("the most a session's max_read_bytes may be (the most bytes of a file the read tool scans, edit rewrites and the bash analyzer reads): a session gets its own setting up to this, and a dax older than the setting gets this; 0 is dax's default, %d", tool.DefaultMaxRead))
-	passEnv := fs.String("pass-env", "", "comma-separated variables that look like credentials to pass to the tools' processes anyway")
-	kind := fs.String("kind", workspace.KindRemote, "the workspace's kind as the session records it: "+strings.Join(executeKinds, ", "))
-	ref := fs.String("ref", "", "the workspace's ref as the session records it: with -kind container the digest of the image the container runs (sha256:<64 hex>, docker inspect -f '{{.Image}}' <container>), required; otherwise the host's name, its default")
-	host := fs.String("host", "", "the machine the workspace is on, as the session records it (workspace.host); default none")
-	project := fs.String("project", "", "the project's identity, for -list, memory and the session's header, when -ref is not it: a box's name beside the image digest -ref names; default the ref")
-	instance := fs.String("instance", "", "the file system's instance as the session records it (workspace.instance): a container's ID, set when a restart gives a new file system; default none")
-	listen := fs.String("listen", "", "serve over HTTP at this address (127.0.0.1:7777) instead of on standard input and output; a loopback address unless -insecure-no-auth")
-	insecure := fs.Bool("insecure-no-auth", false, "with -listen, take an address that is not loopback: nothing authenticates a client, so anyone who can reach it can run commands here")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("execute: unexpected argument %q", fs.Arg(0))
-	}
-	if !slices.Contains(executeKinds, *kind) {
-		return fmt.Errorf("execute: -kind %q: want one of %s", *kind, strings.Join(executeKinds, ", "))
-	}
-	if *kind == workspace.KindContainer && !imageDigest.MatchString(*ref) {
+	if f.kind == workspace.KindContainer && !imageDigest.MatchString(f.ref) {
 		// agentworkspace RFC 0001 §12: a container's ref is its image's
 		// digest, and the instance and the machine are never in it.
 		got := "none"
-		if *ref != "" {
-			got = fmt.Sprintf("%q", *ref)
+		if f.ref != "" {
+			got = fmt.Sprintf("%q", f.ref)
 		}
-		return fmt.Errorf("execute: -kind container needs -ref, the digest of the image the container runs (sha256:<64 hex>, from docker inspect -f '{{.Image}}' <container>), not %s: pass the container's ID as -instance, and a name that outlives it as -project", got)
+		return fmt.Errorf("execute: --kind container needs --ref, the digest of the image the container runs (sha256:<64 hex>, from docker inspect -f '{{.Image}}' <container>), not %s: pass the container's ID as --instance, and a name that outlives it as --project", got)
 	}
-	if *maxRead < 0 {
-		return errors.New("execute: -max-read-bytes: want a positive number of bytes")
+	if f.maxRead < 0 {
+		return errors.New("execute: --max-read-bytes: want a positive number of bytes")
 	}
-	if *insecure && *listen == "" {
-		return errors.New("execute: -insecure-no-auth is for -listen")
-	}
-	pass, err := splitPassEnv("execute", *passEnv)
+	pass, err := splitPassEnv("execute", f.passEnv)
 	if err != nil {
 		return err
 	}
-	dir := *root
+	dir := f.root
 	if dir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
@@ -113,7 +127,7 @@ func runExecute(ctx context.Context, args []string, p program) error {
 		}
 		dir = wd
 	}
-	descRef := *ref
+	descRef := f.ref
 	if descRef == "" {
 		if h, err := os.Hostname(); err == nil {
 			descRef = h
@@ -121,16 +135,16 @@ func runExecute(ctx context.Context, args []string, p program) error {
 	}
 
 	var ln net.Listener
-	if *listen != "" {
+	if f.listen != "" {
 		var err error
-		if ln, err = executeListen(*listen, *insecure); err != nil {
+		if ln, err = executeListen(f.listen, f.insecure); err != nil {
 			return err
 		}
 		defer ln.Close()
 	}
 
 	// Each session's tools are built for it, at the read limit it asks
-	// for up to -max-read-bytes: dax-coding's, and the ToolEnv's.
+	// for up to --max-read-bytes: dax-coding's, and the ToolEnv's.
 	exts := func(maxRead int64) ([]extension.Extension, error) {
 		exts, err := p.selected(choice{MaxReadBytes: maxRead})
 		if err != nil {
@@ -149,17 +163,17 @@ func runExecute(ctx context.Context, args []string, p program) error {
 	// the session's close waits for the requests reading them.
 	srv, err := executor.NewServer(executor.ServeOptions{
 		Name: p.name, Version: p.version,
-		Descriptor:   workspace.Descriptor{Kind: *kind, Ref: descRef, Host: *host, Instance: *instance, Root: ws.Root()},
-		Project:      *project,
+		Descriptor:   workspace.Descriptor{Kind: f.kind, Ref: descRef, Host: f.host, Instance: f.instance, Root: ws.Root()},
+		Project:      f.project,
 		Done:         ctx.Done(),
-		MaxReadBytes: *maxRead,
+		MaxReadBytes: f.maxRead,
 	}, exts, extension.ToolEnv{Workspace: ws, Files: tool.NewFiles(ws)})
 	if err != nil {
 		return err
 	}
 	defer srv.Close()
 	if ln != nil {
-		return serveExecute(ctx, ln, srv, ws.Root(), *insecure)
+		return serveExecute(ctx, ln, srv, ws.Root(), f.insecure)
 	}
 
 	mcpOut := os.Stdout
@@ -173,7 +187,7 @@ func runExecute(ctx context.Context, args []string, p program) error {
 	return err
 }
 
-// splitPassEnv is a -pass-env list, the variables separated by commas,
+// splitPassEnv is a --pass-env list, the variables separated by commas,
 // for mode's errors.
 func splitPassEnv(mode, list string) ([]string, error) {
 	var pass []string
@@ -182,31 +196,31 @@ func splitPassEnv(mode, list string) ([]string, error) {
 			continue
 		}
 		if strings.ContainsAny(v, "= \t") {
-			return nil, fmt.Errorf("%s: -pass-env: %q is not a variable name", mode, v)
+			return nil, fmt.Errorf("%s: --pass-env: %q is not a variable name", mode, v)
 		}
 		pass = append(pass, v)
 	}
 	return pass, nil
 }
 
-// executeListen listens on addr for `execute -listen`: a loopback
+// executeListen listens on addr for `execute --listen`: a loopback
 // address, or with insecure any. Nothing authenticates a client yet,
 // so whoever reaches the address runs the tools.
 func executeListen(addr string, insecure bool) (net.Listener, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, fmt.Errorf("execute: -listen %q: %w", addr, err)
+		return nil, fmt.Errorf("execute: --listen %q: %w", addr, err)
 	}
 	if port == "" || port == "0" {
 		port = "7777"
 	}
-	refuse := fmt.Errorf("execute: -listen %q: nothing authenticates a client yet, so dax execute listens on loopback only (127.0.0.1, ::1 or localhost); from another machine, tunnel to it: ssh -L %s:127.0.0.1:%s <this host>; -insecure-no-auth serves anyone who can reach the address", addr, port, port)
+	refuse := fmt.Errorf("execute: --listen %q: nothing authenticates a client yet, so dax execute listens on loopback only (127.0.0.1, ::1 or localhost); from another machine, tunnel to it: ssh -L %s:127.0.0.1:%s <this host>; --insecure-no-auth serves anyone who can reach the address", addr, port, port)
 	if !insecure && !isLoopbackHost(host) {
 		return nil, refuse
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("execute: -listen: %w", err)
+		return nil, fmt.Errorf("execute: --listen: %w", err)
 	}
 	if a, ok := ln.Addr().(*net.TCPAddr); !insecure && (!ok || !a.IP.IsLoopback()) {
 		ln.Close()
@@ -216,7 +230,7 @@ func executeListen(addr string, insecure bool) (net.Listener, error) {
 }
 
 // serveExecute serves srv over HTTP on ln until ctx ends, and says on
-// standard error where, which the user connects -executor to. srv's
+// standard error where, which the user connects --executor to. srv's
 // processes end with ctx (ServeOptions.Done) before the server shuts
 // down.
 func serveExecute(ctx context.Context, ln net.Listener, srv *executor.Server, root string, insecure bool) error {

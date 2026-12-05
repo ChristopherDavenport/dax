@@ -1,6 +1,6 @@
 package dax
 
-// This file is -box and `dax box`: a session's box, made by a box host
+// This file is --box and `dax box`: a session's box, made by a box host
 // (`dax box serve`, here or over ssh) whose relay is the session's
 // executor; and the box host itself.
 
@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -19,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"text/tabwriter"
+
+	"github.com/spf13/cobra"
 
 	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/config"
@@ -47,44 +48,62 @@ func projectBox(dir string) (box.Box, error) {
 
 // boxLauncher is the command that starts s's box host for the project
 // in dir, and what the session asks of it. It is the session's
-// executor command, and its words are the executor's address -list
-// derives without starting anything: they name the project, so two
-// projects on one box host are two addresses. Here it is this dax as
-// `box serve`; over ssh, ssh running the box host's dax there.
+// executor command, and its words are the executor's address, which
+// dax sessions list derives without starting anything: they name the
+// project, so two projects on one box host are two addresses. Here it
+// is this dax as `box serve`; over ssh, ssh running the box host's dax
+// there.
 func boxLauncher(s config.BoxSettings, dir string) (argv []string, request json.RawMessage, err error) {
 	request, err = json.Marshal(s.Request)
 	if err != nil {
 		return nil, nil, err
 	}
+	if argv, err = boxHostCommand(s, dir, "--"); err != nil {
+		return nil, nil, err
+	}
+	return argv, request, nil
+}
+
+// olderBoxLauncher is boxLauncher's command as a dax before the GNU
+// command line spelled it, one dash a flag (`box serve -project DIR`).
+// A session such a dax ran in the box was reached by it, so its
+// address is the one dax sessions list also looks under for the box.
+func olderBoxLauncher(s config.BoxSettings, dir string) ([]string, error) {
+	return boxHostCommand(s, dir, "-")
+}
+
+// boxHostCommand is boxLauncher's command with dash before each of box
+// serve's flags.
+func boxHostCommand(s config.BoxSettings, dir, dash string) ([]string, error) {
 	if s.SSH == nil {
 		b, err := projectBox(dir)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		self, err := box.Self()
 		if err != nil {
-			return nil, nil, fmt.Errorf("box: this dax: %w", err)
+			return nil, fmt.Errorf("box: this dax: %w", err)
 		}
-		argv = []string{self, "box", "serve", "-project", b.Dir}
+		argv := []string{self, "box", "serve", dash + "project", b.Dir}
 		if s.HostConfig != "" {
-			argv = append(argv, "-config", s.HostConfig)
+			argv = append(argv, dash+"config", s.HostConfig)
 		}
-		return argv, request, nil
+		return argv, nil
 	}
 	// The project there: a checkout the box host keeps, by its URL, or a
 	// path, by default the same path as here, which the box host
 	// resolves there.
-	where := []string{"-project", s.Project}
+	where := []string{dash + "project", s.Project}
 	switch {
 	case s.Checkout != nil:
-		where = []string{"-checkout", s.Checkout.URL}
+		where = []string{dash + "checkout", s.Checkout.URL}
 		if s.Checkout.Ref != "" {
-			where = append(where, "-ref", s.Checkout.Ref)
+			where = append(where, dash+"ref", s.Checkout.Ref)
 		}
 	case s.Project == "":
 		b, err := projectBox(dir)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		where[1] = b.Dir
 	}
@@ -92,7 +111,7 @@ func boxLauncher(s config.BoxSettings, dir string) (argv []string, request json.
 	if remote == "" {
 		remote = "dax"
 	}
-	argv = []string{"ssh", "-T", "-o", "BatchMode=yes"}
+	argv := []string{"ssh", "-T", "-o", "BatchMode=yes"}
 	if s.SSH.Port != "" {
 		argv = append(argv, "-p", s.SSH.Port)
 	}
@@ -104,7 +123,7 @@ func boxLauncher(s config.BoxSettings, dir string) (argv []string, request json.
 	// ssh hands the remote command to the login's shell as one line, so
 	// each word is quoted for it.
 	argv = append(argv, "--", target, box.Quote(append([]string{remote, "box", "serve"}, where...)))
-	return argv, request, nil
+	return argv, nil
 }
 
 // ensureBox makes or starts, through c, the box of the project in dir
@@ -171,20 +190,40 @@ func loadHostConfig(path string) (box.HostConfig, error) {
 	return box.LoadHostConfig(def, false)
 }
 
-// runBox is `dax box`: serve, the box host; up, ls and down, for this
-// machine's boxes; and proxy, the egress proxy a box's sidecar runs.
-func runBox(ctx context.Context, args []string, p program, stdout io.Writer) error {
-	if len(args) > 0 && args[0] == "serve" {
-		return runBoxServe(ctx, args[1:], p, os.Stdin, stdout, &box.Client{Runner: box.CLI{}}, startExecutor)
+// boxDeps are what dax box acts through: docker (client), the box host
+// a verb asks (ask), and how the box host starts an executor (start).
+// Tests give fakes.
+type boxDeps struct {
+	client *box.Client
+	ask    askFunc
+	start  func(context.Context, []string) (box.Child, error)
+}
+
+// boxSkew is what a -flag means to a command dax runs in a box for
+// itself: the dax that built its words is older than this one.
+const boxSkew = "a box runs the dax of the box host that made it, and one that sends -flags is older than this one: start the session with this dax, whose box host makes the box again with it"
+
+// newBoxCmd is `dax box`: serve, the box host; status, down and pull,
+// asked of it; up, ls and down NAME, for this machine's boxes; and
+// proxy, the egress proxy a box's sidecar runs. What it prints goes to
+// the command's output, and box serve speaks over its input and output.
+func newBoxCmd(p program, d boxDeps) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "box",
+		Short: "the boxes --box runs the tools in, and the box host: status, down, pull, up, ls, serve, proxy",
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	return runBoxWith(ctx, args, p, stdout, &box.Client{Runner: box.CLI{}}, askBoxHost)
+	cmd.AddCommand(newBoxServeCmd(p, d), newBoxStatusCmd(d), newBoxDownCmd(d), newBoxPullCmd(d),
+		newBoxUpCmd(p, d), newBoxLsCmd(d), newBoxProxyCmd(p))
+	return cmd
 }
 
 // askFunc sends one of the box host's own requests, method with params,
 // to the box host argv starts with env, and gives its answer's result.
 type askFunc func(ctx context.Context, argv, env []string, method string, params any) (json.RawMessage, error)
 
-// askBoxHost starts the box host argv names, as -box would, sends it
+// askBoxHost starts the box host argv names, as --box would, sends it
 // one request and reads its answer; the box host's standard error is
 // this one's.
 func askBoxHost(ctx context.Context, argv, env []string, method string, params any) (json.RawMessage, error) {
@@ -229,7 +268,7 @@ func askBoxHost(ctx context.Context, argv, env []string, method string, params a
 }
 
 // boxHostOf is the box host the user's config at cfgPath names, as a
-// session's -box would start it for the project in dir, and the
+// session's --box would start it for the project in dir, and the
 // environment its launcher gets: this machine's without credentials,
 // but those pass_env and executor.pass_env name. With no box in the
 // config it is a local box host's default.
@@ -288,55 +327,65 @@ func (c cmdChild) Stdin() io.WriteCloser { return c.stdin }
 func (c cmdChild) Stdout() io.Reader     { return c.stdout }
 func (c cmdChild) Wait() error           { return c.cmd.Wait() }
 
-// runBoxServe is `dax box serve`, the box host: over in and out, the
+// boxServeFlags are dax box serve's.
+type boxServeFlags struct{ config, project, checkout, ref string }
+
+func (f *boxServeFlags) defs() []flagDef {
+	return []flagDef{
+		flagOf(&f.config, "config", "", "the box host config; default ~/.config/dax/box-host.json, built-in defaults when it is not there"),
+		flagOf(&f.project, "project", "", "the project's directory on this machine, mounted in the box at its own path; default the current directory"),
+		flagOf(&f.checkout, "checkout", "", "in place of --project, a repository's URL: the project is this box host's checkout of it, cloned and kept current within its config's checkouts.allow"),
+		flagOf(&f.ref, "ref", "", "with --checkout, the branch or tag; default the remote's default branch"),
+	}
+}
+
+var boxServeRelations = relations{
+	goesWith:  []rule{{"ref", "checkout", ""}},
+	exclusive: []rule{{"checkout", "project", "both name the project; give one"}},
+}
+
+// newBoxServeCmd is dax box serve (serveBoxHost).
+func newBoxServeCmd(p program, d boxDeps) *cobra.Command {
+	f := &boxServeFlags{}
+	cmd := &cobra.Command{
+		Use:     "serve",
+		Short:   "the box host: a session's executor, started by --box here or over ssh",
+		Args:    argsAtMost(0),
+		PreRunE: boxServeRelations.preRun,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return serveBoxHost(cmd.Context(), f, p, cmd.InOrStdin(), cmd.OutOrStdout(), d.client, d.start)
+		},
+		Annotations: map[string]string{olderCaller: "the dax that started this box host, by --box here or over ssh, is older than this one: run one dax version on both machines"},
+	}
+	defineFlags(cmd.Flags(), f.defs())
+	return cmd
+}
+
+// serveBoxHost is `dax box serve`, the box host: over in and out, the
 // session's executor protocol, relayed to the executor in the box the
 // session's first message asks for, which it makes through c from its
 // config; or, as the first message, one of the box host's own requests
 // about its project (status, down, pull), answered before it exits. It
 // is a session's executor command, here or over ssh, and writes nothing
-// to out but the protocol. Its one project is -project, or -checkout's
+// to out but the protocol. Its one project is --project, or --checkout's
 // checkout, and no request reaches another.
-func runBoxServe(ctx context.Context, args []string, p program, in io.Reader, out io.Writer, c *box.Client, start func(context.Context, []string) (box.Child, error)) error {
-	fs := flag.NewFlagSet(p.name+" box serve", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	cfgPath := fs.String("config", "", "the box host config; default ~/.config/dax/box-host.json, built-in defaults when it is not there")
-	project := fs.String("project", "", "the project's directory on this machine, mounted in the box at its own path; default the current directory")
-	checkout := fs.String("checkout", "", "in place of -project, a repository's URL: the project is this box host's checkout of it, cloned and kept current within its config's checkouts.allow")
-	ref := fs.String("ref", "", "with -checkout, the branch or tag; default the remote's default branch")
-	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: %s box serve [flags]   (the box host: a session's executor, started by -box here or over ssh)\n", p.name)
-		fs.PrintDefaults()
-	}
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	switch {
-	case fs.NArg() > 0:
-		return fmt.Errorf("box serve: unexpected argument %q", fs.Arg(0))
-	case *checkout != "" && *project != "":
-		return errors.New("box serve: -checkout and -project both name the project; give one")
-	case *ref != "" && *checkout == "":
-		return errors.New("box serve: -ref goes with -checkout")
-	}
-	if *ref != "" {
-		if err := box.CheckRef("-ref", *ref); err != nil {
+func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader, out io.Writer, c *box.Client, start func(context.Context, []string) (box.Child, error)) error {
+	if f.ref != "" {
+		if err := box.CheckRef("--ref", f.ref); err != nil {
 			return err
 		}
 	}
-	h, err := loadHostConfig(*cfgPath)
+	h, err := loadHostConfig(f.config)
 	if err != nil {
 		return err
 	}
 	say := func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) }
-	proj := boxProject{dir: *project}
+	proj := boxProject{dir: f.project}
 	// A checkout the config does not take is the answer to whatever the
 	// session asks, as a refused box is, so it reads why.
 	var refused error
-	if *checkout != "" {
-		proj, refused = checkoutProject(h, *checkout, *ref)
+	if f.checkout != "" {
+		proj, refused = checkoutProject(h, f.checkout, f.ref)
 	} else if proj.dir == "" {
 		if proj.dir, err = os.Getwd(); err != nil {
 			return err
@@ -453,7 +502,7 @@ type boxProject struct {
 func checkoutProject(h box.HostConfig, raw, ref string) (boxProject, error) {
 	norm, err := box.NormalizeURL(raw)
 	if err != nil {
-		return boxProject{}, fmt.Errorf("-checkout %w", err)
+		return boxProject{}, fmt.Errorf("--checkout %w", err)
 	}
 	switch {
 	case len(h.Checkouts.Allow) == 0:
@@ -578,113 +627,79 @@ func boxAdmin(ctx context.Context, c *box.Client, proj boxProject, method string
 	return nil, fmt.Errorf("%s: not one of the box host's requests (status, down, pull)", method)
 }
 
-// runBoxWith is `dax box up|ls|down|proxy` over c, which the tests give
-// a fake docker.
-func runBoxWith(ctx context.Context, args []string, p program, stdout io.Writer, c *box.Client, ask askFunc) error {
-	usage := fmt.Sprintf("usage: %[1]s box status [-config FILE]   (this project's box, its units and its checkout, from the box host your config's box names)\n       %[1]s box down [-state] [-config FILE]   (remove this project's box and its units, through that box host)\n       %[1]s box down [-state] NAME   (remove the box NAME on this machine's docker)\n       %[1]s box pull [-branch NAME] [-force] [-config FILE]   (fetch the box host's checkout's head into this repository)\n       %[1]s box up [flags]   (make or start this directory's box from this machine's box host config; print its executor's command)\n       %[1]s box ls   (every box on this machine's docker)\n       %[1]s box serve [flags]   (the box host, which -box starts)\n       %[1]s box proxy [flags]   (internal: the egress proxy a box's sidecar runs)", p.name)
-	if len(args) == 0 {
-		return errors.New(usage)
-	}
-	fs := flag.NewFlagSet(p.name+" box "+args[0], flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), usage)
-		fs.PrintDefaults()
-	}
-	var cfgPath, profile, internet, listen, rules, check, userCfg, branch *string
-	var dropState, force, guard *bool
-	switch args[0] {
-	case "up":
-		cfgPath = fs.String("config", "", "the box host config; default ~/.config/dax/box-host.json")
-		profile = fs.String("profile", "", "the box host config's profile; default its default")
-		internet = fs.String("internet", "", "narrow the profile's internet: off, allow (its hosts) or on")
-		guard = fs.Bool("guard", false, "hold the repository's .git read-only in the box, as box.confine workspace does")
-	case "down":
-		dropState = fs.Bool("state", false, "remove the units' state directories too (a RAG's index); kept by default")
-		userCfg = fs.String("config", "", "with no NAME, your config, whose box names the box host; default ~/.config/dax/config.json")
-	case "status":
-		userCfg = fs.String("config", "", "your config, whose box names the box host; default ~/.config/dax/config.json")
-	case "pull":
-		userCfg = fs.String("config", "", "your config, whose box names the box host; default ~/.config/dax/config.json")
-		branch = fs.String("branch", "", "the branch to fetch into; default dax-box/<the repository's name>")
-		force = fs.Bool("force", false, "replace the branch even when it has commits the box's head does not")
-	case "proxy":
-		listen = fs.String("listen", ":"+box.ProxyPort, "address to serve on")
-		rules = fs.String("rules", box.RulesMount+"/"+box.RulesFile, "the rules file, read again when it changes")
-		check = fs.String("check", "", "ask the proxy at this address whether it is up, and exit")
-	}
-	if err := fs.Parse(args[1:]); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	dir, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	switch args[0] {
-	case "up":
-		if fs.NArg() > 0 {
-			return fmt.Errorf("box up: unexpected argument %q", fs.Arg(0))
-		}
-		h, err := loadHostConfig(*cfgPath)
-		if err != nil {
-			return err
-		}
-		req := box.Request{Profile: *profile, Tighten: box.Tighten{Internet: *internet}, Guard: *guard}
-		r, err := h.Resolve(req)
-		if err != nil {
-			return err
-		}
-		b, err := ensureBox(ctx, c, dir, r, func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) })
-		if err != nil {
-			return err
-		}
-		// The image's digest as the ref, the container as the instance
-		// and the box's name as the project, as the box host starts it:
-		// dax execute refuses a container named by anything but its
-		// image's digest (#203).
-		argv, err := b.HostedCommand("")
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "%s -executor %s\n", p.name, box.Quote([]string{box.Quote(argv)}))
-		return nil
-	case "ls":
-		if fs.NArg() > 0 {
-			return fmt.Errorf("box ls: unexpected argument %q", fs.Arg(0))
-		}
-		boxes, err := c.List(ctx)
-		if err != nil {
-			return err
-		}
-		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tUNIT\tSTATE\tRUNTIME\tFILES\tINTERNET\tDIR")
-		for _, b := range boxes {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", b.Name, b.Unit, b.State, b.Runtime, b.Files, b.Internet, b.Dir)
-		}
-		return tw.Flush()
-	case "proxy":
-		if fs.NArg() > 0 {
-			return fmt.Errorf("box proxy: unexpected argument %q", fs.Arg(0))
-		}
-		if *check != "" {
-			return box.CheckProxy(ctx, *check)
-		}
-		logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
-		fmt.Fprintf(os.Stderr, "%s box proxy: serving %s under %s\n", p.name, *listen, *rules)
-		return box.ServeProxy(ctx, *listen, box.NewProxy(*rules, logf))
-	case "down":
-		switch fs.NArg() {
-		case 0:
-			// This project's box, through the box host that made it, here
-			// or there: its state there goes with it.
-			_, argv, env, err := boxHostOf(*userCfg, dir)
+// boxUserConfig is the --config of the verbs the box host your config's
+// box names answers.
+func boxUserConfig(p *string, usage string) flagDef {
+	return flagOf(p, "config", "", usage)
+}
+
+// newBoxStatusCmd is dax box status: this project's box, its units and
+// its checkout, from the box host your config's box names.
+func newBoxStatusCmd(d boxDeps) *cobra.Command {
+	var userCfg string
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "this project's box, its units and its checkout, from the box host your config's box names",
+		Args:  argsAtMost(0),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			dir, err := os.Getwd()
 			if err != nil {
 				return err
 			}
-			res, err := ask(ctx, argv, env, box.MethodDown, map[string]bool{"state": *dropState})
+			_, argv, env, err := boxHostOf(userCfg, dir)
+			if err != nil {
+				return err
+			}
+			res, err := d.ask(cmd.Context(), argv, env, box.MethodStatus, nil)
+			if err != nil {
+				return err
+			}
+			var st boxStatus
+			if err := json.Unmarshal(res, &st); err != nil {
+				return fmt.Errorf("box status: %w", err)
+			}
+			printStatus(cmd.OutOrStdout(), st)
+			return nil
+		},
+	}
+	defineFlags(cmd.Flags(), []flagDef{boxUserConfig(&userCfg, "your config, whose box names the box host; default ~/.config/dax/config.json")})
+	return cmd
+}
+
+var boxDownRelations = relations{withoutArgs: []rule{{"config", "NAME", "box down NAME acts on this machine's docker, with no config"}}}
+
+// newBoxDownCmd is dax box down: this project's box and its units,
+// removed through the box host that made it; or with NAME the box NAME
+// on this machine's docker.
+func newBoxDownCmd(d boxDeps) *cobra.Command {
+	var userCfg string
+	var dropState bool
+	cmd := &cobra.Command{
+		Use:     "down [NAME]",
+		Short:   "remove this project's box and its units, through the box host your config's box names; or the box NAME on this machine's docker",
+		Args:    argsAtMost(1),
+		PreRunE: boxDownRelations.preRun,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			out := cmd.OutOrStdout()
+			if len(args) == 1 {
+				name := args[0]
+				if err := d.client.Remove(cmd.Context(), name, dropState); err != nil {
+					return err
+				}
+				fmt.Fprintf(out, "removed %s\n", name)
+				return nil
+			}
+			// This project's box, through the box host that made it, here
+			// or there: its state there goes with it.
+			dir, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			_, argv, env, err := boxHostOf(userCfg, dir)
+			if err != nil {
+				return err
+			}
+			res, err := d.ask(cmd.Context(), argv, env, box.MethodDown, map[string]bool{"state": dropState})
 			if err != nil {
 				return err
 			}
@@ -692,87 +707,178 @@ func runBoxWith(ctx context.Context, args []string, p program, stdout io.Writer,
 				Removed string `json:"removed"`
 			}
 			json.Unmarshal(res, &r)
-			fmt.Fprintf(stdout, "removed %s\n", r.Removed)
+			fmt.Fprintf(out, "removed %s\n", r.Removed)
 			return nil
-		case 1:
-			if *userCfg != "" {
-				return errors.New("box down NAME: acts on this machine's docker, with no config; -config goes without NAME")
-			}
-			name := fs.Arg(0)
-			if err := c.Remove(ctx, name, *dropState); err != nil {
+		},
+	}
+	defineFlags(cmd.Flags(), []flagDef{
+		flagOf(&dropState, "state", false, "remove the units' state directories too (a RAG's index); kept by default"),
+		boxUserConfig(&userCfg, "with no NAME, your config, whose box names the box host; default ~/.config/dax/config.json"),
+	})
+	return cmd
+}
+
+// newBoxPullCmd is dax box pull: the box host's checkout's head fetched
+// into this repository.
+func newBoxPullCmd(d boxDeps) *cobra.Command {
+	var userCfg, branch string
+	var force bool
+	cmd := &cobra.Command{
+		Use:   "pull",
+		Short: "fetch the box host's checkout's head into this repository",
+		Args:  argsAtMost(0),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, out := cmd.Context(), cmd.OutOrStdout()
+			dir, err := os.Getwd()
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(stdout, "removed %s\n", name)
+			bs, argv, env, err := boxHostOf(userCfg, dir)
+			if err != nil {
+				return err
+			}
+			if bs.SSH == nil {
+				return errors.New("box pull: the box host is local, so the project is already here: its commits are this directory's")
+			}
+			repo, err := gitTop(ctx, dir)
+			if err != nil {
+				return fmt.Errorf("box pull: run it in the git repository the work should come to: %w", err)
+			}
+			res, err := d.ask(ctx, argv, env, box.MethodPull, nil)
+			if err != nil {
+				return err
+			}
+			var b box.Bundle
+			if err := json.Unmarshal(res, &b); err != nil {
+				return fmt.Errorf("box pull: %w", err)
+			}
+			name := branch
+			if name == "" {
+				name = "dax-box/" + b.Name
+			}
+			before, err := box.FetchBundle(ctx, repo, b, name, force)
+			if err != nil {
+				return err
+			}
+			from := "a detached head"
+			if b.Branch != "" {
+				from = "branch " + b.Branch
+			}
+			switch {
+			case before == "":
+				fmt.Fprintf(out, "fetched %s (%s there) into %s, a new branch\n", short(b.Head), from, name)
+			case before == b.Head:
+				fmt.Fprintf(out, "%s is already at %s (%s there)\n", name, short(b.Head), from)
+			default:
+				fmt.Fprintf(out, "fetched %s (%s there) into %s, which was at %s\n", short(b.Head), from, name, short(before))
+			}
+			if b.Dirty {
+				fmt.Fprintln(out, "the checkout there has uncommitted changes, which a pull does not bring: commit them in a session first")
+			}
 			return nil
-		}
-		return fmt.Errorf("box down: unexpected argument %q", fs.Arg(1))
-	case "status":
-		if fs.NArg() > 0 {
-			return fmt.Errorf("box status: unexpected argument %q", fs.Arg(0))
-		}
-		_, argv, env, err := boxHostOf(*userCfg, dir)
-		if err != nil {
-			return err
-		}
-		res, err := ask(ctx, argv, env, box.MethodStatus, nil)
-		if err != nil {
-			return err
-		}
-		var st boxStatus
-		if err := json.Unmarshal(res, &st); err != nil {
-			return fmt.Errorf("box status: %w", err)
-		}
-		printStatus(stdout, st)
-		return nil
-	case "pull":
-		if fs.NArg() > 0 {
-			return fmt.Errorf("box pull: unexpected argument %q", fs.Arg(0))
-		}
-		bs, argv, env, err := boxHostOf(*userCfg, dir)
-		if err != nil {
-			return err
-		}
-		if bs.SSH == nil {
-			return errors.New("box pull: the box host is local, so the project is already here: its commits are this directory's")
-		}
-		repo, err := gitTop(ctx, dir)
-		if err != nil {
-			return fmt.Errorf("box pull: run it in the git repository the work should come to: %w", err)
-		}
-		res, err := ask(ctx, argv, env, box.MethodPull, nil)
-		if err != nil {
-			return err
-		}
-		var b box.Bundle
-		if err := json.Unmarshal(res, &b); err != nil {
-			return fmt.Errorf("box pull: %w", err)
-		}
-		name := *branch
-		if name == "" {
-			name = "dax-box/" + b.Name
-		}
-		before, err := box.FetchBundle(ctx, repo, b, name, *force)
-		if err != nil {
-			return err
-		}
-		from := "a detached head"
-		if b.Branch != "" {
-			from = "branch " + b.Branch
-		}
-		switch {
-		case before == "":
-			fmt.Fprintf(stdout, "fetched %s (%s there) into %s, a new branch\n", short(b.Head), from, name)
-		case before == b.Head:
-			fmt.Fprintf(stdout, "%s is already at %s (%s there)\n", name, short(b.Head), from)
-		default:
-			fmt.Fprintf(stdout, "fetched %s (%s there) into %s, which was at %s\n", short(b.Head), from, name, short(before))
-		}
-		if b.Dirty {
-			fmt.Fprintln(stdout, "the checkout there has uncommitted changes, which a pull does not bring: commit them in a session first")
-		}
-		return nil
+		},
 	}
-	return fmt.Errorf("box %q: want status, down, pull, up, ls, serve or proxy\n%s", args[0], usage)
+	defineFlags(cmd.Flags(), []flagDef{
+		boxUserConfig(&userCfg, "your config, whose box names the box host; default ~/.config/dax/config.json"),
+		flagOf(&branch, "branch", "", "the branch to fetch into; default dax-box/<the repository's name>"),
+		flagOf(&force, "force", false, "replace the branch even when it has commits the box's head does not"),
+	})
+	return cmd
+}
+
+// newBoxUpCmd is dax box up: this directory's box, made or started from
+// this machine's box host config, and its executor's command printed.
+func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
+	var cfgPath, profile, internet string
+	var guard bool
+	cmd := &cobra.Command{
+		Use:   "up",
+		Short: "make or start this directory's box from this machine's box host config; print its executor's command",
+		Args:  argsAtMost(0),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			dir, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			h, err := loadHostConfig(cfgPath)
+			if err != nil {
+				return err
+			}
+			req := box.Request{Profile: profile, Tighten: box.Tighten{Internet: internet}, Guard: guard}
+			r, err := h.Resolve(req)
+			if err != nil {
+				return err
+			}
+			b, err := ensureBox(cmd.Context(), d.client, dir, r, func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) })
+			if err != nil {
+				return err
+			}
+			// The image's digest as the ref, the container as the instance
+			// and the box's name as the project, as the box host starts it:
+			// dax execute refuses a container named by anything but its
+			// image's digest (#203).
+			argv, err := b.HostedCommand("")
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s --executor %s\n", p.name, box.Quote([]string{box.Quote(argv)}))
+			return nil
+		},
+	}
+	defineFlags(cmd.Flags(), []flagDef{
+		flagOf(&cfgPath, "config", "", "the box host config; default ~/.config/dax/box-host.json"),
+		flagOf(&profile, "profile", "", "the box host config's profile; default its default"),
+		flagOf(&internet, "internet", "", "narrow the profile's internet: off, allow (its hosts) or on"),
+		flagOf(&guard, "guard", false, "hold the repository's .git read-only in the box, as box.confine workspace does"),
+	})
+	return cmd
+}
+
+// newBoxLsCmd is dax box ls: every box on this machine's docker.
+func newBoxLsCmd(d boxDeps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "ls",
+		Short: "every box on this machine's docker",
+		Args:  argsAtMost(0),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			boxes, err := d.client.List(cmd.Context())
+			if err != nil {
+				return err
+			}
+			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+			fmt.Fprintln(tw, "NAME\tUNIT\tSTATE\tRUNTIME\tFILES\tINTERNET\tDIR")
+			for _, b := range boxes {
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", b.Name, b.Unit, b.State, b.Runtime, b.Files, b.Internet, b.Dir)
+			}
+			return tw.Flush()
+		},
+	}
+}
+
+// newBoxProxyCmd is dax box proxy, which a box's sidecar runs: the
+// egress proxy, or with --check whether one answers.
+func newBoxProxyCmd(p program) *cobra.Command {
+	var listen, rules, check string
+	cmd := &cobra.Command{
+		Use:   "proxy",
+		Short: "internal: the egress proxy a box's sidecar runs",
+		Args:  argsAtMost(0),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if check != "" {
+				return box.CheckProxy(cmd.Context(), check)
+			}
+			logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
+			fmt.Fprintf(os.Stderr, "%s box proxy: serving %s under %s\n", p.name, listen, rules)
+			return box.ServeProxy(cmd.Context(), listen, box.NewProxy(rules, logf))
+		},
+		Annotations: map[string]string{olderCaller: boxSkew},
+	}
+	defineFlags(cmd.Flags(), []flagDef{
+		flagOf(&listen, "listen", ":"+box.ProxyPort, "address to serve on"),
+		flagOf(&rules, "rules", box.RulesMount+"/"+box.RulesFile, "the rules file, read again when it changes"),
+		flagOf(&check, "check", "", "ask the proxy at this address whether it is up, and exit"),
+	})
+	return cmd
 }
 
 // printStatus writes st as dax box status shows it.

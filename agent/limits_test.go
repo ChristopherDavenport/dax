@@ -148,7 +148,7 @@ func TestACostLimitPricesTheSubagentModelAtStart(t *testing.T) {
 }
 
 // A resumed session's limit counts what the record says it spent
-// already, its sub-agents' sessions included: -resume does not start
+// already, its sub-agents' sessions included: --resume does not start
 // the meter again at 0 (#139).
 func TestAResumedSessionCountsWhatItSpent(t *testing.T) {
 	ctx := context.Background()

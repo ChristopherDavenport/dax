@@ -65,7 +65,7 @@ func (w *wire) CreateStream(ctx context.Context, req openresponses.Request, sink
 }
 
 // efforts describes the main model as taking no reasoning and the
-// sub-agent model as taking only none and high, so -think's low is
+// sub-agent model as taking only none and high, so --think's low is
 // changed for both.
 type efforts map[string][]openresponses.ReasoningEffort
 
@@ -106,12 +106,12 @@ func recorded(t *testing.T, o Options, id string) []string {
 // hash in the parent's and the task child's sessions is the hash of a
 // request the model received, and every request the model received is
 // recorded. The effort fitting and the task's instructions both
-// changed requests below the recorder, which -verify cannot see, since
+// changed requests below the recorder, which dax sessions verify cannot see, since
 // it checks the record against itself.
 func TestTheRecordIsWhatWasSent(t *testing.T) {
 	for _, tc := range []struct {
 		name, args string
-		// efforts is what each model must have been asked for: -think's
+		// efforts is what each model must have been asked for: --think's
 		// low fitted to the main model (none only) and to the sub-agent
 		// model (none, high).
 		efforts map[string]openresponses.ReasoningEffort
@@ -291,7 +291,7 @@ func TestThinkAndModelSwitchesAreFitted(t *testing.T) {
 	defer s.Close()
 	effort := func() openresponses.ReasoningEffort { return s.ag.Config().Reasoning.Effort }
 	if e := effort(); e != "none" {
-		t.Errorf("start on pro under -think: %q, want none", e)
+		t.Errorf("start on pro under --think: %q, want none", e)
 	}
 	if err := s.SetModel("always"); err != nil {
 		t.Fatal(err)
@@ -313,7 +313,7 @@ func TestThinkAndModelSwitchesAreFitted(t *testing.T) {
 	}
 }
 
-// The configured effort is what -think asks for, fitted to each model,
+// The configured effort is what --think asks for, fitted to each model,
 // and /think on brings it back after /think off.
 func TestTheConfiguredEffortIsAskedAndFitted(t *testing.T) {
 	ctx := context.Background()

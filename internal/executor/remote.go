@@ -52,7 +52,7 @@ type ConnectOptions struct {
 	// MaxReadBytes is the session's max_read_bytes, which the client
 	// asks the executor for under CapabilityKey on every connection:
 	// the executor's tools read up to it, capped at the executor's own
-	// -max-read-bytes. Zero asks for tool.DefaultMaxRead.
+	// --max-read-bytes. Zero asks for tool.DefaultMaxRead.
 	MaxReadBytes int64
 	// Box, when set, is what the session asks of a box host (`dax box
 	// serve`), beside MaxReadBytes under CapabilityKey: the profile and
@@ -360,7 +360,7 @@ func (s shape) differs(o shape) string {
 		return fmt.Sprintf("it runs the extensions %v, not %v", o.extensions, s.extensions)
 	}
 	if s.maxRead != 0 && o.maxRead != 0 && s.maxRead != o.maxRead {
-		return fmt.Sprintf("its tools read up to %d bytes of a file, not %d (its -max-read-bytes changed)", o.maxRead, s.maxRead)
+		return fmt.Sprintf("its tools read up to %d bytes of a file, not %d (its --max-read-bytes changed)", o.maxRead, s.maxRead)
 	}
 	names := func(ts []Tool) []string {
 		out := make([]string, len(ts))
@@ -395,9 +395,9 @@ func readLimitWarning(asked, got int64, server sdk.Implementation) string {
 	}
 	switch {
 	case got == 0 && want != tool.DefaultMaxRead:
-		return fmt.Sprintf("%s, but the executor (%s %s) is older than the setting and does not take it: its tools read what its own -max-read-bytes says; update dax execute where it runs", setting, server.Name, server.Version)
+		return fmt.Sprintf("%s, but the executor (%s %s) is older than the setting and does not take it: its tools read what its own --max-read-bytes says; update dax execute where it runs", setting, server.Name, server.Version)
 	case got > 0 && got < want:
-		return fmt.Sprintf("%s, but the executor (%s %s) caps it at %d bytes, so its tools read no more of a file than that; to allow more, pass `dax execute -max-read-bytes %d` where it runs", setting, server.Name, server.Version, got, want)
+		return fmt.Sprintf("%s, but the executor (%s %s) caps it at %d bytes, so its tools read no more of a file than that; to allow more, pass `dax execute --max-read-bytes %d` where it runs", setting, server.Name, server.Version, got, want)
 	}
 	return ""
 }
@@ -456,7 +456,7 @@ func (r *Remote) conn(ctx context.Context) (*conn, error) {
 		return cn, nil
 	case r.dial == nil:
 		r.mu.Unlock()
-		return nil, fmt.Errorf("executor: the connection was lost; restart dax and resume the session (-resume): %w", ErrUnreachable)
+		return nil, fmt.Errorf("executor: the connection was lost; restart dax and resume the session (--resume): %w", ErrUnreachable)
 	}
 	a := r.attempt
 	if a == nil {
@@ -517,7 +517,7 @@ func (r *Remote) redial(a *attempt, old *conn) {
 		}
 		cn, err = nil, errRemoteClosed
 	case errors.Is(err, ErrChanged):
-		err = fmt.Errorf("executor: the connection was lost, and the executor that answered is not the one this session started with: %w; restart dax and resume the session (-resume)", err)
+		err = fmt.Errorf("executor: the connection was lost, and the executor that answered is not the one this session started with: %w; restart dax and resume the session (--resume)", err)
 		r.refused = err
 	case err != nil:
 		err = fmt.Errorf("executor: the connection was lost, and reconnecting failed (%v); the next call will try again: %w", err, ErrUnreachable)
@@ -779,7 +779,7 @@ func (r *Remote) readFiles(ctx context.Context, f func(*sdk.ClientSession) error
 func (r *Remote) Descriptor() workspace.Descriptor { return r.first.desc }
 
 // Project is the project's identity the executor names beside its
-// descriptor's ref (`dax execute -project`, a box's name beside its
+// descriptor's ref (`dax execute --project`, a box's name beside its
 // image's digest); empty when the ref is the identity.
 func (r *Remote) Project() string { return r.first.project }
 

@@ -255,7 +255,7 @@ func TestAProjectsSkillsLinkedOutAreLeftOut(t *testing.T) {
 	}
 }
 
-// -trust-skills trusts the user's skills and never the repository's.
+// --trust-skills trusts the user's skills and never the repository's.
 func TestTrustSkillsNeverTrustsARepositorysSkill(t *testing.T) {
 	var approve func(*openresponses.FunctionCall, string) bool
 	ctx := context.Background()

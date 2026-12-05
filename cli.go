@@ -1,13 +1,14 @@
 package dax
 
-// This file is the command line: the flags, the admin modes, the
-// settings, the provider, then one front.
+// This file is the command line: the command tree (dax, dax serve,
+// dax sessions and the commands that read their own flags), then the
+// session's settings, the provider and one front. The flags themselves
+// are flags.go's.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"maps"
@@ -28,13 +29,14 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	wsremote "github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/openresponses"
+	"github.com/spf13/cobra"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/hooks"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/cmdline"
+	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
 	"github.com/ChristopherDavenport/dax/internal/provider"
@@ -54,11 +56,11 @@ func hint(err error) string {
 	case errors.Is(err, cas.ErrLayout):
 		return "a newer dax wrote this store; use that one"
 	case errors.Is(err, cas.ErrLegacyStore):
-		return "the store predates per-session logs; start a session or run -gc pack once to migrate it (older dax cannot read it after)"
+		return "the store predates per-session logs; start a session or run dax sessions gc pack once to migrate it (older dax cannot read it after)"
 	case errors.Is(err, cas.ErrStopped):
-		return "a write to the store failed to reach the disk, so nothing more is written; restart dax and -resume the session"
+		return "a write to the store failed to reach the disk, so nothing more is written; restart dax and --resume the session"
 	case errors.As(err, &damage):
-		return "a session's log is damaged; -repair <id> keeps what still reads"
+		return "a session's log is damaged; dax sessions repair <id> keeps what still reads"
 	}
 	return ""
 }
@@ -66,284 +68,228 @@ func hint(err error) string {
 // run is the program: args are the command line after the program's
 // name.
 func run(ctx context.Context, args []string, p program) error {
-	// execute is a mode of its own with flags of its own, read before
-	// the session's: it serves the tools and runs no session.
-	if len(args) > 0 && args[0] == "execute" {
-		return runExecute(ctx, args[1:], p)
-	}
-	// attach is a mode of its own too: the terminal client over a
-	// session another dax serves, which reads no config and opens none.
-	if len(args) > 0 && args[0] == "attach" {
-		return runAttach(ctx, args[1:], p)
-	}
-	// workspace serves a directory for a session elsewhere to run its
-	// tools in (-workspace), and runs no session.
-	if len(args) > 0 && args[0] == "workspace" {
-		return runWorkspace(ctx, args[1:], p)
-	}
-	// box keeps the boxes -box runs sessions in, and runs no session.
-	if len(args) > 0 && args[0] == "box" {
-		return runBox(ctx, args[1:], p, os.Stdout)
-	}
-	// serve builds the session as the fronts do, from the same flags,
-	// and serves it in place of a front.
-	serving := len(args) > 0 && args[0] == "serve"
-	if serving {
-		args = args[1:]
-	}
-	fs := flag.NewFlagSet(p.name, flag.ContinueOnError)
-	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: %[1]s [flags]   (REPL)\n       %[1]s -p \"prompt\" [flags]\n       %[1]s execute [flags]   (serve the tools over MCP, on stdio or with -listen over HTTP; %[1]s execute -h)\n       %[1]s workspace [flags]   (serve this directory over HTTP for -workspace, or with -connect through a session's workspace.hub; %[1]s workspace -h)\n       %[1]s box up|ls|down|serve   (the boxes -box runs the tools in, and the box host)\n\nflags override ~/.config/dax/config.json and .dax/config.json; see dax's README.\n", p.name)
-		fs.PrintDefaults()
-	}
-	prov := fs.String("provider", "", "model provider: ollama (default), openai, openrouter, openresponses, anthropic, gemini or vertex")
-	model := fs.String("model", "", "model name; empty takes the provider's default")
-	subModel := fs.String("subagent-model", "", "the sub-agents' model; empty takes the provider's default for them, else -model")
-	base := fs.String("base-url", "", "endpoint of an Open Responses server (ollama and openresponses providers), or of a Messages API server (anthropic)")
-	keyEnv := fs.String("api-key-env", "", "environment variable holding the openresponses provider's key")
-	keyCmd := fs.String("api-key-command", "", "command line whose output is the provider's key, run again as the key ages or is refused; split as a shell splits words, nothing expanded")
-	keyLogin := fs.String("api-key-login", "", "how to sign in again when the key command fails or its key is refused, a URL or a command; shown with the error")
-	sessionHeader := fs.String("session-header", "", "header that carries each model call's session ID, for a server that groups calls by session")
-	clientHeader := fs.String("client-header", "", "header that carries dax's name and version, for a server that records which client called")
-	cacheTTL := fs.String("cache-ttl", "", "how long Claude's prompt cache keeps the main conversation: 5m (the default) or 1h (anthropic and vertex)")
-	subCacheTTL := fs.String("subagent-cache-ttl", "", "how long Claude's prompt cache keeps a sub-agent's requests: 5m (the default) or 1h (anthropic and vertex)")
-	cfgPath := fs.String("config", "", "user config file; default ~/.config/dax/config.json")
-	think := fs.Bool("think", true, "request and show reasoning")
-	showReasoning := fs.Bool("show-reasoning", false, "start the terminal client with reasoning expanded; ctrl+r still toggles")
-	effort := fs.String("effort", "", "the reasoning effort -think asks for: minimal, low (default), medium, high or xhigh")
-	noPolicy := fs.Bool("no-policy", false, "the old name of -mode bypassPermissions: run every call no deny rule refuses, without asking")
-	modeFlag := fs.String("mode", "", "the permission mode to start in: default, acceptEdits, plan, dontAsk or bypassPermissions (/mode changes it); default policy.default_mode")
-	frontName := fs.String("front", "", "front end: tui, repl or acp (an editor over the Agent Client Protocol on standard input and output); default tui on a terminal, repl otherwise")
-	once := fs.String("p", "", "run one prompt and exit")
-	timeout := fs.Duration("timeout", 0, "with -p, abort the run after this long (12m, 90s), its cause the timeout; 0 is no limit")
-	trajectory := fs.String("trajectory", "", "with -p, write the session as an ATIF trajectory to this file once the run ends, each sub-agent's session embedded")
-	snapshot := fs.Bool("snapshot", true, "with -p, in a git work tree, record the workspace's change against the commit it started from when the run ends (git diff --binary, untracked files that are not ignored included), and the change already there at the start for a dirty tree; -result names the entries; -snapshot=false records none")
-	resultPath := fs.String("result", "", "with -p, write how the run ended (reason, cause, error, pending calls, usage) to this file as JSON, and exit 0 however it ended")
-	root := fs.String("sessions", agent.DefaultRoot(), "session store, a content-addressed store for every project; empty disables recording")
-	resume := fs.String("resume", "", "continue the session with this ID")
-	list := fs.Bool("list", false, "list the recorded sessions of this project, this directory or the configured executor's or served workspace's, and exit")
-	verify := fs.String("verify", "", "verify the request hashes of the session with this ID and exit")
-	project := fs.String("project", "", "write the session with this ID as a JSONL file into -out and exit")
-	out := fs.String("out", ".", "directory -project writes into")
-	importFile := fs.String("import", "", "read a JSONL session file an earlier dax wrote into the store and exit")
-	repair := fs.String("repair", "", "rewrite the damaged log of the session with this ID from what still reads, and exit")
-	gc := fs.String("gc", "", "pack the store's loose objects (pack) or repack and drop what no session needs (sweep), and exit")
-	syncMode := fs.String("sync", "append", "when an append is durable: every append, on a response or output (response), or at exit (never)")
-	compactAt := fs.Int("compact", 0, "fold the transcript through a local summary above this many estimated tokens; default three quarters of the model's context window when the vendor reports it, 0 disables")
-	mcp := fs.String("mcp", "", "command line of one more stdio MCP server, offered as mcp__cli__<tool>; split as a shell splits words, nothing expanded")
-	executorCmd := fs.String("executor", "", "command line that starts dax execute where the tools are to act (docker exec -i box dax execute -root /work), split as a shell splits words with nothing expanded, or the http:// or https:// URL where dax execute -listen serves; the tools run there; \"\" clears the config's")
-	wsFlag := fs.String("workspace", "", "the https:// URL, or http:// to loopback, where dax workspace serves: the tools and the policy run here and act in that workspace, its token from $"+config.WorkspaceTokenEnv+" or the config's workspace.token_env; \"\" clears the config's")
-	serversWSFlag := fs.String("servers-workspace", "", "the https:// URL, or http:// to loopback, of a dax workspace granted servers alone (-scopes servers), whose offered MCP servers the session connects beside wherever its tools act, and nothing else: one holding a secret of that host's, say; its token from $"+config.ServersWorkspaceTokenEnv+" or the config's servers_workspace.token_env; \"\" clears the config's")
-	boxFlag := fs.Bool("box", false, "run the tools in this project's box: a container a box host (dax box serve, here or over ssh) makes or reuses from its config's profile, with the project at its own path, reached as the executor; -box=false runs here despite the config's box")
-	boxHost := fs.String("box-host", "", "with -box, where the box host runs, in place of box.host: local, or ssh://[user@]host[:port]")
-	boxProfile := fs.String("box-profile", "", "with -box, the box host's profile, in place of box.profile")
-	boxConfine := fs.String("box-confine", "", "with -box, which of the box's tools the policy takes as confined, so a bare ask rule for them does not ask: off, units (MCP units with no internet and no files of yours beyond a read-only project) or workspace (those and bash, write and edit in a box with no internet); see docs/sandbox.md")
-	boxInternet := fs.String("box-internet", "", "with -box, narrow the profile's internet for this run: off, allow (its hosts, or box.tighten's) or on; HTTP and HTTPS through the box's proxy, for every session in the box")
-	executorEnv := fs.String("executor-pass-env", "", "variables, separated by commas, that the -executor command alone is given, credentials included (SSH_AUTH_SOCK); overrides executor.pass_env, \"\" clears it")
-	agentsFlag := fs.Bool("agents", true, "offer the sub-agents as tools: explore (read-only) and task (changes files)")
-	compactServer := fs.Bool("compact-server", false, "with -compact, use the server's compaction endpoint instead of a local summary")
-	agentsMD := fs.Bool("agents-md", true, "put ~/.dax/AGENTS.md, the agents_md_global files and the AGENTS.md files from the repository's root down to this directory in the instructions")
-	agentsMDGlobal := fs.String("agents-md-global", "", "your own instruction files for every session, separated by "+string(filepath.ListSeparator)+" as in PATH; overrides agents_md_global, \"\" clears it")
-	skillsFlag := fs.Bool("skills", true, "offer the skills in .dax/skills, ~/.dax/skills and the config's skills_dirs through the skill tool")
-	trustSkills := fs.Bool("trust-skills", false, "let a skill's allowed-tools run unasked until the next message")
-	trustMCP := fs.Bool("trust-mcp", false, "start the MCP servers the project's config names, and trust this set for the project from now on")
-	memoryFlag := fs.String("memory", "", "memory store directory (default ~/.dax/memory, or the config's); off or empty disables memory")
-	memoryBackground := fs.String("memory-background", "", "the background memory pass after a run: off, propose (asks at your next prompt) or auto (writes unasked); overrides the config's memory.background")
-	pricingFile := fs.String("pricing-file", "", "JSON file of model prices for the terminal client's session cost, and for -max-cost")
-	contextWindow := fs.Int("context-window", 0, "the context window, in tokens, the model is served at, which sizes the default compaction budget; overrides the config's context_window for the model and what the vendor says, 0 leaves them")
-	maxTurns := fs.Int("max-turns", 0, "stop each run after this many turns (stopped, max_turns); overrides max_turns, 0 is no limit")
-	maxTokens := fs.Int("max-tokens", 0, "stop a run before its next model call once the session's model calls, the sub-agents' among them, have used this many tokens; 0 is no limit")
-	maxCost := fs.Float64("max-cost", 0, "stop a run before its next model call once the session's model calls, the sub-agents' among them, have cost this many US dollars by the pricing file, which must price the model; 0 is no limit")
-	listen := fs.String("listen", "127.0.0.1:0", "dax serve: the address to serve the session on, loopback unless -tls-cert and -tls-key are given; port 0 picks one")
-	tlsCert := fs.String("tls-cert", "", "dax serve: serve HTTPS with this certificate (PEM), with -tls-key; then -listen may be any address")
-	tlsKey := fs.String("tls-key", "", "dax serve: the private key (PEM) of -tls-cert")
-	a2aFlag := fs.Bool("a2a", false, "dax serve: also serve the session's agent over A2A (/a2a, its card at /.well-known/agent-card.json) behind a token of its own ($"+a2aTokenEnv+" or a file beside serve's); each A2A conversation is a session of its own")
-	a2aEscalate := fs.Bool("a2a-escalate", false, "dax serve -a2a: put a call the policy asks about to the A2A caller, for a host nobody attaches to; without it a view attached to the served session answers, and with none attached it is refused")
-	a2aURL := fs.String("a2a-url", "", "dax serve -a2a: the base URL callers reach serve at, which the agent card names (https, or http to loopback), as behind a proxy that ends TLS; without it the card names the origin each request reached")
-	bare := fs.Bool("bare", false, "leave out your own config, ~/.dax/AGENTS.md, agents_md_global, skills and memory, for a run that does not depend on your home directory; -config, -agents-md, -agents-md-global, -skills or -memory beside it brings that one back")
-	verbose := fs.Bool("v", false, "terminal client: print the start lines before it and what dax noted during the run after it, not only the resume command")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	given := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	return execute(ctx, newRootCmd(p), args)
+}
 
-	for _, name := range []string{"listen", "tls-cert", "tls-key", "a2a", "a2a-escalate", "a2a-url"} {
-		if given[name] && !serving {
-			return fmt.Errorf("-%s is dax serve's", name)
-		}
-	}
-	for _, name := range []string{"timeout", "result", "trajectory", "snapshot"} {
-		if given[name] && *once == "" {
-			return fmt.Errorf("-%s goes with -p", name)
-		}
-	}
-	if *timeout < 0 {
-		return errors.New("-timeout: want a duration of 0 or more")
-	}
-	if serving && (*once != "" || *frontName != "") {
-		return errors.New("dax serve has no front of its own: drop -p and -front, and attach with dax attach")
-	}
-	if serving && *root == "" {
-		return errors.New("dax serve needs a session store: an attached view follows the record; drop -sessions \"\"")
-	}
-	if serving {
-		// The address and the TLS files are checked before anything
-		// starts.
-		if err := checkServeAddr(*listen, *tlsCert, *tlsKey); err != nil {
-			return err
-		}
-		if *a2aEscalate && !*a2aFlag {
-			return errors.New("-a2a-escalate goes with -a2a")
-		}
-		if given["a2a-url"] {
-			if !*a2aFlag {
-				return errors.New("-a2a-url goes with -a2a")
+// newRootCmd is the command tree: dax, its front or -p, and its
+// commands.
+func newRootCmd(p program) *cobra.Command {
+	s, fr := &sessionFlags{}, &frontFlags{}
+	defs := append(s.defs(), fr.defs()...)
+	root := &cobra.Command{
+		Use:   p.name,
+		Short: "a coding agent: the terminal client, a REPL, or one prompt with -p",
+		Long: "A coding agent: the terminal client, a REPL, or one prompt with -p.\n\n" +
+			"Flags override ~/.config/dax/config.json and .dax/config.json; see dax's README.",
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PreRunE:       rootRelations.preRun,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if fr.timeout < 0 {
+				return errors.New("--timeout: want a duration of 0 or more")
 			}
-			if _, err := checkA2AURL(*a2aURL); err != nil {
+			flags, err := landFlags(cmd.Flags(), defs)
+			if err != nil {
 				return err
 			}
-		}
+			return runSession(cmd.Context(), p, s, flags, cmd.Flags().Changed, fr, nil)
+		},
+	}
+	defineFlags(root.Flags(), defs)
+	root.AddCommand(newServeCmd(p), newSessionsCmd(p), newExecuteCmd(p), newAttachCmd(p), newWorkspaceCmd(p),
+		newBoxCmd(p, boxDeps{client: &box.Client{Runner: box.CLI{}}, ask: askBoxHost, start: startExecutor}))
+	return root
+}
+
+// execute runs the command args name in root's tree. A flag written as
+// the old command line wrote it is refused with what to write now,
+// before anything parses it. No args is no arguments, never the
+// process's.
+func execute(ctx context.Context, root *cobra.Command, args []string) error {
+	if args == nil {
+		// cobra reads os.Args for nil.
+		args = []string{}
+	}
+	root.SetArgs(args)
+	// A completion request is the shell's line, not the user's: cobra
+	// completes it as written.
+	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
+		return root.ExecuteContext(ctx)
+	}
+	// dax help <command> is found as cobra's help, not as root's line.
+	root.InitDefaultHelpCmd()
+	cmd, _, err := root.Find(args)
+	if err != nil {
+		cmd = root
+	}
+	if err := flagGuidance(root, cmd, args); err != nil {
+		return err
+	}
+	return root.ExecuteContext(ctx)
+}
+
+// newServeCmd is dax serve: the session built as the fronts build it,
+// from the same flags, served in place of a front.
+func newServeCmd(p program) *cobra.Command {
+	s, sv := &sessionFlags{}, &serveFlags{}
+	shared := s.defs()
+	cmd := &cobra.Command{
+		Use:     "serve",
+		Short:   "serve the session over HTTP for dax attach, and with --a2a over A2A",
+		Args:    cobra.NoArgs,
+		PreRunE: serveRelations.preRun,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if s.sessions == "" {
+				return errors.New("dax serve needs a session store: an attached view follows the record; drop --sessions \"\"")
+			}
+			// The address and the TLS files are checked before anything
+			// starts.
+			if err := checkServeAddr(sv.listen, sv.tlsCert, sv.tlsKey); err != nil {
+				return err
+			}
+			if cmd.Flags().Changed("a2a-url") {
+				if _, err := checkA2AURL(sv.a2aURL); err != nil {
+					return err
+				}
+			}
+			flags, err := landFlags(cmd.Flags(), shared)
+			if err != nil {
+				return err
+			}
+			return runSession(cmd.Context(), p, s, flags, cmd.Flags().Changed, &frontFlags{}, sv)
+		},
+	}
+	defineFlags(cmd.Flags(), append(shared, sv.defs()...))
+	return cmd
+}
+
+// newSessionsCmd is dax sessions: the store's admin commands, each of
+// which runs no session.
+func newSessionsCmd(p program) *cobra.Command {
+	var root string
+	cmd := &cobra.Command{
+		Use:   "sessions",
+		Short: "list, verify, export, import, repair and collect the recorded sessions",
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	}
+	cmd.PersistentFlags().StringVar(&root, "sessions", agent.DefaultRoot(), "session store, a content-addressed store for every project")
+
+	s := &sessionFlags{}
+	listDefs := pick(s.defs(), "config", "executor", "box", "workspace")
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "list the recorded sessions of this project: this directory's, or the configured executor's or served workspace's",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			dir, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			f, err := landFlags(cmd.Flags(), listDefs)
+			if err != nil {
+				return err
+			}
+			return runList(cmd.Context(), cmd.OutOrStdout(), root, dir, s.config, f)
+		},
+	}
+	defineFlags(list.Flags(), listDefs)
+
+	verify := &cobra.Command{
+		Use:   "verify <id>",
+		Short: "verify the request hashes of a session",
+		Args:  oneArg("the session's ID"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runVerify(cmd.Context(), root, args[0])
+		},
 	}
 
+	var out string
+	export := &cobra.Command{
+		Use:   "export <id>",
+		Short: "write a session as a JSONL file into --out",
+		Args:  oneArg("the session's ID"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path, err := agent.Project(cmd.Context(), root, args[0], out)
+			if err == nil {
+				fmt.Fprintln(cmd.OutOrStdout(), path)
+			}
+			return err
+		},
+	}
+	export.Flags().StringVar(&out, "out", ".", "directory the session's file is written into")
+
+	importCmd := &cobra.Command{
+		Use:   "import <file>",
+		Short: "read a JSONL session file an earlier dax wrote into the store",
+		Args:  oneArg("the JSONL file"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := agent.Import(cmd.Context(), root, args[0])
+			if err == nil {
+				fmt.Fprintln(cmd.OutOrStdout(), id)
+			}
+			return err
+		},
+	}
+
+	repair := &cobra.Command{
+		Use:   "repair <id>",
+		Short: "rewrite a session's damaged log from what still reads",
+		Args:  oneArg("the session's ID"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			rep, err := agent.Repair(cmd.Context(), root, args[0])
+			if err != nil {
+				return err
+			}
+			w := cmd.OutOrStdout()
+			for _, d := range rep.Damage {
+				fmt.Fprintln(w, "damaged:", d)
+			}
+			for _, d := range rep.Dropped {
+				fmt.Fprintf(w, "dropped: %s: %v\n", d.Entry, d.Err)
+			}
+			fmt.Fprintf(w, "kept %d entries, head %s; the damaged log is %s\n", len(rep.Kept), rep.Head, rep.DamagedLog)
+			return nil
+		},
+	}
+
+	gc := &cobra.Command{
+		Use:       "gc pack|sweep",
+		Short:     "pack the store's loose objects (pack), or repack and drop what no session needs (sweep)",
+		ValidArgs: []string{"pack", "sweep"},
+		Args:      cobra.MatchAll(oneArg("pack or sweep"), cobra.OnlyValidArgs),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			n, err := agent.GC(cmd.Context(), root, args[0] == "sweep", time.Hour)
+			if err == nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s: %d object(s)\n", args[0], n)
+			}
+			return err
+		},
+	}
+	cmd.AddCommand(list, verify, export, importCmd, repair, gc)
+	return cmd
+}
+
+// runSession is dax and dax serve: the settings, the provider, the
+// workspace and the session, then the front fr chooses, or with sv the
+// server dax serve is. flags are the settings the command line gave,
+// and given reports whether the flag called name was.
+func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Flags, given func(string) bool, fr *frontFlags, sv *serveFlags) error {
+	serving := sv != nil
+	if sv == nil {
+		sv = &serveFlags{}
+	}
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	switch {
-	case *list:
-		var f config.Flags
-		if given["executor"] {
-			f.Executor = executorCmd
-		}
-		if given["box"] {
-			f.Box = boxFlag
-		}
-		if given["workspace"] {
-			f.Workspace = wsFlag
-		}
-		return runList(ctx, os.Stdout, *root, dir, *cfgPath, f)
-	case *project != "":
-		path, err := agent.Project(ctx, *root, *project, *out)
-		if err == nil {
-			fmt.Println(path)
-		}
-		return err
-	case *gc != "":
-		if *gc != "pack" && *gc != "sweep" {
-			return fmt.Errorf("-gc %q: want pack or sweep", *gc)
-		}
-		n, err := agent.GC(ctx, *root, *gc == "sweep", time.Hour)
-		if err == nil {
-			fmt.Printf("%s: %d object(s)\n", *gc, n)
-		}
-		return err
-	case *repair != "":
-		rep, err := agent.Repair(ctx, *root, *repair)
-		if err != nil {
-			return err
-		}
-		for _, d := range rep.Damage {
-			fmt.Println("damaged:", d)
-		}
-		for _, d := range rep.Dropped {
-			fmt.Printf("dropped: %s: %v\n", d.Entry, d.Err)
-		}
-		fmt.Printf("kept %d entries, head %s; the damaged log is %s\n", len(rep.Kept), rep.Head, rep.DamagedLog)
-		return nil
-	case *importFile != "":
-		id, err := agent.Import(ctx, *root, *importFile)
-		if err == nil {
-			fmt.Println(id)
-		}
-		return err
-	case *verify != "":
-		return runVerify(ctx, *root, *verify)
-	}
 
-	policyMode, ok := map[string]cas.SyncPolicy{"append": cas.SyncEveryAppend, "response": cas.SyncOnResponse, "never": cas.SyncNever}[*syncMode]
+	policyMode, ok := map[string]cas.SyncPolicy{"append": cas.SyncEveryAppend, "response": cas.SyncOnResponse, "never": cas.SyncNever}[s.sync]
 	if !ok {
-		return fmt.Errorf("-sync %q: want append, response or never", *syncMode)
+		return fmt.Errorf("--sync %q: want append, response or never", s.sync)
 	}
 
-	// Settings: the user's file, the project's, then the flags.
-	var flags config.Flags
-	str := func(name string, v *string) *string {
-		if given[name] {
-			return v
-		}
-		return nil
-	}
-	flags.Provider, flags.Model, flags.BaseURL = str("provider", prov), str("model", model), str("base-url", base)
-	flags.APIKeyEnv = str("api-key-env", keyEnv)
-	flags.APIKeyLogin = str("api-key-login", keyLogin)
-	flags.SessionHeader = str("session-header", sessionHeader)
-	flags.ClientHeader = str("client-header", clientHeader)
-	flags.CacheTTL = str("cache-ttl", cacheTTL)
-	flags.SubagentCacheTTL = str("subagent-cache-ttl", subCacheTTL)
-	if given["api-key-command"] {
-		if flags.APIKeyCommand, err = cmdline.Split(*keyCmd); err != nil {
-			return fmt.Errorf("-api-key-command: %w", err)
-		}
-		if flags.APIKeyCommand == nil {
-			flags.APIKeyCommand = []string{}
-		}
-	}
-	if given["agents-md-global"] {
-		// A list of paths, split as PATH is, so a path may hold a space.
-		flags.AgentsMDGlobal = filepath.SplitList(*agentsMDGlobal)
-		if flags.AgentsMDGlobal == nil {
-			flags.AgentsMDGlobal = []string{}
-		}
-	}
-	flags.SubagentModel = str("subagent-model", subModel)
-	flags.Executor = str("executor", executorCmd)
-	flags.Workspace = str("workspace", wsFlag)
-	flags.ServersWorkspace = str("servers-workspace", serversWSFlag)
-	if given["box"] {
-		flags.Box = boxFlag
-	}
-	flags.BoxHost, flags.BoxProfile, flags.BoxInternet = str("box-host", boxHost), str("box-profile", boxProfile), str("box-internet", boxInternet)
-	flags.BoxConfine = str("box-confine", boxConfine)
-	if given["executor-pass-env"] {
-		flags.ExecutorPassEnv = []string{}
-		if strings.TrimSpace(*executorEnv) != "" {
-			for _, v := range strings.Split(*executorEnv, ",") {
-				flags.ExecutorPassEnv = append(flags.ExecutorPassEnv, strings.TrimSpace(v))
-			}
-		}
-	}
-	flags.PricingFile = str("pricing-file", pricingFile)
-	if given["max-turns"] {
-		flags.MaxTurns = maxTurns
-	}
-	flags.Effort = str("effort", effort)
-	if given["agents"] {
-		flags.Agents = agentsFlag
-	}
-	if given["think"] {
-		flags.Think = think
-	}
-	if given["show-reasoning"] {
-		flags.ShowReasoning = showReasoning
-	}
-	if given["memory"] {
-		m := *memoryFlag
-		if m == "off" {
-			m = ""
-		}
-		flags.MemoryDir = &m
-	}
-	if given["memory-background"] {
-		flags.MemoryBackground = memoryBackground
-	}
-	flags.NoPolicy = *noPolicy
-	if given["mode"] {
-		flags.Mode = modeFlag
-	}
 	// The project's config is the repository's, so it is read through
 	// a workspace over the project, as the session reads AGENTS.md and
 	// the project's skills, and not from this machine's directory. The
@@ -353,14 +299,14 @@ func run(ctx context.Context, args []string, p program) error {
 	// read through it once it is connected (executorSettings); with a
 	// served workspace, through that once it is dialed.
 	var leftOut []string
-	if *bare {
+	if s.bare {
 		leftOut = bareLeftOut(given)
 	}
-	user, err := loadUserFor(*cfgPath, leftOut)
+	user, err := loadUserFor(s.config, leftOut)
 	if err != nil {
 		return err
 	}
-	applyBare(leftOut, &user, &flags, skillsFlag)
+	applyBare(leftOut, &user, &flags, &s.skills)
 	proj, err := workspace.NewLocal(dir, nil)
 	if err != nil {
 		return fmt.Errorf("workspace: %w", err)
@@ -378,7 +324,7 @@ func run(ctx context.Context, args []string, p program) error {
 			return err
 		}
 	} else if w != nil {
-		if wsToken, err = takeWorkspaceToken("-workspace", w.TokenEnv); err != nil {
+		if wsToken, err = takeWorkspaceToken("--workspace", w.TokenEnv); err != nil {
 			return err
 		}
 	}
@@ -434,9 +380,9 @@ func run(ctx context.Context, args []string, p program) error {
 	exts, err := p.selected(choice{
 		MaxReadBytes: settings.MaxReadBytes,
 		Agents:       settings.Agents, SubagentModel: m.SubagentName,
-		Skills: *skillsFlag, SkillsDirs: settings.SkillsDirs, TrustSkills: *trustSkills,
+		Skills: s.skills, SkillsDirs: settings.SkillsDirs, TrustSkills: s.trustSkills,
 		MemoryDir:        settings.MemoryDir,
-		MemoryBackground: backgroundPass(settings.Memory, m.SubagentName, *once != "", serving),
+		MemoryBackground: backgroundPass(settings.Memory, m.SubagentName, fr.prompt != "", serving),
 		MemoryIndex:      settings.Memory.IndexScopes,
 		Peers:            settings.Peers,
 		Hooks:            hookOpts,
@@ -448,7 +394,7 @@ func run(ctx context.Context, args []string, p program) error {
 	// extensions' secrets, the key's variable and every MCP server's
 	// token and secret variables. A project's servers name neither, so
 	// the user's settings, read before the executor, hold them all.
-	secrets := agent.Secrets(exts, m.KeyEnv, mcpServersOf(settings, *mcp))
+	secrets := agent.Secrets(exts, m.KeyEnv, mcpServersOf(settings, s.mcp))
 	// Where the tools act: this directory, or an executor elsewhere
 	// whose tools act where it runs. A container or a remote runtime
 	// is another workspace.Workspace, given to the session and to the
@@ -457,7 +403,7 @@ func run(ctx context.Context, args []string, p program) error {
 		ws     workspace.Workspace
 		ex     *agent.Executor
 		wsRoot = dir
-		from   = "-executor"
+		from   = "--executor"
 	)
 	var (
 		boxRequest json.RawMessage
@@ -475,9 +421,9 @@ func run(ctx context.Context, args []string, p program) error {
 		// here it is an executor like any other.
 		argv, req, err := boxLauncher(*settings.Box, dir)
 		if err != nil {
-			return fmt.Errorf("-box: %w", err)
+			return fmt.Errorf("--box: %w", err)
 		}
-		settings.Executor, boxRequest, from = argv, req, "-box"
+		settings.Executor, boxRequest, from = argv, req, "--box"
 	}
 	if len(settings.Executor) > 0 || settings.ExecutorURL != "" {
 		xo := agent.ExecutorOptions{Name: p.name, Version: p.version, PassEnv: settings.PassEnv, KeyEnv: m.KeyEnv, Secrets: secrets, LauncherEnv: settings.ExecutorPassEnv, MaxReadBytes: settings.MaxReadBytes, Box: boxRequest}
@@ -521,7 +467,7 @@ func run(ctx context.Context, args []string, p program) error {
 			return err
 		}
 		defer served.Close()
-		if settings, err = projectSettings("-workspace", served, user, flags); err != nil {
+		if settings, err = projectSettings("--workspace", served, user, flags); err != nil {
 			return err
 		}
 		ws, wsRoot, wsLine = served, served.Root(), workspaceLine(served)
@@ -588,13 +534,13 @@ func run(ctx context.Context, args []string, p program) error {
 	opts := agent.Options{
 		Extensions: exts,
 		Streamer:   m.Streamer, Model: m.Name, Think: settings.Think,
-		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Root: *root, Sync: policyMode,
+		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Root: s.sessions, Sync: policyMode,
 		BoxConfine:     boxConfineOf(settings.Box),
 		UserDir:        agent.DefaultUserDir(),
 		MemoryDir:      settings.MemoryDir,
 		PlanModel:      settings.PlanModel,
 		ActModel:       settings.ActModel,
-		AgentsMD:       *agentsMD,
+		AgentsMD:       s.agentsMD,
 		NoUserAgentsMD: slices.Contains(leftOut, "agents_md_home"),
 		NoMCPTrustFile: leftOut != nil,
 		Bare:           leftOut,
@@ -602,9 +548,9 @@ func run(ctx context.Context, args []string, p program) error {
 		PassEnv:        settings.PassEnv,
 		KeyEnv:         m.KeyEnv,
 		MaxReadBytes:   settings.MaxReadBytes,
-		Compact:        *compactAt,
-		CompactServer:  *compactServer,
-		OneShot:        *once != "",
+		Compact:        s.compact,
+		CompactServer:  s.compactServer,
+		OneShot:        fr.prompt != "",
 		BashMaxOutput:  settings.BashMaxOutput,
 		ToolMaxOutput:  settings.ToolMaxOutput,
 		Log:            func(format string, args ...any) { fmt.Printf(format+"\n", args...) },
@@ -635,14 +581,14 @@ func run(ctx context.Context, args []string, p program) error {
 		opts.SubagentStreamer = m.SubagentStreamer
 	}
 	info, modelLine := describeModel(ctx, opts.Streamer, m)
-	if *contextWindow < 0 {
-		return errors.New("-context-window: want a number of tokens, 0 for the vendor's")
+	if s.contextWindow < 0 {
+		return errors.New("--context-window: want a number of tokens, 0 for the vendor's")
 	}
-	if w := info.WithWindow(settings.ContextWindow[m.Name], settings.ProjectContextWindow[m.Name], int64(*contextWindow)); w.WindowFrom != info.WindowFrom {
+	if w := info.WithWindow(settings.ContextWindow[m.Name], settings.ProjectContextWindow[m.Name], int64(s.contextWindow)); w.WindowFrom != info.WindowFrom {
 		info, modelLine = w, w.String()
 	}
 	opts.CompactFrom = "flag"
-	if !given["compact"] {
+	if !given("compact") {
 		// The model's window when the vendor reports one; otherwise
 		// compaction stays off, as before.
 		opts.Compact, opts.CompactFrom = info.CompactBudget(), "window"
@@ -650,7 +596,7 @@ func run(ctx context.Context, args []string, p program) error {
 	opts.Window, opts.WindowFrom = windowOf(info)
 	// A switch of model sizes the context by the new model's window:
 	// the vendor's, under the user's context_window for it and the
-	// project's. -context-window is the start model's alone, so the
+	// project's. --context-window is the start model's alone, so the
 	// start model's window is the one settled on here.
 	describer := modelinfo.Of(opts.Streamer)
 	if m.Describer == nil {
@@ -664,27 +610,27 @@ func run(ctx context.Context, args []string, p program) error {
 		}
 		opts.Instructions = string(data)
 	}
-	opts.MCP = mcpServersOf(settings, *mcp)
+	opts.MCP = mcpServersOf(settings, s.mcp)
 	// A one-shot run ends with its answer: no event starts another.
-	opts.Events = *once == ""
-	if *maxTokens < 0 || *maxCost < 0 {
-		return errors.New("-max-tokens and -max-cost: want 0 or more")
+	opts.Events = fr.prompt == ""
+	if s.maxTokens < 0 || s.maxCost < 0 {
+		return errors.New("--max-tokens and --max-cost: want 0 or more")
 	}
-	opts.MaxTurns, opts.MaxTokens, opts.MaxCost = settings.MaxTurns, *maxTokens, *maxCost
+	opts.MaxTurns, opts.MaxTokens, opts.MaxCost = settings.MaxTurns, s.maxTokens, s.maxCost
 	if cost != nil {
 		opts.Price = agent.Price(cost)
 	}
 	if hasExtension(exts, agents.Name) && m.SubagentName != "" && m.SubagentName != m.Name {
-		// The sub-agents' calls count toward -max-cost too, so their
+		// The sub-agents' calls count toward --max-cost too, so their
 		// model needs a price before anything spends.
 		opts.PricedModels = []string{m.SubagentName}
 	}
-	if *trajectory != "" && *root == "" {
-		return errors.New("-trajectory writes the recorded session: drop -sessions \"\"")
+	if fr.trajectory != "" && s.sessions == "" {
+		return errors.New("--trajectory writes the recorded session: drop --sessions \"\"")
 	}
-	opts.TrustMCP = *trustMCP
+	opts.TrustMCP = s.trustMCP
 	// The policy is always built, so a session in bypassPermissions
-	// (-no-policy's old meaning) can leave it.
+	// (--no-policy's old meaning) can leave it.
 	opts.Policy = &settings.Policy
 	renderers, err := extension.Renderers(wsRoot, exts)
 	if err != nil {
@@ -695,13 +641,13 @@ func run(ctx context.Context, args []string, p program) error {
 		return err
 	}
 
-	// The front is chosen here: -p prints one answer, otherwise -front
+	// The front is chosen here: -p prints one answer, otherwise --front
 	// names the interactive one. A new front implements the front
 	// interface in front.go and gets a case in selectFront.
 	fi := frontInfo{
 		Name: p.name, Version: p.version, Renderers: renderers, Summarizers: summarizers,
-		Provider: settings.Provider, Model: modelNames(m, hasExtension(exts, agents.Name)), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(ex, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: *once, Timeout: *timeout, Result: *resultPath, Trajectory: *trajectory, Snapshot: *snapshot, SnapshotMax: settings.SnapshotMaxBytes,
-		Policy: policySummary(settings.Policy, exts), Cost: cost, Price: opts.Price, Verbose: *verbose,
+		Provider: settings.Provider, Model: modelNames(m, hasExtension(exts, agents.Name)), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(ex, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
+		Policy: policySummary(settings.Policy, exts), Cost: cost, Price: opts.Price, Verbose: fr.verbose,
 		Status: settings.Status, Windows: windowsOf(settings.ContextWindow, m.Name, opts.Window),
 		UserConfig: user.Path,
 	}
@@ -712,8 +658,8 @@ func run(ctx context.Context, args []string, p program) error {
 	var f front
 	if serving {
 		// dax serve is in place of a front: the views attach to it.
-		f = &serveFront{info: fi, addr: *listen, tlsCert: *tlsCert, tlsKey: *tlsKey, signals: true, a2a: *a2aFlag, a2aEscalate: *a2aEscalate, a2aURL: *a2aURL, sessions: *root, hostDir: dir, memoryDir: settings.MemoryDir}
-	} else if f, err = selectFront(*frontName, *once, fi, frontEnvOf(*root != "", *trustMCP)); err != nil {
+		f = &serveFront{info: fi, addr: sv.listen, tlsCert: sv.tlsCert, tlsKey: sv.tlsKey, signals: true, a2a: sv.a2a, a2aEscalate: sv.a2aEscalate, a2aURL: sv.a2aURL, sessions: s.sessions, hostDir: dir, memoryDir: settings.MemoryDir}
+	} else if f, err = selectFront(fr.front, fr.prompt, fi, frontEnvOf(s.sessions != "", s.trustMCP)); err != nil {
 		return err
 	}
 	// The terminal client owns the screen, so a key command run while
@@ -722,7 +668,7 @@ func run(ctx context.Context, args []string, p program) error {
 		m.KeyStderr(nil)
 	}
 	f.Prepare(&opts)
-	sess, err := openSession(ctx, opts, *resume)
+	sess, err := openSession(ctx, opts, s.resume)
 	if err != nil {
 		// What the front held back, a warning about the store say, is
 		// shown before the error.
@@ -742,7 +688,7 @@ func run(ctx context.Context, args []string, p program) error {
 }
 
 // windowsByModel is agent.Options.WindowOf: the window of start, the
-// model the session starts with, as dax settled on it (-context-window
+// model the session starts with, as dax settled on it (--context-window
 // included), and of any other model what the vendor says (describer,
 // nil for none) under the user's and the project's context_window.
 func windowsByModel(describer *modelinfo.Streamer, startName string, start modelinfo.Info, user, proj map[string]int64) func(context.Context, string) (int64, string) {
@@ -784,15 +730,15 @@ func windowsOf(user map[string]int64, model string, window int64) map[string]int
 }
 
 // runList prints the sessions of the project here: this directory's,
-// or with an executor or a served workspace configured (the -executor
-// or -workspace flag or the user's file; a project's can name neither),
+// or with an executor or a served workspace configured (the --executor
+// or --workspace flag or the user's file; a project's can name neither),
 // the project of the workspace the latest session reached at that
 // address recorded. Nothing is started or dialed. A session whose tools
 // ran elsewhere than this machine says where at the end of its line.
 func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f config.Flags) error {
 	// Where the tools act is resolved as a run resolves it (config's
 	// Resolve: the executor, the workspace, then the box, from your file
-	// and the flags), with the same refusals of two together, so -list
+	// and the flags), with the same refusals of two together, so dax sessions list
 	// lists the project a run with these flags would act in.
 	user, err := loadUser(cfgPath)
 	if err != nil {
@@ -808,10 +754,16 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 	}
 	// A box's address is its box host's command, which the settings and
 	// the directory alone make: the one a session in it was reached by.
+	// An older dax spelled that command's flags with one dash, so the
+	// sessions it ran in the box are under that spelling's address.
+	var older []string
 	if bs, err := config.BoxOf(user, f); err != nil {
 		return err
 	} else if bs != nil {
 		if argv, _, err = boxLauncher(*bs, dir); err != nil {
+			return err
+		}
+		if older, err = olderBoxLauncher(*bs, dir); err != nil {
 			return err
 		}
 	}
@@ -826,6 +778,8 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 		ws, sums, err = agent.ListWorkspaceURL(ctx, root, served.Ref())
 	case url != "":
 		ws, sums, err = agent.ListExecutorURL(ctx, root, url)
+	case older != nil:
+		ws, sums, err = listBox(ctx, root, argv, older)
 	case len(argv) > 0:
 		ws, sums, err = agent.ListExecutor(ctx, root, argv)
 	default:
@@ -860,6 +814,37 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 	return err
 }
 
+// listBox is agent.ListExecutor for a box, under both addresses its box
+// host's command has had: argv, this dax's, and older, the one-dash
+// spelling of a dax before the GNU command line. Each address lists
+// the project its latest session recorded; the two lists are merged,
+// each session once, newest first, and the workspace is argv's when
+// both name one, else older's.
+func listBox(ctx context.Context, root string, argv, older []string) (workspace.Descriptor, []agentsession.Summary, error) {
+	ws, sums, err := agent.ListExecutor(ctx, root, argv)
+	if err != nil {
+		return ws, sums, err
+	}
+	ows, osums, err := agent.ListExecutor(ctx, root, older)
+	if ws.Kind == "" {
+		ws = ows
+	}
+	seen := make(map[string]bool, len(sums))
+	for _, s := range sums {
+		seen[s.Header.ID] = true
+	}
+	for _, s := range osums {
+		if !seen[s.Header.ID] {
+			seen[s.Header.ID] = true
+			sums = append(sums, s)
+		}
+	}
+	slices.SortStableFunc(sums, func(a, b agentsession.Summary) int {
+		return b.Header.CreatedAt.Compare(a.Header.CreatedAt)
+	})
+	return ws, sums, err
+}
+
 // loadUser reads the user's file: the one named, which must exist, or
 // the default, which need not.
 func loadUser(userPath string) (config.Layer, error) {
@@ -870,19 +855,19 @@ func loadUser(userPath string) (config.Layer, error) {
 	return config.Load(userPath, false, explicit)
 }
 
-// bareLeftOut is what -bare leaves out of the user's own sources: the
+// bareLeftOut is what --bare leaves out of the user's own sources: the
 // config (and with it its MCP servers, peers and rules), ~/.dax/AGENTS.md,
 // agents_md_global, skills and memory, less those a flag given beside
-// it brings back, each its one source: -config, -agents-md,
-// -agents-md-global, -skills, -memory. The repository's own AGENTS.md
+// it brings back, each its one source: --config, --agents-md,
+// --agents-md-global, --skills, --memory. The repository's own AGENTS.md
 // files and config stay: they are part of the task. Never nil, so a
 // bare run is recorded as one even with every source back.
-func bareLeftOut(given map[string]bool) []string {
+func bareLeftOut(given func(string) bool) []string {
 	out := []string{}
 	for _, s := range []struct{ flag, source string }{
 		{"config", "config"}, {"agents-md", "agents_md_home"}, {"agents-md-global", "agents_md_global"}, {"skills", "skills"}, {"memory", "memory"},
 	} {
-		if !given[s.flag] {
+		if !given(s.flag) {
 			out = append(out, s.source)
 		}
 	}
@@ -943,7 +928,7 @@ func loadSettings(project workspace.Workspace, user config.Layer, flags config.F
 // executor gone or too slow) fails the session's start: leaving it out
 // would drop rules that only tighten.
 func executorSettings(view workspace.Workspace, user config.Layer, flags config.Flags) (config.Settings, error) {
-	return projectSettings("-executor", view, user, flags)
+	return projectSettings("--executor", view, user, flags)
 }
 
 // projectSettings are the settings with the project's .dax/config.json
@@ -977,7 +962,7 @@ func projectSettings(from string, view workspace.Workspace, user config.Layer, f
 // pass_env names, and less the model's key's variable, keyEnv, and the
 // extensions' secrets (a peer's token_env), whatever their names.
 // executor.pass_env is the executor's launcher's alone and is not here.
-// mcpServersOf are the settings' MCP servers and the -mcp flag's, as
+// mcpServersOf are the settings' MCP servers and the --mcp flag's, as
 // the session takes them.
 func mcpServersOf(s config.Settings, flag string) []agent.MCPServer {
 	var out []agent.MCPServer

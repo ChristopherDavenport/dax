@@ -48,7 +48,7 @@ func verb(args []string) string {
 		return "network " + args[1] + " egress"
 	case args[0] == "network":
 		return "network " + args[1]
-	case args[0] == "exec" && has("-check"):
+	case args[0] == "exec" && has("--check"):
 		return "exec check"
 	case sidecar && args[0] != "logs":
 		return args[0] + " proxy"
@@ -206,7 +206,7 @@ func TestSidecarArgs(t *testing.T) {
 		"--network name=dax-app-12345678-net,ip=172.30.0.2",
 		"-v " + spec.Binary + ":/usr/local/bin/dax:ro",
 		"-v /state/dax-app-12345678:/etc/dax-box:ro",
-		"golang:1.26-bookworm /usr/local/bin/dax box proxy -listen 172.30.0.2:3128 -rules /etc/dax-box/egress.json",
+		"golang:1.26-bookworm /usr/local/bin/dax box proxy --listen 172.30.0.2:3128 --rules /etc/dax-box/egress.json",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("sidecar args lack %q:\n%s", want, joined)
@@ -670,7 +670,7 @@ func TestQuote(t *testing.T) {
 		want string
 	}{
 		{[]string{"docker", "exec", "-i", "dax-a-1"}, "docker exec -i dax-a-1"},
-		{[]string{"-root", "/home/me/my app"}, "-root '/home/me/my app'"},
+		{[]string{"--root", "/home/me/my app"}, "--root '/home/me/my app'"},
 		{[]string{"it's"}, `'it'\''s'`},
 		{[]string{""}, "''"},
 	} {
@@ -719,7 +719,7 @@ func TestEnsureReadsTheImageAndContainer(t *testing.T) {
 				}
 				return
 			}
-			want := "docker exec -i dax-app-12345678 " + Binary + " execute -root /home/me/src/app -kind container -ref " + img + " -instance " + id + " -project dax-app-12345678 -host buildhost"
+			want := "docker exec -i dax-app-12345678 " + Binary + " execute --root /home/me/src/app --kind container --ref " + img + " --instance " + id + " --project dax-app-12345678 --host buildhost"
 			if got := strings.Join(argv, " "); err != nil || got != want {
 				t.Errorf("hosted command\n%s (%v)\nwant\n%s", got, err, want)
 			}

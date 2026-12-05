@@ -23,7 +23,7 @@ import (
 // container and /work in another are different projects, and a
 // checkout here is not the same path in the sandbox its tools ran in.
 // So every session dax starts records its workspace in its header, and
-// with an executor, which address reached it, so that -list can find
+// with an executor, which address reached it, so that dax sessions list can find
 // the project an executor serves without connecting to it.
 //
 // A member that identifies the run, or says where a setting came from,
@@ -355,7 +355,7 @@ func workspaceOf(h agentsession.Header) workspace.Descriptor {
 }
 
 // sameProject says whether a and b are one project, the identity
-// -list, memory and the MCP trust go by: kind, ref and root. A
+// dax sessions list, memory and the MCP trust go by: kind, ref and root. A
 // descriptor's host and instance say where it is now, not which
 // project it is.
 func sameProject(a, b workspace.Descriptor) bool {
@@ -363,10 +363,10 @@ func sameProject(a, b workspace.Descriptor) bool {
 }
 
 // identity is the workspace the session's project is known by: the
-// header's dax:workspace, -list, memory, the MCP trust and the saved
+// header's dax:workspace, dax sessions list, memory, the MCP trust and the saved
 // grants go by it. It is the workspace's descriptor, but for an
 // executor that names its project beside its ref (a box's name beside
-// the image digest the env entry records, `dax execute -project`).
+// the image digest the env entry records, `dax execute --project`).
 func (s *Session) identity() workspace.Descriptor { return s.ws.Descriptor() }
 
 // sameWorkspace says whether a and b are one file system: one project,
@@ -442,13 +442,13 @@ func ListExecutorURL(ctx context.Context, root, endpoint string) (workspace.Desc
 }
 
 // ListWorkspaceURL returns the sessions of the project a workspace
-// served at baseURL holds (`dax workspace`, reached by -workspace),
+// served at baseURL holds (`dax workspace`, reached by --workspace),
 // without dialing it: the workspace the latest session recorded in a
 // remote workspace at that URL names, its root the served root, and
 // every session recorded in that workspace, newest first. A URL no
 // recorded session used lists nothing, and the descriptor is zero.
 // URLs are compared as config.WorkspaceRef writes them, the identity
-// -workspace records, so spellings of one address are one; a URL
+// --workspace records, so spellings of one address are one; a URL
 // stands for whatever serves there last, as an executor's address does.
 // A workspace that dialled a session's hub (workspace.hub) is listed by
 // the ref its tunnel records, config.TunnelRef of its name, which no

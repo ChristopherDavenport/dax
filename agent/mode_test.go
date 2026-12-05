@@ -98,7 +98,7 @@ func TestAModeSwitchChangesWhatAsks(t *testing.T) {
 	}
 }
 
-// A session started in bypassPermissions (-no-policy's old meaning)
+// A session started in bypassPermissions (--no-policy's old meaning)
 // asks nothing and can leave it.
 func TestBypassCanBeLeft(t *testing.T) {
 	ctx := context.Background()

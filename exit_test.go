@@ -98,7 +98,7 @@ func runEndOf(t *testing.T, sess *agent.Session) *agentsession.RunEntry {
 	return end
 }
 
-// -timeout ends the run aborted, its cause the timeout, on the record
+// --timeout ends the run aborted, its cause the timeout, on the record
 // and in the exit status; a run that finishes in time exits 0.
 func TestPrintTimeoutAbortsTheRunWithItsCause(t *testing.T) {
 	g := &gated{steps: &steps{}, release: make(chan struct{})}
@@ -111,7 +111,7 @@ func TestPrintTimeoutAbortsTheRunWithItsCause(t *testing.T) {
 	select {
 	case err = <-done:
 	case <-time.After(15 * time.Second):
-		t.Fatal("-timeout did not end the run")
+		t.Fatal("--timeout did not end the run")
 	}
 	var ended *runEnded
 	if !errors.As(err, &ended) || ended.status != exitAborted {
@@ -129,7 +129,7 @@ func TestPrintTimeoutAbortsTheRunWithItsCause(t *testing.T) {
 	}
 }
 
-// -result writes the run's end and usage as JSON, matching the record,
+// --result writes the run's end and usage as JSON, matching the record,
 // and the run then exits 0 however it ended, for a harness that counts
 // any other status as its own failure.
 func TestPrintResultMatchesTheRecord(t *testing.T) {
@@ -139,7 +139,7 @@ func TestPrintResultMatchesTheRecord(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "result.json")
 	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: 200 * time.Millisecond, Result: path}, in: bufio.NewScanner(strings.NewReader(""))}
 	if err := f.run(t.Context(), sess, sess); err != nil {
-		t.Fatalf("run with -result: %v, want exit 0", err)
+		t.Fatalf("run with --result: %v, want exit 0", err)
 	}
 	var got runResult
 	data, err := os.ReadFile(path)
@@ -170,10 +170,10 @@ func TestPrintResultMatchesTheRecord(t *testing.T) {
 	}
 }
 
-// -timeout, -result, -trajectory and -snapshot are -p's.
+// --timeout, --result, --trajectory and --snapshot are -p's.
 func TestTimeoutAndResultGoWithPrint(t *testing.T) {
-	for _, flag := range [][]string{{"-timeout", "1m"}, {"-result", "r.json"}, {"-trajectory", "t.json"}, {"-snapshot=false"}} {
-		err := run(t.Context(), append(flag, "-sessions", ""), program{name: "dax", version: "test"})
+	for _, flag := range [][]string{{"--timeout", "1m"}, {"--result", "r.json"}, {"--trajectory", "t.json"}, {"--snapshot=false"}} {
+		err := run(t.Context(), append(flag, "--sessions", ""), program{name: "dax", version: "test"})
 		name, _, _ := strings.Cut(flag[0], "=")
 		if err == nil || !strings.Contains(err.Error(), name+" goes with -p") {
 			t.Errorf("%v without -p: %v", flag, err)
@@ -204,7 +204,7 @@ func sharedSession(t *testing.T, root string, streamer openresponses.Streamer) *
 }
 
 // -p says which session it records, on standard error before the run,
-// and -trajectory writes that session as ATIF with a delegated child
+// and --trajectory writes that session as ATIF with a delegated child
 // embedded: two runs sharing one store each find their own (#140).
 func TestPrintNamesItsSessionAndWritesItsTrajectory(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "sessions")
@@ -243,7 +243,7 @@ func TestPrintNamesItsSessionAndWritesItsTrajectory(t *testing.T) {
 	}
 }
 
-// -timeout bounds a run that waits on standard input for an answer: a
+// --timeout bounds a run that waits on standard input for an answer: a
 // harness that leaves stdin open does not hang past the deadline (#138).
 func TestPrintTimeoutEndsAWaitOnStdin(t *testing.T) {
 	sess, _ := sessionOver(t, &steps{parent: [][2]string{{"bash", `{"command":"touch ASKED"}`}}})
@@ -259,6 +259,6 @@ func TestPrintTimeoutEndsAWaitOnStdin(t *testing.T) {
 			t.Errorf("run: %v, want aborted", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("-timeout did not end a run waiting on standard input")
+		t.Fatal("--timeout did not end a run waiting on standard input")
 	}
 }

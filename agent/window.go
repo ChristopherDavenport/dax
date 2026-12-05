@@ -5,7 +5,7 @@ package agent
 // an attached view's control, all SetModel) asks for the new model's
 // context window, and a compaction budget sized from the window is
 // sized again from the new one, while a budget the person set
-// (-compact) stays. The header records the context the session started
+// (--compact) stays. The header records the context the session started
 // with; each change after, and a resume under other settings, is a
 // custom entry holding the new value under the same member name
 // (agentsession RFC 0001, Header). Each fold records the budget and
@@ -51,14 +51,14 @@ type sizing struct {
 	// the session ran then, and each caller's conversation folds under
 	// it (pinCaller). nil while no caller is served.
 	callers *int
-	// noEndpoint is set when -compact-server found no compaction
+	// noEndpoint is set when --compact-server found no compaction
 	// endpoint, so no budget is sized; said once a switch finds a
 	// window (noCompaction).
 	noEndpoint, said bool
 }
 
 // noCompaction notes that the session's compaction, sized by the
-// window, could not be built (-compact-server on a provider without
+// window, could not be built (--compact-server on a provider without
 // the endpoint): its budget stays 0, recorded as off.
 func (s *Session) noCompaction() {
 	s.sizing.mu.Lock()
@@ -165,7 +165,7 @@ func (s *Session) resize(ctx context.Context, model string) {
 	s.sizing.said = s.sizing.said || tell
 	s.sizing.mu.Unlock()
 	if tell {
-		s.opts.log("[-compact-server: this provider has no compaction endpoint, so no compaction budget is sized for %s's %d-token context window]", model, window)
+		s.opts.log("[--compact-server: this provider has no compaction endpoint, so no compaction budget is sized for %s's %d-token context window]", model, window)
 	}
 	now := was
 	now.Window, now.WindowFrom = window, from

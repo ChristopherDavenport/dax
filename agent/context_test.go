@@ -12,7 +12,7 @@ import (
 
 // The header says what context strategy the session ran: its budget
 // and the window dax believed, so two sessions that differ only in
-// -compact compare as different (#174), and, in a member of its own,
+// --compact compare as different (#174), and, in a member of its own,
 // where each came from.
 func TestTheHeaderRecordsTheContextSettings(t *testing.T) {
 	ctx := context.Background()

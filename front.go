@@ -57,7 +57,7 @@ import (
 // frontInfo is what a front shows the user about the session.
 type frontInfo struct {
 	// Name is the program's, which the banner and the resume command
-	// name, and Version its version, which dax serve -a2a's card names.
+	// name, and Version its version, which dax serve --a2a's card names.
 	Name, Version string
 	// Renderers draw tool calls in the terminal client: dax's, with
 	// the extensions' laid over them.
@@ -72,7 +72,7 @@ type frontInfo struct {
 	// Executor names the executor the tools run in and where it acts;
 	// empty when they run in this process.
 	Executor string
-	// Workspace names the served workspace the tools act in (-workspace)
+	// Workspace names the served workspace the tools act in (--workspace)
 	// and its root; empty when they act in this process's or the
 	// executor's.
 	Workspace string
@@ -86,16 +86,16 @@ type frontInfo struct {
 	// Prompt is the one-shot prompt of -p; empty for an interactive
 	// front.
 	Prompt string
-	// Timeout (-timeout) is how long -p's run may take before it is
+	// Timeout (--timeout) is how long -p's run may take before it is
 	// aborted, its cause the timeout; zero is no limit.
 	Timeout time.Duration
-	// Result (-result) is where -p writes how its run ended, as JSON;
+	// Result (--result) is where -p writes how its run ended, as JSON;
 	// with it, a run that ended exits 0 however it ended.
 	Result string
-	// Trajectory (-trajectory) is where -p writes the session as an
+	// Trajectory (--trajectory) is where -p writes the session as an
 	// ATIF document once its run ends; Price prices it, nil for none.
 	Trajectory string
-	// Snapshot (-snapshot) has -p record the workspace's change when
+	// Snapshot (--snapshot) has -p record the workspace's change when
 	// its run ends, in a git tree (agent.Session's StartSnapshot and
 	// EndSnapshot); SnapshotMax bounds the bytes kept, 0 the default.
 	Snapshot    bool
@@ -107,7 +107,7 @@ type frontInfo struct {
 	// config, nil for the client's default line.
 	Status *config.Status
 	// UserConfig is the user's config file, which agents_md_budget is
-	// raised in; empty when none is read (-bare).
+	// raised in; empty when none is read (--bare).
 	UserConfig string
 	// Windows are the context windows dax believes, by model name, for
 	// the status line's context segment.
@@ -141,19 +141,19 @@ type front interface {
 // is in use.
 type frontEnv struct {
 	stdinTTY, stdoutTTY, recording bool
-	// trustMCP is -trust-mcp, under which the ACP front starts the
+	// trustMCP is --trust-mcp, under which the ACP front starts the
 	// editor's MCP servers.
 	trustMCP bool
 }
 
-// frontEnvOf is processEnv with -trust-mcp.
+// frontEnvOf is processEnv with --trust-mcp.
 func frontEnvOf(recording, trustMCP bool) frontEnv {
 	e := processEnv(recording)
 	e.trustMCP = trustMCP
 	return e
 }
 
-// processEnv reads it. recording is false when -sessions is empty.
+// processEnv reads it. recording is false when --sessions is empty.
 func processEnv(recording bool) frontEnv {
 	return frontEnv{stdinTTY: isTerminal(os.Stdin), stdoutTTY: isTerminal(os.Stdout), recording: recording}
 }
@@ -185,14 +185,14 @@ func selectFront(name, prompt string, info frontInfo, env frontEnv) (front, erro
 		return &acpFront{info: info, trustMCP: env.trustMCP}, nil
 	case "tui":
 		if !env.recording {
-			return nil, errors.New("the terminal client needs a session store; drop -sessions \"\" or use -front repl")
+			return nil, errors.New("the terminal client needs a session store; drop --sessions \"\" or use --front repl")
 		}
 		if !env.stdinTTY || !env.stdoutTTY {
-			return nil, errors.New("the terminal client needs a terminal for standard input and output; use -front repl or -p")
+			return nil, errors.New("the terminal client needs a terminal for standard input and output; use --front repl or -p")
 		}
 		return &tuiFront{info: info, pause: true}, nil
 	}
-	return nil, fmt.Errorf("-front %q: want tui, repl or acp", name)
+	return nil, fmt.Errorf("--front %q: want tui, repl or acp", name)
 }
 
 // isTerminal reports whether f is a terminal, by asking the system:
@@ -251,7 +251,7 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 	// refusal is dax's rule, not the person's.
 	var answered sync.Map
 	// One reader scans standard input for every answer, so a wait on a
-	// line ends with the run's context (-timeout) as no answer.
+	// line ends with the run's context (--timeout) as no answer.
 	lines := make(chan string)
 	go func() {
 		defer close(lines)
@@ -321,9 +321,9 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 			WriteTrajectory(context.Context, string, agent.Price) error
 		})
 		if !ok {
-			return errors.Join(err, errors.New("-trajectory: this session cannot be exported"))
+			return errors.Join(err, errors.New("--trajectory: this session cannot be exported"))
 		}
-		// Written under the caller's context: -timeout's deadline has
+		// Written under the caller's context: --timeout's deadline has
 		// passed by now for a run it ended.
 		if werr := w.WriteTrajectory(context.WithoutCancel(ctx), f.info.Trajectory, f.info.Price); werr != nil {
 			return errors.Join(err, werr)
@@ -332,7 +332,7 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 	var snaps *agent.Snapshots
 	if end != nil && snapping {
 		// After the trajectory, which is the run's alone, and under the
-		// caller's context: -timeout's deadline has passed by now for a
+		// caller's context: --timeout's deadline has passed by now for a
 		// run it ended. A snapshot not recorded is said, and is not the
 		// run's failure.
 		var serr error

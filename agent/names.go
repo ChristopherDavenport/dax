@@ -20,7 +20,7 @@ import (
 const maxName = 200
 
 // SetName names the session: an info entry (agentsession's InfoEntry)
-// appended to its record, which -list, /resume and the start line of a
+// appended to its record, which dax sessions list, /resume and the start line of a
 // resume show; a later one replaces it. A name is one line of at most
 // 200 bytes with no control characters. It waits for the run to end.
 func (s *Session) SetName(ctx context.Context, name string) error {
@@ -51,7 +51,7 @@ func (s *Session) Name() string {
 
 // Sessions lists this project's sessions in the session's store, newest
 // first, with their names: the top-level sessions recorded in the
-// workspace the session's tools act in (the identity -list goes by),
+// workspace the session's tools act in (the identity dax sessions list goes by),
 // this one among them, and not those a continued_in link retired, nor
 // an A2A caller's conversation (OpenPeer's, marked dax:origin "a2a"):
 // that text is a caller's, not the person's to continue under their

@@ -1,7 +1,7 @@
 package agent
 
 // This file is the session's side of A2A as a callee: a host that serves
-// the session (dax serve -a2a) runs each A2A caller's conversation on
+// the session (dax serve --a2a) runs each A2A caller's conversation on
 // an agent of its own under the session's configuration, and records
 // it in a session of its own. One session is one conversation, so a
 // caller's conversation is never written into the served one.
@@ -93,7 +93,7 @@ type PeerRecord struct {
 
 // OpenPeer starts the session that records an A2A caller's conversation,
 // or with id resumes the one that does. The session names the harness
-// and the workspace's root as the served session does, so -list in
+// and the workspace's root as the served session does, so dax sessions list in
 // the project shows it.
 func (s *Session) OpenPeer(ctx context.Context, id string) (*PeerRecord, error) {
 	if !s.recorded {

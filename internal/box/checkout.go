@@ -466,7 +466,7 @@ func FetchBundle(ctx context.Context, repo string, b Bundle, branch string, forc
 		return "", fmt.Errorf("pull: branch %q: %w", branch, err)
 	}
 	if cur, _ := git(ctx, repo, "symbolic-ref", "-q", "HEAD"); cur == "refs/heads/"+branch {
-		return "", fmt.Errorf("pull: %s is checked out here; pull into another branch (-branch) or check out another first", branch)
+		return "", fmt.Errorf("pull: %s is checked out here; pull into another branch (--branch) or check out another first", branch)
 	}
 	tmp, err := os.MkdirTemp("", "dax-box-pull-")
 	if err != nil {
@@ -496,7 +496,7 @@ func FetchBundle(ctx context.Context, repo string, b Bundle, branch string, forc
 	before, _ = git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
 	if before != "" && before != got && !force {
 		if _, err := git(ctx, repo, "merge-base", "--is-ancestor", before, got); err != nil {
-			return before, fmt.Errorf("pull: %s has commits the box's head does not; give -force to replace it, or -branch another", branch)
+			return before, fmt.Errorf("pull: %s has commits the box's head does not; give --force to replace it, or --branch another", branch)
 		}
 	}
 	if _, err := git(ctx, repo, "update-ref", ref, got); err != nil {

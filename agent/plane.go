@@ -425,7 +425,7 @@ type PermitAnswer struct {
 	// By names who decided, the decider the record writes:
 	// agentpolicy.ByHuman ("") for a person's answer, ByPolicy for the
 	// controller's own rule, such as a refusal because nobody was left
-	// to ask (the end of -p's input, its -timeout). A rule's refusal
+	// to ask (the end of -p's input, its --timeout). A rule's refusal
 	// tells the model nobody answered, not that the user denied the
 	// call.
 	By string

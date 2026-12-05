@@ -95,7 +95,7 @@ func TestASessionsNameIsListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(listed) != 1 || listed[0].Name != "auth refactor" {
-		t.Errorf("-list's sessions %+v, want the name", listed)
+		t.Errorf("dax sessions list's sessions %+v, want the name", listed)
 	}
 }
 

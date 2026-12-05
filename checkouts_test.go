@@ -133,7 +133,7 @@ func TestCheckoutsFollowAWorktree(t *testing.T) {
 
 	// The worktree's snapshot, against the commit it was made at.
 	if len(got.CheckoutSnapshots) != 1 || got.CheckoutSnapshots[0].Path != "wt" || got.CheckoutSnapshots[0].Base != base || got.CheckoutSnapshots[0].Error != "" {
-		t.Fatalf("-result's checkout snapshots %+v, want the worktree's against %s", got.CheckoutSnapshots, base)
+		t.Fatalf("--result's checkout snapshots %+v, want the worktree's against %s", got.CheckoutSnapshots, base)
 	}
 	snaps, _ := snapshotsOn(rec)
 	if r := snaps[got.CheckoutSnapshots[0].Entry]; r.Path != "wt" || !strings.Contains(string(r.Data), "new.txt") {

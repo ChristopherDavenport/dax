@@ -1,6 +1,6 @@
 package dax
 
-// This file is the ACP front (-front acp): dax driven by an editor over
+// This file is the ACP front (--front acp): dax driven by an editor over
 // the Agent Client Protocol v1 (#167), JSON-RPC on standard input and
 // output (internal/acp). Each ACP session is a dax session under the
 // same settings, policy and record: the first session/new takes the
@@ -8,7 +8,7 @@ package dax
 // over the live settings, as /new is. session/load resumes one of this
 // project's top-level sessions and replays it from the record. The
 // editor answers the permissions; its MCP servers start on this machine
-// under -trust-mcp alone. Nothing but the protocol goes to standard
+// under --trust-mcp alone. Nothing but the protocol goes to standard
 // output.
 
 import (
@@ -48,7 +48,7 @@ type acpFront struct {
 	out  io.Writer
 	// errw is where notes go: standard error when nil.
 	errw io.Writer
-	// trustMCP starts the editor's MCP servers (-trust-mcp).
+	// trustMCP starts the editor's MCP servers (--trust-mcp).
 	trustMCP bool
 }
 
@@ -323,7 +323,7 @@ func (a *acpSession) update(u acp.SessionUpdate) {
 }
 
 // startServers starts the editor's MCP servers: stdio ones, under
-// -trust-mcp, on this machine.
+// --trust-mcp, on this machine.
 func (a *acpSession) startServers(ctx context.Context, servers []acp.MCPServer) {
 	w := a.srv.f.stderr()
 	for _, m := range servers {
@@ -331,7 +331,7 @@ func (a *acpSession) startServers(ctx context.Context, servers []acp.MCPServer) 
 		case m.Type != "" && m.Type != "stdio":
 			fmt.Fprintf(w, "dax: the editor's MCP server %s (%s) is not started: dax takes stdio servers from an editor\n", view.Clean(m.Name), view.Clean(m.Type))
 		case !a.srv.f.trustMCP:
-			fmt.Fprintf(w, "dax: the editor's MCP server %s is not started: start dax with -trust-mcp to run an editor's servers\n", view.Clean(m.Name))
+			fmt.Fprintf(w, "dax: the editor's MCP server %s is not started: start dax with --trust-mcp to run an editor's servers\n", view.Clean(m.Name))
 		default:
 			env := map[string]string{}
 			for _, e := range m.Env {

@@ -91,7 +91,7 @@ func TestClaudeRequestsCarryACacheKey(t *testing.T) {
 	}
 }
 
-// The wrapper keeps the adapter's compaction answer, so -compact-server
+// The wrapper keeps the adapter's compaction answer, so --compact-server
 // and withKeyErrors see the same model.
 func TestClaudeCacheKeepsTheAdapter(t *testing.T) {
 	c := withClaudeCache(anthropic.New(sdk.NewClient(option.WithAPIKey("k")).Messages))

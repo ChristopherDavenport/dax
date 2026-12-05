@@ -25,11 +25,11 @@ import (
 )
 
 // A session whose workspace dialled in through a hub (workspace.hub, and
-// `dax workspace -connect` on the workspace's host) acts there exactly
+// `dax workspace --connect` on the workspace's host) acts there exactly
 // as over a served workspace it dials: a write, a read and a bash call
 // land in the directory the host serves, an MCP server starts there,
 // and the record names the workspace by the tunnel's ref, never the
-// token, by which -list finds it without dialing or listening.
+// token, by which dax sessions list finds it without dialing or listening.
 func TestASessionThroughAHub(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	ctx := context.Background()
@@ -140,7 +140,7 @@ func TestASessionThroughAHub(t *testing.T) {
 		t.Error("the record holds the token")
 	}
 
-	// -list finds it by the hub's name alone, and not by another name
+	// dax sessions list finds it by the hub's name alone, and not by another name
 	// or by the hub's address.
 	if d, sums, err := ListWorkspaceURL(ctx, o.Root, config.TunnelRef("build")); err != nil || d != ws.Descriptor() || len(sums) != 1 || sums[0].Header.ID != id {
 		t.Errorf("ListWorkspaceURL(the hub's ref) = %+v, %d sessions, %v", d, len(sums), err)

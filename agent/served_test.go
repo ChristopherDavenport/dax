@@ -46,14 +46,14 @@ func serveDir(t *testing.T, dir string, env []string) (url, token string) {
 	return srv.URL, token
 }
 
-// A session whose workspace is served over HTTP (-workspace) runs its
+// A session whose workspace is served over HTTP (--workspace) runs its
 // tools, their checks and the policy here, and acts there: the model is
 // told the served root, a write, a read and a bash call land in the
 // served directory, the project's AGENTS.md and skills are the served
 // one's and not this machine's, an MCP stdio server starts there, through the
 // workspace's Start, with its environment, and ends with the session.
 // The record names the workspace as remote at the URL, never the
-// token, and -list finds it by the URL without dialing.
+// token, and dax sessions list finds it by the URL without dialing.
 func TestASessionOverAServedWorkspace(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	t.Setenv("PLAIN", "this machine")
@@ -149,7 +149,7 @@ func TestASessionOverAServedWorkspace(t *testing.T) {
 		t.Error("the record holds the token")
 	}
 
-	// -list finds the session by the URL, however it is written, and
+	// dax sessions list finds the session by the URL, however it is written, and
 	// not by this machine's directory or another URL.
 	if got := config.WorkspaceRef(url + "/"); got != ws.Descriptor().Ref {
 		t.Errorf("WorkspaceRef = %q, the client's ref %q", got, ws.Descriptor().Ref)

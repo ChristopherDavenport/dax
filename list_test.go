@@ -23,7 +23,7 @@ import (
 
 // listRig records sessions into one store, on this machine and through
 // the test binary run as `dax execute` (TestMain), and lists them as
-// -list does.
+// dax sessions list does.
 type listRig struct {
 	t    *testing.T
 	root string
@@ -63,8 +63,8 @@ func (r listRig) record(dir string, argv []string, box string) string {
 	return id
 }
 
-// list is what -list prints from dir with the user's file at cfg ("" for
-// none) and the -executor flag, nil when not given: the IDs, and the
+// list is what dax sessions list prints from dir with the user's file at cfg ("" for
+// none) and the --executor flag, nil when not given: the IDs, and the
 // lines.
 func (r listRig) list(dir, cfg string, flag *string) ([]string, string) {
 	t := r.t
@@ -83,9 +83,9 @@ func (r listRig) list(dir, cfg string, flag *string) ([]string, string) {
 	return ids, out.String()
 }
 
-// -list lists the project here: with no executor, the sessions whose
+// dax sessions list lists the project here: with no executor, the sessions whose
 // tools acted in this directory, and with one configured, by the
-// -executor flag or the user's file in either of its forms, the
+// --executor flag or the user's file in either of its forms, the
 // project of the workspace the latest session reached at that address
 // recorded, whichever address reached its other sessions. It dials
 // nothing: an address no session used lists nothing.
@@ -154,11 +154,11 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 		at   string // what each line ends with
 	}{
 		{"no executor", "", nil, sorted(local, oldHere), ""},
-		{"-executor", "", str(quoted(a)), boxSessions, "  container box:" + box},
-		{"-executor at another address to the box", "", str(quoted(a2)), boxSessions, "  container box:" + box},
+		{"--executor", "", str(quoted(a)), boxSessions, "  container box:" + box},
+		{"--executor at another address to the box", "", str(quoted(a2)), boxSessions, "  container box:" + box},
 		{"the config's command as a string", userFile("string.json", map[string]any{"command": quoted(a)}), nil, boxSessions, "  container box:" + box},
 		{"the config's command as an array", userFile("array.json", map[string]any{"command": a}), nil, boxSessions, "  container box:" + box},
-		{"-executor \"\" clears the config's", userFile("cleared.json", map[string]any{"command": a}), str(""), sorted(local, oldHere), ""},
+		{"--executor \"\" clears the config's", userFile("cleared.json", map[string]any{"command": a}), str(""), sorted(local, oldHere), ""},
 		{"the latest session at an address decides", "", str(quoted(d)), []string{dNew}, "  container box:" + box2},
 		{"an executor whose root is this path", "", str(quoted([]string{bin, "addr-c"})), []string{sameRoot}, "  container box:" + here},
 		{"a command no session used", "", str("sh -c 'touch " + mark + "'"), nil, ""},
@@ -181,6 +181,6 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 		})
 	}
 	if _, err := os.Stat(mark); !os.IsNotExist(err) {
-		t.Errorf("-list ran the executor's command: %v", err)
+		t.Errorf("dax sessions list ran the executor's command: %v", err)
 	}
 }

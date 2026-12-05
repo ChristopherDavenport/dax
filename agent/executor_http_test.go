@@ -18,7 +18,7 @@ import (
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
-// DialExecutorURL reaches `dax execute -listen` over HTTP and checks it
+// DialExecutorURL reaches `dax execute --listen` over HTTP and checks it
 // as DialExecutor does; nothing listening there is an error that says
 // so.
 func TestDialExecutorURL(t *testing.T) {
@@ -68,7 +68,7 @@ func TestTheExecutorsToolsReadTheSessionsLimit(t *testing.T) {
 	}{
 		{"below the default", 4096, 4096, ""},
 		{"the default", 0, tool.DefaultMaxRead, ""},
-		{"above the box's ceiling", 3 << 20, tool.DefaultMaxRead, "pass `dax execute -max-read-bytes 3145728` where it runs"},
+		{"above the box's ceiling", 3 << 20, tool.DefaultMaxRead, "pass `dax execute --max-read-bytes 3145728` where it runs"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got syncBuffer
