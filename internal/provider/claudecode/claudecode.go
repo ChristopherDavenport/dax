@@ -136,6 +136,11 @@ type conv struct {
 	// pending is the calls the model made that the loop has not
 	// answered; the CLI is mid-turn while there are any.
 	pending map[string]bool
+	// alt is what the session had seen before the partial output of a
+	// turn the caller cancelled: a loop may keep that output in the
+	// history it replays, or leave it out, and either continues the
+	// session.
+	alt []string
 	// preamble is earlier history as text, to go before the first
 	// message.
 	preamble string
@@ -261,7 +266,7 @@ func (m *Model) acquire(ctx context.Context, req openresponses.Request, items []
 	if st, tail := m.resumable(key, req, instr, items); st != nil {
 		c := &conv{id: newUUID(), key: key, model: st.Model, instr: instr, effort: st.Effort, seen: st.Seen, pending: map[string]bool{}, sessionID: st.SessionID, resolved: st.Resolved, announced: true, stateDir: m.o.Dir}
 		if err := m.launch(c, req, []string{"--resume", st.SessionID}); err == nil {
-			m.o.Logf("claudecode: resuming CLI session %s", st.SessionID)
+			m.o.Logf("claudecode: resuming CLI session %s (named by an item in the input: %v)", st.SessionID, pointed(req.Input, st.SessionID))
 			c.busy.Lock()
 			m.convs = append(m.convs, c)
 			return c, tail, nil
@@ -450,10 +455,25 @@ func (p *proc) alive() bool {
 // every pending call, then any messages; or, with no call pending, at
 // least one message.
 func (c *conv) continues(items []sigItem) ([]sigItem, bool) {
-	if len(items) < len(c.seen) || !prefix(c.seen, items) {
+	if tail, ok := c.continuesFrom(c.seen, items); ok {
+		c.alt = nil
+		return tail, true
+	}
+	if c.alt == nil {
 		return nil, false
 	}
-	tail := items[len(c.seen):]
+	tail, ok := c.continuesFrom(c.alt, items)
+	if ok {
+		c.seen, c.alt = c.alt, nil
+	}
+	return tail, ok
+}
+
+func (c *conv) continuesFrom(seen []string, items []sigItem) ([]sigItem, bool) {
+	if len(items) < len(seen) || !prefix(seen, items) {
+		return nil, false
+	}
+	tail := items[len(seen):]
 	i := 0
 	answered := 0
 	for ; i < len(tail) && tail[i].kind == kindOutput; i++ {
@@ -487,6 +507,9 @@ func (c *conv) turn(ctx context.Context, req openresponses.Request, tail []sigIt
 		if released || !c.p.alive() {
 			c.dead = true
 			return
+		}
+		if c.alt != nil {
+			return // cancelled; abort left the session in step
 		}
 		c.seen = c.seen[:before]
 	}()
@@ -557,6 +580,10 @@ func (c *conv) turn(ctx context.Context, req openresponses.Request, tail []sigIt
 
 // next is the CLI's next line, the error it exited with, or ctx's.
 func (p *proc) next(ctx context.Context) (*line, error) {
+	// A model that writes without pause must not outrun a cancel.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	select {
 	case l := <-p.lines:
 		return l, nil
@@ -581,6 +608,7 @@ func (p *proc) next(ctx context.Context) (*line, error) {
 // the session usable: the CLI answers every outstanding call itself
 // and ends the turn. What was emitted so far counts as seen.
 func (c *conv) abort(ctx context.Context, t *turnState) error {
+	c.alt = slices.Clone(c.seen)
 	c.record(t.em.Response().Output)
 	if err := c.p.interrupt(); err != nil {
 		c.dead = true
@@ -713,7 +741,7 @@ func (t *turnState) init(l *line) error {
 	if t.em.Response().Model == c.model && c.resolved != "" {
 		t.em.Response().Model = c.resolved
 	}
-	t.logf("claudecode: CLI session %s (claude %s, model %s, %d tools)", c.sessionID, l.Version, l.Model, len(l.Tools))
+	t.logf("claudecode: CLI session %s (claude %s, model %s, login %s, %d tools, memory %s)", c.sessionID, l.Version, l.Model, l.APIKeySource, len(l.Tools), l.MemoryPaths)
 	return t.em.Item(extension("session", map[string]any{
 		"session_id":          c.sessionID,
 		"claude_code_version": l.Version,
