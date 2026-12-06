@@ -7,6 +7,13 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: `follow_links`, directories outside the project that a symbolic
+  link inside it may lead into and be followed by the file tools, as
+  though what it leads to were in the project; every other link out is
+  still refused. Your config alone sets it, the last file naming it
+  replacing the list; a project's file may not. It applies to a
+  workspace on this machine: a served workspace, a box or an executor
+  follows nothing.
 - Dependencies: agentworkspace and its mcpworkspace and tunnel modules
   v0.0.12 to v0.0.13. `Local` can follow a link inside the workspace
   into a directory it names (`WithFollowLinks`).

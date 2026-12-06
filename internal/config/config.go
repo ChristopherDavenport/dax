@@ -122,6 +122,16 @@ type Config struct {
 	// machine after ~/.dax/AGENTS.md and before the repository's
 	// AGENTS.md chain, in order, a missing one skipped.
 	AgentsMDGlobal []string `json:"agents_md_global,omitempty"`
+	// FollowLinks are directories outside the project that a symbolic
+	// link inside it may lead into and be followed by the tools' file
+	// operations, as though what it leads to were in the project, and
+	// the policy's rules for the project apply to it; a link anywhere
+	// else out stays outside. Each is absolute, or ~ and below; the
+	// local workspace refuses one that does not exist. Your config
+	// alone sets it, since it widens what the tools reach, and the last
+	// file that names it replaces the list. A remote workspace follows
+	// nothing.
+	FollowLinks []string `json:"follow_links,omitempty"`
 	// AgentsMDBudget is the most bytes the AGENTS.md files together may
 	// take, your own first: the first file that would take the total
 	// past it is cut at a line, every file after it is left out whole,
@@ -1041,6 +1051,14 @@ func (l *Layer) validate() error {
 	if err := checkPaths("agents_md_global", c.AgentsMDGlobal); err != nil {
 		return err
 	}
+	if err := checkPaths("follow_links", c.FollowLinks); err != nil {
+		return err
+	}
+	for _, d := range c.FollowLinks {
+		if !filepath.IsAbs(d) && d != "~" && !strings.HasPrefix(d, "~/") {
+			return fmt.Errorf("follow_links: %q: want an absolute directory, or one under ~/", d)
+		}
+	}
 	switch {
 	case c.Herdr != "" && c.Herdr != "auto" && c.Herdr != "off":
 		return fmt.Errorf(`herdr %q: want auto or off`, c.Herdr)
@@ -1113,7 +1131,7 @@ func (l *Layer) validate() error {
 			{"api_key_login", c.APIKeyLogin != ""}, {"session_header", c.SessionHeader != ""}, {"client_header", c.ClientHeader != ""},
 			{"cache_ttl", c.CacheTTL != ""}, {"subagent_cache_ttl", c.SubagentCacheTTL != ""},
 			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"effort", c.Effort != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
-			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"memory_dir", c.MemoryDir != nil},
+			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"memory_dir", c.MemoryDir != nil},
 			{"pass_env", len(c.PassEnv) > 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
 			{"pricing_file", c.PricingFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
 		} {
@@ -2176,6 +2194,9 @@ func (l *Layer) resolvePaths() {
 	for i, f := range l.AgentsMDGlobal {
 		l.AgentsMDGlobal[i] = fix(f)
 	}
+	for i, d := range l.FollowLinks {
+		l.FollowLinks[i] = fix(d)
+	}
 	if l.MemoryDir != nil && *l.MemoryDir != "" {
 		m := fix(*l.MemoryDir)
 		l.MemoryDir = &m
@@ -2291,11 +2312,14 @@ type Settings struct {
 	InstructionsFile    string
 	SkillsDirs          []string
 	AgentsMDGlobal      []string // the user's own instruction files, absolute
-	MemoryDir           string   // empty: off; Resolve fills the default in
-	PricingFile         string   // empty: no terminal-client cost
-	Executor            []string // the executor's program and arguments; empty: ExecutorURL, or the tools run in this process
-	ExecutorURL         string   // where the executor serves, when it is not started here
-	ExecutorPassEnv     []string // what only the executor's command is given
+	// FollowLinks are the directories a link in the workspace may be
+	// followed into, absolute: the last user file that names them.
+	FollowLinks     []string
+	MemoryDir       string   // empty: off; Resolve fills the default in
+	PricingFile     string   // empty: no terminal-client cost
+	Executor        []string // the executor's program and arguments; empty: ExecutorURL, or the tools run in this process
+	ExecutorURL     string   // where the executor serves, when it is not started here
+	ExecutorPassEnv []string // what only the executor's command is given
 	// Box is the box the tools run in, nil for none; the caller starts
 	// its box host and sets Executor to that command, since nothing here
 	// runs one.
@@ -2499,6 +2523,11 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 			if !slices.Contains(s.AgentsMDGlobal, f) {
 				s.AgentsMDGlobal = append(s.AgentsMDGlobal, f)
 			}
+		}
+		// A project's is refused (Parse); the last file that names the
+		// list replaces it, [] included.
+		if l.FollowLinks != nil && !l.Project {
+			s.FollowLinks = slices.Clone(l.FollowLinks)
 		}
 		if l.MemoryDir != nil {
 			s.MemoryDir = *l.MemoryDir
