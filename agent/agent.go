@@ -29,6 +29,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentkit"
@@ -254,6 +256,11 @@ type Options struct {
 	// part of its own (PartOneShot), recorded with the instructions, so
 	// it finishes the task rather than ending on a question.
 	OneShot bool
+	// CoAuthor tells the model, in a part of its own (PartCoAuthor), to
+	// end each git commit message it writes with a Co-Authored-By
+	// trailer naming the agent and the session's model (co_author,
+	// --co-author).
+	CoAuthor bool
 	// Bare names the sources a bare run (dax --bare) left out, which the
 	// header records as dax.profile so two sessions read as the
 	// configurations they were; nil for a run that is not bare.
@@ -742,6 +749,28 @@ const oneShotLine = "This is a one-shot run: nobody will reply to your last mess
 	"Act on your best judgement and finish the task rather than ending with a question or a list of options; " +
 	"say what you chose and why in your final report."
 
+// PartCoAuthor is the id of the instructions part Options.CoAuthor
+// adds.
+const PartCoAuthor = "co-author"
+
+// coAuthorEmail is the address the Co-Authored-By trailer names.
+const coAuthorEmail = "noreply+dax@christopherdavenport.tech"
+
+// coAuthorLine is what the model is told under Options.CoAuthor: the
+// trailer names the agent, its first letter upper-cased, and model, the
+// model the session's requests go to; an empty model is left out.
+func coAuthorLine(name, model string) string {
+	if r, n := utf8.DecodeRuneInString(name); n > 0 {
+		name = string(unicode.ToUpper(r)) + name[n:]
+	}
+	who := name
+	if model != "" {
+		who += " " + model
+	}
+	return "When you write a git commit message, end it with a blank line and then this trailer line exactly: " +
+		"Co-Authored-By: " + who + " <" + coAuthorEmail + ">"
+}
+
 // answerOf is the output the model is given for an unanswered call: a
 // call whose tool returned before a stop is owed what it returned
 // (#162), and every other call what is known of it.
@@ -1059,6 +1088,16 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if o.OneShot {
 		kopts = append(kopts, agentkit.WithPart(PartOneShot, "dax", func(context.Context) (agentkit.PartRender, error) {
 			return agentkit.PartRender{Text: oneShotLine}, nil
+		}))
+	}
+	if o.CoAuthor {
+		// agentkit renders a part at New and again for every request,
+		// so reading the model here follows /model (SetModel): the
+		// request after a switch names the new model, and the kit
+		// records the changed text in the session's next config delta.
+		kopts = append(kopts, agentkit.WithPart(PartCoAuthor, "dax", func(context.Context) (agentkit.PartRender, error) {
+			_, model := s.now()
+			return agentkit.PartRender{Text: coAuthorLine(o.Name, model)}, nil
 		}))
 	}
 	if m != nil {

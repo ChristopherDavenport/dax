@@ -558,6 +558,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		Compact:        s.compact,
 		CompactServer:  s.compactServer,
 		OneShot:        fr.prompt != "",
+		CoAuthor:       settings.CoAuthor,
 		BashMaxOutput:  settings.BashMaxOutput,
 		ToolMaxOutput:  settings.ToolMaxOutput,
 		Log:            func(format string, args ...any) { fmt.Printf(format+"\n", args...) },
