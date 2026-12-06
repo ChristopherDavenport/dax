@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.56 - 2026-12-06
 
 - Fixed: a session no longer gets stuck when the policy holds an
   allowed call beside one it refuses, such as a `write` in the same
