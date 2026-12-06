@@ -29,6 +29,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentkit"
@@ -254,6 +256,11 @@ type Options struct {
 	// part of its own (PartOneShot), recorded with the instructions, so
 	// it finishes the task rather than ending on a question.
 	OneShot bool
+	// CoAuthor tells the model, in a part of its own (PartCoAuthor), to
+	// end each git commit message it writes with a Co-Authored-By
+	// trailer naming the agent and the session's model (co_author,
+	// --co-author).
+	CoAuthor bool
 	// Bare names the sources a bare run (dax --bare) left out, which the
 	// header records as dax.profile so two sessions read as the
 	// configurations they were; nil for a run that is not bare.
@@ -326,6 +333,12 @@ type Options struct {
 	// start in it runs on this machine with an environment scrubbed the
 	// same way.
 	PassEnv []string
+	// FollowLinks are directories outside Dir that a symbolic link
+	// inside it may lead into and be followed, as though what it leads
+	// to were in the workspace (workspace.WithFollowLinks): for the
+	// workspace.Local the session opens when Workspace and Executor are
+	// nil, and ignored otherwise. Each must be absolute and exist.
+	FollowLinks []string
 	// KeyEnv is the variable the provider's key was read from. It is
 	// removed from the same environments even when its name does not
 	// look like a credential's, unless PassEnv names it, as are the
@@ -514,8 +527,9 @@ func DefaultRoot() string { return filepath.Join(DefaultUserDir(), "sessions") }
 type Session struct {
 	Kit *agentkit.Kit
 
-	// outs are the tool outputs it cut and kept (ToolOutput).
-	outs keptOutputs
+	// outs are the tool outputs it cut and kept (ToolOutput), in its
+	// session; the kit puts it on every run (agentkit.WithKeptOutputs).
+	outs *agentkit.SessionOutputs
 	// templates are the prompt templates it offers (Templates).
 	templates []PromptTemplate
 	// tasks are what a fold keeps beside the person's own messages.
@@ -742,6 +756,28 @@ const oneShotLine = "This is a one-shot run: nobody will reply to your last mess
 	"Act on your best judgement and finish the task rather than ending with a question or a list of options; " +
 	"say what you chose and why in your final report."
 
+// PartCoAuthor is the id of the instructions part Options.CoAuthor
+// adds.
+const PartCoAuthor = "co-author"
+
+// coAuthorEmail is the address the Co-Authored-By trailer names.
+const coAuthorEmail = "noreply+dax@christopherdavenport.tech"
+
+// coAuthorLine is what the model is told under Options.CoAuthor: the
+// trailer names the agent, its first letter upper-cased, and model, the
+// model the session's requests go to; an empty model is left out.
+func coAuthorLine(name, model string) string {
+	if r, n := utf8.DecodeRuneInString(name); n > 0 {
+		name = string(unicode.ToUpper(r)) + name[n:]
+	}
+	who := name
+	if model != "" {
+		who += " " + model
+	}
+	return "When you write a git commit message, end it with a blank line and then this trailer line exactly: " +
+		"Co-Authored-By: " + who + " <" + coAuthorEmail + ">"
+}
+
 // answerOf is the output the model is given for an unanswered call: a
 // call whose tool returned before a stop is owed what it returned
 // (#162), and every other call what is known of it.
@@ -841,7 +877,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		return nil, err
 	}
 	if ws == nil {
-		local, err := workspace.NewLocal(o.Dir, tool.DefaultEnv(o.PassEnv, o.secrets()...))
+		local, err := workspace.NewLocal(o.Dir, tool.DefaultEnv(o.PassEnv, o.secrets()...), o.localOptions()...)
 		if err != nil {
 			return nil, fmt.Errorf("workspace: %w", err)
 		}
@@ -1059,6 +1095,16 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if o.OneShot {
 		kopts = append(kopts, agentkit.WithPart(PartOneShot, "dax", func(context.Context) (agentkit.PartRender, error) {
 			return agentkit.PartRender{Text: oneShotLine}, nil
+		}))
+	}
+	if o.CoAuthor {
+		// agentkit renders a part at New and again for every request,
+		// so reading the model here follows /model (SetModel): the
+		// request after a switch names the new model, and the kit
+		// records the changed text in the session's next config delta.
+		kopts = append(kopts, agentkit.WithPart(PartCoAuthor, "dax", func(context.Context) (agentkit.PartRender, error) {
+			_, model := s.now()
+			return agentkit.PartRender{Text: coAuthorLine(o.Name, model)}, nil
 		}))
 	}
 	if m != nil {
@@ -1314,10 +1360,15 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 	}
 
+	s.outs = newOutputs()
+	kopts = append(kopts, agentkit.WithKeptOutputs(s.outs))
 	kit, err := agentkit.New(ctx, kopts...)
 	if err != nil {
 		return nil, err
 	}
+	// A call whose context carries no recorder keeps its output in the
+	// session's own.
+	s.outs.Recorder = kit.Recorder()
 	s.Kit = kit
 	if err := a.bind(kit); err != nil {
 		kit.Close()
@@ -2764,6 +2815,15 @@ func isChildAsk(reason string) bool {
 // secrets are the variables taken out of the environment the session's
 // tools and MCP servers get whatever their names (Secrets).
 func (o Options) secrets() []string { return Secrets(o.Extensions, o.KeyEnv, o.MCP) }
+
+// localOptions are the options of the workspace.Local the session
+// opens over Dir: its FollowLinks.
+func (o Options) localOptions() []workspace.LocalOption {
+	if len(o.FollowLinks) == 0 {
+		return nil
+	}
+	return []workspace.LocalOption{workspace.WithFollowLinks(o.FollowLinks...)}
+}
 
 // Secrets are the variables every child of a session loses whatever
 // their names: the extensions' Secrets, the model's key's variable

@@ -110,6 +110,15 @@ func TestTheSubjectsOfAnAskedCommandAreWhatBashRuns(t *testing.T) {
 		{">&2 is a descriptor", "git status >&2", []string{"git status >&2"}},
 		{">&- closes", "git status >&-", []string{"git status >&-"}},
 		{"&>> appends", "git status &>>/x", []string{"git status", "write:/x"}},
+		// A here-document's body is data: a quote in it opens no string,
+		// and its lines stay parts, so a rule for rm reaches bash <<EOF.
+		{"a quote in a body", "git commit -q -F - <<'EOF'\nFix the user's bug\n\nIt's \"quoted\n'EOF\nEOF", []string{"git commit -q -F - <<'EOF'", "Fix the user's bug", "It's \"quoted", "'EOF"}},
+		{"python triple quotes", "python3 -I - <<'PYEOF'\ns=s.replace(\"\"\"a'\"\"\",\"\"\"b\"\"\",1)\nPYEOF\necho done", []string{"python3 -I - <<'PYEOF'", `s=s.replace("""a'""","""b""",1)`, "echo done"}},
+		{"bash runs a body", "bash <<EOF\nrm -rf /\nEOF", []string{"bash <<EOF", "rm -rf /"}},
+		{"the line goes on after <<", "cat <<A > /x; touch /y\nit's\nA", []string{"cat <<A", "touch /y", "it's", "write:/x"}},
+		{"two bodies, <<- strips tabs", "cat <<-A <<\"B\"\na'\n\tA\nb\"\nB\ntouch /z", []string{"cat <<-A <<\"B\"", "a'", "b\"", "touch /z"}},
+		{"a body never closed runs to the end", "cat <<EOF\nit's", []string{"cat <<EOF", "it's"}},
+		{"<<< is a here-string, not a body", "cat <<< 'x'\ntouch /w", []string{"cat <<< 'x'", "touch /w"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

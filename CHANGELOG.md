@@ -5,6 +5,75 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: a session no longer gets stuck when the policy holds an
+  allowed call beside one it refuses, such as a `write` in the same
+  response as a bash command it cannot evaluate. Nothing was asked, so
+  no front showed a question, the run ended waiting for input, and
+  every prompt after it failed with "calls held for approval when the
+  session stopped wait for an answer". The session now releases such
+  calls itself, at the run's end and on the next prompt, and that
+  prompt steers the released run.
+- Fixed: a bash command with a here-document (`git commit -F - <<'EOF'`,
+  `python3 - <<'PY'`) is no longer refused as "bash call could not be
+  evaluated: unterminated quote in command" when its body holds an
+  apostrophe or an odd number of quotes. The body is read as data, not
+  as shell: a quote in it opens no string. Its lines are still parts a
+  deny or ask rule can name, so a rule for `rm` reaches
+  `bash <<EOF … rm … EOF`, and a command with a here-document still
+  asks, as before.
+- Added: `co_author` in your config and the `--co-author` flag tell the
+  model to end each git commit message it writes with a blank line and a
+  `Co-Authored-By: Dax <model> <noreply+dax@christopherdavenport.tech>`
+  trailer, naming the agent and the session's current model (a `/model`
+  switch is reflected from the next request). Your file only: a project's
+  `.dax/config.json` that sets it is refused.
+- Changed: package `agent` gains `Options.CoAuthor` and `PartCoAuthor`,
+  the id of the instructions part it adds.
+- Added: in a herdr pane, an idle session with background processes or
+  sub-agents still running reports `idle` with the message "N in
+  background" (e.g. "2 in background"), updated as the count changes,
+  and plain `idle` once none runs; working and blocked keep their own
+  messages.
+- Changed: the cut and the store of kept tool outputs (#172) are the
+  libraries' now: agenttool's `harness.Cap` cuts a result over
+  `bash_max_output` or `mcp_max_output`, a tool can fit its own result
+  to the limit it finds on its context (`agenttool.OutputLimit`), and
+  agentkit's `SessionOutputs`, put on every run with
+  `WithKeptOutputs`, keeps the whole in the session's store; dax keeps
+  its per-tool limits. `read_output` is agenttool's
+  `harness.ReadOutput`. New sessions map an output id to its blob in an
+  `agentkit.output_kept` entry; a session recorded earlier still reads
+  its `dax.output_kept` entries. Public API: `extension.Env` loses
+  `ToolOutput` (a tool reads kept outputs from its call's context,
+  `agenttool.OutputsFrom`), and `tool.ReadOutput` takes no argument.
+- Dependencies: agenttool and its `mcpclient` and `mcpserver` v0.0.32
+  to v0.0.33, agentkit v0.0.24 to v0.0.25.
+- Dependencies: agentconsole v0.0.28 to v0.0.29. The terminal client:
+  the project's AGENTS.md files the session adds are one dim row naming
+  them, which a click or Ctrl-O on it opens to their content as
+  Markdown; the `tokens` segment splits the session's input into cached
+  and new (`412k in = 398k cached + 14.0k new · 9.1k out`) and the
+  `cache` segment says only the cache's state (`cache warm`, `cache
+  4m12s`, `cache cold`); and a list item that wraps goes on under its
+  own text rather than under its bullet.
+- Added: `follow_links`, directories outside the project that a symbolic
+  link inside it may lead into and be followed by the file tools, as
+  though what it leads to were in the project; every other link out is
+  still refused. Your config alone sets it, the last file naming it
+  replacing the list; a project's file may not. It applies to a
+  workspace on this machine: a served workspace, a box or an executor
+  follows nothing.
+- Fixed: a file tool's path through a symbolic link that leads out of
+  the project (`read link/x` where `link` points elsewhere) now asks,
+  as bash's redirect through such a link already did, rather than being
+  decided by an allow rule for the name inside the project. The tool
+  itself always refused it; now the policy asks first too.
+- Dependencies: agentworkspace and its mcpworkspace and tunnel modules
+  v0.0.12 to v0.0.13. `Local` can follow a link inside the workspace
+  into a directory it names (`WithFollowLinks`).
+
 ## v0.0.55 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.27 to v0.0.28. The terminal client:

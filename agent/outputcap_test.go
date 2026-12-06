@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"github.com/ChristopherDavenport/agentkit"
 	"regexp"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func TestALongResultIsCutAndKept(t *testing.T) {
 	if !ok {
 		t.Fatal("no read_output")
 	}
-	res, err := rd.Execute(ctx, agenttool.Call{ID: "r", Args: json.RawMessage(`{"ref":"` + ref + `","pattern":"^1500[0-1]$"}`)})
+	res, err := rd.Execute(s.RunContext(ctx), agenttool.Call{ID: "r", Args: json.RawMessage(`{"ref":"` + ref + `","pattern":"^1500[0-1]$"}`)})
 	if err != nil || !strings.Contains(res.Output.Text, "15000\t15000") || !strings.Contains(res.Output.Text, "15001\t15001") {
 		t.Errorf("read_output = %q, %v", res.Output.Text, err)
 	}
@@ -89,12 +90,12 @@ func TestALongResultIsCutAndKept(t *testing.T) {
 	// redaction pass reads as a structural reference.
 	var kept []string
 	for _, e := range sessionEntries(t, s) {
-		if c, ok := e.(*agentsession.CustomEntry); ok && c.NS == "dax.output_kept" {
+		if c, ok := e.(*agentsession.CustomEntry); ok && c.NS == agentkit.OutputKeptNS {
 			kept = append(kept, string(c.Data))
 		}
 	}
 	if len(kept) != 1 || !strings.Contains(kept[0], `"id":"`+ref+`"`) || !regexp.MustCompile(`"blob":"sidecar:sha256:[0-9a-f]{64}"`).MatchString(kept[0]) {
-		t.Errorf("dax.output_kept entries %q", kept)
+		t.Errorf("agentkit.output_kept entries %q", kept)
 	}
 
 	// A tool that is not dax's own is cut at mcp_max_output.
@@ -102,7 +103,7 @@ func TestALongResultIsCutAndKept(t *testing.T) {
 	if !ok {
 		t.Fatal("no dump")
 	}
-	res, err = dump.Execute(ctx, agenttool.Call{ID: "d", Args: json.RawMessage(`{}`)})
+	res, err = dump.Execute(s.RunContext(ctx), agenttool.Call{ID: "d", Args: json.RawMessage(`{}`)})
 	if err != nil || len(res.Output.Text) > 101000 || !strings.HasSuffix(res.Output.Text, "LAST") || keptRef.FindString(res.Output.Text) == "" {
 		t.Errorf("dump told the model %d bytes, %v", len(res.Output.Text), err)
 	}

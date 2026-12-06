@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/herdr"
 )
 
@@ -30,19 +32,27 @@ var (
 	herdrRetryMax   = 30 * time.Second
 )
 
+// herdrBackgroundEvery is how often the host counts the session's
+// background work in motion, since that work starts and ends between
+// the session's events; the tests shorten it.
+var herdrBackgroundEvery = backgroundEvery
+
 // herdrSession is what herdr is told of a session: its ID, name and
-// transcript for the title, and its events for the state.
+// transcript for the title, its events for the state, and its
+// background work in motion for an idle state's message.
 type herdrSession interface {
 	ID() string
 	Name() string
 	State() agentturn.State
 	Subscribe(fn func(context.Context, agentturn.Event) error) func()
+	InMotion() []extension.Moving
 }
 
 // herdrHost reports an interactive front's session to herdr, when dax
 // runs in a herdr pane: the agent's state (working while a run goes,
 // blocked while a permission or a question waits on the person, idle
-// otherwise), the session's ID and the command that resumes it, so
+// otherwise, with "N in background" while N of the session's background
+// processes and sub-agents are in motion), the session's ID and the command that resumes it, so
 // herdr reopens the session when it restores the pane after a restart,
 // and the pane's title (the session's name, else its first prompt).
 // It follows the front from session to session (/new, /resume), and
@@ -76,6 +86,9 @@ type herdrHost struct {
 		title         string
 		reported, set bool
 	}
+	// background is the count of background work the last send read; the
+	// sender's own, so only its goroutine touches it.
+	background int
 
 	kick chan struct{}
 	stop chan struct{}
@@ -188,7 +201,10 @@ func (h *herdrHost) poke() {
 // doubles on each failure to herdrRetryMax, and starts over on a poke or
 // once a send goes through. Nothing else reports a failure, so without
 // this the pane keeps herdr's last state, which may be the one that
-// failed, until the next change.
+// failed, until the next change. Every herdrBackgroundEvery it counts
+// the session's background work in motion, and sends when the count
+// changed since the last send read it: a process or sub-agent ends on
+// its own, between the session's events.
 func (h *herdrHost) run() {
 	defer close(h.done)
 	var retry *time.Timer
@@ -201,6 +217,8 @@ func (h *herdrHost) run() {
 		}
 		due = nil
 	}
+	tick := time.NewTicker(herdrBackgroundEvery)
+	defer tick.Stop()
 	for {
 		select {
 		case <-h.stop:
@@ -209,6 +227,13 @@ func (h *herdrHost) run() {
 		case <-h.kick:
 			wait = herdrRetryFirst
 		case <-due:
+		case <-tick.C:
+			h.mu.Lock()
+			sess := h.sess
+			h.mu.Unlock()
+			if len(sess.InMotion()) == h.background {
+				continue
+			}
 		}
 		cancel()
 		if h.send() {
@@ -221,14 +246,16 @@ func (h *herdrHost) run() {
 	}
 }
 
-// send tells herdr the state and the title, each only when it changed
-// since it was last told. It reports whether everything it tried went
-// through; what failed is tried again by the next send.
+// send tells herdr the state, its message and the title, each only when
+// it changed since it was last told. It reports whether everything it
+// tried went through; what failed is tried again by the next send.
 func (h *herdrHost) send() bool {
 	h.mu.Lock()
 	sess, state, message, notice := h.sess, h.state, h.message, h.notice
 	h.notice = ""
 	h.mu.Unlock()
+	h.background = len(sess.InMotion())
+	message = herdrMessage(state, message, h.background)
 	ctx := context.Background()
 	id := sess.ID()
 	ok := true
@@ -255,6 +282,17 @@ func (h *herdrHost) send() bool {
 		h.Notify("dax needs input", notice)
 	}
 	return ok
+}
+
+// herdrMessage is the message herdr is told with state: the state's own,
+// else, idle with background work in motion, how much ("2 in
+// background"), so herdr shows that the pane is not done though the
+// agent waits for nothing. Working and blocked keep their own.
+func herdrMessage(state herdr.State, message string, background int) string {
+	if state != herdr.Idle || message != "" || background == 0 {
+		return message
+	}
+	return strconv.Itoa(background) + " in background"
 }
 
 // noticeRunes bounds the body of a notice.

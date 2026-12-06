@@ -262,8 +262,9 @@ func TestTheToolsAndChecksAreTheSameInAContainer(t *testing.T) {
 					paths = append(paths, m["path"])
 				}
 				if raw == "out/secret" {
-					// A link out: the name, and nothing it leads to.
-					if len(got) != 1 || got[0].Tool != "" {
+					// A link out: the name, nothing it leads to, and the
+					// sentinel, so the policy asks.
+					if len(got) != 2 || got[0].Tool != "" || paths[0] != "out/secret" || !strings.HasPrefix(paths[1], sentinel) {
 						t.Errorf("subjects of %s = %+v", raw, got)
 					}
 					continue

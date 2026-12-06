@@ -4,9 +4,9 @@ go 1.26.0
 
 require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.8
-	github.com/ChristopherDavenport/agentconsole v0.0.28
+	github.com/ChristopherDavenport/agentconsole v0.0.29
 	github.com/ChristopherDavenport/agenteval v0.0.19
-	github.com/ChristopherDavenport/agentkit v0.0.24
+	github.com/ChristopherDavenport/agentkit v0.0.25
 	github.com/ChristopherDavenport/agentmemory v0.0.15
 	github.com/ChristopherDavenport/agentpolicy v0.0.21
 	github.com/ChristopherDavenport/agentredact v0.0.6
@@ -14,16 +14,16 @@ require (
 	github.com/ChristopherDavenport/agentsession v0.0.43
 	github.com/ChristopherDavenport/agentskill v0.0.14
 	github.com/ChristopherDavenport/agentsmd v0.0.6
-	github.com/ChristopherDavenport/agenttool v0.0.32
-	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.32
-	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.32
+	github.com/ChristopherDavenport/agenttool v0.0.33
+	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.33
+	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.33
 	github.com/ChristopherDavenport/agentturn v0.0.46
 	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.46
 	github.com/ChristopherDavenport/agentturn/session v0.0.46
 	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.46
-	github.com/ChristopherDavenport/agentworkspace v0.0.12
-	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.12
-	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.12
+	github.com/ChristopherDavenport/agentworkspace v0.0.13
+	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.13
+	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.13
 	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.3
 	github.com/ChristopherDavenport/openresponses v0.0.23
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.23

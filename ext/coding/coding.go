@@ -78,7 +78,7 @@ func New(maxRead int64) extension.Extension {
 		// where the session does, through the kit.
 		Owns: []string{"read_output"},
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
-			return []agentkit.Option{agentkit.WithTools(tool.ReadOutput(env.ToolOutput))}, nil
+			return []agentkit.Option{agentkit.WithTools(tool.ReadOutput())}, nil
 		},
 		Matchers: extension.FixedMatchers(matchers()),
 		Aliases:  aliases,

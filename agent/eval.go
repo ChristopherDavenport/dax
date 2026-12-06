@@ -78,7 +78,7 @@ func sessionWorkspace(o Options) (workspace.Workspace, func(), error) {
 	case o.Workspace != nil:
 		return o.Workspace, func() {}, nil
 	}
-	local, err := workspace.NewLocal(o.Dir, tool.DefaultEnv(o.PassEnv, o.secrets()...))
+	local, err := workspace.NewLocal(o.Dir, tool.DefaultEnv(o.PassEnv, o.secrets()...), o.localOptions()...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("workspace: %w", err)
 	}

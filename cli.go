@@ -308,7 +308,13 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		return err
 	}
 	applyBare(leftOut, &user, &flags, &s.skills)
-	proj, err := workspace.NewLocal(dir, nil)
+	// It follows the links your config's follow_links names, as the
+	// session's own workspace here will, when the project is here.
+	var projOpts []workspace.LocalOption
+	if !config.HasExecutor(user, flags) && !config.HasWorkspace(user, flags) && len(user.FollowLinks) > 0 {
+		projOpts = append(projOpts, workspace.WithFollowLinks(user.FollowLinks...))
+	}
+	proj, err := workspace.NewLocal(dir, nil, projOpts...)
 	if err != nil {
 		return fmt.Errorf("workspace: %w", err)
 	}
@@ -482,7 +488,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			dialed = append(dialed, a)
 		}
 	} else {
-		local, err := workspace.NewLocal(dir, toolsEnv(settings, m.KeyEnv, secrets...))
+		local, err := workspace.NewLocal(dir, toolsEnv(settings, m.KeyEnv, secrets...), followLinks(settings.FollowLinks)...)
 		if err != nil {
 			return fmt.Errorf("workspace: %w", err)
 		}
@@ -552,12 +558,14 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		NoMCPTrustFile: leftOut != nil,
 		Bare:           leftOut,
 		AgentsMDGlobal: settings.AgentsMDGlobal,
+		FollowLinks:    settings.FollowLinks,
 		PassEnv:        settings.PassEnv,
 		KeyEnv:         m.KeyEnv,
 		MaxReadBytes:   settings.MaxReadBytes,
 		Compact:        s.compact,
 		CompactServer:  s.compactServer,
 		OneShot:        fr.prompt != "",
+		CoAuthor:       settings.CoAuthor,
 		BashMaxOutput:  settings.BashMaxOutput,
 		ToolMaxOutput:  settings.ToolMaxOutput,
 		Log:            func(format string, args ...any) { fmt.Printf(format+"\n", args...) },
@@ -967,6 +975,15 @@ func projectSettings(from string, view workspace.Workspace, user config.Layer, f
 		return config.Settings{}, fmt.Errorf("%s: %w", from, err)
 	}
 	return s, nil
+}
+
+// followLinks is the option that has a workspace.Local follow links
+// into dirs, follow_links's directories; none for none.
+func followLinks(dirs []string) []workspace.LocalOption {
+	if len(dirs) == 0 {
+		return nil
+	}
+	return []workspace.LocalOption{workspace.WithFollowLinks(dirs...)}
 }
 
 // toolsEnv is the environment the tools and MCP servers of a session
