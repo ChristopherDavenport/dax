@@ -743,7 +743,7 @@ func (a *Analyzer) rels(cwd string, paths []string) []string {
 		if rel, ok := v.rel(p); ok {
 			out = append(out, rel)
 			// And what a link on the way leads to.
-			if target, r := v.resolve(rel); r == inside && target != rel {
+			if target, r := v.resolve(rel); r.in() && target != rel {
 				out = append(out, target)
 			}
 		}

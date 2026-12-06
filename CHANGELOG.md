@@ -14,6 +14,11 @@ versions may break flags and the config file.
   replacing the list; a project's file may not. It applies to a
   workspace on this machine: a served workspace, a box or an executor
   follows nothing.
+- Fixed: a file tool's path through a symbolic link that leads out of
+  the project (`read link/x` where `link` points elsewhere) now asks,
+  as bash's redirect through such a link already did, rather than being
+  decided by an allow rule for the name inside the project. The tool
+  itself always refused it; now the policy asks first too.
 - Dependencies: agentworkspace and its mcpworkspace and tunnel modules
   v0.0.12 to v0.0.13. `Local` can follow a link inside the workspace
   into a directory it names (`WithFollowLinks`).

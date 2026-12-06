@@ -34,6 +34,9 @@ type Files struct {
 	ws   workspace.Workspace
 	dir  string // the root as the model sees it
 	real string // the root with its links resolved, when the workspace can tell
+	// follow are the directories a link in the workspace may lead into
+	// and be followed (a workspace.Local's FollowLinks), cleaned.
+	follow []string
 	// writes is held across each write, and across an edit's read and
 	// write, so two calls running at once (sub-agents in one batch, or
 	// parallel calls of one agent) cannot lose an edit to a write
@@ -47,6 +50,13 @@ func NewFiles(ws workspace.Workspace) *Files {
 	f := &Files{ws: ws, dir: filepath.Clean(ws.Root())}
 	if r, ok := ws.(interface{ Real() string }); ok {
 		f.real = r.Real()
+	}
+	if l, ok := ws.(interface{ FollowLinks() []string }); ok {
+		for _, d := range l.FollowLinks() {
+			if filepath.IsAbs(d) {
+				f.follow = append(f.follow, filepath.Clean(d))
+			}
+		}
 	}
 	return f
 }
@@ -75,7 +85,9 @@ func (w *Files) Rel(path string) (string, error) {
 // Resolve is the name, relative to the workspace's root, that path
 // leads to with every link on its way followed, read through the
 // workspace's file system, as the policy's checks follow them. A path
-// or a link that leads out of the workspace is ErrOutside; a workspace
+// or a link that leads out of the workspace is ErrOutside, a link into
+// a directory the workspace follows links into among them, so what an
+// extension offers by it stays in the workspace proper; a workspace
 // whose file system cannot read links, or a chain of links too long to
 // follow, is ErrLinksUnknown, so a caller that must know where a name
 // leads fails toward refusing. A name that does not exist is judged by
@@ -89,7 +101,7 @@ func (w *Files) Resolve(path string) (string, error) {
 	}
 	real, r := w.view().resolve(rel)
 	switch r {
-	case outside:
+	case outside, followed:
 		return "", fmt.Errorf("%w: %s", ErrOutside, path)
 	case unknown:
 		return "", fmt.Errorf("%w: %s", ErrLinksUnknown, path)
