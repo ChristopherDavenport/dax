@@ -44,7 +44,11 @@ var ErrHeld = errors.New("calls held for approval when the session stopped wait 
 //     ahead of its items, with what is known of them (cut off and may
 //     have run; never reached its tool), in the same model call, and
 //     refuses with ErrHeld while calls a stopped session held for
-//     approval wait;
+//     approval wait on a person;
+//   - Prompt and Resume release, with no answers, the calls a run
+//     ended waiting on that the engine held beside a call it asked no
+//     one about (one it refused, one it could not evaluate), which no
+//     front has a question for;
 //   - Resume answers a pending call no one waits on (one an abort cut
 //     off) the same way, beside the answers it is given;
 //   - a question no front here can answer is not asked: a form (but
@@ -95,10 +99,24 @@ func (s *Session) RunContext(ctx context.Context) context.Context { return s.ctl
 
 // Prompt implements agentturn.Control, answering the calls an abort or
 // a restart left unanswered first and refusing with ErrHeld while held
-// calls wait.
+// calls wait on a person (HeldPermissions). Held calls that wait on no
+// one are released, the prompt steering their run, and so is a run
+// that ends waiting on them alone (releaseAlone).
 func (s *Session) Prompt(ctx context.Context, items ...openresponses.Item) (*agentturn.RunEnd, error) {
 	if slices.ContainsFunc(s.ag.State().Pending, held) {
-		return nil, ErrHeld
+		if len(HeldPermissions(s)) > 0 {
+			return nil, ErrHeld
+		}
+		// The held calls wait on nobody: the engine held them beside a
+		// call it asked no one about (one it refused, one whose
+		// evaluation failed), so no answer will come. They are released,
+		// and the prompt steers that run.
+		if len(items) > 0 {
+			if err := s.Queue(ctx, agentturn.QueueSteer, items...); err != nil {
+				return nil, err
+			}
+		}
+		return s.Resume(ctx)
 	}
 	// The model a mode switch asked for (plan_model), then the
 	// extensions' BeforePrompt hooks, the person being here.
@@ -119,7 +137,7 @@ func (s *Session) Prompt(ctx context.Context, items ...openresponses.Item) (*age
 	if err == nil || end != nil {
 		told()
 	}
-	return end, err
+	return s.releaseAlone(ctx, end, err)
 }
 
 // Resume implements agentturn.Control: the answers go through the
@@ -127,6 +145,47 @@ func (s *Session) Prompt(ctx context.Context, items ...openresponses.Item) (*age
 // asked about, and a pending call no one waits on is answered with
 // what is known of it.
 func (s *Session) Resume(ctx context.Context, answers ...agentturn.Answer) (*agentturn.RunEnd, error) {
+	end, err := s.resume(ctx, answers...)
+	return s.releaseAlone(ctx, end, err)
+}
+
+// releaseAlone resumes, with no answers, a run that ended waiting on
+// held calls alone: the engine held each beside a sibling it asked no
+// one about, one it refused or could not evaluate, so Permissions lists
+// nothing, no front has a question to show, and without a release the
+// session would refuse every prompt with ErrHeld. The kit's engine
+// releases them (agentkit.Control.Resume), as it would beside an
+// answered ask. It stops once a run ends otherwise, waits on a person,
+// or leaves the same calls pending.
+func (s *Session) releaseAlone(ctx context.Context, end *agentturn.RunEnd, err error) (*agentturn.RunEnd, error) {
+	for err == nil && heldAlone(end) && len(s.Permissions(end)) == 0 {
+		before := pendingIDs(end)
+		end, err = s.resume(ctx)
+		if err == nil && heldAlone(end) && slices.Equal(pendingIDs(end), before) {
+			break
+		}
+	}
+	return end, err
+}
+
+// heldAlone reports whether end is a run that stopped for input with
+// every pending call deferred before it was dispatched.
+func heldAlone(end *agentturn.RunEnd) bool {
+	return end != nil && end.Reason == agentturn.ReasonInputRequired && len(end.Pending) > 0 &&
+		!slices.ContainsFunc(end.Pending, func(p agentturn.PendingCall) bool { return p.Call == nil || !held(p) })
+}
+
+// pendingIDs are the IDs of end's pending calls, in its order.
+func pendingIDs(end *agentturn.RunEnd) []string {
+	ids := make([]string, 0, len(end.Pending))
+	for _, p := range end.Pending {
+		ids = append(ids, p.Call.CallID)
+	}
+	return ids
+}
+
+// resume is Resume, without releasing the calls held alone after it.
+func (s *Session) resume(ctx context.Context, answers ...agentturn.Answer) (*agentturn.RunEnd, error) {
 	given := map[string]bool{}
 	for _, a := range answers {
 		given[a.CallID] = true

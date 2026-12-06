@@ -1109,6 +1109,78 @@ func (m *together) CreateStream(_ context.Context, req openresponses.Request, si
 	return em.Complete()
 }
 
+// A call the engine held beside a sibling it asked no one about, here a
+// bash command it could not evaluate and refused, waits on nobody: the
+// session releases it rather than end the run waiting for an answer no
+// front can give, and a prompt while such a call is pending steers the
+// released run rather than being refused with ErrHeld.
+func TestACallHeldBesideARefusalIsReleased(t *testing.T) {
+	ctx := context.Background()
+	batch := [][2]string{{"read", `{"path":"AGENTS.md"}`}, {"bash", `{"command":"echo 'unterminated"}`}}
+	// dax's shipped policy, under which a bash command line is split
+	// and one that cannot be is refused.
+	shipped := func(t *testing.T) Options {
+		o := options(t, &together{calls: batch})
+		o.Policy = confirmPolicy(t)
+		return o
+	}
+	ran := func(t *testing.T, s *Session) {
+		t.Helper()
+		for _, it := range s.ag.State().Transcript {
+			if o, ok := it.(*openresponses.FunctionCallOutput); ok && o.Output.Text == "The call was held for an approval and the turn was stopped; the call did not run." {
+				t.Errorf("the held read was not released: %q", o.Output.Text)
+			}
+		}
+		if p := s.ag.State().Pending; len(p) != 0 {
+			t.Errorf("%d calls still pending", len(p))
+		}
+	}
+
+	t.Run("at the run's end", func(t *testing.T) {
+		s, err := New(ctx, shipped(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		end, err := s.Prompt(ctx, openresponses.UserText("go"))
+		if err != nil || end.Reason != agentturn.ReasonDone {
+			t.Fatalf("run: %v, %v; want it done, the read released", end, err)
+		}
+		ran(t, s)
+	})
+
+	t.Run("on the next prompt", func(t *testing.T) {
+		s, err := New(ctx, shipped(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		// The agent's own Prompt, under the session's run context, ends
+		// as a session stopped before this release ends.
+		end, err := s.ag.Prompt(s.RunContext(ctx), openresponses.UserText("go"))
+		if err != nil || end.Reason != agentturn.ReasonInputRequired {
+			t.Fatalf("first run: %v, %v; want input_required", end, err)
+		}
+		if n := len(s.Permissions(end)); n != 0 || !heldAlone(end) {
+			t.Fatalf("the run asks about %d calls, held alone %v; want the read held beside the refusal alone", n, heldAlone(end))
+		}
+		end, err = s.Prompt(ctx, openresponses.UserText("and then?"))
+		if err != nil || end.Reason != agentturn.ReasonDone {
+			t.Fatalf("the next prompt: %v, %v; want it done, not ErrHeld", end, err)
+		}
+		ran(t, s)
+		var steered bool
+		for _, it := range s.ag.State().Transcript {
+			if m, ok := it.(*openresponses.Message); ok && strings.Contains(m.Text(), "and then?") {
+				steered = true
+			}
+		}
+		if !steered {
+			t.Error("the prompt did not reach the released run")
+		}
+	})
+}
+
 // After a restart, Drive asks only about the held call that waits on a
 // person, with the policy's question, not about the read the policy
 // held beside it, which the answer releases.
