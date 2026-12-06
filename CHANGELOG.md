@@ -5,6 +5,19 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: a call that starts background work, a process from the
+  `background` tool or an explore or task sub-agent with
+  `background: true`, writes agenttool's `Background` record beside the
+  call when the work starts and again when it ends, by any path: an
+  exit (`exited 0`, `killed by signal`), a stop, a cancel, a sub-agent's
+  answer, or the session closing. The terminal client draws such a call
+  as running, `[background]` with its clock, until the work has ended,
+  then says how it ended. A resumed session ends the work its record
+  left running, `lost: the session restarted`, since none survives the
+  dax that ran it.
+
 ## v0.0.56 - 2026-12-06
 
 - Fixed: a session no longer gets stuck when the policy holds an
