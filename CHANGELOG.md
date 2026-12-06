@@ -5,6 +5,34 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: a call that starts background work, a process from the
+  `background` tool or an explore or task sub-agent with
+  `background: true`, writes agenttool's `Background` record beside the
+  call when the work starts and again when it ends, by any path: an
+  exit (`exited 0`, `killed by signal`), a stop, a cancel, a sub-agent's
+  answer, or the session closing. The terminal client draws such a call
+  as running, `[background]` with its clock, until the work has ended,
+  then says how it ended. A resumed session ends the work its record
+  left running, `lost: the session restarted`, since none survives the
+  dax that ran it.
+- Dependencies: agentpolicy v0.0.21 to v0.0.22. A call the policy cannot
+  evaluate, such as a bash line its splitter refuses, no longer holds
+  the calls beside it: they run, and it is refused with its reason. The
+  session no longer stops waiting on calls held beside such a call
+  (v0.0.56 released them after the fact; it still does for a hold an
+  older dax recorded).
+- Dependencies: agenttool and its `mcpclient` and `mcpserver` v0.0.33
+  to v0.0.34 (the `Background` record), agentkit v0.0.25 to v0.0.26.
+- Dependencies: agentconsole v0.0.29 to v0.0.30. The terminal client:
+  a call whose background work goes on is drawn in motion,
+  `[background]` with its clock, until the work ends, then says how it
+  ended (`· ended: exited 0`); a delivered result takes the color of the
+  call that started it, on the screen or not; a code line that runs past
+  the width goes on at its block's indent, and a list item's second
+  paragraph sits under its text rather than running into the first.
+
 ## v0.0.56 - 2026-12-06
 
 - Fixed: a session no longer gets stuck when the policy holds an

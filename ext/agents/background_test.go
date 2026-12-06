@@ -452,3 +452,106 @@ func TestABackgroundChildThatNeedsApprovalStopsAndSaysSo(t *testing.T) {
 		t.Errorf("the write ran: %q", data)
 	}
 }
+
+// backgroundRecords reads the session's agenttool.Background records
+// from its store, each with the call it is filed beside.
+func backgroundRecords(t *testing.T, root, id string) ([]agenttool.Background, []string) {
+	t.Helper()
+	st, err := cas.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	sess, err := st.Read(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []agenttool.Background
+	var calls []string
+	for _, e := range sess.Entries() {
+		c, ok := e.(*agentsession.CustomEntry)
+		if !ok || c.NS != agenttool.BackgroundNS {
+			continue
+		}
+		var bg agenttool.Background
+		if err := json.Unmarshal(c.Data, &bg); err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, bg)
+		calls = append(calls, c.CallID)
+	}
+	return recs, calls
+}
+
+// A backgrounded child's call writes a started record before it
+// returns, and an ended record beside the same call however the child
+// ends: with its answer, cancelled, cut by an abort of the parent's
+// run, or with the session's close.
+func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		gated  bool // the parent's run is held after the call's output
+		end    func(t *testing.T, m *bgModels, s *agent.Session)
+		reason string
+	}{
+		{"answered", false, func(t *testing.T, m *bgModels, s *agent.Session) {
+			close(m.childGate)
+			waitFor(t, "the answer", func() bool { return m.parentSaw("the answer") && idle(s) })
+		}, "done"},
+		{"cancelled", false, func(t *testing.T, m *bgModels, s *agent.Session) {
+			if _, err := callOf(t, s, "background_agents", `{"action":"cancel","id":"explore-1"}`); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the cancel", func() bool {
+				l, _ := callOf(t, s, "background_agents", `{"action":"list"}`)
+				return strings.Contains(l, "[explore-1] cancelled")
+			})
+		}, "cancelled"},
+		{"aborted", true, func(t *testing.T, m *bgModels, s *agent.Session) {
+			s.Abort()
+			waitFor(t, "the abort", func() bool {
+				l, _ := callOf(t, s, "background_agents", `{"action":"list"}`)
+				return strings.Contains(l, "[explore-1] aborted")
+			})
+		}, "aborted"},
+		{"session closed", false, func(*testing.T, *bgModels, *agent.Session) {}, "session closed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &bgModels{
+				parentCalls: [][2]string{{"explore", `{"input":"find it","background":true}`}},
+				childGate:   make(chan struct{}),
+				childAnswer: "the answer",
+			}
+			if tc.gated {
+				m.parentGate = make(chan struct{})
+				defer close(m.parentGate)
+			}
+			o, s := bgSession(t, m, nil)
+			done := make(chan error, 1)
+			go func() { _, err := prompt(context.Background(), s, "go", nil); done <- err }()
+			if tc.gated {
+				waitFor(t, "the parent held", func() bool { return m.gated.Load() })
+			} else if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the child to be working", func() bool { live, _ := m.childrenLive(); return live == 1 })
+			tc.end(t, m, s)
+			id := s.ID()
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			recs, calls := backgroundRecords(t, o.Root, id)
+			if len(recs) != 2 {
+				t.Fatalf("records = %+v", recs)
+			}
+			for i, phase := range []string{agenttool.BackgroundStarted, agenttool.BackgroundEnded} {
+				if r := recs[i]; r.Phase != phase || r.Kind != "agent" || r.ID != "explore-1" || calls[i] == "" || calls[i] != calls[0] {
+					t.Errorf("record %d = %+v under call %q", i, r, calls[i])
+				}
+			}
+			if recs[1].Reason != tc.reason {
+				t.Errorf("ended reason = %q, want %q", recs[1].Reason, tc.reason)
+			}
+		})
+	}
+}

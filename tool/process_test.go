@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"github.com/ChristopherDavenport/agenttool"
 	"os/exec"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -310,5 +312,125 @@ func TestAProcessListGivesTheRunningProcesses(t *testing.T) {
 	}
 	if got := l.Running(); len(got) != 1 || got[0].ID != 1 {
 		t.Errorf("after one ended and one stopped, running = %+v", got)
+	}
+}
+
+// bgRecords is a recorder that keeps the background records written
+// through it, each with the call on the context it was written under.
+type bgRecords struct {
+	mu   sync.Mutex
+	recs []bgRecord
+}
+
+type bgRecord struct {
+	call string
+	agenttool.Background
+}
+
+func (b *bgRecords) fn(ctx context.Context, rec *agenttool.Record) error {
+	if rec.NS != agenttool.BackgroundNS {
+		return nil
+	}
+	var bg agenttool.Background
+	if err := json.Unmarshal(rec.Data, &bg); err != nil {
+		return err
+	}
+	c, _ := agenttool.CallFrom(ctx)
+	b.mu.Lock()
+	b.recs = append(b.recs, bgRecord{call: c.ID, Background: bg})
+	b.mu.Unlock()
+	return nil
+}
+
+func (b *bgRecords) all() []bgRecord {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.recs)
+}
+
+// waitEnded waits for an ended record, and returns the records then.
+func (b *bgRecords) waitEnded(t *testing.T) []bgRecord {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		recs := b.all()
+		for _, r := range recs {
+			if r.Phase == agenttool.BackgroundEnded {
+				return recs
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("no ended record: %+v", b.all())
+	return nil
+}
+
+// A started process writes a started record under its start call before
+// the call returns, and an ended record beside that call however it
+// ends: on its own, stopped by the model, or with the tool's close, a
+// workspace that never says it ended included.
+func TestAProcessWritesItsBackgroundRecords(t *testing.T) {
+	defer func(d time.Duration) { stopWait = d }(stopWait)
+	stopWait = 300 * time.Millisecond
+	old := startSettle
+	t.Cleanup(func() { startSettle = old })
+	startSettle = 100 * time.Millisecond
+	closeTool := func(pt agenttool.Tool) { pt.(interface{ Close() error }).Close() }
+	for _, tc := range []struct {
+		name    string
+		stuck   bool
+		command string
+		end     func(t *testing.T, pt agenttool.Tool)
+		reason  string
+	}{
+		{"exits on its own", false, "sleep 0.3; exit 3", func(*testing.T, agenttool.Tool) {}, "exited 3"},
+		{"ends within start's wait", false, "true", func(*testing.T, agenttool.Tool) {}, "exited 0"},
+		{"stopped", false, "sleep 30", func(t *testing.T, pt agenttool.Tool) {
+			if _, err := call(t.Context(), pt, `{"action":"stop","id":1}`); err != nil {
+				t.Fatal(err)
+			}
+		}, "stopped"},
+		{"session closed", false, "sleep 30", func(t *testing.T, pt agenttool.Tool) { closeTool(pt) }, "session closed"},
+		{"stopped, the end never said", true, "sleep 30", func(t *testing.T, pt agenttool.Tool) {
+			if _, err := call(t.Context(), pt, `{"action":"stop","id":1}`); err != nil {
+				t.Fatal(err)
+			}
+		}, "stopped"},
+		{"closed, the end never said", true, "sleep 30", func(t *testing.T, pt agenttool.Tool) { closeTool(pt) }, "session closed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			local, err := workspace.NewLocal(t.TempDir(), DefaultEnv(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { local.Close() })
+			var ws workspace.Workspace = local
+			if tc.stuck {
+				ws = stuck{local}
+			}
+			pt := Process(NewFiles(ws), 0)
+			t.Cleanup(func() { closeTool(pt) })
+			var b bgRecords
+			ctx, cancel := context.WithCancel(agenttool.ContextWithRecorder(t.Context(), b.fn))
+			if _, err := pt.Execute(ctx, agenttool.Call{ID: "call_1", Args: json.RawMessage(`{"action":"start","command":` + jsonString(tc.command) + `}`)}); err != nil {
+				t.Fatal(err)
+			}
+			// The call's context ends with the call; the ended record
+			// is written all the same.
+			cancel()
+			if recs := b.all(); len(recs) == 0 || recs[0].Phase != agenttool.BackgroundStarted || recs[0].call != "call_1" || recs[0].Kind != "process" || recs[0].ID != "1" {
+				t.Fatalf("records when start returned = %+v", recs)
+			}
+			tc.end(t, pt)
+			b.waitEnded(t)
+			time.Sleep(50 * time.Millisecond)
+			recs := b.all()
+			if len(recs) != 2 {
+				t.Fatalf("records = %+v", recs)
+			}
+			if e := recs[1]; e.Phase != agenttool.BackgroundEnded || e.call != "call_1" || e.ID != "1" || e.Kind != "process" || e.Reason != tc.reason {
+				t.Errorf("ended record = %+v, want reason %q", e, tc.reason)
+			}
+		})
 	}
 }

@@ -1640,6 +1640,8 @@ func (s *Session) resumed(id string) error {
 	// Settings that shape its requests and differ from those its record
 	// last had are recorded where it goes on (#207).
 	s.resumedContext(context.Background())
+	// Background work its calls started ended with the dax that ran it.
+	s.endLostBackground(context.Background())
 	return nil
 }
 

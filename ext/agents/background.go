@@ -99,6 +99,26 @@ type job struct {
 	cancel   bool
 	closing  bool
 	finished bool // the detach function has run
+
+	// rec is the starting call's context without its cancellation: it
+	// keeps the recorder and the call, so the ended record is filed
+	// beside that call (agenttool.Background). endOnce writes that
+	// record once, by whichever path the job ends.
+	rec     context.Context
+	endOnce sync.Once
+}
+
+// recordKind is the Kind of a background sub-agent's
+// agenttool.Background records.
+const recordKind = "agent"
+
+// end writes the job's ended record, once, with reason.
+func (j *job) end(reason string) {
+	j.endOnce.Do(func() {
+		if j.rec != nil {
+			_ = agenttool.BackgroundEnd(j.rec, recordKind, j.id, reason)
+		}
+	})
 }
 
 func newBackgrounds(env extension.Env) *backgrounds {
@@ -176,15 +196,16 @@ func (b *backgrounds) moving() []extension.Moving {
 	return out
 }
 
-// reserve makes the job a call is about to start, or says why not.
-func (b *backgrounds) reserve(name, callID, task string) (*job, error) {
+// reserve makes the job a call is about to start, or says why not; rec
+// is the context its ended record is written under.
+func (b *backgrounds) reserve(rec context.Context, name, callID, task string) (*job, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if n := b.running(); n >= maxBackground {
 		return nil, fmt.Errorf("%d background sub-agents are running, the most there are; wait for one's answer, or cancel one with %s", n, ControlTool)
 	}
 	b.next++
-	j := &job{id: fmt.Sprintf("%s-%d", name, b.next), name: name, call: callID, task: task, started: time.Now(), state: "running"}
+	j := &job{id: fmt.Sprintf("%s-%d", name, b.next), name: name, call: callID, task: task, started: time.Now(), state: "running", rec: rec}
 	b.jobs = append(b.jobs, j)
 	b.wg.Add(1)
 	return j, nil
@@ -224,9 +245,19 @@ func (b *backgrounds) ended(callID string, end *agentturn.RunEnd) {
 		j.state = "finished"
 	}
 	d := j.delivery(end)
+	reason := j.state
+	switch {
+	case j.closing:
+		reason = "session closed"
+	case j.state == "finished":
+		reason = "done"
+	}
 	b.trim()
 	b.mu.Unlock()
 	defer b.wg.Done()
+	// Before the session's close stops waiting (wg), so the record is
+	// still open for it.
+	j.end(reason)
 	if quiet {
 		return
 	}
@@ -308,6 +339,19 @@ func (b *backgrounds) stop() {
 	select {
 	case <-done:
 	case <-time.After(closeWait):
+		// One that never said it ended: its call's row ends with the
+		// session all the same.
+		b.mu.Lock()
+		var left []*job
+		for _, j := range b.jobs {
+			if !j.finished {
+				left = append(left, j)
+			}
+		}
+		b.mu.Unlock()
+		for _, j := range left {
+			j.end("session closed")
+		}
 	}
 }
 
@@ -373,13 +417,20 @@ func (d *dispatch) Execute(ctx context.Context, call agenttool.Call) (agenttool.
 		Input string `json:"input"`
 	}
 	_ = json.Unmarshal(rest, &in)
-	j, err := d.b.reserve(d.Name(), call.ID, in.Input)
+	if _, ok := agenttool.CallFrom(ctx); !ok {
+		ctx = agenttool.WithCall(ctx, call)
+	}
+	j, err := d.b.reserve(context.WithoutCancel(ctx), d.Name(), call.ID, in.Input)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
+	// The started record before the child can end, so its ended one
+	// comes after it; the call's row shows it running until then.
+	_ = agenttool.BackgroundStart(ctx, recordKind, j.id)
 	res, err := twin.Execute(ctx, call)
 	if err != nil {
 		d.b.release(j)
+		j.end("did not start: " + err.Error())
 		return res, err
 	}
 	res.Output.Text += fmt.Sprintf("\nBackground id %s: its answer is delivered to you as a message when it ends; do not wait for it. "+

@@ -201,6 +201,16 @@ type proc struct {
 	started time.Time
 	p       workspace.Process
 
+	// rec is the start call's context without its cancellation, which
+	// keeps the recorder and the call, so the ended record is filed
+	// beside the call that started it (agenttool.Background).
+	rec context.Context
+	// endOnce writes the ended record once, by whichever path the
+	// process ends; endReason is what stop or close say ended it, ""
+	// for an end of its own.
+	endOnce   sync.Once
+	endReason string
+
 	// redact says it runs an auto-allowed plan, whose output loses a
 	// URL's credentials, as bash's does.
 	redact bool
@@ -296,11 +306,17 @@ func (p *processes) run(ctx context.Context, in ProcessArgs) (string, error) {
 		}
 		r.mu.Lock()
 		r.stopped = true
+		if r.endReason == "" {
+			r.endReason = "stopped"
+		}
 		r.mu.Unlock()
 		r.p.Close()
 		select {
 		case <-r.done:
 		case <-time.After(stopWait):
+			// The model stopped it: its row ends here, whatever the
+			// workspace says later.
+			r.end("stopped")
 			return r.report(true) + "\n[stopped, but the workspace did not say it ended]", nil
 		}
 		return r.report(true), nil
@@ -355,6 +371,10 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 	}
 	r.p = proc
 	proc.Stdin().Close()
+	// The call's row shows it running until the ended record, which the
+	// goroutine below writes however it ends.
+	r.rec = context.WithoutCancel(ctx)
+	_ = agenttool.BackgroundStart(ctx, "process", strconv.Itoa(r.id))
 	go func() {
 		io.Copy(r, proc.Stdout())
 		status, err := proc.Wait()
@@ -366,7 +386,13 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 			// close's wait sees it.
 			p.noticing.Add(1)
 		}
+		reason := r.endReason
 		r.mu.Unlock()
+		if reason == "" {
+			reason = exitReason(status, err)
+		}
+		// Before done, so close's wait for it covers the write.
+		r.end(reason)
 		close(r.done)
 		if notify {
 			p.notice(r.exitNotice())
@@ -387,6 +413,26 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 		<-r.done
 	}
 	return r.report(true), nil
+}
+
+// end writes the process's ended record, once, with reason.
+func (r *proc) end(reason string) {
+	r.endOnce.Do(func() {
+		if r.rec != nil {
+			_ = agenttool.BackgroundEnd(r.rec, "process", strconv.Itoa(r.id), reason)
+		}
+	})
+}
+
+// exitReason says how a process ended on its own, for its ended record.
+func exitReason(status int, err error) string {
+	switch {
+	case err != nil:
+		return "ended: " + err.Error()
+	case status < 0:
+		return "killed by signal"
+	}
+	return "exited " + strconv.Itoa(status)
 }
 
 func (p *processes) get(id int) (*proc, error) {
@@ -497,13 +543,18 @@ func (p *processes) close() error {
 		}
 		r.mu.Lock()
 		r.stopped = true
+		if r.endReason == "" {
+			r.endReason = "session closed"
+		}
 		r.mu.Unlock()
 		r.p.Close()
 		// Its output drained and its status read, so a list after the
-		// close says it ended; a wire that never says so is let go.
+		// close says it ended; a wire that never says so is let go, its
+		// record ended here.
 		select {
 		case <-r.done:
 		case <-time.After(stopWait):
+			r.end("session closed")
 		}
 	}
 	p.cancel()
