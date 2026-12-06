@@ -294,6 +294,9 @@ func splitShell(s string) (parts []string, redirects []target, opaque bool, err 
 	}
 	wordStart := true // the next byte begins a word
 	var quote byte
+	// heredocs are the here-documents (<<word, <<-word) opened on the
+	// line being read, whose bodies start after its newline.
+	var heredocs []heredoc
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if quote != 0 {
@@ -373,7 +376,20 @@ func splitShell(s string) (parts []string, redirects []target, opaque bool, err 
 		case ' ', '\t':
 			cur.WriteByte(c)
 			wordStart = true
-		case ';', '\n', '|':
+		case '\n':
+			flush()
+			wordStart = true
+			if len(heredocs) > 0 {
+				// The bodies are data, not shell: their lines are parts a
+				// deny or ask rule can still name (bash <<EOF runs them),
+				// and no quote in them opens a string.
+				var body []string
+				body, i = heredocBodies(s, i+1, heredocs)
+				parts = append(parts, body...)
+				heredocs = nil
+				i--
+			}
+		case ';', '|':
 			flush()
 			wordStart = true
 		case '&':
@@ -390,6 +406,15 @@ func splitShell(s string) (parts []string, redirects []target, opaque bool, err 
 		case '<':
 			if i+1 < len(s) && (s[i+1] == '(' || s[i+1] == '<') {
 				opaque = true
+			}
+			if i+2 < len(s) && s[i+1] == '<' && s[i+2] != '<' {
+				// <<word or <<-word: a here-document, whose body follows
+				// the line's newline.
+				h, end := readHeredoc(s, i+2)
+				heredocs = append(heredocs, h)
+				cur.WriteString(s[i : end+1])
+				i = end
+				break
 			}
 			cur.WriteByte(c)
 		case '>':
@@ -429,6 +454,87 @@ func splitShell(s string) (parts []string, redirects []target, opaque bool, err 
 	}
 	flush()
 	return parts, redirects, opaque, nil
+}
+
+// heredoc is a here-document a line opened: the word that ends its body
+// and whether <<- strips the leading tabs of its lines.
+type heredoc struct {
+	delim string
+	tabs  bool
+}
+
+// readHeredoc reads the operand of << at s[i:]: an optional -, spaces,
+// and the delimiter word, whose quotes and backslashes bash takes off.
+// It returns the here-document and the index of the word's last byte.
+func readHeredoc(s string, i int) (heredoc, int) {
+	var h heredoc
+	if i < len(s) && s[i] == '-' {
+		h.tabs = true
+		i++
+	}
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	var word strings.Builder
+	var quote byte
+	for ; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			} else {
+				word.WriteByte(c)
+			}
+			continue
+		}
+		switch {
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '\\' && i+1 < len(s):
+			i++
+			word.WriteByte(s[i])
+		case strings.IndexByte(" \t\n;&|<>()", c) >= 0:
+			h.delim = word.String()
+			return h, i - 1
+		default:
+			word.WriteByte(c)
+		}
+	}
+	h.delim = word.String()
+	return h, len(s) - 1
+}
+
+// heredocBodies reads the bodies of hs, in order, from s[i:], the byte
+// after the newline that ends the line that opened them: each runs to
+// a line that is its delimiter, after <<- with its leading tabs taken
+// off, or to the end of s, as bash reads one that is never closed. It
+// returns the bodies' non-blank lines, trimmed, and the index after the
+// last body.
+func heredocBodies(s string, i int, hs []heredoc) ([]string, int) {
+	var lines []string
+	for _, h := range hs {
+		for i < len(s) {
+			end := strings.IndexByte(s[i:], '\n')
+			if end < 0 {
+				end = len(s)
+			} else {
+				end += i
+			}
+			line := s[i:end]
+			i = min(end+1, len(s))
+			check := line
+			if h.tabs {
+				check = strings.TrimLeft(check, "\t")
+			}
+			if check == h.delim {
+				break
+			}
+			if t := strings.TrimSpace(line); t != "" {
+				lines = append(lines, t)
+			}
+		}
+	}
+	return lines, i
 }
 
 // dropFD removes a file descriptor number a redirect operator

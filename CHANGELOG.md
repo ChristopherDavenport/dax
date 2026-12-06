@@ -5,6 +5,17 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: a bash command with a here-document (`git commit -F - <<'EOF'`,
+  `python3 - <<'PY'`) is no longer refused as "bash call could not be
+  evaluated: unterminated quote in command" when its body holds an
+  apostrophe or an odd number of quotes. The body is read as data, not
+  as shell: a quote in it opens no string. Its lines are still parts a
+  deny or ask rule can name, so a rule for `rm` reaches
+  `bash <<EOF … rm … EOF`, and a command with a here-document still
+  asks, as before.
+
 ## v0.0.55 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.27 to v0.0.28. The terminal client:
