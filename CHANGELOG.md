@@ -7,9 +7,9 @@ versions may break flags and the config file.
 
 ## Unreleased
 
-- Dependencies: agentredact and agentredact/secrets v0.0.4 to v0.0.5,
+- Dependencies: agentredact and agentredact/secrets v0.0.4 to v0.0.6,
   which write a redacted session in format 0.21 (agentsession v0.0.40
-  and openresponses v0.0.20 underneath) and make a dataset export write
+  and openresponses v0.0.31 underneath) and make a dataset export write
   media as files and write the dataset whole or not at all.
 
 ## v0.0.51 - 2026-12-05
