@@ -95,6 +95,9 @@ type program struct {
 	named   bool
 	ext     []extension.Extension
 	without []string
+	// args is the command line after the program's name, which the
+	// command that resumes a session in a herdr pane repeats.
+	args []string
 }
 
 // Main runs dax with args, the command line after the program's name,

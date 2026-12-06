@@ -83,6 +83,14 @@ type frontInfo struct {
 	// ShowReasoning starts the terminal client with reasoning expanded
 	// (show_reasoning); ctrl+r still toggles.
 	ShowReasoning bool
+	// Herdr (herdr: auto or off) says whether the terminal client
+	// reports its session to herdr in a herdr pane; Args is the command
+	// line, after the program's name, that the resume command herdr is
+	// given repeats, and Recording whether sessions are recorded, so
+	// there is a session to resume.
+	Herdr     string
+	Args      []string
+	Recording bool
 	// Prompt is the one-shot prompt of -p; empty for an interactive
 	// front.
 	Prompt string
