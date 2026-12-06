@@ -5,6 +5,13 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Dependencies: agentredact and agentredact/secrets v0.0.4 to v0.0.6,
+  which write a redacted session in format 0.21 (agentsession v0.0.40
+  and openresponses v0.0.31 underneath) and make a dataset export write
+  media as files and write the dataset whole or not at all.
+
 ## v0.0.51 - 2026-12-05
 
 - Changed: with the `claude-cli` provider, the banner says which login
