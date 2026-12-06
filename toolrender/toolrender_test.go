@@ -231,6 +231,25 @@ func TestASubAgentShowsItsBriefAndTheStartOfItsReport(t *testing.T) {
 	if got := drawn(rs["task"].Body(c, true)); got != nil {
 		t.Errorf("expanded, the client shows the report: %q", got)
 	}
+	// The report is the call's answer, drawn as markdown; a running
+	// call, an empty report or a failure has none, so Body draws it.
+	answerer, ok := rs["task"].(toolview.Answerer)
+	if !ok {
+		t.Fatal("the task renderer is no Answerer")
+	}
+	if got, ok := answerer.Answer(c); !ok || got != c.Output {
+		t.Errorf("answer: %q %v, want the report", got, ok)
+	}
+	for _, d := range []view.Call{
+		{Name: "task", Args: c.Args, State: view.CallRunning},
+		{Name: "task", Args: c.Args, State: view.CallEnded, Output: " \n"},
+		{Name: "task", Args: c.Args, State: view.CallEnded, Output: "Error: the sub-agent hit its turn limit"},
+		{Name: "task", Args: c.Args, State: view.CallEnded, Output: "Done.", Schema: []byte(`{"type":"object","properties":{"other":{"type":"string"}}}`)},
+	} {
+		if got, ok := answerer.Answer(d); ok {
+			t.Errorf("%+v answered %q", d, got)
+		}
+	}
 	long := view.Call{Name: "explore", Args: `{"input":"` + strings.Repeat("x", 200) + `"}`}
 	if got := head(rs["explore"], long); len([]rune(got)) != headRunes {
 		t.Errorf("a long brief is not cut to %d: %d", headRunes, len([]rune(got)))

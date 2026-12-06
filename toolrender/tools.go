@@ -456,10 +456,21 @@ func (bashRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 
 // ---- task, explore
 
-// agentRenderer shows a sub-agent's call as the first line of its brief,
-// and its report's first lines once it ends. The client draws the calls
-// the sub-agent makes under it.
+// agentRenderer shows a sub-agent's call as the first line of its
+// brief. Its report is the call's answer (toolview.Answerer): the
+// client draws it as markdown under the call's line, its first lines
+// while collapsed, with the calls the sub-agent made behind a count.
+// A failed call has no answer, and its body reports the failure.
 type agentRenderer struct{ props []string }
+
+// Answer is the sub-agent's report, which is markdown; a failure, or
+// an empty report, declines, so Body draws the call.
+func (r agentRenderer) Answer(c view.Call) (string, bool) {
+	if _, failed := failure(c); failed || c.Failed || c.State != view.CallEnded || !fits(c.Schema, r.props...) {
+		return "", false
+	}
+	return c.Output, strings.TrimSpace(c.Output) != ""
+}
 
 func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 	a := parseArgs(c.Args)

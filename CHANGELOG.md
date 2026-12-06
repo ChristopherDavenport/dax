@@ -32,6 +32,10 @@ versions may break flags and the config file.
   pane shows it. herdr's own pane title is reported as before.
 - Changed: `tool.BashArgs.Limit` is how long a bash command may run, its
   timeout or the default, which the terminal client shows.
+- Changed: toolrender's `task` and `explore` renderers are
+  agentconsole's `toolview.Answerer`: a sub-agent's report is drawn as
+  markdown under its call, with the calls it made behind a count, and
+  a failed call still shows its error.
 
 ## v0.0.51 - 2026-12-05
 
