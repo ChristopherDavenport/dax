@@ -81,7 +81,10 @@ session, and `--model` is whatever `claude --model` takes. It is the
 [claude-cli-openresponses-provider](https://github.com/ChristopherDavenport/claude-cli-openresponses-provider)
 module: dax never reads or stores the CLI's login, makes no request to
 Anthropic itself, and leaves the CLI to sign in however it does from
-your shell. It is never the default; you choose it by name. The CLI gets
+your shell. dax cannot sign the CLI in: when it is not signed in, dax
+stops at the start and tells you to run `claude auth login`, and
+otherwise the banner says which login the CLI is on. It is never the
+default; you choose it by name. The CLI gets
 none of its own tools, only the session's, which it reaches through a
 local MCP server dax starts; each call is held there until dax's loop
 has run the tool under its policy, so tools, permissions and the record

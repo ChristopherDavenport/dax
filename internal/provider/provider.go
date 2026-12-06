@@ -373,7 +373,7 @@ func New(ctx context.Context, spec Spec) (Model, error) {
 		m.Endpoint = "vertex ai " + project + "/" + location
 		m.Describer = vertexDescriber{}
 	case "claude-cli":
-		if err := claudecliModel(&m, spec); err != nil {
+		if err := claudecliModel(ctx, &m, spec); err != nil {
 			return m, err
 		}
 	case "gemini":

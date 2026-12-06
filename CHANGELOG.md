@@ -5,6 +5,16 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: with the `claude-cli` provider, the banner says which login
+  the `claude` CLI is on (a Claude account and its plan, an API key, a
+  cloud provider), as the CLI reports it. A CLI that is not signed in
+  is refused at the start, and a login that fails during a run ends it,
+  each with the command to run, `claude auth login`: dax cannot sign
+  the CLI in. Sessions are found when `CLAUDE_CONFIG_DIR` moves the
+  CLI's files. (claude-cli-openresponses-provider v0.0.2.)
+
 ## v0.0.50 - 2026-12-05
 
 - Added: an experimental `claude-cli` provider, which runs the `claude`

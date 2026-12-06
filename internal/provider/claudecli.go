@@ -31,10 +31,11 @@ func claudecliCheck(spec Spec) error {
 	return nil
 }
 
-// claudecliModel makes the CLI m's streamer. Its state is kept under
+// claudecliModel makes the CLI m's streamer, and says in the banner
+// which login the CLI is on. Its state is kept under
 // ~/.dax/claude-cli, and dax's own keys are kept out of the CLI's
 // environment; what the CLI signs in with is left alone.
-func claudecliModel(m *Model, spec Spec) error {
+func claudecliModel(ctx context.Context, m *Model, spec Spec) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("claude-cli: %w", err)
@@ -44,10 +45,21 @@ func claudecliModel(m *Model, spec Spec) error {
 	if err != nil {
 		return err
 	}
+	m.Endpoint = "the installed claude CLI"
+	// How the CLI says it is signed in, which costs no request. dax
+	// cannot sign it in: that is the user's to do, with the CLI. A CLI
+	// that cannot be asked (not installed, too old) is left for the
+	// first request to report.
+	if login, err := cc.Login(ctx); err == nil {
+		if !login.SignedIn {
+			_ = cc.Close()
+			return errors.New("claude-cli: Claude Code is not signed in; run `claude auth login`, then start dax again")
+		}
+		m.Endpoint += ", " + login.String()
+	}
 	m.Streamer = cc
 	m.Close = cc.Close
 	m.Describer = claudecliDescriber{cc}
-	m.Endpoint = "the installed claude CLI"
 	return nil
 }
 
