@@ -12,6 +12,12 @@ versions may break flags and the config file.
   beside `command`, so a front can link the delivered result to the call.
 - Changed: `tool.ExitNotice` gains `Call`, the start call's call_id,
   which the exit notice carries for that link.
+- Changed: the sub-agent calls read better in the terminal client. A
+  `task` or `explore` row shows its brief's first line and its model
+  when not the default, not the raw JSON; a background start reads
+  `↗ task-3 in background` with its id; `background_agents` lists its
+  jobs as a table (id, state, elapsed) and shows a cancel's outcome.
+  `toolrender.SubAgents` gains the `background_agents` renderer.
 
 ## v0.0.53 - 2026-12-05
 

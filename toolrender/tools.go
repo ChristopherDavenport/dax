@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentconsole/view"
@@ -463,14 +464,26 @@ func (bashRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 // A failed call has no answer, and its body reports the failure.
 type agentRenderer struct{ props []string }
 
-// Answer is the sub-agent's report, which is markdown; a failure, or
-// an empty report, declines, so Body draws the call.
+// Answer is the sub-agent's report, which is markdown; a failure, an
+// empty report, or a background start (whose output is a receipt and
+// not a report) declines, so Body draws the call.
 func (r agentRenderer) Answer(c view.Call) (string, bool) {
 	if _, failed := failure(c); failed || c.Failed || c.State != view.CallEnded || !fits(c.Schema, r.props...) {
 		return "", false
 	}
+	if parseArgs(c.Args).flag(backgroundArg) {
+		return "", false
+	}
 	return c.Output, strings.TrimSpace(c.Output) != ""
 }
+
+// backgroundArg is the argument that starts a sub-agent in the
+// background (ext/agents' dispatch).
+const backgroundArg = "background"
+
+// backgroundID is the id a background start's output names, which the
+// extension appends to the tool's own text: "Background id task-3: …".
+var backgroundID = regexp.MustCompile(`Background id ([^:\s]+):`)
 
 func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 	a := parseArgs(c.Args)
@@ -486,6 +499,9 @@ func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if m := a.str("model"); m == "main" {
 		how = append(how, "main model")
 	}
+	if a.flag(backgroundArg) {
+		how = append(how, "background")
+	}
 	if len(how) > 0 {
 		head = append(head, toolview.S(toolview.Dim, " ("+strings.Join(how, ", ")+")"))
 	}
@@ -495,6 +511,16 @@ func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 func (r agentRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	if msg, failed := failure(c); failed {
 		return errorLines(msg, expanded), true
+	}
+	if c.State == view.CallEnded && parseArgs(c.Args).flag(backgroundArg) {
+		// The call returned at once with the sub-agent's id; its answer
+		// comes later, as a message. Its id is what the model and the
+		// person use to find it again.
+		m := backgroundID.FindStringSubmatch(c.Output)
+		if m == nil {
+			return []toolview.Line{dim("started in the background")}, true
+		}
+		return []toolview.Line{{toolview.S(toolview.Dim, "↗ "), toolview.S(toolview.Emphasis, m[1]), toolview.S(toolview.Dim, " in background")}}, true
 	}
 	if c.State != view.CallEnded || expanded {
 		return nil, false
@@ -514,6 +540,76 @@ func (r agentRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) 
 		out = append(out, toolview.Line{toolview.S(toolview.Plain, clip(l))})
 	}
 	return out, true
+}
+
+// backgroundAgentsRenderer draws background_agents: a list as a table of
+// its sub-agents, the id, the state as the tool wrote it (elapsed time
+// included) and the brief; a cancel as its id and the outcome.
+type backgroundAgentsRenderer struct{}
+
+// backgroundRow is one line of the list: "[id] state: task".
+var backgroundRow = regexp.MustCompile(`^\[([^\]]+)\] ([^:]+): (.*)$`)
+
+func (backgroundAgentsRenderer) Head(c view.Call) (toolview.Line, bool) {
+	a := parseArgs(c.Args)
+	action := a.str("action")
+	if !fits(c.Schema, "action") || action == "" {
+		return nil, false
+	}
+	if action == "cancel" && a.str("id") != "" {
+		return toolview.Line{toolview.S(toolview.Dim, "cancel "), toolview.S(toolview.Emphasis, a.str("id"))}, true
+	}
+	return toolview.Line{toolview.S(toolview.Emphasis, action)}, true
+}
+
+func (backgroundAgentsRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if msg, failed := failure(c); failed {
+		return errorLines(msg, expanded), true
+	}
+	if c.State != view.CallEnded {
+		return nil, false
+	}
+	if parseArgs(c.Args).str("action") == "cancel" {
+		return toolview.Text(toolview.Plain, c.Output), true
+	}
+	ls := lines(c.Output)
+	if len(ls) == 0 || (len(ls) == 1 && ls[0] == "no background sub-agents") {
+		return []toolview.Line{dim("no background sub-agents")}, true
+	}
+	type row struct{ id, state, task string }
+	var rows []row
+	idw, statew := 0, 0
+	for _, l := range ls {
+		m := backgroundRow.FindStringSubmatch(l)
+		if m == nil {
+			// Not the list the tool writes: the client shows the output.
+			return nil, false
+		}
+		rows = append(rows, row{m[1], m[2], m[3]})
+		idw = max(idw, utf8.RuneCountInString(m[1]))
+		statew = max(statew, utf8.RuneCountInString(m[2]))
+	}
+	var out []toolview.Line
+	for i, r := range rows {
+		if !expanded && i == collapsedLines {
+			out = append(out, more(len(rows)-i))
+			break
+		}
+		out = append(out, toolview.Line{
+			toolview.S(toolview.Emphasis, padRight(r.id, idw)+"  "),
+			toolview.S(toolview.Dim, padRight(r.state, statew)+"  "),
+			toolview.S(toolview.Plain, clip(r.task)),
+		})
+	}
+	return out, true
+}
+
+// padRight is s padded with spaces to n runes.
+func padRight(s string, n int) string {
+	if k := n - utf8.RuneCountInString(s); k > 0 {
+		return s + strings.Repeat(" ", k)
+	}
+	return s
 }
 
 // ---- dax-a2a's peers
