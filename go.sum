@@ -24,10 +24,10 @@ github.com/ChristopherDavenport/agentmemory v0.0.14 h1:SZWZK1GM+k0zWnGBjO4pCqn32
 github.com/ChristopherDavenport/agentmemory v0.0.14/go.mod h1:DHUrJRgImkZzBC04Vipbw7txmAqk1mkcWeNiJ4Tpwbg=
 github.com/ChristopherDavenport/agentpolicy v0.0.20 h1:QMOhrSDLho9Bjz0ZmUU7dwimfR0D26vrDZOPXbtIylg=
 github.com/ChristopherDavenport/agentpolicy v0.0.20/go.mod h1:BvueWqC8eILGm1LuDfUy1WJFJy1GdpDHWac5Ax7Twps=
-github.com/ChristopherDavenport/agentredact v0.0.4 h1:LBwaUIBmdYmlEAb5m0Q5QEt7HUGzvvJ70zx1bwnJ6vQ=
-github.com/ChristopherDavenport/agentredact v0.0.4/go.mod h1:7gBwC3PtAt0eKboYB4ZTl26qRFsow2eaL2k3RMp2Rq8=
-github.com/ChristopherDavenport/agentredact/secrets v0.0.4 h1:C49uUCOmDX1fFkGxi/z9WkjFqX4vaq4ME/SitMuSUdw=
-github.com/ChristopherDavenport/agentredact/secrets v0.0.4/go.mod h1:7OiSEvCQTOCrByjsq0MF3K03lnrgU9h0YiNfS2XHQ4o=
+github.com/ChristopherDavenport/agentredact v0.0.5 h1:ORM2rxCVw5E1pHI9BNriLSM87TYj3LBy4NdybtgAH40=
+github.com/ChristopherDavenport/agentredact v0.0.5/go.mod h1:dUKSlHQFrHQo++p4QoovJm+iJ3QeT+OACXQ34WxxtnE=
+github.com/ChristopherDavenport/agentredact/secrets v0.0.5 h1:Sow9ASz/pPpepTFVSWyryNYf2i4zvdAK3TigHL/pB+Y=
+github.com/ChristopherDavenport/agentredact/secrets v0.0.5/go.mod h1:7OiSEvCQTOCrByjsq0MF3K03lnrgU9h0YiNfS2XHQ4o=
 github.com/ChristopherDavenport/agentsession v0.0.42 h1:cTGj0SGW5FI2FYouDFt7cV9k4MYd6c7R3zI/jmf7n8U=
 github.com/ChristopherDavenport/agentsession v0.0.42/go.mod h1:p1YUil1k6AlU0R5d8TogaYBuHQRNRSD5gN4ALAX2TWY=
 github.com/ChristopherDavenport/agentskill v0.0.13 h1:8JHXSBDMlZCqcY3Ye/YGu19+g700tDDmj82cxHE3bss=

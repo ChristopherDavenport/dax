@@ -9,8 +9,8 @@ require (
 	github.com/ChristopherDavenport/agentkit v0.0.23
 	github.com/ChristopherDavenport/agentmemory v0.0.14
 	github.com/ChristopherDavenport/agentpolicy v0.0.20
-	github.com/ChristopherDavenport/agentredact v0.0.4
-	github.com/ChristopherDavenport/agentredact/secrets v0.0.4
+	github.com/ChristopherDavenport/agentredact v0.0.5
+	github.com/ChristopherDavenport/agentredact/secrets v0.0.5
 	github.com/ChristopherDavenport/agentsession v0.0.42
 	github.com/ChristopherDavenport/agentskill v0.0.13
 	github.com/ChristopherDavenport/agentsmd v0.0.6
