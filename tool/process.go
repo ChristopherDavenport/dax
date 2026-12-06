@@ -72,6 +72,9 @@ type ExitNotice struct {
 	// is how many bytes of unread output were left out before it.
 	Tail string
 	Cut  int64
+	// Call is the call_id of the start call that began the process, so a
+	// front can link the notice to the call; "" when there was none.
+	Call string
 }
 
 // NoticeTail is the most of a process's unread output an ExitNotice
@@ -90,6 +93,60 @@ type ProcessOption func(*processes)
 // process's wait ended, and the tool's close waits for it.
 func WithExitNotice(fn func(ExitNotice)) ProcessOption {
 	return func(p *processes) { p.notice = fn }
+}
+
+// WithList attaches l to the tool, so l reads the processes it holds.
+// One list is attached to one tool; attaching it to a second moves it.
+func WithList(l *ProcessList) ProcessOption {
+	return func(p *processes) {
+		l.mu.Lock()
+		l.p = p
+		l.mu.Unlock()
+	}
+}
+
+// ProcessInfo is one background process as a ProcessList gives it.
+type ProcessInfo struct {
+	// ID is the process's id, as start and list give it.
+	ID int
+	// Command is the command line the model started, whole.
+	Command string
+	// Started is when it started.
+	Started time.Time
+}
+
+// ProcessList reads, and only reads, the processes a background tool
+// holds (WithList), for the host that tells the model, request by
+// request, what it still has running, and for a status line: the
+// call that started a process scrolls back, or is compacted away, while
+// it runs. The zero value lists nothing until it is attached.
+type ProcessList struct {
+	mu sync.Mutex
+	p  *processes
+}
+
+// Running is the processes still running, by id: not one that ended,
+// was stopped or was ended by the tool's close.
+func (l *ProcessList) Running() []ProcessInfo {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	p := l.p
+	l.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	var out []ProcessInfo
+	for _, r := range p.byID {
+		if !r.exited() {
+			out = append(out, ProcessInfo{ID: r.id, Command: r.command, Started: r.started})
+		}
+	}
+	p.mu.Unlock()
+	slices.SortFunc(out, func(a, b ProcessInfo) int { return a.ID - b.ID })
+	return out
 }
 
 // Process returns the background tool over f's workspace, which must be a
@@ -138,6 +195,9 @@ type processes struct {
 type proc struct {
 	id      int
 	command string
+	// call is the start call's call_id, which the exit notice carries;
+	// "" when the start had no call on its context.
+	call    string
 	started time.Time
 	p       workspace.Process
 
@@ -277,6 +337,9 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 	}
 	p.next++
 	r := &proc{id: p.next, command: in.Command, started: time.Now(), done: make(chan struct{}), redact: plan, hold: true}
+	if c, ok := agenttool.CallFrom(ctx); ok {
+		r.call = c.ID
+	}
 	p.byID[r.id] = r
 	p.mu.Unlock()
 
@@ -469,5 +532,5 @@ func (r *proc) exitNotice() ExitNotice {
 		tail = redactUserinfo(tail)
 	}
 	return ExitNotice{ID: r.id, Command: r.command, Status: r.status, Err: r.waitErr,
-		Duration: r.ended.Sub(r.started), Tail: tail, Cut: cut}
+		Duration: r.ended.Sub(r.started), Tail: tail, Cut: cut, Call: r.call}
 }

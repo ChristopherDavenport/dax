@@ -11,10 +11,12 @@
 package toolsearch
 
 import (
+	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/dax/toolrender"
 )
 
 // Name is the extension's name, and so its rules' source:
@@ -31,6 +33,9 @@ func New() extension.Extension {
 		Name:   Name,
 		Owns:   []string{agentkit.ToolSearchTool},
 		Policy: policy.Rules{Allow: []string{agentkit.ToolSearchTool}},
+		// tool_search's row: the query, or the tools it loads.
+		Renderers: func(string) toolview.Renderers { return toolrender.ToolSearch() },
+		Origins:   extension.Harness(agentkit.ToolSearchTool),
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			return []agentkit.Option{agentkit.WithToolSearch(env.DeferMCP)}, nil
 		},

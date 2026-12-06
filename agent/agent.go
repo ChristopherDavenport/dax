@@ -571,6 +571,13 @@ type Session struct {
 	// afterTool is the extensions' after-tool hooks composed, the
 	// main agent's and every sub-agent's (aftertool.go); nil for none.
 	afterTool afterHook
+	// inMotion are the lists the extensions registered (InMotion), in
+	// the order they did.
+	inMotionMu sync.Mutex
+	inMotion   []func() []extension.Moving
+	// told is the set in motion the last background note told
+	// (movingKey), under inMotionMu; empty for none.
+	told string
 
 	ag     *agentturn.Agent  // the one agent
 	ctl    *agentkit.Control // the kit's control of it, which the session's own delegates to
@@ -899,7 +906,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// scrubbed (mcpServer).
 	env := tool.DefaultEnv(o.PassEnv, o.secrets()...)
 	s.env = env
-	te := extension.ToolEnv{Workspace: ws, Files: s.files, MaxReadBytes: o.MaxReadBytes, Deliver: s.deliver}
+	te := extension.ToolEnv{Workspace: ws, Files: s.files, MaxReadBytes: o.MaxReadBytes, Deliver: s.deliver, InMotion: s.track}
 	// The extensions' tools run in the executor; the session decides
 	// on their calls and runs them through it.
 	s.x = o.executor

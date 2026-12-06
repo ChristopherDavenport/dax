@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -19,6 +21,14 @@ import (
 // herdrGetenv is how dax reads the environment herdr gives a pane; the
 // tests replace it, so a test run inside a herdr pane reports nothing.
 var herdrGetenv = os.Getenv
+
+// herdrRetryFirst is the wait before a report that failed is sent
+// again; each further failure doubles it, up to herdrRetryMax. The
+// tests shorten them.
+var (
+	herdrRetryFirst = time.Second
+	herdrRetryMax   = 30 * time.Second
+)
 
 // herdrSession is what herdr is told of a session: its ID, name and
 // transcript for the title, and its events for the state.
@@ -56,6 +66,9 @@ type herdrHost struct {
 	state     herdr.State
 	message   string
 	questions int
+	// notice is the body of a "dax needs input" notice the state's entry
+	// into blocked owes, empty when none is owed; the sender sends it once.
+	notice string
 	// sent is what herdr was last told.
 	sent struct {
 		state         herdr.State
@@ -106,12 +119,22 @@ func (h *herdrHost) follow(sess herdrSession) {
 	default:
 		h.state = herdr.Idle
 	}
-	h.unsub = sess.Subscribe(h.event)
+	h.unsub = sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		return h.event(sess, ev)
+	})
 }
 
-// event sets the state an event says; it never waits on herdr.
-func (h *herdrHost) event(_ context.Context, ev agentturn.Event) error {
+// event sets the state an event says; it never waits on herdr. An event
+// of a session the front has moved off is ignored: Subscribe's cancel
+// does not stop a delivery already under way, so one can arrive after
+// the move, and it says nothing of the session the front is on now.
+func (h *herdrHost) event(sess herdrSession, ev agentturn.Event) error {
 	h.mu.Lock()
+	if sess != h.sess {
+		h.mu.Unlock()
+		return nil
+	}
+	prev, why := h.state, ""
 	switch e := ev.(type) {
 	case *agentturn.RunStart:
 		h.state, h.message, h.questions = herdr.Working, "", 0
@@ -120,6 +143,7 @@ func (h *herdrHost) event(_ context.Context, ev agentturn.Event) error {
 	case *agentturn.Question:
 		h.questions++
 		h.state, h.message = herdr.Blocked, "a question waits"
+		why = e.Elicitation.Message
 	case *agentturn.QuestionClosed:
 		if h.questions > 0 {
 			h.questions--
@@ -132,10 +156,18 @@ func (h *herdrHost) event(_ context.Context, ev agentturn.Event) error {
 		h.state, h.message = herdr.Idle, ""
 		if e.Reason == agentturn.ReasonInputRequired {
 			h.state, h.message = herdr.Blocked, "a permission waits"
+			if len(e.Pending) > 0 && e.Pending[0].Call != nil {
+				why = e.Pending[0].Call.Name
+			}
 		}
 	default:
 		h.mu.Unlock()
 		return nil
+	}
+	// Entering blocked from another state owes the person a notice; staying
+	// blocked, or starting in it at follow, does not.
+	if h.state == herdr.Blocked && prev != herdr.Blocked {
+		h.notice = noticeBody(why, h.message)
 	}
 	h.mu.Unlock()
 	h.poke()
@@ -151,27 +183,55 @@ func (h *herdrHost) poke() {
 	}
 }
 
-// run sends what changed on each poke until Close.
+// run sends what changed on each poke until Close. A report that failed
+// is sent again once its wait is up; the wait starts at herdrRetryFirst,
+// doubles on each failure to herdrRetryMax, and starts over on a poke or
+// once a send goes through. Nothing else reports a failure, so without
+// this the pane keeps herdr's last state, which may be the one that
+// failed, until the next change.
 func (h *herdrHost) run() {
 	defer close(h.done)
+	var retry *time.Timer
+	var due <-chan time.Time
+	wait := herdrRetryFirst
+	cancel := func() {
+		if retry != nil {
+			retry.Stop()
+			retry = nil
+		}
+		due = nil
+	}
 	for {
 		select {
 		case <-h.stop:
+			cancel()
 			return
 		case <-h.kick:
-			h.send()
+			wait = herdrRetryFirst
+		case <-due:
 		}
+		cancel()
+		if h.send() {
+			wait = herdrRetryFirst
+			continue
+		}
+		retry = time.NewTimer(wait)
+		due = retry.C
+		wait = min(2*wait, herdrRetryMax)
 	}
 }
 
 // send tells herdr the state and the title, each only when it changed
-// since it was last told.
-func (h *herdrHost) send() {
+// since it was last told. It reports whether everything it tried went
+// through; what failed is tried again by the next send.
+func (h *herdrHost) send() bool {
 	h.mu.Lock()
-	sess, state, message := h.sess, h.state, h.message
+	sess, state, message, notice := h.sess, h.state, h.message, h.notice
+	h.notice = ""
 	h.mu.Unlock()
 	ctx := context.Background()
 	id := sess.ID()
+	ok := true
 	if !h.sent.reported || state != h.sent.state || message != h.sent.message || id != h.sent.id {
 		a := herdr.Agent{State: state, Message: message, SessionID: id}
 		if h.resume != nil && id != "" {
@@ -179,14 +239,39 @@ func (h *herdrHost) send() {
 		}
 		if h.c.ReportAgent(ctx, a) == nil {
 			h.sent.reported, h.sent.state, h.sent.message, h.sent.id = true, state, message, id
+		} else {
+			ok = false
 		}
 	}
 	title := sessionTitle(sess)
 	if !h.sent.set || title != h.sent.title {
 		if h.c.ReportTitle(ctx, title) == nil {
 			h.sent.set, h.sent.title = true, title
+		} else {
+			ok = false
 		}
 	}
+	if notice != "" {
+		h.Notify("dax needs input", notice)
+	}
+	return ok
+}
+
+// noticeRunes bounds the body of a notice.
+const noticeRunes = 80
+
+// noticeBody is the body of a "dax needs input" notice: why, the question's
+// text or the held call's name, as one clean line clipped to noticeRunes;
+// fallback (what the state says) when why is empty.
+func noticeBody(why, fallback string) string {
+	s := strings.TrimSpace(view.CleanLine(why))
+	if s == "" {
+		return fallback
+	}
+	if r := []rune(s); len(r) > noticeRunes {
+		return string(r[:noticeRunes-1]) + "…"
+	}
+	return s
 }
 
 // Notify raises a notice in herdr, for what the person should see while

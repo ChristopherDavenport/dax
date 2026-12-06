@@ -193,3 +193,43 @@ func TestMainReportsAnErrorUnderTheProgramsName(t *testing.T) {
 		t.Errorf("Main -h = %d, want 0", got)
 	}
 }
+
+// The terminal client colors a call by where its tool acts, which each of
+// dax's extensions says of its own tools: a workspace tool, a harness
+// tool, and Unknown for a tool none names (an MCP server's).
+func TestTheFrontsClassifyDaxsTools(t *testing.T) {
+	var p program
+	exts, err := p.selected(choice{Agents: true, Skills: true, MemoryDir: t.TempDir(), Peers: []a2a.Remote{{Name: "peer", URL: "https://peer.example"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, err := extension.Origins(exts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tool string
+		want toolview.Origin
+	}{
+		{"read", toolview.Workspace},
+		{"edit", toolview.Workspace},
+		{"bash", toolview.Workspace},
+		{"background", toolview.Workspace},
+		{"task", toolview.Harness},
+		{"explore_background", toolview.Harness},
+		{"background_agents", toolview.Harness},
+		{"memory_save", toolview.Harness},
+		{"conversation_search", toolview.Harness},
+		{"skill", toolview.Harness},
+		{"skill_manage", toolview.Harness},
+		{"tool_search", toolview.Harness},
+		{"exit_plan_mode", toolview.Harness},
+		{"peer", toolview.Harness},
+		{"read_output", toolview.Harness},
+		{"mcp__github__search", toolview.Unknown},
+	} {
+		if got := origin(tc.tool); got != tc.want {
+			t.Errorf("%s: origin %v, want %v", tc.tool, got, tc.want)
+		}
+	}
+}

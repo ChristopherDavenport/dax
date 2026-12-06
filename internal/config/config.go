@@ -209,6 +209,9 @@ type Config struct {
 	// Status makes up the terminal client's status line; nil keeps the
 	// client's default line. The user's alone.
 	Status *Status `json:"status,omitempty"`
+	// Colors are the colors the terminal client draws the conversation
+	// in; nil keeps the client's. The user's alone.
+	Colors *Colors `json:"colors,omitempty"`
 	// Hooks are the user's own PreToolUse and PostToolUse hooks, in
 	// Claude Code's shape (dax-hooks). The user sets them; a project
 	// cannot, since a hook is a command run on this machine.
@@ -1112,7 +1115,7 @@ func (l *Layer) validate() error {
 			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"effort", c.Effort != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"memory_dir", c.MemoryDir != nil},
 			{"pass_env", len(c.PassEnv) > 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
-			{"pricing_file", c.PricingFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
+			{"pricing_file", c.PricingFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
 		} {
 			if f.set {
 				return fmt.Errorf("%s: a project file may only tighten the policy; put %s in your own config (%s)", f.name, f.name, Path())
@@ -1210,6 +1213,11 @@ func (l *Layer) validate() error {
 	}
 	if c.Status != nil {
 		if err := c.Status.check(); err != nil {
+			return err
+		}
+	}
+	if c.Colors != nil {
+		if err := c.Colors.check(); err != nil {
 			return err
 		}
 	}
@@ -2328,6 +2336,9 @@ type Settings struct {
 	Policy                              PolicySettings
 	// Status is the terminal client's status line, nil for its default.
 	Status *Status
+	// Colors are the conversation's colors, each key from the last user
+	// layer that sets it; nil keeps the client's.
+	Colors *Colors
 	// Hooks are the user's hooks, nil for none; the last user layer
 	// that sets them wins, and a project's are refused when it is read.
 	Hooks *Hooks
@@ -2425,6 +2436,12 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		}
 		if l.Status != nil {
 			s.Status = l.Status
+		}
+		if l.Colors != nil {
+			if s.Colors == nil {
+				s.Colors = &Colors{}
+			}
+			s.Colors.merge(l.Colors)
 		}
 		if m := l.Memory; m != nil && !l.Project {
 			if m.Background != "" {

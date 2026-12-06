@@ -272,6 +272,12 @@ func (f *tuiFront) session(ctx context.Context, sess *agent.Session, hh *herdrHo
 	// The client answers the questions asked while a call runs.
 	defer sess.Answering()()
 	opts := append([]console.Option{console.WithToolRenderers(f.info.Renderers), console.WithToolSummarizers(f.info.Summarizers)}, f.console...)
+	if f.info.Origin != nil {
+		opts = append(opts, console.WithToolOrigin(f.info.Origin))
+	}
+	if f.info.Colors != nil {
+		opts = append(opts, console.WithPalette(f.info.Colors.Palette()))
+	}
 	if f.info.Cost != nil {
 		opts = append(opts, console.WithCost(f.info.Cost))
 	}
@@ -287,7 +293,7 @@ func (f *tuiFront) session(ctx context.Context, sess *agent.Session, hh *herdrHo
 		h := newStatus(f.info, sess)
 		line = h.line()
 		redraw = h.redraw
-		if f.info.Status.Shows("git") || f.info.Status.Shows("mode") {
+		if f.info.Status.Shows("git") || f.info.Status.Shows("mode") || f.info.Status.Shows("background") {
 			sctx, stop := context.WithCancel(ctx)
 			defer stop()
 			go h.run(sctx)

@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
 
 	"github.com/ChristopherDavenport/agenttool"
@@ -65,6 +66,11 @@ func New(maxRead int64) extension.Extension {
 			if e.Deliver != nil {
 				proc = append(proc, tool.WithExitNotice(exitDelivery(e.Deliver)))
 			}
+			if e.InMotion != nil {
+				l := &tool.ProcessList{}
+				proc = append(proc, tool.WithList(l))
+				e.InMotion(running(l))
+			}
 			return tool.BuiltinsWith(e.Files, maxRead, proc)
 		},
 		ReadOnly: []string{"read", "glob", "grep", "ls", "bash"},
@@ -91,11 +97,33 @@ func New(maxRead int64) extension.Extension {
 		Instructions:  instructions,
 		Renderers:     toolrender.Renderers,
 		Summarizers:   toolrender.Summarizers,
+		// The tools act in the workspace; read_output reads the
+		// session's own kept outputs, so it is the harness's.
+		Origins: map[string]toolview.Origin{
+			"read": toolview.Workspace, "write": toolview.Workspace, "edit": toolview.Workspace,
+			"glob": toolview.Workspace, "grep": toolview.Workspace, "ls": toolview.Workspace,
+			"bash": toolview.Workspace, "background": toolview.Workspace,
+			"read_output": toolview.Harness,
+		},
+	}
+}
+
+// running lists l's processes as work in motion, for the session's
+// background note and status line.
+func running(l *tool.ProcessList) func() []extension.Moving {
+	return func() []extension.Moving {
+		var out []extension.Moving
+		for _, p := range l.Running() {
+			out = append(out, extension.Moving{Kind: "process", ID: strconv.Itoa(p.ID), What: p.Command, Started: p.Started, State: "running"})
+		}
+		return out
 	}
 }
 
 // ExitTrigger is the kind of the trigger a background process's exit is
-// recorded under: the process's id as the ref, its command beside.
+// recorded under: the process's id as the ref, its command beside, and
+// the call_id of the start call that began it (extra "call") so a front
+// can link the delivered result to that call.
 const ExitTrigger = "background-exit"
 
 // exitDelivery tells the session of a background process that ended on
@@ -106,7 +134,7 @@ func exitDelivery(deliver func(extension.Delivery) error) func(tool.ExitNotice) 
 	return func(n tool.ExitNotice) {
 		_ = deliver(extension.Delivery{
 			Trigger: agentturn.Trigger{Kind: ExitTrigger, Source: "background", Ref: strconv.Itoa(n.ID),
-				Extra: map[string]any{"command": clip(n.Command, 200)}},
+				Extra: map[string]any{"command": clip(n.Command, 200), "call": n.Call}},
 			Header:   exitHeader(n),
 			Payload:  exitPayload(n),
 			MaxBytes: tool.NoticeTail,

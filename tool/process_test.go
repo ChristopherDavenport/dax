@@ -243,3 +243,72 @@ func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// A process's exit notice names the call that started it, so a front can
+// link the delivered result to that call; a start with no call says "".
+func TestAProcessNoticeNamesItsStartCall(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call agenttool.Call
+		want string
+	}{
+		{"the start call", agenttool.Call{ID: "call_7", Args: json.RawMessage(`{"action":"start","command":"sleep 0.6"}`)}, "call_7"},
+		{"no call on the context", agenttool.Call{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pt, ch := exitNotices(t)
+			ctx := t.Context()
+			if tc.call.ID == "" {
+				ctx = context.Background()
+			}
+			if _, err := pt.Execute(ctx, agenttool.Call{ID: tc.call.ID, Args: json.RawMessage(`{"action":"start","command":"sleep 0.6"}`)}); err != nil {
+				t.Fatal(err)
+			}
+			n, ok := noticeWithin(t, ch, 10*time.Second)
+			if !ok {
+				t.Fatal("no notice")
+			}
+			if n.Call != tc.want {
+				t.Errorf("notice names call %q, want %q", n.Call, tc.want)
+			}
+		})
+	}
+}
+
+// A ProcessList gives the processes still running, by id, and drops one
+// that ended on its own or was stopped; unattached, it lists none.
+func TestAProcessListGivesTheRunningProcesses(t *testing.T) {
+	var none *ProcessList
+	if got := none.Running(); got != nil {
+		t.Errorf("nil list = %v", got)
+	}
+	var l ProcessList
+	if got := l.Running(); got != nil {
+		t.Errorf("unattached list = %v", got)
+	}
+	old := startSettle
+	t.Cleanup(func() { startSettle = old })
+	startSettle = 100 * time.Millisecond
+	pt := Process(newWS(t, t.TempDir()), 0, WithList(&l))
+	t.Cleanup(func() { pt.(interface{ Close() error }).Close() })
+	before := time.Now()
+	for _, c := range []string{"sleep 30", "sleep 0.5", "sleep 30"} {
+		if _, err := call(t.Context(), pt, `{"action":"start","command":`+jsonString(c)+`}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := l.Running()
+	if len(got) != 3 || got[0].ID != 1 || got[1].ID != 2 || got[2].ID != 3 || got[0].Command != "sleep 30" || got[0].Started.Before(before) {
+		t.Fatalf("running = %+v", got)
+	}
+	if _, err := call(t.Context(), pt, `{"action":"stop","id":3}`); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for len(l.Running()) != 1 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := l.Running(); len(got) != 1 || got[0].ID != 1 {
+		t.Errorf("after one ended and one stopped, running = %+v", got)
+	}
+}

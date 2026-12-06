@@ -31,6 +31,29 @@ type fakeHerdrSocket struct {
 	path string
 	mu   sync.Mutex
 	got  []herdrRequest
+	// failing is how many more requests of each method answer an error.
+	failing map[string]int
+}
+
+// failNext makes the next n requests of method answer herdr's error.
+func (f *fakeHerdrSocket) failNext(method string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failing == nil {
+		f.failing = map[string]int{}
+	}
+	f.failing[method] += n
+}
+
+// count is how many requests satisfy ok.
+func (f *fakeHerdrSocket) count(ok func(herdrRequest) bool) int {
+	n := 0
+	for _, r := range f.requests() {
+		if ok(r) {
+			n++
+		}
+	}
+	return n
 }
 
 func newFakeHerdrSocket(t *testing.T) *fakeHerdrSocket {
@@ -62,7 +85,15 @@ func newFakeHerdrSocket(t *testing.T) *fakeHerdrSocket {
 				}
 				f.mu.Lock()
 				f.got = append(f.got, r.herdrRequest)
+				refuse := f.failing[r.Method] > 0
+				if refuse {
+					f.failing[r.Method]--
+				}
 				f.mu.Unlock()
+				if refuse {
+					c.Write([]byte(`{"id":"` + r.ID + `","error":{"code":"busy","message":"try later"}}` + "\n"))
+					return
+				}
 				c.Write([]byte(`{"id":"` + r.ID + `","result":{"type":"ok"}}` + "\n"))
 			}()
 		}
@@ -219,6 +250,10 @@ func TestHerdrReportsTheSessionsLifecycle(t *testing.T) {
 	}
 	var seqs []float64
 	for _, r := range reqs {
+		if r.Method == "notification.show" {
+			// A notice carries no seq: it is not a report.
+			continue
+		}
 		seqs = append(seqs, r.Params["seq"].(float64))
 	}
 	for i := 1; i < len(seqs); i++ {

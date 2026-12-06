@@ -54,6 +54,7 @@ func New() extension.Extension {
 			return []agentkit.Option{agentkit.WithTools(tool(env))}, nil
 		},
 		Renderers: func(string) toolview.Renderers { return toolrender.Plan() },
+		Origins:   extension.Harness(Tool),
 	}
 }
 

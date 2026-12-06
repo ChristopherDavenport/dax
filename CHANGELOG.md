@@ -5,6 +5,104 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Dependencies: agentconsole v0.0.26 to v0.0.27, agentturn and its
+  `session`, `front/a2a` and `tools/a2a` modules v0.0.45 to v0.0.46, and
+  openresponses with its `anthropic` and `gemini` providers v0.0.22 to
+  v0.0.23. The terminal client: the `tokens` segment says how much input
+  came from the prompt cache, and the `cache` segment, idle, splits the
+  last request into cached and new input and counts down from when that
+  request was sent rather than when its answer ended; the first ctrl+c
+  keeps the input it holds until the agent has dropped its queue, and a
+  click cancels "ctrl+c again to exit"; the keys screen says that,
+  without the kitty keyboard protocol, Ctrl-Shift-C arrives as Ctrl-C; a
+  call keeps its tool's color while it runs; your own messages sit on a
+  faint band; and a background sub-agent's answer or a process's exit
+  is drawn as its call's row, linked to the call (Ctrl-L jumps between
+  them), not as a message. agentturn: dropping queued input no longer
+  leaves a tool waiting for a steer deaf to the next one, and a remote
+  drop or delivery that meets a bare 404 is an error rather than an
+  agent that offers none. providers/gemini now carries the
+  gorilla/websocket pin for GO-2026-6278 that dax added in v0.0.53.
+- Added: a `colors` block in your config sets the colors the terminal
+  client draws the conversation in: `user`, `agent`, `workspace`,
+  `harness`, `unknown`, `running` and `user_background` (`none` for no
+  band behind your messages), each a color name, an ANSI number or
+  `#rrggbb`; a key left out keeps agentconsole's Solarized default. Your
+  file only.
+- Added: the terminal client colors a call by where its tool acts: the
+  workspace tools (read, write, edit, glob, grep, ls, bash, background) in
+  one color, the agent's own machinery (sub-agents and background_agents,
+  memory, conversation_search, skills, tool_search, exit_plan_mode, A2A
+  peers, read_output) in another, an MCP server's tools as unclassified.
+  New exported `extension.Extension.Origins`, `extension.Origins` and
+  `extension.Harness`, so an extension says where its own tools act.
+- Added: in a herdr pane, dax raises a herdr notice, "dax needs input" with
+  herdr's request sound, each time it starts to wait on you (a question, or
+  a permission), naming the question or the held call; not repeated while
+  it stays blocked, and not raised for a wait that was already there when
+  the pane attached.
+- Docs: the README no longer promises that a herdr restart brings dax's
+  pane back with its session: herdr accepts the resume command dax
+  reports, but restoring a custom integration's pane has not been tried.
+- Fixed: a herdr report that failed (the socket refused it, or it timed
+  out) is sent again after 1s, doubling to 30s, instead of leaving the
+  pane on its old state until the next change; a late event from the
+  session the front has moved off no longer changes the state.
+- Added: a background process's exit names the call that started it.
+  The `background-exit` trigger carries the start call's id as `call`
+  beside `command`, so a front can link the delivered result to the call.
+- Changed: `tool.ExitNotice` gains `Call`, the start call's call_id,
+  which the exit notice carries for that link.
+- Changed: the sub-agent calls read better in the terminal client. A
+  `task` or `explore` row shows its brief's first line and its model
+  when not the default, not the raw JSON; a background start reads
+  `↗ task-3 in background` with its id; `background_agents` lists its
+  jobs as a table (id, state, elapsed) and shows a cancel's outcome.
+  `toolrender.SubAgents` gains the `background_agents` renderer.
+- Changed: the memory tools read better in the terminal client.
+  `memory_save` and `memory_insert` show the entry and its size, with
+  its content when expanded; `memory_patch` shows its -/+ count, with the
+  diff when expanded; `memory_forget` names the entry; `memory_search`
+  shows its query, the scopes and the match count. New exported
+  `toolrender.Memory`, registered by dax-memory.
+- Changed: the skill, skill_manage, tool_search and conversation_search
+  calls read better in the terminal client. `skill` shows the skill's
+  name and the file read, its first line collapsed; `skill_manage` shows
+  its action and the skill's name and size, with the description and
+  instructions when expanded; `tool_search` shows its query or the tools
+  it loads; `conversation_search` shows its query, roles and dates, and
+  its match count. New exported `toolrender.Skills` and
+  `toolrender.ToolSearch`, registered by dax-skills and dax-toolsearch;
+  `conversation_search` is drawn by `toolrender.Memory`.
+- Changed: the background tool's list, output and stop read better in
+  the terminal client. `list` shows its processes as a table (id, state,
+  command); `output` and `stop` show the process's command and the bytes
+  read in the head, and its state with the newest output when collapsed
+  (all of it with ctrl+o).
+- Added: `tool.ProcessList` and `tool.WithList`, a read-only list of
+  the processes a background tool still has running (id, command,
+  start time), for a host that tells the model or the user what is
+  still in motion after the call that started it has scrolled back.
+- Added: the model is told what it has running in the background, in a
+  short hidden note at the end of the input that starts a run (the
+  person's prompt, or a delivery with no run going): a
+  `[Background, still running]` line, then one line for each process
+  and sub-agent still in motion (kind, id, the command or the name and
+  task, start clock time). It is sent only when that set differs from
+  what the last note told, never mid-run and never when nothing runs,
+  so the work stays known after the call that started it scrolls back
+  at the cost of the note's own tokens, without breaking the prompt
+  cache. The note is recorded and not shown in the terminal client.
+  Extensions register their own work with `extension.Env.InMotion` /
+  `extension.ToolEnv.InMotion` (new, with `extension.Moving`);
+  `agent.Session.InMotion` reads it.
+- Added: a `background` status segment for the terminal client: `bg 2`
+  while two background processes or sub-agents are still running,
+  hidden when none is, redrawn as they start and end. Name it in the
+  config's `status.segments`.
+
 ## v0.0.53 - 2026-12-05
 
 - Security: dax requires `github.com/gorilla/websocket` at the commit

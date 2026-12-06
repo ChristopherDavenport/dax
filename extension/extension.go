@@ -24,6 +24,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
@@ -251,6 +252,14 @@ type Extension struct {
 	// useful of. An extension names only its own tools, and two
 	// extensions may not summarize one tool.
 	Summarizers func(dir string) toolview.Summarizers
+
+	// Origins say where each of the extension's tools acts, by tool
+	// name, which the terminal client colors the tool's calls by: a
+	// toolview.Workspace tool acts in the workspace (dax-coding's read,
+	// bash...), a toolview.Harness tool is the agent's own machinery
+	// (sub-agents, memory, skills). A tool no extension names here is
+	// drawn as toolview.Unknown. Two extensions may not name one tool.
+	Origins map[string]toolview.Origin
 }
 
 // PolicyHooks are an extension's hooks in the policy engine's decision
@@ -316,6 +325,10 @@ type ToolEnv struct {
 	// elsewhere, `dax execute`) it is nil, and a tool that wants to
 	// report to the session makes do without. It does not block.
 	Deliver func(Delivery) error
+	// InMotion registers the tools' background work, as Env.InMotion
+	// does. Like Deliver it is set only for tools that run where the
+	// session does, and nil otherwise.
+	InMotion func(list func() []Moving)
 }
 
 // Delivery is an input an extension hands the session on its own time,
@@ -348,6 +361,24 @@ type Delivery struct {
 	// and the session allows at most 65536. Cut at the end: an
 	// extension that wants a tail sends only the tail.
 	MaxBytes int
+}
+
+// Moving is one piece of background work still in motion, as
+// Env.InMotion and ToolEnv.InMotion give it.
+type Moving struct {
+	// Kind is what it is, in a word: process, sub-agent.
+	Kind string
+	// ID is its id, as the tool that started it and lists it names it.
+	ID string
+	// What says what it is in a line: a command, a sub-agent's name and
+	// task. The session cuts it and shows it as a quoted string.
+	What string
+	// Started is when it started; the session shows the clock time,
+	// never an elapsed time, which would change every request.
+	Started time.Time
+	// State is where it is: running, or another word the extension's
+	// own list uses.
+	State string
 }
 
 // Env is the session as an extension's kit options see it.
@@ -522,6 +553,16 @@ type Env interface {
 	// writes to is still open. The functions run once, last registered
 	// first, and should return in seconds.
 	OnClose(fn func())
+	// InMotion registers list as the extension's background work still in
+	// motion: a process still running, a sub-agent still working. The
+	// session calls list as a main-agent run starts and as the status
+	// line is drawn: it tells the model what list gives in a note at the
+	// start of a run, when the set (kind, id, state) differs from what it
+	// last told, so the model knows what it has running after the call
+	// that started it has scrolled back, and counts it in the status
+	// line. list must be cheap, must not block, and must give the same
+	// items while nothing starts, ends or changes state.
+	InMotion(list func() []Moving)
 }
 
 // Renderers are the extensions' renderers for a session rooted at dir,
@@ -564,6 +605,35 @@ func Summarizers(dir string, exts []Extension) (toolview.Summarizers, error) {
 		}
 	}
 	return out, nil
+}
+
+// Origins are the extensions' Origins as the terminal client's
+// classifier (console.WithToolOrigin): a tool's origin, or
+// toolview.Unknown for one no extension names. Two extensions that
+// name one tool are an error.
+func Origins(exts []Extension) (func(name string) toolview.Origin, error) {
+	out := map[string]toolview.Origin{}
+	by := map[string]string{}
+	for _, e := range exts {
+		for name, o := range e.Origins {
+			if by[name] != "" {
+				return nil, fmt.Errorf("extensions %s and %s both say where %s acts", by[name], e.Name, name)
+			}
+			by[name] = e.Name
+			out[name] = o
+		}
+	}
+	return func(name string) toolview.Origin { return out[name] }, nil
+}
+
+// Harness is Origins that call each of names a harness tool, for an
+// extension whose tools are all the agent's own machinery.
+func Harness(names ...string) map[string]toolview.Origin {
+	out := make(map[string]toolview.Origin, len(names))
+	for _, n := range names {
+		out[n] = toolview.Harness
+	}
+	return out
 }
 
 // SecretsOf are the Secrets of exts, in order, each once.

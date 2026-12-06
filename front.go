@@ -64,7 +64,10 @@ type frontInfo struct {
 	Renderers toolview.Renderers
 	// Summarizers say what a collapsed run of quiet calls did: the
 	// extensions' (extension.Summarizers).
-	Summarizers          toolview.Summarizers
+	Summarizers toolview.Summarizers
+	// Origin says where a tool acts, which the terminal client colors
+	// its calls by: the extensions' (extension.Origins).
+	Origin               func(name string) toolview.Origin
 	Provider, Model, Dir string
 	// CacheTTL is cache_ttl, how long Claude keeps the main
 	// conversation's prompt cache ("5m", "1h", empty for five minutes),
@@ -118,6 +121,9 @@ type frontInfo struct {
 	// Status is the terminal client's status line from the user's
 	// config, nil for the client's default line.
 	Status *config.Status
+	// Colors are the conversation's colors from the user's config, nil
+	// for the client's.
+	Colors *config.Colors
 	// UserConfig is the user's config file, which agents_md_budget is
 	// raised in; empty when none is read (--bare).
 	UserConfig string

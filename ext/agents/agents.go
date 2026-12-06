@@ -77,6 +77,7 @@ func New(o Options) extension.Extension {
 			ctx := context.Background()
 			bg := newBackgrounds(env)
 			env.WrapOwned(bg.wrap)
+			env.InMotion(bg.moving)
 			// A call the session's policy asks about inside a
 			// sub-agent is put to whoever answers the task call's
 			// questions, and with nobody to ask the call fails
@@ -102,6 +103,7 @@ func New(o Options) extension.Extension {
 			return append(opts, agentkit.WithTools(bg.control())), nil
 		},
 		Renderers: func(string) toolview.Renderers { return toolrender.SubAgents() },
+		Origins:   extension.Harness("explore", "task", "explore_background", "task_background", ControlTool),
 	}
 }
 
