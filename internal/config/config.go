@@ -102,6 +102,11 @@ type Config struct {
 	// expanded, as Ctrl-R with no row selected does; Ctrl-R still
 	// toggles. Default false: reasoning is shown collapsed.
 	ShowReasoning *bool `json:"show_reasoning,omitempty"`
+	// CoAuthor tells the model to end each git commit message it writes
+	// with a Co-Authored-By trailer naming dax and the session's model.
+	// Default false. Your file only: a repository may not decide what
+	// your commits say.
+	CoAuthor *bool `json:"co_author,omitempty"`
 	// Herdr says whether an interactive session in a herdr pane reports
 	// itself to herdr (state, title, the command that resumes it): auto
 	// (the default) or off. A project may only turn it off.
@@ -1112,7 +1117,7 @@ func (l *Layer) validate() error {
 			{"api_key_env", c.APIKeyEnv != ""}, {"api_key_command", len(c.APIKeyCommand) > 0},
 			{"api_key_login", c.APIKeyLogin != ""}, {"session_header", c.SessionHeader != ""}, {"client_header", c.ClientHeader != ""},
 			{"cache_ttl", c.CacheTTL != ""}, {"subagent_cache_ttl", c.SubagentCacheTTL != ""},
-			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"effort", c.Effort != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
+			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"memory_dir", c.MemoryDir != nil},
 			{"pass_env", len(c.PassEnv) > 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
 			{"pricing_file", c.PricingFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
@@ -2253,6 +2258,7 @@ type Flags struct {
 	ServersWorkspace *string
 	Think, Agents    *bool
 	ShowReasoning    *bool
+	CoAuthor         *bool
 	// AgentsMDGlobal replaces the config's agents_md_global; nil was
 	// not given and empty clears it. A relative path is the working
 	// directory's.
@@ -2285,6 +2291,7 @@ type Settings struct {
 	SubagentCacheTTL    string   // empty: Claude's default, 5m
 	Think               bool
 	ShowReasoning       bool   // the terminal client starts with reasoning expanded
+	CoAuthor            bool   // the model credits dax in a Co-Authored-By trailer on commits
 	Herdr               string // auto or off: report to herdr in a herdr pane
 	Effort              string // the effort Think asks for
 	Agents              bool
@@ -2475,6 +2482,9 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		}
 		if l.ShowReasoning != nil {
 			s.ShowReasoning = *l.ShowReasoning
+		}
+		if l.CoAuthor != nil {
+			s.CoAuthor = *l.CoAuthor
 		}
 		if l.Effort != "" {
 			s.Effort = l.Effort
@@ -2688,6 +2698,9 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	}
 	if f.ShowReasoning != nil {
 		s.ShowReasoning = *f.ShowReasoning
+	}
+	if f.CoAuthor != nil {
+		s.CoAuthor = *f.CoAuthor
 	}
 	if f.Effort != nil {
 		s.Effort = *f.Effort
