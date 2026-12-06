@@ -243,3 +243,34 @@ func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// A process's exit notice names the call that started it, so a front can
+// link the delivered result to that call; a start with no call says "".
+func TestAProcessNoticeNamesItsStartCall(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call agenttool.Call
+		want string
+	}{
+		{"the start call", agenttool.Call{ID: "call_7", Args: json.RawMessage(`{"action":"start","command":"sleep 0.6"}`)}, "call_7"},
+		{"no call on the context", agenttool.Call{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pt, ch := exitNotices(t)
+			ctx := t.Context()
+			if tc.call.ID == "" {
+				ctx = context.Background()
+			}
+			if _, err := pt.Execute(ctx, agenttool.Call{ID: tc.call.ID, Args: json.RawMessage(`{"action":"start","command":"sleep 0.6"}`)}); err != nil {
+				t.Fatal(err)
+			}
+			n, ok := noticeWithin(t, ch, 10*time.Second)
+			if !ok {
+				t.Fatal("no notice")
+			}
+			if n.Call != tc.want {
+				t.Errorf("notice names call %q, want %q", n.Call, tc.want)
+			}
+		})
+	}
+}

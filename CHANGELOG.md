@@ -19,6 +19,37 @@ versions may break flags and the config file.
   out) is sent again after 1s, doubling to 30s, instead of leaving the
   pane on its old state until the next change; a late event from the
   session the front has moved off no longer changes the state.
+- Added: a background process's exit names the call that started it.
+  The `background-exit` trigger carries the start call's id as `call`
+  beside `command`, so a front can link the delivered result to the call.
+- Changed: `tool.ExitNotice` gains `Call`, the start call's call_id,
+  which the exit notice carries for that link.
+- Changed: the sub-agent calls read better in the terminal client. A
+  `task` or `explore` row shows its brief's first line and its model
+  when not the default, not the raw JSON; a background start reads
+  `↗ task-3 in background` with its id; `background_agents` lists its
+  jobs as a table (id, state, elapsed) and shows a cancel's outcome.
+  `toolrender.SubAgents` gains the `background_agents` renderer.
+- Changed: the memory tools read better in the terminal client.
+  `memory_save` and `memory_insert` show the entry and its size, with
+  its content when expanded; `memory_patch` shows its -/+ count, with the
+  diff when expanded; `memory_forget` names the entry; `memory_search`
+  shows its query, the scopes and the match count. New exported
+  `toolrender.Memory`, registered by dax-memory.
+- Changed: the skill, skill_manage, tool_search and conversation_search
+  calls read better in the terminal client. `skill` shows the skill's
+  name and the file read, its first line collapsed; `skill_manage` shows
+  its action and the skill's name and size, with the description and
+  instructions when expanded; `tool_search` shows its query or the tools
+  it loads; `conversation_search` shows its query, roles and dates, and
+  its match count. New exported `toolrender.Skills` and
+  `toolrender.ToolSearch`, registered by dax-skills and dax-toolsearch;
+  `conversation_search` is drawn by `toolrender.Memory`.
+- Changed: the background tool's list, output and stop read better in
+  the terminal client. `list` shows its processes as a table (id, state,
+  command); `output` and `stop` show the process's command and the bytes
+  read in the head, and its state with the newest output when collapsed
+  (all of it with ctrl+o).
 
 ## v0.0.53 - 2026-12-05
 
