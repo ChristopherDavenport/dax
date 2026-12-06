@@ -1792,9 +1792,10 @@ terminal client reports its session to herdr as the agent `dax` (source
   its first prompt;
 - the session's ID and the command that resumes it, `dax` with the flags
   it was started with and `--resume <id>` (no `--trust-mcp`), told again
-  when `/new` or `/resume` moves to another session. When herdr restores
-  the pane after a restart, it runs that command in the pane's directory
-  and the session continues. The command is left out when `dax` is not
+  when `/new` or `/resume` moves to another session. herdr accepts the
+  command, but its native restore is documented for its official
+  integrations, and dax reports as a custom one: whether a herdr restart
+  brings the pane back running it has not been tried. The command is left out when `dax` is not
   on `PATH` as the program that runs (a `go run` build), or when
   `--sessions` is empty, which records nothing to resume.
 

@@ -5,6 +5,12 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Docs: the README no longer promises that a herdr restart brings dax's
+  pane back with its session: herdr accepts the resume command dax
+  reports, but restoring a custom integration's pane has not been tried.
+
 ## v0.0.53 - 2026-12-05
 
 - Security: dax requires `github.com/gorilla/websocket` at the commit
