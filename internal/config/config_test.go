@@ -302,6 +302,8 @@ func TestValidation(t *testing.T) {
 		{"project subagent_model", `{"subagent_model":"x"}`, true, "subagent_model: a project file may only tighten"},
 		{"project think", `{"think":false}`, true, "think: a project file may only tighten"},
 		{"project show_reasoning", `{"show_reasoning":true}`, true, "show_reasoning: a project file may only tighten"},
+		{"unknown herdr", `{"herdr":"on"}`, false, `herdr "on": want auto or off`},
+		{"project herdr auto", `{"herdr":"auto"}`, true, "herdr: a project file may only turn herdr off"},
 		{"project effort", `{"effort":"xhigh"}`, true, "effort: a project file may only tighten"},
 		{"project agents", `{"agents":true}`, true, "agents: a project file may only tighten"},
 		{"project instructions_file", `{"instructions_file":"~/.aws/credentials"}`, true, "instructions_file: a project file may only tighten"},
@@ -1790,5 +1792,32 @@ func TestMCPEventsPrecedenceAndValidation(t *testing.T) {
 		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
 			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.want)
 		}
+	}
+}
+
+// herdr is auto by default; the user's config turns it off, and a
+// project's off holds over the user's auto. A project's auto is refused
+// in Parse (the bad-config table).
+func TestHerdrPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		user, project string
+		want          string
+	}{
+		{"default", `{}`, `{}`, "auto"},
+		{"user off", `{"herdr":"off"}`, `{}`, "off"},
+		{"user auto", `{"herdr":"auto"}`, `{}`, "auto"},
+		{"project off over user auto", `{"herdr":"auto"}`, `{"herdr":"off"}`, "off"},
+		{"project silent under user off", `{"herdr":"off"}`, `{}`, "off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := Resolve([]Layer{parse(t, tc.user, false), parse(t, tc.project, true)}, Flags{}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Herdr != tc.want {
+				t.Fatalf("herdr %q, want %q", s.Herdr, tc.want)
+			}
+		})
 	}
 }
