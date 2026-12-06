@@ -5,6 +5,16 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Dependencies: agentconsole v0.0.27 to v0.0.28. The terminal client:
+  quitting with ctrl+c twice in quick succession while a run goes no
+  longer holds the exit for about seven seconds and warns that a run did
+  not end; and the keys screen's note that Ctrl-Shift-C may arrive as
+  Ctrl-C no longer shows on a terminal that speaks xterm's
+  modifyOtherKeys (the client now asks), nor once a Ctrl-Shift-C has
+  arrived.
+
 ## v0.0.54 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.26 to v0.0.27, agentturn and its
