@@ -1659,7 +1659,14 @@ compactions, denied calls) above the resume command.
 ### The status line
 
 Without a `status` block the client keeps its own line on top: time,
-tokens, cost, model, retry, turn, session. Your config can make it up:
+tokens, cost, model, cache, retry, turn, session. With Claude (the
+`anthropic` provider, or `vertex`'s `claude-` models) the `cache`
+segment shows the prompt cache: `cache warm` while a run goes, then the
+time left of `cache_ttl` (`cache 4m12s`), and `cache cold` once it
+expired, when the next prompt resends the whole context; the line notes
+the expiry once, and in a herdr pane herdr raises a notice. Other
+providers promise no cache window, so it stays hidden. Your config can
+make the line up:
 
 ```json
 "status": {
@@ -1674,7 +1681,7 @@ tokens, cost, model, retry, turn, session. Your config can make it up:
 - `style`: `plain` (the default) or `powerline`, which needs a font
   with the powerline glyphs.
 - `segments`, in order: the client's own (`time`, `tokens`, `cost`,
-  `model`, `context`, `retry`, `turn`, `session`, `verified`,
+  `model`, `cache`, `context`, `retry`, `turn`, `session`, `verified`,
   `stopped`) and dax's: `user` (you@host, on black), `dir` (the
   workspace's root on blue, your home as `~` when the tools act here),
   `git` (the branch, with ± when the tree is dirty, green when clean and
@@ -1706,10 +1713,10 @@ short body under it:
 |---|---|---|---|
 | `edit` | the path, the lines it adds and removes (`+3 −1`) | the change as a diff, up to 8 lines | the whole diff |
 | `write` | the path and the content's lines | the content's first 8 lines, as added | the content |
-| `bash` | `$` and the command's first line, its timeout if set | how many lines it printed; a failure's exit status and last 3 lines | the whole output and the exit status |
+| `bash` | `$` and the command's first line, its timeout if set; while it runs, how long it has run and its limit (`· 12s / 2m`) | how many lines it printed; a failure's exit status and last 3 lines | the whole output and the exit status |
 | `read` | the path and the lines it read (`a.go:120-199`), those asked for until it has, and the path alone for a whole file | what it read, numbered, when that is a part of the file of at most 20 lines; otherwise how many lines, with `whole file` when it read all of it | the output |
 | `grep`, `glob`, `ls` | the pattern or directory, where and how | the matches and files, the files or the entries counted | the output |
-| `explore`, `task` | the brief's first line, `fork` and `main model` when set | the report's first 2 lines | the report |
+| `explore`, `task` | the brief's first line, `fork` and `main model` when set, and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
 
 The code in a diff, in what a write wrote and in a short read is drawn in
 its language's colors, which the file's name says.
@@ -1724,7 +1731,7 @@ drawn as the client draws any call, its name and arguments.
 | key | |
 |---|---|
 | Enter | send a prompt, or steer the run in flight |
-| Ctrl-C | copy the selection when one is drawn; otherwise abort the run, quit when idle (a second one quits at once) |
+| Ctrl-C | copy the selection when one is drawn; otherwise, with anything in flight, cancel: abort the run and drop the input queued on the agent, saying `ctrl+c again to exit`; a second one exits. Idle, it exits |
 | `a` / `A` | approve the permission asked and grant the rule dax offers beside it for the session / keep it for the project, which asks you to confirm with Enter (see [Yes, always](#yes-always)) |
 | `y` / `n` / `s` | approve / refuse the permission asked and let the run go on / refuse it and stop the run; `n` and `s` then take an optional reason and Enter. A refusal is told to the model in the REPL's words, not to get the same result another way and to say so if it is still needed, with your reason after. A panel takes no answer for half a second after it opens, so a `y` typed in the middle of a line is not an approval |
 | `y` / `a` / `n` | on a question: allow, allow with a note, refuse with an optional reason; the note or the reason is typed, then Enter |

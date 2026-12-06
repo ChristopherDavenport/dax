@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/render"
+	"github.com/ChristopherDavenport/dax/tool"
 )
 
 // tuiFront is the terminal client, agentconsole: a view of the
@@ -249,7 +251,7 @@ func (f *tuiFront) Run(ctx context.Context, sess *agent.Session) error {
 	hh := herdrFor(f.info.Herdr, f.info.Name, f.info.Args, f.info.Recording, sess)
 	defer hh.Close()
 	for {
-		next, err := f.session(ctx, sess)
+		next, err := f.session(ctx, sess, hh)
 		if next == nil {
 			return err
 		}
@@ -260,8 +262,9 @@ func (f *tuiFront) Run(ctx context.Context, sess *agent.Session) error {
 }
 
 // session runs the client over sess until the user leaves, or a
-// command opens another session, which it returns.
-func (f *tuiFront) session(ctx context.Context, sess *agent.Session) (*agent.Session, error) {
+// command opens another session, which it returns. hh is the herdr
+// host, nil outside a herdr pane.
+func (f *tuiFront) session(ctx context.Context, sess *agent.Session, hh *herdrHost) (*agent.Session, error) {
 	rec, err := client.RecordOf(sess.Recorder())
 	if err != nil {
 		return nil, err
@@ -275,10 +278,14 @@ func (f *tuiFront) session(ctx context.Context, sess *agent.Session) (*agent.Ses
 	if f.info.ShowReasoning {
 		opts = append(opts, console.WithReasoningShown())
 	}
+	// The status line is the config's, else the client's default (the
+	// zero line), with the provider's prompt-cache TTL for its cache
+	// segment, and, in a herdr pane, a notice there when it expires.
 	var redraw func()
+	var line console.StatusLine
 	if f.info.Status != nil {
 		h := newStatus(f.info, sess)
-		opts = append(opts, console.WithStatus(h.line()))
+		line = h.line()
 		redraw = h.redraw
 		if f.info.Status.Shows("git") || f.info.Status.Shows("mode") {
 			sctx, stop := context.WithCancel(ctx)
@@ -286,6 +293,13 @@ func (f *tuiFront) session(ctx context.Context, sess *agent.Session) (*agent.Ses
 			go h.run(sctx)
 		}
 	}
+	line.CacheTTL = cacheTTL(f.info.Provider, f.info.CacheTTL)
+	line.CacheExpired = cacheExpired(hh)
+	opts = append(opts, console.WithStatus(line))
+	// A running bash call shows its limit beside the time it has run,
+	// and the terminal's title says which session this is and what it
+	// does.
+	opts = append(opts, console.WithCallTimeout(callTimeout), console.WithTitle(terminalTitle(f.info.Name, sess.Name)))
 	// The panel offers "yes, always" where dax offers a grant (a for the
 	// session, A kept for the project), and the grant is made before
 	// the answers resume the run.
@@ -804,5 +818,49 @@ func (f *tuiFront) Abandon() {
 	defer f.mu.Unlock()
 	for _, l := range f.log {
 		fmt.Fprintln(w, view.Clean(l))
+	}
+}
+
+// callTimeout is console.WithCallTimeout: a bash call's limit, its
+// timeout_seconds or bash's default, and 0, no limit shown, for any
+// other tool or arguments that do not decode.
+func callTimeout(c view.Call) time.Duration {
+	if c.Name != "bash" {
+		return 0
+	}
+	var args tool.BashArgs
+	if json.Unmarshal([]byte(c.Args), &args) != nil {
+		return 0
+	}
+	return args.Limit()
+}
+
+// titleIDRunes is how much of a session's ID the terminal's title
+// shows when the session has no name.
+const titleIDRunes = 8
+
+// terminalTitle is console.WithTitle: "dax · <session> · <state>", the
+// session its name (/name), else the start of its ID. In a herdr pane
+// herdr's own title (herdr.go) is the pane's label in herdr, a report
+// of its own; this is the terminal's title, which a tab or another
+// multiplexer shows, so the two do not meet.
+func terminalTitle(program string, name func() string) func(console.Title) string {
+	return func(t console.Title) string {
+		s := name()
+		if s == "" {
+			s = t.Session
+			if r := []rune(s); len(r) > titleIDRunes {
+				s = string(r[:titleIDRunes])
+			}
+		}
+		s = clipTitle(s)
+		parts := []string{program}
+		if s != "" {
+			parts = append(parts, s)
+		}
+		if t.State != "" {
+			parts = append(parts, string(t.State))
+		}
+		return strings.Join(parts, " · ")
 	}
 }

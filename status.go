@@ -6,6 +6,7 @@ import (
 	"os/user"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/console"
 	"github.com/ChristopherDavenport/agentconsole/view"
@@ -209,4 +210,50 @@ func tildeHome(dir string, here bool) string {
 		return "~" + string(os.PathSeparator) + rest
 	}
 	return dir
+}
+
+// cacheTTL is console.StatusLine.CacheTTL for the session's provider:
+// how long the provider keeps a model's prompt cache after the last
+// request that read or wrote it, which the cache segment counts down.
+// Claude, on anthropic or on vertex (its claude- models), keeps it for
+// cache_ttl, five minutes unless the config says "1h"; any other model
+// gets 0, which hides the segment, since no other provider promises a
+// window (OpenAI's automatic cache is kept five to ten minutes, as load
+// allows). Every Claude model gets the main conversation's TTL: the
+// line is the main conversation's, and subagent_cache_ttl is only the
+// sub-agents' own prefixes.
+func cacheTTL(provider, ttl string) func(model string) time.Duration {
+	d := 5 * time.Minute
+	if ttl == "1h" {
+		d = time.Hour
+	}
+	switch provider {
+	case "anthropic":
+		return func(string) time.Duration { return d }
+	case "vertex":
+		return func(model string) time.Duration {
+			if strings.HasPrefix(model, "claude-") {
+				return d
+			}
+			return 0
+		}
+	}
+	return nil
+}
+
+// Herdr's notice when the prompt cache expires while the client is
+// idle (console.StatusLine.CacheExpired).
+const (
+	cacheExpiredTitle = "prompt cache expired"
+	cacheExpiredBody  = "the next prompt resends the whole context"
+)
+
+// cacheExpired is console.StatusLine.CacheExpired: in a herdr pane, a
+// notice there, for a person looking at another pane; nil, which asks
+// for nothing, outside one. The client calls it once an expiry.
+func cacheExpired(hh *herdrHost) func() {
+	if hh == nil {
+		return nil
+	}
+	return func() { hh.Notify(cacheExpiredTitle, cacheExpiredBody) }
 }
