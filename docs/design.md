@@ -1031,22 +1031,26 @@ on resume would need the record to say which tool results were
 background starts, which package `agent` cannot read without naming a
 tool, or a job record of its own; neither is built.
 
-What is still in motion is told to the model on every request, not
-once: an extension registers a list with `Env.InMotion`
-(`ToolEnv.InMotion` for an execution tool), and the session's last
-instructions part, `background` (`agent/background.go`), lists each
-item's kind, id, what it is (quoted, one line, cut), clock start time and
-state. dax-coding lists its running processes (`tool.ProcessList`),
-dax-agents its running sub-agents. The part is left out when nothing is
-in motion; it survives scroll-back and compaction, and the record
-writes each new text as a config delta. It holds no elapsed time, so its
-bytes change only when work starts, ends or changes state; but
-instructions head the request, so each such change costs the provider's
-cached prefix of the transcript once. agentkit has no per-request
-trailing input the record keeps (a `BeforeModelCall` that appends to the
-input costs the call its request hash), which would make a change cost
-only the block's own tokens. A process under an executor elsewhere is
-not listed (`ToolEnv.InMotion` is nil there).
+What is still in motion is told to the model in a short note, when it
+changes, not on every request: an extension registers a list with
+`Env.InMotion` (`ToolEnv.InMotion` for an execution tool), dax-coding
+its running processes (`tool.ProcessList`), dax-agents its running
+sub-agents. When a run starts (`Session.Prompt`, or a `Deliver` or
+`Accept` with no run going and no call waiting on a person: every
+front's input and every delivery passes there) and the set in motion,
+each item's kind, id and state, differs from what the last note told,
+the session appends one hidden item (`agentturn.Hidden`) to that input
+(`agent/background.go`): `[Background, still running]` and a line for
+each item, kind, id, what it is (quoted, one line, cut to 80 runes),
+clock start time, and its state when not running. It is hidden rather
+than marked with provenance because it is the session's own notice, not
+text composed from a file. Being the input's last item it costs only its
+own tokens and keeps the provider's cached prefix, and being recorded it
+keeps the request hash. No note is added mid-run (a steer), and none
+when nothing is in motion, since each end is delivered as a message.
+Whether the last note was compacted away is not tracked: the set is
+told again only when it changes. A process under an executor elsewhere
+is not listed (`ToolEnv.InMotion` is nil there).
 
 ### Events from an MCP server
 

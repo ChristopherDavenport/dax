@@ -121,7 +121,7 @@ func (h *statusHost) modeSegment() console.Segment {
 
 // backgroundSegment is the count of background work in motion, the
 // processes and sub-agents the session lists for the model
-// (agent.PartBackground): "bg 2", cyan unless the config colors it, and
+// (agent.Session.InMotion, what the background note tells the model): "bg 2", cyan unless the config colors it, and
 // nothing when none is.
 func (h *statusHost) backgroundSegment() console.Segment {
 	n := len(h.sess.InMotion())

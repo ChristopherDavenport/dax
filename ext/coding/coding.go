@@ -100,7 +100,7 @@ func New(maxRead int64) extension.Extension {
 }
 
 // running lists l's processes as work in motion, for the session's
-// background block and status line.
+// background note and status line.
 func running(l *tool.ProcessList) func() []extension.Moving {
 	return func() []extension.Moving {
 		var out []extension.Moving

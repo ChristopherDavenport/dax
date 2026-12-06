@@ -547,14 +547,13 @@ type Env interface {
 	OnClose(fn func())
 	// InMotion registers list as the extension's background work still in
 	// motion: a process still running, a sub-agent still working. The
-	// session calls list for every main-agent request and as the status
-	// line is drawn, lists what it gives in the instructions' background
-	// block, so the model knows what it has running after the call that
-	// started it has scrolled back or been compacted away, and counts it in
-	// the status line. list must be cheap, must not block, and must give the
-	// same items while nothing starts, ends or changes state: the block's
-	// text changes only then, since a change busts the provider's prompt
-	// cache.
+	// session calls list as a main-agent run starts and as the status
+	// line is drawn: it tells the model what list gives in a note at the
+	// start of a run, when the set (kind, id, state) differs from what it
+	// last told, so the model knows what it has running after the call
+	// that started it has scrolled back, and counts it in the status
+	// line. list must be cheap, must not block, and must give the same
+	// items while nothing starts, ends or changes state.
 	InMotion(list func() []Moving)
 }
 

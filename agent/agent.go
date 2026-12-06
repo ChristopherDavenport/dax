@@ -575,6 +575,9 @@ type Session struct {
 	// the order they did.
 	inMotionMu sync.Mutex
 	inMotion   []func() []extension.Moving
+	// told is the set in motion the last background note told
+	// (movingKey), under inMotionMu; empty for none.
+	told string
 
 	ag     *agentturn.Agent  // the one agent
 	ctl    *agentkit.Control // the kit's control of it, which the session's own delegates to
@@ -1058,8 +1061,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			return agentkit.PartRender{Text: oneShotLine}, nil
 		}))
 	}
-	// Last of the parts: see PartBackground. Empty, it is left out.
-	kopts = append(kopts, agentkit.WithPart(PartBackground, "dax", s.backgroundPart))
 	if m != nil {
 		kopts = append(kopts, agentkit.WithBeforeTurn(m.beforeTurn))
 	}
