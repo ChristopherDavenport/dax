@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.55 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.27 to v0.0.28. The terminal client:
   quitting with ctrl+c twice in quick succession while a run goes no
