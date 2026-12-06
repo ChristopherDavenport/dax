@@ -50,6 +50,27 @@ versions may break flags and the config file.
   command); `output` and `stop` show the process's command and the bytes
   read in the head, and its state with the newest output when collapsed
   (all of it with ctrl+o).
+- Added: `tool.ProcessList` and `tool.WithList`, a read-only list of
+  the processes a background tool still has running (id, command,
+  start time), for a host that tells the model or the user what is
+  still in motion after the call that started it has scrolled back.
+- Added: the model is told what it has running in the background, in a
+  short hidden note at the end of the input that starts a run (the
+  person's prompt, or a delivery with no run going): a
+  `[Background, still running]` line, then one line for each process
+  and sub-agent still in motion (kind, id, the command or the name and
+  task, start clock time). It is sent only when that set differs from
+  what the last note told, never mid-run and never when nothing runs,
+  so the work stays known after the call that started it scrolls back
+  at the cost of the note's own tokens, without breaking the prompt
+  cache. The note is recorded and not shown in the terminal client.
+  Extensions register their own work with `extension.Env.InMotion` /
+  `extension.ToolEnv.InMotion` (new, with `extension.Moving`);
+  `agent.Session.InMotion` reads it.
+- Added: a `background` status segment for the terminal client: `bg 2`
+  while two background processes or sub-agents are still running,
+  hidden when none is, redrawn as they start and end. Name it in the
+  config's `status.segments`.
 
 ## v0.0.53 - 2026-12-05
 

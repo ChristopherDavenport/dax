@@ -287,7 +287,7 @@ func (f *tuiFront) session(ctx context.Context, sess *agent.Session, hh *herdrHo
 		h := newStatus(f.info, sess)
 		line = h.line()
 		redraw = h.redraw
-		if f.info.Status.Shows("git") || f.info.Status.Shows("mode") {
+		if f.info.Status.Shows("git") || f.info.Status.Shows("mode") || f.info.Status.Shows("background") {
 			sctx, stop := context.WithCancel(ctx)
 			defer stop()
 			go h.run(sctx)

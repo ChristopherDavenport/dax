@@ -65,6 +65,11 @@ func New(maxRead int64) extension.Extension {
 			if e.Deliver != nil {
 				proc = append(proc, tool.WithExitNotice(exitDelivery(e.Deliver)))
 			}
+			if e.InMotion != nil {
+				l := &tool.ProcessList{}
+				proc = append(proc, tool.WithList(l))
+				e.InMotion(running(l))
+			}
 			return tool.BuiltinsWith(e.Files, maxRead, proc)
 		},
 		ReadOnly: []string{"read", "glob", "grep", "ls", "bash"},
@@ -91,6 +96,18 @@ func New(maxRead int64) extension.Extension {
 		Instructions:  instructions,
 		Renderers:     toolrender.Renderers,
 		Summarizers:   toolrender.Summarizers,
+	}
+}
+
+// running lists l's processes as work in motion, for the session's
+// background note and status line.
+func running(l *tool.ProcessList) func() []extension.Moving {
+	return func() []extension.Moving {
+		var out []extension.Moving
+		for _, p := range l.Running() {
+			out = append(out, extension.Moving{Kind: "process", ID: strconv.Itoa(p.ID), What: p.Command, Started: p.Started, State: "running"})
+		}
+		return out
 	}
 }
 

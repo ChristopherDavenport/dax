@@ -539,3 +539,5 @@ func (e *sessionEnv) OnClose(fn func()) {
 	defer e.s.closeMu.Unlock()
 	e.s.onClose = append(e.s.onClose, fn)
 }
+
+func (e *sessionEnv) InMotion(list func() []extension.Moving) { e.s.track(list) }

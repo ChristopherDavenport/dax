@@ -1692,7 +1692,9 @@ make the line up:
   executor's or the served workspace's line, or `here`; shown there,
   it is no longer printed before the client takes the screen) and
   `mode` (the permission mode, with the one waiting for the run's next
-  turn, `default → acceptEdits`). `model`
+  turn, `default → acceptEdits`) and `background` (the count of
+  background processes and sub-agents still running, `bg 2`, cyan;
+  hidden when none is). `model`
   names the model dax runs next, and `context` divides by the window
   dax believes that model has.
 - `colors`, by segment: a color (`black`, `red`, `green`, `yellow`,

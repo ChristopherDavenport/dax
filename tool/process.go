@@ -95,6 +95,60 @@ func WithExitNotice(fn func(ExitNotice)) ProcessOption {
 	return func(p *processes) { p.notice = fn }
 }
 
+// WithList attaches l to the tool, so l reads the processes it holds.
+// One list is attached to one tool; attaching it to a second moves it.
+func WithList(l *ProcessList) ProcessOption {
+	return func(p *processes) {
+		l.mu.Lock()
+		l.p = p
+		l.mu.Unlock()
+	}
+}
+
+// ProcessInfo is one background process as a ProcessList gives it.
+type ProcessInfo struct {
+	// ID is the process's id, as start and list give it.
+	ID int
+	// Command is the command line the model started, whole.
+	Command string
+	// Started is when it started.
+	Started time.Time
+}
+
+// ProcessList reads, and only reads, the processes a background tool
+// holds (WithList), for the host that tells the model, request by
+// request, what it still has running, and for a status line: the
+// call that started a process scrolls back, or is compacted away, while
+// it runs. The zero value lists nothing until it is attached.
+type ProcessList struct {
+	mu sync.Mutex
+	p  *processes
+}
+
+// Running is the processes still running, by id: not one that ended,
+// was stopped or was ended by the tool's close.
+func (l *ProcessList) Running() []ProcessInfo {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	p := l.p
+	l.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	var out []ProcessInfo
+	for _, r := range p.byID {
+		if !r.exited() {
+			out = append(out, ProcessInfo{ID: r.id, Command: r.command, Started: r.started})
+		}
+	}
+	p.mu.Unlock()
+	slices.SortFunc(out, func(a, b ProcessInfo) int { return a.ID - b.ID })
+	return out
+}
+
 // Process returns the background tool over f's workspace, which must be a
 // workspace.Starter for start. A start is decided as a bash call of its
 // command (the same analysis, the same rules and the same stamp), and

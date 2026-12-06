@@ -109,7 +109,17 @@ func (s *Session) Prompt(ctx context.Context, items ...openresponses.Item) (*age
 	for _, p := range pending {
 		outs = append(outs, answerOf(p))
 	}
-	return s.ctl.Prompt(ctx, append(outs, items...)...)
+	outs = append(outs, items...)
+	// The background note goes last, so the cached prefix holds.
+	note, told := s.backgroundNote(ctx)
+	if note != nil {
+		outs = append(outs, note)
+	}
+	end, err := s.ctl.Prompt(ctx, outs...)
+	if err == nil || end != nil {
+		told()
+	}
+	return end, err
 }
 
 // Resume implements agentturn.Control: the answers go through the
@@ -169,7 +179,12 @@ func (s *Session) Queue(ctx context.Context, mode agentturn.QueueMode, items ...
 // the policy held. A view steers through it without waiting for the
 // next prompt.
 func (s *Session) Deliver(ctx context.Context, items ...openresponses.Item) (bool, *agentturn.RunEnd, error) {
-	return s.ctl.Deliver(ctx, items...)
+	items, told := s.withNote(ctx, items)
+	started, end, err := s.ctl.Deliver(ctx, items...)
+	if err == nil || end != nil {
+		told()
+	}
+	return started, end, err
 }
 
 // Accept implements agentturn.Accepter: Deliver in two steps, returning
@@ -178,7 +193,25 @@ func (s *Session) Deliver(ctx context.Context, items ...openresponses.Item) (boo
 // client.Direct sends a steer through it). The run it may start goes on
 // ctx's values without its cancellation, and only Abort ends it.
 func (s *Session) Accept(ctx context.Context, items ...openresponses.Item) (*agentturn.Delivery, error) {
-	return s.ctl.Accept(ctx, items...)
+	items, told := s.withNote(ctx, items)
+	d, err := s.ctl.Accept(ctx, items...)
+	if err == nil {
+		told()
+	}
+	return d, err
+}
+
+// withNote is items with the background note last when they start a
+// run: with one going they steer it, and a steer adds no note.
+func (s *Session) withNote(ctx context.Context, items []openresponses.Item) ([]openresponses.Item, func()) {
+	if !s.idle() {
+		return items, func() {}
+	}
+	note, told := s.backgroundNote(ctx)
+	if note == nil {
+		return items, told
+	}
+	return append(slices.Clone(items), note), told
 }
 
 var (
