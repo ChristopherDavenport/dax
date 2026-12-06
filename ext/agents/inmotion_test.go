@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"testing"
 
 	"github.com/ChristopherDavenport/agentturn"
@@ -14,7 +15,7 @@ func TestInMotionListsTheRunningJobs(t *testing.T) {
 		t.Errorf("idle = %+v", got)
 	}
 	for _, c := range []struct{ name, call, task string }{{"explore", "c1", "find x"}, {"task", "c2", "fix y"}, {"explore", "c3", "find z"}} {
-		if _, err := b.reserve(c.name, c.call, c.task); err != nil {
+		if _, err := b.reserve(context.Background(), c.name, c.call, c.task); err != nil {
 			t.Fatal(err)
 		}
 	}
