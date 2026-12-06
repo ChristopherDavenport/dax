@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/ChristopherDavenport/agentkit"
 	"strings"
 	"testing"
 
@@ -33,22 +34,22 @@ func leaky() extension.Extension {
 	}}
 }
 
-// keptBlob is the hash the session's dax.output_kept entry names, "" for
+// keptBlob is the hash the session's agentkit.output_kept entry names, "" for
 // none.
 func keptBlob(t *testing.T, s *agentsession.Session) string {
 	t.Helper()
 	for _, e := range s.Entries() {
 		c, ok := e.(*agentsession.CustomEntry)
-		if !ok || c.NS != outputKeptNS {
+		if !ok || c.NS != agentkit.OutputKeptNS {
 			continue
 		}
-		var k outputKept
+		var k agentkit.OutputKept
 		if err := json.Unmarshal(c.Data, &k); err != nil {
 			t.Fatal(err)
 		}
 		hash, ok := strings.CutPrefix(k.Blob, "sidecar:")
 		if !ok || !agentsession.ValidHash(hash) {
-			t.Fatalf("dax.output_kept names %q", k.Blob)
+			t.Fatalf("agentkit.output_kept names %q", k.Blob)
 		}
 		return hash
 	}
@@ -125,7 +126,7 @@ func TestAKeptOutputIsPublishedOnlyRedacted(t *testing.T) {
 	}
 	redHash := keptBlob(t, red)
 	if redHash == "" || redHash == origHash {
-		t.Fatalf("the redaction's dax.output_kept names %q, the original %q", redHash, origHash)
+		t.Fatalf("the redaction's agentkit.output_kept names %q, the original %q", redHash, origHash)
 	}
 	whole, _, err := agentsession.ReadSessionBlob(ctx, st, sr.Redaction, redHash)
 	if err != nil || bytes.Contains(whole, []byte(keptSecret)) || !bytes.Contains(whole, []byte("aws_key [REDACTED")) {

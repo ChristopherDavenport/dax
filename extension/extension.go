@@ -510,10 +510,6 @@ type Env interface {
 	// It holds back no other source. dax-toolsearch gives it to the
 	// kit.
 	DeferMCP(source string, tools []agenttool.Tool) bool
-	// ToolOutput is the whole of a tool result the session cut to its
-	// cap, by the output id the cut result names (out_<hex>): only an
-	// output this session kept.
-	ToolOutput(ctx context.Context, ref string) ([]byte, error)
 	// Deliver hands the session an input that arrives on its own time
 	// (see Delivery): the answer of a sub-agent the model started and
 	// went on without, say. It returns once the delivery is queued for

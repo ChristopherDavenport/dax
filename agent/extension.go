@@ -403,11 +403,6 @@ func (e *sessionEnv) capped(ts []agenttool.Tool) []agenttool.Tool {
 	return out
 }
 
-// ToolOutput implements extension.Env.
-func (e *sessionEnv) ToolOutput(ctx context.Context, ref string) ([]byte, error) {
-	return e.s.ToolOutput(ctx, ref)
-}
-
 func (e *sessionEnv) ToolEnv() extension.ToolEnv      { return e.te }
 func (e *sessionEnv) Name() string                    { return e.s.opts.Name }
 func (e *sessionEnv) HostEnv() []string               { return slices.Clone(e.s.env) }
