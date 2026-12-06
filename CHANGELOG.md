@@ -7,6 +7,24 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Dependencies: agentconsole v0.0.26 to v0.0.27, agentturn and its
+  `session`, `front/a2a` and `tools/a2a` modules v0.0.45 to v0.0.46, and
+  openresponses with its `anthropic` and `gemini` providers v0.0.22 to
+  v0.0.23. The terminal client: the `tokens` segment says how much input
+  came from the prompt cache, and the `cache` segment, idle, splits the
+  last request into cached and new input and counts down from when that
+  request was sent rather than when its answer ended; the first ctrl+c
+  keeps the input it holds until the agent has dropped its queue, and a
+  click cancels "ctrl+c again to exit"; the keys screen says that,
+  without the kitty keyboard protocol, Ctrl-Shift-C arrives as Ctrl-C; a
+  call keeps its tool's color while it runs; your own messages sit on a
+  faint band; and a background sub-agent's answer or a process's exit
+  is drawn as its call's row, linked to the call (Ctrl-L jumps between
+  them), not as a message. agentturn: dropping queued input no longer
+  leaves a tool waiting for a steer deaf to the next one, and a remote
+  drop or delivery that meets a bare 404 is an error rather than an
+  agent that offers none. providers/gemini now carries the
+  gorilla/websocket pin for GO-2026-6278 that dax added in v0.0.53.
 - Added: a `colors` block in your config sets the colors the terminal
   client draws the conversation in: `user`, `agent`, `workspace`,
   `harness`, `unknown`, `running` and `user_background` (`none` for no
