@@ -250,6 +250,10 @@ func TestHerdrReportsTheSessionsLifecycle(t *testing.T) {
 	}
 	var seqs []float64
 	for _, r := range reqs {
+		if r.Method == "notification.show" {
+			// A notice carries no seq: it is not a report.
+			continue
+		}
 		seqs = append(seqs, r.Params["seq"].(float64))
 	}
 	for i := 1; i < len(seqs); i++ {

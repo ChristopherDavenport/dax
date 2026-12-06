@@ -7,6 +7,11 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: in a herdr pane, dax raises a herdr notice, "dax needs input" with
+  herdr's request sound, each time it starts to wait on you (a question, or
+  a permission), naming the question or the held call; not repeated while
+  it stays blocked, and not raised for a wait that was already there when
+  the pane attached.
 - Docs: the README no longer promises that a herdr restart brings dax's
   pane back with its session: herdr accepts the resume command dax
   reports, but restoring a custom integration's pane has not been tried.

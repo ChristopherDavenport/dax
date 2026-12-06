@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -65,6 +66,9 @@ type herdrHost struct {
 	state     herdr.State
 	message   string
 	questions int
+	// notice is the body of a "dax needs input" notice the state's entry
+	// into blocked owes, empty when none is owed; the sender sends it once.
+	notice string
 	// sent is what herdr was last told.
 	sent struct {
 		state         herdr.State
@@ -130,6 +134,7 @@ func (h *herdrHost) event(sess herdrSession, ev agentturn.Event) error {
 		h.mu.Unlock()
 		return nil
 	}
+	prev, why := h.state, ""
 	switch e := ev.(type) {
 	case *agentturn.RunStart:
 		h.state, h.message, h.questions = herdr.Working, "", 0
@@ -138,6 +143,7 @@ func (h *herdrHost) event(sess herdrSession, ev agentturn.Event) error {
 	case *agentturn.Question:
 		h.questions++
 		h.state, h.message = herdr.Blocked, "a question waits"
+		why = e.Elicitation.Message
 	case *agentturn.QuestionClosed:
 		if h.questions > 0 {
 			h.questions--
@@ -150,10 +156,18 @@ func (h *herdrHost) event(sess herdrSession, ev agentturn.Event) error {
 		h.state, h.message = herdr.Idle, ""
 		if e.Reason == agentturn.ReasonInputRequired {
 			h.state, h.message = herdr.Blocked, "a permission waits"
+			if len(e.Pending) > 0 && e.Pending[0].Call != nil {
+				why = e.Pending[0].Call.Name
+			}
 		}
 	default:
 		h.mu.Unlock()
 		return nil
+	}
+	// Entering blocked from another state owes the person a notice; staying
+	// blocked, or starting in it at follow, does not.
+	if h.state == herdr.Blocked && prev != herdr.Blocked {
+		h.notice = noticeBody(why, h.message)
 	}
 	h.mu.Unlock()
 	h.poke()
@@ -212,7 +226,8 @@ func (h *herdrHost) run() {
 // through; what failed is tried again by the next send.
 func (h *herdrHost) send() bool {
 	h.mu.Lock()
-	sess, state, message := h.sess, h.state, h.message
+	sess, state, message, notice := h.sess, h.state, h.message, h.notice
+	h.notice = ""
 	h.mu.Unlock()
 	ctx := context.Background()
 	id := sess.ID()
@@ -236,7 +251,27 @@ func (h *herdrHost) send() bool {
 			ok = false
 		}
 	}
+	if notice != "" {
+		h.Notify("dax needs input", notice)
+	}
 	return ok
+}
+
+// noticeRunes bounds the body of a notice.
+const noticeRunes = 80
+
+// noticeBody is the body of a "dax needs input" notice: why, the question's
+// text or the held call's name, as one clean line clipped to noticeRunes;
+// fallback (what the state says) when why is empty.
+func noticeBody(why, fallback string) string {
+	s := strings.TrimSpace(view.CleanLine(why))
+	if s == "" {
+		return fallback
+	}
+	if r := []rune(s); len(r) > noticeRunes {
+		return string(r[:noticeRunes-1]) + "…"
+	}
+	return s
 }
 
 // Notify raises a notice in herdr, for what the person should see while
