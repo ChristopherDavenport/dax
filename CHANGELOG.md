@@ -15,6 +15,14 @@ versions may break flags and the config file.
   session stopped wait for an answer". The session now releases such
   calls itself, at the run's end and on the next prompt, and that
   prompt steers the released run.
+- Fixed: a bash command with a here-document (`git commit -F - <<'EOF'`,
+  `python3 - <<'PY'`) is no longer refused as "bash call could not be
+  evaluated: unterminated quote in command" when its body holds an
+  apostrophe or an odd number of quotes. The body is read as data, not
+  as shell: a quote in it opens no string. Its lines are still parts a
+  deny or ask rule can name, so a rule for `rm` reaches
+  `bash <<EOF … rm … EOF`, and a command with a here-document still
+  asks, as before.
 
 ## v0.0.55 - 2026-12-06
 
