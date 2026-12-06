@@ -17,6 +17,21 @@ versions may break flags and the config file.
   session, so herdr reopens it when it restores the pane after a
   restart. The new `herdr` config field (`auto`, the default, or `off`)
   turns it off; a project may only say `off`.
+- Added: with Claude (the anthropic provider, or vertex's `claude-`
+  models), the terminal client's status line shows the prompt cache:
+  "cache warm" while a run goes, then the time left of `cache_ttl` (5
+  minutes, or an hour), and "cache cold" once it expired, when the next
+  prompt resends the whole context. In a herdr pane, the expiry also
+  raises a herdr notice. Other providers promise no window, so the
+  segment stays hidden.
+- Added: a running bash call shows how long it has run and its limit,
+  its `timeout_seconds` or the default two minutes (`· 12s / 2m`).
+- Added: the terminal client sets the terminal's title to `dax ·
+  <session> · <state>`, the session's name or the start of its ID and
+  idle, working, waiting, stopped or error, so a tab or a multiplexer's
+  pane shows it. herdr's own pane title is reported as before.
+- Changed: `tool.BashArgs.Limit` is how long a bash command may run, its
+  timeout or the default, which the terminal client shows.
 
 ## v0.0.51 - 2026-12-05
 

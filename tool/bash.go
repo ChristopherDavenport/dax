@@ -43,6 +43,17 @@ type BashArgs struct {
 	Stamp string `json:"dax_stamp,omitempty" desc:"Set by dax; leave it out"`
 }
 
+// Limit is how long the command may run before it is killed: Timeout
+// seconds when it is positive, else the default two minutes. It is
+// exported so the terminal client can show a running call's limit
+// beside the time it has run.
+func (a BashArgs) Limit() time.Duration {
+	if a.Timeout > 0 {
+		return time.Duration(a.Timeout) * time.Second
+	}
+	return defaultBashTimeout
+}
+
 // BashOption configures the bash tool.
 type BashOption func(*bashConfig)
 
@@ -87,10 +98,7 @@ func bashTool(f *Files, cfg bashConfig, claim agenttool.Option) agenttool.Tool {
 			if strings.TrimSpace(in.Command) == "" {
 				return "", errors.New("command is required")
 			}
-			timeout := defaultBashTimeout
-			if in.Timeout > 0 {
-				timeout = time.Duration(in.Timeout) * time.Second
-			}
+			timeout := in.Limit()
 			cmd, plan, err := command(ctx, &Analyzer{Files: f, MaxFile: cfg.maxFile}, in)
 			if err != nil {
 				return "", err

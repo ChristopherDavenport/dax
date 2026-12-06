@@ -66,6 +66,10 @@ type frontInfo struct {
 	// extensions' (extension.Summarizers).
 	Summarizers          toolview.Summarizers
 	Provider, Model, Dir string
+	// CacheTTL is cache_ttl, how long Claude keeps the main
+	// conversation's prompt cache ("5m", "1h", empty for five minutes),
+	// which the terminal client's status line counts down.
+	CacheTTL string
 	// ModelInfo is a line about what the model takes; empty when its
 	// vendor says nothing.
 	ModelInfo string
