@@ -5,6 +5,13 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: `tool.ProcessList` and `tool.WithList`, a read-only list of
+  the processes a background tool still has running (id, command,
+  start time), for a host that tells the model or the user what is
+  still in motion after the call that started it has scrolled back.
+
 ## v0.0.53 - 2026-12-05
 
 - Security: dax requires `github.com/gorilla/websocket` at the commit
