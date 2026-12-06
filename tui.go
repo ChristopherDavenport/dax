@@ -243,12 +243,18 @@ func (f *tuiFront) Run(ctx context.Context, sess *agent.Session) error {
 			panic(r)
 		}
 	}()
+	// In a herdr pane, herdr is told the session's state, title and
+	// how to resume it, from session to session, and the pane is
+	// released when the client ends (before the lines above).
+	hh := herdrFor(f.info.Herdr, f.info.Name, f.info.Args, f.info.Recording, sess)
+	defer hh.Close()
 	for {
 		next, err := f.session(ctx, sess)
 		if next == nil {
 			return err
 		}
 		f.info.moved(sess, next)
+		hh.Move(next)
 		sess, si = next, next.Info()
 	}
 }

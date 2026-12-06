@@ -60,6 +60,8 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(Main(context.Background(), args, WithExtension(stray)))
 	}
+	// The tests may run in a herdr pane: no front of theirs reports to it.
+	herdrGetenv = func(string) string { return "" }
 	os.Exit(m.Run())
 }
 

@@ -562,6 +562,7 @@ names the file and the field.
 | `plan_model`, `act_model` | the model plan mode moves to, and the one your approval of a plan moves to (see [Permission modes](#permission-modes)); empty leaves the model as it is. Like `model`, each is the provider's it was set beside |
 | `agents` | offer the explore and task sub-agents; default `true` |
 | `show_reasoning` | start the terminal client with every reasoning row expanded, as Ctrl-R with no row selected does; Ctrl-R still toggles. Default `false`: reasoning is a collapsed row. Your file only |
+| `herdr` | `auto` (the default) or `off`: whether an interactive session in a [herdr](#in-a-herdr-pane) pane reports its state, title and resume command to herdr. A project's file may say only `off` |
 | `api_key_env` | the variable holding the `openresponses` provider's key (the name, never the key) |
 | `api_key_command` | a program and its arguments, `["program", "arg", ...]`, that prints the provider's key; run again as the key ages or is refused (see above) |
 | `api_key_login` | how to sign in again, a URL or a command, shown when `api_key_command` fails or its key is refused; one line, at most 500 bytes |
@@ -1769,6 +1770,32 @@ questions while the run goes, ahead of any permission:
 A call stamped as auto-allowed that changed before it ran fails with "the
 command changed since it was allowed ... ask again", which shows in the
 transcript.
+
+### In a herdr pane
+
+In a [herdr](https://github.com/motionharvest/herdr) pane (`HERDR_PANE_ID`
+set, and herdr's socket at `HERDR_SOCKET_PATH` or its default path), the
+terminal client reports its session to herdr as the agent `dax` (source
+`custom:dax`):
+
+- its state: `working` while a run goes, `blocked` while a permission or
+  a question waits on you, `idle` otherwise, so herdr's own notices say
+  when dax is done or waits;
+- the pane's title: the session's name (`/name`), else the first line of
+  its first prompt;
+- the session's ID and the command that resumes it, `dax` with the flags
+  it was started with and `--resume <id>` (no `--trust-mcp`), told again
+  when `/new` or `/resume` moves to another session. When herdr restores
+  the pane after a restart, it runs that command in the pane's directory
+  and the session continues. The command is left out when `dax` is not
+  on `PATH` as the program that runs (a `go run` build), or when
+  `--sessions` is empty, which records nothing to resume.
+
+The pane is released when the client exits. Every report is best-effort:
+each waits at most half a second, from its own goroutine, and the first
+that fails is said once as a warning; the session never waits on herdr.
+`"herdr": "off"` in your config, or a project's, turns it off. The REPL,
+`-p`, `--front acp` and `dax serve` report nothing.
 
 ## Commands
 

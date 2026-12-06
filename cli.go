@@ -68,6 +68,7 @@ func hint(err error) string {
 // run is the program: args are the command line after the program's
 // name.
 func run(ctx context.Context, args []string, p program) error {
+	p.args = args
 	return execute(ctx, newRootCmd(p), args)
 }
 
@@ -656,6 +657,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		Policy: policySummary(settings.Policy, exts), Cost: cost, Price: opts.Price, Verbose: fr.verbose,
 		Status: settings.Status, Windows: windowsOf(settings.ContextWindow, m.Name, opts.Window),
 		UserConfig: user.Path,
+		Herdr:      settings.Herdr, Args: p.args, Recording: s.sessions != "",
 	}
 	// The session to close at the end: the one opened here, or the one
 	// a front moved to (/new, /resume).

@@ -102,6 +102,10 @@ type Config struct {
 	// expanded, as Ctrl-R with no row selected does; Ctrl-R still
 	// toggles. Default false: reasoning is shown collapsed.
 	ShowReasoning *bool `json:"show_reasoning,omitempty"`
+	// Herdr says whether an interactive session in a herdr pane reports
+	// itself to herdr (state, title, the command that resumes it): auto
+	// (the default) or off. A project may only turn it off.
+	Herdr string `json:"herdr,omitempty"`
 	// Effort is the reasoning effort Think asks for: minimal, low (the
 	// default), medium, high or xhigh.
 	Effort string `json:"effort,omitempty"`
@@ -1033,6 +1037,12 @@ func (l *Layer) validate() error {
 	}
 	if err := checkPaths("agents_md_global", c.AgentsMDGlobal); err != nil {
 		return err
+	}
+	switch {
+	case c.Herdr != "" && c.Herdr != "auto" && c.Herdr != "off":
+		return fmt.Errorf(`herdr %q: want auto or off`, c.Herdr)
+	case l.Project && c.Herdr == "auto":
+		return fmt.Errorf("herdr: a project file may only turn herdr off; put herdr in your own config (%s)", Path())
 	}
 	if c.Effort != "" && !slices.Contains(Efforts, c.Effort) {
 		return fmt.Errorf(`effort %q: want one of %s`, c.Effort, strings.Join(Efforts, ", "))
@@ -2267,6 +2277,7 @@ type Settings struct {
 	SubagentCacheTTL    string   // empty: Claude's default, 5m
 	Think               bool
 	ShowReasoning       bool   // the terminal client starts with reasoning expanded
+	Herdr               string // auto or off: report to herdr in a herdr pane
 	Effort              string // the effort Think asks for
 	Agents              bool
 	InstructionsFile    string
@@ -2358,7 +2369,7 @@ type Rules = policy.Rules
 // defaultMemory is the memory directory when no layer names one.
 func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	s := Settings{
-		Provider: "ollama", Think: true, Effort: "low", Agents: true, MemoryDir: defaultMemory,
+		Provider: "ollama", Think: true, Effort: "low", Agents: true, MemoryDir: defaultMemory, Herdr: "auto",
 		Memory:        Memory{Background: "off", BackgroundEvery: 1, BackgroundMaxTokens: 8000, BackgroundTrivialTokens: 500},
 		BashMaxOutput: DefaultBashMaxOutput, ToolMaxOutput: DefaultToolMaxOutput, AgentsMDBudget: DefaultAgentsMDBudget,
 		SnapshotMaxBytes: DefaultSnapshotMaxBytes,
@@ -2450,6 +2461,11 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		}
 		if l.Effort != "" {
 			s.Effort = l.Effort
+		}
+		// A project may only say off (Parse), so the last layer to speak
+		// wins and none turns herdr back on over a project's off.
+		if l.Herdr != "" {
+			s.Herdr = l.Herdr
 		}
 		if l.Agents != nil {
 			s.Agents = *l.Agents

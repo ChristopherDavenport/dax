@@ -11,6 +11,12 @@ versions may break flags and the config file.
   which write a redacted session in format 0.21 (agentsession v0.0.40
   and openresponses v0.0.31 underneath) and make a dataset export write
   media as files and write the dataset whole or not at all.
+- Added: in a herdr pane, the terminal client reports its session to
+  herdr: working, blocked on you or idle, the pane's title (the
+  session's name or first prompt), and the command that resumes the
+  session, so herdr reopens it when it restores the pane after a
+  restart. The new `herdr` config field (`auto`, the default, or `off`)
+  turns it off; a project may only say `off`.
 
 ## v0.0.51 - 2026-12-05
 
