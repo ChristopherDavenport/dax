@@ -44,6 +44,34 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+func TestCoAuthorPrecedence(t *testing.T) {
+	on := parse(t, `{"co_author":true}`, false)
+	off := parse(t, `{"co_author":false}`, false)
+	for _, c := range []struct {
+		name   string
+		layers []Layer
+		flag   *bool
+		want   bool
+	}{
+		{"default", nil, nil, false},
+		{"file on", []Layer{on}, nil, true},
+		{"later file off", []Layer{on, off}, nil, false},
+		{"flag on over no file", nil, ptr(true), true},
+		{"flag off over file on", []Layer{on}, ptr(false), false},
+		{"flag on over file off", []Layer{off}, ptr(true), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := Resolve(c.layers, Flags{CoAuthor: c.flag}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.CoAuthor != c.want {
+				t.Fatalf("CoAuthor = %v, want %v", s.CoAuthor, c.want)
+			}
+		})
+	}
+}
+
 func TestPrecedenceIsFileThenFlags(t *testing.T) {
 	user := parse(t, `{"provider":"openresponses","model":"u-model","base_url":"https://u.example/v1","api_key_env":"U_KEY","think":false,"show_reasoning":true}`, false)
 	proj := parse(t, `{"policy":{"ask":["write"]}}`, true)
@@ -302,6 +330,9 @@ func TestValidation(t *testing.T) {
 		{"project subagent_model", `{"subagent_model":"x"}`, true, "subagent_model: a project file may only tighten"},
 		{"project think", `{"think":false}`, true, "think: a project file may only tighten"},
 		{"project show_reasoning", `{"show_reasoning":true}`, true, "show_reasoning: a project file may only tighten"},
+		{"co_author not a bool", `{"co_author":"yes"}`, false, "co_author"},
+		{"project co_author", `{"co_author":true}`, true, "co_author: a project file may only tighten"},
+		{"project co_author off", `{"co_author":false}`, true, "co_author: a project file may only tighten"},
 		{"unknown herdr", `{"herdr":"on"}`, false, `herdr "on": want auto or off`},
 		{"project herdr auto", `{"herdr":"auto"}`, true, "herdr: a project file may only turn herdr off"},
 		{"project effort", `{"effort":"xhigh"}`, true, "effort: a project file may only tighten"},

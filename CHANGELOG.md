@@ -23,6 +23,14 @@ versions may break flags and the config file.
   deny or ask rule can name, so a rule for `rm` reaches
   `bash <<EOF … rm … EOF`, and a command with a here-document still
   asks, as before.
+- Added: `co_author` in your config and the `--co-author` flag tell the
+  model to end each git commit message it writes with a blank line and a
+  `Co-Authored-By: Dax <model> <noreply+dax@christopherdavenport.tech>`
+  trailer, naming the agent and the session's current model (a `/model`
+  switch is reflected from the next request). Your file only: a project's
+  `.dax/config.json` that sets it is refused.
+- Changed: package `agent` gains `Options.CoAuthor` and `PartCoAuthor`,
+  the id of the instructions part it adds.
 
 ## v0.0.55 - 2026-12-06
 

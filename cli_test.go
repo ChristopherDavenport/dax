@@ -141,13 +141,13 @@ func must(t *testing.T, err error) {
 func TestSettingsPrecedenceFromRealFiles(t *testing.T) {
 	h := home(t)
 	proj := t.TempDir()
-	write(t, filepath.Join(h, ".config", "dax", "config.json"), `{"provider":"anthropic","model":"from-user","think":false,"show_reasoning":true}`)
+	write(t, filepath.Join(h, ".config", "dax", "config.json"), `{"provider":"anthropic","model":"from-user","think":false,"show_reasoning":true,"co_author":true}`)
 
 	s, err := settingsOf(local(t, proj), "", config.Flags{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Provider != "anthropic" || s.Model != "from-user" || s.Think || !s.ShowReasoning {
+	if s.Provider != "anthropic" || s.Model != "from-user" || s.Think || !s.ShowReasoning || !s.CoAuthor {
 		t.Fatalf("user file: %+v", s)
 	}
 

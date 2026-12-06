@@ -103,7 +103,7 @@ type sessionFlags struct {
 	apiKeyEnv, apiKeyCommand, apiKeyLogin                   string
 	sessionHeader, clientHeader, cacheTTL, subagentCacheTTL string
 	config                                                  string
-	think, showReasoning                                    bool
+	think, showReasoning, coAuthor                          bool
 	effort                                                  string
 	noPolicy                                                bool
 	mode                                                    string
@@ -161,6 +161,8 @@ func (s *sessionFlags) defs() []flagDef {
 			to(func(f *config.Flags) { f.Think = &s.think }),
 		flagOf(&s.showReasoning, "show-reasoning", false, "start the terminal client with reasoning expanded; ctrl+r still toggles").
 			to(func(f *config.Flags) { f.ShowReasoning = &s.showReasoning }),
+		flagOf(&s.coAuthor, "co-author", false, "tell the model to end each git commit message it writes with a Co-Authored-By trailer naming dax and the model").
+			to(func(f *config.Flags) { f.CoAuthor = &s.coAuthor }),
 		flagOf(&s.effort, "effort", "", "the reasoning effort --think asks for: minimal, low (default), medium, high or xhigh").
 			to(func(f *config.Flags) { f.Effort = &s.effort }),
 		flagOf(&s.noPolicy, "no-policy", false, "the old name of --mode bypassPermissions: run every call no deny rule refuses, without asking").
