@@ -5,6 +5,12 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Dependencies: agentworkspace and its mcpworkspace and tunnel modules
+  v0.0.12 to v0.0.13. `Local` can follow a link inside the workspace
+  into a directory it names (`WithFollowLinks`).
+
 ## v0.0.55 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.27 to v0.0.28. The terminal client:
