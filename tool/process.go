@@ -72,6 +72,9 @@ type ExitNotice struct {
 	// is how many bytes of unread output were left out before it.
 	Tail string
 	Cut  int64
+	// Call is the call_id of the start call that began the process, so a
+	// front can link the notice to the call; "" when there was none.
+	Call string
 }
 
 // NoticeTail is the most of a process's unread output an ExitNotice
@@ -138,6 +141,9 @@ type processes struct {
 type proc struct {
 	id      int
 	command string
+	// call is the start call's call_id, which the exit notice carries;
+	// "" when the start had no call on its context.
+	call    string
 	started time.Time
 	p       workspace.Process
 
@@ -277,6 +283,9 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 	}
 	p.next++
 	r := &proc{id: p.next, command: in.Command, started: time.Now(), done: make(chan struct{}), redact: plan, hold: true}
+	if c, ok := agenttool.CallFrom(ctx); ok {
+		r.call = c.ID
+	}
 	p.byID[r.id] = r
 	p.mu.Unlock()
 
@@ -469,5 +478,5 @@ func (r *proc) exitNotice() ExitNotice {
 		tail = redactUserinfo(tail)
 	}
 	return ExitNotice{ID: r.id, Command: r.command, Status: r.status, Err: r.waitErr,
-		Duration: r.ended.Sub(r.started), Tail: tail, Cut: cut}
+		Duration: r.ended.Sub(r.started), Tail: tail, Cut: cut, Call: r.call}
 }

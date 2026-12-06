@@ -5,6 +5,14 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: a background process's exit names the call that started it.
+  The `background-exit` trigger carries the start call's id as `call`
+  beside `command`, so a front can link the delivered result to the call.
+- Changed: `tool.ExitNotice` gains `Call`, the start call's call_id,
+  which the exit notice carries for that link.
+
 ## v0.0.53 - 2026-12-05
 
 - Security: dax requires `github.com/gorilla/websocket` at the commit
