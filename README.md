@@ -1792,7 +1792,10 @@ terminal client reports its session to herdr as the agent `dax` (source
 
 - its state: `working` while a run goes, `blocked` while a permission or
   a question waits on you, `idle` otherwise, so herdr's own notices say
-  when dax is done or waits;
+  when dax is done or waits. While dax is idle but background processes
+  or sub-agents still run, the state stays `idle` with the message
+  "2 in background" (their count, read each second), and plain `idle`
+  once the last one ends;
 - a notice, "dax needs input" with herdr's request sound, each time dax
   starts to wait on you, naming the question or the held call;
 - the pane's title: the session's name (`/name`), else the first line of

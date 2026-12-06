@@ -31,6 +31,11 @@ versions may break flags and the config file.
   `.dax/config.json` that sets it is refused.
 - Changed: package `agent` gains `Options.CoAuthor` and `PartCoAuthor`,
   the id of the instructions part it adds.
+- Added: in a herdr pane, an idle session with background processes or
+  sub-agents still running reports `idle` with the message "N in
+  background" (e.g. "2 in background"), updated as the count changes,
+  and plain `idle` once none runs; working and blocked keep their own
+  messages.
 
 ## v0.0.55 - 2026-12-06
 
