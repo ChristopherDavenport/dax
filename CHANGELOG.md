@@ -17,6 +17,14 @@ versions may break flags and the config file.
   then says how it ended. A resumed session ends the work its record
   left running, `lost: the session restarted`, since none survives the
   dax that ran it.
+- Dependencies: agentpolicy v0.0.21 to v0.0.22. A call the policy cannot
+  evaluate, such as a bash line its splitter refuses, no longer holds
+  the calls beside it: they run, and it is refused with its reason. The
+  session no longer stops waiting on calls held beside such a call
+  (v0.0.56 released them after the fact; it still does for a hold an
+  older dax recorded).
+- Dependencies: agenttool and its `mcpclient` and `mcpserver` v0.0.33
+  to v0.0.34 (the `Background` record), agentkit v0.0.25 to v0.0.26.
 
 ## v0.0.56 - 2026-12-06
 
