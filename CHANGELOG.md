@@ -5,6 +5,14 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: in a herdr pane, an idle session with background processes or
+  sub-agents still running reports `idle` with the message "N in
+  background" (e.g. "2 in background"), updated as the count changes,
+  and plain `idle` once none runs; working and blocked keep their own
+  messages.
+
 ## v0.0.55 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.27 to v0.0.28. The terminal client:

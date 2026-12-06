@@ -16,6 +16,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/herdr"
 )
 
@@ -132,6 +133,23 @@ type fakeHerdrSession struct {
 	state    agentturn.State
 	subs     map[int]func(context.Context, agentturn.Event) error
 	next     int
+	// background is how many pieces of background work are in motion.
+	background int
+}
+
+func (s *fakeHerdrSession) InMotion() []extension.Moving {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.background == 0 {
+		return nil
+	}
+	return make([]extension.Moving, s.background)
+}
+
+func (s *fakeHerdrSession) setBackground(n int) {
+	s.mu.Lock()
+	s.background = n
+	s.mu.Unlock()
 }
 
 func (s *fakeHerdrSession) ID() string   { return s.id }
@@ -263,6 +281,82 @@ func TestHerdrReportsTheSessionsLifecycle(t *testing.T) {
 			break
 		}
 	}
+}
+
+// herdrMessage says how much background work is in motion only beside an
+// idle state with no message of its own.
+func TestHerdrMessageCountsTheBackgroundWhenIdle(t *testing.T) {
+	for _, c := range []struct {
+		state      herdr.State
+		message    string
+		background int
+		want       string
+	}{
+		{herdr.Idle, "", 0, ""},
+		{herdr.Idle, "", 1, "1 in background"},
+		{herdr.Idle, "", 2, "2 in background"},
+		{herdr.Working, "", 2, ""},
+		{herdr.Blocked, "a permission waits", 2, "a permission waits"},
+		{herdr.Blocked, "a question waits", 0, "a question waits"},
+	} {
+		if got := herdrMessage(c.state, c.message, c.background); got != c.want {
+			t.Errorf("herdrMessage(%s, %q, %d) = %q, want %q", c.state, c.message, c.background, got, c.want)
+		}
+	}
+}
+
+// Idle with background work in motion, the host reports idle with how
+// much ("2 in background"), again as the count changes between events,
+// and plain idle once none is; working and blocked keep their own
+// message whatever the count, and an unchanged count reports nothing.
+func TestHerdrReportsTheBackgroundWorkWhileIdle(t *testing.T) {
+	every := herdrBackgroundEvery
+	herdrBackgroundEvery = time.Millisecond
+	t.Cleanup(func() { herdrBackgroundEvery = every })
+	sock := newFakeHerdrSocket(t)
+	c := herdr.New("w1:p1", sock.path, "dax", func(err error) { t.Errorf("warned: %v", err) })
+	s := &fakeHerdrSession{id: "s1", background: 2}
+	h := startHerdr(c, nil, s)
+	defer h.Close()
+
+	idleWith := func(msg string) func(herdrRequest) bool {
+		return func(r herdrRequest) bool {
+			got, _ := r.Params["message"].(string)
+			return reportOf("pane.report_agent", "idle", "s1")(r) && got == msg
+		}
+	}
+	working := reportOf("pane.report_agent", "working", "s1")
+	sock.waitFor(t, "idle with 2 in background", idleWith("2 in background"))
+
+	s.emit(&agentturn.RunStart{})
+	sock.waitFor(t, "working", working)
+	s.setBackground(1)
+	time.Sleep(20 * time.Millisecond)
+	if n := sock.count(working); n != 1 {
+		t.Errorf("working reported %d times as the count changed, want once", n)
+	}
+	for _, r := range sock.requests() {
+		if working(r) && r.Params["message"] != nil {
+			t.Errorf("working reported with message %v", r.Params["message"])
+		}
+	}
+
+	s.emit(&agentturn.RunEnd{Reason: agentturn.ReasonInputRequired})
+	sock.waitFor(t, "blocked on a permission", func(r herdrRequest) bool {
+		return reportOf("pane.report_agent", "blocked", "s1")(r) && r.Params["message"] == "a permission waits"
+	})
+
+	s.emit(&agentturn.RunStart{})
+	s.emit(&agentturn.RunEnd{Reason: agentturn.ReasonDone})
+	sock.waitFor(t, "idle with 1 in background", idleWith("1 in background"))
+	time.Sleep(20 * time.Millisecond)
+	if n := sock.count(idleWith("1 in background")); n != 1 {
+		t.Errorf("idle with 1 in background reported %d times, want once", n)
+	}
+
+	before := sock.count(idleWith(""))
+	s.setBackground(0)
+	waitUntil(t, "plain idle once the work ended", func() bool { return sock.count(idleWith("")) > before })
 }
 
 // A missing socket, or herdr off, or no pane changes nothing: the host
