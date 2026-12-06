@@ -25,6 +25,13 @@ versions may break flags and the config file.
   older dax recorded).
 - Dependencies: agenttool and its `mcpclient` and `mcpserver` v0.0.33
   to v0.0.34 (the `Background` record), agentkit v0.0.25 to v0.0.26.
+- Dependencies: agentconsole v0.0.29 to v0.0.30. The terminal client:
+  a call whose background work goes on is drawn in motion,
+  `[background]` with its clock, until the work ends, then says how it
+  ended (`· ended: exited 0`); a delivered result takes the color of the
+  call that started it, on the screen or not; a code line that runs past
+  the width goes on at its block's indent, and a list item's second
+  paragraph sits under its text rather than running into the first.
 
 ## v0.0.56 - 2026-12-06
 
