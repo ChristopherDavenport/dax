@@ -167,6 +167,15 @@ func (b *backgrounds) inMotion() []moving {
 	return out
 }
 
+// moving is inMotion as extension.Env.InMotion takes it.
+func (b *backgrounds) moving() []extension.Moving {
+	var out []extension.Moving
+	for _, j := range b.inMotion() {
+		out = append(out, extension.Moving{Kind: "sub-agent", ID: j.id, What: j.name + ": " + j.task, Started: j.started, State: "running"})
+	}
+	return out
+}
+
 // reserve makes the job a call is about to start, or says why not.
 func (b *backgrounds) reserve(name, callID, task string) (*job, error) {
 	b.mu.Lock()

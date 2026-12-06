@@ -24,6 +24,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
@@ -316,6 +317,10 @@ type ToolEnv struct {
 	// elsewhere, `dax execute`) it is nil, and a tool that wants to
 	// report to the session makes do without. It does not block.
 	Deliver func(Delivery) error
+	// InMotion registers the tools' background work, as Env.InMotion
+	// does. Like Deliver it is set only for tools that run where the
+	// session does, and nil otherwise.
+	InMotion func(list func() []Moving)
 }
 
 // Delivery is an input an extension hands the session on its own time,
@@ -348,6 +353,24 @@ type Delivery struct {
 	// and the session allows at most 65536. Cut at the end: an
 	// extension that wants a tail sends only the tail.
 	MaxBytes int
+}
+
+// Moving is one piece of background work still in motion, as
+// Env.InMotion and ToolEnv.InMotion give it.
+type Moving struct {
+	// Kind is what it is, in a word: process, sub-agent.
+	Kind string
+	// ID is its id, as the tool that started it and lists it names it.
+	ID string
+	// What says what it is in a line: a command, a sub-agent's name and
+	// task. The session cuts it and shows it as a quoted string.
+	What string
+	// Started is when it started; the session shows the clock time,
+	// never an elapsed time, which would change every request.
+	Started time.Time
+	// State is where it is: running, or another word the extension's
+	// own list uses.
+	State string
 }
 
 // Env is the session as an extension's kit options see it.
@@ -522,6 +545,17 @@ type Env interface {
 	// writes to is still open. The functions run once, last registered
 	// first, and should return in seconds.
 	OnClose(fn func())
+	// InMotion registers list as the extension's background work still in
+	// motion: a process still running, a sub-agent still working. The
+	// session calls list for every main-agent request and as the status
+	// line is drawn, lists what it gives in the instructions' background
+	// block, so the model knows what it has running after the call that
+	// started it has scrolled back or been compacted away, and counts it in
+	// the status line. list must be cheap, must not block, and must give the
+	// same items while nothing starts, ends or changes state: the block's
+	// text changes only then, since a change busts the provider's prompt
+	// cache.
+	InMotion(list func() []Moving)
 }
 
 // Renderers are the extensions' renderers for a session rooted at dir,

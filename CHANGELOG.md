@@ -11,6 +11,16 @@ versions may break flags and the config file.
   the processes a background tool still has running (id, command,
   start time), for a host that tells the model or the user what is
   still in motion after the call that started it has scrolled back.
+- Added: the model is told, on every request, what it has running in
+  the background: a `background` instructions part, last, lists each
+  process and sub-agent still in motion (kind, id, command or name and
+  task, start clock time, state) and is absent when nothing is, so the
+  work stays known after the call that started it scrolls back or is
+  compacted away. Extensions register their own with
+  `extension.Env.InMotion` / `extension.ToolEnv.InMotion` (new, with
+  `extension.Moving`); `agent.Session.InMotion` and
+  `agent.PartBackground` read it. A start or end changes the
+  instructions, so it costs one uncached read of the context.
 
 ## v0.0.53 - 2026-12-05
 

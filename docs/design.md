@@ -1031,6 +1031,23 @@ on resume would need the record to say which tool results were
 background starts, which package `agent` cannot read without naming a
 tool, or a job record of its own; neither is built.
 
+What is still in motion is told to the model on every request, not
+once: an extension registers a list with `Env.InMotion`
+(`ToolEnv.InMotion` for an execution tool), and the session's last
+instructions part, `background` (`agent/background.go`), lists each
+item's kind, id, what it is (quoted, one line, cut), clock start time and
+state. dax-coding lists its running processes (`tool.ProcessList`),
+dax-agents its running sub-agents. The part is left out when nothing is
+in motion; it survives scroll-back and compaction, and the record
+writes each new text as a config delta. It holds no elapsed time, so its
+bytes change only when work starts, ends or changes state; but
+instructions head the request, so each such change costs the provider's
+cached prefix of the transcript once. agentkit has no per-request
+trailing input the record keeps (a `BeforeModelCall` that appends to the
+input costs the call its request hash), which would make a change cost
+only the block's own tokens. A process under an executor elsewhere is
+not listed (`ToolEnv.InMotion` is nil there).
+
 ### Events from an MCP server
 
 A server's `events` block (the user's config alone) subscribes the
