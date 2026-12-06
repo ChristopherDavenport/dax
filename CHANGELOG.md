@@ -48,8 +48,8 @@ versions may break flags and the config file.
   its `dax.output_kept` entries. Public API: `extension.Env` loses
   `ToolOutput` (a tool reads kept outputs from its call's context,
   `agenttool.OutputsFrom`), and `tool.ReadOutput` takes no argument.
-- Dependencies: agenttool and its `mcpclient` v0.0.32 to v0.0.33,
-  agentkit v0.0.24 to v0.0.25.
+- Dependencies: agenttool and its `mcpclient` and `mcpserver` v0.0.32
+  to v0.0.33, agentkit v0.0.24 to v0.0.25.
 - Dependencies: agentconsole v0.0.28 to v0.0.29. The terminal client:
   the project's AGENTS.md files the session adds are one dim row naming
   them, which a click or Ctrl-O on it opens to their content as
