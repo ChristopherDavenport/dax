@@ -547,7 +547,8 @@ func (r agentRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) 
 // included) and the brief; a cancel as its id and the outcome.
 type backgroundAgentsRenderer struct{}
 
-// backgroundRow is one line of the list: "[id] state: task".
+// backgroundRow is one line of a list the tools write, and a process's
+// report's first line: "[id] state: what".
 var backgroundRow = regexp.MustCompile(`^\[([^\]]+)\] ([^:]+): (.*)$`)
 
 func (backgroundAgentsRenderer) Head(c view.Call) (toolview.Line, bool) {
@@ -576,18 +577,40 @@ func (backgroundAgentsRenderer) Body(c view.Call, expanded bool) ([]toolview.Lin
 	if len(ls) == 0 || (len(ls) == 1 && ls[0] == "no background sub-agents") {
 		return []toolview.Line{dim("no background sub-agents")}, true
 	}
-	type row struct{ id, state, task string }
-	var rows []row
-	idw, statew := 0, 0
+	rows, ok := parseTable(ls)
+	if !ok {
+		// Not the list the tool writes: the client shows the output.
+		return nil, false
+	}
+	return drawTable(rows, expanded), true
+}
+
+// tableRow is one line of a list the tools write as "[id] state: what":
+// the id, the state as the tool wrote it (elapsed time included), and
+// what the item is (a brief, a command).
+type tableRow struct{ id, state, what string }
+
+// parseTable reads each of ls as a tableRow; ok is false when one is not
+// a row.
+func parseTable(ls []string) (rows []tableRow, ok bool) {
 	for _, l := range ls {
 		m := backgroundRow.FindStringSubmatch(l)
 		if m == nil {
-			// Not the list the tool writes: the client shows the output.
 			return nil, false
 		}
-		rows = append(rows, row{m[1], m[2], m[3]})
-		idw = max(idw, utf8.RuneCountInString(m[1]))
-		statew = max(statew, utf8.RuneCountInString(m[2]))
+		rows = append(rows, tableRow{m[1], m[2], m[3]})
+	}
+	return rows, true
+}
+
+// drawTable draws rows as a table: the ids and the states in columns as
+// wide as the widest, what each item is clipped to a line. Collapsed, a
+// table past collapsedLines rows counts the rest.
+func drawTable(rows []tableRow, expanded bool) []toolview.Line {
+	idw, statew := 0, 0
+	for _, r := range rows {
+		idw = max(idw, utf8.RuneCountInString(r.id))
+		statew = max(statew, utf8.RuneCountInString(r.state))
 	}
 	var out []toolview.Line
 	for i, r := range rows {
@@ -598,10 +621,10 @@ func (backgroundAgentsRenderer) Body(c view.Call, expanded bool) ([]toolview.Lin
 		out = append(out, toolview.Line{
 			toolview.S(toolview.Emphasis, padRight(r.id, idw)+"  "),
 			toolview.S(toolview.Dim, padRight(r.state, statew)+"  "),
-			toolview.S(toolview.Plain, clip(r.task)),
+			toolview.S(toolview.Plain, clip(r.what)),
 		})
 	}
-	return out, true
+	return out
 }
 
 // padRight is s padded with spaces to n runes.
@@ -649,9 +672,10 @@ func (peerRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	return agentRenderer{props: []string{"input"}}.Body(c, expanded)
 }
 
-// backgroundRenderer draws the background tool's call: the action, and
-// for a start its command line as bash's head draws one; the result as
-// the client draws any.
+// backgroundRenderer draws the background tool's call: a start as its
+// command line as bash's head draws one; list as a table of the
+// processes; output and stop as the process's state and the new output
+// it returned, with the command and the bytes read in the head.
 type backgroundRenderer struct{}
 
 // Bare: every head names the tool itself ("background $ ls",
@@ -669,9 +693,131 @@ func (backgroundRenderer) Head(c view.Call) (toolview.Line, bool) {
 		ls := lines(strings.TrimSpace(a.str("command")))
 		return toolview.Line{toolview.S(toolview.Dim, "background $ "), toolview.S(toolview.Emphasis, ls[0])}, true
 	case "output", "stop":
-		return toolview.Line{toolview.S(toolview.Dim, "background "), toolview.S(toolview.Emphasis, fmt.Sprintf("%s %d", action, a.num("id")))}, true
+		head := toolview.Line{toolview.S(toolview.Dim, "background "), toolview.S(toolview.Emphasis, fmt.Sprintf("%s %d", action, a.num("id")))}
+		if r, ok := reported(c); ok {
+			head = append(head, toolview.S(toolview.Dim, " · "+clipTo(r.command, headRunes)),
+				toolview.S(toolview.Dim, fmt.Sprintf(" (%d bytes)", r.read())))
+		}
+		return head, true
 	}
 	return toolview.Line{toolview.S(toolview.Dim, "background "), toolview.S(toolview.Emphasis, action)}, true
 }
 
-func (backgroundRenderer) Body(view.Call, bool) ([]toolview.Line, bool) { return nil, false }
+func (backgroundRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if msg, failed := failure(c); failed {
+		return errorLines(msg, expanded), true
+	}
+	if c.State != view.CallEnded {
+		return nil, false
+	}
+	switch parseArgs(c.Args).str("action") {
+	case "list":
+		return processList(c.Output, expanded)
+	case "output", "stop":
+		r, ok := reported(c)
+		if !ok {
+			return nil, false
+		}
+		return r.body(expanded), true
+	}
+	return nil, false
+}
+
+// processList draws the list of processes as a table of id, state and
+// command; ok is false for output that is not the list.
+func processList(out string, expanded bool) ([]toolview.Line, bool) {
+	ls := lines(out)
+	if len(ls) == 0 || (len(ls) == 1 && ls[0] == "no processes") {
+		return []toolview.Line{dim("no processes")}, true
+	}
+	rows, ok := parseTable(ls)
+	if !ok {
+		return nil, false
+	}
+	return drawTable(rows, expanded), true
+}
+
+// The notes a report ends or begins with, as the tool writes them.
+const (
+	noNewOutput = "[no new output]"
+	unendedNote = "[stopped, but the workspace did not say it ended]"
+)
+
+// leftOut is a report's note that the first bytes of its new output were
+// left out; the count is the first group.
+var leftOut = regexp.MustCompile(`^\[(\d+) bytes of new output left out; the last \d+ follow\]$`)
+
+// processReport is a process's report as output and stop write it: its
+// state line, then the new output it returned.
+type processReport struct {
+	id, state, command string
+	left               int      // bytes of new output left out before text
+	text               []string // the new output shown
+	unended            bool     // stop's note that the process did not end
+}
+
+// reported reads the report of an output or stop call that ended; ok is
+// false for any other output.
+func reported(c view.Call) (processReport, bool) {
+	if c.State != view.CallEnded {
+		return processReport{}, false
+	}
+	ls := lines(c.Output)
+	if len(ls) == 0 {
+		return processReport{}, false
+	}
+	m := backgroundRow.FindStringSubmatch(ls[0])
+	if m == nil {
+		return processReport{}, false
+	}
+	r := processReport{id: m[1], state: m[2], command: m[3]}
+	ls = ls[1:]
+	if n := len(ls); n > 0 && ls[n-1] == unendedNote {
+		r.unended = true
+		ls = ls[:n-1]
+	}
+	if len(ls) == 1 && ls[0] == noNewOutput {
+		return r, true
+	}
+	if len(ls) > 0 {
+		if cut := leftOut.FindStringSubmatch(ls[0]); cut != nil {
+			r.left, _ = strconv.Atoi(cut[1])
+			ls = ls[1:]
+		}
+	}
+	r.text = ls
+	return r, true
+}
+
+// read is the bytes of new output the call returned: those left out and
+// those shown.
+func (r processReport) read() int {
+	return r.left + len(strings.Join(r.text, "\n"))
+}
+
+// body draws what a report returned: its state, the bytes left out, and
+// the output shown, the newest lines alone when collapsed.
+func (r processReport) body(expanded bool) []toolview.Line {
+	out := []toolview.Line{dim(r.state)}
+	if r.left > 0 {
+		out = append(out, dim(fmt.Sprintf("… %d bytes left out", r.left)))
+	}
+	if len(r.text) == 0 && r.left == 0 {
+		out = append(out, dim("no new output"))
+	}
+	if !expanded && len(r.text) > tailLines {
+		out = append(out, more(len(r.text)-tailLines))
+		r.text = r.text[len(r.text)-tailLines:]
+	}
+	for _, l := range r.text {
+		if expanded {
+			out = append(out, toolview.Line{toolview.S(toolview.Plain, l)})
+		} else {
+			out = append(out, toolview.Line{toolview.S(toolview.Plain, clip(l))})
+		}
+	}
+	if r.unended {
+		out = append(out, dim(unendedNote))
+	}
+	return out
+}

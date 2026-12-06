@@ -24,6 +24,11 @@ versions may break flags and the config file.
   diff when expanded; `memory_forget` names the entry; `memory_search`
   shows its query, the scopes and the match count. New exported
   `toolrender.Memory`, registered by dax-memory.
+- Changed: the background tool's list, output and stop read better in
+  the terminal client. `list` shows its processes as a table (id, state,
+  command); `output` and `stop` show the process's command and the bytes
+  read in the head, and its state with the newest output when collapsed
+  (all of it with ctrl+o).
 
 ## v0.0.53 - 2026-12-05
 
