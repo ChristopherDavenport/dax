@@ -5,6 +5,15 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Security: dax requires `github.com/gorilla/websocket` at the commit
+  that fixes GO-2026-6278 (a weak random source for WebSocket mask
+  keys), above v1.5.3, which Google's `genai` SDK requires and which no
+  tagged release fixes. The release's check of the built binaries
+  failed on it from v0.0.50 to v0.0.52, so those releases have no
+  binaries attached; this one does.
+
 ## v0.0.52 - 2026-12-05
 
 - Dependencies: agentconsole v0.0.25 to v0.0.26, agentkit v0.0.23 to
