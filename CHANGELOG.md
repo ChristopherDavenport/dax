@@ -5,6 +5,17 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: `co_author` in your config and the `--co-author` flag tell the
+  model to end each git commit message it writes with a blank line and a
+  `Co-Authored-By: Dax <model> <noreply+dax@christopherdavenport.tech>`
+  trailer, naming the agent and the session's current model (a `/model`
+  switch is reflected from the next request). Your file only: a project's
+  `.dax/config.json` that sets it is refused.
+- Changed: package `agent` gains `Options.CoAuthor` and `PartCoAuthor`,
+  the id of the instructions part it adds.
+
 ## v0.0.55 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.27 to v0.0.28. The terminal client:

@@ -562,6 +562,7 @@ names the file and the field.
 | `plan_model`, `act_model` | the model plan mode moves to, and the one your approval of a plan moves to (see [Permission modes](#permission-modes)); empty leaves the model as it is. Like `model`, each is the provider's it was set beside |
 | `agents` | offer the explore and task sub-agents; default `true` |
 | `show_reasoning` | start the terminal client with every reasoning row expanded, as Ctrl-R with no row selected does; Ctrl-R still toggles. Default `false`: reasoning is a collapsed row. Your file only |
+| `co_author` | tell the model to end each git commit message it writes with a blank line and a `Co-Authored-By: Dax <model> <noreply+dax@christopherdavenport.tech>` trailer, naming the agent and the model the session's requests go to (after `/model`, the new one). Default `false`. Your file only: a repository does not decide what your commits say |
 | `herdr` | `auto` (the default) or `off`: whether an interactive session in a [herdr](#in-a-herdr-pane) pane reports its state, title and resume command to herdr. A project's file may say only `off` |
 | `api_key_env` | the variable holding the `openresponses` provider's key (the name, never the key) |
 | `api_key_command` | a program and its arguments, `["program", "arg", ...]`, that prints the provider's key; run again as the key ages or is refused (see above) |
@@ -609,7 +610,7 @@ drop the shipped allow rules (their asks and denies stay), and set
 `"fallback"` to `ask` or `deny`, and `"default_mode"` to `dontAsk`, when
 that is stricter than yours. It cannot bring back what you dropped or
 loosen what you set, and its rules rank below yours so they cannot cancel
-one of yours. It may **not** set `provider`, `model`, `subagent_model`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `plan_model`, `act_model`, `think`, `show_reasoning`, `effort`, `agents`,
+one of yours. It may **not** set `provider`, `model`, `subagent_model`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
 `instructions_file`, `skills_dirs`, `agents_md_global`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors` or `hooks`: dax
 refuses the file with an error naming the field and saying to put it in
 your own config. (Where the model runs, what it is told and remembers, and
@@ -636,6 +637,7 @@ no other account could have written it.
 |---|---|
 | `--provider`, `--model`, `--subagent-model`, `--base-url`, `--api-key-env`, `--think`, `--effort` | override the config |
 | `--show-reasoning` | overrides `show_reasoning`: the terminal client starts with reasoning expanded; `--show-reasoning=false` starts it collapsed |
+| `--co-author` | overrides `co_author`: the model is told to credit dax in a `Co-Authored-By` trailer on the commits it writes; `--co-author=false` turns it off for the run |
 | `--api-key-command 'program arg ...'` | overrides `api_key_command`, split as a shell splits words with nothing expanded; `""` turns it off, and `api_key_login` with it |
 | `--api-key-login hint` | overrides `api_key_login` |
 | `--session-header name`, `--client-header name` | override `session_header` and `client_header`; `""` turns one off |
