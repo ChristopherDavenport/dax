@@ -521,8 +521,9 @@ func DefaultRoot() string { return filepath.Join(DefaultUserDir(), "sessions") }
 type Session struct {
 	Kit *agentkit.Kit
 
-	// outs are the tool outputs it cut and kept (ToolOutput).
-	outs keptOutputs
+	// outs are the tool outputs it cut and kept (ToolOutput), in its
+	// session; the kit puts it on every run (agentkit.WithKeptOutputs).
+	outs *agentkit.SessionOutputs
 	// templates are the prompt templates it offers (Templates).
 	templates []PromptTemplate
 	// tasks are what a fold keeps beside the person's own messages.
@@ -1353,10 +1354,15 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 	}
 
+	s.outs = newOutputs()
+	kopts = append(kopts, agentkit.WithKeptOutputs(s.outs))
 	kit, err := agentkit.New(ctx, kopts...)
 	if err != nil {
 		return nil, err
 	}
+	// A call whose context carries no recorder keeps its output in the
+	// session's own.
+	s.outs.Recorder = kit.Recorder()
 	s.Kit = kit
 	if err := a.bind(kit); err != nil {
 		kit.Close()
