@@ -10,6 +10,10 @@ versions may break flags and the config file.
 - Docs: the README no longer promises that a herdr restart brings dax's
   pane back with its session: herdr accepts the resume command dax
   reports, but restoring a custom integration's pane has not been tried.
+- Fixed: a herdr report that failed (the socket refused it, or it timed
+  out) is sent again after 1s, doubling to 30s, instead of leaving the
+  pane on its old state until the next change; a late event from the
+  session the front has moved off no longer changes the state.
 
 ## v0.0.53 - 2026-12-05
 
