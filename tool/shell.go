@@ -172,7 +172,7 @@ func redirectCalls(v view, parts []string, targets []target) []agenttool.FactCal
 				add("write", t.text, text)
 			}
 			switch to, r := v.reach(cwd, t.text); {
-			case r == inside && (!ok || to != rel):
+			case r.in() && (!ok || to != rel):
 				add("write", to, text+" -> "+to)
 			case r == outside && ok:
 				add("write", sentinel+t.text, text+"  [a link on its way leads out of the workspace]")
@@ -208,7 +208,7 @@ func (v view) reach(cwd, p string) (string, reach) {
 		return "", outside
 	}
 	dir, r := v.resolve(crel)
-	if r != inside {
+	if !r.in() {
 		return "", r
 	}
 	return v.resolve(filepath.ToSlash(dir) + "/" + filepath.ToSlash(p))
@@ -672,9 +672,15 @@ func pathCalls(v view, field, def string, args json.RawMessage) ([]agenttool.Fac
 	calls := []agenttool.FactCall{{Args: a, Text: raw}}
 	if ok {
 		switch target, r := v.resolve(rel); {
-		case r == inside && target != rel:
+		case r.in() && target != rel:
 			ta, _ := json.Marshal(map[string]string{"path": target})
 			calls = append(calls, agenttool.FactCall{Args: ta, Text: raw + " -> " + target})
+		case r == outside:
+			// A link on the way leads out, into no directory the
+			// workspace follows: the workspace refuses the call, and
+			// the policy asks rather than decide it on the name.
+			sa, _ := json.Marshal(map[string]string{"path": sentinel + raw})
+			calls = append(calls, agenttool.FactCall{Args: sa, Text: raw + "  [a link on its way leads out of the workspace]"})
 		case r == unknown:
 			calls = append(calls, agenttool.FactCall{Args: a, Tool: unresolvedTool, Text: raw + " (where its links lead cannot be read)"})
 		}

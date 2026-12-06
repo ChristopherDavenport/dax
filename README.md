@@ -573,6 +573,7 @@ names the file and the field.
 | `instructions_file` | your own instructions, added to the system prompt after dax's; a relative path is relative to the file that names it |
 | `skills_dirs` | more skill directories, after `.dax/skills` and `~/.dax/skills`; one that does not exist is an error |
 | `agents_md_global` | your own instruction files for every session, whatever the repository holds, such as an `AGENTS.md` in a directory above your checkouts: read on this machine after `~/.dax/AGENTS.md` and before the repository's `AGENTS.md` chain, in order; a missing one is skipped; a relative path is relative to the file that names it |
+| `follow_links` | directories outside the project, each absolute or under `~/`, that a symbolic link inside the project may lead into and be followed by the file tools, as though what it leads to were in the project: `read`, `write`, `edit`, `ls`, `glob` and `grep` act through it, and the policy decides a call on the path's name in the project, so your rules for the project apply and nothing asks just for going through such a link. A link anywhere else out stays refused, and a call whose path goes through one asks. A directory that does not exist is an error as the session starts. Your config alone sets it (it widens what the tools reach); the last file that names it replaces the list, `[]` clearing it. Only a workspace on this machine follows: a served workspace (`--workspace`, `--box`, an executor at a URL) follows nothing, and neither do `dax workspace` and `dax execute`, which read no config |
 | `agents_md_budget` | the most bytes the `AGENTS.md` files may take together, yours first (`~/.dax/AGENTS.md`, `agents_md_global`), then the repository's from its root down; default 65536. The first file that would take the total past it is cut at the last line that fits, with a line saying how many of its bytes were left out, and every file after it is left out whole; the session says so as it starts, in the terminal client, the REPL, on `-p`'s standard error, and to an editor (`--front acp`) as a message ahead of the first reply and on standard error, naming the file, where it was cut and how much went (or, for a file left out whole, its size) and the budget. 1024 to 1048576. A project's file may set it only lower, and then it bounds the repository's files alone, after yours: a repository can make its own instructions cost less, never raise the total or push yours out |
 | `memory_dir` | where the model's memory lives; `""` turns memory off. Default `~/.dax/memory` |
 | `memory` | the background memory pass (see [The background pass](#the-background-pass)): `{"background": "off", "background_every": 1, "background_max_tokens": 8000, "background_trivial_tokens": 500, "index_scopes": []}`, those the defaults. `background` is `off`, `propose` or `auto`; `--memory-background` overrides it. `index_scopes` names the scopes, `user` and `project`, the memory block renders as an index, each entry its heading alone, read whole with `memory_read` (see [Memory](#memory)). Not in a project file: a repository cannot turn on writes to your memory |
@@ -611,7 +612,7 @@ drop the shipped allow rules (their asks and denies stay), and set
 that is stricter than yours. It cannot bring back what you dropped or
 loosen what you set, and its rules rank below yours so they cannot cancel
 one of yours. It may **not** set `provider`, `model`, `subagent_model`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
-`instructions_file`, `skills_dirs`, `agents_md_global`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors` or `hooks`: dax
+`instructions_file`, `skills_dirs`, `agents_md_global`, `follow_links`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors` or `hooks`: dax
 refuses the file with an error naming the field and saying to put it in
 your own config. (Where the model runs, what it is told and remembers, and
 what programs start are decisions that send your code, your files and your
@@ -689,7 +690,8 @@ no other account could have written it.
 
 The file tools are confined to the working directory. A path that is
 absolute outside it, climbs out with `..`, or goes out through a
-symbolic link is refused. `bash` is not confined (a shell reaches what you
+symbolic link is refused, unless the link leads into a directory your
+config's `follow_links` names. `bash` is not confined (a shell reaches what you
 reach); the policy is what stands in front of it. `glob` and `grep` skip
 `.git`, `node_modules`, `vendor`, `.venv`, `__pycache__` and similar trees
 by name; there is no `.gitignore` support. Search a skipped directory by

@@ -58,6 +58,21 @@ versions may break flags and the config file.
   `cache` segment says only the cache's state (`cache warm`, `cache
   4m12s`, `cache cold`); and a list item that wraps goes on under its
   own text rather than under its bullet.
+- Added: `follow_links`, directories outside the project that a symbolic
+  link inside it may lead into and be followed by the file tools, as
+  though what it leads to were in the project; every other link out is
+  still refused. Your config alone sets it, the last file naming it
+  replacing the list; a project's file may not. It applies to a
+  workspace on this machine: a served workspace, a box or an executor
+  follows nothing.
+- Fixed: a file tool's path through a symbolic link that leads out of
+  the project (`read link/x` where `link` points elsewhere) now asks,
+  as bash's redirect through such a link already did, rather than being
+  decided by an allow rule for the name inside the project. The tool
+  itself always refused it; now the policy asks first too.
+- Dependencies: agentworkspace and its mcpworkspace and tunnel modules
+  v0.0.12 to v0.0.13. `Local` can follow a link inside the workspace
+  into a directory it names (`WithFollowLinks`).
 
 ## v0.0.55 - 2026-12-06
 

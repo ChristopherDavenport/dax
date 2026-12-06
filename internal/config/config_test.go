@@ -304,6 +304,11 @@ func TestValidation(t *testing.T) {
 		{"project mcp token_env", `{"mcp_servers":{"a":{"url":"https://mcp.example/","token_env":"GITHUB_TOKEN"}}}`, true, "token_env: a project file may not name a token"},
 		{"project agents_md_global", `{"agents_md_global":["~/.ssh/id_rsa"]}`, true, "agents_md_global: a project file may only tighten"},
 		{"agents_md_global with an empty path", `{"agents_md_global":["a.md",""]}`, false, "agents_md_global: an empty path"},
+		{"project follow_links", `{"follow_links":["/home/u/.ssh"]}`, true, "follow_links: a project file may only tighten"},
+		{"project empty follow_links", `{"follow_links":[]}`, true, "follow_links: a project file may only tighten"},
+		{"follow_links with an empty path", `{"follow_links":["/a",""]}`, false, "follow_links: an empty path"},
+		{"follow_links relative", `{"follow_links":["shared"]}`, false, `follow_links: "shared": want an absolute directory`},
+		{"follow_links dot relative", `{"follow_links":["../shared"]}`, false, `follow_links: "../shared": want an absolute directory`},
 		{"project provider", `{"provider":"gemini"}`, true, "provider: a project file may only tighten"},
 		{"project model", `{"model":"x"}`, true, "model: a project file may only tighten"},
 		{"project base_url", `{"base_url":"http://127.0.0.1:1/v1"}`, true, "base_url: a project file may only tighten"},
@@ -884,6 +889,39 @@ func TestAgentsMDGlobalPrecedence(t *testing.T) {
 	}
 	if _, err := Resolve(nil, Flags{AgentsMDGlobal: []string{"a.md", ""}}, "/mem"); err == nil || !strings.Contains(err.Error(), "--agents-md-global: an empty path") {
 		t.Errorf("an empty flag entry: %v", err)
+	}
+}
+
+// follow_links: the user's files alone name it (a project's is refused
+// in Parse), ~ expanded and cleaned; the last file that names it
+// replaces the list, [] clearing it, and a file that leaves it out
+// keeps the one before.
+func TestFollowLinksPrecedence(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	first := parse(t, `{"follow_links":["~/shared","/opt/lib/../data"]}`, false)
+	second := parse(t, `{"follow_links":["/srv/other"]}`, false)
+	cleared := parse(t, `{"follow_links":[]}`, false)
+	silent := parse(t, `{"model":"m"}`, false)
+	for _, tc := range []struct {
+		name   string
+		layers []Layer
+		want   []string
+	}{
+		{"none", nil, nil},
+		{"the user's file", []Layer{first}, []string{filepath.Join(home, "shared"), "/opt/data"}},
+		{"a later file replaces it", []Layer{first, second}, []string{"/srv/other"}},
+		{"a file that leaves it out keeps it", []Layer{first, silent}, []string{filepath.Join(home, "shared"), "/opt/data"}},
+		{"[] clears it", []Layer{first, cleared}, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := Resolve(tc.layers, Flags{}, "/mem")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(s.FollowLinks, "|") != strings.Join(tc.want, "|") || (tc.want == nil) != (s.FollowLinks == nil) {
+				t.Errorf("follow_links = %q, want %q", s.FollowLinks, tc.want)
+			}
+		})
 	}
 }
 
