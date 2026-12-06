@@ -275,6 +275,9 @@ func (f *tuiFront) session(ctx context.Context, sess *agent.Session, hh *herdrHo
 	if f.info.Origin != nil {
 		opts = append(opts, console.WithToolOrigin(f.info.Origin))
 	}
+	if f.info.Colors != nil {
+		opts = append(opts, console.WithPalette(f.info.Colors.Palette()))
+	}
 	if f.info.Cost != nil {
 		opts = append(opts, console.WithCost(f.info.Cost))
 	}

@@ -121,6 +121,9 @@ type frontInfo struct {
 	// Status is the terminal client's status line from the user's
 	// config, nil for the client's default line.
 	Status *config.Status
+	// Colors are the conversation's colors from the user's config, nil
+	// for the client's.
+	Colors *config.Colors
 	// UserConfig is the user's config file, which agents_md_budget is
 	// raised in; empty when none is read (--bare).
 	UserConfig string

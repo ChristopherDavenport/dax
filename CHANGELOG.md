@@ -7,6 +7,12 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: a `colors` block in your config sets the colors the terminal
+  client draws the conversation in: `user`, `agent`, `workspace`,
+  `harness`, `unknown`, `running` and `user_background` (`none` for no
+  band behind your messages), each a color name, an ANSI number or
+  `#rrggbb`; a key left out keeps agentconsole's Solarized default. Your
+  file only.
 - Added: the terminal client colors a call by where its tool acts: the
   workspace tools (read, write, edit, glob, grep, ls, bash, background) in
   one color, the agent's own machinery (sub-agents and background_agents,

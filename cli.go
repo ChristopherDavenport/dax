@@ -659,7 +659,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		Name: p.name, Version: p.version, Renderers: renderers, Summarizers: summarizers, Origin: origin,
 		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Model: modelNames(m, hasExtension(exts, agents.Name)), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(ex, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
 		Policy: policySummary(settings.Policy, exts), Cost: cost, Price: opts.Price, Verbose: fr.verbose,
-		Status: settings.Status, Windows: windowsOf(settings.ContextWindow, m.Name, opts.Window),
+		Status: settings.Status, Colors: settings.Colors, Windows: windowsOf(settings.ContextWindow, m.Name, opts.Window),
 		UserConfig: user.Path,
 		Herdr:      settings.Herdr, Args: p.args, Recording: s.sessions != "",
 	}
