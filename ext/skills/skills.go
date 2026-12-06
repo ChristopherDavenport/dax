@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agentskill"
@@ -28,6 +29,7 @@ import (
 	"github.com/ChristopherDavenport/dax/internal/private"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/dax/toolrender"
 )
 
 // Name is the extension's name, and so its rules' source:
@@ -66,6 +68,9 @@ func New(o Options) extension.Extension {
 		PersonOnly: []string{ManageTool},
 		Policy:     policy.Rules{Allow: []string{agentskill.ToolName}},
 		HeldTo:     map[string][]string{agentskill.ToolName: {readTool}},
+		// The skill tools' rows: a read as the skill it read, a write as
+		// the skill it wrote.
+		Renderers: func(string) toolview.Renderers { return toolrender.Skills() },
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			// Neither default directory is one the user configured, so
 			// either may be absent; the project's comes first and

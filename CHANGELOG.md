@@ -24,6 +24,15 @@ versions may break flags and the config file.
   diff when expanded; `memory_forget` names the entry; `memory_search`
   shows its query, the scopes and the match count. New exported
   `toolrender.Memory`, registered by dax-memory.
+- Changed: the skill, skill_manage, tool_search and conversation_search
+  calls read better in the terminal client. `skill` shows the skill's
+  name and the file read, its first line collapsed; `skill_manage` shows
+  its action and the skill's name and size, with the description and
+  instructions when expanded; `tool_search` shows its query or the tools
+  it loads; `conversation_search` shows its query, roles and dates, and
+  its match count. New exported `toolrender.Skills` and
+  `toolrender.ToolSearch`, registered by dax-skills and dax-toolsearch;
+  `conversation_search` is drawn by `toolrender.Memory`.
 - Changed: the background tool's list, output and stop read better in
   the terminal client. `list` shows its processes as a table (id, state,
   command); `output` and `stop` show the process's command and the bytes

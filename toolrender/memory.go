@@ -9,15 +9,17 @@ import (
 )
 
 // Memory are the renderers of dax-memory's tools: a write as the entry
-// it names, a patch as its change, a search as its query and its count.
-// memory_read and conversation_search keep the client's generic row.
+// it names, a patch as its change, a search as its query and its count,
+// and conversation_search, which finds earlier sessions, the same way.
+// memory_read keeps the client's generic row.
 func Memory() toolview.Renderers {
 	return toolview.Renderers{
-		"memory_save":   memSaveRenderer{},
-		"memory_patch":  memPatchRenderer{},
-		"memory_forget": memForgetRenderer{},
-		"memory_insert": memInsertRenderer{},
-		"memory_search": memSearchRenderer{},
+		"memory_save":         memSaveRenderer{},
+		"memory_patch":        memPatchRenderer{},
+		"memory_forget":       memForgetRenderer{},
+		"memory_insert":       memInsertRenderer{},
+		"memory_search":       memSearchRenderer{},
+		"conversation_search": sessionSearchRenderer{},
 	}
 }
 
