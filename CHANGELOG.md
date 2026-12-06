@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.52 - 2026-12-05
 
 - Dependencies: agentconsole v0.0.25 to v0.0.26, agentkit v0.0.23 to
   v0.0.24, agentturn and its `session`, `front/a2a` and `tools/a2a`
