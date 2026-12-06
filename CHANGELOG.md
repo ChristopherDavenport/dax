@@ -7,10 +7,27 @@ versions may break flags and the config file.
 
 ## Unreleased
 
-- Dependencies: agentredact and agentredact/secrets v0.0.4 to v0.0.6,
-  which write a redacted session in format 0.21 (agentsession v0.0.40
-  and openresponses v0.0.31 underneath) and make a dataset export write
-  media as files and write the dataset whole or not at all.
+- Dependencies: agentconsole v0.0.25 to v0.0.26, agentkit v0.0.23 to
+  v0.0.24, agentturn and its `session`, `front/a2a` and `tools/a2a`
+  modules v0.0.44 to v0.0.45, agenttool and its `mcpclient` and
+  `mcpserver` v0.0.31 to v0.0.32, agentsession v0.0.42 to v0.0.43,
+  agentskill v0.0.13 to v0.0.14, agentmemory v0.0.14 to v0.0.15,
+  agentpolicy v0.0.20 to v0.0.21, agenteval v0.0.18 to v0.0.19,
+  claude-cli-openresponses-provider v0.0.2 to v0.0.3, and agentredact
+  and agentredact/secrets v0.0.4 to v0.0.6, whose dataset export writes
+  media as files and the dataset whole or not at all.
+- Changed: the terminal client (agentconsole v0.0.26). A message's role
+  is a colored dot on its first line (blue yours, green the agent's)
+  instead of a label line, and a copy leaves the dot out. Condensed rows
+  (collapsed reasoning, one-line calls) sit together without blank
+  lines. Inline code in the agent's markdown is an accent color. The
+  system prompt is a condensed row at the top, its parts shown on a
+  click. The mouse acts in the area it starts in: the wheel over a tall
+  input scrolls it, and a drag in the input selects only its text. Copy
+  and paste follow the OS (Cmd-C and Cmd-V on macOS, Ctrl-Shift-C and
+  Ctrl-Shift-V elsewhere); Ctrl-C on a selection and Ctrl-V still work.
+  With anything in flight the first Ctrl-C cancels, aborting the run and
+  dropping the input queued behind it, and a second exits.
 - Added: in a herdr pane, the terminal client reports its session to
   herdr: working, blocked on you or idle, the pane's title (the
   session's name or first prompt), and the command that resumes the
