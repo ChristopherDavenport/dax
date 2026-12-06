@@ -18,6 +18,12 @@ versions may break flags and the config file.
   `↗ task-3 in background` with its id; `background_agents` lists its
   jobs as a table (id, state, elapsed) and shows a cancel's outcome.
   `toolrender.SubAgents` gains the `background_agents` renderer.
+- Changed: the memory tools read better in the terminal client.
+  `memory_save` and `memory_insert` show the entry and its size, with
+  its content when expanded; `memory_patch` shows its -/+ count, with the
+  diff when expanded; `memory_forget` names the entry; `memory_search`
+  shows its query, the scopes and the match count. New exported
+  `toolrender.Memory`, registered by dax-memory.
 
 ## v0.0.53 - 2026-12-05
 

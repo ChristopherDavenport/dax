@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentmemory"
 	"github.com/ChristopherDavenport/agentmemory/filestore"
@@ -28,6 +29,7 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/private"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/dax/toolrender"
 )
 
 // Name is the extension's name, and so its rules' source:
@@ -85,6 +87,8 @@ func New(dir string, opts ...Option) extension.Extension {
 		// (WithIndex), and in a request whose block the budget dropped.
 		Owns:   []string{agentmemory.SaveTool, agentmemory.PatchTool, agentmemory.ForgetTool, agentmemory.SearchTool, agentmemory.ReadTool, agentmemory.InsertTool, agentkit.ConversationSearchTool},
 		Policy: policy.Rules{Allow: []string{agentmemory.SearchTool, agentmemory.ReadTool, agentkit.ConversationSearchTool}},
+		// The memory tools' rows: a write as its entry, a search as its query.
+		Renderers: func(string) toolview.Renderers { return toolrender.Memory() },
 		// The memory is the person's: an A2A caller is refused every
 		// memory tool outright (conversation_search refuses it through
 		// Env.SearchScope), and the store reads empty on its context.
