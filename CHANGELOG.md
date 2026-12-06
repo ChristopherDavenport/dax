@@ -5,6 +5,17 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: a session no longer gets stuck when the policy holds an
+  allowed call beside one it refuses, such as a `write` in the same
+  response as a bash command it cannot evaluate. Nothing was asked, so
+  no front showed a question, the run ended waiting for input, and
+  every prompt after it failed with "calls held for approval when the
+  session stopped wait for an answer". The session now releases such
+  calls itself, at the run's end and on the next prompt, and that
+  prompt steers the released run.
+
 ## v0.0.55 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.27 to v0.0.28. The terminal client:
