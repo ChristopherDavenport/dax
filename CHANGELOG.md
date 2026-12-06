@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.50 - 2026-12-05
 
 - Added: an experimental `claude-cli` provider, which runs the `claude`
   CLI as the model on the CLI's own login. The CLI gets only the
