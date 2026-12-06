@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -364,16 +365,17 @@ func TestClaudecode(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// No claude on the path: the model is made all the same, the
+	// window is assumed, and said to be.
+	t.Setenv("PATH", t.TempDir())
 	m, err := New(context.Background(), Spec{Provider: "claude-cli"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	if m.Name != "sonnet" || m.Streamer == nil || m.Close == nil || m.Describer == nil {
+	if m.Name != "sonnet" || m.Streamer == nil || m.Close == nil || m.Describer == nil || m.Endpoint != "the installed claude CLI" {
 		t.Fatalf("model = %+v", m)
 	}
-	// No claude on the path: the window is assumed, and said to be.
-	t.Setenv("PATH", t.TempDir())
 	info, err := m.Describer.Describe(context.Background(), "sonnet")
 	if err != nil || info.ContextWindow != 200_000 || info.WindowFrom == "" {
 		t.Errorf("Describe = %+v, %v: want the assumed window, said to be assumed", info, err)
@@ -381,5 +383,45 @@ func TestClaudecode(t *testing.T) {
 	// Nothing is started, or written, until a request is made.
 	if entries, _ := os.ReadDir(filepath.Join(home, ".dax", "claude-cli", "run")); len(entries) != 0 {
 		t.Errorf("a process's files exist before any request: %v", entries)
+	}
+}
+
+// The banner says which login the CLI is on, and a CLI that is not
+// signed in is refused at the start with the command to run: dax has
+// no way to sign it in.
+func TestClaudeCLILogin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in CLI is a shell script")
+	}
+	for _, tc := range []struct {
+		name, status, exit string
+		endpoint, err      string
+	}{
+		{name: "a Claude account", status: `{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max","email":"someone@example.com"}`, exit: "0", endpoint: "the installed claude CLI, Claude account, max plan"},
+		{name: "not signed in", status: `{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}`, exit: "1", err: "run `claude auth login`"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			script := "#!/bin/sh\ncat <<'EOF'\n" + tc.status + "\nEOF\nexit " + tc.exit + "\n"
+			if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+"/bin"+string(os.PathListSeparator)+"/usr/bin")
+			m, err := New(context.Background(), Spec{Provider: "claude-cli"})
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			if m.Endpoint != tc.endpoint || strings.Contains(m.Endpoint, "example.com") {
+				t.Errorf("endpoint = %q, want %q", m.Endpoint, tc.endpoint)
+			}
+		})
 	}
 }
