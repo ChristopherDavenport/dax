@@ -50,6 +50,14 @@ versions may break flags and the config file.
   `agenttool.OutputsFrom`), and `tool.ReadOutput` takes no argument.
 - Dependencies: agenttool and its `mcpclient` v0.0.32 to v0.0.33,
   agentkit v0.0.24 to v0.0.25.
+- Dependencies: agentconsole v0.0.28 to v0.0.29. The terminal client:
+  the project's AGENTS.md files the session adds are one dim row naming
+  them, which a click or Ctrl-O on it opens to their content as
+  Markdown; the `tokens` segment splits the session's input into cached
+  and new (`412k in = 398k cached + 14.0k new · 9.1k out`) and the
+  `cache` segment says only the cache's state (`cache warm`, `cache
+  4m12s`, `cache cold`); and a list item that wraps goes on under its
+  own text rather than under its bullet.
 
 ## v0.0.55 - 2026-12-06
 
