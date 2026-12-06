@@ -110,3 +110,27 @@ func TestSummarizersMergeTheExtensionsOwn(t *testing.T) {
 		t.Errorf("the summarizer was built for %q", l.String())
 	}
 }
+
+func TestOriginsClassifyTheExtensionsTools(t *testing.T) {
+	a := Extension{Name: "a", Origins: map[string]toolview.Origin{"read": toolview.Workspace}}
+	b := Extension{Name: "b", Origins: map[string]toolview.Origin{"memory_save": toolview.Harness}}
+	got, err := Origins([]Extension{a, {Name: "none"}, b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tool string
+		want toolview.Origin
+	}{
+		{"read", toolview.Workspace},
+		{"memory_save", toolview.Harness},
+		{"mcp__server__tool", toolview.Unknown},
+	} {
+		if o := got(tc.tool); o != tc.want {
+			t.Errorf("%s: origin %v, want %v", tc.tool, o, tc.want)
+		}
+	}
+	if _, err := Origins([]Extension{a, {Name: "c", Origins: a.Origins}}); err == nil || !strings.HasPrefix(err.Error(), "extensions a and c both say where read acts") {
+		t.Errorf("two extensions on one tool: err %v", err)
+	}
+}

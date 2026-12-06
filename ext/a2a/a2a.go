@@ -181,6 +181,7 @@ func New(o Options) extension.Extension {
 		}
 	}
 	e.Renderers = func(string) toolview.Renderers { return toolrender.Peers(names...) }
+	e.Origins = extension.Harness(names...)
 	e.Kit = func(env extension.Env) ([]agentkit.Option, error) {
 		for _, r := range o.Remotes {
 			if err := r.Check(); err != nil {

@@ -7,6 +7,13 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: the terminal client colors a call by where its tool acts: the
+  workspace tools (read, write, edit, glob, grep, ls, bash, background) in
+  one color, the agent's own machinery (sub-agents and background_agents,
+  memory, conversation_search, skills, tool_search, exit_plan_mode, A2A
+  peers, read_output) in another, an MCP server's tools as unclassified.
+  New exported `extension.Extension.Origins`, `extension.Origins` and
+  `extension.Harness`, so an extension says where its own tools act.
 - Added: in a herdr pane, dax raises a herdr notice, "dax needs input" with
   herdr's request sound, each time it starts to wait on you (a question, or
   a permission), naming the question or the held call; not repeated while

@@ -103,6 +103,7 @@ func New(o Options) extension.Extension {
 			return append(opts, agentkit.WithTools(bg.control())), nil
 		},
 		Renderers: func(string) toolview.Renderers { return toolrender.SubAgents() },
+		Origins:   extension.Harness("explore", "task", "explore_background", "task_background", ControlTool),
 	}
 }
 

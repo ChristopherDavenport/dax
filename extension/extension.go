@@ -252,6 +252,14 @@ type Extension struct {
 	// useful of. An extension names only its own tools, and two
 	// extensions may not summarize one tool.
 	Summarizers func(dir string) toolview.Summarizers
+
+	// Origins say where each of the extension's tools acts, by tool
+	// name, which the terminal client colors the tool's calls by: a
+	// toolview.Workspace tool acts in the workspace (dax-coding's read,
+	// bash...), a toolview.Harness tool is the agent's own machinery
+	// (sub-agents, memory, skills). A tool no extension names here is
+	// drawn as toolview.Unknown. Two extensions may not name one tool.
+	Origins map[string]toolview.Origin
 }
 
 // PolicyHooks are an extension's hooks in the policy engine's decision
@@ -597,6 +605,35 @@ func Summarizers(dir string, exts []Extension) (toolview.Summarizers, error) {
 		}
 	}
 	return out, nil
+}
+
+// Origins are the extensions' Origins as the terminal client's
+// classifier (console.WithToolOrigin): a tool's origin, or
+// toolview.Unknown for one no extension names. Two extensions that
+// name one tool are an error.
+func Origins(exts []Extension) (func(name string) toolview.Origin, error) {
+	out := map[string]toolview.Origin{}
+	by := map[string]string{}
+	for _, e := range exts {
+		for name, o := range e.Origins {
+			if by[name] != "" {
+				return nil, fmt.Errorf("extensions %s and %s both say where %s acts", by[name], e.Name, name)
+			}
+			by[name] = e.Name
+			out[name] = o
+		}
+	}
+	return func(name string) toolview.Origin { return out[name] }, nil
+}
+
+// Harness is Origins that call each of names a harness tool, for an
+// extension whose tools are all the agent's own machinery.
+func Harness(names ...string) map[string]toolview.Origin {
+	out := make(map[string]toolview.Origin, len(names))
+	for _, n := range names {
+		out[n] = toolview.Harness
+	}
+	return out
 }
 
 // SecretsOf are the Secrets of exts, in order, each once.

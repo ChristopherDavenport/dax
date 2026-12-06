@@ -647,12 +647,16 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if err != nil {
 		return err
 	}
+	origin, err := extension.Origins(exts)
+	if err != nil {
+		return err
+	}
 
 	// The front is chosen here: -p prints one answer, otherwise --front
 	// names the interactive one. A new front implements the front
 	// interface in front.go and gets a case in selectFront.
 	fi := frontInfo{
-		Name: p.name, Version: p.version, Renderers: renderers, Summarizers: summarizers,
+		Name: p.name, Version: p.version, Renderers: renderers, Summarizers: summarizers, Origin: origin,
 		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Model: modelNames(m, hasExtension(exts, agents.Name)), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(ex, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
 		Policy: policySummary(settings.Policy, exts), Cost: cost, Price: opts.Price, Verbose: fr.verbose,
 		Status: settings.Status, Windows: windowsOf(settings.ContextWindow, m.Name, opts.Window),

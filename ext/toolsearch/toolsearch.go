@@ -35,6 +35,7 @@ func New() extension.Extension {
 		Policy: policy.Rules{Allow: []string{agentkit.ToolSearchTool}},
 		// tool_search's row: the query, or the tools it loads.
 		Renderers: func(string) toolview.Renderers { return toolrender.ToolSearch() },
+		Origins:   extension.Harness(agentkit.ToolSearchTool),
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			return []agentkit.Option{agentkit.WithToolSearch(env.DeferMCP)}, nil
 		},

@@ -959,6 +959,15 @@ tools, two that summarize one are an error) and declined (ok false) for a
 run it cannot say anything useful of, whereupon the client shows its
 counts. A renderer may also be `toolview.Bare`, its head standing in for
 the tool's name on the collapsed line (bash's `$ ls`).
+`Extension.Origins` says where each of an extension's tools acts,
+`toolview.Workspace` (dax-coding's file tools, bash, background) or
+`toolview.Harness` (the agent's own machinery: sub-agents, memory,
+skills, plan, tool search, peers; `extension.Harness` builds such a
+map); `extension.Origins` merges them, under the same rule, into the
+classifier the TUI and attach fronts hand the client
+(`console.WithToolOrigin`), which colors a call by its origin. A tool no
+extension names, an MCP server's say, is `toolview.Unknown`: dax cannot
+tell whether a server acts on the workspace.
 
 The rules above hold for every extension: its tools are chosen before a
 front runs (rule 4), its calls, results and verdicts are recorded and

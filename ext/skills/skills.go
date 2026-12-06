@@ -71,6 +71,7 @@ func New(o Options) extension.Extension {
 		// The skill tools' rows: a read as the skill it read, a write as
 		// the skill it wrote.
 		Renderers: func(string) toolview.Renderers { return toolrender.Skills() },
+		Origins:   extension.Harness(agentskill.ToolName, ManageTool),
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			// Neither default directory is one the user configured, so
 			// either may be absent; the project's comes first and

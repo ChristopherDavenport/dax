@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
 
 	"github.com/ChristopherDavenport/agenttool"
@@ -96,6 +97,14 @@ func New(maxRead int64) extension.Extension {
 		Instructions:  instructions,
 		Renderers:     toolrender.Renderers,
 		Summarizers:   toolrender.Summarizers,
+		// The tools act in the workspace; read_output reads the
+		// session's own kept outputs, so it is the harness's.
+		Origins: map[string]toolview.Origin{
+			"read": toolview.Workspace, "write": toolview.Workspace, "edit": toolview.Workspace,
+			"glob": toolview.Workspace, "grep": toolview.Workspace, "ls": toolview.Workspace,
+			"bash": toolview.Workspace, "background": toolview.Workspace,
+			"read_output": toolview.Harness,
+		},
 	}
 }
 

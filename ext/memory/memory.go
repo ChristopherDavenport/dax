@@ -89,6 +89,7 @@ func New(dir string, opts ...Option) extension.Extension {
 		Policy: policy.Rules{Allow: []string{agentmemory.SearchTool, agentmemory.ReadTool, agentkit.ConversationSearchTool}},
 		// The memory tools' rows: a write as its entry, a search as its query.
 		Renderers: func(string) toolview.Renderers { return toolrender.Memory() },
+		Origins:   extension.Harness(agentmemory.SaveTool, agentmemory.PatchTool, agentmemory.ForgetTool, agentmemory.SearchTool, agentmemory.ReadTool, agentmemory.InsertTool, agentkit.ConversationSearchTool),
 		// The memory is the person's: an A2A caller is refused every
 		// memory tool outright (conversation_search refuses it through
 		// Env.SearchScope), and the store reads empty on its context.
