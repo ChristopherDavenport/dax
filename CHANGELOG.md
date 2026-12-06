@@ -21,6 +21,10 @@ versions may break flags and the config file.
   `extension.Moving`); `agent.Session.InMotion` and
   `agent.PartBackground` read it. A start or end changes the
   instructions, so it costs one uncached read of the context.
+- Added: a `background` status segment for the terminal client: `bg 2`
+  while two background processes or sub-agents are still running,
+  hidden when none is, redrawn as they start and end. Name it in the
+  config's `status.segments`.
 
 ## v0.0.53 - 2026-12-05
 

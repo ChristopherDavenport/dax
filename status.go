@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/user"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentturn"
 
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
@@ -25,11 +27,12 @@ type statusSession interface {
 	ContextWindow() int64
 	Mode() (mode, pending string)
 	Subscribe(fn func(context.Context, agentturn.Event) error) func()
+	InMotion() []extension.Moving
 }
 
 // statusHost is dax's side of the terminal client's status line
 // (console.WithStatus, from the config's status block): the host
-// segments user, dir, git, executor and mode, the model dax runs next, and
+// segments user, dir, git, executor, mode and background, the model dax runs next, and
 // the window it believes each model has. The git segment is read
 // through the session's workspace, cached, and read again after each
 // tool run, never as the line is drawn.
@@ -55,10 +58,11 @@ func (h *statusHost) line() console.StatusLine {
 	user := userAtHost()
 	dir := view.CleanLine(tildeHome(h.info.Dir, h.info.Executor == "" && h.info.Workspace == ""))
 	l.Host = map[string]func() console.Segment{
-		"user": func() console.Segment { return console.Segment{Text: user, Color: h.color("user", "0")} },
-		"dir":  func() console.Segment { return console.Segment{Text: dir, Color: h.color("dir", "4")} },
-		"git":  h.gitSegment,
-		"mode": h.modeSegment,
+		"user":       func() console.Segment { return console.Segment{Text: user, Color: h.color("user", "0")} },
+		"dir":        func() console.Segment { return console.Segment{Text: dir, Color: h.color("dir", "4")} },
+		"git":        h.gitSegment,
+		"mode":       h.modeSegment,
+		"background": h.backgroundSegment,
 		"executor": func() console.Segment {
 			if b := elsewhereBanner(h.info); b != "" {
 				_, where, _ := strings.Cut(b, ": ")
@@ -115,6 +119,18 @@ func (h *statusHost) modeSegment() console.Segment {
 	return console.Segment{Text: view.CleanLine(text), Color: h.color("mode", map[string]string{"acceptEdits": "5", "dontAsk": "3", "bypassPermissions": "1"}[mode])}
 }
 
+// backgroundSegment is the count of background work in motion, the
+// processes and sub-agents the session lists for the model
+// (agent.PartBackground): "bg 2", cyan unless the config colors it, and
+// nothing when none is.
+func (h *statusHost) backgroundSegment() console.Segment {
+	n := len(h.sess.InMotion())
+	if n == 0 {
+		return console.Segment{}
+	}
+	return console.Segment{Text: "bg " + strconv.Itoa(n), Color: h.color("background", "6")}
+}
+
 // color is a host segment's own color, def, or "" when the config
 // colors the segment, since a host segment's own color comes first.
 // The defaults are an agnoster prompt's: user@host on black, the
@@ -153,10 +169,21 @@ func (h *statusHost) redraw() {
 
 // run reads the repository now and after each tool run, and redraws
 // the line at each turn's start and each run's end, when a mode asked
-// for during the run comes into force, until ctx ends; it is started
-// only when the line shows git or mode.
+// for during the run comes into force, until ctx ends. With the
+// background segment shown it also counts the work in motion every
+// backgroundEvery and redraws when the count changed, since work ends on
+// its own, between events. It is started only when the line shows git,
+// mode or background.
 func (h *statusHost) run(ctx context.Context) {
 	git := h.info.Status.Shows("git")
+	var tick <-chan time.Time
+	last := 0
+	if h.info.Status.Shows("background") {
+		t := time.NewTicker(backgroundEvery)
+		defer t.Stop()
+		tick = t.C
+		last = len(h.sess.InMotion())
+	}
 	defer h.sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
 		switch ev.(type) {
 		case *agentturn.TurnStart:
@@ -181,9 +208,18 @@ func (h *statusHost) run(ctx context.Context) {
 			return
 		case <-h.kick:
 			h.refresh(ctx)
+		case <-tick:
+			if n := len(h.sess.InMotion()); n != last {
+				last = n
+				h.redraw()
+			}
 		}
 	}
 }
+
+// backgroundEvery is how often the line counts the background work in
+// motion: a count is a few locked reads.
+var backgroundEvery = time.Second
 
 // userAtHost is user@host for the user segment: who runs dax, here.
 func userAtHost() string {

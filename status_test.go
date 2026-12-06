@@ -6,11 +6,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/console"
 	"github.com/ChristopherDavenport/agentturn"
 
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
@@ -22,6 +25,21 @@ type fakeStatusSession struct {
 	model         string
 	window        int64
 	mode, pending string
+
+	mu     sync.Mutex
+	moving []extension.Moving
+}
+
+func (f *fakeStatusSession) InMotion() []extension.Moving {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.moving
+}
+
+func (f *fakeStatusSession) setMoving(m ...extension.Moving) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.moving = m
 }
 
 func (f *fakeStatusSession) Git(context.Context) (tool.Git, error) { return f.git, nil }
@@ -138,5 +156,56 @@ func TestTheTUIStatusLineShowsGitAndTheExecutor(t *testing.T) {
 	r.quit()
 	if pre := r.pre.String(); strings.Contains(pre, "executor:") {
 		t.Errorf("the executor's line was printed before the screen with its segment shown: %q", pre)
+	}
+}
+
+// The background segment counts the work in motion the session lists for
+// the model, is hidden at zero, takes the config's color over its own,
+// and the line is redrawn when the count changes between events.
+func TestTheBackgroundSegmentCountsTheWorkInMotion(t *testing.T) {
+	old := backgroundEvery
+	t.Cleanup(func() { backgroundEvery = old })
+	backgroundEvery = 10 * time.Millisecond
+	sess := &fakeStatusSession{}
+	h := newStatus(frontInfo{Status: &config.Status{Segments: []string{"background"}}}, sess)
+	l := h.line()
+	seg := l.Host["background"]
+	if seg == nil {
+		t.Fatal("no background segment")
+	}
+	if got := seg(); got.Text != "" {
+		t.Errorf("idle = %+v, want hidden", got)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go h.run(ctx)
+	time.Sleep(30 * time.Millisecond)
+	select {
+	case <-l.Updates:
+	default:
+	}
+	sess.setMoving(extension.Moving{Kind: "process", ID: "1"}, extension.Moving{Kind: "sub-agent", ID: "explore-2"})
+	select {
+	case <-l.Updates:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no redraw after work started")
+	}
+	if got := seg(); got.Text != "bg 2" || got.Color != "6" {
+		t.Errorf("two running = %+v, want bg 2 in cyan", got)
+	}
+	sess.setMoving()
+	select {
+	case <-l.Updates:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no redraw after work ended")
+	}
+	if got := seg(); got.Text != "" {
+		t.Errorf("after the end = %+v, want hidden", got)
+	}
+
+	sess.setMoving(extension.Moving{Kind: "process", ID: "1"})
+	h = newStatus(frontInfo{Status: &config.Status{Segments: []string{"background"}, Colors: map[string]config.StatusColor{"background": {Color: "5"}}}}, sess)
+	if got := h.line().Host["background"](); got.Text != "bg 1" || got.Color != "" {
+		t.Errorf("colored by the config = %+v, want bg 1 with no color of its own", got)
 	}
 }
