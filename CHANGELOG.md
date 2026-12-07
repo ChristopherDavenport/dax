@@ -5,6 +5,22 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: the background tool's `wait` action. It waits for a process
+  to end, at most `timeout_seconds` (1 to 120, default 60), and returns
+  its exit status and new output; an end it returns is not delivered
+  again as a message. Past the timeout it says the process still runs,
+  and the end comes as a message as before. dax-coding allows
+  `background(wait)` as it does `background(output)`.
+- Changed: the background tool's description and dax-coding's
+  instructions tell the model how to wait for a process: end its turn,
+  since the end starts its next one, or call `wait` when its next step
+  needs the result; never sleep in bash to poll. Sessions showed the
+  model starting a build or release in the background and then polling
+  its log with `sleep N; tail` while the end message waited behind the
+  sleep.
+
 ## v0.0.58 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.30 to v0.0.32. A copy from the

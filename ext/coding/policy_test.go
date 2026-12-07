@@ -372,6 +372,8 @@ func TestTheBackgroundToolsDecisions(t *testing.T) {
 		{start("cat .env"), agentturn.Defer},
 		{`{"action":"list"}`, agentturn.Allow},
 		{`{"action":"output","id":1}`, agentturn.Allow},
+		{`{"action":"wait","id":1,"timeout_seconds":30}`, agentturn.Allow},
+		{`{"action":"wait","id":1,"Command":"rm -rf x"}`, agentturn.Block},
 		{`{"action":"stop","id":1}`, agentturn.Allow},
 		{`{"action":"Start","command":"rm -rf x"}`, agentturn.Defer},
 	} {

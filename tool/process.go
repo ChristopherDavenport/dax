@@ -41,11 +41,21 @@ var startSettle = time.Second
 // they ended to be reported ended.
 var stopWait = 5 * time.Second
 
+// waitDefault is how long a wait call waits when it names no timeout,
+// and waitMost the longest it may name: a call held much longer drops
+// some transports (an MCP client's request timeout), and the end comes
+// as a notice anyway.
+const (
+	waitDefault = 60
+	waitMost    = 120
+)
+
 // ProcessArgs are the background tool's arguments.
 type ProcessArgs struct {
-	Action  string `json:"action" enum:"start,list,output,stop" desc:"start a command in the background, list the processes, read a process's new output, or stop one"`
+	Action  string `json:"action" enum:"start,list,output,wait,stop" desc:"start a command in the background, list the processes, read a process's new output, wait for one to end, or stop one"`
 	Command string `json:"command,omitempty" desc:"For start: the bash command line to run, decided as bash's would be"`
-	ID      int    `json:"id,omitempty" desc:"For output and stop: the process's id, as start and list give it"`
+	ID      int    `json:"id,omitempty" desc:"For output, wait and stop: the process's id, as start and list give it"`
+	Timeout int    `json:"timeout_seconds,omitempty" desc:"For wait: the most seconds to wait, 1 to 120 (default 60)"`
 	// Stamp is set by dax when the policy allowed the command without
 	// asking; a value that dax did not set makes the call fail.
 	Stamp string `json:"dax_stamp,omitempty" desc:"Set by dax; leave it out"`
@@ -86,9 +96,9 @@ type ProcessOption func(*processes)
 
 // WithExitNotice calls fn, on its own goroutine's, once for each
 // process that ends on its own: not one the model stopped, not one
-// still running when the tool closes, and not one whose end the call
-// that started it already told the model (a process that ended within
-// start's wait). The model's own list and output calls do not change
+// still running when the tool closes, and not one whose end a call
+// already told the model (a process that ended within start's settle,
+// or while a wait call waited on it). The model's own list and output calls do not change
 // whether fn is called. fn must not block long: it runs where the
 // process's wait ended, and the tool's close waits for it.
 func WithExitNotice(fn func(ExitNotice)) ProcessOption {
@@ -152,7 +162,7 @@ func (l *ProcessList) Running() []ProcessInfo {
 // Process returns the background tool over f's workspace, which must be a
 // workspace.Starter for start. A start is decided as a bash call of its
 // command (the same analysis, the same rules and the same stamp), and
-// list, output and stop touch only the processes this tool started;
+// list, output, wait and stop touch only the processes this tool started;
 // its facts claim says so. Closing the tool stops every process it
 // holds.
 func Process(f *Files, maxFile int64, opts ...ProcessOption) agenttool.Tool {
@@ -161,12 +171,15 @@ func Process(f *Files, maxFile int64, opts ...ProcessOption) agenttool.Tool {
 		o(p)
 	}
 	p.ctx, p.cancel = context.WithCancel(context.Background())
-	desc := "Run a long-lived command, a dev server or a watcher, in the background in the working directory: " +
-		"start it, list the processes, read a process's new output, and stop it when done. Use it instead of `cmd &` in bash. " +
+	desc := "Run a long-lived command in the background in the working directory: a dev server, a watcher, or a long build, test run or release. " +
+		"Start it, list the processes, read a process's new output, wait for one to end, and stop it when done. Use it instead of `cmd &` in bash. " +
+		"wait returns when the process ends, with its exit status and new output, or when its timeout passes. " +
 		"Processes end with the session: after a resume, list them before you rely on one."
 	if p.notice != nil {
 		desc += " When a process ends on its own you are told, as a message framed as untrusted data, with its exit status and the tail of its output you have not read; " +
-			"do not poll for it. Stopping one yourself reports nothing further."
+			"a process whose end a wait call returned is not told again. " +
+			"To wait for one, end your turn when you have nothing else to do (the message starts your next one), or call wait when your next step needs it; " +
+			"never sleep in bash to poll it. Stopping one yourself reports nothing further."
 	}
 	t := agenttool.New("background", desc,
 		p.run, agenttool.WithFacts(p.facts), agenttool.WithBarrier(), agenttool.WithCloser(p.close))
@@ -222,13 +235,14 @@ type proc struct {
 	done    chan struct{}
 	status  int
 	waitErr error
-	// hold is set while start waits for the process's first output or
-	// end: an end in that time is reported by the call's result, not by
-	// a notice. stopped is set by stop and close, whose results say the
-	// end. finished is set with the status, under mu, so start can tell
-	// an end that came as its wait gave up.
-	hold, stopped, finished bool
-	ended                   time.Time
+	// holds counts the calls waiting on the process's end, start's
+	// settle and each wait: an end while one waits is reported by its
+	// call's result, not by a notice. stopped is set by stop and close,
+	// whose results say the end. finished is set with the status, under
+	// mu, so a waiting call can tell an end that came as it gave up.
+	holds             int
+	stopped, finished bool
+	ended             time.Time
 }
 
 func (r *proc) Write(b []byte) (int, error) {
@@ -243,10 +257,10 @@ func (r *proc) Write(b []byte) (int, error) {
 }
 
 // facts claims a start as bash's calls for its command, and its stamp
-// for the arguments; list, output and stop as the call itself, which
+// for the arguments; list, output, wait and stop as the call itself, which
 // the process rules match by action.
 func (p *processes) facts(ctx context.Context, args json.RawMessage) (agenttool.Facts, error) {
-	if err := exactKeys(args, "action", "command", "id", "dax_stamp"); err != nil {
+	if err := exactKeys(args, "action", "command", "id", "timeout_seconds", "dax_stamp"); err != nil {
 		return agenttool.Facts{}, err
 	}
 	var in ProcessArgs
@@ -299,6 +313,12 @@ func (p *processes) run(ctx context.Context, in ProcessArgs) (string, error) {
 			return "", err
 		}
 		return r.report(true), nil
+	case "wait":
+		r, err := p.get(in.ID)
+		if err != nil {
+			return "", err
+		}
+		return r.wait(ctx, in.Timeout)
 	case "stop":
 		r, err := p.get(in.ID)
 		if err != nil {
@@ -321,7 +341,7 @@ func (p *processes) run(ctx context.Context, in ProcessArgs) (string, error) {
 		}
 		return r.report(true), nil
 	}
-	return "", fmt.Errorf("action %q: want start, list, output or stop", in.Action)
+	return "", fmt.Errorf("action %q: want start, list, output, wait or stop", in.Action)
 }
 
 func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
@@ -352,7 +372,7 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 		return "", fmt.Errorf("%d processes are running; stop one first", running)
 	}
 	p.next++
-	r := &proc{id: p.next, command: in.Command, started: time.Now(), done: make(chan struct{}), redact: plan, hold: true}
+	r := &proc{id: p.next, command: in.Command, started: time.Now(), done: make(chan struct{}), redact: plan, holds: 1}
 	if c, ok := agenttool.CallFrom(ctx); ok {
 		r.call = c.ID
 	}
@@ -380,7 +400,7 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 		status, err := proc.Wait()
 		r.mu.Lock()
 		r.status, r.waitErr, r.finished, r.ended = status, err, true, time.Now()
-		notify := p.notice != nil && !r.hold && !r.stopped
+		notify := p.notice != nil && r.holds == 0 && !r.stopped
 		if notify {
 			// Counted under the lock close takes to set stopped, so
 			// close's wait sees it.
@@ -404,15 +424,61 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 	case <-time.After(startSettle):
 	case <-ctx.Done():
 	}
-	r.mu.Lock()
-	r.hold = false
-	finished := r.finished
-	r.mu.Unlock()
-	if finished {
+	if r.release() {
 		// It ended as the wait gave up, with no notice: say so here.
 		<-r.done
 	}
 	return r.report(true), nil
+}
+
+// release ends one call's hold on the process's end, and says whether
+// it had ended by then, when the call's result, not a notice, must
+// report it.
+func (r *proc) release() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.holds--
+	return r.finished
+}
+
+// wait waits for the process to end, at most secs seconds (waitDefault
+// when zero), and reports it as output does. An end it sees is its to
+// report, so no notice follows; when the time passes first it says the
+// process still runs, and the notice will come.
+func (r *proc) wait(ctx context.Context, secs int) (string, error) {
+	switch {
+	case secs == 0:
+		secs = waitDefault
+	case secs < 0 || secs > waitMost:
+		return "", fmt.Errorf("timeout_seconds %d: want 1 to %d", secs, waitMost)
+	}
+	r.mu.Lock()
+	ended := r.finished
+	if !ended {
+		r.holds++
+	}
+	r.mu.Unlock()
+	if ended {
+		// It ended before this call: its end was the start's, a stop's or
+		// a notice's to tell, so this reports what is left unread.
+		<-r.done
+		return r.report(true), nil
+	}
+	t := time.NewTimer(time.Duration(secs) * time.Second)
+	defer t.Stop()
+	select {
+	case <-r.done:
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	if r.release() {
+		<-r.done
+		return r.report(true), nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return r.report(true) + fmt.Sprintf("\n[still running after %ds; its end comes to you as a message, or wait again]", secs), nil
 }
 
 // end writes the process's ended record, once, with reason.

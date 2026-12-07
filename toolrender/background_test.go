@@ -101,6 +101,34 @@ func TestBackgroundStopShowsWhatItReturned(t *testing.T) {
 	}
 }
 
+// A wait is drawn as an output is; one whose time passed keeps its
+// still-running note last.
+func TestBackgroundWaitShowsWhatItReturned(t *testing.T) {
+	rs := Renderers("")
+	args := `{"action":"wait","id":3,"timeout_seconds":90}`
+	running := view.Call{Name: "background", State: view.CallRunning, Args: args}
+	if got, want := head(rs["background"], running), "background wait 3"; got != want {
+		t.Errorf("running wait head %q, want %q", got, want)
+	}
+	ended := view.Call{Name: "background", State: view.CallEnded, Args: args,
+		Output: "[3] exited 0: make release\ntagged v1"}
+	if got, want := head(rs["background"], ended), "background wait 3 · make release (9 bytes)"; got != want {
+		t.Errorf("wait head %q, want %q", got, want)
+	}
+	if got, want := drawn(rs["background"].Body(ended, false)), []string{"exited 0", "tagged v1"}; !slices.Equal(got, want) {
+		t.Errorf("wait body %q, want %q", got, want)
+	}
+	note := "[still running after 90s; its end comes to you as a message, or wait again]"
+	timedOut := view.Call{Name: "background", State: view.CallEnded, Args: args,
+		Output: "[3] running for 1m30s: make release\n[no new output]\n" + note}
+	if got, want := head(rs["background"], timedOut), "background wait 3 · make release (0 bytes)"; got != want {
+		t.Errorf("timed-out wait head %q, want %q", got, want)
+	}
+	if got, want := drawn(rs["background"].Body(timedOut, false)), []string{"running for 1m30s", "no new output", note}; !slices.Equal(got, want) {
+		t.Errorf("timed-out wait %q, want %q", got, want)
+	}
+}
+
 func TestBackgroundFailedProcessCallShowsItsError(t *testing.T) {
 	rs := Renderers("")
 	failed := view.Call{Name: "background", State: view.CallEnded, Args: `{"action":"output","id":7}`,

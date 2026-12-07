@@ -692,7 +692,7 @@ func (backgroundRenderer) Head(c view.Call) (toolview.Line, bool) {
 	case "start":
 		ls := lines(strings.TrimSpace(a.str("command")))
 		return toolview.Line{toolview.S(toolview.Dim, "background $ "), toolview.S(toolview.Emphasis, ls[0])}, true
-	case "output", "stop":
+	case "output", "wait", "stop":
 		head := toolview.Line{toolview.S(toolview.Dim, "background "), toolview.S(toolview.Emphasis, fmt.Sprintf("%s %d", action, a.num("id")))}
 		if r, ok := reported(c); ok {
 			head = append(head, toolview.S(toolview.Dim, " · "+clipTo(r.command, headRunes)),
@@ -713,7 +713,7 @@ func (backgroundRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, boo
 	switch parseArgs(c.Args).str("action") {
 	case "list":
 		return processList(c.Output, expanded)
-	case "output", "stop":
+	case "output", "wait", "stop":
 		r, ok := reported(c)
 		if !ok {
 			return nil, false
@@ -743,20 +743,25 @@ const (
 	unendedNote = "[stopped, but the workspace did not say it ended]"
 )
 
+// stillRunning is wait's note that its time passed with the process
+// still running.
+var stillRunning = regexp.MustCompile(`^\[still running after \d+s; .*\]$`)
+
 // leftOut is a report's note that the first bytes of its new output were
 // left out; the count is the first group.
 var leftOut = regexp.MustCompile(`^\[(\d+) bytes of new output left out; the last \d+ follow\]$`)
 
-// processReport is a process's report as output and stop write it: its
+// processReport is a process's report as output, wait and stop write it: its
 // state line, then the new output it returned.
 type processReport struct {
 	id, state, command string
 	left               int      // bytes of new output left out before text
 	text               []string // the new output shown
 	unended            bool     // stop's note that the process did not end
+	waiting            string   // wait's note that the process still runs
 }
 
-// reported reads the report of an output or stop call that ended; ok is
+// reported reads the report of an output, wait or stop call that ended; ok is
 // false for any other output.
 func reported(c view.Call) (processReport, bool) {
 	if c.State != view.CallEnded {
@@ -774,6 +779,10 @@ func reported(c view.Call) (processReport, bool) {
 	ls = ls[1:]
 	if n := len(ls); n > 0 && ls[n-1] == unendedNote {
 		r.unended = true
+		ls = ls[:n-1]
+	}
+	if n := len(ls); n > 0 && stillRunning.MatchString(ls[n-1]) {
+		r.waiting = ls[n-1]
 		ls = ls[:n-1]
 	}
 	if len(ls) == 1 && ls[0] == noNewOutput {
@@ -818,6 +827,9 @@ func (r processReport) body(expanded bool) []toolview.Line {
 	}
 	if r.unended {
 		out = append(out, dim(unendedNote))
+	}
+	if r.waiting != "" {
+		out = append(out, dim(r.waiting))
 	}
 	return out
 }
