@@ -5,6 +5,15 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Dependencies: agentconsole v0.0.32 to v0.0.33. The `context` status
+  segment says only how much of the window is in use, `ctx 41%
+  410k/1.0M`, without v0.0.32's cached/new split. The `tokens` segment
+  names the session's figures sent, cached, uncached and received,
+  `tokens 412k sent = 398k cached + 14.0k uncached · 9.1k received`
+  (was `in`, `new`, `out`), and the run line's split says `uncached`.
+
 ## v0.0.59 - 2026-12-06
 
 - Added: the background tool's `wait` action. It waits for a process

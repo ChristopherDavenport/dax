@@ -1701,10 +1701,12 @@ make the line up:
   background processes and sub-agents still running, `bg 2`, cyan;
   hidden when none is). `model`
   names the model dax runs next, by its name alone, and `context`
-  divides by the window dax believes that model has; once the last
-  call was served any input from the provider's cache, `context` and
-  `tokens` split it into cached and new (`ctx 41% 410k/1.0M = 398k
-  cached + 12.0k new`), and the split goes first on a narrow line.
+  divides by the window dax believes that model has (`ctx 41%
+  410k/1.0M`). `tokens` is the session's totals, what was sent and
+  received; once the provider served any input from its cache it
+  splits what was sent into cached and uncached (`tokens 412k sent =
+  398k cached + 14.0k uncached · 9.1k received`), and the split goes
+  first on a narrow line. `cost` prices them by model.
 - `colors`, by segment: a color (`black`, `red`, `green`, `yellow`,
   `blue`, `magenta`, `cyan`, `white`, `gray`, the `bright-` ones, a
   number from 0 to 255, or `#rrggbb`), or for `context`, `tokens`,
