@@ -241,6 +241,63 @@ func TestAProcessWhoseEndWasToldIsNotReported(t *testing.T) {
 	})
 }
 
+// A wait returns the end it sees, which is then not told again; one
+// whose time passes says the process still runs, and the notice comes.
+func TestAProcessWaitReturnsItsEnd(t *testing.T) {
+	t.Run("ends while waited on", func(t *testing.T) {
+		pt, ch := exitNotices(t)
+		if _, err := call(t.Context(), pt, `{"action":"start","command":"sleep 0.6; echo done; exit 4"}`); err != nil {
+			t.Fatal(err)
+		}
+		out, err := call(t.Context(), pt, `{"action":"wait","id":1,"timeout_seconds":10}`)
+		if err != nil || !strings.Contains(out, "[1] exited 4") || !strings.Contains(out, "done") {
+			t.Fatalf("wait = %q, %v", out, err)
+		}
+		if n, ok := noticeWithin(t, ch, 500*time.Millisecond); ok {
+			t.Errorf("notice for an end the wait reported: %+v", n)
+		}
+	})
+	t.Run("time passes first", func(t *testing.T) {
+		pt, ch := exitNotices(t)
+		if _, err := call(t.Context(), pt, `{"action":"start","command":"sleep 1.5; echo late"}`); err != nil {
+			t.Fatal(err)
+		}
+		out, err := call(t.Context(), pt, `{"action":"wait","id":1,"timeout_seconds":1}`)
+		if err != nil || !strings.Contains(out, "running for") || !strings.Contains(out, "[still running after 1s;") {
+			t.Fatalf("wait = %q, %v", out, err)
+		}
+		n, ok := noticeWithin(t, ch, 10*time.Second)
+		if !ok || n.ID != 1 || n.Tail != "late\n" {
+			t.Errorf("notice = %+v, %v", n, ok)
+		}
+	})
+	t.Run("already ended", func(t *testing.T) {
+		pt, _ := exitNotices(t)
+		if _, err := call(t.Context(), pt, `{"action":"start","command":"echo quick"}`); err != nil {
+			t.Fatal(err)
+		}
+		out, err := call(t.Context(), pt, `{"action":"wait","id":1}`)
+		if err != nil || !strings.Contains(out, "[1] exited 0") {
+			t.Fatalf("wait = %q, %v", out, err)
+		}
+	})
+	for _, args := range []string{
+		`{"action":"wait","id":1,"timeout_seconds":121}`,
+		`{"action":"wait","id":1,"timeout_seconds":-1}`,
+		`{"action":"wait","id":9}`,
+	} {
+		t.Run("refused "+args, func(t *testing.T) {
+			pt, _ := exitNotices(t)
+			if _, err := call(t.Context(), pt, `{"action":"start","command":"sleep 5"}`); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := call(t.Context(), pt, args); err == nil {
+				t.Errorf("wait %s = %q, want an error", args, out)
+			}
+		})
+	}
+}
+
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
