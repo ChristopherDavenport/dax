@@ -7,9 +7,15 @@ versions may break flags and the config file.
 
 ## Unreleased
 
-- Dependencies: agentconsole v0.0.30 to v0.0.31. A copy from the
+- Dependencies: agentconsole v0.0.30 to v0.0.32. A copy from the
   conversation writes a message's role dot as its word: the copied
   message starts `user: ` or `agent: `, so pasted text says who spoke.
+  The `model` status segment names the model by its name alone, without
+  the `model ` label (in place of #217's `model_name` segment). The
+  `context` segment and the run line's figures split the input into
+  cached and new once any was cached, `ctx 41% 410k/1.0M = 398k cached
+  + 12.0k new` and `(19s · 1.3M↑ = 1.2M cached + 98.0k new / 534k↓)`;
+  on a narrow status line the split goes first.
 
 ## v0.0.57 - 2026-12-06
 

@@ -1700,8 +1700,11 @@ make the line up:
   turn, `default → acceptEdits`) and `background` (the count of
   background processes and sub-agents still running, `bg 2`, cyan;
   hidden when none is). `model`
-  names the model dax runs next, and `context` divides by the window
-  dax believes that model has.
+  names the model dax runs next, by its name alone, and `context`
+  divides by the window dax believes that model has; once the last
+  call was served any input from the provider's cache, `context` and
+  `tokens` split it into cached and new (`ctx 41% 410k/1.0M = 398k
+  cached + 12.0k new`), and the split goes first on a narrow line.
 - `colors`, by segment: a color (`black`, `red`, `green`, `yellow`,
   `blue`, `magenta`, `cyan`, `white`, `gray`, the `bright-` ones, a
   number from 0 to 255, or `#rrggbb`), or for `context`, `tokens`,
