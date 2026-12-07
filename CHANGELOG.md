@@ -5,6 +5,20 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Dependencies: agentconsole v0.0.33 to v0.0.34. The `tokens` status
+  segment and the run line say the tokens as sent up, cached (⚡) and
+  received down, `412k↑ (398k⚡) / 9.1k↓` (was `tokens 412k sent =
+  398k cached + 14.0k uncached · 9.1k received`). A status line too
+  narrow sheds the cached part first, then drops the tokens before the
+  cost, keeping the configured segment order. The cost says dollars and
+  cents, `$0.40`, and is priced call by call.
+- Dependencies: agenteval v0.0.19 to v0.0.20. A `pricing_file` model
+  takes `above`, prompt-length tiers with their own rates, as Claude
+  Haiku 5.5 charges more past a 100k prompt; each call is priced at the
+  tier its own prompt reaches.
+
 ## v0.0.60 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.32 to v0.0.33. The `context` status
