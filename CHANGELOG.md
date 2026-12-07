@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.58 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.30 to v0.0.32. A copy from the
   conversation writes a message's role dot as its word: the copied
