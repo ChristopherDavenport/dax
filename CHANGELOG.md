@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.60 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.32 to v0.0.33. The `context` status
   segment says only how much of the window is in use, `ctx 41%
