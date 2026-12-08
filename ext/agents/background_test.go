@@ -626,3 +626,36 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 		})
 	}
 }
+
+// An abort cancels the background child its run started, and the
+// cancellation is the call's late result: it waits, queued, for the
+// person's next prompt, and that run takes it (agenttool RFC 0002, The
+// harness's part, step 5). The prototype saw it stranded about one run
+// in four; this holds the line.
+func TestAnAbortsCancelledChildReachesTheNextRun(t *testing.T) {
+	m := &bgModels{
+		parentCalls: [][2]string{{"explore", `{"input":"find it","background":true}`}},
+		childGate:   make(chan struct{}),
+		childAnswer: "the answer",
+		parentGate:  make(chan struct{}),
+	}
+	defer close(m.parentGate)
+	defer close(m.childGate)
+	_, s := bgSession(t, m, nil)
+	go func() { _, _ = prompt(context.Background(), s, "go", nil) }()
+	waitFor(t, "the parent held", func() bool { return m.gated.Load() })
+	waitFor(t, "the child to be working", func() bool { live, _ := m.childrenLive(); return live == 1 })
+	s.Abort()
+	waitFor(t, "the run to end", func() bool { return idle(s) })
+	waitFor(t, "the task cancelled", func() bool {
+		l, _ := callOf(t, s, "tasks", `{}`)
+		return strings.Contains(l, ") cancelled")
+	})
+	if m.parentSaw("cancelled (aborted)") {
+		t.Fatal("the cancellation started a run of its own")
+	}
+	if _, err := prompt(context.Background(), s, "what happened?", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the next run to take the cancellation", func() bool { return m.parentSaw("cancelled (aborted)") })
+}
