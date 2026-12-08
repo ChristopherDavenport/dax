@@ -1,7 +1,7 @@
 package toolrender
 
 import (
-	"fmt"
+	"github.com/ChristopherDavenport/dax/internal/taskguide"
 	"slices"
 	"strings"
 	"testing"
@@ -11,10 +11,8 @@ import (
 )
 
 // backgroundStart is the output of a task call started with background
-// true, as ext/agents writes it: the child tool's own text, then the id
-// the extension appends.
-const backgroundStart = `agent "task" is working on it in the background as run r1; its answer will follow
-Background id task-3: its answer is delivered to you as a message when it ends; do not wait for it. background_agents lists and cancels background sub-agents. It ends with the session.`
+// true, as ext/agents writes it through taskguide.Started.
+var backgroundStart = taskguide.Started("The task sub-agent", "task-3")
 
 func TestABackgroundStartReadsAsStartedWithItsID(t *testing.T) {
 	rs := SubAgents()
@@ -46,7 +44,7 @@ func TestAFailedSubAgentCallShowsItsError(t *testing.T) {
 	rs := SubAgents()
 	for _, c := range []view.Call{
 		{Name: "task", State: view.CallEnded, Args: `{"input":"x","background":true}`,
-			Output: "Error: 4 background sub-agents are running, the most there are; wait for one's answer, or cancel one with background_agents"},
+			Output: "Error: 4 background sub-agents are running, the most there are; wait for one's answer, or stop one with task_cancel"},
 		{Name: "task", State: view.CallEnded, Args: `{"input":"x"}`, Output: "Error: the sub-agent hit its turn limit"},
 	} {
 		want := strings.TrimPrefix(c.Output, "Error: ")
@@ -56,64 +54,5 @@ func TestAFailedSubAgentCallShowsItsError(t *testing.T) {
 		if _, ok := rs["task"].(toolview.Answerer).Answer(c); ok {
 			t.Errorf("a failed call answered: %+v", c)
 		}
-	}
-}
-
-func TestBackgroundAgentsListsAsATable(t *testing.T) {
-	rs := SubAgents()
-	list := func(out string) view.Call {
-		return view.Call{Name: "background_agents", State: view.CallEnded, Args: `{"action":"list"}`, Output: out}
-	}
-	if got, want := head(rs["background_agents"], list("")), "list"; got != want {
-		t.Errorf("head: %q, want %q", got, want)
-	}
-	c := list("[task-1] running for 12s: Rename the parser\n[explore-2] finished: Find every caller of Steer")
-	want := []string{
-		"task-1     running for 12s  Rename the parser",
-		"explore-2  finished         Find every caller of Steer",
-	}
-	if got := drawn(rs["background_agents"].Body(c, false)); !slices.Equal(got, want) {
-		t.Errorf("table %q, want %q", got, want)
-	}
-	if got, want := drawn(rs["background_agents"].Body(list("no background sub-agents"), false)), []string{"no background sub-agents"}; !slices.Equal(got, want) {
-		t.Errorf("empty: %q, want %q", got, want)
-	}
-	// Ten jobs: collapsed shows the first eight and a count, expanded all.
-	var many []string
-	for i := 1; i <= 10; i++ {
-		many = append(many, fmt.Sprintf("[task-%d] finished: job %d", i, i))
-	}
-	long := list(strings.Join(many, "\n"))
-	if got := drawn(rs["background_agents"].Body(long, false)); len(got) != collapsedLines+1 || got[len(got)-1] != "… 2 more lines (ctrl+o)" {
-		t.Errorf("collapsed %q", got)
-	}
-	if got := drawn(rs["background_agents"].Body(long, true)); len(got) != 10 {
-		t.Errorf("expanded shows %d rows, want 10", len(got))
-	}
-	// Output that is not the list is the client's to show.
-	if got := drawn(rs["background_agents"].Body(list("something else"), false)); got != nil {
-		t.Errorf("unknown output drawn: %q", got)
-	}
-	running := view.Call{Name: "background_agents", State: view.CallRunning, Args: `{"action":"list"}`}
-	if got := drawn(rs["background_agents"].Body(running, false)); got != nil {
-		t.Errorf("a running list has a body: %q", got)
-	}
-}
-
-func TestBackgroundAgentsCancelShowsItsOutcome(t *testing.T) {
-	rs := SubAgents()
-	cancel := func(id, out string) view.Call {
-		return view.Call{Name: "background_agents", State: view.CallEnded, Args: `{"action":"cancel","id":"` + id + `"}`, Output: out}
-	}
-	c := cancel("task-1", "[task-1] cancelled; it reports nothing further")
-	if got, want := head(rs["background_agents"], c), "cancel task-1"; got != want {
-		t.Errorf("head: %q, want %q", got, want)
-	}
-	if got, want := drawn(rs["background_agents"].Body(c, false)), []string{"[task-1] cancelled; it reports nothing further"}; !slices.Equal(got, want) {
-		t.Errorf("outcome %q, want %q", got, want)
-	}
-	failed := cancel("nope", `Error: no background sub-agent "nope"; list them with action list`)
-	if got := drawn(rs["background_agents"].Body(failed, false)); len(got) != 1 || !strings.HasPrefix(got[0], `no background sub-agent "nope"`) {
-		t.Errorf("failure %q", got)
 	}
 }

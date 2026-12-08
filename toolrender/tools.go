@@ -481,9 +481,9 @@ func (r agentRenderer) Answer(c view.Call) (string, bool) {
 // background (ext/agents' dispatch).
 const backgroundArg = "background"
 
-// backgroundID is the id a background start's output names, which the
-// extension appends to the tool's own text: "Background id task-3: …".
-var backgroundID = regexp.MustCompile(`Background id ([^:\s]+):`)
+// backgroundID is the task id a background start's output names, as
+// internal/taskguide's Started writes it: "… is running as task 3f2a. …".
+var backgroundID = regexp.MustCompile(`is running as task (\S+?)\.(?:\s|$)`)
 
 func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 	a := parseArgs(c.Args)
@@ -542,48 +542,9 @@ func (r agentRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) 
 	return out, true
 }
 
-// backgroundAgentsRenderer draws background_agents: a list as a table of
-// its sub-agents, the id, the state as the tool wrote it (elapsed time
-// included) and the brief; a cancel as its id and the outcome.
-type backgroundAgentsRenderer struct{}
-
 // backgroundRow is one line of a list the tools write, and a process's
 // report's first line: "[id] state: what".
 var backgroundRow = regexp.MustCompile(`^\[([^\]]+)\] ([^:]+): (.*)$`)
-
-func (backgroundAgentsRenderer) Head(c view.Call) (toolview.Line, bool) {
-	a := parseArgs(c.Args)
-	action := a.str("action")
-	if !fits(c.Schema, "action") || action == "" {
-		return nil, false
-	}
-	if action == "cancel" && a.str("id") != "" {
-		return toolview.Line{toolview.S(toolview.Dim, "cancel "), toolview.S(toolview.Emphasis, a.str("id"))}, true
-	}
-	return toolview.Line{toolview.S(toolview.Emphasis, action)}, true
-}
-
-func (backgroundAgentsRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
-	if msg, failed := failure(c); failed {
-		return errorLines(msg, expanded), true
-	}
-	if c.State != view.CallEnded {
-		return nil, false
-	}
-	if parseArgs(c.Args).str("action") == "cancel" {
-		return toolview.Text(toolview.Plain, c.Output), true
-	}
-	ls := lines(c.Output)
-	if len(ls) == 0 || (len(ls) == 1 && ls[0] == "no background sub-agents") {
-		return []toolview.Line{dim("no background sub-agents")}, true
-	}
-	rows, ok := parseTable(ls)
-	if !ok {
-		// Not the list the tool writes: the client shows the output.
-		return nil, false
-	}
-	return drawTable(rows, expanded), true
-}
 
 // tableRow is one line of a list the tools write as "[id] state: what":
 // the id, the state as the tool wrote it (elapsed time included), and
