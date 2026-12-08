@@ -10,9 +10,9 @@
 // extension adds reaches them too, whichever order the extensions come
 // in.
 //
-// Each also takes background: true, which returns the call at once and
-// delivers the sub-agent's answer to the session when it ends
-// (background.go), and background_agents lists and cancels those.
+// Each also takes background: true, which runs the call as a task whose
+// late result the harness delivers (background.go); the task tools
+// (ext/tasks) list and cancel those.
 package agents
 
 import (
@@ -27,6 +27,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/taskguide"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/toolrender"
 )
@@ -57,7 +58,7 @@ const delegation = "Your context lasts the whole session; spend it on decisions,
 	"A fresh task sees only your brief. Use context fork only when the brief would leave out what was decided here.\n" +
 	"- Calls in one turn run in parallel; give parallel tasks separate files.\n" +
 	"- background: true on explore or task returns at once and delivers the answer later, as a message that wakes you; use it for work that is not on the path of your next step, never to wait. " +
-	"At most 4 run at once; background_agents lists and cancels them. A background sub-agent cannot ask the user: a call the policy asks about stops it.\n" +
+	"At most 4 run at once; " + taskguide.ListTool + " lists them and " + taskguide.CancelTool + " stops one. A background sub-agent asks the user as a foreground one does; if nobody answers, a call the policy asks about stops it.\n" +
 	"- Work directly when you know the file or symbol, when the change is small, or when you need to see the code to decide.\n" +
 	"- Do not repeat a search you delegated. Before you build on a sub-agent's report, read the lines it depends on.\n" +
 	"- In your reply, pass on what a sub-agent found, since the user sees only the start of its report; " +
@@ -70,12 +71,12 @@ const delegation = "Your context lasts the whole session; spend it on decisions,
 func New(o Options) extension.Extension {
 	return extension.Extension{
 		Name:         Name,
-		Owns:         []string{"explore", "task", "explore_background", "task_background", ControlTool},
-		Policy:       policy.Rules{Allow: []string{"explore", "task", ControlTool}},
+		Owns:         []string{"explore", "task"},
+		Policy:       policy.Rules{Allow: []string{"explore", "task"}},
 		Instructions: delegation,
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			ctx := context.Background()
-			bg := newBackgrounds(env)
+			bg := newBackgrounds()
 			env.WrapOwned(bg.wrap)
 			env.InMotion(bg.moving)
 			// A call the session's policy asks about inside a
@@ -88,22 +89,19 @@ func New(o Options) extension.Extension {
 			// recorded in its session as parts with their source and
 			// trust, not as text of the child's own prompt.
 			//
-			// Each is two tools, a foreground one and a background one
-			// (background.go), which the model is offered as one.
-			child := func(cfg agentturn.Config, call childagent.Option, parts ...string) []agentkit.Option {
-				fg := agentkit.WithChildAgent(cfg, agentkit.ChildParts(parts...),
+			// Each takes background: true, which runs its call as a
+			// task (background.go).
+			child := func(cfg agentturn.Config, call childagent.Option, parts ...string) agentkit.Option {
+				return agentkit.WithChildAgent(cfg, agentkit.ChildParts(parts...),
 					agentkit.ChildAgentOptions(call, childagent.WithAskParent()))
-				back := agentkit.WithChildAgent(cfg, agentkit.ChildParts(parts...),
-					agentkit.ChildAgentOptions(append([]childagent.Option{childagent.WithToolName(cfg.Name + "_background"),
-						call, childagent.WithAskParent()}, bg.options()...)...))
-				return []agentkit.Option{back, fg}
 			}
-			opts := child(o.explore(ctx, env), childagent.WithCallConfig(o.exploreCall(env)), agentkit.PartMemory)
-			opts = append(opts, child(o.task(ctx, env), childagent.WithCallConfig(o.taskCall(env)), agentkit.PartMemory, agentsmd.PartID)...)
-			return append(opts, agentkit.WithTools(bg.control())), nil
+			return []agentkit.Option{
+				child(o.explore(ctx, env), childagent.WithCallConfig(o.exploreCall(env)), agentkit.PartMemory),
+				child(o.task(ctx, env), childagent.WithCallConfig(o.taskCall(env)), agentkit.PartMemory, agentsmd.PartID),
+			}, nil
 		},
 		Renderers: func(string) toolview.Renderers { return toolrender.SubAgents() },
-		Origins:   extension.Harness("explore", "task", "explore_background", "task_background", ControlTool),
+		Origins:   extension.Harness("explore", "task"),
 	}
 }
 

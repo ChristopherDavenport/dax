@@ -216,8 +216,6 @@ func TestTheFrontsClassifyDaxsTools(t *testing.T) {
 		{"bash", toolview.Workspace},
 		{"background", toolview.Workspace},
 		{"task", toolview.Harness},
-		{"explore_background", toolview.Harness},
-		{"background_agents", toolview.Harness},
 		{"tasks", toolview.Harness},
 		{"task_output", toolview.Harness},
 		{"task_wait", toolview.Harness},
