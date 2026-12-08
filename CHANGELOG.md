@@ -47,6 +47,16 @@ versions may break flags and the config file.
   the tool that started it, which ends it or finds it again; a task
   nothing can resume is recorded as lost, saying why. Replay never runs
   a call whose task started.
+- Added: tool events (agenttool RFC 0002, experimental). Each call's
+  context, and each task's, carries an event inbox, so a tool can say
+  something happened without a call waiting for it. The session stamps
+  each event with its origin, the tool, the call and the task, records
+  it under the trigger kind `tool-event` (source `tool:<name>`, ref the
+  call), and frames it as untrusted data. An event starts a run only
+  from a task whose call the person approved or allowed by a rule of
+  their own; any other waits for the next run. Events are deduplicated
+  and bounded per producer, and one caused by a call made while
+  handling the same producer's event starts no run (the loop guard).
 - Dependencies: requires agenttool, agenttool/mcpclient and
   agenttool/mcpserver v0.0.35, up from v0.0.34 (RFC 0002 tasks and
   events: `RunAsTask`, the task record, MCP Tasks on the wire, the event
