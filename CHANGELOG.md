@@ -47,6 +47,19 @@ versions may break flags and the config file.
   the tool that started it, which ends it or finds it again; a task
   nothing can resume is recorded as lost, saying why. Replay never runs
   a call whose task started.
+- Dependencies: requires agenttool, agenttool/mcpclient and
+  agenttool/mcpserver v0.0.35, up from v0.0.34 (RFC 0002 tasks and
+  events: `RunAsTask`, the task record, MCP Tasks on the wire, the event
+  inbox; `EventLoop.OnGap` now takes the cursor); agentturn,
+  agentturn/session, agentturn/front/a2a and agentturn/tools/a2a
+  v0.0.47, up from v0.0.46 (the agent takes tasks: late results,
+  `RedeliverLate`, abort cancels a run's tasks, `ResumeTask`, replay
+  never runs a task's call again); agentkit v0.0.27, up from v0.0.26
+  (`WithTasks`, `WithKeepTasksOnAbort`, `WithLateResultFrame`);
+  agentsession v0.0.44, up from v0.0.43 (the trigger kind `callee`,
+  format 0.23); agentworkspace, mcpworkspace and tunnel v0.0.14, up
+  from v0.0.13 (`Durable`, `Reaper`, `RefOf`, `EndRef`: a process
+  group's ref, so a resumed session can end what it left running).
 
 ## v0.0.61 - 2026-12-06
 
