@@ -1051,7 +1051,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 				return nil
 			}
 		}
-		return s.capTool(s.imageGate(t))
+		// The task guidance is outermost, so no cap cuts it
+		// (taskguidewrap.go).
+		return withTaskGuide(s.capTool(s.imageGate(t)))
 	}))
 	if err := xenv.buildSubagentTools(o.Extensions); err != nil {
 		return nil, err
