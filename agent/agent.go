@@ -754,7 +754,9 @@ const PartOneShot = "one-shot"
 // oneShotLine is what a one-shot run's model is told.
 const oneShotLine = "This is a one-shot run: nobody will reply to your last message, and the run ends with it. " +
 	"Act on your best judgement and finish the task rather than ending with a question or a list of options; " +
-	"say what you chose and why in your final report."
+	"say what you chose and why in your final report. " +
+	"Work you started as a task is the exception: the run stays open until it ends, and its result comes to you as a message, " +
+	"so you may end your turn and report when it arrives."
 
 // PartCoAuthor is the id of the instructions part Options.CoAuthor
 // adds.
@@ -1039,6 +1041,10 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// An extension may replace or drop a tool it owns first
 	// (Env.WrapOwned, from its Kit).
 	s.wraps = map[string]func(agenttool.Tool) agenttool.Tool{}
+	// The agent takes tasks (agenttool RFC 0002, experimental): a tool
+	// may answer at once and go on as a task, whose end comes back as
+	// the call's late result. An abort cancels the run's tasks.
+	kopts = append(kopts, agentkit.WithTasks())
 	kopts = append(kopts, agentkit.WithToolWrap(func(_ string, t agenttool.Tool) agenttool.Tool {
 		if w := s.wraps[t.Name()]; w != nil {
 			if t = w(t); t == nil {
@@ -1986,7 +1992,21 @@ func (s *Session) Close() error {
 	return s.closeErr
 }
 
+// closeTasksTimeout is how long closing a session waits for its tasks
+// to let go.
+const closeTasksTimeout = 5 * time.Second
+
 func (s *Session) close() error {
+	// The agent's tasks end first, while the record their ended records
+	// go to is open; no late result is delivered for them. A server's
+	// task is left running for a resumed session to find again.
+	if s.ag != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), closeTasksTimeout)
+		if _, err := s.ag.CloseTasks(ctx); err != nil {
+			s.opts.log("the session's tasks did not end: %v", err)
+		}
+		cancel()
+	}
 	// What extensions started ends first, while the record it writes to
 	// is open.
 	s.closeMu.Lock()
@@ -2513,6 +2533,12 @@ func (s *Session) mcpConnect(ctx context.Context, name string, dial mcpDial, eve
 		// block names.
 		opts = append(opts, mcpclient.WithEvents())
 	}
+	// Every server is offered MCP Tasks (agenttool RFC 0002,
+	// experimental). A call takes a task only when the agent put its
+	// tasks on the call's context, so a server's slow tool answers at
+	// once and its result arrives as the call's late result, as a dax
+	// tool's task does.
+	opts = append(opts, mcpclient.WithTasks())
 	return t, opts, nil
 }
 
