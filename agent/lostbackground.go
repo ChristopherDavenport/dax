@@ -6,6 +6,7 @@ import (
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn/session"
 )
 
 // lostReason is the reason of the ended record a resume writes for work
@@ -18,32 +19,49 @@ type lostWork struct {
 	call, kind, id string
 }
 
-// endLostBackground writes an ended agenttool.Background record, beside
-// its call, for each one the resumed session's record says was started
-// and never ended: no background work, a process or a sub-agent,
-// survives the dax that ran it, so a front that draws the call as
-// running until its ended record would draw it so forever otherwise. A
-// write that fails is lost, as an annotation is.
+// endLostBackground settles, on resume, the background work the
+// session's record says was started and never ended, so that no front
+// draws a call as running forever and no call waits for a result that
+// will never come.
+//
+// A task (agenttool RFC 0002, Replay and resume) is the agent's to
+// resume: each one the record leaves open is handed, with its started
+// record, to the call's tool (Agent.ResumeTaskNamed), which finds it
+// again or reads it as lost. A task found goes on and its end is
+// delivered as the call's late result; a lost one gets its ended record
+// from the agent, and its late result, failed, is queued durably for
+// the next run.
+//
+// Other background work, as a process or sub-agent recorded before dax
+// took tasks, survives no dax that ran it: it gets an ended record
+// beside its call saying it was lost. A write that fails is lost, as an
+// annotation is.
 func (s *Session) endLostBackground(ctx context.Context) {
 	sess := s.Kit.Session()
 	rec := s.Kit.Recorder()
-	if sess == nil || rec == nil {
-		return
-	}
-	lost := openBackground(sess.Path(sess.Leaf()))
-	if len(lost) == 0 {
+	if sess == nil || rec == nil || sess.Leaf() == "" {
 		return
 	}
 	fn := rec.RecordFunc()
-	for _, w := range lost {
+	tasks, _ := session.OpenTasks(sess, rec.ReadOptions()...)
+	for _, t := range tasks {
+		if s.ag != nil && s.ag.ResumeTaskNamed(agenttool.ContextWithRecorder(ctx, fn), t.CallID, t.Tool, t.Started) == nil {
+			continue
+		}
+		// Only a closed agent refuses: the task reads as lost.
+		wctx := agenttool.ContextWithRecorder(agenttool.WithCall(ctx, agenttool.Call{ID: t.CallID}), fn)
+		_ = agenttool.BackgroundEnd(wctx, agenttool.BackgroundKindTask, t.Started.ID, lostReason)
+	}
+	for _, w := range openBackground(sess.Path(sess.Leaf())) {
 		wctx := agenttool.ContextWithRecorder(agenttool.WithCall(ctx, agenttool.Call{ID: w.call}), fn)
 		_ = agenttool.BackgroundEnd(wctx, w.kind, w.id, lostReason)
 	}
 }
 
-// openBackground is the background work entries start and never end, in
-// the order it started: a started agenttool.Background record with no
-// ended one of the same call, kind and id after it.
+// openBackground is the background work other than tasks that entries
+// start and never end, in the order it started: a started
+// agenttool.Background record with no ended one of the same call, kind
+// and id after it. Tasks are session.OpenTasks'.
 func openBackground(entries []agentsession.Entry) []lostWork {
 	var order []lostWork
 	open := map[lostWork]bool{}
@@ -53,7 +71,7 @@ func openBackground(entries []agentsession.Entry) []lostWork {
 			continue
 		}
 		var bg agenttool.Background
-		if json.Unmarshal(c.Data, &bg) != nil {
+		if json.Unmarshal(c.Data, &bg) != nil || bg.Kind == agenttool.BackgroundKindTask {
 			continue
 		}
 		w := lostWork{call: c.CallID, kind: bg.Kind, id: bg.ID}
