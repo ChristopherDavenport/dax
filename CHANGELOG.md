@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.62 - 2026-12-07
 
 - Added: the task tools, from a new default extension, dax-tasks
   (`ext/tasks`, experimental, after agenttool RFC 0002): `tasks` lists
