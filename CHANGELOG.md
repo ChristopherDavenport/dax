@@ -5,6 +5,33 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: the task tools, from a new default extension, dax-tasks
+  (`ext/tasks`, experimental, after agenttool RFC 0002): `tasks` lists
+  the tasks the session's calls started (background processes,
+  background sub-agents, an MCP server's long tool calls), `task_output`
+  reads one's output early, `task_wait` waits for one to end, and
+  `task_cancel` stops one. A task's end comes to the model by itself as
+  its call's late result; the tools never deliver it.
+- Changed: the background tool offers the model `start` alone. A
+  command still running after the first second becomes a task: the call
+  answers with the output so far and the task's id, and the process's
+  end, its exit status and the output not yet read, is the call's late
+  result, in place of the exit notice. `list`, `output`, `wait` and
+  `stop` answer only in a session that takes no tasks, and otherwise
+  name the task tool to use. The task's started record names the
+  process's group, so a session resumed after dax was killed ends what
+  that group left running and records the task as lost, saying what
+  was done.
+- Changed: a background sub-agent (`explore` or `task` with
+  `background: true`) is a task, listed and stopped with the task tools.
+  The `background_agents` tool, the hidden `explore_background` and
+  `task_background` tools, and `agents.ControlTool` are removed. A
+  background sub-agent asks a front that is still attached about a call
+  the policy asks about, as a foreground one does; with nobody to
+  answer it stops and says so.
+
 ## v0.0.61 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.33 to v0.0.34. The `tokens` status
