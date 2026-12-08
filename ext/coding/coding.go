@@ -25,6 +25,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/taskguide"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
 	"github.com/ChristopherDavenport/dax/toolrender"
@@ -39,7 +40,7 @@ const instructions = "Use the tools to inspect and change files and run commands
 	"Prefer glob, grep and ls over shell commands to find and list files. File tools reach only the working directory. " +
 	"Read before you edit. " +
 	"Start a server, a watcher or a long build, test run or release with the background tool, not with & in bash, and stop a server when done. " +
-	"Its end comes to you as a message: to wait for it, end your turn or call the background tool's wait; never sleep in bash to poll it. " +
+	"Its end comes to you by itself as a message: go on with other work or end your turn; call " + taskguide.WaitTool + " only when your next step needs the end, and never sleep in bash to poll it. " +
 	"Keep shell searches to the working directory and paths you name; never search from / or $HOME. " +
 	"After a change, run the checks the project's instructions name (AGENTS.md, a Makefile target) before calling it done, and say which ran and how they ended."
 
