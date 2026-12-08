@@ -648,6 +648,9 @@ type Session struct {
 	// events are the session's MCP event subscriptions, nil for none
 	// (mcpevents.go).
 	events *eventHub
+	// inboxes are the tools' event inboxes, one per emitting call or
+	// task (toolinbox.go).
+	inboxes *toolInboxes
 	// onClose are the functions extensions asked to run when the session
 	// closes (Env.OnClose).
 	closeMu sync.Mutex
@@ -1045,6 +1048,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// may answer at once and go on as a task, whose end comes back as
 	// the call's late result. An abort cancels the run's tasks.
 	kopts = append(kopts, agentkit.WithTasks())
+	// Each call, and each task it starts, carries an event inbox bound
+	// to it, so a tool may say what happened (toolinbox.go).
+	s.inboxes = newToolInboxes(s)
 	kopts = append(kopts, agentkit.WithToolWrap(func(_ string, t agenttool.Tool) agenttool.Tool {
 		if w := s.wraps[t.Name()]; w != nil {
 			if t = w(t); t == nil {
@@ -1053,7 +1059,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		// The task guidance is outermost, so no cap cuts it
 		// (taskguidewrap.go).
-		return withTaskGuide(s.capTool(s.imageGate(t)))
+		return withTaskGuide(s.inboxes.withInbox(s.capTool(s.imageGate(t))))
 	}))
 	if err := xenv.buildSubagentTools(o.Extensions); err != nil {
 		return nil, err
@@ -1244,6 +1250,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			agentpolicy.WithAnsweringHooks(notForCallers(answer)...),
 		}, confine...)
 		kopts = append(kopts, agentkit.WithPolicy(p, a.matchers, hooks...))
+		// An allow of the person's own is consent for the call's task's
+		// events to start runs (toolinbox.go).
+		kopts = append(kopts, agentkit.WithVerdictObserver(s.inboxes.verdict))
 		if h := a.hook(); h != nil {
 			kopts = append(kopts, agentkit.WithBeforeToolCall(h))
 		}
@@ -1410,6 +1419,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	s.ag.Subscribe((&truncationWatch{log: o.log}).handle)
 	// A mode asked for during a run starts at its next turn.
 	s.ag.Subscribe(s.modeAtTurn)
+	// The tool inboxes' consent, loop guard and taken events.
+	s.ag.Subscribe(s.inboxes.event)
 	// The checkouts once a run has ended, its record written: a commit
 	// no call said was git's is on the record before the next run.
 	s.ag.Subscribe(func(ctx context.Context, ev agentturn.Event) error {
@@ -2022,6 +2033,9 @@ func (s *Session) close() error {
 	// The event subscriptions end before the kit and the record they
 	// deliver to.
 	s.stopEvents()
+	if s.inboxes != nil {
+		s.inboxes.stop()
+	}
 	s.stopDeliveries()
 	// The extensions' AfterRun hooks end first, while the kit and the
 	// recorder they write through are open.
