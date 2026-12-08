@@ -31,6 +31,22 @@ versions may break flags and the config file.
   background sub-agent asks a front that is still attached about a call
   the policy asks about, as a foreground one does; with nobody to
   answer it stops and says so.
+- Changed: sessions take tasks by default (agentkit `WithTasks`). A
+  task's end is its call's late result, fenced as untrusted data as a
+  delivery is, and recorded before it is delivered, so a crash between
+  the two does not lose it.
+- Changed: `dax -p` stays open until the tasks its run started end, and
+  the one-shot note tells the model so; a teardown after the run is not
+  an abort.
+- Changed: Esc (an abort) cancels the tasks the aborted run started.
+- Added: MCP Tasks (agenttool RFC 0002, mcpclient `WithTasks`) for
+  every MCP server: a server that answers a tool call with a task has
+  it listed, read and stopped with the task tools, its result arriving
+  as the call's late result. URL servers get the task headers.
+- Added: a resumed session hands each task still open on the record to
+  the tool that started it, which ends it or finds it again; a task
+  nothing can resume is recorded as lost, saying why. Replay never runs
+  a call whose task started.
 
 ## v0.0.61 - 2026-12-06
 
