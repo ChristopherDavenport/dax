@@ -14,14 +14,14 @@ require (
 	github.com/ChristopherDavenport/agentsession v0.0.43
 	github.com/ChristopherDavenport/agentskill v0.0.14
 	github.com/ChristopherDavenport/agentsmd v0.0.6
-	github.com/ChristopherDavenport/agenttool v0.0.34
-	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.34
-	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.34
+	github.com/ChristopherDavenport/agenttool v0.0.35
+	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.35
+	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.35
 	github.com/ChristopherDavenport/agentturn v0.0.46
 	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.46
 	github.com/ChristopherDavenport/agentturn/session v0.0.46
 	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.46
-	github.com/ChristopherDavenport/agentworkspace v0.0.13
+	github.com/ChristopherDavenport/agentworkspace v0.0.14
 	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.13
 	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.13
 	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.3

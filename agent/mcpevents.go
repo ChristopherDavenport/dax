@@ -389,7 +389,7 @@ func (h *eventHub) poll(name string, r *mcpclient.Remote, t MCPEventType, buf *e
 	loop := mcpclient.EventLoop{
 		Name: t.Name, Arguments: t.Arguments, Floor: h.floor,
 		Cursors: serverCursors{store: h.cursors, server: name},
-		OnGap: func(context.Context) {
+		OnGap: func(context.Context, string) {
 			warnf("mcp %s: events of type %s may have been lost: the server's record no longer reaches back to the last one seen", name, t.Name)
 		},
 	}
