@@ -1047,7 +1047,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// The agent takes tasks (agenttool RFC 0002, experimental): a tool
 	// may answer at once and go on as a task, whose end comes back as
 	// the call's late result. An abort cancels the run's tasks.
-	kopts = append(kopts, agentkit.WithTasks())
+	kopts = append(kopts, agentkit.WithTasks(), agentkit.WithLateResultFrame(frameLateResult))
 	// Each call, and each task it starts, carries an event inbox bound
 	// to it, so a tool may say what happened (toolinbox.go).
 	s.inboxes = newToolInboxes(s)
