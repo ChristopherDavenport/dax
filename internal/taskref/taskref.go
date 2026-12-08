@@ -10,6 +10,8 @@ package taskref
 import (
 	"context"
 	"encoding/json"
+	"sync"
+	"time"
 
 	"github.com/ChristopherDavenport/agenttool"
 )
@@ -37,4 +39,46 @@ func With(ctx context.Context, ref json.RawMessage) context.Context {
 func From(ctx context.Context) (json.RawMessage, bool) {
 	r, ok := ctx.Value(refKey{}).(json.RawMessage)
 	return r, ok && len(r) > 0
+}
+
+// Reaper ends what is left of lost work from the ref its started record
+// held, and says what it found and did. host is the resumed session's
+// workspace Descriptor().Host. It stands for the RFC's
+// TaskResumer.ResumeTask given the started record's ref: the producer
+// registers one for the kind it writes, so the harness (package agent)
+// names no tool.
+type Reaper func(ctx context.Context, ref json.RawMessage, host string) (string, error)
+
+var (
+	mu      sync.Mutex
+	reapers = map[string]Reaper{}
+)
+
+// Register sets the reaper of work of kind (agenttool.Background.Kind).
+func Register(kind string, r Reaper) {
+	mu.Lock()
+	defer mu.Unlock()
+	reapers[kind] = r
+}
+
+// ReaperOf is the reaper registered for kind, if any.
+func ReaperOf(kind string) (Reaper, bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	r, ok := reapers[kind]
+	return r, ok
+}
+
+// Start writes the started record of work a call started, with ref
+// (nil for none), as agenttool.BackgroundStart does.
+func Start(ctx context.Context, kind, id string, ref any) error {
+	rec := Record{Background: agenttool.Background{Phase: agenttool.BackgroundStarted, Kind: kind, ID: id, At: time.Now().UTC()}}
+	if ref != nil {
+		b, err := json.Marshal(ref)
+		if err != nil {
+			return err
+		}
+		rec.Ref = b
+	}
+	return agenttool.WriteRecord(ctx, rec)
 }

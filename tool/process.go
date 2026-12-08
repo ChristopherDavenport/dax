@@ -21,6 +21,8 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
+
+	"github.com/ChristopherDavenport/dax/internal/taskref"
 )
 
 const (
@@ -394,7 +396,13 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 	// The call's row shows it running until the ended record, which the
 	// goroutine below writes however it ends.
 	r.rec = context.WithoutCancel(ctx)
-	_ = agenttool.BackgroundStart(ctx, "process", strconv.Itoa(r.id))
+	// Round 12 (Q4): the started record carries the process's ref, what
+	// a later dax needs to end it if this one dies without closing it.
+	var ref any
+	if pr, ok := processRef(p.f.Workspace(), proc); ok {
+		ref = pr
+	}
+	_ = taskref.Start(ctx, "process", strconv.Itoa(r.id), ref)
 	go func() {
 		io.Copy(r, proc.Stdout())
 		status, err := proc.Wait()

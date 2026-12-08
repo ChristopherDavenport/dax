@@ -9,6 +9,7 @@ package tool
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +21,17 @@ import (
 	"time"
 
 	workspace "github.com/ChristopherDavenport/agentworkspace"
+
+	"github.com/ChristopherDavenport/dax/internal/taskref"
 )
+
+// The background tool is the producer of "process" work: it reaps what
+// its started record names (the RFC's TaskResumer, given the ref).
+func init() {
+	taskref.Register("process", func(_ context.Context, ref json.RawMessage, host string) (string, error) {
+		return ReapLost(ref, host)
+	})
+}
 
 // ProcessRef is what a started record names of a process so that a
 // later dax can end it: the group the workspace put it in (agentworkspace

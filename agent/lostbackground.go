@@ -6,6 +6,8 @@ import (
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
+
+	"github.com/ChristopherDavenport/dax/internal/taskref"
 )
 
 // lostReason is the reason of the ended record a resume writes for work
@@ -35,10 +37,51 @@ func (s *Session) endLostBackground(ctx context.Context) {
 		return
 	}
 	fn := rec.RecordFunc()
+	refs := startedRefs(sess.Path(sess.Leaf()))
+	host := ""
+	if s.ws != nil {
+		host = s.ws.Descriptor().Host
+	}
 	for _, w := range lost {
 		wctx := agenttool.ContextWithRecorder(agenttool.WithCall(ctx, agenttool.Call{ID: w.call}), fn)
-		_ = agenttool.BackgroundEnd(wctx, w.kind, w.id, lostReason)
+		_ = agenttool.BackgroundEnd(wctx, w.kind, w.id, reapLost(ctx, w, refs[w], host))
 	}
+}
+
+// reapLost hands lost work's ref back to its producer (round 12, Q4:
+// the RFC's TaskResumer given the started record's ref) and says in the
+// ended record's reason whether its work was found and ended.
+func reapLost(ctx context.Context, w lostWork, ref json.RawMessage, host string) string {
+	if len(ref) == 0 {
+		return lostReason
+	}
+	reap, ok := taskref.ReaperOf(w.kind)
+	if !ok {
+		return lostReason
+	}
+	what, err := reap(ctx, ref, host)
+	if err != nil {
+		return lostReason + "; not reaped: " + err.Error()
+	}
+	return lostReason + "; reaped: " + what
+}
+
+// startedRefs is the ref of each piece of work's last started record
+// that carries one (taskref.Record.Ref).
+func startedRefs(entries []agentsession.Entry) map[lostWork]json.RawMessage {
+	out := map[lostWork]json.RawMessage{}
+	for _, e := range entries {
+		c, ok := e.(*agentsession.CustomEntry)
+		if !ok || c.NS != agenttool.BackgroundNS {
+			continue
+		}
+		var r taskref.Record
+		if json.Unmarshal(c.Data, &r) != nil || r.Phase != agenttool.BackgroundStarted || len(r.Ref) == 0 {
+			continue
+		}
+		out[lostWork{call: c.CallID, kind: r.Kind, id: r.ID}] = r.Ref
+	}
+	return out
 }
 
 // openBackground is the background work entries start and never end, in
