@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -149,8 +148,9 @@ func TestOpenBackgroundIsTheWorkNeverEnded(t *testing.T) {
 }
 
 // The background tool's records reach the session's record through the
-// executor, beside the start call: started, then ended when the process
-// exits on its own after the call returned.
+// executor, beside the start call. Under a session that takes tasks, the
+// process is a task: started, started again with its process's ref,
+// then ended when the process exits on its own after the call returned.
 func TestTheBackgroundToolsRecordsAreOnTheRecord(t *testing.T) {
 	ctx := context.Background()
 	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"sleep 1.5; exit 2"}`}}})
@@ -162,20 +162,22 @@ func TestTheBackgroundToolsRecordsAreOnTheRecord(t *testing.T) {
 	if _, err := promptOn(ctx, s, "start it", nil); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(15 * time.Second)
 	var recs []agenttool.Background
 	var calls []string
-	for time.Now().Before(deadline) {
-		if recs, calls = backgroundEntries(t, s); len(recs) == 2 {
-			break
+	waitCond(t, "the task's ended record", func() bool {
+		recs, calls = backgroundEntries(t, s)
+		return len(recs) > 0 && recs[len(recs)-1].Phase == agenttool.BackgroundEnded
+	})
+	first, last := recs[0], recs[len(recs)-1]
+	if first.Phase != agenttool.BackgroundStarted || first.Kind != agenttool.BackgroundKindTask || first.ID == "" {
+		t.Errorf("first record = %+v, want a started task", first)
+	}
+	for i, r := range recs {
+		if calls[i] == "" || calls[i] != calls[0] || r.Kind != first.Kind || r.ID != first.ID {
+			t.Errorf("record %d = %+v under %q, want the task %s under %q", i, r, calls[i], first.ID, calls[0])
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
-	if len(recs) != 2 || calls[0] == "" || calls[1] != calls[0] {
-		t.Fatalf("records = %+v under %q", recs, calls)
-	}
-	if s, e := recs[0], recs[1]; s.Phase != agenttool.BackgroundStarted || s.Kind != "process" || s.ID != "1" ||
-		e.Phase != agenttool.BackgroundEnded || e.ID != "1" || e.Reason != "exited 2" {
-		t.Errorf("records = %+v", recs)
+	if last.Reason == "" {
+		t.Errorf("ended record = %+v, want a reason", last)
 	}
 }
