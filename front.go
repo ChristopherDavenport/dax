@@ -334,6 +334,12 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 		}
 	}
 	end, err := agent.Drive(ctx, t, rules, openresponses.UserText(f.info.Prompt))
+	if err == nil {
+		// The run's tasks are its work: -p stays open until they end,
+		// and the runs their late results start are this prompt's too
+		// (agenttool RFC 0002, The harness's part, step 7).
+		end, err = awaitTasks(ctx, t, rules, end)
+	}
 	if end != nil && f.info.Trajectory != "" {
 		w, ok := t.(interface {
 			WriteTrajectory(context.Context, string, agent.Price) error
@@ -1308,3 +1314,57 @@ func exitNow(code int) {
 
 // osExit is os.Exit, which a test replaces.
 var osExit = os.Exit
+
+// awaitTasks keeps a one-shot run open while the tasks it started are
+// in motion (agenttool RFC 0002, The harness's part,
+// step 7): -p closes the session when it returns, which would cancel them
+// and drop their late results. Each late result starts a run of its
+// own, which is followed here, its questions put to the same rules, and
+// the last run's end is the one -p reports. It stops waiting at ctx's
+// end (--timeout) or on an interrupt, and the close then cancels what
+// is left. The agent is idle only when seen so twice, 200ms apart: a
+// task leaves the list just before its late result starts a run.
+func awaitTasks(ctx context.Context, t agentturn.Control, rules agent.Rules, end *agentturn.RunEnd) (*agentturn.RunEnd, error) {
+	ag, ok := t.(interface{ Agent() *agentturn.Agent })
+	if !ok || ag.Agent() == nil {
+		return end, nil
+	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+	ends := make(chan *agentturn.RunEnd, 16)
+	defer t.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		if e, ok := ev.(*agentturn.RunEnd); ok {
+			select {
+			case ends <- e:
+			default:
+			}
+		}
+		return nil
+	})()
+	idle := 0
+	for {
+		st := t.State()
+		if len(ag.Agent().Tasks()) == 0 && !st.Running && st.Steering+st.FollowUps == 0 {
+			if idle++; idle == 2 {
+				return end, nil
+			}
+		} else {
+			idle = 0
+		}
+		select {
+		case e := <-ends:
+			end = e
+			if e.Reason == agentturn.ReasonInputRequired {
+				// A run a late result started asks: the same rules answer.
+				next, err := agent.Drive(ctx, t, rules)
+				if err != nil {
+					return end, err
+				}
+				end = next
+			}
+		case <-ctx.Done():
+			return end, nil
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
