@@ -648,6 +648,9 @@ type Session struct {
 	// events are the session's MCP event subscriptions, nil for none
 	// (mcpevents.go).
 	events *eventHub
+	// inboxes are the tools' event inboxes, one per emitting call or
+	// task (toolinbox.go).
+	inboxes *toolInboxes
 	// onClose are the functions extensions asked to run when the session
 	// closes (Env.OnClose).
 	closeMu sync.Mutex
@@ -754,7 +757,9 @@ const PartOneShot = "one-shot"
 // oneShotLine is what a one-shot run's model is told.
 const oneShotLine = "This is a one-shot run: nobody will reply to your last message, and the run ends with it. " +
 	"Act on your best judgement and finish the task rather than ending with a question or a list of options; " +
-	"say what you chose and why in your final report."
+	"say what you chose and why in your final report. " +
+	"Work you started as a task is the exception: the run stays open until it ends, and its result comes to you as a message, " +
+	"so you may end your turn and report when it arrives."
 
 // PartCoAuthor is the id of the instructions part Options.CoAuthor
 // adds.
@@ -1039,13 +1044,22 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// An extension may replace or drop a tool it owns first
 	// (Env.WrapOwned, from its Kit).
 	s.wraps = map[string]func(agenttool.Tool) agenttool.Tool{}
+	// The agent takes tasks (agenttool RFC 0002, experimental): a tool
+	// may answer at once and go on as a task, whose end comes back as
+	// the call's late result. An abort cancels the run's tasks.
+	kopts = append(kopts, agentkit.WithTasks(), agentkit.WithLateResultFrame(frameLateResult))
+	// Each call, and each task it starts, carries an event inbox bound
+	// to it, so a tool may say what happened (toolinbox.go).
+	s.inboxes = newToolInboxes(s)
 	kopts = append(kopts, agentkit.WithToolWrap(func(_ string, t agenttool.Tool) agenttool.Tool {
 		if w := s.wraps[t.Name()]; w != nil {
 			if t = w(t); t == nil {
 				return nil
 			}
 		}
-		return s.capTool(s.imageGate(t))
+		// The task guidance is outermost, so no cap cuts it
+		// (taskguidewrap.go).
+		return withTaskGuide(s.inboxes.withInbox(s.capTool(s.imageGate(t))))
 	}))
 	if err := xenv.buildSubagentTools(o.Extensions); err != nil {
 		return nil, err
@@ -1236,6 +1250,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			agentpolicy.WithAnsweringHooks(notForCallers(answer)...),
 		}, confine...)
 		kopts = append(kopts, agentkit.WithPolicy(p, a.matchers, hooks...))
+		// An allow of the person's own is consent for the call's task's
+		// events to start runs (toolinbox.go).
+		kopts = append(kopts, agentkit.WithVerdictObserver(s.inboxes.verdict))
 		if h := a.hook(); h != nil {
 			kopts = append(kopts, agentkit.WithBeforeToolCall(h))
 		}
@@ -1402,6 +1419,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	s.ag.Subscribe((&truncationWatch{log: o.log}).handle)
 	// A mode asked for during a run starts at its next turn.
 	s.ag.Subscribe(s.modeAtTurn)
+	// The tool inboxes' consent, loop guard and taken events.
+	s.ag.Subscribe(s.inboxes.event)
 	// The checkouts once a run has ended, its record written: a commit
 	// no call said was git's is on the record before the next run.
 	s.ag.Subscribe(func(ctx context.Context, ev agentturn.Event) error {
@@ -1986,7 +2005,21 @@ func (s *Session) Close() error {
 	return s.closeErr
 }
 
+// closeTasksTimeout is how long closing a session waits for its tasks
+// to let go.
+const closeTasksTimeout = 5 * time.Second
+
 func (s *Session) close() error {
+	// The agent's tasks end first, while the record their ended records
+	// go to is open; no late result is delivered for them. A server's
+	// task is left running for a resumed session to find again.
+	if s.ag != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), closeTasksTimeout)
+		if _, err := s.ag.CloseTasks(ctx); err != nil {
+			s.opts.log("the session's tasks did not end: %v", err)
+		}
+		cancel()
+	}
 	// What extensions started ends first, while the record it writes to
 	// is open.
 	s.closeMu.Lock()
@@ -2000,6 +2033,9 @@ func (s *Session) close() error {
 	// The event subscriptions end before the kit and the record they
 	// deliver to.
 	s.stopEvents()
+	if s.inboxes != nil {
+		s.inboxes.stop()
+	}
 	s.stopDeliveries()
 	// The extensions' AfterRun hooks end first, while the kit and the
 	// recorder they write through are open.
@@ -2513,6 +2549,12 @@ func (s *Session) mcpConnect(ctx context.Context, name string, dial mcpDial, eve
 		// block names.
 		opts = append(opts, mcpclient.WithEvents())
 	}
+	// Every server is offered MCP Tasks (agenttool RFC 0002,
+	// experimental). A call takes a task only when the agent put its
+	// tasks on the call's context, so a server's slow tool answers at
+	// once and its result arrives as the call's late result, as a dax
+	// tool's task does.
+	opts = append(opts, mcpclient.WithTasks())
 	return t, opts, nil
 }
 

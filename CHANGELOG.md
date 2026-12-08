@@ -5,6 +5,72 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: the task tools, from a new default extension, dax-tasks
+  (`ext/tasks`, experimental, after agenttool RFC 0002): `tasks` lists
+  the tasks the session's calls started (background processes,
+  background sub-agents, an MCP server's long tool calls), `task_output`
+  reads one's output early, `task_wait` waits for one to end, and
+  `task_cancel` stops one. A task's end comes to the model by itself as
+  its call's late result; the tools never deliver it.
+- Changed: the background tool offers the model `start` alone. A
+  command still running after the first second becomes a task: the call
+  answers with the output so far and the task's id, and the process's
+  end, its exit status and the output not yet read, is the call's late
+  result, in place of the exit notice. `list`, `output`, `wait` and
+  `stop` answer only in a session that takes no tasks, and otherwise
+  name the task tool to use. The task's started record names the
+  process's group, so a session resumed after dax was killed ends what
+  that group left running and records the task as lost, saying what
+  was done.
+- Changed: a background sub-agent (`explore` or `task` with
+  `background: true`) is a task, listed and stopped with the task tools.
+  The `background_agents` tool, the hidden `explore_background` and
+  `task_background` tools, and `agents.ControlTool` are removed. A
+  background sub-agent asks a front that is still attached about a call
+  the policy asks about, as a foreground one does; with nobody to
+  answer it stops and says so.
+- Changed: sessions take tasks by default (agentkit `WithTasks`). A
+  task's end is its call's late result, fenced as untrusted data as a
+  delivery is, and recorded before it is delivered, so a crash between
+  the two does not lose it.
+- Changed: `dax -p` stays open until the tasks its run started end, and
+  the one-shot note tells the model so; a teardown after the run is not
+  an abort.
+- Changed: Esc (an abort) cancels the tasks the aborted run started.
+- Added: MCP Tasks (agenttool RFC 0002, mcpclient `WithTasks`) for
+  every MCP server: a server that answers a tool call with a task has
+  it listed, read and stopped with the task tools, its result arriving
+  as the call's late result. URL servers get the task headers.
+- Added: a resumed session hands each task still open on the record to
+  the tool that started it, which ends it or finds it again; a task
+  nothing can resume is recorded as lost, saying why. Replay never runs
+  a call whose task started.
+- Added: tool events (agenttool RFC 0002, experimental). Each call's
+  context, and each task's, carries an event inbox, so a tool can say
+  something happened without a call waiting for it. The session stamps
+  each event with its origin, the tool, the call and the task, records
+  it under the trigger kind `tool-event` (source `tool:<name>`, ref the
+  call), and frames it as untrusted data. An event starts a run only
+  from a task whose call the person approved or allowed by a rule of
+  their own; any other waits for the next run. Events are deduplicated
+  and bounded per producer, and one caused by a call made while
+  handling the same producer's event starts no run (the loop guard).
+- Dependencies: requires agenttool, agenttool/mcpclient and
+  agenttool/mcpserver v0.0.35, up from v0.0.34 (RFC 0002 tasks and
+  events: `RunAsTask`, the task record, MCP Tasks on the wire, the event
+  inbox; `EventLoop.OnGap` now takes the cursor); agentturn,
+  agentturn/session, agentturn/front/a2a and agentturn/tools/a2a
+  v0.0.47, up from v0.0.46 (the agent takes tasks: late results,
+  `RedeliverLate`, abort cancels a run's tasks, `ResumeTask`, replay
+  never runs a task's call again); agentkit v0.0.27, up from v0.0.26
+  (`WithTasks`, `WithKeepTasksOnAbort`, `WithLateResultFrame`);
+  agentsession v0.0.44, up from v0.0.43 (the trigger kind `callee`,
+  format 0.23); agentworkspace, mcpworkspace and tunnel v0.0.14, up
+  from v0.0.13 (`Durable`, `Reaper`, `RefOf`, `EndRef`: a process
+  group's ref, so a resumed session can end what it left running).
+
 ## v0.0.61 - 2026-12-06
 
 - Dependencies: agentconsole v0.0.33 to v0.0.34. The `tokens` status

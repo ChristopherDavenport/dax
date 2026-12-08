@@ -83,6 +83,23 @@ type Tool struct {
 	// again (agenttool.Replayable); one that does not reads as
 	// agenttool.ReplayUnknown.
 	Replayable bool
+	// Resumes is whether the tool finds its tasks again from their
+	// started records (agenttool.IsTaskResumer), so a resumed session
+	// reaches the tool's resumer through the plane. Only an executor
+	// that is a TaskResumer serves it: InProcess is one, Remote is not
+	// yet, so a task of a remote executor's tool reads as lost on
+	// resume.
+	Resumes bool
+}
+
+// TaskResumer is an executor that finds its tools' tasks again on
+// resume (agenttool.TaskResumer, for the tool it names): what Set's
+// adapter gives a tool whose Resumes is set. A tool it does not have,
+// or a task it cannot find, is agenttool.ErrTaskLost.
+//
+// Experimental: agenttool RFC 0002 (tasks and events) is a draft.
+type TaskResumer interface {
+	ResumeTask(ctx context.Context, tool string, started agenttool.Background) (agenttool.Task, error)
 }
 
 // Name is the tool's name.
@@ -120,6 +137,7 @@ func toolOf(ext string, t agenttool.Tool, readOnly bool) Tool {
 		Resource:    agenttool.ResourceOf(t),
 		Factual:     agenttool.IsFactual(t),
 		Replayable:  replayable,
+		Resumes:     agenttool.IsTaskResumer(t),
 	}
 }
 
@@ -183,6 +201,15 @@ func (x *inProcess) Replay(ctx context.Context, c Call) agenttool.Replay {
 		return agenttool.ReplayUnknown
 	}
 	return agenttool.ReplayOf(ctx, t, c.Args)
+}
+
+// ResumeTask implements TaskResumer.
+func (x *inProcess) ResumeTask(ctx context.Context, tool string, started agenttool.Background) (agenttool.Task, error) {
+	t, err := x.tool(tool)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
+	}
+	return agenttool.ResumeTaskOf(ctx, t, started)
 }
 
 func (x *inProcess) Call(ctx context.Context, c Call) (agenttool.Result, error) {

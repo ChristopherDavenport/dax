@@ -100,6 +100,11 @@ func (s *Set) adapter(t Tool) agenttool.Tool {
 			return s.x.Replay(ctx, Call{Tool: name, Call: callOf(ctx, args)})
 		}))
 	}
+	if r, ok := s.x.(TaskResumer); ok && t.Resumes {
+		opts = append(opts, agenttool.WithTaskResumer(func(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
+			return r.ResumeTask(ctx, name, started)
+		}))
+	}
 	return agenttool.NewFunc(name, t.Definition.Description, t.Definition.Parameters,
 		func(ctx context.Context, c agenttool.Call) (agenttool.Result, error) {
 			return s.x.Call(ctx, Call{Tool: name, Call: c})

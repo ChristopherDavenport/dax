@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,8 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
+
+	"github.com/ChristopherDavenport/dax/internal/taskguide"
 )
 
 const (
@@ -50,7 +53,12 @@ const (
 	waitMost    = 120
 )
 
-// ProcessArgs are the background tool's arguments.
+// ProcessArgs are the background tool's arguments, every action's. The
+// model is offered start alone (startArgs): under a harness that takes
+// tasks the task tools list, read, wait for and stop a process: a
+// second set of verbs for the same thing competed with them when a real
+// model was given both. list, output, wait
+// and stop stay for a harness without tasks and are refused under one.
 type ProcessArgs struct {
 	Action  string `json:"action" enum:"start,list,output,wait,stop" desc:"start a command in the background, list the processes, read a process's new output, wait for one to end, or stop one"`
 	Command string `json:"command,omitempty" desc:"For start: the bash command line to run, decided as bash's would be"`
@@ -59,6 +67,13 @@ type ProcessArgs struct {
 	// Stamp is set by dax when the policy allowed the command without
 	// asking; a value that dax did not set makes the call fail.
 	Stamp string `json:"dax_stamp,omitempty" desc:"Set by dax; leave it out"`
+}
+
+// startArgs are the arguments the model is offered: start only.
+type startArgs struct {
+	Action  string `json:"action" enum:"start" desc:"start: run the command in the background"`
+	Command string `json:"command" desc:"the bash command line to run, decided as bash's would be"`
+	Stamp   string `json:"dax_stamp,omitempty" desc:"Set by dax; leave it out"`
 }
 
 // ExitNotice is what the background tool says of a process that ended
@@ -163,8 +178,9 @@ func (l *ProcessList) Running() []ProcessInfo {
 // workspace.Starter for start. A start is decided as a bash call of its
 // command (the same analysis, the same rules and the same stamp), and
 // list, output, wait and stop touch only the processes this tool started;
-// its facts claim says so. Closing the tool stops every process it
-// holds.
+// its facts claim says so. The model is offered start alone; the other
+// actions answer only where the call's harness takes no tasks (see
+// ProcessArgs). Closing the tool stops every process it holds.
 func Process(f *Files, maxFile int64, opts ...ProcessOption) agenttool.Tool {
 	p := &processes{f: f, an: &Analyzer{Files: f, MaxFile: maxFile}, byID: map[int]*proc{}}
 	for _, o := range opts {
@@ -172,18 +188,36 @@ func Process(f *Files, maxFile int64, opts ...ProcessOption) agenttool.Tool {
 	}
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 	desc := "Run a long-lived command in the background in the working directory: a dev server, a watcher, or a long build, test run or release. " +
-		"Start it, list the processes, read a process's new output, wait for one to end, and stop it when done. Use it instead of `cmd &` in bash. " +
-		"wait returns when the process ends, with its exit status and new output, or when its timeout passes. " +
-		"Processes end with the session: after a resume, list them before you rely on one."
-	if p.notice != nil {
-		desc += " When a process ends on its own you are told, as a message framed as untrusted data, with its exit status and the tail of its output you have not read; " +
-			"a process whose end a wait call returned is not told again. " +
-			"To wait for one, end your turn when you have nothing else to do (the message starts your next one), or call wait when your next step needs it; " +
-			"never sleep in bash to poll it. Stopping one yourself reports nothing further."
-	}
+		"Use it instead of `cmd &` in bash. A command that ends within a second answers here; one still running becomes a task: " +
+		"its end, with its exit status and the output you have not read, comes to you by itself as a message, so never sleep in bash to poll it. " +
+		"Look at its output early with " + taskguide.OutputTool + ", wait for it with " + taskguide.WaitTool + " only when your next step needs it, " +
+		"stop it with " + taskguide.CancelTool + ", and list it with " + taskguide.ListTool + ". Processes end with the session."
 	t := agenttool.New("background", desc,
-		p.run, agenttool.WithFacts(p.facts), agenttool.WithBarrier(), agenttool.WithCloser(p.close))
-	return exactArgs[ProcessArgs](t)
+		func(ctx context.Context, in startArgs) (agenttool.Result, error) {
+			return p.run(ctx, ProcessArgs{Action: in.Action, Command: in.Command, Stamp: in.Stamp})
+		}, agenttool.WithFacts(p.facts), agenttool.WithBarrier(), agenttool.WithCloser(p.close),
+		agenttool.WithTaskResumer(p.resume))
+	fields := jsonFields(reflect.TypeFor[ProcessArgs]())
+	return agenttool.Wrap(t, func(ctx context.Context, c agenttool.Call) (agenttool.Result, error) {
+		if err := exactKeys(c.Args, fields...); err != nil {
+			return agenttool.Result{}, err
+		}
+		var in ProcessArgs
+		if err := json.Unmarshal(c.Args, &in); err != nil {
+			return agenttool.Result{}, err
+		}
+		if in.Action == "start" {
+			return t.Execute(ctx, c)
+		}
+		// The verbs the model is not offered: a harness without tasks
+		// (and its tests) still reaches them; under tasks the task tools
+		// are the one set.
+		if _, ok := agenttool.TasksFrom(ctx); ok {
+			return agenttool.Result{}, fmt.Errorf("action %q: the background tool only starts; a process still running is a task: "+
+				"%s lists it, %s reads it, %s waits for it, %s stops it", in.Action, taskguide.ListTool, taskguide.OutputTool, taskguide.WaitTool, taskguide.CancelTool)
+		}
+		return p.run(ctx, in)
+	})
 }
 
 type processes struct {
@@ -228,6 +262,15 @@ type proc struct {
 	// URL's credentials, as bash's does.
 	redact bool
 
+	// asTask says the start call's harness takes tasks (agenttool RFC
+	// 0002): a process still running after the settle becomes a task,
+	// whose late result is its end, so it gets no exit notice and
+	// writes no "process" records of its own (the task's records stand
+	// for them). tee is the task's writer (agenttool.TaskWriter), which
+	// its output is copied to; it is guarded by mu.
+	asTask bool
+	tee    io.Writer
+
 	mu      sync.Mutex
 	out     []byte // the last processKeep bytes of its output
 	total   int64  // every byte it printed
@@ -253,7 +296,36 @@ func (r *proc) Write(b []byte) (int, error) {
 		r.out = slices.Clone(r.out[len(r.out)-processKeep:])
 	}
 	r.total += int64(len(b))
+	if r.tee != nil {
+		_, _ = r.tee.Write(b)
+	}
 	return len(b), nil
+}
+
+// teeTo copies the output to w from now on, after what is kept so far,
+// so the task's output is the process's whole (as far as kept). An
+// auto-allowed plan's output loses a URL's credentials on the way, a
+// chunk at a time.
+func (r *proc) teeTo(w io.Writer) {
+	if w == io.Discard {
+		return
+	}
+	if r.redact {
+		w = redactWriter{w}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, _ = w.Write(r.out)
+	r.tee = w
+}
+
+// redactWriter is w with a URL's credentials taken out of what is
+// written (redactUserinfo), a chunk at a time.
+type redactWriter struct{ w io.Writer }
+
+func (rw redactWriter) Write(b []byte) (int, error) {
+	_, err := io.WriteString(rw.w, redactUserinfo(string(b)))
+	return len(b), err
 }
 
 // facts claims a start as bash's calls for its command, and its stamp
@@ -301,10 +373,18 @@ func (p *processes) facts(ctx context.Context, args json.RawMessage) (agenttool.
 	return agenttool.Facts{Calls: calls, Rewrite: out}, err
 }
 
-func (p *processes) run(ctx context.Context, in ProcessArgs) (string, error) {
-	switch in.Action {
-	case "start":
+// run answers a call: a start's result may carry a task (agenttool RFC
+// 0002); every other action's is text.
+func (p *processes) run(ctx context.Context, in ProcessArgs) (agenttool.Result, error) {
+	if in.Action == "start" {
 		return p.start(ctx, in)
+	}
+	text, err := p.runText(ctx, in)
+	return agenttool.Text(text), err
+}
+
+func (p *processes) runText(ctx context.Context, in ProcessArgs) (string, error) {
+	switch in.Action {
 	case "list":
 		return p.list(), nil
 	case "output":
@@ -344,17 +424,17 @@ func (p *processes) run(ctx context.Context, in ProcessArgs) (string, error) {
 	return "", fmt.Errorf("action %q: want start, list, output, wait or stop", in.Action)
 }
 
-func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
+func (p *processes) start(ctx context.Context, in ProcessArgs) (agenttool.Result, error) {
 	if strings.TrimSpace(in.Command) == "" {
-		return "", errors.New("command is required to start a process")
+		return agenttool.Result{}, errors.New("command is required to start a process")
 	}
 	st, ok := p.f.Workspace().(workspace.Starter)
 	if !ok {
-		return "", errors.New("this workspace cannot run a process in the background; run the command with bash")
+		return agenttool.Result{}, errors.New("this workspace cannot run a process in the background; run the command with bash")
 	}
 	cmd, plan, err := command(ctx, p.an, BashArgs{Command: in.Command, Stamp: in.Stamp})
 	if err != nil {
-		return "", err
+		return agenttool.Result{}, err
 	}
 	p.mu.Lock()
 	running := 0
@@ -366,13 +446,14 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 	switch {
 	case p.closed:
 		p.mu.Unlock()
-		return "", errors.New("the session's tools are closed")
+		return agenttool.Result{}, errors.New("the session's tools are closed")
 	case running >= maxProcesses:
 		p.mu.Unlock()
-		return "", fmt.Errorf("%d processes are running; stop one first", running)
+		return agenttool.Result{}, fmt.Errorf("%d processes are running; stop one first", running)
 	}
 	p.next++
-	r := &proc{id: p.next, command: in.Command, started: time.Now(), done: make(chan struct{}), redact: plan, holds: 1}
+	_, asTask := agenttool.TasksFrom(ctx)
+	r := &proc{id: p.next, command: in.Command, started: time.Now(), done: make(chan struct{}), redact: plan, holds: 1, asTask: asTask}
 	if c, ok := agenttool.CallFrom(ctx); ok {
 		r.call = c.ID
 	}
@@ -387,20 +468,23 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 		p.mu.Lock()
 		delete(p.byID, r.id)
 		p.mu.Unlock()
-		return "", err
+		return agenttool.Result{}, err
 	}
 	r.p = proc
 	proc.Stdin().Close()
 	// The call's row shows it running until the ended record, which the
 	// goroutine below writes however it ends.
-	r.rec = context.WithoutCancel(ctx)
-	_ = agenttool.BackgroundStart(ctx, "process", strconv.Itoa(r.id))
+	// Under tasks the task's records stand for the process's own.
+	if !asTask {
+		r.rec = context.WithoutCancel(ctx)
+		_ = agenttool.BackgroundStart(ctx, "process", strconv.Itoa(r.id))
+	}
 	go func() {
 		io.Copy(r, proc.Stdout())
 		status, err := proc.Wait()
 		r.mu.Lock()
 		r.status, r.waitErr, r.finished, r.ended = status, err, true, time.Now()
-		notify := p.notice != nil && r.holds == 0 && !r.stopped
+		notify := p.notice != nil && r.holds == 0 && !r.stopped && !r.asTask
 		if notify {
 			// Counted under the lock close takes to set stopped, so
 			// close's wait sees it.
@@ -427,8 +511,72 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (string, error) {
 	if r.release() {
 		// It ended as the wait gave up, with no notice: say so here.
 		<-r.done
+		return agenttool.Text(r.report(true)), nil
 	}
-	return r.report(true), nil
+	if !asTask {
+		return agenttool.Text(r.report(true)), nil
+	}
+	// Still running under a harness that takes tasks: the rest of its
+	// life is a task, whose late result is its end.
+	return p.startTask(ctx, r)
+}
+
+// startTask hands back r's rest as a task (agenttool.RunAsTaskFunc): the
+// immediate result is the output so far and the guidance; the work
+// waits for the end and returns it, or ends the process when the task
+// is cancelled (task_cancel, background stop, the session's close).
+func (p *processes) startTask(ctx context.Context, r *proc) (agenttool.Result, error) {
+	res, err := agenttool.RunAsTaskFunc(ctx, func(tctx context.Context) (agenttool.Result, error) {
+		// The started record carries the process's ref, what a later
+		// dax needs to end it if this one dies without closing it.
+		if ref, ok := workspace.RefOf(r.p); ok {
+			_ = agenttool.SetTaskRef(tctx, ref)
+		}
+		agenttool.SetTaskMessage(tctx, "running: "+oneLineCommand(r.command))
+		r.teeTo(agenttool.TaskWriter(tctx))
+		select {
+		case <-r.done:
+		case <-tctx.Done():
+			r.mu.Lock()
+			r.stopped = true
+			if r.endReason == "" {
+				r.endReason = "cancelled"
+			}
+			r.mu.Unlock()
+			r.p.Close()
+			select {
+			case <-r.done:
+			case <-time.After(stopWait):
+			}
+			return agenttool.Result{}, tctx.Err()
+		}
+		return agenttool.Text(r.lateResult()), nil
+	}, func(t agenttool.Task) agenttool.Result {
+		return agenttool.Text(r.report(true) + "\n" + taskguide.Started(fmt.Sprintf("Background process [%d]", r.id), t.ID()))
+	})
+	return res, err
+}
+
+// lateResult is the process's end as its task's result: its state line
+// and the tail of the output the model has not read, as an exit notice
+// carries it.
+func (r *proc) lateResult() string {
+	n := r.exitNotice()
+	var b strings.Builder
+	fmt.Fprintf(&b, "[%d] exited %d after %s: %s", n.ID, n.Status, n.Duration.Round(time.Second), oneLineCommand(n.Command))
+	if n.Err != nil {
+		fmt.Fprintf(&b, " (%v)", n.Err)
+	}
+	switch {
+	case n.Cut > 0:
+		fmt.Fprintf(&b, "\n[%d bytes of unread output left out; the last %d follow]\n", n.Cut, len(n.Tail))
+	case n.Tail != "":
+		b.WriteByte('\n')
+	default:
+		b.WriteString("\n[no unread output]")
+	}
+	b.WriteString(n.Tail)
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // release ends one call's hold on the process's end, and says whether
@@ -506,7 +654,7 @@ func (p *processes) get(id int) (*proc, error) {
 	defer p.mu.Unlock()
 	r, ok := p.byID[id]
 	if !ok {
-		return nil, fmt.Errorf("no process %d; list them with action list", id)
+		return nil, fmt.Errorf("no process %d", id)
 	}
 	return r, nil
 }
@@ -650,4 +798,25 @@ func (r *proc) exitNotice() ExitNotice {
 	}
 	return ExitNotice{ID: r.id, Command: r.command, Status: r.status, Err: r.waitErr,
 		Duration: r.ended.Sub(r.started), Tail: tail, Cut: cut, Call: r.call}
+}
+
+// resume is the background tool's TaskResumer (agenttool RFC 0002,
+// Replay and resume). A process whose dax ended cannot be re-attached,
+// since its output went with the process that read it, so the task is
+// lost: what its started record's ref names is ended
+// (workspace.EndRef), and the error says what was done.
+func (p *processes) resume(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
+	const restarted = "the session restarted"
+	if len(started.Ref) == 0 {
+		return nil, fmt.Errorf("%w: %s", agenttool.ErrTaskLost, restarted)
+	}
+	ws := p.f.Workspace()
+	if ws == nil {
+		return nil, fmt.Errorf("%w: %s; no workspace to end its process in", agenttool.ErrTaskLost, restarted)
+	}
+	what, err := workspace.EndRef(ctx, ws, started.Ref)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s; its process was not ended: %v", agenttool.ErrTaskLost, restarted, err)
+	}
+	return nil, fmt.Errorf("%w: %s; %s", agenttool.ErrTaskLost, restarted, what)
 }
