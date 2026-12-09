@@ -334,8 +334,9 @@ func TestAnEventsItemIsNotThePersons(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := item.(*openresponses.Message); strings.Contains(m.Text(), "MCP event from server") {
-		t.Errorf("an unknown source's event names a server: %q", m.Text())
+	bare, _ = agentturn.Unhide(item)
+	if m, ok := bare.(*openresponses.Message); !ok || strings.Contains(m.Text(), "MCP event from server") {
+		t.Errorf("an unknown source's event = %#v, want a message naming no server", bare)
 	}
 }
 
