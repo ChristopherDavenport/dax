@@ -12,6 +12,7 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 
+	"github.com/ChristopherDavenport/dax/internal/modelinfo"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/ChristopherDavenport/openresponses/providers/anthropic"
 	"github.com/ChristopherDavenport/openresponses/providers/gemini"
@@ -379,6 +380,11 @@ func TestClaudecode(t *testing.T) {
 	info, err := m.Describer.Describe(context.Background(), "sonnet")
 	if err != nil || info.ContextWindow != 200_000 || info.WindowFrom == "" {
 		t.Errorf("Describe = %+v, %v: want the assumed window, said to be assumed", info, err)
+	}
+	// Every Claude model takes images, and the provider sends a
+	// message's inline ones to the CLI as image blocks.
+	if info.Images != modelinfo.Yes {
+		t.Errorf("Images = %v, want yes", info.Images)
 	}
 	// Nothing is started, or written, until a request is made.
 	if entries, _ := os.ReadDir(filepath.Join(home, ".dax", "claude-cli", "run")); len(entries) != 0 {

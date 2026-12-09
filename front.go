@@ -805,7 +805,7 @@ func (f *replFront) run(ctx context.Context, t agentturn.Control, ctl agent.Cont
 			}
 			text := userText(line)
 			// The line, and the MCP resources it mentions attached.
-			items, err := typedItems(ctx, ctl, text)
+			items, err := typedItems(ctx, ctl, text, nil)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
 				if !running {

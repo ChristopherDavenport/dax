@@ -87,12 +87,15 @@ func fileLog(path string) func(string, ...any) {
 // model and a CLI version. A CLI that cannot be asked (not installed,
 // too old to answer) leaves the model at assumedWindow, the smallest
 // window a current Claude model has, and says the window is assumed.
+// Every model it serves takes images: Claude models all do, and the
+// provider sends a message's and a tool result's inline images to the
+// CLI as image blocks.
 type claudecliDescriber struct{ m *claudecli.Model }
 
 const assumedWindow = 200_000
 
 func (d claudecliDescriber) Describe(ctx context.Context, model string) (modelinfo.Info, error) {
-	info := modelinfo.Info{Model: model, Source: "claude-cli", ContextWindow: assumedWindow, WindowFrom: "claude-cli default", Reasons: modelinfo.Yes}
+	info := modelinfo.Info{Model: model, Source: "claude-cli", ContextWindow: assumedWindow, WindowFrom: "claude-cli default", Reasons: modelinfo.Yes, Images: modelinfo.Yes}
 	got, err := d.m.Describe(ctx, model)
 	if err != nil {
 		if known, ok := d.m.Info(model); ok && known.ContextWindow > 0 {

@@ -19,6 +19,7 @@ import (
 	"github.com/ChristopherDavenport/agentconsole/console"
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/extension"
@@ -668,6 +669,11 @@ func runConsole(ctx context.Context, run consoleRun, rec client.Record, src clie
 	opts = append([]console.Option{
 		console.WithSubmit(submitLine(t, ctl, func() { quitting.Store(true); quit() })),
 	}, opts...)
+	if fn := pasteImage(ctl); fn != nil {
+		// A paste of an image the clipboard holds goes in the line as
+		// [image #n] (dax attach's controls take none).
+		opts = append(opts, console.WithPasteAttachment(fn))
+	}
 	err := run(cctx, rec, textQuestions{explained{src}}, act, opts...)
 	if quitting.Load() && ctx.Err() == nil {
 		return nil
@@ -761,8 +767,14 @@ func submitLine(t agentturn.Control, ctl agent.Controls, quit func()) func(conte
 			}
 			return console.Submit{Reply: r.out}, err
 		}
-		// The line, and the MCP resources it mentions attached.
-		items, err := typedItems(ctx, ctl, userText(l.Text))
+		// The line, the images pasted in it at their place, and the MCP
+		// resources it mentions attached.
+		l.Text = userText(l.Text)
+		var content openresponses.Contents
+		if len(l.Attachments) > 0 {
+			content = l.Content()
+		}
+		items, err := typedItems(ctx, ctl, l.Text, content)
 		if err != nil {
 			return console.Submit{}, err
 		}

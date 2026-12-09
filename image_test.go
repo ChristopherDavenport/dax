@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ChristopherDavenport/agentconsole/console"
 	"github.com/ChristopherDavenport/openresponses"
+
+	"github.com/ChristopherDavenport/dax/internal/clipboard"
 )
 
 // fakeImager is controls that attach images.
@@ -30,7 +33,7 @@ func (f *fakeImager) Image(_ context.Context, path string) (*openresponses.Input
 func TestATypedLineAttachesItsImages(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeImager{}
-	items, err := typedItems(ctx, f, "fix this @/tmp/form.png, see @/tmp/form.png. and @notes.txt or me@x.png")
+	items, err := typedItems(ctx, f, "fix this @/tmp/form.png, see @/tmp/form.png. and @notes.txt or me@x.png", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,12 +47,79 @@ func TestATypedLineAttachesItsImages(t *testing.T) {
 	if len(f.asked) != 1 || f.asked[0] != "/tmp/form.png" {
 		t.Errorf("asked for %q", f.asked)
 	}
-	if _, err := typedItems(ctx, f, "@bad.png"); err == nil || strings.Contains(err.Error(), "\x1b") {
+	if _, err := typedItems(ctx, f, "@bad.png", nil); err == nil || strings.Contains(err.Error(), "\x1b") {
 		t.Errorf("a bad image: %q", err)
 	}
-	if items, _ := typedItems(ctx, &fakeControls{}, "@/tmp/form.png"); len(items[0].(*openresponses.Message).Content) != 1 {
+	if items, _ := typedItems(ctx, &fakeControls{}, "@/tmp/form.png", nil); len(items[0].(*openresponses.Message).Content) != 1 {
 		t.Error("over attach an image was attached")
 	}
+}
+
+func (f *fakeImager) ImageData(_ context.Context, data []byte) (*openresponses.InputImage, error) {
+	f.asked = append(f.asked, "bytes:"+string(data))
+	return &openresponses.InputImage{ImageURL: "data:image/png;base64,AA=="}, nil
+}
+
+// A paste is the clipboard's image, checked by the session; a
+// clipboard with no image, or none dax can read here, is no
+// attachment, so the client pastes the text; a read that fails, or an
+// image the session refuses, is said. Over dax attach, whose controls
+// take no image as bytes, nothing is offered.
+func TestAPasteIsTheClipboardsImage(t *testing.T) {
+	ctx := context.Background()
+	var clip []byte
+	var clipErr error
+	old := readClipboard
+	readClipboard = func(context.Context) ([]byte, error) { return clip, clipErr }
+	t.Cleanup(func() { readClipboard = old })
+
+	f := &fakeImager{}
+	paste := pasteImage(f)
+	clip = []byte("png")
+	a, ok, err := paste(ctx)
+	if err != nil || !ok || a.Kind != "image" || a.Part == nil || strings.Join(f.asked, ",") != "bytes:png" {
+		t.Errorf("an image: %+v %v %v, asked %q", a, ok, err, f.asked)
+	}
+	for _, none := range []error{clipboard.ErrNoImage, clipboard.ErrNoReader} {
+		clip, clipErr = nil, none
+		if _, ok, err := paste(ctx); ok || err != nil {
+			t.Errorf("%v: %v %v, want no attachment and no error", none, ok, err)
+		}
+	}
+	clipErr = errors.New("powershell.exe: exit status 1")
+	if _, ok, err := paste(ctx); ok || err == nil {
+		t.Errorf("a failed read: %v %v", ok, err)
+	}
+	if pasteImage(&fakeOnlyFiles{}) != nil || pasteImage(&fakeControls{}) != nil {
+		t.Error("controls that take no image as bytes were offered a paste")
+	}
+}
+
+// A line with pasted images sends the client's content, each image at
+// its reference, and any @path.png after it.
+func TestALineWithPastedImages(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeImager{}
+	img := &openresponses.InputImage{ImageURL: "data:image/png;base64,BB=="}
+	l := console.Line{Text: "see [image #1] and @shot.png", Attachments: []console.Attached{{Ref: "[image #1]", Kind: "image", Part: img}}}
+	sub, err := submitLine(nil, f, func() {})(ctx, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := sub.Prompt[0].(*openresponses.Message)
+	if len(msg.Content) != 4 || msg.Content[1] != img || msg.Content[0].(*openresponses.InputText).Text != "see [image #1]" {
+		t.Errorf("content %#v", msg.Content)
+	}
+	if _, ok := msg.Content[3].(*openresponses.InputImage); !ok || strings.Join(f.asked, ",") != "shot.png" {
+		t.Errorf("the @path image: %#v, asked %q", msg.Content[3], f.asked)
+	}
+}
+
+// fakeOnlyFiles is controls that attach image files alone.
+type fakeOnlyFiles struct{ fakeControls }
+
+func (f *fakeOnlyFiles) Image(context.Context, string) (*openresponses.InputImage, error) {
+	return &openresponses.InputImage{ImageURL: "data:image/png;base64,AA=="}, nil
 }
 
 // fakeBoth is controls that attach images and whose server "team"
@@ -72,7 +142,7 @@ func (f *fakeBoth) IsMCPMention(word string) bool { return strings.HasPrefix(wor
 func TestAnMCPMentionWinsOverAnImagePath(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeBoth{}
-	items, err := typedItems(ctx, f, "see @team:shot.png and @other:x.png")
+	items, err := typedItems(ctx, f, "see @team:shot.png and @other:x.png", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

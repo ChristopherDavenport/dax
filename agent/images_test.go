@@ -206,6 +206,37 @@ func TestAnAttachedImage(t *testing.T) {
 	}
 }
 
+// An image given as bytes (the clipboard's) is attached by its bytes,
+// within the size, and refused for a model that takes no images.
+func TestAnImageGivenAsBytes(t *testing.T) {
+	ctx := context.Background()
+	o := options(t, &scripted{})
+	takes := true
+	o.TakesImages = func(context.Context, string) bool { return takes }
+	s, err := New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	img, err := s.ImageData(ctx, pngBytes(t))
+	if err != nil || !strings.HasPrefix(img.ImageURL, "data:image/png;base64,") {
+		t.Errorf("a png: %v, %v", img, err)
+	}
+	for name, data := range map[string][]byte{
+		"text":      []byte("not an image"),
+		"too large": append(pngBytes(t), make([]byte, tool.MaxImageBytes)...),
+		"empty":     nil,
+	} {
+		if _, err := s.ImageData(ctx, data); err == nil {
+			t.Errorf("%s was attached", name)
+		}
+	}
+	takes = false
+	if _, err := s.ImageData(ctx, pngBytes(t)); err == nil || !strings.Contains(err.Error(), "does not take images") {
+		t.Errorf("a model that takes no images: %v", err)
+	}
+}
+
 // An image read in an executor reaches the session as the image too,
 // through the executor's MCP.
 func TestAnImageReadInAnExecutor(t *testing.T) {

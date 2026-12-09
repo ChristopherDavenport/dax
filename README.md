@@ -1887,6 +1887,17 @@ model wrote.
   (the box's, the executor's or the served workspace's when the tools
   act there), and a path that leaves it, by name, `~/` or a link, is
   refused. `dax attach` sends the line as typed.
+- A paste in the terminal client (Ctrl-V, Alt-V, Ctrl-Shift-V, or Cmd-V
+  on macOS) of an image the clipboard holds puts `[image #1]` in the
+  line where the cursor is; paste again for `[image #2]`. The line sends
+  each image just after its reference, for a model whose vendor says
+  it takes images (a PNG, JPEG, GIF or WebP, up to 5 MiB); deleting a
+  reference drops its image. The clipboard is this machine's, the one
+  you type on, read through `powershell.exe` under WSL and on Windows
+  (the Windows clipboard, where a screenshot lands), `wl-paste` on
+  Wayland, `xclip` on X11 and `osascript` on macOS; a clipboard with no
+  image pastes its text. Under Windows Terminal, which keeps Ctrl-V for
+  its own paste of text, use Alt-V. `dax attach` offers no image paste.
 - `@<server>:<uri>` in a line you type attaches that MCP server's
   resource (`resources/read`) after your message, once however often
   the line names it, cut at 100 KiB (on a character's boundary) and at
