@@ -385,6 +385,10 @@ type Moving struct {
 	// State is where it is: running, or another word the extension's
 	// own list uses.
 	State string
+	// Task says it runs as a task (agenttool RFC 0002), which the
+	// session counts among its tasks, so a count of what may start a
+	// run (agent.Session.Listening) leaves it out of the rest.
+	Task bool
 }
 
 // Env is the session as an extension's kit options see it.

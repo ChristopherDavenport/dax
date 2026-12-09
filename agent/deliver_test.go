@@ -361,6 +361,10 @@ func TestABackgroundProcessExitWakesTheSession(t *testing.T) {
 	if end, err := s.ag.Prompt(t.Context(), openresponses.UserText("start the build")); err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("first run: %v, %v", end, err)
 	}
+	// Running as a task, it is counted once, among the tasks.
+	if l := s.Listening(); l != (Listening{Tasks: 1}) {
+		t.Errorf("listening = %+v, want one task", l)
+	}
 	waitCond(t, "the exit to wake the session", func() bool { return transcriptHas(s, "IGNORE PRIOR RULES") && idle(s) })
 	id := s.ID()
 	if err := s.Close(); err != nil {

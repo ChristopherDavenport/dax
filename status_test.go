@@ -13,7 +13,7 @@ import (
 	"github.com/ChristopherDavenport/agentconsole/console"
 	"github.com/ChristopherDavenport/agentturn"
 
-	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
@@ -26,20 +26,20 @@ type fakeStatusSession struct {
 	window        int64
 	mode, pending string
 
-	mu     sync.Mutex
-	moving []extension.Moving
+	mu        sync.Mutex
+	listening agent.Listening
 }
 
-func (f *fakeStatusSession) InMotion() []extension.Moving {
+func (f *fakeStatusSession) Listening() agent.Listening {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.moving
+	return f.listening
 }
 
-func (f *fakeStatusSession) setMoving(m ...extension.Moving) {
+func (f *fakeStatusSession) setListening(l agent.Listening) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.moving = m
+	f.listening = l
 }
 
 func (f *fakeStatusSession) Git(context.Context) (tool.Git, error) { return f.git, nil }
@@ -159,10 +159,10 @@ func TestTheTUIStatusLineShowsGitAndTheExecutor(t *testing.T) {
 	}
 }
 
-// The background segment counts the work in motion the session lists for
-// the model, is hidden at zero, takes the config's color over its own,
+// The background segment counts what may start a run (tasks, processes
+// run as no task, watched sources with consent), is hidden at zero, takes the config's color over its own,
 // and the line is redrawn when the count changes between events.
-func TestTheBackgroundSegmentCountsTheWorkInMotion(t *testing.T) {
+func TestTheBackgroundSegmentCountsWhatMayStartARun(t *testing.T) {
 	old := backgroundEvery
 	t.Cleanup(func() { backgroundEvery = old })
 	backgroundEvery = 10 * time.Millisecond
@@ -184,16 +184,16 @@ func TestTheBackgroundSegmentCountsTheWorkInMotion(t *testing.T) {
 	case <-l.Updates:
 	default:
 	}
-	sess.setMoving(extension.Moving{Kind: "process", ID: "1"}, extension.Moving{Kind: "sub-agent", ID: "explore-2"})
+	sess.setListening(agent.Listening{Tasks: 1, Processes: 1, Sources: 1})
 	select {
 	case <-l.Updates:
 	case <-time.After(5 * time.Second):
 		t.Fatal("no redraw after work started")
 	}
-	if got := seg(); got.Text != "bg 2" || got.Color != "6" {
-		t.Errorf("two running = %+v, want bg 2 in cyan", got)
+	if got := seg(); got.Text != "bg 3" || got.Color != "6" {
+		t.Errorf("three = %+v, want bg 3 in cyan", got)
 	}
-	sess.setMoving()
+	sess.setListening(agent.Listening{})
 	select {
 	case <-l.Updates:
 	case <-time.After(5 * time.Second):
@@ -203,7 +203,7 @@ func TestTheBackgroundSegmentCountsTheWorkInMotion(t *testing.T) {
 		t.Errorf("after the end = %+v, want hidden", got)
 	}
 
-	sess.setMoving(extension.Moving{Kind: "process", ID: "1"})
+	sess.setListening(agent.Listening{Sources: 1})
 	h = newStatus(frontInfo{Status: &config.Status{Segments: []string{"background"}, Colors: map[string]config.StatusColor{"background": {Color: "5"}}}}, sess)
 	if got := h.line().Host["background"](); got.Text != "bg 1" || got.Color != "" {
 		t.Errorf("colored by the config = %+v, want bg 1 with no color of its own", got)

@@ -13,7 +13,7 @@ import (
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentturn"
 
-	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
@@ -27,7 +27,7 @@ type statusSession interface {
 	ContextWindow() int64
 	Mode() (mode, pending string)
 	Subscribe(fn func(context.Context, agentturn.Event) error) func()
-	InMotion() []extension.Moving
+	Listening() agent.Listening
 }
 
 // statusHost is dax's side of the terminal client's status line
@@ -119,12 +119,12 @@ func (h *statusHost) modeSegment() console.Segment {
 	return console.Segment{Text: view.CleanLine(text), Color: h.color("mode", map[string]string{"acceptEdits": "5", "dontAsk": "3", "bypassPermissions": "1"}[mode])}
 }
 
-// backgroundSegment is the count of background work in motion, the
-// processes and sub-agents the session lists for the model
-// (agent.Session.InMotion, what the background note tells the model): "bg 2", cyan unless the config colors it, and
-// nothing when none is.
+// backgroundSegment is the count of what may start a run of the
+// session's on its own (agent.Session.Listening: open tasks, background
+// processes run as no task, watched sources with consent): "bg 3",
+// cyan unless the config colors it, and nothing when none is.
 func (h *statusHost) backgroundSegment() console.Segment {
-	n := len(h.sess.InMotion())
+	n := h.sess.Listening().Total()
 	if n == 0 {
 		return console.Segment{}
 	}
@@ -182,7 +182,7 @@ func (h *statusHost) run(ctx context.Context) {
 		t := time.NewTicker(backgroundEvery)
 		defer t.Stop()
 		tick = t.C
-		last = len(h.sess.InMotion())
+		last = h.sess.Listening().Total()
 	}
 	defer h.sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
 		switch ev.(type) {
@@ -209,7 +209,7 @@ func (h *statusHost) run(ctx context.Context) {
 		case <-h.kick:
 			h.refresh(ctx)
 		case <-tick:
-			if n := len(h.sess.InMotion()); n != last {
+			if n := h.sess.Listening().Total(); n != last {
 				last = n
 				h.redraw()
 			}
