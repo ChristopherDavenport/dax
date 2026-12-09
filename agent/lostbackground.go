@@ -38,7 +38,8 @@ type lostWork struct {
 //
 // Other background work, as a process or sub-agent recorded before dax
 // took tasks, survives no dax that ran it: it gets an ended record
-// beside its call saying it was lost. A write that fails is lost, as an
+// beside its call saying it was lost, and so does any work, a task
+// included, left open on a branch off the path (session.OpenOffPath). A write that fails is lost, as an
 // annotation is.
 func (s *Session) endLostBackground(ctx context.Context) {
 	sess := s.Kit.Session()
@@ -64,6 +65,12 @@ func (s *Session) endLostBackground(ctx context.Context) {
 	for _, w := range openBackground(sess.Path(sess.Leaf())) {
 		wctx := agenttool.ContextWithRecorder(agenttool.WithCall(ctx, agenttool.Call{ID: w.call}), fn)
 		_ = agenttool.BackgroundEnd(wctx, w.kind, w.id, lostReason)
+	}
+	// Work started on a branch the person has since left ran until the
+	// process stopped, and is ended too, so the record and a client
+	// reading the whole session agree that nothing of it is open.
+	if _, err := rec.EndOffPath(ctx, sess, lostReason, rec.ReadOptions()...); err != nil {
+		s.opts.log("ending the work left open off the path: %v", err)
 	}
 }
 

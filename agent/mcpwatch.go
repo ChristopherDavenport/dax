@@ -12,6 +12,7 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/agentturn/session"
 )
 
 // watching is the session's MCP subscriptions being set up: each
@@ -148,6 +149,7 @@ func (s *Session) watchType(ctx context.Context, name string, r *mcpclient.Remot
 		Src:         src,
 		Cursors:     sourceCursors{store: cursors, old: cursorKey(name, mcpclient.EventKey(t.Name, t.Arguments))},
 		MaxFailures: s.opts.watchMaxFailures,
+		Seen:        s.seenEvents(id),
 	}); err != nil && !errors.Is(err, agentturn.ErrEventsClosed) {
 		warnf("mcp %s: watching events of type %s: %v", name, t.Name, err)
 	}
@@ -343,4 +345,15 @@ func (c sourceCursors) Load(ctx context.Context, id string) (string, error) {
 // Save keeps cursor under id.
 func (c sourceCursors) Save(ctx context.Context, id, cursor string) error {
 	return c.store.Save(ctx, id, cursor)
+}
+
+// seenEvents is what the session's record holds of the source id's
+// events, so a batch the server replays after a restart is not handled
+// twice (agentturn's WatchedSource.Seen).
+func (s *Session) seenEvents(id string) []string {
+	sess := s.Kit.Session()
+	if sess == nil {
+		return nil
+	}
+	return session.SeenSourceEvents(sess, id, 256)
 }

@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agentsession/cas"
 	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
 )
@@ -179,5 +181,75 @@ func TestTheBackgroundToolsRecordsAreOnTheRecord(t *testing.T) {
 	}
 	if last.Reason == "" {
 		t.Errorf("ended record = %+v, want a reason", last)
+	}
+}
+
+// Work left open on a branch the person moved off ran until the process
+// stopped: the resume sweep ends it too, beside its call, though its
+// call is not on the path.
+func TestAResumeEndsTheWorkOpenOnABranchLeft(t *testing.T) {
+	ctx := context.Background()
+	model := &scripted{calls: [][2]string{{"spawn", `{"id":"left"}`}}}
+	o := options(t, model)
+	o.Extensions = append(o.Extensions, spawner())
+	s, err := New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := promptOn(ctx, s, "spawn", nil); err != nil {
+		t.Fatal(err)
+	}
+	_, calls := backgroundEntries(t, s)
+	if len(calls) != 1 {
+		t.Fatalf("background records under %q, want one", calls)
+	}
+	call := calls[0]
+	id := s.ID()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Leave the branch: a new leaf from before the call.
+	st, err := cas.Open(o.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := st.Read(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before string
+	for _, e := range sess.Path(sess.Leaf()) {
+		if ie, ok := e.(*agentsession.ItemEntry); ok {
+			if fc, ok := ie.Item.(*openresponses.FunctionCall); ok && fc.CallID == call {
+				before = e.Base().Parent
+				break
+			}
+		}
+	}
+	if before == "" {
+		t.Fatal("no entry before the call")
+	}
+	other, err := st.Append(ctx, id, &agentsession.CustomEntry{EntryBase: agentsession.EntryBase{Parent: before}, NS: "test", Data: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetHead(ctx, id, sess.Leaf(), other); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	model.calls = nil
+	r, err := Resume(ctx, o, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	recs, calls := backgroundEntries(t, r)
+	if len(recs) != 2 {
+		t.Fatalf("records %+v under %q, want the started one and its end", recs, calls)
+	}
+	if e := recs[1]; e.Phase != agenttool.BackgroundEnded || e.ID != "left" || e.Reason != lostReason || calls[1] != call {
+		t.Errorf("the ended record = %+v under %q, want lost under %q", e, calls[1], call)
 	}
 }

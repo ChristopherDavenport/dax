@@ -42,7 +42,10 @@ versions may break flags and the config file.
   as a watched source (an `agenttool.background` record of kind
   `source`, consent `config`), started before its first event and ended
   by any path. A resumed session ends what the process before left open
-  as lost, in one sweep, before it watches any server.
+  as lost, in one sweep, before it watches any server: on the path and
+  on branches the person has since left. The ids of the events already
+  recorded are passed to the watch, so a batch the server replays after
+  a restart is not handled twice.
 - Changed: an MCP subscription whose server stays out long enough
   that the agent stops watching it (several failed polls in a row; a
   healthy poll resets the count) is said once, recorded as ended
