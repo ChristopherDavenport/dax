@@ -5,6 +5,15 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: the terminal client no longer freezes as a reply with a code
+  block streams. A redraw at the moment a fence had opened and held no
+  line yet never returned: the screen stopped on a half-written reply
+  and no key, Ctrl-C included, was read, while the run went on.
+- Dependencies: agentconsole v0.0.36, which renders an empty code
+  block instead of looping on it.
+
 ## v0.0.64 - 2026-12-08
 
 - Added: paste images into the terminal client. A paste of an image the
