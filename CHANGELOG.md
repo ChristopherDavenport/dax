@@ -21,6 +21,14 @@ versions may break flags and the config file.
   this session or a saved one) allowed it, as before, and that consent
   is now in the task's started record, so it holds across a resume. A
   call's own events (not a task's) no longer start a run.
+- Changed: `extension.Env.Deliver` and `extension.ToolEnv.Deliver` no
+  longer start a run. A delivery is queued on the record for the
+  session's next run (agentturn's `Redeliver`): a run in flight takes it
+  before its next model call, and an idle session's next prompt takes it
+  first. agenttool RFC 0002 lets a harness start a run on input no person
+  gave only for a producer with an open started record, and a background
+  process's exit notice is sent after its ended record. Processes run as
+  tasks (the default) still wake the session when they end.
 - Added: each MCP event subscription is declared in the session's record
   as a watched source (an `agenttool.background` record of kind
   `source`, consent `config`), started before its first event and ended

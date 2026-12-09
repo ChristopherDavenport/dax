@@ -6,26 +6,18 @@ package agent
 // cases dax ships, through extension.Env.Deliver and
 // extension.ToolEnv.Deliver; package agent knows neither.
 //
-// The session takes a delivery as the agent's own work and not as
-// outside input, which is why it differs from an MCP event: it is
-// agentturn's Accept, so with no run going it starts one, and with one
-// going it joins it when the run will still take it (a steer, taken
-// before the run's next model call), where an event waits as a
-// follow-up for the run to end. Accept queues the input on the record
-// first, so a delivery that cannot be taken yet is not lost:
+// A delivery starts no run (agenttool RFC 0002: a run on input no
+// person gave needs a producer with an open started record, and the
+// work behind a delivery has ended). It is queued as the agent's
+// Redeliver queues it, written on the record first, so it is not lost:
 //
-//   - calls waiting on a person (a held approval) settle it with
-//     agentturn.ErrInputRequired, and the Resume that answers them takes
-//     the queued input after its batch;
-//   - a user abort leaves it queued for the next run;
-//   - agentturn.ErrHeld (WhileIdle) refuses before anything is queued,
-//     so the only retry is for that, on a goroutine of its own that ends
-//     with the session.
+//   - a run in flight takes it as a steer, before its next model call;
+//   - an idle session's next run, the next prompt or a resume, takes it;
+//   - calls waiting on a person (a held approval) leave it for the
+//     Resume that answers them;
+//   - a session closed before any run took it hands it back on resume.
 //
-// Nothing here waits on a run, so the goroutines are the retries alone,
-// at most one a delivery, and the deliveries a session has are bounded
-// by what makes them (the background tool's processes, the backgrounded
-// sub-agents' cap).
+// Nothing here waits or retries, so a delivery has no goroutine.
 //
 // A delivery is framed by the session (deliveryFrame), never by the
 // extension that makes it, so what a process printed or a child answered
@@ -37,9 +29,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"sync/atomic"
-	"time"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -98,19 +89,13 @@ func deliveryItem(d extension.Delivery) (openresponses.Item, agentturn.Trigger, 
 	return item, d.Trigger, err
 }
 
-// deliverer is a session's deliveries: the context its retries run on,
-// ended with the session.
+// deliverer is a session's deliveries: the context they are queued
+// on, ended with the session.
 type deliverer struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
 	mu     sync.Mutex
 	closed bool
-	// started says a delivery was made, so close ends the run it may
-	// have started.
-	started atomic.Bool
-	// tick is how long a retry waits; tests set it short.
-	tick time.Duration
 }
 
 // errDeliveryClosed is a delivery made after the session closed.
@@ -122,14 +107,20 @@ func (s *Session) deliverer() *deliverer {
 	defer s.dlMu.Unlock()
 	if s.dl == nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		s.dl = &deliverer{ctx: ctx, cancel: cancel, tick: 20 * time.Millisecond}
+		s.dl = &deliverer{ctx: ctx, cancel: cancel}
 	}
 	return s.dl
 }
 
-// deliver is extension.Env.Deliver: d is queued for the session, which
-// starts a run for it or lets the run in flight take it (see the
-// package's delivery notes). It returns once the input is queued.
+// deliver is extension.Env.Deliver: d is queued for the session's next
+// run, and no run is started for it. agenttool RFC 0002 lets a harness
+// start a run on input no person gave only for a producer with an open
+// started record, and a delivery has none behind it (a process's exit
+// notice is sent after its ended record). It is the agent's Redeliver,
+// through the recorder when the session has one, so the input is on
+// the record before deliver returns: a run in flight takes it as a
+// steer before its next model call, and an idle session's next run,
+// the next prompt or anything else that starts one, takes it first.
 func (s *Session) deliver(d extension.Delivery) error {
 	item, trig, err := deliveryItem(d)
 	if err != nil {
@@ -145,36 +136,13 @@ func (s *Session) deliver(d extension.Delivery) error {
 	if closed {
 		return errDeliveryClosed
 	}
-	ctx := agentturn.ContextWithTrigger(dl.ctx, trig)
-	dl.started.Store(true)
-	_, err = s.Accept(ctx, item)
-	if !errors.Is(err, agentturn.ErrHeld) {
-		return s.deliverFailed(err)
+	ctx := s.ctl.RunContext(agentturn.ContextWithTrigger(dl.ctx, trig))
+	if rec := agentkit.RecorderFromContext(ctx); rec != nil {
+		err = rec.Redeliver(ctx, s.ag, item)
+	} else {
+		err = s.ag.Redeliver(ctx, item)
 	}
-	// A hold on the agent is brief; the retry is the delivery's one
-	// goroutine.
-	dl.mu.Lock()
-	if dl.closed {
-		dl.mu.Unlock()
-		return errDeliveryClosed
-	}
-	dl.wg.Add(1)
-	dl.mu.Unlock()
-	go func() {
-		defer dl.wg.Done()
-		for {
-			if sleepCtx(dl.ctx, dl.tick) != nil {
-				return
-			}
-			_, err := s.Accept(ctx, item)
-			if errors.Is(err, agentturn.ErrHeld) {
-				continue
-			}
-			s.deliverFailed(err)
-			return
-		}
-	}()
-	return nil
+	return s.deliverFailed(err)
 }
 
 // deliverFailed says what a refusal that is not a retry means: the
@@ -188,8 +156,7 @@ func (s *Session) deliverFailed(err error) error {
 	return err
 }
 
-// stopDeliveries ends the retries and the run a delivery started, so
-// none outlives the session's record.
+// stopDeliveries refuses the deliveries made after the session closes.
 func (s *Session) stopDeliveries() {
 	s.dlMu.Lock()
 	dl := s.dl
@@ -201,13 +168,4 @@ func (s *Session) stopDeliveries() {
 	dl.closed = true
 	dl.mu.Unlock()
 	dl.cancel()
-	dl.wg.Wait()
-	if dl.started.Load() && s.ag != nil {
-		// An abort also stops a delivery that was accepted and whose run
-		// has not started, which no run is there to stop.
-		s.ag.Abort()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = s.ag.WaitForIdle(ctx)
-		cancel()
-	}
 }

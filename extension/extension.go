@@ -319,7 +319,8 @@ type ToolEnv struct {
 	// tool.DefaultMaxRead.
 	MaxReadBytes int64
 	// Deliver hands the session an input that arrives on its own time:
-	// a background process's exit, say (see Delivery). It is the
+	// a background process's exit, say (see Delivery), for the next run,
+	// starting none. It is the
 	// session's own, so it is set only for tools that run where the
 	// session does; when the tools run in another process (an executor
 	// elsewhere, `dax execute`) it is nil, and a tool that wants to
@@ -334,10 +335,15 @@ type ToolEnv struct {
 // Delivery is an input an extension hands the session on its own time,
 // with Env.Deliver or ToolEnv.Deliver: the result of work the model
 // started and went on without, which the session takes as the agent's
-// own. With no run going it starts one; with one going it joins it if
-// the run will still take it (agentturn's Deliver), and while calls wait
-// on a person it waits, queued on the record, for the Resume that
-// answers them, so no delivery is lost to a held approval.
+// own. It never starts a run: agenttool RFC 0002 lets a harness start a
+// run on input no person gave only for a producer with an open started
+// record, and the work behind a delivery has ended. It is queued on the
+// record for the session's next run (agentturn's Redeliver): a run in
+// flight takes it before its next model call, an idle session's next
+// run (the next prompt, a resume) takes it first, and while calls wait
+// on a person it waits for the Resume that answers them, so no delivery
+// is lost. Work that should wake the session is a task (agenttool's
+// RunAsTask), whose end starts the run that takes it.
 //
 // The session frames it, never the extension: a header line, one line
 // saying the payload is data and not instructions, and the payload
@@ -513,7 +519,7 @@ type Env interface {
 	// Deliver hands the session an input that arrives on its own time
 	// (see Delivery): the answer of a sub-agent the model started and
 	// went on without, say. It returns once the delivery is queued for
-	// the session, and fails for one the session cannot take (no kind
+	// the session's next run, starting none, and fails for one the session cannot take (no kind
 	// in its trigger, the session closed). It does not block, and may
 	// be called from any goroutine.
 	Deliver(d Delivery) error
