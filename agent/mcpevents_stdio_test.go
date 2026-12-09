@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agenttool/mcpserver"
+	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/ChristopherDavenport/openresponses/echo"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -139,12 +141,7 @@ func savedCursor(o Options) string {
 	if json.Unmarshal(b, &d) != nil {
 		return ""
 	}
-	for k, v := range d.Cursors {
-		if strings.HasPrefix(k, "ci|deploy|") {
-			return v
-		}
-	}
-	return ""
+	return d.Cursors[mcpclient.SourceID("ci", "deploy", nil)]
 }
 
 // stdioProcessGone says pid no longer runs: it was reaped, or is a zombie.
@@ -173,7 +170,7 @@ func userMessages(s *Session, text string) int {
 
 // The events loop runs over a stdio command server: an event it emits
 // reaches the session as the untrusted, framed user message under the
-// mcp-event trigger, and the cursor is saved to the cursors file.
+// source-event trigger, and the cursor is saved to the cursors file.
 func TestEventsOverAStdioCommandServer(t *testing.T) {
 	e := newStdioEvents(t, &gated{})
 	s, err := New(t.Context(), e.o)
@@ -198,7 +195,7 @@ func TestEventsOverAStdioCommandServer(t *testing.T) {
 		if !strings.Contains(m.text, eventOpen) || !strings.Contains(m.text, "untrusted data") || !strings.Contains(m.text, `"env":"prod"`) {
 			t.Errorf("the event's text = %q", m.text)
 		}
-		if m.kind != EventTrigger || m.source != "ci" || m.ref != "st-1" || !m.untrusted {
+		if m.kind != agentturn.TriggerSourceEvent || m.source != "ci deploy" || m.ref != "st-1" || !m.untrusted {
 			t.Errorf("recorded as %+v", m)
 		}
 	}
@@ -207,9 +204,10 @@ func TestEventsOverAStdioCommandServer(t *testing.T) {
 	}
 }
 
-// The server process is killed: the loop starts it again on its own, an
-// old cursor of the dead process reads as a gap (a warning, not an error
-// that stops the loop), and events of the new process arrive, the old
+// The server process is killed: the watch starts it again on its own,
+// an old cursor of the dead process reads as a gap (a note to the model
+// that events may have been lost, not an error that stops the watch),
+// and events of the new process arrive, the old
 // not delivered again. A session of a later run, over a third process,
 // resumes from the cursor file the same way.
 func TestEventsResumeAfterAStdioServerIsKilled(t *testing.T) {
@@ -237,11 +235,12 @@ func TestEventsResumeAfterAStdioServerIsKilled(t *testing.T) {
 	// The loop restarts the server by itself: a new process, and a poll
 	// of it with the old cursor, which it answers as a gap.
 	waitCond(t, "the server to start again", func() bool { return len(e.starts()) == 2 })
-	waitCond(t, "the gap and a fresh cursor", func() bool {
-		return savedCursor(e.o) != old && strings.Contains(warned.String(), "may have been lost")
-	})
+	waitCond(t, "a fresh cursor", func() bool { return savedCursor(e.o) != old })
 	callCI(t, s, "emit", map[string]any{"id": "k2"})
 	waitCond(t, "k2 after the restart", func() bool { return userMessages(s, "id k2") == 1 && idle(s) })
+	if !transcriptHas(s, "may have been lost") {
+		t.Error("the gap was not said")
+	}
 	if n := userMessages(s, "id k1"); n != 1 {
 		t.Errorf("k1 was delivered %d times", n)
 	}
@@ -267,12 +266,12 @@ func TestEventsResumeAfterAStdioServerIsKilled(t *testing.T) {
 	}
 }
 
-// Closing the session ends the server process and the loops: no process
-// and no goroutine of the hub is left.
+// Closing the session ends the server process and the watch: no process
+// and no goroutine of it is left.
 func TestEventsOverStdioEndWithTheSession(t *testing.T) {
 	hubRunning := func() bool {
 		buf := make([]byte, 1<<20)
-		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*eventHub)")
+		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*serverSource).Watch")
 	}
 	e := newStdioEvents(t, &echo.Adapter{})
 	s, err := New(t.Context(), e.o)
@@ -294,7 +293,7 @@ func TestEventsOverStdioEndWithTheSession(t *testing.T) {
 	}
 	waitCond(t, "the server process to end", func() bool { return stdioProcessGone(pid) })
 	if hubRunning() {
-		t.Error("a goroutine of the hub outlived the session")
+		t.Error("a watch outlived the session")
 	}
 	if n := len(e.starts()); n != 1 {
 		t.Errorf("the server was started %d times", n)
@@ -312,8 +311,8 @@ func TestAStdioServersEventsBlockIsIgnoredWithoutTheOption(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if s.events != nil {
-		t.Error("a hub was started")
+	if s.watching != nil {
+		t.Error("the subscriptions were watched")
 	}
 	callCI(t, s, "emit", map[string]any{"id": "p1"})
 	time.Sleep(100 * time.Millisecond)
@@ -393,11 +392,12 @@ func TestEventsOverAStdioServerInAnExecutor(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitCond(t, "the server to start again", func() bool { return len(e.starts()) == 2 })
-	waitCond(t, "the gap", func() bool {
-		return savedCursor(e.o) != old && strings.Contains(warned.String(), "may have been lost")
-	})
+	waitCond(t, "a fresh cursor", func() bool { return savedCursor(e.o) != old })
 	callCI(t, s, "emit", map[string]any{"id": "x2"})
 	waitCond(t, "x2", func() bool { return userMessages(s, "id x2") == 1 && idle(s) })
+	if !transcriptHas(s, "may have been lost") {
+		t.Error("the gap was not said")
+	}
 	if userMessages(s, "id x1") != 1 {
 		t.Error("x1 was delivered again")
 	}

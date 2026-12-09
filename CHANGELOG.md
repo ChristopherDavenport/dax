@@ -5,6 +5,33 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: tool events and MCP events now run through agentturn's event
+  inbox and agentkit's consent (agenttool RFC 0002, draft 0.5), and
+  dax's own copies are gone. The exported `agent.ToolEventTrigger`,
+  `agent.ToolEventBuffer` and `agent.EventTrigger` are removed; an MCP
+  event's input is now recorded under the trigger kind `source-event`
+  (agentturn's `TriggerSourceEvent`, with the source's `source_id`)
+  rather than `mcp-event`, and a tool's under agentturn's `tool-event`.
+  Events still reach the model framed as before.
+- Changed: who may let events start runs is decided by the harness and
+  declared in the record. A task's events start a run only when a person
+  approved its call or a rule of the user's own (their config, a grant
+  this session or a saved one) allowed it, as before, and that consent
+  is now in the task's started record, so it holds across a resume. A
+  call's own events (not a task's) no longer start a run.
+- Added: each MCP event subscription is declared in the session's record
+  as a watched source (an `agenttool.background` record of kind
+  `source`, consent `config`), started before its first event and ended
+  by any path. A resumed session ends what the process before left open
+  as lost, in one sweep, before it watches any server.
+- Changed: an MCP subscription's cursor in `~/.dax/mcp-events.json` is
+  kept under the source's id, and read from the old key until a cursor
+  is saved under the new one, so an upgrade resumes where it left off.
+  A cursor is saved only once a run has taken the event, so an event a
+  restart cut off is delivered again.
+
 ## v0.0.65 - 2026-12-08
 
 - Fixed: the terminal client no longer freezes as a reply with a code

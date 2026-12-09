@@ -213,6 +213,16 @@ func (t *trackedSink) Emit(ctx context.Context, ev agenttool.EventOccurrence) er
 	return err
 }
 
+// Position passes the source's position on to the agent's sink, which
+// keeps it (agenttool.EventPositioner): a first poll that found nothing
+// is where a restarted session resumes.
+func (t *trackedSink) Position(ctx context.Context, cursor string) error {
+	if pos, ok := t.EventSink.(agenttool.EventPositioner); ok {
+		return pos.Position(ctx, cursor)
+	}
+	return nil
+}
+
 func (t *trackedSink) refused(err error) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
