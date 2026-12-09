@@ -42,6 +42,8 @@ type eventServer struct {
 	ts  *httptest.Server
 	srv *mcp.Server
 	et  *mcpserver.EventType
+	// down makes every request fail, as a server that is out.
+	down atomic.Bool
 }
 
 func newEventServer(t *testing.T) *eventServer {
@@ -61,9 +63,16 @@ func newEventServer(t *testing.T) *eventServer {
 		t.Fatal(err)
 	}
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
-	ts := httptest.NewServer(h)
-	t.Cleanup(ts.Close)
-	return &eventServer{ts: ts, srv: srv, et: et}
+	es := &eventServer{srv: srv, et: et}
+	es.ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if es.down.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(es.ts.Close)
+	return es
 }
 
 func (e *eventServer) emit(t *testing.T, id, data string) {
@@ -678,4 +687,35 @@ func TestAnEventStartedRunHasTheKitsRunContext(t *testing.T) {
 	if runs, seen := model.runs.Load(), model.seen.Load(); runs == 0 || seen != runs {
 		t.Errorf("%d of %d model calls had the kit's run context", seen, runs)
 	}
+}
+
+// A subscription whose watch the agent ended after failing in a row,
+// the server out, is watched again once the server answers, and its
+// events reach the session again.
+func TestASubscriptionIsWatchedAgainAfterAnOutage(t *testing.T) {
+	es := newEventServer(t)
+	o := eventOptions(t, &gated{}, es)
+	o.watchMaxFailures, o.rewatchEvery = 1, 20*time.Millisecond
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	waitCond(t, "the first poll", func() bool { return cursorSaved(o) })
+	es.down.Store(true)
+	for ss := range es.srv.Sessions() {
+		ss.Close()
+	}
+	waitCond(t, "the watch to end as failed", func() bool {
+		for _, r := range sourceRecords(t, s) {
+			if r.Phase == agenttool.BackgroundEnded && strings.HasPrefix(r.Reason, "failed: ") {
+				return true
+			}
+		}
+		return false
+	})
+	es.down.Store(false)
+	waitCond(t, "the watch again", func() bool { return len(s.ag.Watched()) == 1 })
+	es.emit(t, "after", `{}`)
+	waitCond(t, "the event after the outage", func() bool { return transcriptHas(s, "id after") && idle(s) })
 }

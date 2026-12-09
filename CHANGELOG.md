@@ -43,6 +43,12 @@ versions may break flags and the config file.
   `source`, consent `config`), started before its first event and ended
   by any path. A resumed session ends what the process before left open
   as lost, in one sweep, before it watches any server.
+- Changed: an MCP subscription whose server stays out long enough
+  that the agent stops watching it (several failed polls in a row; a
+  healthy poll resets the count) is said once, recorded as ended
+  `failed: ...`, and watched again once the server answers, with a new
+  started record. One the server refused, or that it no longer offers,
+  is not.
 - Fixed: `dax -p` no longer waits on input queued with nothing to take
   it (a delivery, which now starts no run): once no task is left and no
   run goes, it returns after about a second, leaving the input on the

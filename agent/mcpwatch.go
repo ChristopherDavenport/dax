@@ -111,6 +111,7 @@ func (s *Session) watchServer(ctx context.Context, name string, r *mcpclient.Rem
 			}
 		}
 	}
+	var watched []watchedType
 	for _, t := range types {
 		if err == nil && !listed[t.Name] {
 			warnf("mcp %s: the server has no event type %q that can be polled; it is left out", name, t.Name)
@@ -119,20 +120,88 @@ func (s *Session) watchServer(ctx context.Context, name string, r *mcpclient.Rem
 		if ctx.Err() != nil {
 			return
 		}
-		id := mcpclient.SourceID(name, t.Name, t.Arguments)
-		s.sources.set(id, name)
-		src := &serverSource{server: name, typ: t.Name, r: r,
-			src: r.EventSource(mcpclient.EventLoop{Name: t.Name, Arguments: t.Arguments, Floor: s.opts.eventsFloor})}
-		if err := s.ag.Watch(ctx, agentturn.WatchedSource{
-			ID:     id,
-			Source: name + " " + t.Name,
-			// The user's config alone names a server's events
-			// (checkEvents refuses a project's).
-			Consent: agenttool.ConsentConfig,
-			Src:     src,
-			Cursors: sourceCursors{store: cursors, old: cursorKey(name, mcpclient.EventKey(t.Name, t.Arguments))},
-		}); err != nil && !errors.Is(err, agentturn.ErrEventsClosed) {
-			warnf("mcp %s: watching events of type %s: %v", name, t.Name, err)
+		watched = append(watched, s.watchType(ctx, name, r, t, cursors))
+	}
+	s.rewatch(ctx, name, r, watched, cursors)
+}
+
+// watchedType is one event type the session watches, with its source,
+// which says whether it stopped for good.
+type watchedType struct {
+	t   MCPEventType
+	id  string
+	src *serverSource
+}
+
+// watchType has the agent watch one event type of the server.
+func (s *Session) watchType(ctx context.Context, name string, r *mcpclient.Remote, t MCPEventType, cursors *fileCursors) watchedType {
+	id := mcpclient.SourceID(name, t.Name, t.Arguments)
+	s.sources.set(id, name)
+	src := &serverSource{server: name, typ: t.Name, r: r,
+		src: r.EventSource(mcpclient.EventLoop{Name: t.Name, Arguments: t.Arguments, Floor: s.opts.eventsFloor})}
+	if err := s.ag.Watch(ctx, agentturn.WatchedSource{
+		ID:     id,
+		Source: name + " " + t.Name,
+		// The user's config alone names a server's events
+		// (checkEvents refuses a project's).
+		Consent:     agenttool.ConsentConfig,
+		Src:         src,
+		Cursors:     sourceCursors{store: cursors, old: cursorKey(name, mcpclient.EventKey(t.Name, t.Arguments))},
+		MaxFailures: s.opts.watchMaxFailures,
+	}); err != nil && !errors.Is(err, agentturn.ErrEventsClosed) {
+		warnf("mcp %s: watching events of type %s: %v", name, t.Name, err)
+	}
+	return watchedType{t: t, id: id, src: src}
+}
+
+// rewatchEvery is how often a server's types the agent stopped
+// watching are looked at again.
+const rewatchEvery = 30 * time.Second
+
+// rewatch watches again, until ctx ends, each of the server's types
+// whose watch the agent ended after failing in a row (agentturn's
+// MaxFailures: an outage longer than its backoff), once the server
+// answers: the poll loop before it retried forever, and a subscription
+// the person set up should outlive an outage. The ending is said once,
+// and so is the watch's return. A type whose source stopped for good
+// (the server refused it, no longer offers events, or was closed) is
+// not watched again. A new watch writes a new started record, after the
+// ended one that says the failure.
+func (s *Session) rewatch(ctx context.Context, name string, r *mcpclient.Remote, watched []watchedType, cursors *fileCursors) {
+	every := s.opts.rewatchEvery
+	if every <= 0 {
+		every = rewatchEvery
+	}
+	stopped := map[string]bool{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+		open := map[string]bool{}
+		for _, w := range s.ag.Watched() {
+			open[w.ID] = true
+		}
+		for i, w := range watched {
+			if open[w.id] || w.src.final.Load() {
+				continue
+			}
+			if !stopped[w.id] {
+				stopped[w.id] = true
+				warnf("mcp %s: events of type %s stopped after failing in a row; watching again once the server answers", name, w.t.Name)
+			}
+			if st, _ := r.State(); st == mcpclient.StateClosed {
+				return
+			} else if st != mcpclient.StateLive && r.Refresh(ctx) != nil {
+				continue
+			}
+			if !r.EventsOffered() {
+				continue
+			}
+			watched[i] = s.watchType(ctx, name, r, w.t, cursors)
+			delete(stopped, w.id)
+			warnf("mcp %s: watching events of type %s again", name, w.t.Name)
 		}
 	}
 }
@@ -148,6 +217,9 @@ type serverSource struct {
 
 	mu   sync.Mutex
 	last string
+	// final says the source stopped for good: it returned nil, so the
+	// session does not watch it again (rewatch).
+	final atomic.Bool
 }
 
 // Watch implements agenttool.EventSource. It returns nil, ending the
@@ -156,6 +228,7 @@ type serverSource struct {
 func (w *serverSource) Watch(ctx context.Context, from string, sink agenttool.EventSink) error {
 	st, _ := w.r.State()
 	if st == mcpclient.StateClosed {
+		w.final.Store(true)
 		return nil
 	}
 	if st != mcpclient.StateLive {
@@ -167,6 +240,7 @@ func (w *serverSource) Watch(ctx context.Context, from string, sink agenttool.Ev
 		}
 		if !w.r.EventsOffered() {
 			warnf("mcp %s: the restarted server no longer offers MCP Events", w.server)
+			w.final.Store(true)
 			return nil
 		}
 	}
@@ -174,12 +248,17 @@ func (w *serverSource) Watch(ctx context.Context, from string, sink agenttool.Ev
 	err := w.src.Watch(ctx, from, ts)
 	var ee *mcpclient.EventError
 	switch {
-	case err == nil, ctx.Err() != nil, ts.refused(err):
+	case err == nil:
+		w.final.Store(true)
+		return nil
+	case ctx.Err() != nil, ts.refused(err):
 		return err
 	case errors.Is(err, mcpclient.ErrClosed):
+		w.final.Store(true)
 		return nil
 	case errors.As(err, &ee) && ee.Code == mcpclient.EventsCodeForbidden:
 		warnf("mcp %s: the server refused events of type %s: %v; not polled again", w.server, w.typ, err)
+		w.final.Store(true)
 		return nil
 	}
 	w.failed(err)

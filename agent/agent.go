@@ -361,6 +361,12 @@ type Options struct {
 	// eventsFloor is the least between polls and the first wait after
 	// one fails, for tests; 0 is a second.
 	eventsFloor time.Duration
+	// rewatchEvery is how often a server's types the agent stopped
+	// watching are looked at again (rewatch); zero is rewatchEvery.
+	rewatchEvery time.Duration
+	// watchMaxFailures is the agent's MaxFailures for each subscription;
+	// zero is agentturn's default. Tests set it low.
+	watchMaxFailures int
 
 	// noConsent says no one is at the terminal to sign in to a URL
 	// server (a session Reopen opens while a front has the screen).
