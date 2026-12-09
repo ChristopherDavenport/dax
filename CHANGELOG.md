@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.65 - 2026-12-08
 
 - Fixed: the terminal client no longer freezes as a reply with a code
   block streams. A redraw at the moment a fence had opened and held no
