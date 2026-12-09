@@ -64,6 +64,14 @@ versions may break flags and the config file.
   is saved under the new one, so an upgrade resumes where it left off.
   A cursor is saved only once a run has taken the event, so an event a
   restart cut off is delivered again.
+- Dependencies: agenttool v0.0.36 (consent and watched sources in the
+  `Background` record, mcpclient's `EventSource` and `SourceID`,
+  `EventPositioner`), agentturn v0.0.48 (one event inbox for tool calls,
+  tasks and watched sources, consent stamped by the harness,
+  `Agent.Watch`, `session.EndLostSources`, `OpenOffPath` and
+  `SeenSourceEvents`), agentkit v0.0.28 (`WithEvents`, consent from the
+  policy's verdicts) and agentconsole v0.0.37 (open tasks and sources
+  under the run line, and `◎ listening` while one may start a run).
 
 ## v0.0.65 - 2026-12-08
 
