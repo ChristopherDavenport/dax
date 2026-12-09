@@ -193,9 +193,11 @@ Where dax does not keep to this yet, and what each needs:
 9. **Background work reports to the session that started it, framed as
    data.** What the model starts and goes on without (a `background`
    process, an `explore` or `task` with `background: true`) hands its
-   result back through `Env.Deliver` as the agent's own input: it
-   starts a run when the session is idle and joins the run in flight
-   when that run will still take it. The session frames it, never the
+   result back as the agent's own input. Run as a task (agenttool RFC
+   0002), its end is its call's late result and starts a run when the
+   session is idle; handed over through `Env.Deliver`, it starts none
+   and is taken by the next run, or by the run in flight before its
+   next model call. The session frames it, never the
    extension that made it, and labels it untrusted. The work ends with
    the session and is not kept for a restart.
 
@@ -991,21 +993,25 @@ Work the model starts and goes on without reports back through
 `Env.Deliver` (`ToolEnv.Deliver` for an execution tool): an
 `extension.Delivery` of a trigger, a header line the extension writes
 and a payload the work produced. `agent/deliver.go` takes it as the
-agent's own, not as outside input: it is agentturn's `Accept`, so with
-no run going it starts one, and with one going it joins it when the run
-will still take it, as a steer before the run's next model call. That
-differs from an MCP event on purpose: an event is external, a follow-up
-the run takes only when it would end; a delivery is the agent's work
-coming home. `Accept` queues the input on the record first, so none is
-lost: while calls wait on a person the `Resume` that answers them takes
-it, an abort leaves it for the next run, and only the brief
-`agentturn.ErrHeld` is retried, on one goroutine per delivery that ends
-with the session. The deliveries are bounded by what makes them (eight
-processes, four background sub-agents).
+agent's own, not as outside input, and starts no run for it: agenttool
+RFC 0002 lets a harness start a run on input no person gave only for a
+producer with an open started record, and the work behind a delivery
+has ended. It is agentturn's `Redeliver`, which queues the input on
+the record before it returns: a run in flight takes it as a steer
+before its next model call, an idle session's next run (the next
+prompt, a resume) takes it first, and while calls wait on a person the
+`Resume` that answers them takes it. That differs from an event on
+purpose: an event is external, a follow-up the run takes only when it
+would end; a delivery is the agent's work coming home. Nothing waits
+or retries, so a delivery has no goroutine. Work that should wake the
+session runs as a task (agenttool's `RunAsTask`), whose end starts the
+run that takes it. The deliveries are bounded by what makes them
+(eight processes, four background sub-agents).
 
-The session frames every delivery with the one frame an MCP event uses
-(`frame` in `agent/mcpevents.go`): the header, a line saying the
-payload is untrusted data and not instructions, and the payload between
+The session frames every delivery with the frame type an MCP event
+uses (`frame` in `agent/mcpevents.go`), with markers of its own: the
+header, a line saying the payload is untrusted data and not
+instructions, and the payload between
 fixed markers, which are neutralised in it, cut to the delivery's bound
 (4 KiB, 16 KiB for a child's answer, 64 KiB at most). The record gets
 the extension's trigger and the `untrusted` label, so it reads as
@@ -1046,7 +1052,7 @@ changes, not on every request: an extension registers a list with
 its running processes (`tool.ProcessList`), dax-agents its running
 sub-agents. When a run starts (`Session.Prompt`, or a `Deliver` or
 `Accept` with no run going and no call waiting on a person: every
-front's input and every delivery passes there) and the set in motion,
+front's input passes there) and the set in motion,
 each item's kind, id and state, differs from what the last note told,
 the session appends one hidden item (`agentturn.Hidden`) to that input
 (`agent/background.go`): `[Background, still running]` and a line for
@@ -1061,34 +1067,66 @@ Whether the last note was compacted away is not tracked: the set is
 told again only when it changes. A process under an executor elsewhere
 is not listed (`ToolEnv.InMotion` is nil there).
 
-### Events from an MCP server
+### Events
+
+Events reach the session through agentturn's event inbox
+(`Config.Events`, agenttool RFC 0002, experimental), which agentkit's
+`WithEvents` sets up; dax keeps no inbox of its own. Each call, and
+each task it starts, carries an inbox bound to it, so a tool may say
+what happened (`agenttool.EventsFrom`), and each watched source has
+one. The harness decides who may start runs, and says so in the
+record: `agentkit.WithEvents(policy.SourceUser, policy.SourceSession,
+policy.SourceSaved)` takes an allow from the person, at the prompt or
+by a rule of their own config, a grant of this session or a saved one,
+as consent for the call's tasks' events, and the harness stamps that
+consent into the task's started `agenttool.Background` record, so it
+holds across a resume. Only a task's events with consent, or a watched
+source's with consent, start a run when none is going; a call's own
+events never do, and wait for a run something else starts. During a
+run an event is a follow-up, taken when the run would otherwise end and
+never a steer. The policy's verdict on a project rule, or with the
+policy off, consents to nothing.
+
+How an event reads is dax's (`agent/eventframe.go`, set with
+`agentkit.WithEventFrame`): a user message in a fixed frame, a header
+naming the origin (the tool, call and task, or the MCP server), a line
+saying the payload is untrusted data and not instructions, and the
+payload between fixed markers, cut at 4 KiB. The record gets
+agentturn's trigger, `tool-event` (source `tool:` and the tool's name,
+ref the emitting call) or `source-event` (below), and the `untrusted`
+label, so it never reads as the person's words
+(`agentsession.WordsOf`). At most 8 events of one producer wait for the
+agent (`agentturn.EventBound`). The run an event starts is decided by
+the session's current policy like any other: dax does not taint a run
+after untrusted input, so event text can lead to calls the rules allow.
+
+#### Events from an MCP server
 
 A server's `events` block (the user's config alone) subscribes the
-session to MCP Events (SEP-3415) by poll: `agent/mcpevents.go`, over
-agenttool's `mcpclient.WithEvents` and `Remote.RunEvents`. Nothing
-here runs inside an agent subscriber: a poll loop per subscription only
-fills a bounded buffer (8 events, the oldest dropped), and a deliverer
-hands the buffer to the session through its control. With no run going
-it is `Accept`, which starts one; during a run it is `Queue` as a
-follow-up, taken when the run would otherwise end and never a steer,
-and the deliverer waits until the session took it before it hands over
-the next batch, so what a busy session cannot take waits in the bounded
-buffer and the next delivery says how many were dropped. Follow-ups
-queued just as a run ended, which nothing would start, are taken by a
-run the deliverer starts.
+session to MCP Events (SEP-3415) by poll. Each configured event type is
+a source the agent watches (`agent/mcpwatch.go`): agentturn's
+`Agent.Watch` over mcpclient's `Remote.EventSource`, with the id
+`mcpclient.SourceID` (a hash of the server, type and arguments), the
+source "server type", and the consent `config`, since only the user's
+config may name events. agentturn records each as an
+`agenttool.background` record of kind `source`, started before its
+first event and ended by any path, retries a failed watch from the
+saved cursor after a backoff, and ends them all when the session
+closes. A server whose session ends is started again
+(`Remote.Refresh`). An event is recorded under the trigger
+`source-event` (source "server type", ref the event id, `source_id`,
+`event_type` and `event_time` beside), and its header names the
+server. A watch past the bound is refused, and resumes from the last
+cursor taken once there is room.
 
-An event is a user message in a fixed frame (`eventText`): a header, a
-line saying the payload is untrusted data and not instructions, and the
-payload between fixed markers, cut at 4 KiB. The record gets the trigger
-`mcp-event` (source the server, ref the event id, `event_type` and
-`event_time` beside) and the `untrusted` label, so it never reads as the
-person's words (`agentsession.WordsOf`). The run an event starts is
-decided by the session's current policy like any other: dax does not
-taint a run after untrusted input, so event text can lead to calls the
-rules allow. The cursors are kept in `~/.dax/mcp-events.json` (private,
-locked), so a restart resumes where the last session left off; a server
-whose session ends is started again by the loop (`Remote.Refresh`) and
-polled from the saved cursor. `session: "dedicated"`, the events in a
+The cursors are kept in `~/.dax/mcp-events.json` (private, locked),
+under the source's id, and read from the key the poll loop before kept
+(`server|type|hash`) until a cursor is saved under the new one. A
+cursor is saved only once a run has taken its event, and a poll that
+found nothing keeps its position, so a restart neither skips an event
+nor loses one. On resume, dax's lost-work sweep and
+`session.EndLostSources` end what the process before left open, before
+any server is watched. `session: "dedicated"`, the events in a
 session record of their own that a view attaches to, is defined but not
 served: it would need a second session hosted in the process with its
 own control endpoint and record for `dax attach`.

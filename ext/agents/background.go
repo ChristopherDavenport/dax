@@ -112,7 +112,7 @@ func (b *backgrounds) moving() []extension.Moving {
 	var out []extension.Moving
 	for _, j := range b.jobs {
 		if !j.ended() {
-			out = append(out, extension.Moving{Kind: "sub-agent", ID: j.id, What: j.name + ": " + j.task, Started: j.started, State: "running"})
+			out = append(out, extension.Moving{Kind: "sub-agent", ID: j.id, What: j.name + ": " + j.task, Started: j.started, State: "running", Task: true})
 		}
 	}
 	return out

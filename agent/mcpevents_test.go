@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agenttool/mcpserver"
 	"github.com/ChristopherDavenport/agentturn"
@@ -40,6 +42,8 @@ type eventServer struct {
 	ts  *httptest.Server
 	srv *mcp.Server
 	et  *mcpserver.EventType
+	// down makes every request fail, as a server that is out.
+	down atomic.Bool
 }
 
 func newEventServer(t *testing.T) *eventServer {
@@ -59,9 +63,16 @@ func newEventServer(t *testing.T) *eventServer {
 		t.Fatal(err)
 	}
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
-	ts := httptest.NewServer(h)
-	t.Cleanup(ts.Close)
-	return &eventServer{ts: ts, srv: srv, et: et}
+	es := &eventServer{srv: srv, et: et}
+	es.ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if es.down.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(es.ts.Close)
+	return es
 }
 
 func (e *eventServer) emit(t *testing.T, id, data string) {
@@ -82,10 +93,11 @@ func eventOptions(t *testing.T, model openresponses.Streamer, es *eventServer) O
 }
 
 // cursorSaved says the first poll came back: from then on an event
-// emitted is seen, since a first poll starts from now.
+// emitted is seen, since a first poll starts from now. The cursor is
+// kept under the source's id.
 func cursorSaved(o Options) bool {
 	b, err := os.ReadFile(filepath.Join(o.UserDir, mcpEventsFile))
-	return err == nil && strings.Contains(string(b), "ci|deploy|")
+	return err == nil && strings.Contains(string(b), `"`+mcpclient.SourceID("ci", "deploy", nil)+`"`)
 }
 
 func idle(s *Session) bool {
@@ -171,10 +183,11 @@ func TestAnEventWhileIdleStartsARunAndIsRecordedAsUntrusted(t *testing.T) {
 		if !strings.Contains(m.Text(), eventOpen) || !strings.Contains(m.Text(), "untrusted data") || !strings.Contains(m.Text(), `"env":"prod"`) {
 			t.Errorf("the event's text = %q", m.Text())
 		}
-		if it.Source == nil || it.Source.Kind != EventTrigger || it.Source.Source != "ci" || it.Source.Ref != "dep-1" {
+		if it.Source == nil || it.Source.Kind != agentturn.TriggerSourceEvent || it.Source.Source != "ci deploy" || it.Source.Ref != "dep-1" {
 			t.Errorf("source = %+v", it.Source)
 		}
-		if string(it.Source.Unknown["event_type"]) != `"deploy"` || it.Source.Unknown["event_time"] == nil {
+		if string(it.Source.Unknown["event_type"]) != `"deploy"` || it.Source.Unknown["event_time"] == nil ||
+			string(it.Source.Unknown["source_id"]) != `"`+mcpclient.SourceID("ci", "deploy", nil)+`"` {
 			t.Errorf("the trigger's members = %v", it.Source.Unknown)
 		}
 		if it.Trust == nil || len(it.Trust.Reads) != 1 || it.Trust.Reads[0] != agentsession.TrustUntrusted {
@@ -223,7 +236,7 @@ func TestAnEventDuringARunIsAFollowUp(t *testing.T) {
 	s.Close()
 	for _, e := range record(t, o, id) {
 		if q, ok := e.(*agentsession.QueuedEntry); ok && strings.Contains(q.Item.(*openresponses.Message).Text(), "dep-2") {
-			if q.Mode != agentsession.ModeFollowUp || q.Trigger == nil || q.Trigger.Kind != EventTrigger {
+			if q.Mode != agentsession.ModeFollowUp || q.Trigger == nil || q.Trigger.Kind != agentturn.TriggerSourceEvent {
 				t.Errorf("queued as %q under %+v", q.Mode, q.Trigger)
 			}
 			return
@@ -232,9 +245,10 @@ func TestAnEventDuringARunIsAFollowUp(t *testing.T) {
 	t.Error("no queued entry for the event")
 }
 
-// At most EventBuffer events of a subscription wait for a busy session:
-// the oldest are dropped, and the delivery that follows says so.
-func TestEventsWaitingForABusySessionAreBoundedAndSaySoWhenDropped(t *testing.T) {
+// At most agentturn.EventBound events of a subscription wait for a busy
+// session; past it the watch is refused and resumes from the last
+// cursor taken, so none is lost.
+func TestEventsWaitingForABusySessionAreNotLost(t *testing.T) {
 	es := newEventServer(t)
 	model := &gated{gate: make(chan struct{})}
 	o := eventOptions(t, model, es)
@@ -252,33 +266,18 @@ func TestEventsWaitingForABusySessionAreBoundedAndSaySoWhenDropped(t *testing.T)
 	for i := 1; i < n; i++ {
 		es.emit(t, fmt.Sprintf("e%02d", i), `{}`)
 	}
-	// They are polled while the first still waits: the buffer holds
-	// the newest EventBuffer.
-	waitCond(t, "the buffer to fill", func() bool {
-		h := s.events
-		return h != nil && h.buffered() >= EventBuffer
-	})
+	// They are polled while the first still waits, past the bound.
+	time.Sleep(100 * time.Millisecond)
 	close(model.gate)
-	waitCond(t, "the last event", func() bool { return transcriptHas(s, fmt.Sprintf("e%02d", n-1)) && idle(s) })
-	if !transcriptHas(s, "earlier deploy event(s) from MCP server \"ci\" were dropped") {
-		t.Error("the delivery does not say events were dropped")
+	waitCond(t, "the last event", func() bool { return transcriptHas(s, fmt.Sprintf("id e%02d", n-1)) && idle(s) })
+	for i := range n {
+		if !transcriptHas(s, fmt.Sprintf("id e%02d,", i)) {
+			t.Errorf("e%02d was lost", i)
+		}
 	}
-	if transcriptHas(s, "e01") {
-		t.Error("the oldest buffered event was kept")
+	if transcriptHas(s, "were dropped") {
+		t.Error("a delivery says events were dropped")
 	}
-}
-
-// buffered is how many events wait across the hub's subscriptions.
-func (h *eventHub) buffered() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	n := 0
-	for _, b := range h.bufs {
-		b.mu.Lock()
-		n += len(b.events)
-		b.mu.Unlock()
-	}
-	return n
 }
 
 // The wrapper is made in one place: a header, the line that says the
@@ -309,21 +308,45 @@ func TestTheEventWrapper(t *testing.T) {
 	}
 }
 
-// An event's item is a user message: its trigger is not the person's
-// kind, and the item carries its trust.
+// An MCP subscription's event is framed naming its server, as a user
+// message the record labels untrusted and sources to the event's
+// trigger, never the person's; a source the session does not know is
+// framed as agentturn frames it.
 func TestAnEventsItemIsNotThePersons(t *testing.T) {
-	item, trig, err := eventItem("ci", mcpclient.EventOccurrence{EventID: "x", Name: "deploy"}, "")
+	id := mcpclient.SourceID("ci", "deploy", nil)
+	s := &Session{}
+	s.sources.set(id, "ci")
+	trig := agentturn.Trigger{Kind: agentturn.TriggerSourceEvent, Source: "ci deploy", Ref: "x", Extra: map[string]any{"source_id": id}}
+	de := agentturn.DeliveredEvent{
+		Origin:  agentturn.EventOrigin{SourceID: id, Source: "ci deploy"},
+		Event:   agenttool.EventOccurrence{ID: "x", Name: "deploy"},
+		Trigger: trig,
+	}
+	item, err := s.frameEvent(de)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if item == nil {
-		t.Fatal("no item")
+	bare, _ := agentturn.Unhide(item)
+	m, ok := bare.(*openresponses.Message)
+	if !ok || m.Role != openresponses.RoleUser || !strings.Contains(m.Text(), `[MCP event from server "ci": type deploy, id x]`) {
+		t.Fatalf("item = %#v", item)
 	}
-	if trig.Kind == agentturn.TriggerHuman || trig.Kind != EventTrigger || trig.Source != "ci" || trig.Ref != "x" {
-		t.Errorf("trigger = %+v", trig)
+	p, ok := agentturn.ProvenanceOf(item)
+	if !ok || p.Source.Kind != agentturn.TriggerSourceEvent || p.Source.Ref != "x" || p.Trust == nil || len(p.Trust.Reads) != 1 || p.Trust.Reads[0] != agenttool.LabelUntrusted {
+		t.Errorf("provenance = %+v, %v", p, ok)
 	}
 	if err := trig.Validate(); err != nil {
 		t.Error(err)
+	}
+
+	de.Origin.SourceID, de.Trigger.Extra["source_id"] = "other", "other"
+	item, err = s.frameEvent(de)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare, _ = agentturn.Unhide(item)
+	if m, ok := bare.(*openresponses.Message); !ok || strings.Contains(m.Text(), "MCP event from server") {
+		t.Errorf("an unknown source's event = %#v, want a message naming no server", bare)
 	}
 }
 
@@ -349,7 +372,7 @@ func TestEventsResumeFromTheSavedCursorAcrossASession(t *testing.T) {
 	if fi, _ := os.Stat(filepath.Join(o.UserDir, mcpEventsFile)); fi.Mode().Perm()&0o077 != 0 {
 		t.Errorf("the cursor file is mode %04o", fi.Mode().Perm())
 	}
-	if !strings.Contains(string(b), `"ci|deploy|`) {
+	if !strings.Contains(string(b), `"`+mcpclient.SourceID("ci", "deploy", nil)+`"`) {
 		t.Errorf("cursor file = %s", b)
 	}
 
@@ -374,8 +397,6 @@ func TestEventsResumeFromTheSavedCursorAcrossASession(t *testing.T) {
 // saved cursor: the event emitted meanwhile arrives.
 func TestEventsResumeAfterTheServerRestarts(t *testing.T) {
 	es := newEventServer(t)
-	var warned syncBuffer
-	defer CaptureWarnings(&warned)()
 	o := eventOptions(t, &gated{}, es)
 	s, err := New(t.Context(), o)
 	if err != nil {
@@ -391,9 +412,6 @@ func TestEventsResumeAfterTheServerRestarts(t *testing.T) {
 	}
 	es.emit(t, "k2", `{}`)
 	waitCond(t, "k2 after the restart", func() bool { return transcriptHas(s, "id k2") && idle(s) })
-	if !strings.Contains(warned.String(), "ended and was started again") {
-		t.Errorf("the restart was not warned of: %q", warned.String())
-	}
 }
 
 // A server that does not offer the extension, or lacks a type, is
@@ -435,8 +453,8 @@ func TestEventsAreNotTakenWithoutTheOption(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if s.events != nil {
-		t.Error("a hub was started")
+	if s.watching != nil {
+		t.Error("the subscriptions were watched")
 	}
 	time.Sleep(50 * time.Millisecond)
 	if cursorSaved(o) {
@@ -467,11 +485,11 @@ func TestAnEventsBlockTheSessionCannotServeIsRefused(t *testing.T) {
 	}
 }
 
-// No goroutine of the hub outlives its server or its session.
+// No watch of a subscription outlives its server or its session.
 func TestEventGoroutinesEndWithTheServerAndTheSession(t *testing.T) {
 	hubRunning := func() bool {
 		buf := make([]byte, 1<<20)
-		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*eventHub)")
+		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*serverSource).Watch")
 	}
 	es := newEventServer(t)
 	o := eventOptions(t, &echo.Adapter{}, es)
@@ -497,58 +515,33 @@ func TestEventGoroutinesEndWithTheServerAndTheSession(t *testing.T) {
 	waitCond(t, "the loops", hubRunning)
 	s2.Close()
 	if hubRunning() {
-		t.Error("a goroutine of the hub outlived the session")
+		t.Error("a watch outlived the session")
 	}
 }
 
-// Follow-ups left on an idle agent, queued as a run ended, are taken by
-// a run started for them.
-func TestFollowUpsLeftOnAnIdleAgentStartARun(t *testing.T) {
-	o := options(t, &echo.Adapter{})
-	s, err := New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if _, err := s.Prompt(t.Context(), openresponses.UserText("hello")); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Queue(t.Context(), agentturn.QueueFollowUp, openresponses.UserText("stuck event")); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	h := &eventHub{s: s, ctx: ctx, tick: 5 * time.Millisecond}
-	h.waitTaken("ci")
-	waitCond(t, "the run", func() bool { return transcriptHas(s, "stuck event") && idle(s) })
-}
-
-// The cursor file is private and keyed by server, type and arguments.
+// The cursor file is private and keyed by the source's id: server, type
+// and arguments.
 func TestFileCursors(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "user")
 	f := &fileCursors{path: filepath.Join(dir, mcpEventsFile)}
-	a := serverCursors{store: f, server: "ci"}
-	other := serverCursors{store: f, server: "ops"}
+	a := sourceCursors{store: f}
 	ctx := context.Background()
-	k1 := mcpclient.EventKey("deploy", json.RawMessage(`{"x":1,"y":2}`))
-	k2 := mcpclient.EventKey("deploy", json.RawMessage(`{"y":2, "x":1}`))
-	k3 := mcpclient.EventKey("deploy", json.RawMessage(`{"x":2}`))
-	if c, err := a.Load(ctx, k1); err != nil || c != nil {
-		t.Fatalf("a fresh load = %v, %v", c, err)
+	k1 := mcpclient.SourceID("ci", "deploy", json.RawMessage(`{"x":1,"y":2}`))
+	k2 := mcpclient.SourceID("ci", "deploy", json.RawMessage(`{"y":2, "x":1}`))
+	k3 := mcpclient.SourceID("ci", "deploy", json.RawMessage(`{"x":2}`))
+	other := mcpclient.SourceID("ops", "deploy", json.RawMessage(`{"x":1,"y":2}`))
+	if c, err := a.Load(ctx, k1); err != nil || c != "" {
+		t.Fatalf("a fresh load = %q, %v", c, err)
 	}
 	if err := a.Save(ctx, k1, "c1"); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := a.Load(ctx, k2); c == nil || *c != "c1" {
-		t.Errorf("the same arguments spelt otherwise: %v", c)
+	if c, _ := a.Load(ctx, k2); c != "c1" {
+		t.Errorf("the same arguments spelt otherwise: %q", c)
 	}
-	for name, s := range map[string]serverCursors{"other arguments": a, "another server": other} {
-		k := k1
-		if name == "other arguments" {
-			k = k3
-		}
-		if c, _ := s.Load(ctx, k); c != nil {
-			t.Errorf("%s shares a cursor: %v", name, *c)
+	for name, k := range map[string]string{"other arguments": k3, "another server": other} {
+		if c, _ := a.Load(ctx, k); c != "" {
+			t.Errorf("%s shares a cursor: %q", name, c)
 		}
 	}
 	fi, err := os.Stat(f.path)
@@ -561,4 +554,168 @@ func TestFileCursors(t *testing.T) {
 	if _, err := a.Load(ctx, k1); err == nil || !strings.Contains(err.Error(), "writable by other users") {
 		t.Errorf("a file others can write: %v", err)
 	}
+}
+
+// A subscription's cursor is read from the key the poll loop before
+// the watch kept until one is saved under the source's id; the save
+// goes under the id, and the old key is left in place.
+func TestSourceCursorsReadTheOldKeyUntilTheNewIsSaved(t *testing.T) {
+	ctx := context.Background()
+	f := &fileCursors{path: filepath.Join(t.TempDir(), "user", mcpEventsFile)}
+	args := json.RawMessage(`{"env":"prod"}`)
+	id := mcpclient.SourceID("ci", "deploy", args)
+	old := cursorKey("ci", mcpclient.EventKey("deploy", args))
+	c := sourceCursors{store: f, old: old}
+	if err := f.Save(ctx, old, "from-the-loop"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Load(ctx, id); err != nil || got != "from-the-loop" {
+		t.Fatalf("with only the old key: %q, %v", got, err)
+	}
+	if err := c.Save(ctx, id, "from-the-watch"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Load(ctx, id); err != nil || got != "from-the-watch" {
+		t.Errorf("after a save: %q, %v", got, err)
+	}
+	if v, err := f.Load(ctx, id); err != nil || v == nil || *v != "from-the-watch" {
+		t.Errorf("under the id: %v, %v", v, err)
+	}
+	if v, err := f.Load(ctx, old); err != nil || v == nil || *v != "from-the-loop" {
+		t.Errorf("the old key: %v, %v", v, err)
+	}
+	if got, err := (sourceCursors{store: f}).Load(ctx, mcpclient.SourceID("ci", "other", nil)); err != nil || got != "" {
+		t.Errorf("no cursor at all: %q, %v", got, err)
+	}
+}
+
+// sourceRecords are the session's Background records of kind source.
+func sourceRecords(t *testing.T, s *Session) []agenttool.Background {
+	t.Helper()
+	recs, _ := backgroundEntries(t, s)
+	var out []agenttool.Background
+	for _, r := range recs {
+		if r.Kind == agenttool.BackgroundKindSource {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// Each configured event type is on the record as a source, with the
+// consent of the user's config; a resume ends the one the process
+// before left open as lost and starts it again.
+func TestASubscriptionIsOnTheRecordAsASource(t *testing.T) {
+	es := newEventServer(t)
+	o := eventOptions(t, &gated{}, es)
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := mcpclient.SourceID("ci", "deploy", nil)
+	waitCond(t, "the started record", func() bool { return len(sourceRecords(t, s)) == 1 })
+	if r := sourceRecords(t, s)[0]; r.Phase != agenttool.BackgroundStarted || r.ID != id || r.Consent != agenttool.ConsentConfig || r.Source != "ci deploy" {
+		t.Errorf("the started record = %+v", r)
+	}
+	sid := s.ID()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := Resume(t.Context(), o, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	waitCond(t, "the new started record", func() bool {
+		recs := sourceRecords(t, r)
+		return len(recs) > 0 && recs[len(recs)-1].Phase == agenttool.BackgroundStarted && len(recs) > 1
+	})
+	// A clean close ended the first watch as the session closed; the
+	// resume sweep (EndLostSources) found nothing open to end as lost.
+	recs := sourceRecords(t, r)
+	var ended int
+	for _, rec := range recs[1 : len(recs)-1] {
+		if rec.Phase == agenttool.BackgroundEnded && rec.ID == id {
+			ended++
+			if rec.Reason != "session closed" {
+				t.Errorf("ended as %q, want session closed", rec.Reason)
+			}
+		}
+	}
+	if ended != 1 {
+		t.Errorf("%d ended records between the starts, want one: %+v", ended, recs)
+	}
+	if last := recs[len(recs)-1]; last.ID != id || last.Consent != agenttool.ConsentConfig {
+		t.Errorf("the new started record = %+v", last)
+	}
+}
+
+// controlSeen is a model that notes whether each request's context
+// carries the kit's run context, then answers as echo does.
+type controlSeen struct {
+	gated
+	seen atomic.Int32
+	runs atomic.Int32
+}
+
+func (m *controlSeen) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	m.runs.Add(1)
+	if _, ok := agentkit.ControlFromContext(ctx); ok {
+		if _, ok := agentkit.QuestionsFromContext(ctx); ok {
+			m.seen.Add(1)
+		}
+	}
+	return m.gated.CreateStream(ctx, req, sink)
+}
+
+// A run an event starts is the kit's run, as a prompted one is: its
+// context carries the control and the questions' elicitor, so a call it
+// makes that asks reaches the person.
+func TestAnEventStartedRunHasTheKitsRunContext(t *testing.T) {
+	es := newEventServer(t)
+	model := &controlSeen{}
+	o := eventOptions(t, model, es)
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	waitCond(t, "the first poll", func() bool { return cursorSaved(o) })
+	es.emit(t, "dep-1", `{}`)
+	waitCond(t, "the run the event started", func() bool { return transcriptHas(s, "dep-1") && idle(s) })
+	if runs, seen := model.runs.Load(), model.seen.Load(); runs == 0 || seen != runs {
+		t.Errorf("%d of %d model calls had the kit's run context", seen, runs)
+	}
+}
+
+// A subscription whose watch the agent ended after failing in a row,
+// the server out, is watched again once the server answers, and its
+// events reach the session again.
+func TestASubscriptionIsWatchedAgainAfterAnOutage(t *testing.T) {
+	es := newEventServer(t)
+	o := eventOptions(t, &gated{}, es)
+	o.watchMaxFailures, o.rewatchEvery = 1, 20*time.Millisecond
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	waitCond(t, "the first poll", func() bool { return cursorSaved(o) })
+	es.down.Store(true)
+	for ss := range es.srv.Sessions() {
+		ss.Close()
+	}
+	waitCond(t, "the watch to end as failed", func() bool {
+		for _, r := range sourceRecords(t, s) {
+			if r.Phase == agenttool.BackgroundEnded && strings.HasPrefix(r.Reason, "failed: ") {
+				return true
+			}
+		}
+		return false
+	})
+	es.down.Store(false)
+	waitCond(t, "the watch again", func() bool { return len(s.ag.Watched()) == 1 })
+	es.emit(t, "after", `{}`)
+	waitCond(t, "the event after the outage", func() bool { return transcriptHas(s, "id after") && idle(s) })
 }

@@ -138,6 +138,10 @@ type ProcessInfo struct {
 	Command string
 	// Started is when it started.
 	Started time.Time
+	// Task says its start call's harness takes tasks (agenttool RFC
+	// 0002), so its end is the call's late result and the harness
+	// counts it among its tasks.
+	Task bool
 }
 
 // ProcessList reads, and only reads, the processes a background tool
@@ -166,7 +170,7 @@ func (l *ProcessList) Running() []ProcessInfo {
 	var out []ProcessInfo
 	for _, r := range p.byID {
 		if !r.exited() {
-			out = append(out, ProcessInfo{ID: r.id, Command: r.command, Started: r.started})
+			out = append(out, ProcessInfo{ID: r.id, Command: r.command, Started: r.started, Task: r.asTask})
 		}
 	}
 	p.mu.Unlock()

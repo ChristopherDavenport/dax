@@ -361,6 +361,12 @@ type Options struct {
 	// eventsFloor is the least between polls and the first wait after
 	// one fails, for tests; 0 is a second.
 	eventsFloor time.Duration
+	// rewatchEvery is how often a server's types the agent stopped
+	// watching are looked at again (rewatch); zero is rewatchEvery.
+	rewatchEvery time.Duration
+	// watchMaxFailures is the agent's MaxFailures for each subscription;
+	// zero is agentturn's default. Tests set it low.
+	watchMaxFailures int
 
 	// noConsent says no one is at the terminal to sign in to a URL
 	// server (a session Reopen opens while a front has the screen).
@@ -645,12 +651,15 @@ type Session struct {
 	closing  sync.Once
 	closeErr error
 
-	// events are the session's MCP event subscriptions, nil for none
-	// (mcpevents.go).
-	events *eventHub
-	// inboxes are the tools' event inboxes, one per emitting call or
-	// task (toolinbox.go).
-	inboxes *toolInboxes
+	// watching is the setup of the session's MCP event subscriptions,
+	// nil for none (mcpwatch.go).
+	watching *watching
+	// watchServers are the servers open found, whose events
+	// watchEvents watches.
+	watchServers []MCPServer
+	// sources names the MCP server of each watched subscription, for
+	// its events' frame (eventframe.go).
+	sources sourceServers
 	// onClose are the functions extensions asked to run when the session
 	// closes (Env.OnClose).
 	closeMu sync.Mutex
@@ -1049,8 +1058,14 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// the call's late result. An abort cancels the run's tasks.
 	kopts = append(kopts, agentkit.WithTasks(), agentkit.WithLateResultFrame(frameLateResult))
 	// Each call, and each task it starts, carries an event inbox bound
-	// to it, so a tool may say what happened (toolinbox.go).
-	s.inboxes = newToolInboxes(s)
+	// to it, so a tool may say what happened, and the agent watches the
+	// MCP servers' subscriptions (agenttool RFC 0002, experimental). An
+	// allow of the person's own, theirs at the prompt or a rule of their
+	// config, a grant of the session or a saved one, is consent for the
+	// call's tasks' events to start runs; with the policy off nothing
+	// consents (eventframe.go).
+	kopts = append(kopts, agentkit.WithEvents(policy.SourceUser, policy.SourceSession, policy.SourceSaved),
+		agentkit.WithEventFrame(s.frameEvent))
 	kopts = append(kopts, agentkit.WithToolWrap(func(_ string, t agenttool.Tool) agenttool.Tool {
 		if w := s.wraps[t.Name()]; w != nil {
 			if t = w(t); t == nil {
@@ -1059,7 +1074,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		// The task guidance is outermost, so no cap cuts it
 		// (taskguidewrap.go).
-		return withTaskGuide(s.inboxes.withInbox(s.capTool(s.imageGate(t))))
+		return withTaskGuide(s.capTool(s.imageGate(t)))
 	}))
 	if err := xenv.buildSubagentTools(o.Extensions); err != nil {
 		return nil, err
@@ -1250,9 +1265,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			agentpolicy.WithAnsweringHooks(notForCallers(answer)...),
 		}, confine...)
 		kopts = append(kopts, agentkit.WithPolicy(p, a.matchers, hooks...))
-		// An allow of the person's own is consent for the call's task's
-		// events to start runs (toolinbox.go).
-		kopts = append(kopts, agentkit.WithVerdictObserver(s.inboxes.verdict))
 		if h := a.hook(); h != nil {
 			kopts = append(kopts, agentkit.WithBeforeToolCall(h))
 		}
@@ -1409,7 +1421,11 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		kit.Close()
 		return nil, err
 	}
-	s.ag = agentturn.New(s.withModeTurn(s.withPinnedFacts(kit.Config())), seed...)
+	cfg := s.withModeTurn(s.withPinnedFacts(kit.Config()))
+	// A watched source's error no call returns is said (mcpwatch.go).
+	// TODO: agentkit has no option for it yet; set here on the config.
+	cfg.OnWatchError = func(id string, err error) { warnf("events of source %s: %v", id, err) }
+	s.ag = agentturn.New(cfg, seed...)
 	// A fold keeps the record's unclaimed prompts too: an older
 	// record's typed lines, -p's prompt.
 	s.claimUnclaimed()
@@ -1419,8 +1435,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	s.ag.Subscribe((&truncationWatch{log: o.log}).handle)
 	// A mode asked for during a run starts at its next turn.
 	s.ag.Subscribe(s.modeAtTurn)
-	// The tool inboxes' consent, loop guard and taken events.
-	s.ag.Subscribe(s.inboxes.event)
 	// The checkouts once a run has ended, its record written: a commit
 	// no call said was git's is on the record before the next run.
 	s.ag.Subscribe(func(ctx context.Context, ev agentturn.Event) error {
@@ -1448,8 +1462,10 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if s.ctl, err = kit.Control(s.ag); err != nil {
 		return nil, err
 	}
-	// The servers' events start once the session can take them.
-	s.startEvents(servers)
+	// The servers' events are watched once the session can take them
+	// and a resumed one's sweep has ended what the process before left
+	// open (watchEvents, after resumed).
+	s.watchServers = servers
 	ok = true
 	s.opened.Store(true)
 	s.releaseCallbacks()
@@ -1557,6 +1573,7 @@ func New(ctx context.Context, o Options) (*Session, error) {
 		}
 		return nil, err
 	}
+	s.watchEvents(s.watchServers)
 	return s, nil
 }
 
@@ -1610,6 +1627,7 @@ func Resume(ctx context.Context, o Options, id string) (*Session, error) {
 		s.Close()
 		return nil, err
 	}
+	s.watchEvents(s.watchServers)
 	return s, nil
 }
 
@@ -2010,6 +2028,9 @@ func (s *Session) Close() error {
 const closeTasksTimeout = 5 * time.Second
 
 func (s *Session) close() error {
+	// The subscriptions' setup and re-watching end before the agent's
+	// events close, so none is watched again, nor said to be, as they do.
+	s.cancelWatching()
 	// The agent's tasks end first, while the record their ended records
 	// go to is open; no late result is delivered for them. A server's
 	// task is left running for a resumed session to find again.
@@ -2032,10 +2053,7 @@ func (s *Session) close() error {
 	s.releaseCallbacks()
 	// The event subscriptions end before the kit and the record they
 	// deliver to.
-	s.stopEvents()
-	if s.inboxes != nil {
-		s.inboxes.stop()
-	}
+	s.stopWatching()
 	s.stopDeliveries()
 	// The extensions' AfterRun hooks end first, while the kit and the
 	// recorder they write through are open.

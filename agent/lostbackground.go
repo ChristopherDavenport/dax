@@ -32,9 +32,14 @@ type lostWork struct {
 // from the agent, and its late result, failed, is queued durably for
 // the next run.
 //
+// A watched source (an MCP server's subscription) ends with the process
+// that watched it: session.EndLostSources writes its ended record, and
+// watchEvents watches it again after.
+//
 // Other background work, as a process or sub-agent recorded before dax
 // took tasks, survives no dax that ran it: it gets an ended record
-// beside its call saying it was lost. A write that fails is lost, as an
+// beside its call saying it was lost, and so does any work, a task
+// included, left open on a branch off the path (session.OpenOffPath). A write that fails is lost, as an
 // annotation is.
 func (s *Session) endLostBackground(ctx context.Context) {
 	sess := s.Kit.Session()
@@ -45,23 +50,38 @@ func (s *Session) endLostBackground(ctx context.Context) {
 	fn := rec.RecordFunc()
 	tasks, _ := session.OpenTasks(sess, rec.ReadOptions()...)
 	for _, t := range tasks {
-		if s.ag != nil && s.ag.ResumeTaskNamed(agenttool.ContextWithRecorder(ctx, fn), t.CallID, t.Tool, t.Started) == nil {
+		// The kit's run context: a run the resumed task's events start
+		// takes its values from it, as a prompted run does.
+		if s.ag != nil && s.ag.ResumeTaskNamed(agenttool.ContextWithRecorder(s.ctl.RunContext(ctx), fn), t.CallID, t.Tool, t.Started) == nil {
 			continue
 		}
 		// Only a closed agent refuses: the task reads as lost.
 		wctx := agenttool.ContextWithRecorder(agenttool.WithCall(ctx, agenttool.Call{ID: t.CallID}), fn)
 		_ = agenttool.BackgroundEnd(wctx, agenttool.BackgroundKindTask, t.Started.ID, lostReason)
 	}
+	// A source watched by the process before is no longer watched: its
+	// ended record goes before the new started one watchEvents writes.
+	if _, err := session.EndLostSources(ctx, sess, fn, rec.ReadOptions()...); err != nil {
+		s.opts.log("ending the sources the session watched before: %v", err)
+	}
 	for _, w := range openBackground(sess.Path(sess.Leaf())) {
 		wctx := agenttool.ContextWithRecorder(agenttool.WithCall(ctx, agenttool.Call{ID: w.call}), fn)
 		_ = agenttool.BackgroundEnd(wctx, w.kind, w.id, lostReason)
 	}
+	// Work started on a branch the person has since left ran until the
+	// process stopped, and is ended too, so the record and a client
+	// reading the whole session agree that nothing of it is open.
+	if _, err := rec.EndOffPath(ctx, sess, lostReason, rec.ReadOptions()...); err != nil {
+		s.opts.log("ending the work left open off the path: %v", err)
+	}
 }
 
-// openBackground is the background work other than tasks that entries
+// openBackground is the background work other than tasks and watched
+// sources that entries
 // start and never end, in the order it started: a started
 // agenttool.Background record with no ended one of the same call, kind
-// and id after it. Tasks are session.OpenTasks'.
+// and id after it. Tasks are session.OpenTasks', sources
+// session.OpenSources'.
 func openBackground(entries []agentsession.Entry) []lostWork {
 	var order []lostWork
 	open := map[lostWork]bool{}
@@ -71,7 +91,7 @@ func openBackground(entries []agentsession.Entry) []lostWork {
 			continue
 		}
 		var bg agenttool.Background
-		if json.Unmarshal(c.Data, &bg) != nil || bg.Kind == agenttool.BackgroundKindTask {
+		if json.Unmarshal(c.Data, &bg) != nil || bg.Kind == agenttool.BackgroundKindTask || bg.Kind == agenttool.BackgroundKindSource {
 			continue
 		}
 		w := lostWork{call: c.CallID, kind: bg.Kind, id: bg.ID}

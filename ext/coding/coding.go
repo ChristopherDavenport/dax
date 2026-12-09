@@ -116,7 +116,7 @@ func running(l *tool.ProcessList) func() []extension.Moving {
 	return func() []extension.Moving {
 		var out []extension.Moving
 		for _, p := range l.Running() {
-			out = append(out, extension.Moving{Kind: "process", ID: strconv.Itoa(p.ID), What: p.Command, Started: p.Started, State: "running"})
+			out = append(out, extension.Moving{Kind: "process", ID: strconv.Itoa(p.ID), What: p.Command, Started: p.Started, State: "running", Task: p.Task})
 		}
 		return out
 	}

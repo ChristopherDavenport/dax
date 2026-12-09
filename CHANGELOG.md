@@ -5,6 +5,74 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: tool events and MCP events now run through agentturn's event
+  inbox and agentkit's consent (agenttool RFC 0002, draft 0.5), and
+  dax's own copies are gone. The exported `agent.ToolEventTrigger`,
+  `agent.ToolEventBuffer`, `agent.EventTrigger` and `agent.EventBuffer`
+  are removed; an MCP event's input is now recorded under the trigger kind `source-event`
+  (agentturn's `TriggerSourceEvent`, with the source's `source_id`)
+  rather than `mcp-event`, and a tool's under agentturn's `tool-event`.
+  Events still reach the model framed as before.
+- Changed: who may let events start runs is decided by the harness and
+  declared in the record. A task's events start a run only when a person
+  approved its call or a rule of the user's own (their config, a grant
+  this session or a saved one) allowed it, as before, and that consent
+  is now in the task's started record, so it holds across a resume. A
+  call's own events (not a task's) no longer start a run.
+- Changed: `extension.Env.Deliver` and `extension.ToolEnv.Deliver` no
+  longer start a run. A delivery is queued on the record for the
+  session's next run (agentturn's `Redeliver`): a run in flight takes it
+  before its next model call, and an idle session's next prompt takes it
+  first. agenttool RFC 0002 lets a harness start a run on input no person
+  gave only for a producer with an open started record, and a background
+  process's exit notice is sent after its ended record. Processes run as
+  tasks (the default) still wake the session when they end.
+- Changed: herdr's idle message and the status line's `bg` segment count
+  what may start a run, as the record declares it: open tasks and
+  watched sources with consent. herdr reads, for example, "2 tasks, 1
+  source" in place of "N in background"; `bg 3` is their total. A
+  process run as no task is not counted, since its end no longer starts
+  a run. New `agent.Session.Listening` gives the counts, and
+  `extension.Moving.Task` (with `tool.ProcessInfo.Task`) marks work run
+  as a task. The model's background note still lists all work in
+  motion.
+- Added: each MCP event subscription is declared in the session's record
+  as a watched source (an `agenttool.background` record of kind
+  `source`, consent `config`), started before its first event and ended
+  by any path. A resumed session ends what the process before left open
+  as lost, in one sweep, before it watches any server: on the path and
+  on branches the person has since left. The ids of the events already
+  recorded are passed to the watch, so a batch the server replays after
+  a restart is not handled twice.
+- Fixed: a resumed task's events, and a subscription's, start runs
+  under the kit's run context, as a prompted run does: a question such
+  a run asks reaches the person.
+- Changed: an MCP subscription whose server stays out long enough
+  that the agent stops watching it (several failed polls in a row; a
+  healthy poll resets the count) is said once, recorded as ended
+  `failed: ...`, and watched again once the server answers, with a new
+  started record. One the server refused, or that it no longer offers,
+  is not.
+- Fixed: `dax -p` no longer waits on input queued with nothing to take
+  it (a delivery, which now starts no run): once no task is left and no
+  run goes, it returns after about a second, leaving the input on the
+  record for a resume.
+- Changed: an MCP subscription's cursor in `~/.dax/mcp-events.json` is
+  kept under the source's id, and read from the old key until a cursor
+  is saved under the new one, so an upgrade resumes where it left off.
+  A cursor is saved only once a run has taken the event, so an event a
+  restart cut off is delivered again.
+- Dependencies: agenttool v0.0.36 (consent and watched sources in the
+  `Background` record, mcpclient's `EventSource` and `SourceID`,
+  `EventPositioner`), agentturn v0.0.48 (one event inbox for tool calls,
+  tasks and watched sources, consent stamped by the harness,
+  `Agent.Watch`, `session.EndLostSources`, `OpenOffPath` and
+  `SeenSourceEvents`), agentkit v0.0.28 (`WithEvents`, consent from the
+  policy's verdicts) and agentconsole v0.0.37 (open tasks and sources
+  under the run line, and `◎ listening` while one may start a run).
+
 ## v0.0.65 - 2026-12-08
 
 - Fixed: the terminal client no longer freezes as a reply with a code

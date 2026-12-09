@@ -16,7 +16,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
-	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/internal/herdr"
 )
 
@@ -133,17 +133,14 @@ type fakeHerdrSession struct {
 	state    agentturn.State
 	subs     map[int]func(context.Context, agentturn.Event) error
 	next     int
-	// background is how many pieces of background work are in motion.
+	// background is how many tasks are open, what may start a run.
 	background int
 }
 
-func (s *fakeHerdrSession) InMotion() []extension.Moving {
+func (s *fakeHerdrSession) Listening() agent.Listening {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.background == 0 {
-		return nil
-	}
-	return make([]extension.Moving, s.background)
+	return agent.Listening{Tasks: s.background}
 }
 
 func (s *fakeHerdrSession) setBackground(n int) {
@@ -283,33 +280,35 @@ func TestHerdrReportsTheSessionsLifecycle(t *testing.T) {
 	}
 }
 
-// herdrMessage says how much background work is in motion only beside an
-// idle state with no message of its own.
-func TestHerdrMessageCountsTheBackgroundWhenIdle(t *testing.T) {
+// herdrMessage says what may start a run, each kind there is, only
+// beside an idle state with no message of its own.
+func TestHerdrMessageCountsWhatMayStartARunWhenIdle(t *testing.T) {
 	for _, c := range []struct {
-		state      herdr.State
-		message    string
-		background int
-		want       string
+		state   herdr.State
+		message string
+		l       agent.Listening
+		want    string
 	}{
-		{herdr.Idle, "", 0, ""},
-		{herdr.Idle, "", 1, "1 in background"},
-		{herdr.Idle, "", 2, "2 in background"},
-		{herdr.Working, "", 2, ""},
-		{herdr.Blocked, "a permission waits", 2, "a permission waits"},
-		{herdr.Blocked, "a question waits", 0, "a question waits"},
+		{herdr.Idle, "", agent.Listening{}, ""},
+		{herdr.Idle, "", agent.Listening{Tasks: 1}, "1 task"},
+		{herdr.Idle, "", agent.Listening{Tasks: 2, Sources: 1}, "2 tasks, 1 source"},
+		{herdr.Idle, "", agent.Listening{Sources: 3}, "3 sources"},
+		{herdr.Idle, "", agent.Listening{Tasks: 1, Sources: 1}, "1 task, 1 source"},
+		{herdr.Working, "", agent.Listening{Tasks: 2}, ""},
+		{herdr.Blocked, "a permission waits", agent.Listening{Tasks: 2}, "a permission waits"},
+		{herdr.Blocked, "a question waits", agent.Listening{}, "a question waits"},
 	} {
-		if got := herdrMessage(c.state, c.message, c.background); got != c.want {
-			t.Errorf("herdrMessage(%s, %q, %d) = %q, want %q", c.state, c.message, c.background, got, c.want)
+		if got := herdrMessage(c.state, c.message, c.l); got != c.want {
+			t.Errorf("herdrMessage(%s, %q, %+v) = %q, want %q", c.state, c.message, c.l, got, c.want)
 		}
 	}
 }
 
-// Idle with background work in motion, the host reports idle with how
-// much ("2 in background"), again as the count changes between events,
+// Idle with something that may start a run, the host reports idle with
+// what ("2 tasks"), again as the count changes between events,
 // and plain idle once none is; working and blocked keep their own
 // message whatever the count, and an unchanged count reports nothing.
-func TestHerdrReportsTheBackgroundWorkWhileIdle(t *testing.T) {
+func TestHerdrReportsWhatMayStartARunWhileIdle(t *testing.T) {
 	every := herdrBackgroundEvery
 	herdrBackgroundEvery = time.Millisecond
 	t.Cleanup(func() { herdrBackgroundEvery = every })
@@ -326,7 +325,7 @@ func TestHerdrReportsTheBackgroundWorkWhileIdle(t *testing.T) {
 		}
 	}
 	working := reportOf("pane.report_agent", "working", "s1")
-	sock.waitFor(t, "idle with 2 in background", idleWith("2 in background"))
+	sock.waitFor(t, "idle with 2 tasks", idleWith("2 tasks"))
 
 	s.emit(&agentturn.RunStart{})
 	sock.waitFor(t, "working", working)
@@ -348,10 +347,10 @@ func TestHerdrReportsTheBackgroundWorkWhileIdle(t *testing.T) {
 
 	s.emit(&agentturn.RunStart{})
 	s.emit(&agentturn.RunEnd{Reason: agentturn.ReasonDone})
-	sock.waitFor(t, "idle with 1 in background", idleWith("1 in background"))
+	sock.waitFor(t, "idle with 1 task", idleWith("1 task"))
 	time.Sleep(20 * time.Millisecond)
-	if n := sock.count(idleWith("1 in background")); n != 1 {
-		t.Errorf("idle with 1 in background reported %d times, want once", n)
+	if n := sock.count(idleWith("1 task")); n != 1 {
+		t.Errorf("idle with 1 task reported %d times, want once", n)
 	}
 
 	before := sock.count(idleWith(""))

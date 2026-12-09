@@ -54,6 +54,40 @@ func (s *Session) InMotion() []extension.Moving {
 	return out
 }
 
+// Listening counts what may start a run of the session's on its own,
+// as agenttool RFC 0002 has a host count it: from what the record
+// declares, an open task or a watched source with consent, and the
+// background work that runs outside tasks.
+type Listening struct {
+	// Tasks is the agent's tasks still running: background processes
+	// and sub-agents run as tasks among them.
+	Tasks int
+	// Sources is the watched sources whose started record carries a
+	// consent, whose events may start a run.
+	Sources int
+}
+
+// Total is all that l counts.
+func (l Listening) Total() int { return l.Tasks + l.Sources }
+
+// Listening is what may start a run of the session's now (Listening):
+// what herdr's idle report and the status line's bg segment count.
+func (s *Session) Listening() Listening {
+	var l Listening
+	if s.ag != nil {
+		l.Tasks = len(s.ag.Tasks())
+		for _, w := range s.ag.Watched() {
+			if w.Consent != "" {
+				l.Sources++
+			}
+		}
+	}
+	// Background work that runs as no task (extension.Moving.Task
+	// false) is not counted: its end is delivered for the next run and
+	// starts none (deliver), so it cannot make the session listen.
+	return l
+}
+
 // backgroundNote is the note to append to the input of a run about to
 // start, or nil when there is none to send, with told, to call once
 // the input is taken, so the same set is not told again. An A2A
