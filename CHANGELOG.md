@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.64 - 2026-12-08
 
 - Added: paste images into the terminal client. A paste of an image the
   clipboard holds (Ctrl-V, Alt-V for Windows Terminal, the paste chord)
