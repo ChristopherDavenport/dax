@@ -10,8 +10,8 @@ versions may break flags and the config file.
 - Changed: tool events and MCP events now run through agentturn's event
   inbox and agentkit's consent (agenttool RFC 0002, draft 0.5), and
   dax's own copies are gone. The exported `agent.ToolEventTrigger`,
-  `agent.ToolEventBuffer` and `agent.EventTrigger` are removed; an MCP
-  event's input is now recorded under the trigger kind `source-event`
+  `agent.ToolEventBuffer`, `agent.EventTrigger` and `agent.EventBuffer`
+  are removed; an MCP event's input is now recorded under the trigger kind `source-event`
   (agentturn's `TriggerSourceEvent`, with the source's `source_id`)
   rather than `mcp-event`, and a tool's under agentturn's `tool-event`.
   Events still reach the model framed as before.
@@ -46,6 +46,9 @@ versions may break flags and the config file.
   on branches the person has since left. The ids of the events already
   recorded are passed to the watch, so a batch the server replays after
   a restart is not handled twice.
+- Fixed: a resumed task's events, and a subscription's, start runs
+  under the kit's run context, as a prompted run does: a question such
+  a run asks reaches the person.
 - Changed: an MCP subscription whose server stays out long enough
   that the agent stops watching it (several failed polls in a row; a
   healthy poll resets the count) is said once, recorded as ended

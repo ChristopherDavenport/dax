@@ -2028,6 +2028,9 @@ func (s *Session) Close() error {
 const closeTasksTimeout = 5 * time.Second
 
 func (s *Session) close() error {
+	// The subscriptions' setup and re-watching end before the agent's
+	// events close, so none is watched again, nor said to be, as they do.
+	s.cancelWatching()
 	// The agent's tasks end first, while the record their ended records
 	// go to is open; no late result is delivered for them. A server's
 	// task is left running for a resumed session to find again.

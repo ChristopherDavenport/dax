@@ -76,6 +76,14 @@ func (s *Session) watchEvents(servers []MCPServer) {
 // stopWatching ends the subscriptions' setup, and the run an event
 // started, so none outlives the session's record. The watches
 // themselves end with the agent's events (CloseTasks).
+// cancelWatching ends the subscriptions' setup and re-watching, without
+// waiting; stopWatching waits for them.
+func (s *Session) cancelWatching() {
+	if w := s.watching; w != nil {
+		w.cancel()
+	}
+}
+
 func (s *Session) stopWatching() {
 	w := s.watching
 	if w == nil {
@@ -121,7 +129,11 @@ func (s *Session) watchServer(ctx context.Context, name string, r *mcpclient.Rem
 		if ctx.Err() != nil {
 			return
 		}
-		watched = append(watched, s.watchType(ctx, name, r, t, cursors))
+		w, err := s.watchType(ctx, name, r, t, cursors)
+		if errors.Is(err, agentturn.ErrEventsClosed) {
+			return
+		}
+		watched = append(watched, w)
 	}
 	s.rewatch(ctx, name, r, watched, cursors)
 }
@@ -135,7 +147,7 @@ type watchedType struct {
 }
 
 // watchType has the agent watch one event type of the server.
-func (s *Session) watchType(ctx context.Context, name string, r *mcpclient.Remote, t MCPEventType, cursors *fileCursors) watchedType {
+func (s *Session) watchType(ctx context.Context, name string, r *mcpclient.Remote, t MCPEventType, cursors *fileCursors) (watchedType, error) {
 	id := mcpclient.SourceID(name, t.Name, t.Arguments)
 	s.sources.set(id, name)
 	src := &serverSource{server: name, typ: t.Name, r: r,
@@ -150,10 +162,13 @@ func (s *Session) watchType(ctx context.Context, name string, r *mcpclient.Remot
 		Cursors:     sourceCursors{store: cursors, old: cursorKey(name, mcpclient.EventKey(t.Name, t.Arguments))},
 		MaxFailures: s.opts.watchMaxFailures,
 		Seen:        s.seenEvents(id),
-	}); err != nil && !errors.Is(err, agentturn.ErrEventsClosed) {
-		warnf("mcp %s: watching events of type %s: %v", name, t.Name, err)
+	}); err != nil {
+		if !errors.Is(err, agentturn.ErrEventsClosed) {
+			warnf("mcp %s: watching events of type %s: %v", name, t.Name, err)
+		}
+		return watchedType{t: t, id: id, src: src}, err
 	}
-	return watchedType{t: t, id: id, src: src}
+	return watchedType{t: t, id: id, src: src}, nil
 }
 
 // rewatchEvery is how often a server's types the agent stopped
@@ -181,12 +196,20 @@ func (s *Session) rewatch(ctx context.Context, name string, r *mcpclient.Remote,
 			return
 		case <-time.After(every):
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		open := map[string]bool{}
 		for _, w := range s.ag.Watched() {
 			open[w.ID] = true
 		}
+		live := false
 		for i, w := range watched {
-			if open[w.id] || w.src.final.Load() {
+			if w.src.final.Load() {
+				continue
+			}
+			live = true
+			if open[w.id] {
 				continue
 			}
 			if !stopped[w.id] {
@@ -201,9 +224,21 @@ func (s *Session) rewatch(ctx context.Context, name string, r *mcpclient.Remote,
 			if !r.EventsOffered() {
 				continue
 			}
-			watched[i] = s.watchType(ctx, name, r, w.t, cursors)
+			again, err := s.watchType(ctx, name, r, w.t, cursors)
+			if errors.Is(err, agentturn.ErrEventsClosed) || ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				// Said by watchType; tried again at the next look.
+				continue
+			}
+			watched[i] = again
 			delete(stopped, w.id)
 			warnf("mcp %s: watching events of type %s again", name, w.t.Name)
+		}
+		if !live {
+			// Every type stopped for good: nothing to watch again.
+			return
 		}
 	}
 }
