@@ -645,9 +645,9 @@ type Session struct {
 	closing  sync.Once
 	closeErr error
 
-	// events are the session's MCP event subscriptions, nil for none
-	// (mcpevents.go).
-	events *eventHub
+	// watching is the setup of the session's MCP event subscriptions,
+	// nil for none (mcpwatch.go).
+	watching *watching
 	// sources names the MCP server of each watched subscription, for
 	// its events' frame (eventframe.go).
 	sources sourceServers
@@ -1412,7 +1412,11 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		kit.Close()
 		return nil, err
 	}
-	s.ag = agentturn.New(s.withModeTurn(s.withPinnedFacts(kit.Config())), seed...)
+	cfg := s.withModeTurn(s.withPinnedFacts(kit.Config()))
+	// A watched source's error no call returns is said (mcpwatch.go).
+	// TODO: agentkit has no option for it yet; set here on the config.
+	cfg.OnWatchError = func(id string, err error) { warnf("events of source %s: %v", id, err) }
+	s.ag = agentturn.New(cfg, seed...)
 	// A fold keeps the record's unclaimed prompts too: an older
 	// record's typed lines, -p's prompt.
 	s.claimUnclaimed()
@@ -1450,7 +1454,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		return nil, err
 	}
 	// The servers' events start once the session can take them.
-	s.startEvents(servers)
+	s.watchEvents(servers)
 	ok = true
 	s.opened.Store(true)
 	s.releaseCallbacks()
@@ -2033,7 +2037,7 @@ func (s *Session) close() error {
 	s.releaseCallbacks()
 	// The event subscriptions end before the kit and the record they
 	// deliver to.
-	s.stopEvents()
+	s.stopWatching()
 	s.stopDeliveries()
 	// The extensions' AfterRun hooks end first, while the kit and the
 	// recorder they write through are open.
