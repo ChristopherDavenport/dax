@@ -32,6 +32,10 @@ type lostWork struct {
 // from the agent, and its late result, failed, is queued durably for
 // the next run.
 //
+// A watched source (an MCP server's subscription) ends with the process
+// that watched it: session.EndLostSources writes its ended record, and
+// watchEvents watches it again after.
+//
 // Other background work, as a process or sub-agent recorded before dax
 // took tasks, survives no dax that ran it: it gets an ended record
 // beside its call saying it was lost. A write that fails is lost, as an
@@ -52,16 +56,23 @@ func (s *Session) endLostBackground(ctx context.Context) {
 		wctx := agenttool.ContextWithRecorder(agenttool.WithCall(ctx, agenttool.Call{ID: t.CallID}), fn)
 		_ = agenttool.BackgroundEnd(wctx, agenttool.BackgroundKindTask, t.Started.ID, lostReason)
 	}
+	// A source watched by the process before is no longer watched: its
+	// ended record goes before the new started one watchEvents writes.
+	if _, err := session.EndLostSources(ctx, sess, fn, rec.ReadOptions()...); err != nil {
+		s.opts.log("ending the sources the session watched before: %v", err)
+	}
 	for _, w := range openBackground(sess.Path(sess.Leaf())) {
 		wctx := agenttool.ContextWithRecorder(agenttool.WithCall(ctx, agenttool.Call{ID: w.call}), fn)
 		_ = agenttool.BackgroundEnd(wctx, w.kind, w.id, lostReason)
 	}
 }
 
-// openBackground is the background work other than tasks that entries
+// openBackground is the background work other than tasks and watched
+// sources that entries
 // start and never end, in the order it started: a started
 // agenttool.Background record with no ended one of the same call, kind
-// and id after it. Tasks are session.OpenTasks'.
+// and id after it. Tasks are session.OpenTasks', sources
+// session.OpenSources'.
 func openBackground(entries []agentsession.Entry) []lostWork {
 	var order []lostWork
 	open := map[lostWork]bool{}
@@ -71,7 +82,7 @@ func openBackground(entries []agentsession.Entry) []lostWork {
 			continue
 		}
 		var bg agenttool.Background
-		if json.Unmarshal(c.Data, &bg) != nil || bg.Kind == agenttool.BackgroundKindTask {
+		if json.Unmarshal(c.Data, &bg) != nil || bg.Kind == agenttool.BackgroundKindTask || bg.Kind == agenttool.BackgroundKindSource {
 			continue
 		}
 		w := lostWork{call: c.CallID, kind: bg.Kind, id: bg.ID}

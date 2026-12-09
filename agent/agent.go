@@ -648,6 +648,9 @@ type Session struct {
 	// watching is the setup of the session's MCP event subscriptions,
 	// nil for none (mcpwatch.go).
 	watching *watching
+	// watchServers are the servers open found, whose events
+	// watchEvents watches.
+	watchServers []MCPServer
 	// sources names the MCP server of each watched subscription, for
 	// its events' frame (eventframe.go).
 	sources sourceServers
@@ -1453,8 +1456,10 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if s.ctl, err = kit.Control(s.ag); err != nil {
 		return nil, err
 	}
-	// The servers' events start once the session can take them.
-	s.watchEvents(servers)
+	// The servers' events are watched once the session can take them
+	// and a resumed one's sweep has ended what the process before left
+	// open (watchEvents, after resumed).
+	s.watchServers = servers
 	ok = true
 	s.opened.Store(true)
 	s.releaseCallbacks()
@@ -1562,6 +1567,7 @@ func New(ctx context.Context, o Options) (*Session, error) {
 		}
 		return nil, err
 	}
+	s.watchEvents(s.watchServers)
 	return s, nil
 }
 
@@ -1615,6 +1621,7 @@ func Resume(ctx context.Context, o Options, id string) (*Session, error) {
 		s.Close()
 		return nil, err
 	}
+	s.watchEvents(s.watchServers)
 	return s, nil
 }
 

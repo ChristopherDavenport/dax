@@ -110,5 +110,7 @@ func (s *Session) Reopen(ctx context.Context, id string) (*Session, error) {
 	if s.recorded {
 		s.own = false
 	}
+	// Its servers' events are watched once its sweep is done.
+	n.watchEvents(n.watchServers)
 	return n, nil
 }
