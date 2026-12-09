@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
 	"github.com/ChristopherDavenport/agenttool"
@@ -638,5 +639,43 @@ func TestASubscriptionIsOnTheRecordAsASource(t *testing.T) {
 	}
 	if last := recs[len(recs)-1]; last.ID != id || last.Consent != agenttool.ConsentConfig {
 		t.Errorf("the new started record = %+v", last)
+	}
+}
+
+// controlSeen is a model that notes whether each request's context
+// carries the kit's run context, then answers as echo does.
+type controlSeen struct {
+	gated
+	seen atomic.Int32
+	runs atomic.Int32
+}
+
+func (m *controlSeen) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	m.runs.Add(1)
+	if _, ok := agentkit.ControlFromContext(ctx); ok {
+		if _, ok := agentkit.QuestionsFromContext(ctx); ok {
+			m.seen.Add(1)
+		}
+	}
+	return m.gated.CreateStream(ctx, req, sink)
+}
+
+// A run an event starts is the kit's run, as a prompted one is: its
+// context carries the control and the questions' elicitor, so a call it
+// makes that asks reaches the person.
+func TestAnEventStartedRunHasTheKitsRunContext(t *testing.T) {
+	es := newEventServer(t)
+	model := &controlSeen{}
+	o := eventOptions(t, model, es)
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	waitCond(t, "the first poll", func() bool { return cursorSaved(o) })
+	es.emit(t, "dep-1", `{}`)
+	waitCond(t, "the run the event started", func() bool { return transcriptHas(s, "dep-1") && idle(s) })
+	if runs, seen := model.runs.Load(), model.seen.Load(); runs == 0 || seen != runs {
+		t.Errorf("%d of %d model calls had the kit's run context", seen, runs)
 	}
 }

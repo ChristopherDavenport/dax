@@ -38,7 +38,11 @@ func (s *Session) watchEvents(servers []MCPServer) {
 	for _, m := range s.Kit.MCPServers() {
 		remotes[m.Remote.Name("")] = m.Remote
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	// A run an event starts takes its values from the watch's context
+	// (agentturn: the producer's base), so it is the kit's run context:
+	// the control, the questions' elicitor, the kept outputs, the
+	// recorder and the session's id, as a prompted run has.
+	ctx, cancel := context.WithCancel(s.ctl.RunContext(context.Background()))
 	w := &watching{cancel: cancel}
 	s.watching = w
 	// A run an event started ends with the session (stopWatching).
