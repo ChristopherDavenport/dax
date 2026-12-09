@@ -210,3 +210,27 @@ func (s *Session) Image(ctx context.Context, path string) (*openresponses.InputI
 	}
 	return &openresponses.InputImage{ImageURL: tool.ImageURL(mt, data)}, nil
 }
+
+// ImageData is an image the person gave dax as bytes, not as a file of
+// any workspace (the clipboard's, @clipboard in a line they type), as a
+// part of their message: a PNG, JPEG, GIF or WebP of at most
+// tool.MaxImageBytes, by its bytes. It is refused for a model whose
+// vendor does not say it takes images.
+func (s *Session) ImageData(ctx context.Context, data []byte) (*openresponses.InputImage, error) {
+	if !s.takesImages(ctx) {
+		return nil, errors.New(strings.Trim(noImage(s.Model()), "[]"))
+	}
+	if len(data) > tool.MaxImageBytes {
+		return nil, fmt.Errorf("the image is %d bytes; one attached is at most %d", len(data), tool.MaxImageBytes)
+	}
+	if len(data) == 0 {
+		// ImageType judges no data by the name alone.
+		return nil, errors.New("the image is empty")
+	}
+	for _, name := range []string{"x.png", "x.jpg", "x.gif", "x.webp"} {
+		if mt := tool.ImageType(name, data); mt != "" {
+			return &openresponses.InputImage{ImageURL: tool.ImageURL(mt, data)}, nil
+		}
+	}
+	return nil, errors.New("not a PNG, JPEG, GIF or WebP image")
+}

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ChristopherDavenport/agentconsole/console"
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentturn"
@@ -17,6 +18,7 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/ext/skills"
+	"github.com/ChristopherDavenport/dax/internal/clipboard"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
 )
@@ -546,6 +548,43 @@ type imager interface {
 	Image(ctx context.Context, path string) (*openresponses.InputImage, error)
 }
 
+// dataImager is what a pasted image asks of the session's controls:
+// the session's own (agent.Session.ImageData), which checks the bytes
+// and the model; dax attach offers none.
+type dataImager interface {
+	ImageData(ctx context.Context, data []byte) (*openresponses.InputImage, error)
+}
+
+// readClipboard reads the clipboard's image; a test replaces it.
+var readClipboard = clipboard.Image
+
+// pasteImage is the terminal client's paste of an image
+// (console.WithPasteAttachment): the image the clipboard of this
+// machine, the front's, holds, checked by the session as one it may
+// send. A clipboard with no image, or none dax can read here, is no
+// attachment, and the client pastes its text. nil for controls that
+// take no image as bytes (dax attach).
+func pasteImage(ctl agent.Controls) func(context.Context) (console.Attachment, bool, error) {
+	di, ok := ctl.(dataImager)
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context) (console.Attachment, bool, error) {
+		data, err := readClipboard(ctx)
+		if errors.Is(err, clipboard.ErrNoImage) || errors.Is(err, clipboard.ErrNoReader) {
+			return console.Attachment{}, false, nil
+		}
+		if err != nil {
+			return console.Attachment{}, false, fmt.Errorf("reading the clipboard: %w", err)
+		}
+		img, err := di.ImageData(ctx, data)
+		if err != nil {
+			return console.Attachment{}, false, err
+		}
+		return console.Attachment{Kind: "image", Part: img}, true, nil
+	}
+}
+
 // mentioner is what an @ mention asks of the session's controls: the
 // session's own (agent.Session.MCPMentions and MCPResources), which hold
 // its servers; dax attach offers none, and its lines go as typed.
@@ -563,8 +602,14 @@ type mentionNamer interface {
 // typedItems is what a line the person typed sends: the line, their
 // words, and after it each MCP resource it mentions (@server:uri),
 // attached once, marked as the server's text.
-func typedItems(ctx context.Context, ctl agent.Controls, text string) ([]openresponses.Item, error) {
+// content, when not nil, is the message's content as the terminal
+// client made it, text with the images pasted at their place
+// (console.Line.Content); text is the line's text either way.
+func typedItems(ctx context.Context, ctl agent.Controls, text string, content openresponses.Contents) ([]openresponses.Item, error) {
 	msg := openresponses.UserText(text)
+	if content != nil {
+		msg = openresponses.UserMessage(content...)
+	}
 	// The images it names (@path.png, the workspace's files), each once,
 	// attached to the person's message: theirs, as the line is.
 	// A word naming a server's resource (@server:x.png) is the server's.

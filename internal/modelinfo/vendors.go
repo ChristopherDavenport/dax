@@ -80,7 +80,9 @@ func (d geminiDescriber) Describe(ctx context.Context, model string) (Info, erro
 	if err != nil {
 		return Info{}, err
 	}
-	info := Info{Source: "gemini", Reasons: No, Efforts: noReasoning, ContextWindow: int64(m.InputTokenLimit), MaxOutput: int64(m.OutputTokenLimit)}
+	// models.get names no input modalities; every Gemini model that
+	// generates content takes images.
+	info := Info{Source: "gemini", Reasons: No, Efforts: noReasoning, Images: Yes, ContextWindow: int64(m.InputTokenLimit), MaxOutput: int64(m.OutputTokenLimit)}
 	if m.Thinking {
 		info.Reasons, info.Efforts = Yes, nil
 	}

@@ -5,6 +5,25 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: paste images into the terminal client. A paste of an image the
+  clipboard holds (Ctrl-V, Alt-V for Windows Terminal, the paste chord)
+  puts `[image #1]` in the line at the cursor, and each further paste
+  the next; the line sends each image just after its reference. The
+  clipboard is read on the machine you type on (`powershell.exe` under
+  WSL and on Windows, `wl-paste`, `xclip`, `osascript`), never a
+  workspace file, and the image is checked as an `@path.png` one is:
+  type, size and whether the model takes images.
+- Fixed: the claude-cli and Gemini providers' models take images. Their
+  descriptions never said so, so an image (a `read`'s, an `@path.png`)
+  was said, not shown, to every model they serve.
+- Changed: `agent.Session.ImageData`, an image given as bytes as a part
+  of the person's message, checked as `Session.Image` checks a file.
+- Dependencies: agentconsole v0.0.35, which pastes an image as
+  `[image #n]` (`console.WithPasteAttachment`, `console.Line.Content`)
+  and shows a message's images under it.
+
 ## v0.0.63 - 2026-12-08
 
 - Fixed: dax-coding's instructions told the model to wait for a

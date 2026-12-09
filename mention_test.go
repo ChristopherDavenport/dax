@@ -49,14 +49,14 @@ func (f *fakeMentions) MCPMentions(_ context.Context, text string) (openresponse
 func TestATypedLineCarriesItsMentions(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeMentions{}
-	items, err := typedItems(ctx, f, "see @team:file:///notes.txt")
+	items, err := typedItems(ctx, f, "see @team:file:///notes.txt", nil)
 	if err != nil || len(items) != 2 {
 		t.Fatalf("items %v, err %v", items, err)
 	}
-	if _, err := typedItems(ctx, f, "@broken:x"); err == nil || strings.Contains(err.Error(), "\x1b") {
+	if _, err := typedItems(ctx, f, "@broken:x", nil); err == nil || strings.Contains(err.Error(), "\x1b") {
 		t.Errorf("a failed read: %q", err)
 	}
-	if items, _ := typedItems(ctx, &fakeControls{}, "see @team:file:///notes.txt"); len(items) != 1 {
+	if items, _ := typedItems(ctx, &fakeControls{}, "see @team:file:///notes.txt", nil); len(items) != 1 {
 		t.Errorf("over attach %d items", len(items))
 	}
 	// The terminal client's submit sends the same.

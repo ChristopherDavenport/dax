@@ -245,7 +245,7 @@ func TestGemini(t *testing.T) {
 	d := Gemini(client.Models)
 	ctx := context.Background()
 	info, err := d.Describe(ctx, "gemini-thinks")
-	if err != nil || info.Reasons != Yes || info.Efforts != nil || info.ContextWindow != 1048576 || info.MaxOutput != 65536 || info.Source != "gemini" {
+	if err != nil || info.Reasons != Yes || info.Efforts != nil || info.ContextWindow != 1048576 || info.MaxOutput != 65536 || info.Source != "gemini" || info.Images != Yes {
 		t.Errorf("thinking model: %+v %v", info, err)
 	}
 	info, err = d.Describe(ctx, "gemini-flat")
