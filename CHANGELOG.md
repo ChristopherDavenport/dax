@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.63 - 2026-12-08
 
 - Fixed: dax-coding's instructions told the model to wait for a
   background command with the background tool's `wait`, which the tool
