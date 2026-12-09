@@ -5,6 +5,13 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: dax-coding's instructions told the model to wait for a
+  background command with the background tool's `wait`, which the tool
+  no longer offers under tasks. They now say its end arrives by itself,
+  and to call `task_wait` only when the next step needs the end.
+
 ## v0.0.62 - 2026-12-07
 
 - Added: the task tools, from a new default extension, dax-tasks
