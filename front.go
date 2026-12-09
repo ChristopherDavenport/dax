@@ -1315,6 +1315,12 @@ func exitNow(code int) {
 // osExit is os.Exit, which a test replaces.
 var osExit = os.Exit
 
+// strandedTicks is how many idle looks, 200ms apart, awaitTasks gives
+// input queued with no task left and no run going before it returns,
+// leaving the input on the record for a resume: a delivery starts no
+// run (agenttool RFC 0002), and nothing else would in a one-shot run.
+const strandedTicks = 5
+
 // awaitTasks keeps a one-shot run open while the tasks it started are
 // in motion (agenttool RFC 0002, The harness's part,
 // step 7): -p closes the session when it returns, which would cancel them
@@ -1323,7 +1329,9 @@ var osExit = os.Exit
 // the last run's end is the one -p reports. It stops waiting at ctx's
 // end (--timeout) or on an interrupt, and the close then cancels what
 // is left. The agent is idle only when seen so twice, 200ms apart: a
-// task leaves the list just before its late result starts a run.
+// task leaves the list just before its late result starts a run. Input
+// still queued then, which no run will take, holds it strandedTicks
+// looks at most.
 func awaitTasks(ctx context.Context, t agentturn.Control, rules agent.Rules, end *agentturn.RunEnd) (*agentturn.RunEnd, error) {
 	ag, ok := t.(interface{ Agent() *agentturn.Agent })
 	if !ok || ag.Agent() == nil {
@@ -1344,8 +1352,13 @@ func awaitTasks(ctx context.Context, t agentturn.Control, rules agent.Rules, end
 	idle := 0
 	for {
 		st := t.State()
-		if len(ag.Agent().Tasks()) == 0 && !st.Running && st.Steering+st.FollowUps == 0 {
-			if idle++; idle == 2 {
+		if len(ag.Agent().Tasks()) == 0 && !st.Running {
+			// Input queued with nothing to take it (a delivery, which
+			// starts no run) is left on the record for a resume, once it
+			// has stayed so long that no late result is about to start
+			// the run that would.
+			idle++
+			if queued := st.Steering + st.FollowUps; queued == 0 && idle >= 2 || idle >= strandedTicks {
 				return end, nil
 			}
 		} else {

@@ -43,6 +43,10 @@ versions may break flags and the config file.
   `source`, consent `config`), started before its first event and ended
   by any path. A resumed session ends what the process before left open
   as lost, in one sweep, before it watches any server.
+- Fixed: `dax -p` no longer waits on input queued with nothing to take
+  it (a delivery, which now starts no run): once no task is left and no
+  run goes, it returns after about a second, leaving the input on the
+  record for a resume.
 - Changed: an MCP subscription's cursor in `~/.dax/mcp-events.json` is
   kept under the source's id, and read from the old key until a cursor
   is saved under the new one, so an upgrade resumes where it left off.
