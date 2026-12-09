@@ -62,17 +62,13 @@ type Listening struct {
 	// Tasks is the agent's tasks still running: background processes
 	// and sub-agents run as tasks among them.
 	Tasks int
-	// Processes is the background work in motion that runs as no task
-	// (extension.Moving.Task false): a process started where the
-	// harness takes no tasks.
-	Processes int
 	// Sources is the watched sources whose started record carries a
 	// consent, whose events may start a run.
 	Sources int
 }
 
 // Total is all that l counts.
-func (l Listening) Total() int { return l.Tasks + l.Processes + l.Sources }
+func (l Listening) Total() int { return l.Tasks + l.Sources }
 
 // Listening is what may start a run of the session's now (Listening):
 // what herdr's idle report and the status line's bg segment count.
@@ -86,11 +82,9 @@ func (s *Session) Listening() Listening {
 			}
 		}
 	}
-	for _, m := range s.InMotion() {
-		if !m.Task {
-			l.Processes++
-		}
-	}
+	// Background work that runs as no task (extension.Moving.Task
+	// false) is not counted: its end is delivered for the next run and
+	// starts none (deliver), so it cannot make the session listen.
 	return l
 }
 

@@ -50,9 +50,9 @@ type herdrSession interface {
 // herdrHost reports an interactive front's session to herdr, when dax
 // runs in a herdr pane: the agent's state (working while a run goes,
 // blocked while a permission or a question waits on the person, idle
-// otherwise, with "2 tasks, 1 source" while the session has open tasks,
-// background processes run as no task, or watched sources with consent:
-// what may start a run, agent.Session.Listening), the session's ID and the command that resumes it, so
+// otherwise, with "2 tasks, 1 source" while the session has open tasks
+// or watched sources with consent: what may start a run,
+// agent.Session.Listening), the session's ID and the command that resumes it, so
 // herdr reopens the session when it restores the pane after a restart,
 // and the pane's title (the session's name, else its first prompt).
 // It follows the front from session to session (/new, /resume), and
@@ -297,12 +297,10 @@ func herdrMessage(state herdr.State, message string, l agent.Listening) string {
 	for _, k := range []struct {
 		n    int
 		word string
-	}{{l.Tasks, "task"}, {l.Processes, "process"}, {l.Sources, "source"}} {
+	}{{l.Tasks, "task"}, {l.Sources, "source"}} {
 		switch {
 		case k.n == 1:
 			parts = append(parts, "1 "+k.word)
-		case k.n > 1 && k.word == "process":
-			parts = append(parts, strconv.Itoa(k.n)+" processes")
 		case k.n > 1:
 			parts = append(parts, strconv.Itoa(k.n)+" "+k.word+"s")
 		}

@@ -120,8 +120,8 @@ func (h *statusHost) modeSegment() console.Segment {
 }
 
 // backgroundSegment is the count of what may start a run of the
-// session's on its own (agent.Session.Listening: open tasks, background
-// processes run as no task, watched sources with consent): "bg 3",
+// session's on its own (agent.Session.Listening: open tasks and
+// watched sources with consent): "bg 3",
 // cyan unless the config colors it, and nothing when none is.
 func (h *statusHost) backgroundSegment() console.Segment {
 	n := h.sess.Listening().Total()

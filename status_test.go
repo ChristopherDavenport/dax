@@ -159,7 +159,7 @@ func TestTheTUIStatusLineShowsGitAndTheExecutor(t *testing.T) {
 	}
 }
 
-// The background segment counts what may start a run (tasks, processes
+// The background segment counts what may start a run (tasks
 // run as no task, watched sources with consent), is hidden at zero, takes the config's color over its own,
 // and the line is redrawn when the count changes between events.
 func TestTheBackgroundSegmentCountsWhatMayStartARun(t *testing.T) {
@@ -184,7 +184,7 @@ func TestTheBackgroundSegmentCountsWhatMayStartARun(t *testing.T) {
 	case <-l.Updates:
 	default:
 	}
-	sess.setListening(agent.Listening{Tasks: 1, Processes: 1, Sources: 1})
+	sess.setListening(agent.Listening{Tasks: 2, Sources: 1})
 	select {
 	case <-l.Updates:
 	case <-time.After(5 * time.Second):

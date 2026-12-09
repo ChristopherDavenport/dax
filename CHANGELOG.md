@@ -30,13 +30,14 @@ versions may break flags and the config file.
   process's exit notice is sent after its ended record. Processes run as
   tasks (the default) still wake the session when they end.
 - Changed: herdr's idle message and the status line's `bg` segment count
-  what may start a run, as the record declares it: open tasks,
-  background processes run as no task, and watched sources with
-  consent. herdr reads, for example, "2 tasks, 1 source" in place of
-  "N in background"; `bg 3` is their total. New `agent.Session.Listening`
-  gives the counts, and `extension.Moving.Task` (with
-  `tool.ProcessInfo.Task`) marks work run as a task so it is counted
-  once. The model's background note still lists all work in motion.
+  what may start a run, as the record declares it: open tasks and
+  watched sources with consent. herdr reads, for example, "2 tasks, 1
+  source" in place of "N in background"; `bg 3` is their total. A
+  process run as no task is not counted, since its end no longer starts
+  a run. New `agent.Session.Listening` gives the counts, and
+  `extension.Moving.Task` (with `tool.ProcessInfo.Task`) marks work run
+  as a task. The model's background note still lists all work in
+  motion.
 - Added: each MCP event subscription is declared in the session's record
   as a watched source (an `agenttool.background` record of kind
   `source`, consent `config`), started before its first event and ended
