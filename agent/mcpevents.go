@@ -197,17 +197,6 @@ func untrustedItem(trig agentturn.Trigger, text string) (openresponses.Item, err
 
 func warnf(format string, args ...any) { fmt.Fprintf(warnings{}, "dax: "+format+"\n", args...) }
 
-func sleepCtx(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
 // fileCursors keeps the polled subscriptions' cursors in a private
 // file, mcp-events.json under the user's directory, as mcp-tokens.json
 // keeps grants: read and replaced whole on each change, under a lock on
