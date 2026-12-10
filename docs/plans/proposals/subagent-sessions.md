@@ -63,7 +63,7 @@ parent's context is a fork whose header also carries `spawned_by`"
 RFC 0001's `subsession` link check compares only `parent_session` and
 `spawned_by`, so a `base` does not disturb it.
 
-## Decisions (the user, 2026-12-09)
+## Decisions (the user, 2026-12-09 and 2026-12-10)
 
 - **No change to the file format.** A child's file holds what its model
   and harness saw; the store keeps the prefix once. cas already does
@@ -76,6 +76,12 @@ RFC 0001's `subsession` link check compares only `parent_session` and
 - **`model` and `context` are independent**; `context` is `fresh` or
   `inherit` (`fork` accepted as a synonym for one release, since
   recorded sessions replay).
+- After the prototype (2026-12-10):
+  - **A fresh child's retry stays as it is**, a second root in the
+    one session. Only a fork gets a session an attempt.
+  - **A same-model inheriting child keeps the parent's tool list**,
+    and is held by the policy (section 2).
+  - **A redacted child is published after its parent** (section 8).
 
 ## What the prototype showed (2026-12-10)
 
@@ -288,6 +294,47 @@ call. The kit renders the memory block for each request, so the first
 kind takes the parent's instruction parts as they are at the anchor and
 loses the cache when one of them changes, as the parent does.
 
+**Can a child's tools change as a suffix, as delayed loading does?**
+(Asked 2026-12-10.) Not with what is built, and never for taking a
+tool away.
+
+- **Delayed loading is not a suffix on Claude today.** `tool_search`
+  appends the loaded tool to the request's tool list
+  (`agentkit/toolsearch.go:67-71`, which says the cached prefix
+  holds). On Claude the tool list is the start of the request, before
+  the instructions and the messages, so the append rewrites
+  everything. The record shows it: the three loads in the recorded
+  sessions each read nothing from the cache on the next request and
+  wrote the whole context again (26.8k, 24.4k and 83.9k tokens, the
+  last at Opus's 1-hour write price about $0.67). The held server's
+  instructions join the instructions at the same request, which alone
+  would lose the messages.
+- **The Messages API has the real thing**: a tool sent with
+  `defer_loading: true` is in the list from the first request and out
+  of the context, and enters it where a tool result carries a
+  `tool_reference` block naming it. The list never changes, and a
+  load is a block at the end of the conversation. The SDK the
+  anthropic provider pins has both; the provider sends neither. That
+  is a change to open-responses (a deferred tool, a reference in a
+  call's output), the anthropic provider and agentkit's `tool_search`,
+  and it pays for itself in the main conversation, sub-agents or not.
+  It gets a proposal of its own. The claude-cli provider cannot do
+  it: the CLI builds the request.
+- **For a child it gives adding, not removing.** With it, a child
+  could be given a tool its parent never loaded, at the cache's price
+  of one block. What an inheriting child needs is the opposite, fewer
+  tools than its parent, and whatever is in the prefix, listed or
+  loaded before the anchor, is the child's context too. No provider
+  takes a removal after the fact. What stands for one, in suffix
+  position, is what was decided: the policy refuses the call, and the
+  brief, the child's first message, names the tools that are not its
+  own.
+- So the decision stands and nothing in this proposal waits on native
+  deferral. The two meet in one place: once the parent's rarely used
+  tools are deferred, an inheriting child's context holds only those
+  the parent had loaded by the anchor, and the list the policy has to
+  refuse from is shorter.
+
 ### 3. The grant
 
 | grant | recorded in the child | bounded by | enforced by |
@@ -430,17 +477,14 @@ It gets a proposal of its own if the need comes.
 
 ## Open questions
 
-1. **Retries of a fresh child**: per-attempt sessions too, as the RFC
-   recommends, or leave them appending a root as today. Recommended:
-   leave them. A second attempt is rare (a cut-off call is restored),
-   and a fresh child's second root breaks nothing.
-2. **A same-model child keeping the parent's tools**: is the policy
-   enough to hold it, or must its tool list be cut even at the cache's
-   cost? Measured: cutting two tools re-writes the whole prefix (62.6k
-   tokens written against 402). Recommended: keep the list and hold
-   the child by the policy, for a child on the parent's model only;
-   every other child has its own list. With recursion (section 5)
-   `task` and `explore` are a child's anyway, and what is left to
-   refuse is dax-tasks', `skill` and `tool_search`.
-3. **A redacted child**: published after its parent (recommended), or
-   flattened into entries of its own.
+None of the three this section held is open: a fresh child's retry, a
+same-model child's tools and a redacted child are decided (Decisions).
+
+1. **Native deferral of tools on Claude** (section 2): its own
+   proposal, and when. It is independent of this one; its saving is
+   in every session that loads a tool.
+2. **The sub-agents' cache TTL on the anthropic provider**: whether a
+   request asking for five minutes reads the main conversation's
+   1-hour entry (What the prototype showed, 3). To measure with a key
+   before `inherit` ships, since it decides whether a same-model child
+   uses the main streamer.
