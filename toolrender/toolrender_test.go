@@ -221,6 +221,19 @@ func TestASubAgentShowsItsBriefAndTheStartOfItsReport(t *testing.T) {
 	if got, want := head(rs["task"], c), "Rename Steer to Nudge in internal/agent. (fork, main model)"; got != want {
 		t.Errorf("head: %q, want %q", got, want)
 	}
+	// A model the call names by its id is shown, on either tool; the
+	// roles' default is not.
+	for args, want := range map[string]string{
+		`{"input":"Review the diff.","model":"claude-opus-9"}`:                   "Review the diff. (model claude-opus-9)",
+		`{"input":"Review the diff.","model":"subagent"}`:                        "Review the diff.",
+		`{"input":"Review the diff.","model":"` + strings.Repeat("m", 60) + `"}`: "Review the diff. (model " + strings.Repeat("m", 39) + "…)",
+	} {
+		for _, name := range []string{"task", "explore"} {
+			if got := head(rs[name], view.Call{Name: name, State: view.CallRunning, Args: args}); got != want {
+				t.Errorf("%s head for %s: %q, want %q", name, args, got, want)
+			}
+		}
+	}
 	if got := drawn(rs["task"].Body(c, false)); got != nil {
 		t.Errorf("a running task has a body: %q", got)
 	}

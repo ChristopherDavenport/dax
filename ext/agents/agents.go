@@ -70,16 +70,23 @@ const delegation = "Your context lasts the whole session; spend it on decisions,
 // New is dax-agents. Its rules allow starting either sub-agent, since
 // starting one does nothing of itself: every call the sub-agent makes
 // is decided by the session's policy, so a task's writes and commands
-// ask as the main agent's do.
+// ask as the main agent's do. Starting one on a model that is not one
+// of the session's two asks (ModelCall, model.go), since it can raise
+// what the session spends.
 func New(o Options) extension.Extension {
 	return extension.Extension{
-		Name:         Name,
-		Owns:         []string{"explore", "task"},
-		Policy:       policy.Rules{Allow: []string{"explore", "task"}},
+		Name:     Name,
+		Owns:     []string{"explore", "task", ModelCall},
+		Policy:   policy.Rules{Allow: []string{"explore", "task"}, Ask: []string{ModelCall}},
+		Matchers: extension.FixedMatchers(modelMatchers()),
+		// A user's allow of a model by name is how the ask is lifted:
+		// task_model(claude-opus-*).
+		Lifts:        []string{ModelCall},
 		Instructions: delegation,
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			ctx := context.Background()
 			bg := newBackgrounds()
+			bg.facts = o.facts(env)
 			env.WrapOwned(bg.wrap)
 			env.InMotion(bg.moving)
 			// A call the session's policy asks about inside a
@@ -141,11 +148,12 @@ func (o Options) explore(ctx context.Context, env extension.Env) agentturn.Confi
 		names[i] = t.Name()
 	}
 	model, think := o.now(env)
+	main, _ := env.Live()
 	return agentturn.Config{
 		Name: "explore",
 		Description: "Delegate a read-only investigation of the project to a sub-agent. " +
 			"Give it one clear question; it reads files and runs read-only commands and returns a written answer. " +
-			"Use it for broad searches so their output stays out of this conversation.",
+			"Use it for broad searches so their output stays out of this conversation." + spelled(main, model),
 		Model:     env.SubagentModel(),
 		ModelName: model,
 		Instructions: "You are a read-only explorer working in " + env.ToolEnv().Workspace.Root() + ". Answer the question using the " + list(names) + " tools; " +
@@ -161,12 +169,23 @@ func (o Options) explore(ctx context.Context, env extension.Env) agentturn.Confi
 	}
 }
 
-// exploreCall is one explore call: the sub-agent model and the effort
-// in force now, and the question.
-func (o Options) exploreCall(env extension.Env) func(context.Context, childagent.Input, agentturn.Transcript, agentturn.Config) (agentturn.Config, openresponses.Items, error) {
-	return func(ctx context.Context, in childagent.Input, _ agentturn.Transcript, cfg agentturn.Config) (agentturn.Config, openresponses.Items, error) {
-		model, think := o.now(env)
-		return call(ctx, env, cfg, model, think), openresponses.Items{openresponses.UserText(in.Input)}, nil
+// exploreArgs are the explore tool's arguments. Model's description is
+// taskArgs' (a struct tag is a literal; a test holds the two equal).
+type exploreArgs struct {
+	Input string `json:"input" desc:"The task or question for the agent"`
+	Model string `json:"model,omitempty" desc:"subagent (default): the faster, cheaper sub-agent model. main: the model running this conversation, for work that needs it. Or a model id as the provider spells it, for work that wants another model, such as a review by one; an id the user has not allowed asks them first"`
+}
+
+// exploreCall is one explore call: the model it names, the sub-agent
+// model when it names none, with the effort in force now, and the
+// question.
+func (o Options) exploreCall(env extension.Env) func(context.Context, exploreArgs, agentturn.Transcript, agentturn.Config) (agentturn.Config, openresponses.Items, error) {
+	return func(ctx context.Context, in exploreArgs, _ agentturn.Transcript, cfg agentturn.Config) (agentturn.Config, openresponses.Items, error) {
+		cfg, err := o.pick(ctx, env, cfg, in.Model)
+		if err != nil {
+			return cfg, nil, err
+		}
+		return cfg, openresponses.Items{openresponses.UserText(in.Input)}, nil
 	}
 }
 

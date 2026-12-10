@@ -60,6 +60,27 @@ versions may break flags and the config file.
   `SetSubagentModel`, which an implementation of it must add.
   `agents.Options.Model` is now the sub-agents' model only when the
   session names none.
+- Added: `task` and `explore` take any model. `model` is `subagent`
+  (the default), `main`, or a model id as the provider spells it, where
+  `task` took the two roles alone and `explore` took no model; each
+  tool's description names the session's configured models, as examples
+  of the provider's spelling. An id the provider does not know fails
+  the sub-agent's first request with the provider's error.
+- Added: a sub-agent call naming a model that is not one of the
+  session's two asks first, whatever the fallback, since it can raise
+  what the session spends. The call claims a `task_model` call of that
+  id (a facts claim), dax-agents' rules ask about it, and a rule of
+  yours allows a model by name: `"allow": ["task_model(claude-opus-*)"]`.
+  A background call is asked about before it starts, in the main
+  agent's run.
+- Added: under `--max-cost`, a sub-agent call naming a model the
+  pricing file does not price is refused before it starts, with the
+  price error, where one call to an unpriced model stopped every later
+  call of the session.
+- Changed: `extension.Env` gains `Priced`, the cost limit's check of a
+  model before a call to it starts; `ext/agents` exports `ModelCall`,
+  the name its rules ask about. dax-agents now owns `task_model`, so
+  no other extension may name a tool that.
 
 ## v0.0.66 - 2026-12-08
 
