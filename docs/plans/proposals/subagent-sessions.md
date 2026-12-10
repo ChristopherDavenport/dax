@@ -124,11 +124,15 @@ put it in force; the config and flags give only a new session's model.
   stay on it. The mode switch records `dax:mode_model` (the model it
   replaced) as a `custom` entry, and resume reads it back: in plan mode,
   `before` is restored; outside it, the recorded model is the leaf's.
-- **The other paths say what they do.** A2A peers open through
-  `session.Resume` directly (`agent/peers.go:107-108`) and take the
-  recorded model the same way, in one helper the three paths share.
-  ACP `session/load` goes through `Reopen` (`acp.go:285`) and needs
-  nothing more. `/resume` is `Reopen`.
+- **The other paths say what they do.** ACP `session/load` goes
+  through `Reopen` (`acp.go:285`) and needs nothing more. `/resume` is
+  `Reopen`. An outside A2A caller's conversation opens through
+  `session.Resume` directly (`agent/peers.go:107-108`), but its model
+  is not the recorded one: `PeerConfig` (`agent/peers.go:50`) gives
+  every task the served session's live config, so the person serving
+  decides the model and each conversation's `config` records what it
+  ran. That stays (the caller has no say in the model); a peer dax
+  creates is section 10's and runs the model it was created with.
 - `names_test.go:45` flips: the resumed session runs the model it
   recorded, not "the live other". New tests: a plan-mode session
   resumed in and out of plan mode; a peer's resume.
@@ -410,6 +414,74 @@ All of this ships before any inheriting child is written.
   Today's copies carry a similar exposure; the inheriting child makes it
   the whole path.
 
+### 10. One contract, two placements: in process and A2A
+
+Should every sub-agent be an A2A agent? No: every sub-agent is the
+**same contract** (anchor, grant, join), and A2A is its remote
+placement, as in-process is its local one. It is the arrangement the
+plan already has for every part: an interface whose in-process
+implementation is the bypass (`docs/plans/README.md`, The model), as
+`internal/executor` has `InProcess` and `Remote`. agentturn already
+pairs the two: `tools/a2a`'s `TaskInfo` is "the counterpart of
+tools/agent's ChildInfo" (`agentturn/tools/a2a/a2a.go:64-65`).
+
+**Why not A2A for all.**
+
+- **`inherit` needs a shared store.** A2A carries a request and an
+  answer, not a conversation, lossy by design. An inheriting child reads
+  the parent's path from the store; over A2A the conversation would have
+  to be sent, across a trust boundary redaction would then guard.
+- **Questions change authority.** An in-process child's calls are the
+  parent's policy's (`ChildPolicy`) and its questions the parent's, one
+  session. A callee decides under its own policy, and reaching the
+  caller needs escalation (`--a2a-escalate`).
+- **Tasks and events.** A callee is a root with tasks of its own; in
+  process, section 5's rule holds by construction
+  (`agentturn/run.go:3039-3050`).
+- **Cost.** The meter sees an in-process child's calls as they go out
+  and can stop it; a remote child's spend arrives after the fact,
+  through its record.
+- **Overhead.** A process, a token, a card fetch and HTTP per call, and
+  the workspace's write lock (`Update`) across processes, for what is
+  often a short read-only question.
+
+**What A2A gives that in process cannot.** A child elsewhere: another
+machine, a box, a workspace host, another provider, an agent someone
+else runs; isolation; and a lifetime that outlives the call (the `peer`
+relation). And a model the session's provider cannot reach: the
+`profile:model` case (Decisions) is a created peer.
+
+**Creating a peer.** Today dax only calls peers the user's config names
+(`ext/a2a`, `Remote`, `ext/a2a/a2a.go:75-90`); the tool takes `input`
+alone (`agentturn/tools/a2a/a2a.go:60`) and the callee runs the served
+session's live model (`PeerConfig`). The proposal: dax may create a
+peer, and a created peer's model is controlled as a sub-agent's is.
+
+- **The grant is a value that travels.** Model, sub-agent model, tools,
+  turns, cost, time: in process it becomes the child's `config` and
+  `dax:` header members (section 4); for a created peer, the peer's
+  start configuration and limits, so the peer enforces them itself. One
+  type, two applications.
+- **A placement argument** beside `model` and `context`: `placement:
+  local` (the default) or `peer`. `peer` creates a peer, a `dax serve
+  --a2a` with a generated token and a configuration dax writes from the
+  grant, and calls it through `tools/a2a`. `context: inherit` with
+  `peer` is refused unless the peer shares the caller's store.
+- **The created peer's model is the one it was created with**, recorded
+  in its sessions and winning on its resume (section 1's rule on its
+  side), not the live model of a served session: `PeerConfig` gains a
+  fixed configuration for a peer started from a grant.
+- **Its policy is no wider than its creator's**: the extensions and
+  rules the grant names, a subset of the creator's; its asks escalate
+  to the creator (`--a2a-escalate`), where the creator's policy and
+  person answer.
+- **The join is the same**: the call's output and a link, `subsession`
+  (the peer ends when the call's work does) or `peer` (it outlives the
+  call, and is the root's, never a child's). Its cost is counted through
+  its record, linked as a subsession's is (section 8).
+- **Creating a peer always asks.** It starts a process and may reach a
+  host; no shipped rule allows it.
+
 ## Changes by repository
 
 | Repository | Change |
@@ -420,7 +492,8 @@ All of this ships before any inheriting child is written.
 | agentkit | `WithChildAgent` supplies the hook and restores through `childRecord`; manual |
 | agentconsole | the child view draws the child's own path, the prefix one row |
 | agentredact | a child with a base is published after its parent, or flattened |
-| dax | sections 1-7 and the meter (8): recorded model wins on every resume path, plan mode's restore target recorded; `dax:subagent_model`; `Env` live sub-agent model; `/model subagent`; listing and any id with a claim and a per-call price; `model`/`context`/grant arguments; the Kit-tool capability and depth; `taskCall` inherits; README config table and CHANGELOG |
+| dax | sections 1-7 and the meter (8): recorded model wins on every resume path, plan mode's restore target recorded; `dax:subagent_model`; `Env` live sub-agent model; `/model subagent`; listing and any id with a claim and a per-call price; `model`/`context`/grant arguments; the Kit-tool capability and depth; `taskCall` inherits; README config table and CHANGELOG. Section 10: the grant as one type; `placement: peer` creating a `dax serve --a2a` from a grant; `PeerConfig` fixed for a created peer |
+| agentturn (10) | `tools/a2a` and `front/a2a`: whatever a created peer needs to receive its grant that a start configuration cannot carry (none, if the grant is the peer's config) |
 
 ## Order
 
@@ -439,6 +512,10 @@ All of this ships before any inheriting child is written.
 6. **dax**: the meter counts a child's own entries; `context: inherit`;
    the grant; the Kit-tool capability and recursion with its depth.
 7. The explore measurement, then its fate.
+8. **dax 10**: created peers, `placement: peer`, the grant applied as
+   a peer's configuration. It needs the grant type (step 6) and not the
+   in-process fork; it can follow step 2 if the remote model is wanted
+   sooner.
 
 ## Open questions
 
@@ -451,3 +528,9 @@ All of this ships before any inheriting child is written.
    child until the hold is settled?
 4. **A redacted child**: published after its parent, or flattened
    always.
+5. **Where a created peer runs first**: a local process, a box, or a
+   workspace host.
+6. **A created peer's store**: ours (so `inherit` and cost counting
+   work as in process), or its own, published to us over RFC 0003.
+7. **Creating a peer**: `placement: peer` on `task`, or a tool of its
+   own in `ext/a2a`.
