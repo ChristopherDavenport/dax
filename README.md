@@ -305,7 +305,18 @@ sub-agent model, recorded as a child session:
     must be complete; `fork` also sees the conversation so far, for a
     task that depends on what was said or decided in it.
   - `model`: `subagent` (the default) runs the sub-agent model; `main`
-    runs the main model, for a task that needs it.
+    runs the main model, for a task that needs it; or a model id as
+    your provider spells it, for work that wants another model, a
+    review by one say. `explore` takes `model` too. A call naming a
+    model that is not one of the session's two **asks you first**,
+    since it can raise what the session spends, and the question names
+    the model; a rule of yours allows one by name:
+    `"allow": ["task_model(claude-opus-*)"]` (a glob over the id; a
+    bare `task_model` names no model and lifts nothing, and
+    `"deny": ["task_model"]` refuses every other model). An id the
+    provider does not know fails the sub-agent's first request with the
+    provider's own error. Under `--max-cost` a call naming a model the
+    pricing file does not price is refused before it starts.
   - `background`: `true` returns the call at once with an id and delivers
     the answer later, as a message that wakes the agent (a new run when
     it is idle, the run in flight when that will still take it). At most
@@ -1277,7 +1288,9 @@ the one whose rule decided it: `extension:dax-coding`, say):
   (dax-agents'), `skill` (dax-skills') and `memory_search`,
   `memory_read` and `conversation_search` (dax-memory's);
 - **asks**: `write`, `edit`, every other command, memory writes (`memory_insert` too), every
-  peer (dax-a2a's) and every MCP tool. `go test`, `go build`, `go vet` and `go list` ask: they run the
+  peer (dax-a2a's), every MCP tool, and a sub-agent on a model that is
+  not one of the session's two (`task_model`, dax-agents'; see
+  [Sub-agents](#sub-agents)). `go test`, `go build`, `go vet` and `go list` ask: they run the
   repository's code (a `TestMain`, cgo, a vet tool), so a hostile
   repository would run code as you on the model's say-so.
 
@@ -1740,7 +1753,7 @@ short body under it:
 | `bash` | `$` and the command's first line, its timeout if set; while it runs, how long it has run and its limit (`· 12s / 2m`) | how many lines it printed; a failure's exit status and last 3 lines | the whole output and the exit status |
 | `read` | the path and the lines it read (`a.go:120-199`), those asked for until it has, and the path alone for a whole file | what it read, numbered, when that is a part of the file of at most 20 lines; otherwise how many lines, with `whole file` when it read all of it | the output |
 | `grep`, `glob`, `ls` | the pattern or directory, where and how | the matches and files, the files or the entries counted | the output |
-| `explore`, `task` | the brief's first line, `fork` and `main model` when set, and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
+| `explore`, `task` | the brief's first line, `fork`, `main model` or `model <id>` when set, and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
 
 The code in a diff, in what a write wrote and in a short read is drawn in
 its language's colors, which the file's name says.

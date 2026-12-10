@@ -31,14 +31,15 @@ const forkDirective = "Everything above is the main agent's conversation, up to 
 // an exploration.
 const taskTurns = 40
 
-// taskArgs are the task tool's arguments. Context and Model are enums
-// of roles rather than model names, so the schema is the same whatever
-// the configuration names, and a call cannot name a model the user did
-// not configure.
+// taskArgs are the task tool's arguments. Context is an enum. Model is
+// a role, subagent or main, or a model id as the provider spells it:
+// the schema is the same whatever the configuration names, and a call
+// naming a model the user did not configure is asked about first
+// (model.go).
 type taskArgs struct {
 	Input   string `json:"input" desc:"The task. For a fresh context, the complete brief: the goal, the files involved, the conventions to follow and how to check the result"`
 	Context string `json:"context,omitempty" enum:"fresh,fork" desc:"fresh (default): the sub-agent sees only input. fork: it also sees this conversation so far; use it when the task depends on what was said or decided here and a brief would leave that out"`
-	Model   string `json:"model,omitempty" enum:"subagent,main" desc:"subagent (default): the faster, cheaper sub-agent model. main: the model running this conversation, for a task that needs it"`
+	Model   string `json:"model,omitempty" desc:"subagent (default): the faster, cheaper sub-agent model. main: the model running this conversation, for work that needs it. Or a model id as the provider spells it, for work that wants another model, such as a review by one; an id the user has not allowed asks them first"`
 }
 
 // task is the task sub-agent: a coding agent of its own, with every
@@ -65,13 +66,14 @@ type taskArgs struct {
 func (o Options) task(ctx context.Context, env extension.Env) agentturn.Config {
 	parts := []string{"You are a sub-agent of " + env.Name() + ". " + taskPreamble + " " + onlyYourTools, env.SystemPrompt(Name)}
 	model, think := o.now(env)
+	main, _ := env.Live()
 	return agentturn.Config{
 		Name: "task",
 		Description: "Start a sub-agent that carries out a coding task in this project: it reads, writes and edits " +
 			"files and runs commands under the same policy, then reports what it did. By default it starts fresh, " +
 			"seeing only input, and runs the sub-agent model, which suits a task you can brief completely. Several " +
 			"task calls in one turn run in parallel; give parallel tasks separate files. Review what a task reports " +
-			"before relying on it.",
+			"before relying on it." + spelled(main, model),
 		Model:           env.SubagentModel(),
 		ModelName:       model,
 		Instructions:    strings.Join(parts, "\n\n"),
@@ -93,15 +95,9 @@ func (o Options) taskCall(env extension.Env) func(context.Context, taskArgs, age
 		if strings.TrimSpace(a.Input) == "" {
 			return cfg, nil, errors.New("input is required: the task for the sub-agent")
 		}
-		sub, think := o.now(env)
-		main, _ := env.Live()
-		switch a.Model {
-		case "", "subagent":
-			cfg = call(ctx, env, cfg, sub, think)
-		case "main":
-			cfg = call(ctx, env, cfg, main, think)
-		default:
-			return cfg, nil, fmt.Errorf("model %q: want subagent or main", a.Model)
+		cfg, err := o.pick(ctx, env, cfg, a.Model)
+		if err != nil {
+			return cfg, nil, err
 		}
 		switch a.Context {
 		case "", "fresh":

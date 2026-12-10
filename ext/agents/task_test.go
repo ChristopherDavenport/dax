@@ -355,12 +355,13 @@ func TestATaskRecordsItsPolicyDecisions(t *testing.T) {
 	t.Fatal("no task session")
 }
 
-// The model may only name a role and a context the tool offers; anything
-// else is refused before a sub-agent starts, and the main agent sees
-// why.
+// The context may only name one the tool offers, and the model a role
+// or an id with no space in it, written once; anything else is refused
+// before a sub-agent starts, and the main agent sees why.
 func TestTaskArgumentsAreChecked(t *testing.T) {
 	for args, want := range map[string]string{
-		`{"input":"x","model":"gpt-9"}`:     `model "gpt-9": want subagent or main`,
+		`{"input":"x","model":"gpt 9"}`:     `model "gpt 9": want subagent, main or a model id`,
+		`{"input":"x","Model":"gpt-9"}`:     `argument "Model" is "model" in another case`,
 		`{"input":"x","context":"inherit"}`: `context "inherit": want fresh or fork`,
 		`{"input":"  "}`:                    "input is required",
 	} {

@@ -66,6 +66,10 @@ const backgroundDesc = "true: return at once with a task id and go on; the sub-a
 
 // backgrounds is one session's background sub-agents.
 type backgrounds struct {
+	// facts is the claim of a call of either tool (model.go), set
+	// before the tools are wrapped.
+	facts func(context.Context, json.RawMessage) (agenttool.Facts, error)
+
 	mu   sync.Mutex
 	jobs []*job
 	next int
@@ -225,8 +229,22 @@ func (d *dispatch) Replay(ctx context.Context, args json.RawMessage) agenttool.R
 
 func (d *dispatch) Annotations() agenttool.Annotations { return agenttool.AnnotationsOf(d.fg) }
 
+// Facts is the call's claim: the call itself and the model it names
+// when that is not one of the session's two (model.go).
+func (d *dispatch) Facts(ctx context.Context, args json.RawMessage) (agenttool.Facts, error) {
+	if d.b.facts == nil {
+		return agenttool.Facts{}, nil
+	}
+	return d.b.facts(ctx, args)
+}
+
 // Execute runs the call's child in the call, or as a task.
 func (d *dispatch) Execute(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+	// The claim refused a model key in another case; so does the run,
+	// whose decoder would take it for the model.
+	if _, err := modelOf(call.Args); err != nil {
+		return agenttool.Result{}, err
+	}
 	bg, rest := splitBackground(call.Args)
 	call.Args = rest
 	if _, takes := agenttool.TasksFrom(ctx); !bg || !takes {

@@ -59,7 +59,7 @@ func Renderers(dir string) toolview.Renderers {
 func SubAgents() toolview.Renderers {
 	return toolview.Renderers{
 		"task":    agentRenderer{props: []string{"input", "context", "model"}},
-		"explore": agentRenderer{props: []string{"input"}},
+		"explore": agentRenderer{props: []string{"input", "model"}},
 	}
 }
 
@@ -92,6 +92,8 @@ const (
 	lineRunes = 160
 	// headRunes is the most of a sub-agent's brief the head shows.
 	headRunes = 80
+	// modelRunes is the most of a model id a sub-agent's head shows.
+	modelRunes = 40
 )
 
 // args are a call's arguments as far as they have streamed: the
