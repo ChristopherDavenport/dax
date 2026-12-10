@@ -19,7 +19,8 @@ import (
 
 // #164: /name names the session and dax sessions list shows it; /resume lists this
 // project's sessions, newest first and named, and /resume <name> moves
-// the REPL to that session's head, over the live settings.
+// the REPL to that session's head, over the live settings, on the
+// model its record last ran.
 func TestTheREPLNamesAndResumesASession(t *testing.T) {
 	ctx := context.Background()
 	sess, dir := printSession(t, ctx, &steps{})
@@ -58,8 +59,10 @@ func TestTheREPLNamesAndResumesASession(t *testing.T) {
 	if cur.ID() != first {
 		t.Fatalf("resumed %s, want %s", cur.ID(), first)
 	}
-	if cur.Model() != "other" {
-		t.Errorf("model %q after /resume, want the live other", cur.Model())
+	// The resumed session goes on with the model its record last ran,
+	// not the one /model set in the session /resume was typed in.
+	if cur.Model() != "scripted" {
+		t.Errorf("model %q after /resume, want the recorded scripted", cur.Model())
 	}
 	words := wordsOf(t, cur)
 	if _, ok := words["the auth work"]; !ok {

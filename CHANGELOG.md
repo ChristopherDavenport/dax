@@ -5,6 +5,38 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: a resumed session runs the model its record last ran, where
+  it used to run the model the process was configured with. That holds
+  for `--resume`, `/resume` (which used to carry over the model of the
+  session it was typed in), an editor's `session/load`, `dax serve
+  --resume`, and a head moved to an entry (`continue-from`), which
+  takes the model in force at that entry. The `model` of a config file
+  gives a new session's model only. To change a resumed session's
+  model, change it again: `/model`, or `--model` on the command line
+  beside `--resume`, which wins over the record.
+- Changed: plan mode's model no longer outlives plan mode across a
+  resume. The record now holds `plan_model` as it was put in force and
+  the model it replaced (a `dax.mode` entry with `model` and
+  `replaced`), so a session recorded in plan mode and resumed in it
+  keeps the replaced model to put back, and one resumed outside plan
+  mode runs the replaced model, where it used to run whatever the
+  process was configured with.
+- Added: the session header records the provider (`dax:provider`), and
+  a resume under another provider is refused, naming both, since the
+  recorded model's name means nothing to it. Naming a model with
+  `--model` beside `--resume` is the way through. A session recorded
+  before this is resumed as before.
+- Changed: under `--max-cost`, a resume onto a recorded model the
+  pricing file does not price is refused at start with the price error,
+  where the first call to it would have stopped the session.
+- Changed: `agent.Options` gains `ModelGiven` (the model was named for
+  this start, and wins over a resumed session's record) and `Provider`
+  (the provider's name, recorded and checked on resume); `Options.Model`
+  is now a new session's model, and a resumed session's only under
+  `ModelGiven`.
+
 ## v0.0.66 - 2026-12-08
 
 - Changed: tool events and MCP events now run through agentturn's event

@@ -58,6 +58,10 @@ const (
 	// servers-only grant is told the served directory's last name
 	// alone, and nothing of the session acts there.
 	headerServers = "dax:servers_workspace"
+	// headerProvider is the name of the provider the session's model
+	// is reached through (Options.Provider), which a resume checks: a
+	// model's name means nothing to another provider.
+	headerProvider = "dax:provider"
 	// headerOrigin marks a session that is not the person's own
 	// conversation: "a2a" for an A2A caller's (OpenPeer), which
 	// /resume neither lists nor continues (Sessions).
@@ -228,6 +232,11 @@ func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside) map[str
 	out := map[string]json.RawMessage{}
 	if ws, err := json.Marshal(recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root, Host: d.Host, Instance: d.Instance}); err == nil {
 		out[headerWorkspace] = ws
+	}
+	if o.Provider != "" {
+		if p, err := json.Marshal(o.Provider); err == nil {
+			out[headerProvider] = p
+		}
 	}
 	if ex := o.Executor; ex != nil && ex.addr != "" {
 		if mark, err := json.Marshal(executorMark{SHA256: ex.addr}); err == nil {
