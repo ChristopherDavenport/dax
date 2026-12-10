@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.67 - 2026-12-10
 
 - Changed: a resumed session runs the model its record last ran, where
   it used to run the model the process was configured with. That holds
