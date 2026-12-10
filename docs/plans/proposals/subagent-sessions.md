@@ -79,8 +79,9 @@ RFC 0001's `subsession` link check compares only `parent_session` and
 - After the prototype (2026-12-10):
   - **A fresh child's retry stays as it is**, a second root in the
     one session. Only a fork gets a session an attempt.
-  - **A same-model inheriting child keeps the parent's tool list**,
-    and is held by the policy (section 2).
+  - **An inheriting child has its parent's tools, whatever its
+    model**, and is held by the policy; a fork with another tool list
+    is not offered (section 2).
   - **A redacted child is published after its parent** (section 8).
 
 ## What the prototype showed (2026-12-10)
@@ -264,35 +265,46 @@ grants or its open background work, which read the child's own path
 
 ### 2. The child's settings, and what inheriting costs
 
-Two kinds of inheriting child, because a provider's prompt cache is
-keyed on a request's beginning: on Anthropic, tools, then
-instructions, then messages. Measured (What the prototype showed, 3):
-the first kind reads the whole prefix, and a change to the tool list
-alone loses all of it.
+**An inheriting child has its parent's tools, always** (the user,
+2026-12-10). There is one kind of inheriting child, not two: `inherit`
+with a list of the child's own is not offered, and a call that wants
+other tools asks for a fresh context.
 
-- **Same model as the parent**: the child keeps the parent's
-  instructions and tools **unchanged** and gets its task as a message;
-  what it may do is held by the policy (`ChildPolicy`) and the grant,
-  not by a shorter tool list. Its requests begin as the parent's do, so
-  it reads the parent's cache. Its `config` is a delta naming nothing,
-  or none; reasoning stays (same model).
-- **Another model**: no cache is shared whatever the settings. The
-  child's first `config` is full, `replace: true`, its own model,
-  instructions and tools, with `omit.reasoning: other_models`, and the
-  parent's `omit` trims carried over (a `replace` drops them). It pays
-  full input for the parent's conversation; the tool's description
-  says so, and a fresh context with a complete brief is usually the
-  better call.
+- The child keeps the parent's tool list and instructions
+  **unchanged**, as they are at the anchor, and gets its task as a
+  message. The instructions stay with the list because they describe
+  it: the delegation guide, the skill catalogue and the deferred
+  tools' listing are accounts of tools the child is sent.
+- What it may do is held by the policy (`ChildPolicy`) and the grant,
+  not by a shorter list: a call to a tool that is not a child's
+  (dax-tasks', `skill`, `tool_search`, section 5) is refused, and the
+  brief names them.
+- **On the parent's model** its requests begin as the parent's do, so
+  it reads the parent's cache (What the prototype showed, 3: 69.7k of
+  70.1k tokens read, where a list two tools shorter read 6.6k). Its
+  first `config` is a delta naming nothing, or none; reasoning stays.
+- **On another model** no cache is shared whatever the settings. Its
+  first `config` is a delta naming the model, with
+  `omit.reasoning: other_models`; no `replace`, so the parent's `omit`
+  trims carry over by themselves. It pays full input for the parent's
+  conversation; the tool's description says so.
+
+Why one kind: a provider's prompt cache is keyed on a request's
+beginning (on Anthropic tools, then instructions, then messages), so
+any other list loses the prefix; a child that read its parent's
+conversation would otherwise meet calls in it to tools it is not
+sent; and the grant, the policy and the record each have one case
+instead of two.
 
 The saving is real and narrow. It is one write of the prefix at the
 parent model's price, for a child that asks for the parent's model
-(`model: main`); the default child runs the sub-agent model and is the
-second kind. Either kind sends the prefix with every request it makes,
-which is what an inheriting child costs: `task`'s description says so,
-and that a fresh context with a complete brief is usually the better
-call. The kit renders the memory block for each request, so the first
-kind takes the parent's instruction parts as they are at the anchor and
-loses the cache when one of them changes, as the parent does.
+(`model: main`); the default child runs the sub-agent model and shares
+nothing. Either sends the prefix with every request it makes, which is
+what an inheriting child costs: `task`'s description says so, and that
+a fresh context with a complete brief is usually the better call. The
+kit renders the memory block for each request, so the child takes the
+parent's instruction parts as they are at the anchor and loses the
+cache when one of them changes, as the parent does.
 
 **Can a child's tools change as a suffix, as delayed loading does?**
 (Asked 2026-12-10.) Not with what is built, and never for taking a
@@ -339,7 +351,7 @@ tool away.
 
 | grant | recorded in the child | bounded by | enforced by |
 |---|---|---|---|
-| tools | its `config`, or the policy for a same-model child | a subset of the caller's | exists |
+| tools | a fresh child: its `config`. An inheriting child: the parent's list, and the policy | a fresh child: a subset of the caller's. An inheriting child: what the policy leaves it of the caller's | exists |
 | model | its `config` | [subagent-models.md](subagent-models.md): the policy, a price | that proposal |
 | turns | `dax:max_turns` header member | the caller's remaining turns, else the tool's default | exists (`MaxTurns`) |
 | cost | `dax:max_cost` header member | the caller's remainder | not yet |
@@ -463,7 +475,7 @@ It gets a proposal of its own if the need comes.
 | agentkit | `WithChildAgent` supplies the hook and restores through `childRecord`; manual |
 | agentconsole | the child view draws the child's own path |
 | agentredact | a child with a base is published after its parent |
-| dax | `context: inherit`; the whole-path readers; the grant, staged; the Kit-tool capability, recursion and its depth; the meter's seed |
+| dax | `context: inherit`, with the parent's tools and instructions; the whole-path readers; the grant, staged; the Kit-tool capability, recursion and its depth; the meter's seed |
 
 ## Order
 
@@ -477,8 +489,8 @@ It gets a proposal of its own if the need comes.
 
 ## Open questions
 
-None of the three this section held is open: a fresh child's retry, a
-same-model child's tools and a redacted child are decided (Decisions).
+None of the three this section held is open: a fresh child's retry, an
+inheriting child's tools and a redacted child are decided (Decisions).
 
 1. **Native deferral of tools on Claude** (section 2): its own
    proposal, and when. It is independent of this one; its saving is
