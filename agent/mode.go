@@ -27,7 +27,18 @@ type modeEntry struct {
 	Mode   string `json:"mode"`
 	From   string `json:"from,omitempty"`
 	Reason string `json:"reason"`
+	// Model and Replaced are written when plan mode's model is put in
+	// force (modelBeforeRun), in an entry of their own whose Mode and
+	// From are both plan: the plan model, and the model it replaced,
+	// which a resume puts back when the session goes on outside plan
+	// mode (recorded.go).
+	Model    string `json:"model,omitempty"`
+	Replaced string `json:"replaced,omitempty"`
 }
+
+// planModelReason is the reason of the entry that records plan mode's
+// model and the one it replaced.
+const planModelReason = "plan_model"
 
 // modes is the session's permission mode: the settings the policy is
 // rebuilt from (the box's confinement and the extensions' rules
@@ -52,6 +63,10 @@ type modes struct {
 	// is left any way but an approved exit ("" when plan_model was not
 	// applied).
 	before string
+	// planned is the plan model in force while before is set:
+	// Options.PlanModel as it was applied, or the one a resumed
+	// session's record names.
+	planned string
 	// approved says an approval of the plan's exit was given since the
 	// last run started: actModel has moved the model, and leaving plan
 	// mode puts nothing back.
@@ -147,7 +162,7 @@ func (s *Session) actModel(answers []agentturn.Answer) {
 				s.modes.mu.Lock()
 				s.modes.approved = true
 				to, what := s.opts.ActModel, "act_model"
-				if to == "" && s.modes.before != "" && s.Model() == s.opts.PlanModel {
+				if to == "" && s.modes.before != "" && s.Model() == s.modes.planned {
 					to, what = s.modes.before, "the model before plan mode"
 				}
 				s.modes.mu.Unlock()
@@ -176,6 +191,10 @@ func (s *Session) modelBeforeRun() {
 	if toPlan && s.modes.before == "" {
 		s.modes.before = s.Model()
 	}
+	if toPlan {
+		s.modes.planned = m
+	}
+	before := s.modes.before
 	s.modes.mu.Unlock()
 	if m == "" {
 		return
@@ -186,6 +205,12 @@ func (s *Session) modelBeforeRun() {
 			what = "plan_model"
 		}
 		fmt.Fprintf(warnings{}, "dax: %s %s: %v\n", what, m, err)
+		return
+	}
+	if toPlan && before != m {
+		// What a resume needs to put the replaced model back: nothing
+		// else keeps it past this process.
+		s.annotateMode(context.Background(), modeEntry{Mode: policy.ModePlan, From: policy.ModePlan, Reason: planModelReason, Model: m, Replaced: before})
 	}
 }
 
@@ -195,12 +220,12 @@ func (s *Session) modelBeforeRun() {
 // before the next run, unless the person chose another since. A
 // plan_model not yet applied is not.
 func (s *Session) leavePlan() {
-	before := s.modes.before
-	s.modes.before, s.modes.model = "", ""
+	before, planned := s.modes.before, s.modes.planned
+	s.modes.before, s.modes.model, s.modes.planned = "", "", ""
 	if s.modes.approved || before == "" {
 		return
 	}
-	if s.Model() == s.opts.PlanModel {
+	if s.Model() == planned {
 		s.modes.model = before
 	}
 }

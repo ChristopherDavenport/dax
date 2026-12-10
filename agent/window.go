@@ -149,7 +149,7 @@ func compactsByWindow(o Options) bool { return o.CompactFrom == "window" && o.Wi
 // from the next request; a budget the person set is kept. It is the
 // kit-wide budget, the person's conversation's: an A2A caller's
 // conversation has its own (pinCaller). A change is said and recorded.
-func (s *Session) resize(ctx context.Context, model string) {
+func (s *Session) resize(ctx context.Context, model string, record bool) {
 	if s.opts.WindowOf == nil {
 		return
 	}
@@ -191,7 +191,7 @@ func (s *Session) resize(ctx context.Context, model string) {
 	s.sizing.mu.Unlock()
 	// Where the window came from is not a setting: a switch that
 	// changes only that records nothing.
-	if contextOf(withSizes(s.opts, now)) != contextOf(withSizes(s.opts, was)) {
+	if record && contextOf(withSizes(s.opts, now)) != contextOf(withSizes(s.opts, was)) {
 		s.recordContext(ctx, now)
 	}
 }

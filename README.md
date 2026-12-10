@@ -2519,9 +2519,25 @@ sessions, newest first and numbered, the one you are in marked `*`;
 `/resume <n|ID|name>` continues one in place: its number in that list,
 its ID or at least its first four characters, its name, or a part of
 one session's name alone (`/resume auth` for "auth refactor"). Like
-`/new`, it keeps the model, reasoning, mode and `/mcp add` servers you
-set, and leaves this session's record as it is. `dax attach` refuses
+`/new`, it keeps the reasoning, mode and `/mcp add` servers you
+set, and leaves this session's record as it is; unlike `/new`, which
+keeps your model, it goes on with the resumed session's own. `dax attach` refuses
 both: an attached view cannot move the served host to another session.
+**A resumed session runs the model its record last ran**, not the
+`model` of your config file, which gives a new session's model only:
+by `--resume`, `/resume`, an editor's `session/load`, and a head moved
+to an entry (`continue-from`), which takes the model in force at that
+entry. To change it, change it again: `/model`, or `--model` on the
+command line beside `--resume`, which wins. A session recorded in plan
+mode on `plan_model` goes on with it only in plan mode, the model it
+replaced kept to put back; resumed outside plan mode it runs the model
+`plan_model` replaced. The header records the provider
+(`"dax:provider"`), and a resume under another provider is refused,
+naming both, since a model's name means nothing there: resume under the
+recorded provider, or name a model with `--model`. Under `--max-cost` a
+resume onto a recorded model the pricing file does not price is refused
+before anything spends.
+
 An A2A caller's conversation (`dax serve --a2a`) is in the same store,
 its header marked `"dax:origin": "a2a"`, and `/resume` neither lists
 nor continues it: its words are the caller's, not yours to carry on

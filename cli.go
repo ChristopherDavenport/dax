@@ -547,6 +547,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	opts := agent.Options{
 		Extensions: exts,
 		Streamer:   m.Streamer, Model: m.Name, Think: settings.Think,
+		// A resumed session goes on with the model its record last ran,
+		// unless this command line names one.
+		ModelGiven: given("model"), Provider: settings.Provider,
 		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Root: s.sessions, Sync: policyMode,
 		BoxConfine:     boxConfineOf(settings.Box),
 		UserDir:        agent.DefaultUserDir(),
