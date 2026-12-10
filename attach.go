@@ -386,6 +386,13 @@ func (r *remoteControls) SetModel(name string) error {
 	return err
 }
 
+func (r *remoteControls) SetSubagentModel(name string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	_, err := r.call(ctx, cmdModel, modelArgs{Name: name, For: "subagent"})
+	return err
+}
+
 func (r *remoteControls) SetThink(on bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()

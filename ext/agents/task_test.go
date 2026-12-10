@@ -587,3 +587,43 @@ func TestTheSubagentsAskTheirOwnModel(t *testing.T) {
 		t.Errorf("the sub-agents' model was asked by explore %d times, by task %d; want both", len(sub.explore), len(sub.task))
 	}
 }
+
+// The sub-agents run the session's sub-agent model: the one it starts
+// with over dax-agents' own, and from the next call the one
+// SetSubagentModel names.
+func TestTheSubagentsRunTheSessionsSubagentModel(t *testing.T) {
+	model := &taskModels{
+		parent: scripted{calls: [][2]string{{"task", `{"input":"write hello.txt saying hi"}`}}},
+	}
+	o := options(t, model, &agents.Options{Model: "flash"})
+	o.Model, o.SubagentModel = "pro", "session-sub"
+	o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
+	s, err := agent.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	asked := func() string {
+		model.mu.Lock()
+		defer model.mu.Unlock()
+		if len(model.childReqs) == 0 {
+			t.Fatal("the task child was never asked")
+		}
+		return model.childReqs[len(model.childReqs)-1].Model
+	}
+	if _, err := prompt(context.Background(), s, "go", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := asked(); got != "session-sub" {
+		t.Errorf("the child asked %q, want the session's sub-agent model", got)
+	}
+	if err := s.SetSubagentModel("changed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prompt(context.Background(), s, "again", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := asked(); got != "changed" {
+		t.Errorf("after SetSubagentModel the child asked %q, want changed", got)
+	}
+}

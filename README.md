@@ -319,8 +319,19 @@ has not read, framed as untrusted data. (Not with an executor elsewhere,
 where the tool is polled.)
 
   Each call reads `/think` and `/model` as they stand: `main` is the
-  model `/model` last chose, and with no `subagent_model` configured the
+  model `/model` last chose, and with no sub-agent model named the
   sub-agents run it too.
+
+The sub-agent model is the session's, as the main model is.
+`subagent_model` (or `--subagent-model`) gives the one a new session
+starts with, `/model subagent <name>` changes it from the next
+sub-agent call, and the record keeps both: the header names the
+starting one (`"dax:subagent_model"`) and each change is an entry. A
+resumed session goes on with the sub-agent model it last named, not
+your config's; `--subagent-model` on the command line beside `--resume`
+wins. `/new` keeps the one you set. Under `--max-cost` a sub-agent
+model the pricing file does not price is refused when it is set, and
+at a resume that would go on with it.
 
   A fork's conversation is recorded in the child session as its own
   opening items, so the child verifies like any session. On OpenRouter
@@ -1918,7 +1929,8 @@ model wrote.
   terminal client `@` completes the servers' resources. `dax attach`
   sends the line as typed.
 - `/model name`, `/think on|off`: the model and reasoning from the next
-  request. A switch of model, by `/model`, plan mode's `plan_model` and
+  request. `/model subagent name` is the sub-agents' model, from their
+  next call (see [Sub-agents](#sub-agents)). A switch of model, by `/model`, plan mode's `plan_model` and
   `act_model` or an attached view, also takes the new model's context
   window (the vendor's, under `context_window` for it), and a
   compaction budget sized from the window is sized again from the new

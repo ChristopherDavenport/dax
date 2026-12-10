@@ -618,7 +618,10 @@ is:
   (`Options.ModelGiven`) is the change. The header keeps the provider
   (`dax:provider`), and a resume under another is refused. Plan mode's
   model and the one it replaced are a `dax.mode` entry, so a resume
-  outside plan mode puts the replaced one back.
+  outside plan mode puts the replaced one back. The sub-agent model is
+  the session's too (`agent/subagent.go`): the header's
+  `dax:subagent_model`, a custom entry for each change, read by every
+  extension through `Env.SubagentLive`.
 - The workspace is the project's identity. The header keeps the whole
   descriptor (`dax:workspace`) and, under an executor, a hash of the
   address that reached it (`dax:executor`), never the address. `dax sessions list`

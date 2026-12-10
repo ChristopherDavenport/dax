@@ -109,6 +109,15 @@ type Options struct {
 	// then runs it in place of the model its record last ran, and may be
 	// resumed under another provider than the one recorded.
 	ModelGiven bool
+	// SubagentModel is the model name a new session's sub-agents start
+	// on (extension.Env's SubagentLive), recorded in its header
+	// (dax:subagent_model); "" names none, and the sub-agents run the
+	// main model. SetSubagentModel changes it, and a resumed session
+	// goes on with the one its record last named, unless
+	// SubagentModelGiven: it was named for this start, by
+	// --subagent-model on the command line.
+	SubagentModel      string
+	SubagentModelGiven bool
 	// Provider is the name of the provider Streamer reaches, recorded
 	// in a new session's header (dax:provider). A model's name means
 	// nothing to another provider, so a session recorded under one is
@@ -697,6 +706,9 @@ type live struct {
 	mu    sync.Mutex
 	think bool
 	main  string
+	// sub is the sub-agent model's name, "" when the session names
+	// none (subagent.go).
+	sub string
 }
 
 // now is the Think setting and the main model in force.
@@ -938,7 +950,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if config.ServersAlone(ws) {
 		s.refused = append(s.refused, omission("config", path.Join(ws.Root(), config.ProjectName), noRead))
 	}
-	s.live.think, s.live.main = o.Think, o.Model
+	s.live.think, s.live.main, s.live.sub = o.Think, o.Model, o.SubagentModel
 	s.sizing.now = sizesOf(o)
 	// The user's own templates are of the home directory a bare run
 	// leaves out; the project's are part of its task.
@@ -1664,6 +1676,9 @@ func (s *Session) resumed(id string) error {
 	if err := s.resumedModel(sess, id); err != nil {
 		return err
 	}
+	if err := s.resumedSubagentModel(sess, id); err != nil {
+		return err
+	}
 	if f := sess.DeclaredFormat(); f != agentsession.Format {
 		// The recorder raises the header before its first append, after
 		// which a reader that knows only earlier formats refuses it.
@@ -1695,6 +1710,12 @@ func (s *Session) resumed(id string) error {
 	// Settings that shape its requests and differ from those its record
 	// last had are recorded where it goes on (#207).
 	s.resumedContext(context.Background())
+	// So is a sub-agent model that is not the one its record last
+	// named: one named for this start, or the first a session recorded
+	// before dax wrote it goes on with.
+	if sub := s.SubagentModel(); sub != recordedSubagentModel(sess, sess.Leaf()) {
+		s.recordSubagentModel(context.Background(), sub)
+	}
 	// Background work its calls started ended with the dax that ran it.
 	s.endLostBackground(context.Background())
 	return nil

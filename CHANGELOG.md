@@ -36,6 +36,30 @@ versions may break flags and the config file.
   (the provider's name, recorded and checked on resume); `Options.Model`
   is now a new session's model, and a resumed session's only under
   `ModelGiven`.
+- Added: `/model subagent <name>` sets the sub-agents' model from their
+  next call, in the terminal client, the REPL and an attached view (the
+  served `model` command takes `"for": "subagent"`). It waits for a run
+  to end, and under `--max-cost` refuses a model the pricing file does
+  not price.
+- Added: the sub-agent model is recorded, and a resumed session goes on
+  with the one its record last named instead of the config's. The
+  header names the one a session starts with (`dax:subagent_model`) and
+  each change is a custom entry carrying the same member;
+  `--subagent-model` on the command line beside `--resume` wins, and
+  `/new` keeps the one in force. A session recorded before this takes
+  the configured one and records it. Under `--max-cost` a resume onto a
+  recorded sub-agent model with no price is refused at start.
+- Fixed: with no `subagent_model` configured and no default for the
+  provider, the sub-agents now run the main model in force at each
+  call, as the README says; they used to stay on the model dax started
+  with after `/model` moved the main agent to another.
+- Changed: `extension.Env` gains `SubagentLive`, the sub-agent model's
+  name in force, for every extension; `agent.Options` gains
+  `SubagentModel` and `SubagentModelGiven`, `agent.Session`
+  `SubagentModel` and `SetSubagentModel`, and `agent.Controls`
+  `SetSubagentModel`, which an implementation of it must add.
+  `agents.Options.Model` is now the sub-agents' model only when the
+  session names none.
 
 ## v0.0.66 - 2026-12-08
 

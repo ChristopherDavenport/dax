@@ -390,9 +390,16 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// executor starts, whose command must not get their credentials;
 	// what chooses them is the user's and the flags', which a project's
 	// layer, read only once the executor runs, cannot set.
+	// The sub-agents' own model, "" when it is only the main model's
+	// name: they then run the main model in force at each call, which
+	// /model changes, and nothing pins them to the one it started as.
+	subagent := m.SubagentName
+	if subagent == m.Name {
+		subagent = ""
+	}
 	exts, err := p.selected(choice{
 		MaxReadBytes: settings.MaxReadBytes,
-		Agents:       settings.Agents, SubagentModel: m.SubagentName,
+		Agents:       settings.Agents, SubagentModel: subagent,
 		Skills: s.skills, SkillsDirs: settings.SkillsDirs, TrustSkills: s.trustSkills,
 		MemoryDir:        settings.MemoryDir,
 		MemoryBackground: backgroundPass(settings.Memory, m.SubagentName, fr.prompt != "", serving),
@@ -637,6 +644,12 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	opts.MaxTurns, opts.MaxTokens, opts.MaxCost = settings.MaxTurns, s.maxTokens, s.maxCost
 	if cost != nil {
 		opts.Price = agent.Price(cost)
+	}
+	if hasExtension(exts, agents.Name) {
+		// The session holds the sub-agent model, so /model subagent
+		// changes it and the record keeps it; a resumed session goes on
+		// with its own unless this command line names one.
+		opts.SubagentModel, opts.SubagentModelGiven = subagent, given("subagent-model")
 	}
 	if hasExtension(exts, agents.Name) && m.SubagentName != "" && m.SubagentName != m.Name {
 		// The sub-agents' calls count toward --max-cost too, so their
