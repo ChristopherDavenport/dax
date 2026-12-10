@@ -305,7 +305,18 @@ sub-agent model, recorded as a child session:
     must be complete; `fork` also sees the conversation so far, for a
     task that depends on what was said or decided in it.
   - `model`: `subagent` (the default) runs the sub-agent model; `main`
-    runs the main model, for a task that needs it.
+    runs the main model, for a task that needs it; or a model id as
+    your provider spells it, for work that wants another model, a
+    review by one say. `explore` takes `model` too. A call naming a
+    model that is not one of the session's two **asks you first**,
+    since it can raise what the session spends, and the question names
+    the model; a rule of yours allows one by name:
+    `"allow": ["task_model(claude-opus-*)"]` (a glob over the id; a
+    bare `task_model` names no model and lifts nothing, and
+    `"deny": ["task_model"]` refuses every other model). An id the
+    provider does not know fails the sub-agent's first request with the
+    provider's own error. Under `--max-cost` a call naming a model the
+    pricing file does not price is refused before it starts.
   - `background`: `true` returns the call at once with an id and delivers
     the answer later, as a message that wakes the agent (a new run when
     it is idle, the run in flight when that will still take it). At most
@@ -313,14 +324,31 @@ sub-agent model, recorded as a child session:
     A background sub-agent cannot ask you: a call the policy asks about
     stops it, and the agent is told. It ends with the session.
 
+A sub-agent's run is bounded: 20 turns for `explore`, 40 for `task`. As
+its last turn starts it is told so, to call no tool and to answer with
+what it has and what is unfinished, so its work reaches the main agent;
+one that calls a tool all the same stops, and its call fails with
+`stopped (max_turns)`.
+
 A `background` process that ends on its own reports to the agent the same
 way: its command, exit status and duration, and the tail of the output it
 has not read, framed as untrusted data. (Not with an executor elsewhere,
 where the tool is polled.)
 
   Each call reads `/think` and `/model` as they stand: `main` is the
-  model `/model` last chose, and with no `subagent_model` configured the
+  model `/model` last chose, and with no sub-agent model named the
   sub-agents run it too.
+
+The sub-agent model is the session's, as the main model is.
+`subagent_model` (or `--subagent-model`) gives the one a new session
+starts with, `/model subagent <name>` changes it from the next
+sub-agent call, and the record keeps both: the header names the
+starting one (`"dax:subagent_model"`) and each change is an entry. A
+resumed session goes on with the sub-agent model it last named, not
+your config's; `--subagent-model` on the command line beside `--resume`
+wins. `/new` keeps the one you set. Under `--max-cost` a sub-agent
+model the pricing file does not price is refused when it is set, and
+at a resume that would go on with it.
 
   A fork's conversation is recorded in the child session as its own
   opening items, so the child verifies like any session. On OpenRouter
@@ -1266,7 +1294,9 @@ the one whose rule decided it: `extension:dax-coding`, say):
   (dax-agents'), `skill` (dax-skills') and `memory_search`,
   `memory_read` and `conversation_search` (dax-memory's);
 - **asks**: `write`, `edit`, every other command, memory writes (`memory_insert` too), every
-  peer (dax-a2a's) and every MCP tool. `go test`, `go build`, `go vet` and `go list` ask: they run the
+  peer (dax-a2a's), every MCP tool, and a sub-agent on a model that is
+  not one of the session's two (`task_model`, dax-agents'; see
+  [Sub-agents](#sub-agents)). `go test`, `go build`, `go vet` and `go list` ask: they run the
   repository's code (a `TestMain`, cgo, a vet tool), so a hostile
   repository would run code as you on the model's say-so.
 
@@ -1729,7 +1759,7 @@ short body under it:
 | `bash` | `$` and the command's first line, its timeout if set; while it runs, how long it has run and its limit (`· 12s / 2m`) | how many lines it printed; a failure's exit status and last 3 lines | the whole output and the exit status |
 | `read` | the path and the lines it read (`a.go:120-199`), those asked for until it has, and the path alone for a whole file | what it read, numbered, when that is a part of the file of at most 20 lines; otherwise how many lines, with `whole file` when it read all of it | the output |
 | `grep`, `glob`, `ls` | the pattern or directory, where and how | the matches and files, the files or the entries counted | the output |
-| `explore`, `task` | the brief's first line, `fork` and `main model` when set, and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
+| `explore`, `task` | the brief's first line, `fork`, `main model` or `model <id>` when set, and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
 
 The code in a diff, in what a write wrote and in a short read is drawn in
 its language's colors, which the file's name says.
@@ -1918,7 +1948,8 @@ model wrote.
   terminal client `@` completes the servers' resources. `dax attach`
   sends the line as typed.
 - `/model name`, `/think on|off`: the model and reasoning from the next
-  request. A switch of model, by `/model`, plan mode's `plan_model` and
+  request. `/model subagent name` is the sub-agents' model, from their
+  next call (see [Sub-agents](#sub-agents)). A switch of model, by `/model`, plan mode's `plan_model` and
   `act_model` or an attached view, also takes the new model's context
   window (the vendor's, under `context_window` for it), and a
   compaction budget sized from the window is sized again from the new
@@ -2519,9 +2550,25 @@ sessions, newest first and numbered, the one you are in marked `*`;
 `/resume <n|ID|name>` continues one in place: its number in that list,
 its ID or at least its first four characters, its name, or a part of
 one session's name alone (`/resume auth` for "auth refactor"). Like
-`/new`, it keeps the model, reasoning, mode and `/mcp add` servers you
-set, and leaves this session's record as it is. `dax attach` refuses
+`/new`, it keeps the reasoning, mode and `/mcp add` servers you
+set, and leaves this session's record as it is; unlike `/new`, which
+keeps your model, it goes on with the resumed session's own. `dax attach` refuses
 both: an attached view cannot move the served host to another session.
+**A resumed session runs the model its record last ran**, not the
+`model` of your config file, which gives a new session's model only:
+by `--resume`, `/resume`, an editor's `session/load`, and a head moved
+to an entry (`continue-from`), which takes the model in force at that
+entry. To change it, change it again: `/model`, or `--model` on the
+command line beside `--resume`, which wins. A session recorded in plan
+mode on `plan_model` goes on with it only in plan mode, the model it
+replaced kept to put back; resumed outside plan mode it runs the model
+`plan_model` replaced. The header records the provider
+(`"dax:provider"`), and a resume under another provider is refused,
+naming both, since a model's name means nothing there: resume under the
+recorded provider, or name a model with `--model`. Under `--max-cost` a
+resume onto a recorded model the pricing file does not price is refused
+before anything spends.
+
 An A2A caller's conversation (`dax serve --a2a`) is in the same store,
 its header marked `"dax:origin": "a2a"`, and `/resume` neither lists
 nor continues it: its words are the caller's, not yours to carry on

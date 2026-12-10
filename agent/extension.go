@@ -469,6 +469,12 @@ func (e *sessionEnv) SubagentModel() openresponses.Streamer {
 	return e.s.opts.Streamer
 }
 
+// Priced implements extension.Env (recorded.go).
+func (e *sessionEnv) Priced(model string) error { return e.s.priced(model) }
+
+// SubagentLive implements extension.Env.
+func (e *sessionEnv) SubagentLive() string { return e.s.SubagentModel() }
+
 func (e *sessionEnv) Live() (string, bool) {
 	think, main := e.s.now()
 	return main, think

@@ -496,8 +496,13 @@ func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if ctx := a.str("context"); ctx == "fork" {
 		how = append(how, "fork")
 	}
-	if m := a.str("model"); m == "main" {
+	switch m := a.str("model"); m {
+	case "", "subagent":
+	case "main":
 		how = append(how, "main model")
+	default:
+		// A model the call names by its id, shown as foreign text.
+		how = append(how, "model "+clipTo(m, modelRunes))
 	}
 	if a.flag(backgroundArg) {
 		how = append(how, "background")

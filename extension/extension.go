@@ -462,6 +462,20 @@ type Env interface {
 	// while the session runs.
 	Model() openresponses.Streamer
 	Live() (model string, think bool)
+	// SubagentLive is the name of the sub-agent model in force now: the
+	// one the session started with (agent.Options.SubagentModel), a
+	// resumed session's recorded one, or what /model subagent last set.
+	// "" says the session names none, and a sub-agent runs Live's
+	// model. An extension that runs children of its own on the cheaper
+	// model reads it at each call, as dax-agents does.
+	SubagentLive() string
+	// Priced says whether a call to model may start under the session's
+	// cost limit: nil with no limit, or when the pricing knows model,
+	// else the error a start on an unpriced model gives. An extension
+	// that lets a call name its model asks before the call spends, since
+	// one call to a model with no price stops every later call of the
+	// session.
+	Priced(model string) error
 	// SubagentModel is the model a sub-agent's requests go through:
 	// Model, unless the session was given one of its own for them
 	// (agent.Options.SubagentStreamer), such as one whose prompt cache

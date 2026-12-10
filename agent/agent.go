@@ -100,8 +100,30 @@ type Options struct {
 	// for another time than the main conversation's (subagent_cache_ttl).
 	// Compaction and an A2A caller's conversation go through Streamer.
 	SubagentStreamer openresponses.Streamer
-	// Model is the model name the requests carry.
+	// Model is the model name a new session's requests carry. A resumed
+	// session goes on with the model its record last ran (recorded.go),
+	// unless ModelGiven.
 	Model string
+	// ModelGiven says Model was named for this start, by --model on the
+	// command line, and not read from a config file: a resumed session
+	// then runs it in place of the model its record last ran, and may be
+	// resumed under another provider than the one recorded.
+	ModelGiven bool
+	// SubagentModel is the model name a new session's sub-agents start
+	// on (extension.Env's SubagentLive), recorded in its header
+	// (dax:subagent_model); "" names none, and the sub-agents run the
+	// main model. SetSubagentModel changes it, and a resumed session
+	// goes on with the one its record last named, unless
+	// SubagentModelGiven: it was named for this start, by
+	// --subagent-model on the command line.
+	SubagentModel      string
+	SubagentModelGiven bool
+	// Provider is the name of the provider Streamer reaches, recorded
+	// in a new session's header (dax:provider). A model's name means
+	// nothing to another provider, so a session recorded under one is
+	// not resumed under another unless ModelGiven. "" records nothing
+	// and checks nothing.
+	Provider string
 	// MaxTurns stops each run after this many turns, stopped with
 	// cause max_turns; zero is no limit. The sub-agents keep their own.
 	MaxTurns int
@@ -684,6 +706,9 @@ type live struct {
 	mu    sync.Mutex
 	think bool
 	main  string
+	// sub is the sub-agent model's name, "" when the session names
+	// none (subagent.go).
+	sub string
 }
 
 // now is the Think setting and the main model in force.
@@ -925,7 +950,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if config.ServersAlone(ws) {
 		s.refused = append(s.refused, omission("config", path.Join(ws.Root(), config.ProjectName), noRead))
 	}
-	s.live.think, s.live.main = o.Think, o.Model
+	s.live.think, s.live.main, s.live.sub = o.Think, o.Model, o.SubagentModel
 	s.sizing.now = sizesOf(o)
 	// The user's own templates are of the home directory a bare run
 	// leaves out; the project's are part of its task.
@@ -1646,6 +1671,14 @@ func (s *Session) resumed(id string) error {
 	if err := sess.RaiseRefused(agentsession.Format); err != nil {
 		return fmt.Errorf("session %s cannot be continued: %w", id, err)
 	}
+	// The model its record last ran is the one it goes on with, before
+	// anything is written (recorded.go).
+	if err := s.resumedModel(sess, id); err != nil {
+		return err
+	}
+	if err := s.resumedSubagentModel(sess, id); err != nil {
+		return err
+	}
 	if f := sess.DeclaredFormat(); f != agentsession.Format {
 		// The recorder raises the header before its first append, after
 		// which a reader that knows only earlier formats refuses it.
@@ -1677,6 +1710,12 @@ func (s *Session) resumed(id string) error {
 	// Settings that shape its requests and differ from those its record
 	// last had are recorded where it goes on (#207).
 	s.resumedContext(context.Background())
+	// So is a sub-agent model that is not the one its record last
+	// named: one named for this start, or the first a session recorded
+	// before dax wrote it goes on with.
+	if sub := s.SubagentModel(); sub != recordedSubagentModel(sess, sess.Leaf()) {
+		s.recordSubagentModel(context.Background(), sub)
+	}
 	// Background work its calls started ended with the dax that ran it.
 	s.endLostBackground(context.Background())
 	return nil
@@ -1812,7 +1851,12 @@ func held(p agentturn.PendingCall) bool {
 // window, from Options.WindowOf, and a compaction budget sized from the
 // window, recorded when they change; the next fold's summary is asked
 // of the new model.
-func (s *Session) SetModel(name string) error {
+func (s *Session) SetModel(name string) error { return s.setModel(name, true) }
+
+// setModel is SetModel, recording a context the switch changed when
+// record is set. A resume leaves that to resumedContext, which writes
+// the context only when it is not the one the record last had.
+func (s *Session) setModel(name string, record bool) error {
 	think, _ := s.now()
 	o := s.opts
 	o.Think = think
@@ -1826,7 +1870,7 @@ func (s *Session) SetModel(name string) error {
 	s.live.mu.Lock()
 	s.live.main = name
 	s.live.mu.Unlock()
-	s.resize(context.Background(), name)
+	s.resize(context.Background(), name, record)
 	return nil
 }
 

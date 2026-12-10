@@ -9,8 +9,8 @@ import (
 	"github.com/ChristopherDavenport/openresponses/echo"
 )
 
-// #164: Reopen with an ID resumes that session over the live settings;
-// this session's own ID is refused.
+// #164: Reopen with an ID resumes that session over the live settings,
+// on the model its record last ran; this session's own ID is refused.
 func TestReopenResumesAnotherSession(t *testing.T) {
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
@@ -42,8 +42,10 @@ func TestReopenResumesAnotherSession(t *testing.T) {
 	if c.ID() != first {
 		t.Fatalf("resumed %q, want %q", c.ID(), first)
 	}
-	if c.Model() != "other" {
-		t.Errorf("model %q after resume, want the live other", c.Model())
+	// The resumed session goes on with the model its record last ran,
+	// not the one /model set in the session it was reopened from.
+	if c.Model() != "echo" {
+		t.Errorf("model %q after resume, want the recorded echo", c.Model())
 	}
 	if _, err := promptOn(ctx, c, "go on", nil); err != nil {
 		t.Fatal(err)

@@ -515,6 +515,9 @@ const (
 
 type modelArgs struct {
 	Name string `json:"name"`
+	// For is "subagent" for the sub-agents' model; empty is the main
+	// model.
+	For string `json:"for,omitempty"`
 }
 
 type thinkArgs struct {
@@ -576,8 +579,8 @@ func serveCommands(ctl agent.Controls, head headMover, dir string) map[string]co
 			},
 		},
 		cmdModel: {
-			Description: "the model from the next request",
-			Schema:      json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`),
+			Description: "the model from the next request, or with for: subagent the sub-agents' model from their next call; refused while a run is in flight",
+			Schema:      json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"},"for":{"type":"string","enum":["subagent"]}},"required":["name"]}`),
 			Run: func(_ context.Context, raw json.RawMessage) (json.RawMessage, error) {
 				var a modelArgs
 				if err := decode(raw, &a); err != nil {
@@ -586,7 +589,13 @@ func serveCommands(ctl agent.Controls, head headMover, dir string) map[string]co
 				if strings.TrimSpace(a.Name) == "" {
 					return nil, errors.New("no model named")
 				}
-				return nil, ctl.SetModel(a.Name)
+				switch a.For {
+				case "":
+					return nil, ctl.SetModel(a.Name)
+				case "subagent":
+					return nil, ctl.SetSubagentModel(a.Name)
+				}
+				return nil, fmt.Errorf("for %q: want subagent, or nothing for the main model", a.For)
 			},
 		},
 		cmdThink: {

@@ -52,6 +52,13 @@ func (s *Session) Reopen(ctx context.Context, id string) (*Session, error) {
 	// meters from nothing, or from what a resumed one's record says it
 	// spent, as --resume does; restarting dax would do the same.
 	o := s.base
+	// A session resumed from here names no model of its own: it goes on
+	// with the one its record last ran, whatever this process was
+	// started with.
+	o.ModelGiven, o.SubagentModelGiven = false, false
+	// The sub-agent model as /model subagent set it here: a new session
+	// starts on it and records it, and a resumed one takes its own.
+	o.SubagentModel = s.SubagentModel()
 	// The context as the last switch of model sized it, so the new
 	// session starts under it and the switch below changes nothing.
 	o = withSizes(o, s.sizes())
@@ -90,14 +97,18 @@ func (s *Session) Reopen(ctx context.Context, id string) (*Session, error) {
 		n.Close()
 		return nil, err
 	}
+	recorded := ""
 	if id != "" {
 		if err := n.resumed(id); err != nil {
 			return fail(err)
 		}
+		recorded = recordedModel(n.Kit.Session())
 	}
 	// The model by SetModel, as /model set it here: a price the meter
-	// asks for at open is the starting model's.
-	if model != o.Model {
+	// asks for at open is the starting model's. A resumed session keeps
+	// the model its record last ran, which resumed has put in force;
+	// one that recorded none takes this one's.
+	if model != n.Model() && recorded == "" {
 		if err := n.SetModel(model); err != nil {
 			return fail(err)
 		}

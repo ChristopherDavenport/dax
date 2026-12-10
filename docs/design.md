@@ -611,6 +611,17 @@ is:
   entry's `cwd` and its `workspace` kind and ref come from the
   descriptor, so a resume into another workspace is recorded as a
   substitution. The model is told the root as the working directory.
+- The recorded model wins. A session taken up again (`Resume`,
+  `Reopen` with an id, `ContinueFrom`) runs the model its record last
+  put in force, and the config gives a new session's model only
+  (`agent/recorded.go`); a model named for the start
+  (`Options.ModelGiven`) is the change. The header keeps the provider
+  (`dax:provider`), and a resume under another is refused. Plan mode's
+  model and the one it replaced are a `dax.mode` entry, so a resume
+  outside plan mode puts the replaced one back. The sub-agent model is
+  the session's too (`agent/subagent.go`): the header's
+  `dax:subagent_model`, a custom entry for each change, read by every
+  extension through `Env.SubagentLive`.
 - The workspace is the project's identity. The header keeps the whole
   descriptor (`dax:workspace`) and, under an executor, a hash of the
   address that reached it (`dax:executor`), never the address. `dax sessions list`

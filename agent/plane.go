@@ -317,6 +317,25 @@ func (s *Session) ContinueFrom(ctx context.Context, entryID string) error {
 		return err
 	}
 	s.claimUnclaimed()
+	// The branch goes on with the model it last ran, as a resumed
+	// session does (recorded.go).
+	if sess := s.Kit.Session(); sess != nil {
+		if model := recordedModelAt(sess, entryID); model != "" && model != s.Model() {
+			if err := s.priced(model); err != nil {
+				return fmt.Errorf("the head moved, and the model is still %s: %w", s.Model(), err)
+			}
+			if err := s.SetModel(model); err != nil {
+				return fmt.Errorf("the head moved, and the model is still %s: %w", s.Model(), err)
+			}
+		}
+		// And with the sub-agent model the branch last named, when it
+		// names one and it has a price.
+		if sub := recordedSubagentModel(sess, entryID); sub != "" && sub != s.SubagentModel() && s.priced(sub) == nil {
+			s.live.mu.Lock()
+			s.live.sub = sub
+			s.live.mu.Unlock()
+		}
+	}
 	return nil
 }
 
@@ -419,8 +438,12 @@ func hasFields(schema json.RawMessage) bool {
 // them beside it (front/control's commands); the Session is their
 // in-process implementation.
 type Controls interface {
-	// SetModel changes the model for later runs, sub-agents included.
+	// SetModel changes the model for later runs, and for the
+	// sub-agents that run the main model.
 	SetModel(name string) error
+	// SetSubagentModel changes the sub-agents' model from their next
+	// call (/model subagent <name>).
+	SetSubagentModel(name string) error
 	// SetThink turns reasoning on or off for later runs.
 	SetThink(on bool) error
 	// AddMCP starts a stdio MCP server whose tools are offered from the

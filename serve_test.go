@@ -213,6 +213,11 @@ func TestASlashCommandRunsAgainstTheServedSession(t *testing.T) {
 	if got := s.rig.sess.Agent().Config().ModelName; got != "other-model" {
 		t.Errorf("the served session's model is %q, want other-model", got)
 	}
+	r.type_("/model subagent small-model\r")
+	r.waitOutput("[sub-agent model small-model from the next sub-agent call]")
+	if got := s.rig.sess.SubagentModel(); got != "small-model" {
+		t.Errorf("the served session's sub-agent model is %q, want small-model", got)
+	}
 	r.type_("/session\r")
 	r.waitOutput(s.rig.sess.ID())
 	r.quit()
