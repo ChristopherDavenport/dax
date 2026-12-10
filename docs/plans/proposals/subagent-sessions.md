@@ -1,11 +1,11 @@
 # Sub-agents as subsessions: an anchor, a grant, a join
 
 Status: draft for review (2026-12-09), after two reviews on another
-model. Nothing built. The second of two proposals: the first,
-[subagent-models.md](subagent-models.md), is dax alone and buildable
-now. This one crosses repositories and **waits on a prototype**
-(Before anything is built): two of its earlier drafts' fixes were
-wrong about what the code does, in ways a failing test shows in minutes.
+model; **revised by its prototype (2026-12-10)**, see What the
+prototype showed. Nothing built. The second of two proposals: the
+first, [subagent-models.md](subagent-models.md), is dax alone and
+shipped in v0.0.67 but for its `profile:id` and its model listing. This
+one crosses repositories.
 
 Repositories: agentsession (cost: RFC 0001 and `DelegatedWork`; a
 per-attempt id), agenteval (its cost report), agentturn (`session`,
@@ -77,28 +77,114 @@ RFC 0001's `subsession` link check compares only `parent_session` and
   `inherit` (`fork` accepted as a synonym for one release, since
   recorded sessions replay).
 
-## Before anything is built
+## What the prototype showed (2026-12-10)
 
-Three things to learn from a prototype in agentturn and dax, as tests,
-before this document is revised again:
+Two earlier drafts were wrong about what the code does, so the three
+things below were built as tests before this revision. They are on
+scratch branches, not for merging as they stand: agentturn
+`subagent-proto` (`session/proto_forkcall.go`, a `WithFork` hook in
+`tools/agent`, and `session/proto_*_test.go`) and dax `subagent-proto`
+(`internal/protolive`, a live measurement that runs only when asked).
 
-1. **The anchor** (section 1): a child forked before the response
-   that made its call, with reasoning and parallel calls in that
-   response, takes its brief as a first prompt and its hashes verify.
-2. **Retries** (section 1): a second attempt of one call, and a child
-   restored after a restart.
-3. **The cost of inheriting** (section 2): the input tokens a child
-   pays, cached and not, when it keeps the parent's instructions and
-   tools and when it replaces them.
+1. **The anchor works, and with less than the last draft asked.** A
+   child forked from inside its call's `Execute`, at the entry before
+   the response that made the call, opens with what the model had seen
+   and its brief as its first prompt; nothing of that response, its
+   reasoning, its message or its sibling calls, is in the child. Two
+   parallel calls of one response share one base. Every response of
+   child and parent verifies, and so do the parent's links. Tested
+   with the host's `ForkChild` as it is today, and through
+   `tools/agent` with a call-keyed fork.
+   - The helper is small: an item entry names its response
+     (`response`), so the anchor is the parent of the first item entry
+     that names the call's response. When `Execute` runs, every item of
+     the response is on the path (items are written before the
+     `response` entry, `dispatch` and `link` after it).
+   - The link was already written before the child's header by
+     `ForkChild`. What a call-keyed fork adds is the link's `call_id`
+     in place of a `spawn_id`, the child's ID given and not derived at
+     the run's start, and no second link from the run's start or the
+     call's end.
+2. **Retries and restarts.**
+   - **A restart needs no new code in `ChildRecord`.** A process
+     stopped inside the child's tool, or once the child had answered,
+     and the call run again under its dispatch's key: the child is
+     restored from the session its link names, prefix and all, goes on
+     in that session, and no second session is made. `AgentOptions`
+     seeds a session with a base as it seeds any.
+   - **A cut-off call run again is a restore, not a retry.**
+     `Agent.Resume` runs it under its dispatch's key, so `WithRecord`
+     restores the child. A second attempt, a new child under a call ID
+     that has one, happens only where nothing restores: no record
+     loader, a detached call (dax's `background: true`), a call ID the
+     model used again.
+   - **A second attempt as a session of its own works**, with the ID
+     RFC 0001 recommends and no counter: `<parent>/<call_id>/<n>`, n
+     the first the store does not hold. Both attempts fork at the one
+     base, each has a link carrying the same `call_id`, the links
+     verify, and `DelegatedWork` counts both. agentsession refuses
+     nothing here, so it needs no change to its checks: a helper for
+     the ID, and `SubsessionID`'s comment, which says a second child
+     appends a root.
+   - A fork's first run must not carry the retry mark (it resets the
+     leaf, which a session with a base refuses); the prototype's hook
+     skips it.
+   - **Found, not yet fixed:** a restored run is filed by
+     `ChildContext` and `observedChild` under
+     `SubsessionID(parent, call)`, the first attempt's session. A
+     restored second attempt would be written into the first's. The
+     restored run's session has to come from the link `ChildRecord`
+     read. Read from the code; the case could not be reached in a test
+     without the fix.
+3. **The cost of inheriting**, measured through the claude-cli
+   provider on Haiku with a recorded dax session's real instructions
+   and tools (24 tools; about 18k tokens of settings) and a 52k-token
+   conversation, each request carrying its session as a dax run's does:
+
+   | the child's first request | input | read from cache | written |
+   |---|---|---|---|
+   | inherits, the parent's instructions and tools unchanged | 70,134 | 69,730 | 402 |
+   | a second child of the same anchor, the same | 70,134 | 69,730 | 402 |
+   | inherits, the parent's instructions, `task` and `explore` cut from the tools | 69,219 | 6,639 | 62,578 |
+   | inherits, the task's own instructions and tools | 62,090 | 2,804 | 59,284 |
+   | fresh, the task's own instructions and tools | 10,503 | 9,851 | 650 |
+
+   - Keeping the parent's settings reads the whole prefix. Changing
+     the tool list alone loses all of it, the instructions too, since
+     tools come first in the request.
+   - A fresh child's settings are shared between siblings once one has
+     written them; in recorded sessions three explores started in one
+     response each wrote their own 10k.
+   - **What an inheriting child costs is not its first request.** It
+     sends the prefix again with every request. In recorded sessions a
+     `task` makes about 35 requests and an `explore` about 10, and the
+     parent's context when it delegated was 67k and 207k tokens. A
+     35-request child at a 207k anchor reads 7.2M cached tokens for
+     the prefix alone, against 2.5M for the whole of a fresh task.
+   - **The saving is only between same-model children.** Kept settings
+     save one write of the prefix (59k tokens above: $0.59 at Fable's
+     5-minute write price, $0.012 read). A child on the sub-agent
+     model, the default, shares nothing whatever its settings, and is
+     still the cheaper child: the same prefix written on Haiku costs
+     $0.007.
+   - Not measured: the anthropic provider (no key in the shell the
+     prototype ran in; the test takes a profile). There the main
+     conversation's cache is written for one hour and a sub-agent's
+     requests ask for five minutes, through another adapter
+     (`internal/provider/cache.go`); whether such a request reads the
+     main one's entry is the thing to check before relying on it.
+4. **Section 7's double count is real**: with a model call before the
+   anchor, `DelegatedWork` counts it once more for each child.
 
 ## The proposal
 
 ### 1. The anchor and the join
 
 **The anchor is before the response** that made the call: the parent of
-the first entry that response wrote. It needs a new helper.
-`EntryBefore` is not it: it returns the parent of the call's own item
-entry, "with whatever its response put out ahead of it"
+the first item entry naming that response (`ItemEntry.ResponseID`). It
+needs a new helper, `EntryBeforeResponse`, fifteen lines in the
+prototype. `EntryBefore` is not it: it returns the parent of the call's
+own item entry, "with whatever its response put out ahead of it"
 (`agentturn/session/session.go:5472-5489`), so reasoning and earlier
 sibling calls of the same response would be in the child's prefix, the
 calls unanswered, and the child's first prompt would be refused (`Run`
@@ -116,30 +202,36 @@ agent seeded with `AgentOptions` (`session.go:2695`), which lines the
 writer up with the prefix and records nothing again. It serves children
 the host starts. The changes:
 
-- **A call-keyed fork**: `SpawnedBy` the call id, and the parent's
-  `subsession` link written when the call is dispatched, before the
-  child's header exists, as RFC 0001 asks (`0001:2212-2216`); today
-  `writer.link` runs at the child's run start.
-- **A retry is another session**, as RFC 0002 says ("A retry of either
-  is another session; a retry that inherits context has the same base",
-  `0002:269-271`), with the id RFC 0001 recommends,
+- **A call-keyed fork** (`Recorder.ForkCall` in the prototype):
+  `SpawnedBy` the call id, the session's ID the attempt's, and the
+  parent's `subsession` link, carrying the `call_id` and the fork's
+  base, written before the child's header exists, as RFC 0001 asks
+  (`0001:2212-2216`). The run's start and the call's end, which link a
+  child today (`writer.link`), write none for a fork.
+- **A second attempt is another session**, as RFC 0002 says ("A retry
+  of either is another session; a retry that inherits context has the
+  same base", `0002:269-271`), with the id RFC 0001 recommends,
   `<parent>/<call_id>/<n>` (`0001:251`). Today a second `Execute` under
   one call id appends a new root to the same child
   (`agentsession/ids.go:66-73`, `ResetLeaf` at
   `agentturn/session/session.go:6143-6145`), which a session with a
   base refuses ("a session with a base has no second root",
   `agentsession/session.go:1052`); and every fresh `Execute` is marked
-  a retry (`agentturn/tools/agent/agent.go:910-912`), so a pre-made
-  fork would fail on its first run. So: agentsession gains the
-  per-attempt id and `ids.go` says so; an attempt's number is the first
-  whose session the store does not hold, which survives a restart with
-  no counter; each attempt is a fork at the same base, sharing its
-  prefix; the link names the attempt. Whether fresh children move to
-  per-attempt sessions too is open question 1.
+  a retry (`agentturn/tools/agent/agent.go:910-912`), so a fork's
+  first run carries no mark. An attempt's number is the first whose
+  session the store does not hold, which survives a restart with no
+  counter; each attempt is a fork at the same base, sharing its
+  prefix; the link names the attempt. It is rare: a cut-off call run
+  again is restored, not retried (What the prototype showed, 2).
+  agentsession gains a helper for the id and no check. Fresh children
+  stay as they are (open question 1).
 - **Restart.** A call's child is restored through `WithRecord` →
   `ChildRecord` (`agentkit/options.go:1300-1308`,
   `agentturn/session/session.go:4839`), not `ContinueChild`, which is
-  the spawn path's. `ChildRecord` learns the inheriting child.
+  the spawn path's. `ChildRecord` restores an inheriting child as it
+  is. What changes is where the restored run is written: the session
+  its link names, which `ChildContext` and `observedChild` derive from
+  the call alone today, and so get wrong for a second attempt.
 - **What the child is seeded with**: `AgentOptions` as it is. Person
   messages keep a person's words through a fold; reserved call ids are
   already seeded (`session.go:2700`).
@@ -168,8 +260,9 @@ grants or its open background work, which read the child's own path
 
 Two kinds of inheriting child, because a provider's prompt cache is
 keyed on a request's beginning: on Anthropic, tools, then
-instructions, then messages. (To be measured, item 3 above; the cache
-is used, `open-responses/providers/anthropic/request.go:237`.)
+instructions, then messages. Measured (What the prototype showed, 3):
+the first kind reads the whole prefix, and a change to the tool list
+alone loses all of it.
 
 - **Same model as the parent**: the child keeps the parent's
   instructions and tools **unchanged** and gets its task as a message;
@@ -185,8 +278,15 @@ is used, `open-responses/providers/anthropic/request.go:237`.)
   says so, and a fresh context with a complete brief is usually the
   better call.
 
-If the measurement shows no saving, the first kind falls away and every
-child replaces.
+The saving is real and narrow. It is one write of the prefix at the
+parent model's price, for a child that asks for the parent's model
+(`model: main`); the default child runs the sub-agent model and is the
+second kind. Either kind sends the prefix with every request it makes,
+which is what an inheriting child costs: `task`'s description says so,
+and that a fresh context with a complete brief is usually the better
+call. The kit renders the memory block for each request, so the first
+kind takes the parent's instruction parts as they are at the anchor and
+loses the cache when one of them changes, as the parent does.
 
 ### 3. The grant
 
@@ -310,9 +410,9 @@ It gets a proposal of its own if the need comes.
 
 | Repository | Change |
 |---|---|
-| agentsession | the per-attempt subsession id; RFC 0001 cost, 0.24, and `DelegatedWork`; a storetest case for a subsession with `base` and `spawned_by` |
+| agentsession | a helper for the per-attempt subsession id, and `SubsessionID`'s comment (no check changes: two links of one `call_id` already verify); RFC 0001 cost, 0.24, and `DelegatedWork`; a storetest case for a subsession with `base` and `spawned_by` |
 | agenteval | the cost report on the new `DelegatedWork` |
-| agentturn | `session`: the before-response anchor, call-keyed fork with its link at dispatch, per-attempt sessions, `ChildRecord` for an inheriting child. `tools/agent`: the fork hook, no retry mark on a fork's first run |
+| agentturn | `session`: `EntryBeforeResponse`, the call-keyed fork with its link (`ForkCall`), per-attempt sessions, a restored run written to the session its link names. `tools/agent`: the fork hook (`WithFork`), asked for by the call's configuration, no retry mark on a fork's first run |
 | agentkit | `WithChildAgent` supplies the hook and restores through `childRecord`; manual |
 | agentconsole | the child view draws the child's own path |
 | agentredact | a child with a base is published after its parent |
@@ -321,8 +421,8 @@ It gets a proposal of its own if the need comes.
 ## Order
 
 1. [subagent-models.md](subagent-models.md), all of it.
-2. The prototype (Before anything is built), then this document
-   revised by what it shows.
+2. The prototype, and this document revised by it: done (What the
+   prototype showed).
 3. agentsession (the id, cost), agenteval.
 4. agentturn, then agentkit; agentconsole and agentredact.
 5. dax: `inherit`, the grant's first stage, recursion.
@@ -331,9 +431,16 @@ It gets a proposal of its own if the need comes.
 ## Open questions
 
 1. **Retries of a fresh child**: per-attempt sessions too, as the RFC
-   recommends, or leave them appending a root as today.
+   recommends, or leave them appending a root as today. Recommended:
+   leave them. A second attempt is rare (a cut-off call is restored),
+   and a fresh child's second root breaks nothing.
 2. **A same-model child keeping the parent's tools**: is the policy
    enough to hold it, or must its tool list be cut even at the cache's
-   cost? The measurement decides how much is at stake.
+   cost? Measured: cutting two tools re-writes the whole prefix (62.6k
+   tokens written against 402). Recommended: keep the list and hold
+   the child by the policy, for a child on the parent's model only;
+   every other child has its own list. With recursion (section 5)
+   `task` and `explore` are a child's anyway, and what is left to
+   refuse is dax-tasks', `skill` and `tool_search`.
 3. **A redacted child**: published after its parent (recommended), or
    flattened into entries of its own.
