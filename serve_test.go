@@ -213,10 +213,15 @@ func TestASlashCommandRunsAgainstTheServedSession(t *testing.T) {
 	if got := s.rig.sess.Agent().Config().ModelName; got != "other-model" {
 		t.Errorf("the served session's model is %q, want other-model", got)
 	}
+	// The session is asked, not the screen: the line this prints opens
+	// with the "[" the line before it left in the same cell, which the
+	// renderer, redrawing only what differs, may not send again. What
+	// the command prints is commands_test.go's.
 	r.type_("/model subagent small-model\r")
-	r.waitOutput("[sub-agent model small-model from the next sub-agent call]")
-	if got := s.rig.sess.SubagentModel(); got != "small-model" {
-		t.Errorf("the served session's sub-agent model is %q, want small-model", got)
+	for deadline := time.Now().Add(15 * time.Second); s.rig.sess.SubagentModel() != "small-model"; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the served session's sub-agent model is %q, want small-model", s.rig.sess.SubagentModel())
+		}
 	}
 	r.type_("/session\r")
 	r.waitOutput(s.rig.sess.ID())
