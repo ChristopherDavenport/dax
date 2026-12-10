@@ -313,6 +313,12 @@ sub-agent model, recorded as a child session:
     A background sub-agent cannot ask you: a call the policy asks about
     stops it, and the agent is told. It ends with the session.
 
+A sub-agent's run is bounded: 20 turns for `explore`, 40 for `task`. As
+its last turn starts it is told so, to call no tool and to answer with
+what it has and what is unfinished, so its work reaches the main agent;
+one that calls a tool all the same stops, and its call fails with
+`stopped (max_turns)`.
+
 A `background` process that ends on its own reports to the agent the same
 way: its command, exit status and duration, and the tail of the output it
 has not read, framed as untrusted data. (Not with an executor elsewhere,

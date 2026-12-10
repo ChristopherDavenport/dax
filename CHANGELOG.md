@@ -5,6 +5,15 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: a sub-agent that reaches its last turn is told so, to call no
+  tool and to answer with what it has and what is unfinished, where it
+  used to run out and fail its call with `stopped (max_turns) without a
+  final answer`, losing what it had read. One that calls a tool on its
+  last turn all the same still fails so. `explore` now has 20 turns, up
+  from 10; `task` keeps 40.
+
 ## v0.0.66 - 2026-12-08
 
 - Changed: tool events and MCP events now run through agentturn's event

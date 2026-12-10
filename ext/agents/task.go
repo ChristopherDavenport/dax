@@ -81,7 +81,7 @@ func (o Options) task(ctx context.Context, env extension.Env) agentturn.Config {
 		Retry:           agentturn.Retry{MaxAttempts: 3},
 		BeforeToolCall:  env.ChildPolicy("task"),
 		AfterToolCall:   env.ChildAfterToolCall(),
-		BeforeTurn:      env.ChildBeforeTurn(),
+		BeforeTurn:      lastTurn(taskTurns, env.ChildBeforeTurn()),
 		BeforeModelCall: env.ChildBeforeModelCall(),
 	}
 }
