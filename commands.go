@@ -88,7 +88,7 @@ func (c commandSpec) usage() string {
 // plainest first; a new subcommand is a line here.
 var commandList = []commandSpec{
 	{name: "/help", help: "this list"},
-	{name: "/model", args: "<name>", help: "the model from the next request"},
+	{name: "/model", args: "<name>", help: "the model from the next request; /model subagent <name>: the sub-agents' model from their next call"},
 	{name: "/think", args: "on|off", help: "reasoning from the next request", values: []string{"on", "off"}},
 	{name: "/tools", help: "the tools offered and what was left out"},
 	{name: "/session", help: "the session's ID and where it is kept"},
@@ -265,10 +265,21 @@ func runCommand(ctx context.Context, t agentturn.Control, ctl agent.Controls, li
 		return resumeCommand(ctx, ctl, arg, running)
 	case "/model":
 		if arg == "" {
-			return commandResult{}, errors.New("usage: /model <name>")
+			return commandResult{}, errors.New("usage: /model <name>, or /model subagent <name>")
 		}
 		if err := idle(); err != nil {
 			return commandResult{}, err
+		}
+		// /model subagent <name>: the sub-agents' model. A main model
+		// named subagent is not taken for it: the form needs a name.
+		if f := strings.Fields(arg); f[0] == "subagent" {
+			if len(f) != 2 {
+				return commandResult{}, errors.New("usage: /model subagent <name>")
+			}
+			if err := ctl.SetSubagentModel(f[1]); err != nil {
+				return commandResult{}, err
+			}
+			return commandResult{out: "[sub-agent model " + f[1] + " from the next sub-agent call]"}, nil
 		}
 		if err := ctl.SetModel(arg); err != nil {
 			return commandResult{}, err

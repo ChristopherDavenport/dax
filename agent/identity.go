@@ -62,6 +62,12 @@ const (
 	// is reached through (Options.Provider), which a resume checks: a
 	// model's name means nothing to another provider.
 	headerProvider = "dax:provider"
+	// headerSubagentModel is the model name the session's sub-agents
+	// start on (Options.SubagentModel). It is a dax:<name> member and
+	// not a dotted setting: it shapes the children's requests, each
+	// recorded in the child's own config, and none of this session's.
+	// A change is a custom entry carrying the member (subagent.go).
+	headerSubagentModel = "dax:subagent_model"
 	// headerOrigin marks a session that is not the person's own
 	// conversation: "a2a" for an A2A caller's (OpenPeer), which
 	// /resume neither lists nor continues (Sessions).
@@ -236,6 +242,11 @@ func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside) map[str
 	if o.Provider != "" {
 		if p, err := json.Marshal(o.Provider); err == nil {
 			out[headerProvider] = p
+		}
+	}
+	if o.SubagentModel != "" {
+		if m, err := json.Marshal(o.SubagentModel); err == nil {
+			out[headerSubagentModel] = m
 		}
 	}
 	if ex := o.Executor; ex != nil && ex.addr != "" {

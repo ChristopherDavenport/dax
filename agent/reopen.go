@@ -55,7 +55,10 @@ func (s *Session) Reopen(ctx context.Context, id string) (*Session, error) {
 	// A session resumed from here names no model of its own: it goes on
 	// with the one its record last ran, whatever this process was
 	// started with.
-	o.ModelGiven = false
+	o.ModelGiven, o.SubagentModelGiven = false, false
+	// The sub-agent model as /model subagent set it here: a new session
+	// starts on it and records it, and a resumed one takes its own.
+	o.SubagentModel = s.SubagentModel()
 	// The context as the last switch of model sized it, so the new
 	// session starts under it and the switch below changes nothing.
 	o = withSizes(o, s.sizes())

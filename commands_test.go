@@ -54,6 +54,14 @@ func (f *fakeControls) SetModel(name string) error {
 	return nil
 }
 
+func (f *fakeControls) SetSubagentModel(name string) error {
+	if name == "bad" {
+		return errors.New("no price for model bad")
+	}
+	f.did = append(f.did, "subagent model "+name)
+	return nil
+}
+
 func (f *fakeControls) SetThink(on bool) error {
 	f.did = append(f.did, map[bool]string{true: "think on", false: "think off"}[on])
 	return nil
@@ -129,6 +137,11 @@ func TestCommands(t *testing.T) {
 		{line: "/model bad", err: "no such model"},
 		{line: "/model", err: "usage: /model <name>"},
 		{line: "/model glm", running: true, err: "/model waits for the run to end"},
+		{line: "/model subagent haiku", out: "[sub-agent model haiku from the next sub-agent call]", did: "subagent model haiku"},
+		{line: "/model subagent", err: "usage: /model subagent <name>"},
+		{line: "/model subagent a b", err: "usage: /model subagent <name>"},
+		{line: "/model subagent bad", err: "no price for model bad"},
+		{line: "/model subagent haiku", running: true, err: "/model waits for the run to end"},
 		{line: "/think on", did: "think on"},
 		{line: "/think maybe", err: "usage: /think on|off"},
 		{line: "/think off", running: true, err: "/think waits for the run to end"},

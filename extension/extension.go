@@ -462,6 +462,13 @@ type Env interface {
 	// while the session runs.
 	Model() openresponses.Streamer
 	Live() (model string, think bool)
+	// SubagentLive is the name of the sub-agent model in force now: the
+	// one the session started with (agent.Options.SubagentModel), a
+	// resumed session's recorded one, or what /model subagent last set.
+	// "" says the session names none, and a sub-agent runs Live's
+	// model. An extension that runs children of its own on the cheaper
+	// model reads it at each call, as dax-agents does.
+	SubagentLive() string
 	// SubagentModel is the model a sub-agent's requests go through:
 	// Model, unless the session was given one of its own for them
 	// (agent.Options.SubagentStreamer), such as one whose prompt cache

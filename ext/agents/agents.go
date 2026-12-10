@@ -38,9 +38,12 @@ const Name = "dax-agents"
 
 // Options configure dax-agents.
 type Options struct {
-	// Model is the model name the sub-agents' requests carry; empty is
-	// the main agent's model in force at each call, which /model
-	// changes.
+	// Model is the model name the sub-agents' requests carry when the
+	// session names no sub-agent model of its own
+	// (agent.Options.SubagentModel, /model subagent, a resumed
+	// session's record: extension.Env's SubagentLive), which wins; with
+	// neither, it is the main agent's model in force at each call,
+	// which /model changes.
 	Model string
 }
 
@@ -106,9 +109,13 @@ func New(o Options) extension.Extension {
 }
 
 // now is the sub-agent model and the reasoning setting in force: the
-// configured model, or the main agent's when none is.
+// session's sub-agent model, else the configured one, else the main
+// agent's.
 func (o Options) now(env extension.Env) (model string, think bool) {
 	main, think := env.Live()
+	if sub := env.SubagentLive(); sub != "" {
+		return sub, think
+	}
 	if o.Model != "" {
 		return o.Model, think
 	}

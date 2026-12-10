@@ -469,6 +469,9 @@ func (e *sessionEnv) SubagentModel() openresponses.Streamer {
 	return e.s.opts.Streamer
 }
 
+// SubagentLive implements extension.Env.
+func (e *sessionEnv) SubagentLive() string { return e.s.SubagentModel() }
+
 func (e *sessionEnv) Live() (string, bool) {
 	think, main := e.s.now()
 	return main, think
