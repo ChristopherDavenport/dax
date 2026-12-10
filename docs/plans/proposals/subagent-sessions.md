@@ -1,21 +1,23 @@
-# Sub-agents as subsessions: an anchor, a grant, a join
+# Sub-agents and forks as subsessions: an anchor, a grant, a join
 
 Status: draft for review (2026-12-09), after two reviews on another
 model; **revised by its prototype (2026-12-10)**, see What the
-prototype showed. Nothing built. The second of two proposals: the
+prototype showed, and then by the decision that a fork is a tool of its
+own and no kind of sub-agent. Nothing built. The second of two
+proposals: the
 first, [subagent-models.md](subagent-models.md), is dax alone and
 shipped in v0.0.67 but for its `profile:id` and its model listing. This
 one crosses repositories.
 
 Repositories: agentsession (cost: RFC 0001 and `DelegatedWork`; a
 per-attempt id), agenteval (its cost report), agentturn (`session`,
-`tools/agent`), agentkit (`WithChildAgent`), agentconsole (the child
+`tools/agent`), agentkit (a fork child), agentconsole (the child
 view), agentredact (publishing a child), dax.
 
 ## The problem
 
-A sub-agent that sees the parent's conversation keeps a copy of it, and
-a sub-agent has no sub-agents.
+A sub-agent that sees the parent's conversation keeps a copy of it, is
+neither a sub-agent nor the main agent, and has no sub-agents.
 
 - **A forked task copies.** `taskCall` puts the parent's transcript,
   without its reasoning items, into the child's prompt
@@ -24,6 +26,11 @@ a sub-agent has no sub-agents.
   records each again with `copied_from`. Every reasoning item is
   dropped, the same model's included. The record says a copy was made;
   it does not say where in the parent the child began.
+- **A forked task is two things at once.** It reads the main agent's
+  conversation under a sub-agent's instructions and a sub-agent's
+  shorter tool list, on the sub-agent model unless told otherwise. Its
+  requests begin unlike the parent's, so it pays for the whole
+  conversation again and reads none of the parent's cache.
 - **`explore`** takes no context argument: always fresh
   (`ext/agents/agents.go:130-163`).
 - **A sub-agent has no sub-agents.** `task`'s child gets `env.Tools()`
@@ -35,27 +42,40 @@ a sub-agent has no sub-agents.
 
 ## The model
 
-A sub-agent is not a fork of the conversation. It is a **subsession**:
-a session of its own, started at one point in the parent (the
-**anchor**), that works independently as a subtree and whose result is
-**joined** back into the parent's tree.
+Two kinds of child, each a **subsession**: a session of its own,
+started at one point in the parent (the **anchor**), that works
+independently as a subtree and whose result is **joined** back into
+the parent's tree.
 
-- **The anchor** is the parent's entry the child continues from. The
-  child's header names it: `parent_session`, `spawned_by` (the call's
-  `call_id`) and, when the child sees the parent's conversation, `base`.
-  A fresh child has no `base`; it is the same thing seeing less.
+- **A sub-agent** (`task`, `explore`) is another agent, briefed. It
+  starts fresh: its own instructions, its own tool list, the model the
+  call asks for, and nothing of the parent's conversation but its
+  brief.
+- **A fork** (`fork`) is the main agent itself, continued on a side
+  branch: the parent's model, instructions and tools, and the parent's
+  conversation up to the anchor, then a directive. It has no settings
+  of its own to choose, a model least of all: its worth is that its
+  requests begin exactly as the parent's do.
+
+What they share:
+
+- **The anchor** is where in the parent the child was started. The
+  child's header names it: `parent_session` and `spawned_by` (the
+  call's `call_id`), and for a fork `base`, the parent's entry it
+  continues from. A sub-agent has no `base`.
 - **The join** is what the child brings back, and all it brings back:
   its answer as the call's output, and the parent's `subsession` link
   naming the child.
-- **The grant** is what the child is given to work with and must finish
-  within: tools, model, turns, cost, time. It is recorded in the child,
-  is never more than its caller holds, and is a plain value, so it can
-  be applied to a child in process or handed to an agent elsewhere
-  (Placement).
+- **The grant** is what the child must finish within: turns, cost,
+  time, and for a sub-agent its tools and its model. It is recorded in
+  the child, is never more than its caller holds, and is a plain
+  value, so it can be applied to a child in process or handed to an
+  agent elsewhere (Placement).
 - **The root owns what outlives a child.** A child gets no late results
   and no events; what it leaves running is the root's.
-- **Recursive.** A child may start children of its own, each anchored
-  in its caller, each with a grant cut from its caller's.
+- **Recursive.** A child of either kind may start children of either
+  kind, each anchored in its caller, each with a grant cut from its
+  caller's.
 
 The session format already has this: "A subsession that inherits its
 parent's context is a fork whose header also carries `spawned_by`"
@@ -73,15 +93,19 @@ RFC 0001's `subsession` link check compares only `parent_session` and
 - **Fully forked children with a grant; only the original keeps tasks
   and events; recursive.**
 - **`explore` may go**, decided by measuring (section 6).
-- **`model` and `context` are independent**; `context` is `fresh` or
-  `inherit` (`fork` accepted as a synonym for one release, since
-  recorded sessions replay).
+- ~~`model` and `context` are independent arguments of `task`.~~
+  Replaced on 2026-12-10, below.
 - After the prototype (2026-12-10):
+  - **A fork is a tool of its own, apart from the sub-agents.**
+    `fork` runs the parent's model, instructions and tools. It takes
+    no `model` argument: on another model it shares nothing with its
+    parent and has no worth.
+  - **`task` and `explore` always start fresh.** `task`'s `context`
+    argument is removed, no synonym kept: a call that gives one is
+    refused, and the error names `fork`.
+  - **A fork may start sub-agents and forks** (section 5).
   - **A fresh child's retry stays as it is**, a second root in the
     one session. Only a fork gets a session an attempt.
-  - **An inheriting child has its parent's tools, whatever its
-    model**, and is held by the policy; a fork with another tool list
-    is not offered (section 2).
   - **A redacted child is published after its parent** (section 8).
 
 ## What the prototype showed (2026-12-10)
@@ -200,8 +224,8 @@ leaves unanswered, `agentturn/run.go:90`).
 
 Before the response, the prefix stands alone: every call on it is
 answered, no placeholder is needed, parallel children of one response
-share one base, and the child gets its task as its first message, the
-brief after the directive, as today.
+share one base, and the fork gets its task as its first message, the
+brief after the directive.
 
 **agentturn/session** already makes a child with a base:
 `Recorder.ForkChild` / `ForkChildBefore` (`session.go:5335-5459`), its
@@ -230,12 +254,12 @@ the host starts. The changes:
   counter; each attempt is a fork at the same base, sharing its
   prefix; the link names the attempt. It is rare: a cut-off call run
   again is restored, not retried (What the prototype showed, 2).
-  agentsession gains a helper for the id and no check. Fresh children
-  stay as they are (open question 1).
+  agentsession gains a helper for the id and no check. Sub-agents,
+  which have no base, stay as they are (Decisions).
 - **Restart.** A call's child is restored through `WithRecord` →
   `ChildRecord` (`agentkit/options.go:1300-1308`,
   `agentturn/session/session.go:4839`), not `ContinueChild`, which is
-  the spawn path's. `ChildRecord` restores an inheriting child as it
+  the spawn path's. `ChildRecord` restores a fork as it
   is. What changes is where the restored run is written: the session
   its link names, which `ChildContext` and `observedChild` derive from
   the call alone today, and so get wrong for a second attempt.
@@ -247,66 +271,82 @@ the host starts. The changes:
   first `config`, not its first entry.
 
 **agentturn/tools/agent** cannot import agentsession, so the fork is a
-hook: `WithCallConfig`'s result asks to inherit instead of returning
-copied items, and a `WithFork` hook supplies the seed. **agentkit**
-supplies it in `WithChildAgent` (`options.go:1279-1314`). **dax**:
-`taskCall`'s `inherit` returns the directive and the brief and the
-request to inherit; it no longer walks the parent's transcript.
+hook: a tool made with `WithFork` forks on every call, as the
+prototype's does, and the hook supplies the context and the seed. A
+tool made without it, `task` and `explore`, never forks. **agentkit**
+supplies the hook for a fork child (section 2). **dax**: `fork`'s call
+returns the directive and the brief; the walk over the parent's
+transcript in `taskCall` goes, with `context`.
 
 **Readers of the whole path.** A session with a base has its parent's
 entries on its path, and dax reads the whole path for its own state:
 session grants (`agent/grants.go:213`), background work to close as
 lost (`agent/lostbackground.go:67`), the env in force
 (`agent/checkouts.go:149`), `dax.context` (`lastContext`,
-`agent/window.go:230-243`). Each is decided and tested: a child takes
+`agent/window.go:230-243`). Each is decided and tested: a fork takes
 the parent's env and context settings from the prefix, and never its
-grants or its open background work, which read the child's own path
+grants or its open background work, which read the fork's own path
 (`OwnPath`, `agentturn/session/session.go:5493`).
 
-### 2. The child's settings, and what inheriting costs
+### 2. A fork, and what it costs
 
-**An inheriting child has its parent's tools, always** (the user,
-2026-12-10). There is one kind of inheriting child, not two: `inherit`
-with a list of the child's own is not offered, and a call that wants
-other tools asks for a fresh context.
+**A fork is the parent, continued** (the user, 2026-12-10). Nothing
+about it is chosen by the call but its directive.
 
-- The child keeps the parent's tool list and instructions
-  **unchanged**, as they are at the anchor, and gets its task as a
-  message. The instructions stay with the list because they describe
-  it: the delegation guide, the skill catalogue and the deferred
-  tools' listing are accounts of tools the child is sent.
-- What it may do is held by the policy (`ChildPolicy`) and the grant,
-  not by a shorter list: a call to a tool that is not a child's
-  (dax-tasks', `skill`, `tool_search`, section 5) is refused, and the
-  brief names them.
-- **On the parent's model** its requests begin as the parent's do, so
-  it reads the parent's cache (What the prototype showed, 3: 69.7k of
-  70.1k tokens read, where a list two tools shorter read 6.6k). Its
-  first `config` is a delta naming nothing, or none; reasoning stays.
-- **On another model** no cache is shared whatever the settings. Its
-  first `config` is a delta naming the model, with
-  `omit.reasoning: other_models`; no `replace`, so the parent's `omit`
-  trims carry over by themselves. It pays full input for the parent's
-  conversation; the tool's description says so.
+- **Its configuration is the parent's own**: the kit's assembled
+  configuration (`Kit.Config`, `agentkit/kit.go:3363`), tool provider
+  and instruction parts included, with a child's hooks in place of the
+  parent's (`ChildPolicy`, the child's turn limit). It is not a
+  configuration dax-agents writes, as `task`'s is. agentkit gains the
+  way to offer such a child; `WithChildAgent` takes a configuration of
+  the product's.
+- **Its model is the parent's at the anchor**, through the main
+  streamer, with the main conversation's cache lifetime, not the
+  sub-agents'. Reasoning items stay: the model that wrote them reads
+  them.
+- **Its first request is the parent's request at the anchor and one
+  message more.** That is the test that holds it: tools and
+  instructions equal, byte for byte, to those of the response that
+  made the call. Two things have to be right for it: the tools loaded
+  by `tool_search` are a conversation's own
+  (`agentkit/options.go:1113-1119`), so a fork starts with those in
+  force on its prefix; and the parts rendered for each request, the
+  memory block among them, render for the fork as for the parent.
+- **Its first `config` is a delta naming nothing**, or none.
+- **What it may do is held by the policy and the grant, not by a
+  shorter list.** It is sent every tool its parent is, and may call
+  them as its parent may, but for those that act on the session and
+  outlive a child (section 4), which the policy refuses and the
+  directive names. Each extension says which of its Kit tools those
+  are (section 5).
+- **It is told what it is in its directive**, the first message of its
+  own, not in its instructions, which are the main agent's and stay
+  true of it: it is the main agent, on a branch.
 
-Why one kind: a provider's prompt cache is keyed on a request's
-beginning (on Anthropic tools, then instructions, then messages), so
-any other list loses the prefix; a child that read its parent's
-conversation would otherwise meet calls in it to tools it is not
-sent; and the grant, the policy and the record each have one case
-instead of two.
+Why no settings of its own: a provider's prompt cache is keyed on a
+request's beginning (on Anthropic tools, then instructions, then
+messages). Measured (What the prototype showed, 3): with the parent's
+settings a fork read 69.7k of 70.1k tokens from the cache; with two
+tools cut from the list it read 6.6k. On another model nothing is
+shared whatever the settings. And a child that reads its parent's
+conversation under other instructions and tools is the forked task
+this replaces.
 
-The saving is real and narrow. It is one write of the prefix at the
-parent model's price, for a child that asks for the parent's model
-(`model: main`); the default child runs the sub-agent model and shares
-nothing. Either sends the prefix with every request it makes, which is
-what an inheriting child costs: `task`'s description says so, and that
-a fresh context with a complete brief is usually the better call. The
-kit renders the memory block for each request, so the child takes the
-parent's instruction parts as they are at the anchor and loses the
-cache when one of them changes, as the parent does.
+What a fork costs is not its first request. It sends the prefix with
+every request it makes, at the main model's price: `fork`'s
+description says so, and that a sub-agent with a complete brief is
+usually the better call. It is for work that depends on what was said
+and decided in the conversation, where a brief would leave that out.
+Forks of one response share what the first of them writes (measured: a
+second fork of the same anchor read the same 69.7k).
 
-**Can a child's tools change as a suffix, as delayed loading does?**
+**A sub-agent is unchanged in kind**: `task` and `explore`, their own
+instructions and tool lists, `model` as
+[subagent-models.md](subagent-models.md) has it, fresh. What this
+proposal gives them is the grant (section 3) and children of their own
+(section 5).
+
+**Can a fork's tools change as a suffix, as delayed loading does?**
 (Asked 2026-12-10.) Not with what is built, and never for taking a
 tool away.
 
@@ -332,36 +372,34 @@ tool away.
   and it pays for itself in the main conversation, sub-agents or not.
   It gets a proposal of its own. The claude-cli provider cannot do
   it: the CLI builds the request.
-- **For a child it gives adding, not removing.** With it, a child
-  could be given a tool its parent never loaded, at the cache's price
-  of one block. What an inheriting child needs is the opposite, fewer
-  tools than its parent, and whatever is in the prefix, listed or
-  loaded before the anchor, is the child's context too. No provider
-  takes a removal after the fact. What stands for one, in suffix
-  position, is what was decided: the policy refuses the call, and the
-  brief, the child's first message, names the tools that are not its
-  own.
-- So the decision stands and nothing in this proposal waits on native
-  deferral. The two meet in one place: once the parent's rarely used
-  tools are deferred, an inheriting child's context holds only those
-  the parent had loaded by the anchor, and the list the policy has to
-  refuse from is shorter.
+- **For a fork it gives adding, not removing.** With it, a fork could
+  load a tool its parent never did, at the cache's price of one block,
+  as the parent could. Taking a tool away is what no provider does
+  after the fact: whatever is in the prefix, listed or loaded before
+  the anchor, is the fork's context too. What stands for a removal, in
+  suffix position, is what a fork has: the policy refuses the call,
+  and the directive names the tools that are not its own.
+- So a fork keeps its parent's list, and nothing in this proposal
+  waits on native deferral.
 
 ### 3. The grant
 
-| grant | recorded in the child | bounded by | enforced by |
-|---|---|---|---|
-| tools | a fresh child: its `config`. An inheriting child: the parent's list, and the policy | a fresh child: a subset of the caller's. An inheriting child: what the policy leaves it of the caller's | exists |
-| model | its `config` | [subagent-models.md](subagent-models.md): the policy, a price | that proposal |
-| turns | `dax:max_turns` header member | the caller's remaining turns, else the tool's default | exists (`MaxTurns`) |
-| cost | `dax:max_cost` header member | the caller's remainder | not yet |
-| time | `dax:timeout` header member | the caller's remaining deadline | not yet |
+| grant | whose | recorded in the child | bounded by | enforced by |
+|---|---|---|---|---|
+| tools | a sub-agent's | its `config` | a subset of the caller's | exists |
+| model | a sub-agent's | its `config` | [subagent-models.md](subagent-models.md): the policy, a price | that proposal |
+| turns | both | `dax:max_turns` header member | the caller's remaining turns, else the tool's default | exists (`MaxTurns`) |
+| cost | both | `dax:max_cost` header member | the caller's remainder | not yet |
+| time | both | `dax:timeout` header member | the caller's remaining deadline | not yet |
+
+A fork has no tools and no model in its grant: both are its parent's.
 
 - `dax:` members, not dotted: limits stop requests and do not change
   them (`agentsession/docs/rfcs/0001-agent-session-format.md:267-282`).
 - A grant only narrows: a call asking for more than its caller holds is
   refused, not clipped.
-- **Staged.** Tools, model and turns first; they need nothing new.
+- **Staged.** A sub-agent's tools and model, and turns for both,
+  first; they need nothing new.
   Cost needs a meter that exists when no limit is set (today it is nil
   then, `agent/limits.go:39-41`), a per-child budget found by context,
   and the amount set aside when the child starts, so parallel children
@@ -376,7 +414,9 @@ tool away.
 - A child loop gets no Tasks and no Events from its caller
   (`agentturn/run.go:3039-3050`). That stands: a child receives no late
   result and starts no run from an event.
-- dax-agents' `background: true` and the task tools are not a child's.
+- dax-agents' `background: true` and the task tools are not a child's:
+  left off a sub-agent's list, refused by the policy in a fork, which
+  is sent them.
 - **A child keeps `process`.** A coding task starts a server to test
   against. The process registry is the session's
   (`tool/process.go:452-464`), so what a child starts is the root's
@@ -385,21 +425,30 @@ tool away.
 
 ### 5. Recursion
 
+- **A fork may start sub-agents and forks; a sub-agent may start
+  sub-agents.** A fork of a fork is anchored in the fork, and its
+  prefix is the first fork's prefix and what that fork wrote (tested
+  in agentturn already, `TestPrefixPathIsWhatAForkInherited`). Whether
+  a sub-agent may fork itself is open question 2.
 - **A capability in `extension`**, for every extension: an extension
-  says which of its Kit tools a child may have (dax-agents' `task` and
-  `explore`; not dax-tasks', not `skill`, not `tool_search`), and the
-  session offers them to children through `Env`.
-- A nested child's `task` call is decided inside its caller, a child
-  (`ChildPolicy`, `ext/agents/task.go:82`), whose asks reach the person
-  only while a front is attached; a background child stops on one
-  (`ext/agents/background.go:160-166`). So a nested call may name only
-  the two configured models unless a rule allows the model.
+  says which of its Kit tools a child may have (dax-agents' `task`,
+  `explore` and `fork`; not dax-tasks', not `skill`, not
+  `tool_search`, not dax-plan's `exit_plan_mode`), and the session
+  offers them to children through `Env`. For a sub-agent it decides
+  the list; for a fork, which is sent the parent's list, it decides
+  what the policy refuses.
+- A nested child's `task` or `fork` call is decided inside its caller,
+  a child (`ChildPolicy`, `ext/agents/task.go:82`), whose asks reach
+  the person only while a front is attached; a background child stops
+  on one (`ext/agents/background.go:160-166`). So a nested `task` may
+  name only the two configured models unless a rule allows the model;
+  a `fork` names none.
 - Each grant is cut from its caller's remainder.
 - **A depth limit**: user config `max_subagent_depth` (default 3, 0 for
   no nested sub-agents), validated as `max_turns` is
   (`internal/config/config.go:1085-1086`), with a precedence test and a
   README line; the project layer may only lower it. `dax:depth` on each
-  child's header.
+  child's header. One limit counts both kinds.
 
 ### 6. explore
 
@@ -413,8 +462,8 @@ answers as cleanly, `explore` becomes a grant rather than a tool.
 ### 7. Cost across sessions
 
 RFC 0001 counts a child's path "the prefix included"
-(`0001:2386-2398`). For a child inheriting at an anchor the prefix is
-the parent's own path: the parent's model calls are counted twice.
+(`0001:2386-2398`). For a fork the prefix is the parent's own path:
+the parent's model calls are counted twice.
 
 - **RFC 0001**: each entry is counted once across the tree. A minor
   (0.24), since readers' totals change.
@@ -422,18 +471,18 @@ the parent's own path: the parent's model calls are counted twice.
   only; its callers follow (`export/atif.go`, agenteval's
   `runner.go:1370`). **agenteval** releases with it.
 - **dax's meter**: `meter.seed` adds every response entry of each
-  linked child (`agent/limits.go:156-181`), so a resume would count an
-  inheriting child's prefix again. It counts a child's own entries.
+  linked child (`agent/limits.go:156-181`), so a resume would count a
+  fork's prefix again. It counts a child's own entries.
 
-All of it ships before any inheriting child is written.
+All of it ships before any fork is written.
 
 ### 8. Views and publishing
 
 - **agentconsole** draws a child by its whole path
   (`agentconsole/internal/tui/nav.go:527-545`,
-  `agentconsole/view/view.go:893-923`), so an inheriting child would
-  show the parent's conversation as its own. The child view draws the
-  child's own path, the prefix one row naming the anchor.
+  `agentconsole/view/view.go:893-923`), so a fork would show the
+  parent's conversation as its own. The child view draws the child's
+  own path, the prefix one row naming the anchor.
 - **agentredact**: `ownRedacted` skips prefix entries
   (`agentredact/publish/publish.go:247-250`) and `push` sends the whole
   file, so a child cleared by its judges would publish the parent's
@@ -471,11 +520,11 @@ It gets a proposal of its own if the need comes.
 |---|---|
 | agentsession | a helper for the per-attempt subsession id, and `SubsessionID`'s comment (no check changes: two links of one `call_id` already verify); RFC 0001 cost, 0.24, and `DelegatedWork`; a storetest case for a subsession with `base` and `spawned_by` |
 | agenteval | the cost report on the new `DelegatedWork` |
-| agentturn | `session`: `EntryBeforeResponse`, the call-keyed fork with its link (`ForkCall`), per-attempt sessions, a restored run written to the session its link names. `tools/agent`: the fork hook (`WithFork`), asked for by the call's configuration, no retry mark on a fork's first run |
-| agentkit | `WithChildAgent` supplies the hook and restores through `childRecord`; manual |
+| agentturn | `session`: `EntryBeforeResponse`, the call-keyed fork with its link (`ForkCall`), per-attempt sessions, a restored run written to the session its link names. `tools/agent`: the fork hook (`WithFork`), a tool made with it forking on every call, no retry mark on a fork's first run |
+| agentkit | a fork child: the kit's own configuration with a child's hooks, the fork hook, restored through `childRecord`, its loaded tools those in force on its prefix; manual |
 | agentconsole | the child view draws the child's own path |
 | agentredact | a child with a base is published after its parent |
-| dax | `context: inherit`, with the parent's tools and instructions; the whole-path readers; the grant, staged; the Kit-tool capability, recursion and its depth; the meter's seed |
+| dax | the `fork` tool (dax-agents), its facts and its renderer; `context` removed from `task` and refused; the delegation guide and the README; the whole-path readers; the grant, staged; the Kit-tool capability, recursion and its depth; the meter's seed |
 
 ## Order
 
@@ -484,19 +533,24 @@ It gets a proposal of its own if the need comes.
    prototype showed).
 3. agentsession (the id, cost), agenteval.
 4. agentturn, then agentkit; agentconsole and agentredact.
-5. dax: `inherit`, the grant's first stage, recursion.
+5. dax: `fork`, `context` off `task`, the grant's first stage,
+   recursion. Before it ships: the byte-for-byte test of section 2; a
+   run of forks on a real model counting the calls the policy refused,
+   since what a fork does with tools it is sent and may not call is
+   not measured; and, with a key, the prototype's measurement on the
+   anthropic provider.
 6. The grant's cost and time. The explore measurement.
 
 ## Open questions
 
-None of the three this section held is open: a fresh child's retry, an
-inheriting child's tools and a redacted child are decided (Decisions).
+A fresh child's retry, a fork's tools and model, `task`'s `context`
+and a redacted child are decided (Decisions).
 
 1. **Native deferral of tools on Claude** (section 2): its own
    proposal, and when. It is independent of this one; its saving is
    in every session that loads a tool.
-2. **The sub-agents' cache TTL on the anthropic provider**: whether a
-   request asking for five minutes reads the main conversation's
-   1-hour entry (What the prototype showed, 3). To measure with a key
-   before `inherit` ships, since it decides whether a same-model child
-   uses the main streamer.
+2. **May a sub-agent fork itself?** The mechanism is the same: the
+   sub-agent's own model, instructions and tools, anchored in it.
+   Recommended: not in the first stage. A sub-agent's conversation is
+   short and its brief complete, so there is little a fork of it
+   knows that a second sub-agent would not be told.
