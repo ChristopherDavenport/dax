@@ -73,9 +73,9 @@ What they share:
   agent elsewhere (Placement).
 - **The root owns what outlives a child.** A child gets no late results
   and no events; what it leaves running is the root's.
-- **Recursive.** A child of either kind may start children of either
-  kind, each anchored in its caller, each with a grant cut from its
-  caller's.
+- **Recursive.** A fork may start sub-agents and forks, and a
+  sub-agent may start sub-agents, each anchored in its caller, each
+  with a grant cut from its caller's.
 
 The session format already has this: "A subsession that inherits its
 parent's context is a fork whose header also carries `spawned_by`"
@@ -104,6 +104,8 @@ RFC 0001's `subsession` link check compares only `parent_session` and
     argument is removed, no synonym kept: a call that gives one is
     refused, and the error names `fork`.
   - **A fork may start sub-agents and forks** (section 5).
+  - **A sub-agent does not fork itself, in the first stage.** It may
+    start sub-agents. `fork` is not among its tools.
   - **A fresh child's retry stays as it is**, a second root in the
     one session. Only a fork gets a session an attempt.
   - **A redacted child is published after its parent** (section 8).
@@ -428,12 +430,18 @@ A fork has no tools and no model in its grant: both are its parent's.
 - **A fork may start sub-agents and forks; a sub-agent may start
   sub-agents.** A fork of a fork is anchored in the fork, and its
   prefix is the first fork's prefix and what that fork wrote (tested
-  in agentturn already, `TestPrefixPathIsWhatAForkInherited`). Whether
-  a sub-agent may fork itself is open question 2.
+  in agentturn already, `TestPrefixPathIsWhatAForkInherited`).
+- **A sub-agent does not fork itself, in the first stage** (the user,
+  2026-12-10). Its conversation is short and its brief complete, so
+  there is little a fork of it knows that a second sub-agent would not
+  be told. The mechanism would be the same, the sub-agent's own model,
+  instructions and tools, anchored in it, so it can be given later:
+  `fork` joins the Kit tools a sub-agent may have, below.
 - **A capability in `extension`**, for every extension: an extension
-  says which of its Kit tools a child may have (dax-agents' `task`,
-  `explore` and `fork`; not dax-tasks', not `skill`, not
-  `tool_search`, not dax-plan's `exit_plan_mode`), and the session
+  says which of its Kit tools each kind of child may have (dax-agents'
+  `task` and `explore` for both, `fork` for a fork alone; not
+  dax-tasks', not `skill`, not `tool_search`, not dax-plan's
+  `exit_plan_mode`), and the session
   offers them to children through `Env`. For a sub-agent it decides
   the list; for a fork, which is sent the parent's list, it decides
   what the policy refuses.
@@ -543,14 +551,10 @@ It gets a proposal of its own if the need comes.
 
 ## Open questions
 
-A fresh child's retry, a fork's tools and model, `task`'s `context`
-and a redacted child are decided (Decisions).
+A fresh child's retry, a fork's tools and model, `task`'s `context`,
+a redacted child and whether a sub-agent forks itself are decided
+(Decisions).
 
 1. **Native deferral of tools on Claude** (section 2): its own
    proposal, and when. It is independent of this one; its saving is
    in every session that loads a tool.
-2. **May a sub-agent fork itself?** The mechanism is the same: the
-   sub-agent's own model, instructions and tools, anchored in it.
-   Recommended: not in the first stage. A sub-agent's conversation is
-   short and its brief complete, so there is little a fork of it
-   knows that a second sub-agent would not be told.
