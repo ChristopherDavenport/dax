@@ -221,6 +221,15 @@ func TestASubAgentShowsItsBriefAndTheStartOfItsReport(t *testing.T) {
 	if got, want := head(rs["task"], c), "Rename Steer to Nudge in internal/agent. (fork, main model)"; got != want {
 		t.Errorf("head: %q, want %q", got, want)
 	}
+	// The tools a call gives are named, the first four; and a task is
+	// drawn under the schema it has now, which has no context, as under
+	// the one it had (v0.0.68 declined it for want of that property).
+	now := json.RawMessage(`{"type":"object","properties":{"input":{},"tools":{},"model":{},"background":{}}}`)
+	g := view.Call{Name: "task", State: view.CallRunning, Schema: now,
+		Args: `{"input":"Find the flag.","tools":["read","glob","grep","ls","mcp__brave__brave_web_search"]}`}
+	if got, want := head(rs["task"], g), "Find the flag. (tools read glob grep ls +1)"; got != want {
+		t.Errorf("head: %q, want %q", got, want)
+	}
 	// A fork has its brief and nothing to say of a model or a context.
 	f := view.Call{Name: "fork", State: view.CallRunning, Args: `{"input":"Try the other fix.\nReport which holds."}`}
 	if got, want := head(rs["fork"], f), "Try the other fix."; got != want {

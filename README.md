@@ -302,6 +302,24 @@ sub-agent model, recorded as a child session:
   are dax's, your `instructions_file`, the memory block and the AGENTS.md
   chain, without skills. It starts fresh, seeing only its brief, so the
   brief must be complete. The main agent chooses, per call:
+  - `tools`: the tools the sub-agent is given, by name. Left out, it has
+    the coding tools (`read`, `write`, `edit`, `glob`, `grep`, `ls`,
+    `bash` and the rest of dax-coding's) and `memory_search`. Named, it
+    has exactly those, and they may be any of the main agent's: fewer,
+    to hold it to less (`read`, `glob`, `grep` and `ls` for an
+    investigation that must change nothing); an MCP server's tool,
+    which may be one of a deferred server's and is then given without
+    being loaded into the main conversation; `skill`; or `task` and
+    `explore`, so it can delegate in turn, to `max_subagent_depth`
+    levels. Having a tool decides nothing: each call the sub-agent
+    makes is decided by your policy as the main agent's is, so an MCP
+    tool that asks you there asks you here. A sub-agent hands on no
+    more than it has: a tool it was not given it cannot give, and a
+    `task` or `explore` it starts with no tools named has those of the
+    default it holds. Not to be given: `fork`, `skill_manage`,
+    `tool_search`, `exit_plan_mode` and the task tools, which are the
+    main conversation's own. An A2A caller's task may name only tools
+    of the default.
   - `model`: `subagent` (the default) runs the sub-agent model; `main`
     runs the main model, for a task that needs it; or a model id as
     your provider spells it, for work that wants another model, a
@@ -380,7 +398,7 @@ tools; a call that still gives it is refused with a word for `fork`.)
 - **What it may not do.** A fork is sent every tool the main agent is,
   since a shorter list would change the request's beginning, and is
   refused the ones that act on the main conversation and outlive a
-  child: `skill` and `skill_manage`, `tool_search`, `exit_plan_mode`
+  child: `skill_manage`, `tool_search`, `exit_plan_mode`
   and the task tools (`tasks`, `task_output`, `task_wait`,
   `task_cancel`). The message that starts it names them. It keeps
   memory and `read_output`. The main agent may start a fork with
@@ -397,16 +415,22 @@ tools; a call that still gives it is refused with a word for `fork`.)
   begin from the fork. `max_subagent_depth` (default 3) is how many
   levels may nest below the ones the main agent starts; a call past it
   is refused and the fork does that part itself.
-- A fork's grants are its own: what you allowed "for this session" in
-  the main conversation is asked about again in a fork, and its
-  questions reach you as a sub-agent's do. A fork's run is bounded at
-  40 turns, with the same last-turn note.
+- A fork's questions reach you as a sub-agent's do, and it inherits the
+  main conversation's grants as one does (below). A fork's run is
+  bounded at 40 turns, with the same last-turn note.
 
 Both see the memory block as the main agent does, rendered again for
 each of their requests, and can search memory with `memory_search`; they
 cannot save, patch or forget an entry. Their sessions record the block
 as memory parts, each entry with its trust, so a sub-agent's record
 says where that text came from.
+
+**Grants are inherited.** What the main conversation was granted
+holds in its sub-agents and forks: a call you allowed "for this
+session", and, with `--trust-skills`, the tools of a skill the main
+agent read, for as long as the main conversation holds them. A rule of
+yours that asks or denies is not passed over. What you allow from a
+question a sub-agent's own call put is the session's, as before.
 
 Several calls in one turn run at once, so the main agent can hand out
 independent pieces of work in parallel. Writes and edits take a
@@ -1806,7 +1830,7 @@ short body under it:
 | `bash` | `$` and the command's first line, its timeout if set; while it runs, how long it has run and its limit (`· 12s / 2m`) | how many lines it printed; a failure's exit status and last 3 lines | the whole output and the exit status |
 | `read` | the path and the lines it read (`a.go:120-199`), those asked for until it has, and the path alone for a whole file | what it read, numbered, when that is a part of the file of at most 20 lines; otherwise how many lines, with `whole file` when it read all of it | the output |
 | `grep`, `glob`, `ls` | the pattern or directory, where and how | the matches and files, the files or the entries counted | the output |
-| `explore`, `task`, `fork` | the brief's first line, `main model` or `model <id>` when set (and `fork` on a task recorded before v0.0.68 that gave `context`), and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
+| `explore`, `task`, `fork` | the brief's first line, the `tools` a task was given (the first four), `main model` or `model <id>` when set (and `fork` on a task recorded before v0.0.68 that gave `context`), and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
 
 The code in a diff, in what a write wrote and in a short read is drawn in
 its language's colors, which the file's name says.

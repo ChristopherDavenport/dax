@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -31,8 +32,9 @@ const taskTurns = 40
 // naming a model the user did not configure is asked about first
 // (model.go).
 type taskArgs struct {
-	Input string `json:"input" desc:"The task, as a complete brief, since the sub-agent sees only this: the goal, the files involved, the conventions to follow and how to check the result"`
-	Model string `json:"model,omitempty" desc:"subagent (default): the faster, cheaper sub-agent model. main: the model running this conversation, for work that needs it. Or a model id as the provider spells it, for work that wants another model, such as a review by one; an id the user has not allowed asks them first"`
+	Input string   `json:"input" desc:"The task, as a complete brief, since the sub-agent sees only this: the goal, the files involved, the conventions to follow and how to check the result"`
+	Tools []string `json:"tools,omitempty" desc:"The tools the sub-agent is given, by name. Leave out for the default set the description lists. Name tools to change it: fewer, to hold it to less (read, glob, grep and ls for an investigation that must change nothing); any other tool of yours the work needs, such as an MCP server's, which may be one listed as loaded on request and need not be loaded first; task or explore, so it can delegate in turn. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours"`
+	Model string   `json:"model,omitempty" desc:"subagent (default): the faster, cheaper sub-agent model. main: the model running this conversation, for work that needs it. Or a model id as the provider spells it, for work that wants another model, such as a review by one; an id the user has not allowed asks them first"`
 }
 
 // task is the task sub-agent: a coding agent of its own, with every
@@ -48,6 +50,13 @@ type taskArgs struct {
 // word for the fork tool, which continues the conversation itself
 // (contextGone).
 //
+// Its tools are the session's coding tools and the extensions'
+// sub-agent tools unless the call names others (tools, grant.go): the
+// caller may give it any of its own. The description names the
+// default's tools that are the extensions' own, env.Tools, and not the
+// sub-agent tools, which may be the person's (memory_search) and must
+// not be named to an A2A caller, whose agent card carries this text.
+//
 // The instructions are fixed in the configuration, so the child
 // session records what the child is told: the preamble and the main
 // agent's prompt without dax-agents' delegation guide (the sub-agent
@@ -60,17 +69,18 @@ func (o Options) task(ctx context.Context, env extension.Env) agentturn.Config {
 	parts := []string{"You are a sub-agent of " + env.Name() + ". " + taskPreamble + " " + onlyYourTools, env.SystemPrompt(Name)}
 	model, think := o.now(env)
 	main, _ := env.Live()
+	tools := append(env.Tools(), env.SubagentTools()...)
 	return agentturn.Config{
 		Name: "task",
 		Description: "Start a sub-agent that carries out a coding task in this project: it reads, writes and edits " +
 			"files and runs commands under the same policy, then reports what it did. It starts fresh, " +
 			"seeing only input, and by default runs the sub-agent model, which suits a task you can brief completely. Several " +
 			"task calls in one turn run in parallel; give parallel tasks separate files. Review what a task reports " +
-			"before relying on it." + spelled(main, model),
+			"before relying on it. Its tools, unless you name others in tools: " + strings.Join(names(env.Tools()), ", ") + "." + spelled(main, model),
 		Model:           env.SubagentModel(),
 		ModelName:       model,
 		Instructions:    strings.Join(parts, "\n\n"),
-		Tools:           append(env.Tools(), env.SubagentTools()...),
+		Tools:           tools,
 		Reasoning:       env.Reasoning(ctx, model, think),
 		MaxTurns:        taskTurns,
 		Retry:           agentturn.Retry{MaxAttempts: 3},
@@ -91,6 +101,13 @@ func (o Options) taskCall(env extension.Env) func(context.Context, taskArgs, age
 		cfg, err := o.pick(ctx, env, cfg, a.Model)
 		if err != nil {
 			return cfg, nil, err
+		}
+		tools, changed, err := o.grant(ctx, env, cfg.Tools, a.Tools)
+		if err != nil {
+			return cfg, nil, err
+		}
+		if changed {
+			cfg.Tools, cfg.ToolProvider = tools, nil
 		}
 		return cfg, openresponses.Items{openresponses.UserText(a.Input)}, nil
 	}
@@ -114,4 +131,13 @@ func contextGone(args json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+// names are the names of ts, in order.
+func names(ts []agenttool.Tool) []string {
+	out := make([]string, len(ts))
+	for i, t := range ts {
+		out[i] = t.Name()
+	}
+	return out
 }

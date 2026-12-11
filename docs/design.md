@@ -284,6 +284,18 @@ Every dax-agents call counts a level on its context, so
 `max_subagent_depth` bounds forks and sub-agents alike
 (`Env.SubagentDepth`).
 
+A `task` call may name its sub-agent's tools (`ext/agents/grant.go`):
+any of the caller's, resolved by name through `Env.Tool`, which finds
+an extension's, the kit's own and a deferred MCP server's that is not
+loaded. The list is the sub-agent's configuration, recorded in its
+session; it grants nothing, since every call a child makes is decided
+by `Env.ChildPolicy`. A `task` or `explore` among them carries the list
+on its calls' context, so a sub-agent hands on no more than it has, and
+the tools a fork is refused are refused here too. A child's verdict
+that asks for want of a rule is decided again under the session's grant
+scope (`sessionGrantFor`), so a child inherits the grants the main
+conversation holds, the person's and a skill's.
+
 When dax-agents is on, the main agent's prompt carries its guide to the
 sub-agents: its context lasts the session, so broad reading goes to
 `explore` and a change it can brief completely to `task`, while a known

@@ -1019,8 +1019,10 @@ func (m *delegating) CreateStream(ctx context.Context, req openresponses.Request
 // decides in another conversation. The explore child records into a
 // session of its own, but its calls are decided by its own hook, not
 // the kit's engine, so a child run between a skill read and the call
-// the skill allows leaves the grant standing.
-func TestAChildRunLeavesTheParentsSkillGrant(t *testing.T) {
+// the skill allows leaves the grant standing. And the child inherits
+// it: a call of its own the skill's tools cover runs unasked, as the
+// main agent's does.
+func TestAChildInheritsAndLeavesTheParentsSkillGrant(t *testing.T) {
 	var approve func(*openresponses.FunctionCall, string) bool
 	ctx := context.Background()
 	model := &delegating{scripted{calls: [][2]string{
@@ -1045,11 +1047,29 @@ func TestAChildRunLeavesTheParentsSkillGrant(t *testing.T) {
 	if _, err := promptOn(ctx, s, "greet me after looking around", approve); err != nil {
 		t.Fatal(err)
 	}
-	// The child's own bash call is the child's to ask about: the
-	// parent's grant covers the parent's. The parent's call after it
-	// runs under the grant, unasked.
-	if len(asked) != 1 || !strings.Contains(asked[0], "echo from the child") {
-		t.Fatalf("asked %v; want only the child's call, the parent's grant of Bash(echo:*) covering the parent's alone", asked)
+	// The child's bash call runs under the grant its parent holds, and
+	// so does the parent's after it.
+	if len(asked) != 0 {
+		t.Fatalf("asked %v; want nothing, the grant of Bash(echo:*) covering the child's call and the parent's", asked)
+	}
+	sums, err := List(ctx, o.Root, o.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	for _, sum := range sums {
+		if sum.Header.ParentSession != s.ID() {
+			continue
+		}
+		path, err := Project(ctx, o.Root, sum.Header.ID, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		child, _ := os.ReadFile(path)
+		ran = ran || strings.Contains(string(child), `from the child\n[exit 0]`)
+	}
+	if !ran {
+		t.Fatal("the child's call did not run")
 	}
 	data := string(projected(t, o, s))
 	if strings.Contains(data, "revoked") || !strings.Contains(data, `"type":"link"`) {

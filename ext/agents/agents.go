@@ -60,7 +60,7 @@ const delegation = "Your context lasts the whole session; spend it on decisions,
 	"- explore: a question whose answer means reading or searching many files, such as where something is used or how a feature works. " +
 	"Ask one focused question and ask for the conclusion with paths and lines, not file contents. Split a broad sweep into several explores.\n" +
 	"- task: a change you can brief completely, giving the goal, the files, the conventions and how to check it. " +
-	"A task sees only your brief.\n" +
+	"A task sees only your brief. Its tools argument gives it any of your tools it needs beyond the coding ones, or holds it to fewer.\n" +
 	"- fork: work that depends on what was said and decided here, where a brief would leave that out. " +
 	"It is you, continued on a side branch, and it costs this whole conversation with every request it makes: prefer a task or an explore whenever a brief can be complete.\n" +
 	"- Calls in one turn run in parallel; give parallel tasks separate files.\n" +
@@ -193,6 +193,15 @@ func (o Options) exploreCall(env extension.Env) func(context.Context, exploreArg
 		cfg, err := o.pick(ctx, env, cfg, in.Model)
 		if err != nil {
 			return cfg, nil, err
+		}
+		// An explore a sub-agent starts has, of explore's tools, those
+		// its caller was given (grant.go).
+		tools, changed, err := o.grant(ctx, env, cfg.Tools, nil)
+		if err != nil {
+			return cfg, nil, err
+		}
+		if changed {
+			cfg.Tools, cfg.ToolProvider = tools, nil
 		}
 		return cfg, openresponses.Items{openresponses.UserText(in.Input)}, nil
 	}

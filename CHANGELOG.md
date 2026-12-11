@@ -5,6 +5,44 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: `task` takes `tools`, the tools its sub-agent is given, by
+  name: any of the caller's. Left out, the sub-agent has the coding
+  tools and `memory_search` as before; named, it has exactly those:
+  fewer, to hold it to less; an MCP server's tool, which a sub-agent
+  could not have until now, and which may be a deferred server's, given
+  without being loaded into the main conversation; `skill`; or `task`
+  and `explore`, so a sub-agent can start sub-agents of its own, to
+  `max_subagent_depth` levels. Every call a sub-agent makes is decided
+  by the policy as before, so naming a tool allows nothing. A sub-agent
+  hands on no more than it has. Not given: `fork` and the tools a fork
+  is refused. An A2A caller's task may name only tools of the default,
+  so a caller's sub-agent has the default or fewer and never a tool of
+  the person's. The task's description lists the default's coding
+  tools.
+- Changed: a sub-agent and a fork inherit the grants the main
+  conversation holds. A grant you made "for this session" already
+  reached them; the tools of a skill the main agent read under
+  `--trust-skills` now do too, for as long as the main conversation
+  holds them, where a child's call the skill covers used to ask. No ask
+  or deny rule is passed over.
+- Changed: a fork may call `skill`, as a sub-agent given it may;
+  v0.0.68 refused it.
+- Fixed: the terminal client drew a `task` call with its plain renderer
+  since v0.0.68: the task renderer required the `context` property,
+  which the tool's schema no longer has. It requires `input` and
+  `model`, and draws `context` and `tools` where a call gives them.
+- Fixed: what a background sub-agent or fork starts is counted from its
+  own level toward `max_subagent_depth`; the level was dropped when the
+  call became a task, so one more level could nest.
+- Fixed: the README said a fork is asked again about what you allowed
+  for the session. It is not: the grant reaches a fork as it reaches a
+  sub-agent.
+- Changed: `extension.Env` has `Tool(name)`, the session's tool of that
+  name whoever added it, a deferred server's included; dax-skills names
+  `skill` in its `ForkTools`.
+
 ## v0.0.68 - 2026-12-10
 
 - Added: `fork`, a tool of dax-agents: the main agent itself, continued

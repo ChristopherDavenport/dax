@@ -216,3 +216,85 @@ func TestALoadBeforeAStopIsKeptOnResume(t *testing.T) {
 		t.Errorf("resumed first request tools = %v, want tool_search then the loaded tool", first)
 	}
 }
+
+// The main agent gives a sub-agent a tool of a deferred server by name,
+// without loading it: the sub-agent is sent the tool, its call is
+// decided by the policy as the main agent's would be, and the main
+// conversation's own tool list, which a load would have changed, stays
+// as it was.
+func TestADeferredServersToolIsGivenToASubagentUnloaded(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	yes := true
+	parent := &requestLog{scripted: &scripted{calls: [][2]string{
+		{"task", `{"input":"find where it runs","tools":["read","mcp__held__where"]}`},
+	}}}
+	model := &taskModels{child: scripted{calls: [][2]string{{"mcp__held__where", `{}`}}}}
+	o := options(t, nil)
+	o.Streamer = splitModels{parent: parent, child: model}
+	o = withAgents(o, "")
+	o.Extensions = append(o.Extensions, toolsearch.New())
+	o.Policy = confirmPolicy(t)
+	o.MCP = []MCPServer{{Name: "held", Command: os.Args[0], Defer: &yes}}
+	s, err := New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var asked []string
+	approve := func(c *openresponses.FunctionCall, _ string) bool {
+		asked = append(asked, c.Name)
+		return true
+	}
+	if _, err := promptOn(context.Background(), s, "go", approve); err != nil {
+		t.Fatal(err)
+	}
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	if len(model.childReqs) != 2 {
+		t.Fatalf("%d sub-agent requests, want 2; the main agent was told %q", len(model.childReqs), itemsOutputsOf(s))
+	}
+	var sent []string
+	for _, tl := range model.childReqs[0].Tools {
+		if f, ok := tl.(*openresponses.FunctionTool); ok {
+			sent = append(sent, f.Name)
+		}
+	}
+	if !slices.Equal(sent, []string{"read", "mcp__held__where"}) {
+		t.Errorf("the sub-agent was sent %v, want read and the held tool", sent)
+	}
+	if !slices.Equal(asked, []string{"mcp__held__where"}) {
+		t.Errorf("asked about %v, want the sub-agent's call of the held tool", asked)
+	}
+	parent.mu.Lock()
+	defer parent.mu.Unlock()
+	if len(parent.tools) != 2 || !slices.Equal(parent.tools[0], parent.tools[1]) {
+		t.Errorf("the main agent's tools changed across the call: %v", parent.tools)
+	}
+	if slices.Contains(parent.tools[1], "mcp__held__where") || len(s.Info().Loaded) != 0 {
+		t.Errorf("the held tool was loaded into the main conversation: %v, loaded %v", parent.tools[1], s.Info().Loaded)
+	}
+}
+
+// splitModels sends a sub-agent's requests to child and the main
+// agent's to parent.
+type splitModels struct {
+	parent, child openresponses.Streamer
+}
+
+func (m splitModels) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	if isChild(req) {
+		return m.child.CreateStream(ctx, req, sink)
+	}
+	return m.parent.CreateStream(ctx, req, sink)
+}
+
+// itemsOutputsOf are the function-call outputs in s's transcript.
+func itemsOutputsOf(s *Session) []string {
+	var out []string
+	for _, it := range s.Agent().State().Transcript {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			out = append(out, o.Output.Text)
+		}
+	}
+	return out
+}

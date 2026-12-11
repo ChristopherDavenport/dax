@@ -516,6 +516,15 @@ type Env interface {
 	// call the policy asks about put to the user from inside the run.
 	// Nil when the session has no policy.
 	ChildPolicy(name string) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)
+	// Tool is the session's tool called name, whoever added it: an
+	// extension's, the kit's own (skill, a memory tool, a sub-agent) or
+	// an MCP server's, one of a server held back until tool_search
+	// loads it included, as the main agent would call it, its result
+	// capped. It is how an extension that builds sub-agents gives one a
+	// tool its call names (dax-agents' task). Having the tool decides
+	// nothing: a sub-agent's calls go through ChildPolicy. False before
+	// the session's kit is built, and for a name that is no tool.
+	Tool(name string) (agenttool.Tool, bool)
 	// ForkRefused names the tools a fork of the main agent is sent and
 	// may not call, sorted: every extension's Owns but its ForkTools.
 	// An extension that offers a fork refuses them in the fork's

@@ -276,9 +276,15 @@ func (d *dispatch) Execute(ctx context.Context, call agenttool.Call) (agenttool.
 	// The harness rebases the work on its run's context; a fork reads
 	// the parent's conversation from the call's, so it goes along.
 	parent, _ := agentturn.TranscriptFromContext(ctx)
+	level := ctx.Value(depthKey{})
 	res, err := agenttool.RunAsTaskFunc(ctx, func(tctx context.Context) (agenttool.Result, error) {
 		if parent != nil {
 			tctx = agentturn.ContextWithTranscript(tctx, parent)
+		}
+		if level != nil {
+			// The level counted above goes along too, so what a
+			// background child starts is counted from it.
+			tctx = context.WithValue(tctx, depthKey{}, level)
 		}
 		return j.result(d.fg.Execute(tctx, call))
 	}, func(t agenttool.Task) agenttool.Result {
