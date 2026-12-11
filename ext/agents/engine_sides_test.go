@@ -217,7 +217,7 @@ func TestTheMainAgentSeesATaskOnEitherEngine(t *testing.T) {
 			record(t, side, o.Root, s.Kit.SessionID())
 
 			// (c): a child that starts a background command and ends its turn.
-			m, _, s = run(allow, [][2]string{{"task", `{"input":"start it"}`}},
+			m, _, _ = run(allow, [][2]string{{"task", `{"input":"start it"}`}},
 				[][2]string{{"background", `{"action":"start","command":"sleep 3; echo late"}`}}, "started it", 7*time.Second)
 			for i, line := range parentRead(m) {
 				t.Logf("%s: (c) %d %s", side, i, line)
