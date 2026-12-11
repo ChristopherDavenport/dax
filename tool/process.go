@@ -194,7 +194,7 @@ func Process(f *Files, maxFile int64, opts ...ProcessOption) agenttool.Tool {
 	desc := "Run a long-lived command in the background in the working directory: a dev server, a watcher, or a long build, test run or release. " +
 		"Use it instead of `cmd &` in bash. A command that ends within a second answers here; one still running becomes a task: " +
 		"its end, with its exit status and the output you have not read, comes to you by itself as a message, so never sleep in bash to poll it. " +
-		"Look at its output early with " + taskguide.OutputTool + ", wait for it with " + taskguide.WaitTool + " only when your next step needs it, " +
+		"To wait for it, end your turn: its end wakes you. Look at its output early with " + taskguide.OutputTool + ", " +
 		"stop it with " + taskguide.CancelTool + ", and list it with " + taskguide.ListTool + ". Processes end with the session."
 	t := agenttool.New("background", desc,
 		func(ctx context.Context, in startArgs) (agenttool.Result, error) {
@@ -218,7 +218,7 @@ func Process(f *Files, maxFile int64, opts ...ProcessOption) agenttool.Tool {
 		// are the one set.
 		if _, ok := agenttool.TasksFrom(ctx); ok {
 			return agenttool.Result{}, fmt.Errorf("action %q: the background tool only starts; a process still running is a task: "+
-				"%s lists it, %s reads it, %s waits for it, %s stops it", in.Action, taskguide.ListTool, taskguide.OutputTool, taskguide.WaitTool, taskguide.CancelTool)
+				"%s lists it, %s reads it, %s stops it, and ending your turn waits for it", in.Action, taskguide.ListTool, taskguide.OutputTool, taskguide.CancelTool)
 		}
 		return p.run(ctx, in)
 	})

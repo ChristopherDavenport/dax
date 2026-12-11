@@ -320,7 +320,7 @@ func TestNoSubagentsWhenTurnedOff(t *testing.T) {
 	}
 	defer s.Close()
 	for _, n := range toolNames(s) {
-		if n == "task" || n == "explore" {
+		if n == "task" || n == "fork" || n == "explore" {
 			t.Errorf("%s offered without dax-agents", n)
 		}
 	}
@@ -482,28 +482,33 @@ func itemsOutputs(items openresponses.Items) string {
 	return b.String()
 }
 
-// childModels routes each request by who asks it, the main agent, the
-// explore child or the task child, and keeps the children's requests.
+// childModels routes each request by who asks it, the main agent or a
+// task's child, and keeps the children's requests. Two children are
+// told apart by their briefs: looking are the requests of the one whose
+// brief starts "look", an investigation given only the tools that look,
+// and task those of any other.
 type childModels struct {
 	parent        scripted
 	mu            sync.Mutex
-	explore, task []openresponses.Request
+	looking, task []openresponses.Request
 }
 
 func (m *childModels) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	if !strings.Contains(req.Instructions, "You are a sub-agent of") {
+		return m.parent.CreateStream(ctx, req, sink)
+	}
+	brief := ""
+	if msg, ok := req.Input[0].(*openresponses.Message); ok {
+		brief = msg.Text()
+	}
 	m.mu.Lock()
-	switch {
-	case strings.Contains(req.Instructions, "read-only explorer"):
-		m.explore = append(m.explore, req)
-		m.mu.Unlock()
-		return (&scripted{}).CreateStream(ctx, req, sink)
-	case strings.Contains(req.Instructions, "You are a sub-agent of"):
+	if strings.HasPrefix(brief, "look") {
+		m.looking = append(m.looking, req)
+	} else {
 		m.task = append(m.task, req)
-		m.mu.Unlock()
-		return (&scripted{}).CreateStream(ctx, req, sink)
 	}
 	m.mu.Unlock()
-	return m.parent.CreateStream(ctx, req, sink)
+	return (&scripted{}).CreateStream(ctx, req, sink)
 }
 
 // late is an extension listed after dax-agents, with a tool that only
@@ -520,13 +525,14 @@ func late() extension.Extension {
 	}
 }
 
-// The sub-agents take every extension's tools, whatever order the
-// extensions come in: explore the read-only ones, which its prompt
-// names, and task all of them; a program named otherwise names itself
-// to task.
+// A task takes every extension's tools, whatever order the extensions
+// come in, and its description names those that only look, a later
+// extension's among them, as the tools to give an investigation; given
+// them, a task has exactly those. A program named otherwise names
+// itself to its sub-agents.
 func TestTheSubagentsTakeEveryExtensionsTools(t *testing.T) {
 	model := &childModels{parent: scripted{calls: [][2]string{
-		{"explore", `{"input":"where is main?"}`},
+		{"task", `{"input":"look for main","tools":["read","glob","grep","ls","bash","peek"]}`},
 		{"task", `{"input":"poke it"}`},
 	}}}
 	o := options(t, model, &agents.Options{})
@@ -542,30 +548,37 @@ func TestTheSubagentsTakeEveryExtensionsTools(t *testing.T) {
 	}
 	model.mu.Lock()
 	defer model.mu.Unlock()
-	if len(model.explore) == 0 || len(model.task) == 0 {
-		t.Fatalf("explore asked %d times, task %d", len(model.explore), len(model.task))
+	if len(model.looking) == 0 || len(model.task) == 0 {
+		t.Fatalf("the investigation asked %d times, the task %d", len(model.looking), len(model.task))
 	}
-	ex, tk := model.explore[0], model.task[0]
-	if got := requestTools(ex); got != "read,glob,grep,ls,bash,peek" {
-		t.Errorf("explore's tools %s", got)
+	lk, tk := model.looking[0], model.task[0]
+	if got := requestTools(lk); got != "read,glob,grep,ls,bash,peek" {
+		t.Errorf("the investigation's tools %s", got)
 	}
-	if !strings.Contains(ex.Instructions, "using the read, glob, grep, ls, bash and peek tools") {
-		t.Errorf("explore's prompt does not name its tools:\n%s", ex.Instructions)
+	tl, ok := s.Kit.LookupTool("task")
+	if !ok {
+		t.Fatal("no task tool")
+	}
+	if want := `tools: ["read","glob","grep","ls","bash","peek"].`; !strings.Contains(tl.Description(), want) {
+		t.Errorf("task's description does not name the tools that look, %s:\n%s", want, tl.Description())
 	}
 	if got := requestTools(tk); got != "read,write,edit,glob,grep,ls,bash,background,peek,poke" {
 		t.Errorf("task's tools %s", got)
 	}
-	if !strings.Contains(tk.Instructions, "You are a sub-agent of acme.") || !strings.Contains(tk.Instructions, "You are acme, a coding agent") {
-		t.Errorf("task's prompt does not name the program:\n%s", tk.Instructions)
+	for _, req := range []openresponses.Request{lk, tk} {
+		if !strings.Contains(req.Instructions, "You are a sub-agent of acme.") || !strings.Contains(req.Instructions, "You are acme, a coding agent") {
+			t.Errorf("a sub-agent's prompt does not name the program:\n%s", req.Instructions)
+		}
 	}
 }
 
 // Given a model of their own (agent.Options.SubagentStreamer, such as
-// one whose prompt cache lives for another time), both sub-agents ask
-// it, and the main model hears only the main conversation.
+// one whose prompt cache lives for another time), the sub-agents ask
+// it, whatever tools they were given, and the main model hears only the
+// main conversation.
 func TestTheSubagentsAskTheirOwnModel(t *testing.T) {
 	main := &childModels{parent: scripted{calls: [][2]string{
-		{"explore", `{"input":"where is main?"}`},
+		{"task", `{"input":"look for main","tools":["read","glob","grep","ls","bash"]}`},
 		{"task", `{"input":"write nothing"}`},
 	}}}
 	sub := &childModels{}
@@ -583,11 +596,11 @@ func TestTheSubagentsAskTheirOwnModel(t *testing.T) {
 	defer main.mu.Unlock()
 	sub.mu.Lock()
 	defer sub.mu.Unlock()
-	if len(main.explore)+len(main.task) != 0 {
-		t.Errorf("the main model was asked by explore %d times, by task %d", len(main.explore), len(main.task))
+	if len(main.looking)+len(main.task) != 0 {
+		t.Errorf("the main model was asked by the investigation %d times, by the task %d", len(main.looking), len(main.task))
 	}
-	if len(sub.explore) == 0 || len(sub.task) == 0 {
-		t.Errorf("the sub-agents' model was asked by explore %d times, by task %d; want both", len(sub.explore), len(sub.task))
+	if len(sub.looking) == 0 || len(sub.task) == 0 {
+		t.Errorf("the sub-agents' model was asked by the investigation %d times, by the task %d; want both", len(sub.looking), len(sub.task))
 	}
 }
 

@@ -665,8 +665,8 @@ reason not every call is taken as confined:
   build/` run; `sh -c '...'`, `git commit` and `rm -rf .` ask.
 - **A redirect asks.** What a line writes through `>` is decided as a
   write, which the line's confinement does not cover.
-- **Sub-agents get nothing from it.** The explore agent's read-only
-  promise rests on the analyzer, so a sub-agent's call runs unasked
+- **Sub-agents get nothing from it.** That an investigation changes
+  nothing rests on the analyzer, so a sub-agent's call runs unasked
   only when the policy allows it without `box.confine`.
 - **A repository cannot use it.** Only your config can set `confine`.
   A project's `.dax/config.json` bare ask for a tool `box.confine`

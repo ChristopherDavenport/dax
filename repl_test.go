@@ -253,9 +253,9 @@ func TestTheREPLShowsWhatAQuestionIsAbout(t *testing.T) {
 	cases := []struct {
 		name, message, subject, want string
 	}{
-		{"a subject", "the explore sub-agent asks: approval required by default", "touch CHILD", "(the explore sub-agent asks: approval required by default; about: touch CHILD)"},
-		{"no subject", "the explore sub-agent asks: approval required by default", "", "(the explore sub-agent asks: approval required by default)"},
-		{"named already", "the explore sub-agent asks: touch CHILD needs approval", "touch CHILD", "(the explore sub-agent asks: touch CHILD needs approval)"},
+		{"a subject", "the task sub-agent asks: approval required by default", "touch CHILD", "(the task sub-agent asks: approval required by default; about: touch CHILD)"},
+		{"no subject", "the task sub-agent asks: approval required by default", "", "(the task sub-agent asks: approval required by default)"},
+		{"named already", "the task sub-agent asks: touch CHILD needs approval", "touch CHILD", "(the task sub-agent asks: touch CHILD needs approval)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

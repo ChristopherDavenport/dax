@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentturn"
-	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/ChristopherDavenport/openresponses/echo"
 )
@@ -33,7 +32,7 @@ func TestAwaitTasksReturnsOnInputNoRunWillTake(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	start := time.Now()
-	if _, err := awaitTasks(ctx, bareControl{a, a}, agent.Rules{}, nil); err != nil {
+	if _, err := awaitTasks(ctx, bareControl{a, a}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if ctx.Err() != nil {

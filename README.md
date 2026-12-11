@@ -293,19 +293,52 @@ that takes only `low` and `high` asks for `low`.
 ## Sub-agents
 
 The main agent can start sub-agents, each a run of its own on the
-sub-agent model, recorded as a child session:
+sub-agent model, recorded as a child session, with one tool:
 
-- `explore` investigates without changing anything (read, glob, grep, ls
-  and bash) and returns a written answer.
-- `task` carries out a coding task with the file tools and bash, then
-  reports what it changed, what it ran and what is left. Its instructions
+- `task` carries out a piece of work, a change or an investigation,
+  with the file tools and bash, then
+  reports what it changed or found, what it ran and what is left. Its instructions
   are dax's, your `instructions_file`, the memory block and the AGENTS.md
   chain, without skills. It starts fresh, seeing only its brief, so the
   brief must be complete. The main agent chooses, per call:
+  - `tools`: the tools the sub-agent is given, by name. Left out, it has
+    the coding tools (`read`, `write`, `edit`, `glob`, `grep`, `ls`,
+    `bash` and the rest of dax-coding's) and `memory_search`. Named, it
+    has exactly those, and they may be any of the main agent's: fewer,
+    to hold it to less (the tools that look, for an investigation that
+    must change nothing, as below); an MCP server's tool,
+    which may be one of a deferred server's and is then given without
+    being loaded into the main conversation; `skill`; or `task`,
+    so it can delegate in turn, to `max_subagent_depth`
+    levels. Having a tool decides nothing: each call the sub-agent
+    makes is decided by your policy as the main agent's is, so an MCP
+    tool that asks you there asks you here. A sub-agent hands on no
+    more than it has: a tool it was not given it cannot give, and a
+    `task` it starts with no tools named has those of the
+    default it holds. Not to be given: `fork`, `skill_manage`,
+    `tool_search`, `exit_plan_mode` and the task tools, which are the
+    main conversation's own. An A2A caller's task may name only tools
+    of the default.
+
+    **An investigation is a task given only the tools that look**
+    (`"tools": ["read", "glob", "grep", "ls", "bash"]`, which the
+    tool's description spells out, and `bash` there runs unasked only
+    what the policy finds read-only). Until v0.0.69 that was a tool of
+    its own, `explore`, a sub-agent with a paragraph of instructions and
+    half the turns. It was removed on what your own sessions showed: 36
+    of 72 explores under its first limit of 10 turns stopped there and
+    told the main agent nothing; six of those questions replayed
+    through `explore` and through a `task` with the same tools came
+    back the same size at the same number of turns, the task's answer
+    the better in four and as good in two, since it has the project's
+    instructions; and a main agent offered `task` alone gave its
+    investigations to it, with the read-only tools, and answered as
+    well as one that had both. Recorded sessions that hold `explore`
+    calls are drawn as before.
   - `model`: `subagent` (the default) runs the sub-agent model; `main`
     runs the main model, for a task that needs it; or a model id as
     your provider spells it, for work that wants another model, a
-    review by one say. `explore` takes `model` too. A call naming a
+    review by one say. A call naming a
     model that is not one of the session's two **asks you first**,
     since it can raise what the session spends, and the question names
     the model; a rule of yours allows one by name:
@@ -318,11 +351,12 @@ sub-agent model, recorded as a child session:
   - `background`: `true` returns the call at once with an id and delivers
     the answer later, as a message that wakes the agent (a new run when
     it is idle, the run in flight when that will still take it). At most
-    four run at once, and `background_agents` lists them and cancels one.
+    four run at once; `tasks` lists them, `task_output` reads one early
+    and `task_cancel` stops one.
     A background sub-agent cannot ask you: a call the policy asks about
     stops it, and the agent is told. It ends with the session.
 
-A sub-agent's run is bounded: 20 turns for `explore`, 40 for `task`. As
+A sub-agent's run is bounded at 40 turns. As
 its last turn starts it is told so, to call no tool and to answer with
 what it has and what is unfinished, so its work reaches the main agent;
 one that calls a tool all the same stops, and its call fails with
@@ -332,6 +366,21 @@ A `background` process that ends on its own reports to the agent the same
 way: its command, exit status and duration, and the tail of the output it
 has not read, framed as untrusted data. (Not with an executor elsewhere,
 where the tool is polled.)
+
+**The agent waits by ending its turn.** No tool waits for a task, a
+background process or a background sub-agent: its end arrives as a
+message and starts the next run, so an agent with nothing left to do but
+wait says so and stops, and is woken with the result. Until v0.0.69
+`task_wait`, and `task_output`'s `wait_seconds`, held a call open for up
+to two minutes at a time, and a model waited in a loop of them, each a
+request carrying the whole conversation. The front is what waits: `-p`
+stays open until the tasks its run started have ended and the runs
+their results start are over (or `--timeout`), and so does an editor's
+prompt over ACP, whose turn ends then, or when the editor cancels,
+which leaves the tasks running. A server started in the background and
+never stopped holds either open, so the agent is told to stop one when
+it is done with it. `dax serve`'s A2A does not hold yet: a caller's
+task is answered when its run ends.
 
   Each call reads `/think` and `/model` as they stand: `main` is the
   model `/model` last chose, and with no sub-agent model named the
@@ -375,13 +424,13 @@ tools; a call that still gives it is refused with a word for `fork`.)
   beginning (Anthropic's) the fork reads what the main agent already
   wrote: measured on Claude Haiku, 69.7k of 70.1k tokens from the
   cache, and the same for a second fork from the same point. A `task`
-  or an `explore` with a complete brief is still usually the cheaper
+  with a complete brief is still usually the cheaper
   call, and the tool's description tells the model so.
 - **What it may not do.** A fork is sent every tool the main agent is,
   since a shorter list would change the request's beginning, and is
   refused the ones that act on the main conversation and outlive a
-  child: `skill` and `skill_manage`, `tool_search`, `exit_plan_mode`
-  and the task tools (`tasks`, `task_output`, `task_wait`,
+  child: `skill_manage`, `tool_search`, `exit_plan_mode`
+  and the task tools (`tasks`, `task_output`,
   `task_cancel`). The message that starts it names them. It keeps
   memory and `read_output`. The main agent may start a fork with
   `background: true`, as it may a sub-agent; inside a fork the argument
@@ -397,16 +446,22 @@ tools; a call that still gives it is refused with a word for `fork`.)
   begin from the fork. `max_subagent_depth` (default 3) is how many
   levels may nest below the ones the main agent starts; a call past it
   is refused and the fork does that part itself.
-- A fork's grants are its own: what you allowed "for this session" in
-  the main conversation is asked about again in a fork, and its
-  questions reach you as a sub-agent's do. A fork's run is bounded at
-  40 turns, with the same last-turn note.
+- A fork's questions reach you as a sub-agent's do, and it inherits the
+  main conversation's grants as one does (below). A fork's run is
+  bounded at 40 turns, with the same last-turn note.
 
 Both see the memory block as the main agent does, rendered again for
 each of their requests, and can search memory with `memory_search`; they
 cannot save, patch or forget an entry. Their sessions record the block
 as memory parts, each entry with its trust, so a sub-agent's record
 says where that text came from.
+
+**Grants are inherited.** What the main conversation was granted
+holds in its sub-agents and forks: a call you allowed "for this
+session", and, with `--trust-skills`, the tools of a skill the main
+agent read, for as long as the main conversation holds them. A rule of
+yours that asks or denies is not passed over. What you allow from a
+question a sub-agent's own call put is the session's, as before.
 
 Several calls in one turn run at once, so the main agent can hand out
 independent pieces of work in parallel. Writes and edits take a
@@ -634,7 +689,7 @@ names the file and the field.
 |---|---|
 | `provider`, `model`, `subagent_model`, `base_url`, `think`, `effort` | as above; `base_url` is for `ollama`, `openresponses` and `anthropic` |
 | `plan_model`, `act_model` | the model plan mode moves to, and the one your approval of a plan moves to (see [Permission modes](#permission-modes)); empty leaves the model as it is. Like `model`, each is the provider's it was set beside |
-| `agents` | offer the explore and task sub-agents; default `true` |
+| `agents` | offer dax-agents' tools, the `task` sub-agent and `fork`; default `true` |
 | `show_reasoning` | start the terminal client with every reasoning row expanded, as Ctrl-R with no row selected does; Ctrl-R still toggles. Default `false`: reasoning is a collapsed row. Your file only |
 | `co_author` | tell the model to end each git commit message it writes with a blank line and a `Co-Authored-By: Dax <model> <noreply+dax@christopherdavenport.tech>` trailer, naming the agent and the model the session's requests go to (after `/model`, the new one). Default `false`. Your file only: a repository does not decide what your commits say |
 | `herdr` | `auto` (the default) or `off`: whether an interactive session in a [herdr](#in-a-herdr-pane) pane reports its state, title and resume command to herdr. A project's file may say only `off` |
@@ -746,7 +801,7 @@ no other account could have written it.
 | `--compact N`, `--compact-server` | fold the transcript above N estimated tokens, locally or through the server; without `--compact`, N is three quarters of the model's context window when the vendor reports the window, and sized again from the new model's on a switch of model; with no window known nothing folds for its size until a switch to a model whose window is known, but `/compact` and a context-length refusal still fold. `--compact N` is kept through a switch, and `--compact 0` turns compaction off. Under `dax serve --a2a` the budget a switch sizes is held to the A2A callers' too (see [Serving peers](#serving-peers-dax-serve---a2a)). Every message the record holds as yours (a prompt, a steer, a note with an answer you typed; see [Sessions](#sessions)) up to 8 KiB is kept verbatim through every fold, after the summary, the newest of them up to a quarter of N in all, so the task's exact words outlive it; so is `-p`'s prompt, which claims nobody, and the request a prompt template or an MCP prompt sent, which is composed but is what you chose to send, after `--resume` or a head move too. The compaction entry records what it kept. A longer one, a pasted log, and any other message dax composed are folded like the rest |
 | `--mcp "cmd"` | one more stdio MCP server, as `mcp__cli__<tool>`; split as `--executor` is |
 | `--trust-mcp` | start the MCP servers the project's config names, and trust that set for the project from now on (`~/.dax/mcp-trust.json`) |
-| `--agents` | offer the `explore` and `task` sub-agents (default on; `--agents=false` turns them off) |
+| `--agents` | offer the `task` sub-agent and `fork` (default on; `--agents=false` turns them off) |
 | `--sessions dir`, `--sync append\|response\|never` | the session store (`--sessions ""` disables recording) and when appends are durable |
 
 ## Tools
@@ -1337,7 +1392,7 @@ dax ships this default, as the rules of its extensions (a verdict names
 the one whose rule decided it: `extension:dax-coding`, say):
 
 - **runs without asking**: `read`, `glob`, `grep`, `ls` and the read-only
-  bash commands listed below (dax-coding's), `explore` and `task`
+  bash commands listed below (dax-coding's), `task` and `fork`
   (dax-agents'), `skill` (dax-skills') and `memory_search`,
   `memory_read` and `conversation_search` (dax-memory's);
 - **asks**: `write`, `edit`, every other command, memory writes (`memory_insert` too), every
@@ -1587,7 +1642,7 @@ reaches it on standard input alone, never in its command line.
   call. `additionalContext` is said to the model beside the call's
   result. Several hooks fold deny over ask over allow.
 - **PostToolUse** runs after each call it matches, the main agent's
-  and every sub-agent's (`explore`, `task`, the memory pass).
+  and every sub-agent's (`task`, the memory pass).
   Exit 2 (its stderr), `"decision": "block"` (its `reason`) and
   `additionalContext` are said to the model after the result.
 - A PreToolUse hook that cannot answer refuses the call, with the
@@ -1703,8 +1758,8 @@ machine matters.
   routes to, Anthropic, Google, your Ollama host, or the `openresponses`
   server you named). Choose the provider with that in mind; a path rule is not a read
   ACL for a search that includes the directory from above.
-- **The sub-agents are governed like the parent**: every call `explore`
-  or `task` makes is decided by the same rules (your denies, the
+- **The sub-agents are governed like the parent**: every call a
+  `task` makes is decided by the same rules (your denies, the
   secret-path asks, path rules, the auto-allow list), and one that asks is
   put to you, from inside the sub-agent's run. A `task` can write, so with
   `"fallback": "allow"` it writes unasked, as the main agent would.
@@ -1806,7 +1861,7 @@ short body under it:
 | `bash` | `$` and the command's first line, its timeout if set; while it runs, how long it has run and its limit (`· 12s / 2m`) | how many lines it printed; a failure's exit status and last 3 lines | the whole output and the exit status |
 | `read` | the path and the lines it read (`a.go:120-199`), those asked for until it has, and the path alone for a whole file | what it read, numbered, when that is a part of the file of at most 20 lines; otherwise how many lines, with `whole file` when it read all of it | the output |
 | `grep`, `glob`, `ls` | the pattern or directory, where and how | the matches and files, the files or the entries counted | the output |
-| `explore`, `task`, `fork` | the brief's first line, `main model` or `model <id>` when set (and `fork` on a task recorded before v0.0.68 that gave `context`), and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
+| `task`, `fork` (and `explore` in records before v0.0.69) | the brief's first line, the `tools` a task was given (the first four), `main model` or `model <id>` when set (and `fork` on a task recorded before v0.0.68 that gave `context`), and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
 
 The code in a diff, in what a write wrote and in a short read is drawn in
 its language's colors, which the file's name says.
@@ -1848,14 +1903,14 @@ things cannot be a permission, which a run that ended answers, since the
 call that needs the answer is still running; the client asks them as
 questions while the run goes, ahead of any permission:
 
-- A call a **sub-agent** (`explore` or `task`) makes that the policy asks
+- A call a **sub-agent** (`task`) makes that the policy asks
   about: `y` allows it, `a` allows it with a note, `n` refuses it with an
   optional reason, and `Esc` goes back. The sub-agent sees the note with
   the call's result, and the reason in place of it ("declined when
   asked: …; the user said: …"). A call held only beside the one asked
   about follows your answer. With nobody to ask (a served session with
   no view attached, `-p` at the end of its input), the call is not run:
-  the sub-agent stops, and its `task` or `explore` call fails naming the
+  the sub-agent stops, and its `task` call fails naming the
   call that waits, so the main agent's model sees an error rather than
   making the call itself under the conversation's grants.
 - A **question a tool asks mid-call** (MCP elicitation) that is yes or no.
@@ -2687,7 +2742,7 @@ dax's own extensions are built the same way, from the same fields:
 | Extension | Package | What it offers |
 |---|---|---|
 | `dax-coding` | `ext/coding` | read, write, edit, glob, grep, ls and bash; the allow list, the secret-path asks, the matchers and the aliases (`Bash`, `Read`, `Edit`, `Write`) for them; the stamp that holds an auto-allowed bash call to the plan and the facts the policy approved |
-| `dax-agents` | `ext/agents` | the `explore` and `task` sub-agents, given every extension's tools (the read-only ones for `explore`), its sub-agent tools, and the memory block as the kit's parts |
+| `dax-agents` | `ext/agents` | the `task` sub-agent, given every extension's tools or the ones its call names, its sub-agent tools, and the memory block as the kit's parts; `fork` |
 | `dax-skills` | `ext/skills` | the `skill` tool and catalogue; grants under `--trust-skills`; `skill_manage` over `~/.dax/learned` |
 | `dax-memory` | `ext/memory` | the memory tools and block; `memory_search` for the sub-agents; `conversation_search`, scoped by `Env.SearchScope` |
 | `dax-a2a` | `ext/a2a` | a tool per configured peer, added through its kit as memory's are; their renderers; no rules |
@@ -2702,7 +2757,7 @@ whatever the settings say (any other name is an error), and
 |---|---|
 | `Name` | the extension's name; its rules are recorded as `extension:<Name>` |
 | `Tools` | tools (`agenttool.Tool`), in order, for the main agent and for `task` |
-| `ReadOnly` | the names of its tools that only look, which `explore` gets too; one annotated destructive is refused |
+| `ReadOnly` | the names of its tools that only look, which the main agent is told to give a `task` that investigates; one annotated destructive is refused |
 | `Owns` | names of tools it adds through `Kit` (`skill`, `memory_save`), so its rules may name them |
 | `SubagentTools` | tools among those it owns that the sub-agents take too (`Env.SubagentTools`), built before any `Kit`: read-only control tools, such as dax-memory's `memory_search`; one it does not own, or one not annotated read-only, is refused |
 | `Matchers` | how a rule's specifier reads a call of one of its tools: `deploy(staging)` above. Built over the session's `ToolEnv`, so one that looks at files looks at the session's workspace; `extension.FixedMatchers` wraps ones that read only the arguments |
@@ -2726,7 +2781,7 @@ the model, the instructions, the policy, the session) go after the
 extensions', so where an option replaces another the session's is the
 one in force; a `Kit` that sets a policy on a session with the policy
 off is an error. The session closes the tools it built. One tool value
-is shared by every agent that has it, the main agent, `explore` and
+is shared by every agent that has it, the main agent and each
 `task`, and may be called by them at once, so a tool that keeps state
 guards it.
 

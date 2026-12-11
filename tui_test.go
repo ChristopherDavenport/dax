@@ -56,7 +56,7 @@ func (s *syncBuf) String() string {
 }
 
 // steps is a model that makes one call per step of a run (the number of
-// tool outputs since the last user message), then answers. The explore
+// tool outputs since the last user message), then answers. A task's
 // child is told by its instructions and has steps of its own; what it
 // was shown is kept.
 type steps struct {
@@ -67,7 +67,7 @@ type steps struct {
 
 func (m *steps) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	calls := m.parent
-	isChild := strings.Contains(req.Instructions, "read-only explorer") || strings.Contains(req.Instructions, "You are a sub-agent of dax")
+	isChild := strings.Contains(req.Instructions, "You are a sub-agent of dax")
 	if isChild {
 		calls = m.child
 	}
@@ -399,7 +399,7 @@ func TestTheTUIShowsTheStartLinesOnlyWhenVerbose(t *testing.T) {
 		r := startRig(t, &steps{}, policy.Rules{}, nil, func(f *tuiFront) { f.info.Verbose = verbose }, true)
 		r.quit()
 		pre := r.pre.String()
-		for _, want := range []string{"dax · test scripted · ", "session ", "policy: ", "rule(s) from extension:dax-coding", "tools: read, write, edit, glob, grep, ls, bash", "explore"} {
+		for _, want := range []string{"dax · test scripted · ", "session ", "policy: ", "rule(s) from extension:dax-coding", "tools: read, write, edit, glob, grep, ls, bash", "task ["} {
 			if verbose != strings.Contains(pre, want) {
 				t.Errorf("verbose=%v: start lines have %q: %v\n%s", verbose, want, !verbose, pre)
 			}
@@ -577,19 +577,19 @@ func recordedDecisions(t *testing.T, sess *agent.Session) (reasons, subjects []s
 	return reasons, subjects
 }
 
-// The explore child's held calls are questions on the screen, one at a
+// A task child's held calls are questions on the screen, one at a
 // time, while the run goes; refused, nothing runs and the child is told
 // so. They were refused unasked before the client could ask a running
 // call's question.
-func TestTheExploreChildsHeldCallsAreAskedOnTheScreen(t *testing.T) {
+func TestATaskChildsHeldCallsAreAskedOnTheScreen(t *testing.T) {
 	m := &steps{
-		parent: [][2]string{{"explore", `{"input":"look"}`}},
+		parent: [][2]string{{"task", `{"input":"look"}`}},
 		child:  [][2]string{{"bash", `{"command":"touch CHILD"}`}, {"read", `{"path":".env"}`}},
 	}
 	r := startTUI(t, m, policy.Rules{}, nil)
 	r.type_("go\r")
 	r.waitAsked("Question (1/1): bash")
-	r.waitOutput("the explore sub-agent asks")
+	r.waitOutput("the task sub-agent asks")
 	// What it asks about is the decision's subject, shown beside the
 	// question rather than written into its text.
 	r.waitOutput("about: touch CHILD")

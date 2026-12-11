@@ -94,7 +94,7 @@ func TestABashReadBringsTheNestedAgentsMD(t *testing.T) {
 	}
 }
 
-// byAgent scripts the main agent and the explore sub-agent apart, and
+// byAgent scripts the main agent and the task sub-agent apart, and
 // keeps the sub-agent's requests as text.
 type byAgent struct {
 	main, child scripted
@@ -103,7 +103,7 @@ type byAgent struct {
 }
 
 func (m *byAgent) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	if !strings.HasPrefix(req.Instructions, "You are a read-only explorer") {
+	if !strings.HasPrefix(req.Instructions, "You are a sub-agent of dax") {
 		return m.main.CreateStream(ctx, req, sink)
 	}
 	var b strings.Builder
@@ -123,7 +123,7 @@ func (m *byAgent) CreateStream(ctx context.Context, req openresponses.Request, s
 func TestASubagentIsGivenTheNestedAgentsMDItsWorkReaches(t *testing.T) {
 	ctx := context.Background()
 	m := &byAgent{
-		main:  scripted{calls: [][2]string{{"explore", `{"input":"how does the handler work?"}`}}},
+		main:  scripted{calls: [][2]string{{"task", `{"input":"how does the handler work?"}`}}},
 		child: scripted{calls: [][2]string{{"read", `{"path":"api/handler.go"}`}}},
 	}
 	o := withAgents(options(t, m), "")

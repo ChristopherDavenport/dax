@@ -111,7 +111,7 @@ func TestTheSessionRunsTheExtensionsToolsThroughItsExecutor(t *testing.T) {
 	x := &elsewhere{ext: "acme"}
 	call := [2]string{"deploy", `{"target":"staging"}`}
 	model := &tooled{Streamer: &twoModels{
-		parent: scripted{calls: [][2]string{call, {"explore", `{"input":"ship it too"}`}}},
+		parent: scripted{calls: [][2]string{call, {"task", `{"input":"ship it too"}`}}},
 		child:  scripted{calls: [][2]string{call}},
 	}}
 	o := options(t, model)

@@ -652,6 +652,9 @@ type Session struct {
 	// deferred is deferMCP's answer for each server by name, decided
 	// once (mcpdefer.go), under serversMu.
 	deferred map[string]bool
+	// held are the tools of each deferred server, by server and by
+	// name, as the kit last listed them (hold); serversMu guards them.
+	held map[string]map[string]agenttool.Tool
 	// nestedMD gives the model the AGENTS.md files below the start
 	// that the work reaches (nestedmd.go), main agent and sub-agents
 	// alike; nil with AGENTS.md off.
@@ -2854,14 +2857,18 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 	}
 }
 
-// sessionGrantFor is v, a sub-agent's verdict under its own grant
-// scope, or the verdict under its session's scope when a grant the
-// person made for the session ("a", policy.SourceSession) allows the
-// call there: the person's grant reaches the session's sub-agents,
-// where a skill its parent read does not. It applies only where v
-// asks for want of a rule, or is dontAsk's refusal of such a call, and
-// never to an A2A caller's sub-agent, whose conversation is not the
-// session's.
+// sessionGrantFor is v, a child's verdict under its own grant scope, or
+// the verdict under its session's scope when a grant in force there
+// allows the call: a child, a sub-agent or a fork, inherits what the
+// main conversation was granted, the person's grant for the session
+// ("a", policy.SourceSession) and the tools of a skill the main agent
+// read, for as long as the main conversation holds it. It applies only
+// where v asks for want of a rule, or is dontAsk's refusal of such a
+// call, so no ask or deny rule is passed over; and a rule that allows
+// under the session's scope where none did under the child's is a
+// granted set's, the rules of the policy itself being the same in both.
+// What a child is granted of its own stays its own. It never applies to
+// an A2A caller's sub-agent, whose conversation is not the session's.
 func (s *Session) sessionGrantFor(ctx context.Context, e *agentpolicy.Engine, info agentturn.ToolCallInfo, v agentpolicy.Verdict) agentpolicy.Verdict {
 	if _, peer := ctx.Value(peerKey{}).(string); peer || s.Kit == nil {
 		return v
@@ -2871,14 +2878,12 @@ func (s *Session) sessionGrantFor(ctx context.Context, e *agentpolicy.Engine, in
 	if !asks && !refused {
 		return v
 	}
-	s.grants.mu.Lock()
-	none := len(s.grants.session) == 0
-	s.grants.mu.Unlock()
-	if none {
+	scope := s.Kit.GrantScope(context.Background())
+	if scope == agentpolicy.GrantScopeFromContext(ctx) {
 		return v
 	}
-	g, err := e.Would(agentpolicy.ContextWithGrantScope(ctx, s.Kit.GrantScope(context.Background())), info)
-	if err != nil || g.Action != agentturn.Allow || g.Rule == nil || g.Rule.Source.Name != policy.SourceSession {
+	g, err := e.Would(agentpolicy.ContextWithGrantScope(ctx, scope), info)
+	if err != nil || g.Action != agentturn.Allow || g.Rule == nil {
 		return v
 	}
 	return g

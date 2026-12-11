@@ -445,6 +445,15 @@ func (e *sessionEnv) SetMode(ctx context.Context, mode, reason string) error {
 	return err
 }
 
+// Tool implements extension.Env: the kit's, as it offers it outside
+// any run, else a deferred server's that is not loaded.
+func (e *sessionEnv) Tool(name string) (agenttool.Tool, bool) {
+	if t, ok := e.s.Kit.LookupTool(name); ok {
+		return t, true
+	}
+	return e.s.heldTool(name)
+}
+
 // Kit implements extension.Env: nil until open has built it.
 func (e *sessionEnv) Kit() *agentkit.Kit { return e.s.Kit }
 

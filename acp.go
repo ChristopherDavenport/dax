@@ -575,16 +575,40 @@ func (a *acpSession) run(ctx context.Context, blocks []acp.ContentBlock) (acp.Pr
 			end, err = a.sess.Resume(byPerson, answers...)
 		}
 	}
-	for err == nil && end.Reason == agentturn.ReasonInputRequired {
-		perms := agent.PermissionsOf(a.sess, end)
-		if len(perms) == 0 {
-			break
+	// answered puts each permission a run ended on to the editor and
+	// resumes the run, until it ends otherwise. errCancelled is the
+	// editor's cancel while one waited.
+	answered := func(ctx context.Context, end *agentturn.RunEnd) (*agentturn.RunEnd, error) {
+		for end.Reason == agentturn.ReasonInputRequired {
+			perms := agent.PermissionsOf(a.sess, end)
+			if len(perms) == 0 {
+				break
+			}
+			answers, aerr := a.answer(ctx, perms)
+			if aerr != nil {
+				return end, errACPCancelled
+			}
+			var err error
+			if end, err = a.sess.Resume(byPerson, answers...); err != nil {
+				return end, err
+			}
 		}
-		answers, aerr := a.answer(ctx, perms)
-		if aerr != nil {
-			return a.stopped(ctx)
-		}
-		end, err = a.sess.Resume(byPerson, answers...)
+		return end, nil
+	}
+	if err == nil {
+		end, err = answered(ctx, end)
+	}
+	if err == nil {
+		// The turn the editor shows is open until the tasks its run
+		// started have ended, and the runs their results start are part
+		// of it: the model waits for a task by ending its turn, and a
+		// run after the prompt was answered would reach an editor that
+		// is showing no turn. The editor's cancel ends the wait and
+		// leaves the tasks running.
+		end, err = awaitTasks(ctx, a.sess, end, answered)
+	}
+	if errors.Is(err, errACPCancelled) {
+		return a.stopped(ctx)
 	}
 	if ctx.Err() != nil {
 		return acp.PromptResponse{StopReason: acp.StopCancelled}, nil
@@ -614,6 +638,10 @@ func (a *acpSession) run(ctx context.Context, blocks []acp.ContentBlock) (acp.Pr
 	}
 	return acp.PromptResponse{StopReason: acp.StopEndTurn}, nil
 }
+
+// errACPCancelled is a prompt the editor cancelled while a permission
+// waited.
+var errACPCancelled = errors.New("the editor cancelled the prompt")
 
 // stopped is a prompt the editor cancelled while a permission waited:
 // the run's calls stay pending, refused at the next prompt as cut off.

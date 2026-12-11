@@ -2,7 +2,7 @@
 // offers the model, past the session itself (the model, the store, the
 // policy engine, the workspace, AGENTS.md, MCP servers and compaction),
 // comes from an Extension: the coding tools are dax-coding's, the
-// explore and task sub-agents dax-agents', skills dax-skills', memory
+// task sub-agent and fork dax-agents', skills dax-skills', memory
 // dax-memory's. None of them is special. Each is built from what this
 // package offers, and a program built on dax adds its own on the same
 // terms, or leaves one of dax's out.
@@ -68,8 +68,9 @@ type Extension struct {
 	// adds through Kit (memory, the sub-agents, skill) are control: they
 	// run where the session does, and never go to the executor.
 	Tools func(ToolEnv) []agenttool.Tool
-	// ReadOnly names the Tools that only look, which a sub-agent built
-	// from Env.ReadOnlyTools gets too, explore's say: a tool none of
+	// ReadOnly names the Tools that only look (Env.ReadOnlyTools), which
+	// dax-agents names to the main agent as the ones to give a
+	// sub-agent whose task is an investigation: a tool none of
 	// whose calls changes anything, or one whose calls that would the
 	// policy asks about, as dax-coding's bash. A tool whose annotations
 	// call it destructive may not be named here.
@@ -95,7 +96,7 @@ type Extension struct {
 	// SubagentTools are tools of the extension's that the sub-agents
 	// other extensions build may take too (Env.SubagentTools): control
 	// tools that only read, such as dax-memory's memory_search over the
-	// session's memory scopes, which explore and task are given beside
+	// session's memory scopes, which a task is given beside
 	// Env.Tools. Each is one of the names in Owns, decided under that
 	// name's rules, and annotated read-only and not destructive. They are
 	// built over the session's Env before any extension's Kit runs.
@@ -516,6 +517,15 @@ type Env interface {
 	// call the policy asks about put to the user from inside the run.
 	// Nil when the session has no policy.
 	ChildPolicy(name string) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)
+	// Tool is the session's tool called name, whoever added it: an
+	// extension's, the kit's own (skill, a memory tool, a sub-agent) or
+	// an MCP server's, one of a server held back until tool_search
+	// loads it included, as the main agent would call it, its result
+	// capped. It is how an extension that builds sub-agents gives one a
+	// tool its call names (dax-agents' task). Having the tool decides
+	// nothing: a sub-agent's calls go through ChildPolicy. False before
+	// the session's kit is built, and for a name that is no tool.
+	Tool(name string) (agenttool.Tool, bool)
 	// ForkRefused names the tools a fork of the main agent is sent and
 	// may not call, sorted: every extension's Owns but its ForkTools.
 	// An extension that offers a fork refuses them in the fork's
@@ -570,7 +580,7 @@ type Env interface {
 	// made of it, and returns the tool the model is offered in its
 	// place, or nil to leave it out of what the model is offered. A
 	// tool it replaces or drops stays the extension's to call, which
-	// is the point: dax-agents offers one explore for its foreground and
+	// is the point: dax-agents offers one task for its foreground and
 	// background children this way, the two tools it registers under
 	// names of their own being the one the model sees and the one it
 	// does not. fn sees no other extension's tool. Called anywhere but

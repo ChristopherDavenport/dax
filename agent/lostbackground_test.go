@@ -120,10 +120,10 @@ func TestOpenBackgroundIsTheWorkNeverEnded(t *testing.T) {
 		{"ended", []agentsession.Entry{entry("c1", "started", "process", "1"), entry("c1", "ended", "process", "1")}, nil},
 		{"left running", []agentsession.Entry{
 			entry("c1", "started", "process", "1"),
-			entry("c2", "started", "agent", "explore-1"),
+			entry("c2", "started", "agent", "task-1"),
 			entry("c1", "ended", "process", "1"),
 			entry("c3", "started", "process", "2"),
-		}, []lostWork{{"c2", "agent", "explore-1"}, {"c3", "process", "2"}}},
+		}, []lostWork{{"c2", "agent", "task-1"}, {"c3", "process", "2"}}},
 		{"another call's end ends nothing", []agentsession.Entry{
 			entry("c1", "started", "process", "1"),
 			entry("c2", "ended", "process", "1"),

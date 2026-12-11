@@ -25,7 +25,6 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/taskguide"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
 	"github.com/ChristopherDavenport/dax/toolrender"
@@ -40,7 +39,7 @@ const instructions = "Use the tools to inspect and change files and run commands
 	"Prefer glob, grep and ls over shell commands to find and list files. File tools reach only the working directory. " +
 	"Read before you edit. " +
 	"Start a server, a watcher or a long build, test run or release with the background tool, not with & in bash, and stop a server when done. " +
-	"Its end comes to you by itself as a message: go on with other work or end your turn; call " + taskguide.WaitTool + " only when your next step needs the end, and never sleep in bash to poll it. " +
+	"Its end comes to you by itself as a message and wakes you if your turn has ended: go on with other work, and when what is left needs the end, end your turn; never sleep in bash to poll it. " +
 	"Keep shell searches to the working directory and paths you name; never search from / or $HOME. " +
 	"After a change, run the checks the project's instructions name (AGENTS.md, a Makefile target) before calling it done, and say which ran and how they ended."
 
@@ -56,10 +55,10 @@ const instructions = "Use the tools to inspect and change files and run commands
 // ships only how its rules match (matchers), so the policy reads no
 // machine but through the tools.
 //
-// read, glob, grep, ls and bash are ReadOnly, which the explore
-// sub-agent gets too. bash is there though a command may write, because
+// read, glob, grep, ls and bash are ReadOnly, the tools a sub-agent
+// is given for an investigation. bash is there though a command may write, because
 // the policy holds it to looking: only a command the analyzer finds
-// read-only runs unasked, and the rest ask, in explore as everywhere.
+// read-only runs unasked, and the rest ask, in a sub-agent as everywhere.
 func New(maxRead int64) extension.Extension {
 	return extension.Extension{
 		Name: Name,

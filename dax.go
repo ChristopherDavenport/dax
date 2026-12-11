@@ -8,7 +8,7 @@
 // compaction) knows no tool. Everything the model can do comes from an
 // extension.Extension, and dax's own are extensions like any other:
 // dax-coding (package ext/coding) has the file tools and bash,
-// dax-agents the explore and task sub-agents, dax-skills skills,
+// dax-agents the task sub-agent and fork, dax-skills skills,
 // dax-memory memory, dax-a2a the user's A2A peers, dax-toolsearch the
 // large MCP servers' tools held back until the model loads them. A program built on dax adds its own with
 // WithExtension, on the same terms, and may leave one of dax's out with

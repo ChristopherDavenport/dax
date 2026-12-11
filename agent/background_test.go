@@ -126,11 +126,11 @@ func TestTheModelIsToldWhatItHasRunningWhenItChanges(t *testing.T) {
 
 	at := time.Date(2026, 12, 5, 14, 3, 9, 0, time.Local)
 	procs.set(extension.Moving{Kind: "process", ID: "1", What: "go test ./...\n  -run X", Started: at, State: "running"})
-	subs.set(extension.Moving{Kind: "sub-agent", ID: "explore-2", What: "explore: find " + strings.Repeat("x", 200), Started: at.Add(time.Minute)})
+	subs.set(extension.Moving{Kind: "sub-agent", ID: "task-2", What: "task: find " + strings.Repeat("x", 200), Started: at.Add(time.Minute)})
 	notes, last := prompt()
 	want := noteHead + "\n" +
 		`- process 1 "go test ./... -run X" since 14:03:09` + "\n" +
-		`- sub-agent explore-2 "explore: find ` + strings.Repeat("x", 80-1-len("explore: find ")) + `…" since 14:04:09`
+		`- sub-agent task-2 "task: find ` + strings.Repeat("x", 80-1-len("task: find ")) + `…" since 14:04:09`
 	if len(notes) != 1 || notes[0] != want || !last {
 		t.Fatalf("with work running, notes = %q (last of the input: %v), want one, last:\n%s", notes, last, want)
 	}
@@ -140,9 +140,9 @@ func TestTheModelIsToldWhatItHasRunningWhenItChanges(t *testing.T) {
 	}
 
 	procs.set()
-	subs.set(extension.Moving{Kind: "sub-agent", ID: "explore-2", What: "explore", Started: at, State: "waiting"})
+	subs.set(extension.Moving{Kind: "sub-agent", ID: "task-2", What: "task", Started: at, State: "waiting"})
 	notes, last = prompt()
-	if len(notes) != 2 || notes[1] != noteHead+"\n"+`- sub-agent explore-2 "explore" since 14:03:09 (waiting)` || !last {
+	if len(notes) != 2 || notes[1] != noteHead+"\n"+`- sub-agent task-2 "task" since 14:03:09 (waiting)` || !last {
 		t.Errorf("after the set changed, notes = %q (last: %v)", notes, last)
 	}
 

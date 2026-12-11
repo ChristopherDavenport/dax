@@ -26,7 +26,7 @@ type picking struct {
 }
 
 func (m *picking) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	if !strings.Contains(req.Instructions, "You are a read-only explorer") && !strings.Contains(req.Instructions, "You are a sub-agent of dax") {
+	if !strings.Contains(req.Instructions, "You are a sub-agent of dax") {
 		m.mu.Lock()
 		m.tools = req.Tools
 		m.mu.Unlock()
@@ -49,7 +49,7 @@ func (m *picking) models() []string {
 // before the sub-agent starts, whatever the fallback, since it can
 // raise what the session spends; a user's rule allows a model by name,
 // and their deny refuses one. This is the policy test of dax-agents'
-// rules: allow explore and task, ask task_model.
+// rules: allow task, ask task_model.
 func TestASubagentOnAnotherModelAsks(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -65,14 +65,14 @@ func TestASubagentOnAnotherModelAsks(t *testing.T) {
 		{name: "the role subagent", call: [2]string{"task", `{"input":"x","model":"subagent"}`}, ran: "flash"},
 		{name: "the role main", call: [2]string{"task", `{"input":"x","model":"main"}`}, ran: "pro"},
 		{name: "the main model by its name", call: [2]string{"task", `{"input":"x","model":"pro"}`}, ran: "pro"},
-		{name: "the sub-agent model by its name", call: [2]string{"explore", `{"input":"x","model":"flash"}`}, ran: "flash"},
+		{name: "the sub-agent model by its name", call: [2]string{"task", `{"input":"x","model":"flash"}`}, ran: "flash"},
 		{name: "another model asks, and runs approved", call: [2]string{"task", `{"input":"x","model":"opus-9"}`}, approve: true, asks: 1, ran: "opus-9"},
 		{name: "another model refused starts nothing", call: [2]string{"task", `{"input":"x","model":"opus-9"}`}, asks: 1},
-		{name: "explore on another model asks too", call: [2]string{"explore", `{"input":"x","model":"opus-9"}`}, approve: true, asks: 1, ran: "opus-9"},
+		{name: "a task given only the tools that look asks too", call: [2]string{"task", `{"input":"x","model":"opus-9","tools":["read","glob","grep","ls","bash"]}`}, approve: true, asks: 1, ran: "opus-9"},
 		{name: "a background call is asked about in the main agent's run", call: [2]string{"task", `{"input":"x","model":"opus-9","background":true}`}, asks: 1},
 		{name: "a user's rule allows a model by name", call: [2]string{"task", `{"input":"x","model":"opus-9"}`},
 			user: policy.Rules{Allow: []string{"task_model(opus-9)"}}, ran: "opus-9"},
-		{name: "a user's rule allows models by a glob", call: [2]string{"explore", `{"input":"x","model":"opus-9"}`},
+		{name: "a user's rule allows models by a glob", call: [2]string{"task", `{"input":"x","model":"opus-9"}`},
 			user: policy.Rules{Allow: []string{"task_model(opus-*)"}}, ran: "opus-9"},
 		{name: "a rule for one model does not allow another", call: [2]string{"task", `{"input":"x","model":"opus-10"}`},
 			user: policy.Rules{Allow: []string{"task_model(opus-9)"}}, asks: 1},
@@ -151,9 +151,9 @@ func TestASubagentOnAnUnpricedModelIsRefused(t *testing.T) {
 	}
 }
 
-// Both tools describe the model argument alike, and say how the
-// session's models are spelled.
-func TestTheSubagentToolsSayHowModelsAreSpelled(t *testing.T) {
+// task describes its model argument, and says how the session's models
+// are spelled.
+func TestTheSubagentToolSaysHowModelsAreSpelled(t *testing.T) {
 	model := &picking{}
 	o := options(t, model, &agents.Options{})
 	o.Model, o.SubagentModel = "pro", "flash"
@@ -170,7 +170,7 @@ func TestTheSubagentToolsSayHowModelsAreSpelled(t *testing.T) {
 	defer model.mu.Unlock()
 	for _, rt := range model.tools {
 		tl, ok := rt.(*openresponses.FunctionTool)
-		if !ok || tl.Name != "task" && tl.Name != "explore" {
+		if !ok || tl.Name != "task" {
 			continue
 		}
 		if !strings.Contains(tl.Description, "as this provider spells pro and flash.") {
@@ -183,7 +183,7 @@ func TestTheSubagentToolsSayHowModelsAreSpelled(t *testing.T) {
 		}
 		descs = append(descs, params[i:i+strings.Index(params[i:], `"`)])
 	}
-	if len(descs) != 2 || descs[0] != descs[1] {
-		t.Errorf("the tools describe the model argument differently: %q", descs)
+	if len(descs) != 1 {
+		t.Errorf("want task alone describing a model argument, got %q", descs)
 	}
 }

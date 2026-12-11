@@ -19,12 +19,13 @@ import (
 
 // The sub-agents read the session's memory: the block as the kit renders
 // it for the main agent, recorded in the child's session as memory parts
-// carrying their trust, and memory_search over the same scopes; neither
-// child is offered a memory writer (#158).
+// carrying their trust, and memory_search over the same scopes, by
+// default and when a task is given it beside the tools that look;
+// neither child is offered a memory writer (#158).
 func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 	ctx := context.Background()
 	model := &childModels{parent: scripted{calls: [][2]string{
-		{"explore", `{"input":"how do we wrap errors?"}`},
+		{"task", `{"input":"look up how we wrap errors","tools":["read","glob","grep","ls","bash","memory_search"]}`},
 		{"task", `{"input":"wrap the errors"}`},
 	}}}
 	o := options(t, model, nil)
@@ -51,15 +52,18 @@ func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 	}
 	model.mu.Lock()
 	defer model.mu.Unlock()
-	if len(model.explore) == 0 || len(model.task) == 0 {
-		t.Fatalf("explore asked %d times, task %d", len(model.explore), len(model.task))
+	if len(model.looking) == 0 || len(model.task) == 0 {
+		t.Fatalf("the investigation asked %d times, the task %d", len(model.looking), len(model.task))
 	}
-	for name, req := range map[string]string{"explore": model.explore[0].Instructions, "task": model.task[0].Instructions} {
+	if got := requestTools(model.looking[0]); got != "read,glob,grep,ls,bash,memory_search" {
+		t.Errorf("the investigation's tools %s", got)
+	}
+	for name, req := range map[string]string{"the investigation": model.looking[0].Instructions, "task": model.task[0].Instructions} {
 		if !strings.Contains(req, "Wrap errors with %w") {
 			t.Errorf("%s was not shown the memory saved before it started:\n%s", name, req)
 		}
 	}
-	for name, tools := range map[string]string{"explore": requestTools(model.explore[0]), "task": requestTools(model.task[0])} {
+	for name, tools := range map[string]string{"the investigation": requestTools(model.looking[0]), "task": requestTools(model.task[0])} {
 		if !strings.Contains(","+tools+",", ",memory_search,") {
 			t.Errorf("%s's tools %s lack memory_search", name, tools)
 		}
@@ -99,6 +103,6 @@ func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 		}
 	}
 	if children != 2 {
-		t.Errorf("%d child sessions, want explore's and task's", children)
+		t.Errorf("%d child sessions, want the investigation's and the task's", children)
 	}
 }
