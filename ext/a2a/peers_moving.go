@@ -1,6 +1,6 @@
 package a2a
 
-// PROTOTYPE (peer-proto, gap three): what the main agent is told it has
+// What the main agent is told it has
 // in motion. A created peer's conversation whose task is held is one
 // item of the main agent's: the mirrored task, kind peer, named
 // <peer>/<conversation>, under the id task_cancel takes. What the peer

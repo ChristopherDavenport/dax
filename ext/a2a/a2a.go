@@ -171,6 +171,20 @@ func loopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// guide is the main agent's guide to its peers: when a peer is the
+// tool and when a task is, and how a conversation is carried on. The
+// tools' descriptions say how each works. It is the main agent's alone:
+// a sub-agent's and a created peer's prompt leave it out (dax-agents'
+// ownInstructions).
+const guide = "Peers are agents you hold a conversation with; use one for an agent you will come back to, such as a reviewer you send each revision to or a worker you redirect, and " + taskTool + " for work you can brief once and want one answer from.\n" +
+	"- A message to a conversation that is still working is delivered into that work.\n" +
+	"- When a peer asks you a question, your next message to it is the answer.\n" +
+	"- Name the conversation when you keep several with one peer; left out, it is " + DefaultConversation + "."
+
+// taskTool is dax-agents' sub-agent tool, which the guide compares a
+// peer with.
+const taskTool = "task"
+
 // New is dax-a2a over the remotes in o. It owns the peer tools
 // (peer_create, peer_send, peers) and the call a message to a
 // configured peer claims (PeerCall). Its rules allow the three tools,
@@ -209,6 +223,7 @@ func New(o Options) extension.Extension {
 			e.Secrets = append(e.Secrets, r.TokenEnv)
 		}
 	}
+	e.Instructions = guide
 	e.Renderers = func(string) toolview.Renderers { return toolrender.Peers(names...) }
 	e.Origins = extension.Harness(append(slices.Clone(names), peerTools()...)...)
 	e.Kit = func(env extension.Env) ([]agentkit.Option, error) {
@@ -519,9 +534,8 @@ const maxQuestion = 1000
 // the ask failed), is not answered here either: a text answer cannot
 // approve a call, and nothing refuses one in the person's place. The
 // call ends input-required naming the pending calls, one rule for a
-// task, a created peer and a configured remote (peer-proto, step 5b;
-// until then every such call was refused with a note and the remote
-// went on).
+// task, a created peer and a configured remote (before v0.0.71 such a
+// call was refused with a note and the remote went on).
 func answerer(r Remote) a2atool.InputRequired {
 	return func(ctx context.Context, _ a2atool.TaskInfo, q *a2a.Message) ([]a2a.Part, error) {
 		if escalatedCalls(q) {

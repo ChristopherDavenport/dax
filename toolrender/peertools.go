@@ -1,0 +1,194 @@
+package toolrender
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/ChristopherDavenport/agentconsole/toolview"
+	"github.com/ChristopherDavenport/agentconsole/view"
+)
+
+// ---- dax-a2a's peer tools: peer_create, peer_send, peers
+
+// The peer tools' names, as dax-a2a offers them (ext/a2a imports this
+// package, so they are spelled here).
+const (
+	peerCreateTool = "peer_create"
+	peerSendTool   = "peer_send"
+	peerListTool   = "peers"
+)
+
+// mainConversation is the conversation a peer_send that names none
+// goes to, which its head leaves unsaid.
+const mainConversation = "main"
+
+// createdTools is the tool list peer_create's output names: "Created the
+// peer reviewer on flash with the tools read, grep. …".
+var createdTools = regexp.MustCompile(`^Created the peer \S+ on \S+ with the tools (.*?)\.(?:\s|$)`)
+
+// deliveredPrefix begins peer_send's output for a message delivered
+// into a conversation that is working.
+const deliveredPrefix = "[delivered to agent "
+
+// createRenderer draws a peer_create call: the peer's name, then its
+// model and tools as the call gave them (or the count of the tools the
+// output says it got), and the first line of its description below.
+type createRenderer struct{}
+
+func (createRenderer) Head(c view.Call) (toolview.Line, bool) {
+	a := parseArgs(c.Args)
+	name := strings.TrimSpace(a.str("name"))
+	if !fits(c.Schema, "name", "description") || name == "" {
+		return nil, false
+	}
+	head := toolview.Line{toolview.S(toolview.Emphasis, clipTo(name, modelRunes))}
+	var how []string
+	if m := strings.TrimSpace(a.str("model")); m != "" && m != "subagent" {
+		if m == "main" {
+			how = append(how, "main model")
+		} else {
+			how = append(how, "model "+clipTo(m, modelRunes))
+		}
+	}
+	if strings.TrimSpace(a.str("instructions")) != "" {
+		how = append(how, "instructions given")
+	}
+	if ts, ok := a.fields["tools"].([]any); ok && len(ts) > 0 {
+		how = append(how, toolList(ts))
+	} else if m := createdTools.FindStringSubmatch(c.Output); m != nil && c.State == view.CallEnded {
+		how = append(how, fmt.Sprintf("%d tools", len(strings.Split(m[1], ", "))))
+	}
+	if len(how) > 0 {
+		head = append(head, toolview.S(toolview.Dim, " ("+strings.Join(how, ", ")+")"))
+	}
+	return head, true
+}
+
+func (createRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if msg, failed := failure(c); failed {
+		return errorLines(msg, expanded), true
+	}
+	if c.State != view.CallEnded {
+		return nil, false
+	}
+	d := strings.TrimSpace(parseArgs(c.Args).str("description"))
+	if d == "" {
+		return nil, false
+	}
+	ls := lines(d)
+	out := []toolview.Line{{toolview.S(toolview.Plain, clip(ls[0]))}}
+	if rest := len(ls) - 1; rest > 0 {
+		if !expanded {
+			return append(out, more(rest)), true
+		}
+		for _, l := range ls[1:] {
+			out = append(out, toolview.Line{toolview.S(toolview.Plain, clip(l))})
+		}
+	}
+	return out, true
+}
+
+// toolList is the tools a call names, the first four and a count of
+// the rest, as a task's head shows them.
+func toolList(ts []any) string {
+	var names []string
+	for _, t := range ts {
+		if s, ok := t.(string); ok {
+			names = append(names, clipTo(s, modelRunes))
+		}
+	}
+	const show = 4
+	if len(names) > show {
+		names = append(names[:show:show], fmt.Sprintf("+%d", len(names)-show))
+	}
+	return "tools " + strings.Join(names, " ")
+}
+
+// sendRenderer draws a peer_send call: the peer and the first line of
+// the message, with the conversation when it is not the peer's main one
+// and background when the call set it; below, the start of the answer,
+// a question the peer asked, or what became of the message: delivered
+// into the work, or running as a task.
+type sendRenderer struct{}
+
+func (sendRenderer) Head(c view.Call) (toolview.Line, bool) {
+	a := parseArgs(c.Args)
+	peer, in := strings.TrimSpace(a.str("peer")), strings.TrimSpace(a.str("input"))
+	if !fits(c.Schema, "peer", "input") || peer == "" {
+		return nil, false
+	}
+	head := toolview.Line{toolview.S(toolview.Emphasis, clipTo(peer, modelRunes))}
+	if in != "" {
+		head = append(head, toolview.S(toolview.Dim, ": "), toolview.S(toolview.Plain, clipTo(lines(in)[0], headRunes)))
+	}
+	var how []string
+	if conv := strings.TrimSpace(a.str("conversation")); conv != "" && conv != mainConversation {
+		how = append(how, "conversation "+clipTo(conv, modelRunes))
+	}
+	if a.flag(backgroundArg) {
+		how = append(how, "background")
+	}
+	if len(how) > 0 {
+		head = append(head, toolview.S(toolview.Dim, " ("+strings.Join(how, ", ")+")"))
+	}
+	return head, true
+}
+
+func (sendRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if _, failed := failure(c); !failed && c.State == view.CallEnded {
+		if strings.HasPrefix(c.Output, deliveredPrefix) {
+			return []toolview.Line{dim("delivered into its working task")}, true
+		}
+		// A background message, or one whose answer the peer handed back
+		// as a task it holds: the id is how the model and the person
+		// find it again.
+		if m := backgroundID.FindStringSubmatch(c.Output); m != nil {
+			return []toolview.Line{{toolview.S(toolview.Dim, "↗ running as task "), toolview.S(toolview.Emphasis, m[1])}}, true
+		}
+	}
+	return peerRenderer{}.Body(c, expanded)
+}
+
+// listRenderer draws the peers listing: each peer's line, its name in
+// emphasis, and the lines under it; collapsed, the first of them.
+type listRenderer struct{}
+
+func (listRenderer) Head(c view.Call) (toolview.Line, bool) {
+	if c.State != view.CallEnded {
+		return nil, false
+	}
+	n := 0
+	for _, l := range lines(c.Output) {
+		if l != "" && !strings.HasPrefix(l, " ") && strings.Contains(l, ": ") {
+			n++
+		}
+	}
+	if n == 0 {
+		return nil, false
+	}
+	return toolview.Line{toolview.S(toolview.Dim, plural(n, "peer", "peers"))}, true
+}
+
+func (listRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if msg, failed := failure(c); failed {
+		return errorLines(msg, expanded), true
+	}
+	if c.State != view.CallEnded || strings.TrimSpace(c.Output) == "" {
+		return nil, false
+	}
+	ls := lines(strings.TrimRight(c.Output, "\n"))
+	var out []toolview.Line
+	for i, l := range ls {
+		if !expanded && i == collapsedLines {
+			out = append(out, more(len(ls)-i))
+			break
+		}
+		if name, rest, ok := strings.Cut(l, ": "); ok && !strings.HasPrefix(l, " ") {
+			out = append(out, toolview.Line{toolview.S(toolview.Emphasis, name), toolview.S(toolview.Dim, ": "+clip(rest))})
+			continue
+		}
+		out = append(out, toolview.Line{toolview.S(toolview.Plain, clip(l))})
+	}
+	return out, true
+}

@@ -1,6 +1,6 @@
 package agents_test
 
-// PROTOTYPE (peer-proto, step 5b, part C): the nesting limit counts
+// The nesting limit counts
 // task inside task whatever engine runs a task.
 
 import (

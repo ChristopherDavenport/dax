@@ -1,9 +1,8 @@
 package a2a
 
-// PROTOTYPE (peer-proto, gap two): a created peer has task tools of its
-// own. The background tool tells whoever starts a process to look at it
-// with task_output and stop it with task_cancel, and a peer has
-// background work of its own (step four), so the three task tools come
+// A created peer has task tools of its own. The background tool tells
+// whoever starts a process to look at it with task_output and stop it
+// with task_cancel, and a peer has background work of its own, so the three task tools come
 // with being a peer: they are no part of its tools grant, and they act
 // on the peer's own tasks alone. dax-tasks' registry in the session's
 // kit is fed by the main agent's calls, so its tools, were a peer given

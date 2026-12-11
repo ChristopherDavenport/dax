@@ -1,6 +1,6 @@
 package agents_test
 
-// PROTOTYPE (peer-proto, step five, part C): what the main agent's model
+// What the main agent's model
 // sees of a task call on each engine, side by side: the same scripted
 // scenarios with DAX_TASK_ENGINE unset ("old") and set to peer
 // ("engine"), logged verbatim. Only the tool as offered is asserted

@@ -1,6 +1,6 @@
 package a2a_test
 
-// PROTOTYPE (peer-proto, step three): a created peer after the session
+// A created peer after the session
 // is closed and resumed, and two messages to one conversation in one
 // response.
 

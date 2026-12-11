@@ -1,6 +1,6 @@
 package a2a_test
 
-// PROTOTYPE (peer-proto, step four): a created peer's background work.
+// A created peer's background work.
 // The peer's A2A task is held for it, the main agent holds a task that
 // mirrors it, the mirrored task can be cancelled, and a message to the
 // working conversation is delivered into it.

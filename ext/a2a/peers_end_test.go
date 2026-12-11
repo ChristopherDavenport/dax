@@ -1,6 +1,6 @@
 package a2a_test
 
-// PROTOTYPE (peer-proto, gap one): a created peer ends with the session.
+// A created peer ends with the session.
 
 import (
 	"context"

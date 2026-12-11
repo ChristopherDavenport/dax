@@ -1,6 +1,7 @@
 package a2a
 
-// PROTOTYPE (peer-proto, step five): a task call as an unnamed peer. The
+// Experimental, not for use (dax-agents' DAX_TASK_ENGINE=peer): a task
+// call as an unnamed peer. The
 // call's configuration, resolved by dax-agents as a task's is, is served
 // by the engine a created peer is served by (created.serve), under no
 // name and in no definition on the record; its one conversation is the

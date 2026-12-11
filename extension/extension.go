@@ -420,7 +420,7 @@ type Moving struct {
 	// Owner is whose work it is when it is not the main conversation's:
 	// the owner on the context of the call that started it (WithOwner),
 	// and "" for the main agent's and its sub-agents'. The session tells
-	// the main agent only the work with no owner. PROTOTYPE (peer-proto).
+	// the main agent only the work with no owner.
 	Owner string
 }
 
@@ -433,7 +433,7 @@ type ownerKey struct{}
 // that lists what it has in motion carries OwnerFrom of the starting
 // call's context in Moving.Owner, so the main agent is not told that
 // work is its own. A task sub-agent's run is not marked: what it starts
-// is the main conversation's. PROTOTYPE (peer-proto).
+// is the main conversation's.
 func WithOwner(ctx context.Context, owner string) context.Context {
 	return context.WithValue(ctx, ownerKey{}, owner)
 }

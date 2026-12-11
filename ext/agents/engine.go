@@ -1,7 +1,8 @@
 package agents
 
-// PROTOTYPE (peer-proto, step five): task as one unnamed unit of a peer.
-// Under DAX_TASK_ENGINE=peer, read when the extension builds its kit
+// Experimental, not for use: task as one unnamed unit of a peer
+// (docs/plans/proposals/peer-conversations.md, section 10), which a
+// later release makes task's only path. Under DAX_TASK_ENGINE=peer, read when the extension builds its kit
 // options, the task tool the model is offered keeps its name,
 // description and schema, and each call is run by the peer engine
 // (dax-a2a's created peers: front/a2a served in process, reached
@@ -47,7 +48,8 @@ func (o Options) onEngine(ctx context.Context, env extension.Env) (agentkit.Opti
 		return nil, false, err
 	}
 	base := o.task(ctx, env)
-	resolve := o.taskCall(env)
+	// The engine adds the kit's parts itself (dax-a2a's serve).
+	resolve := o.resolveTask(env, false)
 	run := UnnamedPeer(env)
 	task := agenttool.NewFunc(base.Name, base.Description, schema, func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
 		if err := contextGone(call.Args); err != nil {

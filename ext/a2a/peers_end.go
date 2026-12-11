@@ -1,6 +1,6 @@
 package a2a
 
-// PROTOTYPE (peer-proto, gap one): a created peer ends with the session
+// A created peer ends with the session
 // that created it. The extension's close hook (extension.Env.OnClose)
 // refuses new peers and messages, cancels each conversation's task in
 // flight and every run going, and waits, bounded, for them to end, so

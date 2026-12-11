@@ -1,6 +1,6 @@
 package a2a_test
 
-// PROTOTYPE (peer-proto, step 5b): a call of a peer that nobody could
+// A call of a peer that nobody could
 // approve.
 
 import (

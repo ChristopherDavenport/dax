@@ -24,6 +24,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/front/control"
+	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
@@ -1636,6 +1637,72 @@ func TestAnA2ATaskWaitsForTheTasksItsRunStarted(t *testing.T) {
 	next, err := send(t, s.client(aliceToken), say("c1", "and then"))
 	if err != nil || next.Status.State != a2a.TaskStateCompleted {
 		t.Fatalf("the next message: task %+v, err %v", next, err)
+	}
+}
+
+// A caller's message naming a task the served dax holds working, for
+// the background work its run set going, is delivered into that task:
+// the agent reads it before its next answer, and the task goes on to
+// its end. Before, the message was refused as the conversation's task
+// in flight.
+func TestAMessageNamingAWorkingA2ATaskIsDeliveredIntoIt(t *testing.T) {
+	m := &backgroundThenEnd{command: "sleep 3; echo DONE-P"}
+	rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = m }, nil, false)
+	s := serveA2A(t, rig, false, t.TempDir())
+	c := s.client(aliceToken)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	res, err := c.SendMessage(ctx, &a2a.MessageSendParams{Message: say("c1", "go"), Config: &a2a.MessageSendConfig{Blocking: new(bool)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, ok := res.(*a2a.Task)
+	if !ok {
+		t.Fatalf("the answer is a %T, want a task", res)
+	}
+	// The task is held once the agent has started its command and ended
+	// its turn: its second model request.
+	for {
+		m.mu.Lock()
+		n := len(m.saw)
+		m.mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the agent never ended its first turn")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if _, err := a2atool.Steer(ctx, c, a2atool.TaskInfo{TaskID: task.ID, ContextID: task.ContextID}, a2a.TextPart{Text: "also PINEAPPLE"}); err != nil {
+		t.Fatalf("a message naming the working task: %v", err)
+	}
+	for {
+		got, err := c.GetTask(ctx, &a2a.TaskQueryParams{ID: task.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status.State.Terminal() {
+			if got.Status.State != a2a.TaskStateCompleted {
+				t.Fatalf("the task ended %s, want completed", got.Status.State)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the task did not end")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	m.mu.Lock()
+	saw := slices.Clone(m.saw)
+	m.mu.Unlock()
+	if !slices.Contains(saw, "also PINEAPPLE") {
+		t.Errorf("the agent's requests ended on %q, want one on the message delivered into the task", saw)
+	}
+	if !m.sawLate() {
+		t.Errorf("the task ended without the command's late result: %q", saw)
 	}
 }
 

@@ -1,6 +1,6 @@
 package a2a_test
 
-// PROTOTYPE (peer-proto, step two): what a created peer does, seen from
+// What a created peer does, seen from
 // a whole session: peer_create and peer_send called by a peerScript main
 // agent, the peer served in process and peerScript by the same streamer.
 

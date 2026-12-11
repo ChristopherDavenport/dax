@@ -1,6 +1,6 @@
 package a2a_test
 
-// PROTOTYPE (peer-proto, gap three): the main agent's background note.
+// The main agent's background note.
 
 import (
 	"context"

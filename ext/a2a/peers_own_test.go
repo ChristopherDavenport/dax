@@ -1,6 +1,6 @@
 package a2a_test
 
-// PROTOTYPE (peer-proto, gap two): a created peer's own task tools.
+// A created peer's own task tools.
 
 import (
 	"context"

@@ -122,9 +122,8 @@ func WithExitNotice(fn func(ExitNotice)) ProcessOption {
 
 // WithOwner has the tool ask fn, of each start call's context, whose
 // the process is, which ProcessInfo.Owner then says: "" is the host's
-// main conversation. PROTOTYPE (peer-proto): one tool holds the
-// processes of every agent of a session, and a host tells each agent
-// only its own.
+// main conversation. One tool holds the processes of every agent of a
+// session, and a host tells each agent only its own.
 func WithOwner(fn func(context.Context) string) ProcessOption {
 	return func(p *processes) { p.owner = fn }
 }
