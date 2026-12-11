@@ -379,8 +379,9 @@ their results start are over (or `--timeout`), and so does an editor's
 prompt over ACP, whose turn ends then, or when the editor cancels,
 which leaves the tasks running. A server started in the background and
 never stopped holds either open, so the agent is told to stop one when
-it is done with it. `dax serve`'s A2A does not hold yet: a caller's
-task is answered when its run ends.
+it is done with it. A task of `dax serve --a2a` stays working the same
+way, until its caller cancels it, which ends the work too (see
+[Serving peers](#serving-peers-dax-serve---a2a)).
 
   Each call reads `/think` and `/model` as they stand: `main` is the
   model `/model` last chose, and with no sub-agent model named the
@@ -628,6 +629,19 @@ the session's record names the URL each call reached.
   answers in your place. A subsession's task that ends that way is given
   up, with `tasks/cancel`, since nothing would come back to it; a peer's
   is left asking.
+- An agent that has answered but left work running in the background
+  keeps its task working, as a served dax does (see
+  [Serving peers](#serving-peers-dax-serve---a2a)), and the call
+  mirrors it: the call returns with the agent's answer so far and
+  becomes a task of this session, listed by `tasks` like a background
+  command. The model ends its turn, and the agent's last answer comes
+  to it when the work has ended, as the call's late result.
+  `task_cancel` on it sends the agent `tasks/cancel`, for a `peer` too,
+  and so does an abort of the run that made the call. A resumed session
+  finds the task again by its ID. A question the agent asks after the
+  call returned is not put to you: the task ends saying what it waits
+  on. An agent that does not say its task is held, any other A2A
+  server, keeps the call waiting as before.
 - Every call asks unless your config allows the peer by name
   (`"allow": ["reviewer"]`); `dax-a2a` ships no rule. The card's
   description and skills go into the tool's description, which the model
@@ -2326,6 +2340,20 @@ dax serve --a2a --listen 127.0.0.1:7878
   same files, as parallel sub-agents do; nothing orders them. One
   conversation runs one task at a time: a message while one is in
   flight is refused, and the caller sends it again.
+- **A task waits for what it set going.** A task stays working while
+  the background work its runs started is in motion: a command started
+  with `background`, a sub-agent run in the background. The end of each
+  comes to the model as a message and starts a run of the same task, as
+  under `-p` and an editor's prompt, and the last run's answer is the
+  task's. When the task ends, by an answer, a cancel, a failure or a
+  question put to the caller, whatever is still running is cancelled
+  with it: the next message is another task. Work that never ends, a
+  server the model started and did not stop, holds the task working
+  until the caller cancels it. While it waits, the task's status says
+  how many background tasks it waits on, so a caller can wait or
+  cancel; a dax calling it stops waiting on its call there and holds a
+  task of its own for the rest (see
+  [Peers](#peers-other-agents-over-a2a)).
 - **Never looser than `default`.** A conversation's calls, and its
   sub-agents', are decided by the stricter of the `default`
   [permission mode](#permission-modes) and yours: under `acceptEdits`,

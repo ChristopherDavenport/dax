@@ -300,6 +300,14 @@ func (t exchanged) Annotations() agenttool.Annotations {
 	return a
 }
 
+// ResumeTask implements agenttool.TaskResumer: the peer's tool finds
+// again, by its ID, a task a call handed back before the session ended
+// (a served agent's task held open for work it left running), which
+// the wrapper would otherwise hide.
+func (t exchanged) ResumeTask(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
+	return agenttool.ResumeTaskOf(ctx, t.Tool, started)
+}
+
 func (t exchanged) Execute(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
 	x := &exchange{}
 	res, err := t.Tool.Execute(context.WithValue(ctx, exchangeKey{}, x), call)

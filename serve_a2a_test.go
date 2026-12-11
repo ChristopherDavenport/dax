@@ -1566,3 +1566,218 @@ func TestAnEscalatedCallNobodyAnswersIsRefused(t *testing.T) {
 		t.Errorf("the served side's decisions %q, want the call refused by the caller", got)
 	}
 }
+
+// An A2A task stays working while the work its run set going is in
+// motion (agentturn's front/a2a, agenttool RFC 0002, The harness's part,
+// step 7): a model that ends its turn after starting a background
+// command gets the command's end in a run of the same task, whose
+// answer is the task's, and that run is on the conversation's record
+// and nothing of it on the served session's. Before, the task completed
+// at the first run's end and the late result started a run on an agent
+// nobody held.
+func TestAnA2ATaskWaitsForTheTasksItsRunStarted(t *testing.T) {
+	m := &backgroundThenEnd{command: "sleep 1.5; echo DONE-P"}
+	// The background tool's command is bash's to allow, and a caller's
+	// call that would ask is refused with no view attached.
+	rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = m }, nil, false)
+	s := serveA2A(t, rig, false, t.TempDir())
+	start := time.Now()
+	task, err := send(t, s.client(aliceToken), say("c1", "go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("task %s, want completed", task.Status.State)
+	}
+	if !m.sawLate() {
+		t.Fatalf("the task ended after %v without the command's late result reaching the model: saw %q; decisions %q", time.Since(start), m.saw, decisions(s.session("c1")))
+	}
+	if got := artifactText(task); !strings.Contains(got, "ending my turn") || !strings.Contains(got, "it said DONE-P") {
+		t.Errorf("the task's artifacts hold %q, want both runs' answers", got)
+	}
+	answer := ""
+	if task.Status.Message != nil {
+		for _, p := range task.Status.Message.Parts {
+			if tp, ok := p.(a2a.TextPart); ok {
+				answer += tp.Text
+			}
+		}
+	}
+	if !strings.Contains(answer, "it said DONE-P") {
+		t.Errorf("the task's answer = %q, want the answer of the run the late result started", answer)
+	}
+	sess := s.session("c1")
+	if got := triggers(sess); len(got) != 2 || got[0] != "a2a/alice" || !strings.HasPrefix(got[1], agentturn.TriggerCallee+"/") {
+		t.Errorf("the conversation's runs' triggers = %q, want the caller's and then the call's whose task ended", got)
+	}
+	served, err := s.rig.sess.Recorder().Store().Open(t.Context(), s.rig.sess.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := triggers(served); len(got) != 0 {
+		t.Errorf("the served session holds runs %q, want none of the conversation's", got)
+	}
+	// The conversation goes on from both runs.
+	next, err := send(t, s.client(aliceToken), say("c1", "and then"))
+	if err != nil || next.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("the next message: task %+v, err %v", next, err)
+	}
+}
+
+// callsBuilder calls the peer "builder" on the prompt "go" and answers
+// anything else, a call's output or a late result, with "caller saw: "
+// and what it read.
+type callsBuilder struct{}
+
+func (callsBuilder) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	text := ""
+	switch it := req.Input[len(req.Input)-1].(type) {
+	case *openresponses.Message:
+		if text = it.Text(); text == "go" {
+			call, err := em.FunctionCall("", "builder")
+			if err != nil {
+				return err
+			}
+			if err := call.Arguments(`{"input":"go"}`); err != nil {
+				return err
+			}
+			if err := call.Close(); err != nil {
+				return err
+			}
+			return em.Complete()
+		}
+	case *openresponses.FunctionCallOutput:
+		text = it.Output.Text
+	}
+	msg, err := em.Message(openresponses.PhaseFinalAnswer)
+	if err != nil {
+		return err
+	}
+	if err := msg.Text("caller saw: " + text); err != nil {
+		return err
+	}
+	if err := msg.Close(); err != nil {
+		return err
+	}
+	return em.Complete()
+}
+
+// The two sides of a call mirror each other. A served dax whose model
+// starts a background command and ends its turn keeps its A2A task
+// working; the calling dax's call returns with the served agent's
+// answer so far and holds a task of its own for the rest, so the
+// caller's model ends its turn too, and the served agent's last answer
+// reaches it as the call's late result, in a run of its own.
+func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
+	served := &backgroundThenEnd{command: "sleep 1.5; echo DONE-P"}
+	s := startServeFront(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = served },
+		func(f *serveFront) { f.a2a, f.a2aDir = true, t.TempDir() })
+	t.Setenv("BUILDER_TOKEN", s.a2aToken())
+	caller, err := agent.New(t.Context(), agent.Options{
+		Model: "scripted", Streamer: callsBuilder{}, Dir: t.TempDir(), UserDir: t.TempDir(),
+		Store:  agentsession.NewMemoryStore(),
+		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
+			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
+		}})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { caller.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	end, err := agent.Drive(ctx, caller, agent.Rules{}, openresponses.UserText("go"))
+	if err != nil || end.Reason != agentturn.ReasonDone {
+		t.Fatalf("the caller's run: %v, %v", end, err)
+	}
+	if served.sawLate() {
+		t.Errorf("the caller's run ended after the served agent's background command did: its call waited for it")
+	}
+	var out string
+	for _, it := range end.Items {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			out = o.Output.Text
+		}
+	}
+	if !strings.Contains(out, "ending my turn") || !strings.Contains(out, "is still working") {
+		t.Fatalf("the call's output = %q, want the served agent's answer so far and that it is still working", out)
+	}
+	if n := len(caller.Agent().Tasks()); n != 1 {
+		t.Fatalf("the caller holds %d tasks, want the call's", n)
+	}
+	if err := caller.Agent().WaitForTasks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	last := ""
+	for _, it := range caller.Agent().State().Transcript {
+		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleAssistant {
+			last = m.Text()
+		}
+	}
+	if !strings.HasPrefix(last, "caller saw: ") || !strings.Contains(last, "late result") || !strings.Contains(last, "it said DONE-P") {
+		t.Errorf("the caller's last answer = %q, want it to have read the served agent's last answer as the call's late result", last)
+	}
+}
+
+// A session resumed while a peer's task it holds is still working finds
+// the task again by its ID (the peer's tool resumes its tasks), and the
+// served agent's last answer still arrives as the call's late result.
+func TestAResumedSessionFindsAPeersHeldTaskAgain(t *testing.T) {
+	served := &backgroundThenEnd{command: "sleep 2; echo DONE-P"}
+	s := startServeFront(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = served },
+		func(f *serveFront) { f.a2a, f.a2aDir = true, t.TempDir() })
+	t.Setenv("BUILDER_TOKEN", s.a2aToken())
+	o := agent.Options{
+		Model: "scripted", Streamer: callsBuilder{}, Dir: t.TempDir(), UserDir: t.TempDir(),
+		Store:  agentsession.NewMemoryStore(),
+		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
+			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
+		}})},
+	}
+	caller, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if end, err := agent.Drive(ctx, caller, agent.Rules{}, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
+		caller.Close()
+		t.Fatalf("the caller's run: %v, %v", end, err)
+	}
+	if n := len(caller.Agent().Tasks()); n != 1 {
+		caller.Close()
+		t.Fatalf("the caller holds %d tasks, want the call's", n)
+	}
+	id := caller.ID()
+	// The peer's task is not the session's to end: the close leaves it
+	// working and its record open.
+	if err := caller.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if served.sawLate() {
+		t.Fatal("the served agent's command ended before the session was closed; the test resumed nothing")
+	}
+	resumed, err := agent.Resume(t.Context(), o, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resumed.Close() })
+	if n := len(resumed.Agent().Tasks()); n != 1 {
+		t.Fatalf("the resumed session holds %d tasks, want the peer's found again", n)
+	}
+	if err := resumed.Agent().WaitForTasks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	last := ""
+	for _, it := range resumed.Agent().State().Transcript {
+		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleAssistant {
+			last = m.Text()
+		}
+	}
+	if !strings.Contains(last, "late result") || !strings.Contains(last, "it said DONE-P") || strings.Contains(last, "lost") {
+		t.Errorf("the resumed session's last answer = %q, want the served agent's last answer as the call's late result", last)
+	}
+}
