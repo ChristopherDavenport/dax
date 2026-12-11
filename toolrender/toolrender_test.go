@@ -487,6 +487,29 @@ func TestThePlanIsDrawnWholeWhileItWaits(t *testing.T) {
 	}
 }
 
+// A bash line names the command after a leading cd, and the directory
+// apart, relative to the workspace when inside it.
+func TestBashHeadNamesTheCommandAfterItsCd(t *testing.T) {
+	r := Renderers("/work")["bash"]
+	for _, tc := range []struct{ cmd, want string }{
+		{"cd /work/agentkit && go test ./...", "$ go test ./... (in agentkit)"},
+		{"cd agentkit; make check", "$ make check (in agentkit)"},
+		{"cd /tmp && ls", "$ ls (in /tmp)"},
+		{`cd "/work/my dir" && ls`, "$ ls (in my dir)"},
+		{"cd a && cd b && git status", "$ git status (in a/b)"},
+		{"cd a && go vet\ngo test", "$ go vet (in a) (+1 lines)"},
+		{"cd x", "$ cd x"},
+		{"cd $(pwd) && ls", "$ cd $(pwd) && ls"},
+		{"cd x || exit 1", "$ cd x || exit 1"},
+		{"go test ./...", "$ go test ./..."},
+	} {
+		a, _ := json.Marshal(map[string]string{"command": tc.cmd})
+		if got := head(r, view.Call{Name: "bash", Args: string(a)}); got != tc.want {
+			t.Errorf("%q: head %q, want %q", tc.cmd, got, tc.want)
+		}
+	}
+}
+
 // A bare renderer's head stands in for the tool's name, so it must say
 // what the tool is by itself, and decline a call it was not written for.
 func TestBashAndBackgroundHeadsStandInForTheName(t *testing.T) {

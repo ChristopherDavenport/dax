@@ -491,20 +491,24 @@ func counted(c view.Call, expanded bool, nothing, none string, count func([]stri
 
 // bashRenderer shows a command as the command, and what it printed as a
 // count when it succeeded and its last lines when it failed.
-type bashRenderer struct{}
+type bashRenderer struct{ paths }
 
 // Bare makes the head `$ <command>` stand in for the tool's name on the
 // collapsed line, so a call reads `○ $ ls` and not `○ bash $ ls`.
 func (bashRenderer) Bare() bool { return true }
 
-func (bashRenderer) Head(c view.Call) (toolview.Line, bool) {
+func (r bashRenderer) Head(c view.Call) (toolview.Line, bool) {
 	a := parseArgs(c.Args)
 	cmd := a.str("command")
 	if !fits(c.Schema, "command", "timeout_seconds") || strings.TrimSpace(cmd) == "" {
 		return nil, false
 	}
 	ls := lines(strings.TrimSpace(cmd))
-	head := toolview.Line{toolview.S(toolview.Dim, "$ "), toolview.S(toolview.Emphasis, ls[0])}
+	dir, first := cdPrefix(ls[0])
+	head := toolview.Line{toolview.S(toolview.Dim, "$ "), toolview.S(toolview.Emphasis, first)}
+	if dir != "" {
+		head = append(head, toolview.S(toolview.Dim, " (in "+r.show(dir)+")"))
+	}
 	if len(ls) > 1 {
 		head = append(head, toolview.S(toolview.Dim, fmt.Sprintf(" (+%d lines)", len(ls)-1)))
 	}
@@ -512,6 +516,32 @@ func (bashRenderer) Head(c view.Call) (toolview.Line, bool) {
 		head = append(head, toolview.S(toolview.Dim, fmt.Sprintf(" (timeout %ds)", t)))
 	}
 	return head, true
+}
+
+// leadingCd is a command line's leading `cd DIR &&` or `cd DIR;`, DIR
+// a plain word or one quoted whole, and what follows it.
+var leadingCd = regexp.MustCompile(`^cd\s+("[^"$` + "`" + `\\]+"|'[^']+'|[A-Za-z0-9_./+:@~-]+)\s*(?:&&|;)\s*(\S.*)$`)
+
+// cdPrefix splits a command line that starts by changing directory,
+// `cd DIR && go test ./...`, into the directory, unquoted, and the rest,
+// so a line can name the command it runs rather than cd. After several
+// such cds dir is the last. dir is "" when line starts with none.
+func cdPrefix(line string) (dir, rest string) {
+	rest = strings.TrimSpace(line)
+	for {
+		m := leadingCd.FindStringSubmatch(rest)
+		if m == nil {
+			return dir, rest
+		}
+		d := m[1]
+		if len(d) >= 2 && (d[0] == '"' || d[0] == '\'') {
+			d = d[1 : len(d)-1]
+		}
+		if dir != "" && !strings.HasPrefix(d, "/") && !strings.HasPrefix(d, "~") {
+			d = dir + "/" + d
+		}
+		dir, rest = d, m[2]
+	}
 }
 
 // status is the last line bash writes: "[exit N]" or "[killed after D]".

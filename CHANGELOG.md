@@ -48,6 +48,11 @@ versions may break flags and the config file.
   directory it names, as grep's `paths`. The terminal client's ls line
   shows the directories and the pattern, and counts entries and
   directories.
+- Changed: the terminal client's bash line names the command after a
+  leading `cd DIR &&` or `cd DIR;` and shows the directory apart,
+  relative to the workspace when inside it: `$ go test ./... (in
+  agentkit)`. A run of commands reads `ran 3 commands: grep, go, git`,
+  not `cd, cd, cd`.
 
 ## v0.0.71 - 2026-12-11
 
