@@ -13,6 +13,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/ext/plan"
+	"github.com/ChristopherDavenport/dax/internal/modelinfo"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
@@ -66,7 +67,7 @@ func windows(by map[string]int64) func(context.Context, string) (int64, string) 
 func sizedOptions(o Options, start int64, flag int, by map[string]int64) Options {
 	o.WindowOf = windows(by)
 	o.Window, o.WindowFrom = windows(by)(context.Background(), o.Model)
-	o.Compact, o.CompactFrom = int(start*3/4), "window"
+	o.Compact, o.CompactFrom = modelinfo.Info{ContextWindow: start}.CompactBudget(), "window"
 	if flag > 0 {
 		o.Compact, o.CompactFrom = flag, "flag"
 	}
@@ -283,8 +284,8 @@ func TestASwitchSizesThePersonsBudgetAlone(t *testing.T) {
 		callers bool
 		want    int
 	}{
-		{"big", false, 750000},
-		{"big", true, 750000},
+		{"big", false, 250000},
+		{"big", true, 250000},
 		{"small", true, 24000},
 		{"unknown", true, 0},
 	} {
@@ -395,8 +396,8 @@ func TestACallersConversationFoldsAtItsBudgetAfterALargerSwitch(t *testing.T) {
 	if err := s.SetModel("big"); err != nil {
 		t.Fatal(err)
 	}
-	if z := s.sizes(); z.Compact != 750000 {
-		t.Fatalf("the person's budget %d after the switch, want 750000", z.Compact)
+	if z := s.sizes(); z.Compact != 250000 {
+		t.Fatalf("the person's budget %d after the switch, want 250000", z.Compact)
 	}
 	p, err := s.OpenPeer(ctx, "")
 	if err != nil {

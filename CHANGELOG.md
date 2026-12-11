@@ -5,6 +5,16 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: the default compaction budget is three quarters of the
+  model's context window, as before, but no more than 250000 estimated
+  tokens, so a model with a 1M-token window folds at 250000 instead of
+  750000: in recorded sessions, cache reads above 250k of context cost
+  a fifth of all cache reads. `--compact N` is kept as given, `--compact
+  0` still turns compaction off, and a window under 333k keeps three
+  quarters. A switch of model sizes the budget the same way.
+
 ## v0.0.71 - 2026-12-11
 
 - Added: one peer tool set, offered in every session: `peer_create`,
