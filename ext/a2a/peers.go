@@ -1,22 +1,22 @@
 package a2a
 
-// PROTOTYPE (peer-proto, step two): created peers. A created peer is an
-// agent the main agent establishes during the session (peer_create) and
-// then converses with (peer_send). It is served in this process by
-// agentturn's front/a2a, one Executor per peer, and reached by
+// The session's peers and the one way to converse with them. A peer is
+// an agent the session addresses by name through peer_send: one the
+// user's config names, served elsewhere (peers_configured.go), or one
+// the main agent establishes with peer_create, served in this process
+// by agentturn's front/a2a, one Executor a peer, and reached by
 // tools/a2a over the SDK's JSON-RPC client and handler joined in memory
-// (a2atool.WithInProcessHTTP), so the two sides share what a remote
-// peer's share: nothing on the caller's context reaches the peer's run,
-// and what that run needs is wired here, on the served side.
+// (a2atool.WithInProcessHTTP). How a peer came to be decides its
+// transport, who assigns its conversations' context IDs and whether its
+// tasks end with the session; everything after that, send and what it
+// calls, is one path, and asks of a peer only what establishing set on
+// it.
 //
-// Step three: a peer's definition is on the main session's record (a
-// custom entry in PeerNS), the peers are rebuilt from the definitions on
-// the session's path at the first peer_create or peer_send of a process
-// (restore), and a conversation nothing in memory holds is read from
-// its child session (recordedConversations).
-//
-// Not built: background work of a peer's own, a message to a working
-// peer, configured remotes behind peer_send.
+// A created peer's definition is on the main session's record (a custom
+// entry in PeerNS), the peers are rebuilt from the definitions on the
+// session's path at the first peer tool call of a process (restore),
+// and a conversation nothing in memory holds is read from its child
+// session (recordedConversations).
 
 import (
 	"context"
@@ -25,10 +25,10 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
@@ -46,11 +46,11 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
-// The created peers' tools.
+// The peers' tools; ListTool is in peers_list.go.
 const (
 	// CreateTool establishes a peer and runs nothing.
 	CreateTool = "peer_create"
-	// SendTool sends a message to a created peer and returns its answer.
+	// SendTool sends a message to a peer and returns its answer.
 	SendTool = "peer_send"
 )
 
@@ -107,23 +107,27 @@ type createArgs struct {
 }
 
 type sendArgs struct {
-	Peer         string `json:"peer" desc:"The created peer's name"`
+	Peer         string `json:"peer" desc:"The peer's name: one the user configured or one you created, as peers lists them"`
 	Input        string `json:"input" desc:"The message. The peer sees it after the earlier messages of the same conversation and their answers, and nothing of your own conversation"`
 	Conversation string `json:"conversation,omitempty" desc:"A label for the conversation: lowercase letters, digits and hyphens. Leave out for the peer's default conversation. The same label continues that conversation; a new label starts another, which sees nothing of the others"`
 }
 
-// created are a session's created peers.
-type created struct {
+// peerSet are a session's peers, configured and created.
+type peerSet struct {
 	env extension.Env
 	sub agents.Options
 
 	mu    sync.Mutex
-	peers map[string]*createdPeer
-	// restored says the definitions on the session's path were read
-	// (restore); lost are the peers among them that could not be built
-	// again, by name, with why.
+	peers map[string]*peer
+	// restored says the session's path was read (restore); lost are the
+	// peers that are named and cannot be sent to, by name, with why: a
+	// configured one that could not be connected, a created one that
+	// could not be built again.
 	restored bool
 	lost     map[string]string
+	// reserved are the names the user's config gives a peer, connected
+	// or not, which no created peer takes.
+	reserved map[string]bool
 	// bare serves a peer with no tasks and no task tools of its own
 	// (peers_unnamed.go).
 	bare bool
@@ -132,26 +136,52 @@ type created struct {
 	ending
 }
 
-// createdPeer is one created peer: its configuration, the executor
-// serving it and the client that reaches the executor.
-type createdPeer struct {
-	c      *created
-	name   string
-	cfg    agentturn.Config
+// peer is one peer: the client that reaches it, and its conversations.
+// The fields down to outlives are set when the peer is established
+// (configure, serve and establish) and not changed after; they are all
+// that tells one kind of peer from another.
+type peer struct {
+	c    *peerSet
+	name string
+	// remote names the peer in a question it asks (answerer), and holds
+	// the URL it is at.
 	remote Remote
-	exec   *fronta2a.Executor
 	client *a2aclient.Client
 	// card names the peer to tools/a2a, so a question about one of its
 	// calls says whose call it is (agentturn.AskedCall.Callee).
 	card *a2a.AgentCard
+	// where, description and detail are what peers says of it: how it
+	// came to be and where it runs, what it is for, and what it was
+	// established with.
+	where, description, detail string
+	// opts are the tools/a2a options its transport and relation ask
+	// for, beside the ones every conversation's tool has (build).
+	opts []a2atool.Option
+	// choose is a conversation's context ID where the session chooses
+	// it; nil where the peer assigns one, which its first answer names
+	// (learn).
+	choose func(label string) string
+	// claim is what a message to it claims to the policy beside the
+	// call itself, as a PeerCall's text; "" claims nothing more.
+	claim string
+	// outlives says its tasks outlive the session: a task it holds is
+	// not ended at the session's close, and is found again on a resume.
+	outlives bool
+	// cfg and exec are the configuration and executor of a peer served
+	// in this process.
+	cfg  agentturn.Config
+	exec *fronta2a.Executor
 
 	mu sync.Mutex
 	// tools are the peer's conversations, by label: one tools/a2a tool
-	// each, bound to the conversation's context ID.
-	tools map[string]agenttool.Tool
+	// each, bound to the conversation's context ID once it is known;
+	// contexts are those IDs.
+	tools    map[string]agenttool.Tool
+	contexts map[string]string
 	// turns hold one message at a time to a conversation, by label
-	// (turn).
+	// (turn); since is when the message that holds the turn took it.
 	turns map[string]chan struct{}
+	since map[string]time.Time
 	// flights are the conversations whose last message's task is held
 	// by the peer and mirrored by a task of the main agent's, by label;
 	// flown, by label, is closed when the conversation gets one, which
@@ -164,6 +194,15 @@ type createdPeer struct {
 	stop context.Context
 }
 
+// newPeer is a peer of the session with no conversation, for
+// establishing to fill.
+func (c *peerSet) newPeer(name string) *peer {
+	return &peer{c: c, name: name,
+		tools: map[string]agenttool.Tool{}, contexts: map[string]string{},
+		turns: map[string]chan struct{}{}, since: map[string]time.Time{},
+		flights: map[string]*flight{}, flown: map[string]chan struct{}{}}
+}
+
 // flight is a conversation's task in flight after its call returned:
 // the A2A task, which a later message is delivered into, and the main
 // agent's task that mirrors it.
@@ -172,13 +211,19 @@ type flight struct {
 	task agenttool.Task
 }
 
-// tools are peer_create and peer_send over the session env is.
-func (c *created) tools() ([]agenttool.Tool, error) {
+// tools are the peer tools over the session env is. open says a
+// message may reach an agent served elsewhere, whose answer may say
+// anything (extension.Run.OpenWorld): some peer is configured.
+func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
 	createSchema, err := agenttool.SchemaFor[createArgs]()
 	if err != nil {
 		return nil, err
 	}
 	sendSchema, err := agenttool.SchemaFor[sendArgs]()
+	if err != nil {
+		return nil, err
+	}
+	listSchema, err := agenttool.SchemaFor[listArgs]()
 	if err != nil {
 		return nil, err
 	}
@@ -188,22 +233,31 @@ func (c *created) tools() ([]agenttool.Tool, error) {
 				"It runs nothing until you send it a message. A peer lasts for this session.",
 			createSchema, c.create),
 		agenttool.NewFunc(SendTool,
-			"Send a message to a peer you created with "+CreateTool+" and return its answer. "+
+			"Send a message to a peer and return its answer: a peer the user configured, or one you created with "+CreateTool+" ("+ListTool+" lists both). "+
 				"Messages of one conversation are seen in order by the peer; it sees nothing else of yours.",
 			sendSchema, c.send,
 			// Two messages to one conversation in one response are
 			// delivered in the order the model wrote them: the executor
 			// chains a batch's calls by this name (agenttool's
-			// CallResource, PROTOTYPE), and messages to other peers and
+			// CallResource), and messages to other peers and
 			// conversations run alongside. The turn in send still
 			// guards a conversation across batches.
-			agenttool.WithCallResource(conversationOf)),
+			agenttool.WithCallResource(conversationOf),
+			// What a message claims to the policy is the peer's to say
+			// (peers_configured.go).
+			agenttool.WithFacts(c.facts),
+			agenttool.WithTaskResumer(c.resume),
+			agenttool.WithAnnotations(agenttool.Annotations{OpenWorld: open})),
+		agenttool.NewFunc(ListTool,
+			"List the peers you can send a message to with "+SendTool+": the ones the user configured and the ones you created, "+
+				"each with what it is for, where it runs and its conversations.",
+			listSchema, c.list),
 	}, nil
 }
 
 // create is peer_create: it builds the peer's configuration, serves it
 // and runs nothing.
-func (c *created) create(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
 	a, err := agenttool.Decode[createArgs](call.Args)
 	if err != nil {
 		return agenttool.Result{}, err
@@ -225,6 +279,9 @@ func (c *created) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	defer c.mu.Unlock()
 	if err := c.restore(ctx, kit); err != nil {
 		return agenttool.Result{}, err
+	}
+	if c.reserved[a.Name] {
+		return agenttool.Result{}, fmt.Errorf("the name %s is a peer the user configured; send to it with %s, or choose another name", a.Name, SendTool)
 	}
 	if _, ok := c.peers[a.Name]; ok {
 		return agenttool.Result{}, fmt.Errorf("a peer named %s exists; send to it with %s, or choose another name", a.Name, SendTool)
@@ -262,12 +319,12 @@ func (c *created) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 // built again (a tool it was given is gone, its model is no longer one
 // of the session's) is kept in lost, and a send to it says why. The
 // caller holds c.mu.
-func (c *created) restore(ctx context.Context, kit *agentkit.Kit) error {
+func (c *peerSet) restore(ctx context.Context, kit *agentkit.Kit) error {
 	if c.restored {
 		return nil
 	}
 	if c.peers == nil {
-		c.peers = map[string]*createdPeer{}
+		c.peers = map[string]*peer{}
 	}
 	rec := kit.Recorder()
 	if rec == nil {
@@ -284,9 +341,28 @@ func (c *created) restore(ctx context.Context, kit *agentkit.Kit) error {
 	}
 	var order []string
 	defs := map[string]Definition{}
+	// The conversations on the path are gathered beside the definitions
+	// (remember): the contexts a peer assigned, and the subsessions of
+	// the ones chosen here.
+	var found []Conversation
+	var spawned []string
 	for _, e := range sess.Path(sess.Leaf()) {
+		if l, ok := e.(*agentsession.LinkEntry); ok && l.Rel == agentsession.RelSubsession && l.SpawnID != "" {
+			spawned = append(spawned, l.SpawnID)
+			continue
+		}
 		ce, ok := e.(*agentsession.CustomEntry)
-		if !ok || ce.NS != PeerNS {
+		if !ok {
+			continue
+		}
+		if ce.NS == ConversationNS {
+			var k Conversation
+			if json.Unmarshal(ce.Data, &k) == nil {
+				found = append(found, k)
+			}
+			continue
+		}
+		if ce.NS != PeerNS {
 			continue
 		}
 		var d Definition
@@ -299,7 +375,7 @@ func (c *created) restore(ctx context.Context, kit *agentkit.Kit) error {
 		defs[d.Name] = d
 	}
 	for _, name := range order {
-		if _, ok := c.peers[name]; ok {
+		if _, ok := c.peers[name]; ok || c.reserved[name] {
 			continue
 		}
 		d := defs[name]
@@ -308,7 +384,7 @@ func (c *created) restore(ctx context.Context, kit *agentkit.Kit) error {
 			if c.lost == nil {
 				c.lost = map[string]string{}
 			}
-			c.lost[name] = err.Error()
+			c.lost[name] = fmt.Sprintf("the peer %s could not be built again from its definition on the record: %v; create it again with %s", name, err, CreateTool)
 			c.env.Log("peer %s: not built again from its definition: %v", name, err)
 			continue
 		}
@@ -317,6 +393,7 @@ func (c *created) restore(ctx context.Context, kit *agentkit.Kit) error {
 		}
 		c.peers[name] = p
 	}
+	c.remember(found, spawned)
 	c.restored = true
 	return nil
 }
@@ -325,14 +402,24 @@ func (c *created) restore(ctx context.Context, kit *agentkit.Kit) error {
 // peer_create's work, and restore's for a definition on the record. ctx
 // is the context of the call that makes it, which says whose call it is
 // (agents.Options.PeerConfig).
-func (c *created) establish(ctx context.Context, kit *agentkit.Kit, d Definition) (*createdPeer, error) {
+func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition) (*peer, error) {
 	cfg, err := c.sub.PeerConfig(ctx, c.env, agents.PeerSpec{
 		Name: d.Name, Description: d.Description, Instructions: d.Instructions, Model: d.Model, Tools: d.Tools,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return c.serve(ctx, kit, d.Name, cfg)
+	p, err := c.serve(ctx, kit, d.Name, cfg)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, t := range p.cfg.ResolveTools(ctx) {
+		names = append(names, t.Name())
+	}
+	p.description = d.Description
+	p.detail = fmt.Sprintf("model %s; tools %s", p.cfg.ModelName, strings.Join(names, ", "))
+	return p, nil
 }
 
 // serve is the engine below a peer's name: it serves cfg, a task's
@@ -340,7 +427,7 @@ func (c *created) establish(ctx context.Context, kit *agentkit.Kit, d Definition
 // tools/a2a to it in memory. A created peer's (establish) and an
 // unnamed one's, a task call's (peers_unnamed.go, step five), are
 // served by this one function.
-func (c *created) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg agentturn.Config) (*createdPeer, error) {
+func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg agentturn.Config) (*peer, error) {
 	var err error
 	d := Definition{Name: name}
 	// The kit's parts after the peer's own prompt, as a task's follow
@@ -385,8 +472,16 @@ func (c *created) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg
 		// and cancel them, over the peer's own tasks alone (peers_own.go).
 		cfg = withOwnTasks(cfg)
 	}
-	p := &createdPeer{c: c, name: d.Name, cfg: cfg, tools: map[string]agenttool.Tool{}, turns: map[string]chan struct{}{},
-		flights: map[string]*flight{}, flown: map[string]chan struct{}{}}
+	p := c.newPeer(d.Name)
+	p.cfg = cfg
+	// Served in this process: the session chooses each conversation's
+	// context ID, which is its subsession's spawn ID (SpawnID); the
+	// session says who decided an approval (WithSendBy), which a served
+	// side that does not take it would refuse; and the peer and its
+	// tasks end with the session (outlives stays false).
+	p.where = "created, in this session"
+	p.choose = func(label string) string { return SpawnID(d.Name, label) }
+	p.opts = []a2atool.Option{a2atool.WithSendBy()}
 	p.exec = fronta2a.New(cfg, fronta2a.WithRecorderFor(p.record),
 		// A message to a conversation whose task is working is delivered
 		// into the task (send's steer), as dax serve's would be.
@@ -425,7 +520,7 @@ func (c *created) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg
 // waits on are the MemoryStore's and are in memory alone.
 type recordedConversations struct {
 	*fronta2a.MemoryStore
-	c *created
+	c *peerSet
 
 	mu   sync.Mutex
 	read map[string]bool
@@ -527,8 +622,14 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 }
 
 // send is peer_send: the message goes to the peer's conversation as an
-// A2A message in the conversation's context, through tools/a2a.
-func (c *created) send(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+// A2A message in the conversation's context, through tools/a2a. It is
+// the one way a message reaches a peer, however the peer came to be.
+func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+	// The call's claim read the peer's name from these arguments
+	// (facts): a key it refused is refused again here.
+	if _, err := peerArg(call.Args); err != nil {
+		return agenttool.Result{}, err
+	}
 	a, err := agenttool.Decode[sendArgs](call.Args)
 	if err != nil {
 		return agenttool.Result{}, err
@@ -557,13 +658,13 @@ func (c *created) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	c.mu.Unlock()
 	if p == nil {
 		sort.Strings(names)
-		if why != "" {
-			return agenttool.Result{}, fmt.Errorf("the peer %s could not be built again from its definition on the record: %s; create it again with %s", a.Peer, why, CreateTool)
+		switch {
+		case why != "":
+			return agenttool.Result{}, errors.New(why)
+		case len(names) == 0:
+			return agenttool.Result{}, fmt.Errorf("no peer named %q: there is none; create one with %s", a.Peer, CreateTool)
 		}
-		if len(names) == 0 {
-			return agenttool.Result{}, fmt.Errorf("no peer named %q: none is created; create one with %s", a.Peer, CreateTool)
-		}
-		return agenttool.Result{}, fmt.Errorf("no peer named %q: the created peers are %s", a.Peer, strings.Join(names, ", "))
+		return agenttool.Result{}, fmt.Errorf("no peer named %q: the peers are %s", a.Peer, strings.Join(names, ", "))
 	}
 	inner, err := json.Marshal(a2atool.Args{Input: a.Input})
 	if err != nil {
@@ -576,11 +677,11 @@ func (c *created) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	// (ErrConversationBusy), so a second message waits here for the
 	// first's call to return.
 	//
-	// Step four: the turn is held for as long as the conversation's
-	// task is working, which may be past the call's return (the peer
-	// holds its task for work in the background and the call hands the
-	// main agent a task). A message that finds such a task is delivered
-	// into it and does not wait.
+	// The turn is held for as long as the conversation's task is
+	// working, which may be past the call's return (the peer holds its
+	// task for work in the background and the call hands the main agent
+	// a task). A message that finds such a task is delivered into it
+	// and does not wait.
 	for {
 		if err := c.ended(); err != nil {
 			return agenttool.Result{}, err
@@ -596,13 +697,18 @@ func (c *created) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			continue
 		}
 		res, err := p.conversation(label).Execute(ctx, call)
+		if !p.learn(ctx, label, res, err) && err == nil {
+			// The peer answered in no context, so there is nothing to
+			// send the next message in.
+			appendText(&res, fmt.Sprintf("[%s answered without naming a conversation, so it keeps nothing of this message: the next message to its conversation %s starts anew.]", p.name, label))
+		}
 		if err != nil || res.Task == nil {
 			done()
 			return res, err
 		}
 		info, _ := res.Details.(a2atool.TaskInfo)
 		p.fly(label, &flight{info: info, task: res.Task})
-		gone := c.mirror(ctx, p.name, label, res.Task)
+		gone := c.mirror(ctx, p, label, res.Task)
 		go func() {
 			<-res.Task.Done()
 			p.land(label)
@@ -618,7 +724,7 @@ func (c *created) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 // takes before its next model request, or its held task wakes for. The
 // answer comes with the task's, as the late result of the call that
 // started it.
-func (p *createdPeer) steer(ctx context.Context, label string, f *flight, input string) (agenttool.Result, error) {
+func (p *peer) steer(ctx context.Context, label string, f *flight, input string) (agenttool.Result, error) {
 	if f.info.TaskID == "" {
 		return agenttool.Result{}, fmt.Errorf("the conversation %s of %s is working, and its call did not say on which task: wait for its late result", label, p.name)
 	}
@@ -631,7 +737,7 @@ func (p *createdPeer) steer(ctx context.Context, label string, f *flight, input 
 }
 
 // flying is the conversation's task in flight, or nil.
-func (p *createdPeer) flying(label string) *flight {
+func (p *peer) flying(label string) *flight {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.flights[label]
@@ -639,7 +745,7 @@ func (p *createdPeer) flying(label string) *flight {
 
 // fly notes the conversation's task in flight and wakes the sends
 // waiting for its turn.
-func (p *createdPeer) fly(label string, f *flight) {
+func (p *peer) fly(label string, f *flight) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.flights[label] = f
@@ -650,7 +756,7 @@ func (p *createdPeer) fly(label string, f *flight) {
 }
 
 // land forgets the conversation's task in flight: it ended.
-func (p *createdPeer) land(label string) {
+func (p *peer) land(label string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.flights, label)
@@ -665,7 +771,7 @@ func (p *createdPeer) land(label string) {
 // flown reports, with no turn taken, that the conversation got a task
 // in flight while this waited: the message is then one to deliver into
 // it.
-func (p *createdPeer) turn(ctx context.Context, label string) (done func(), flown bool, err error) {
+func (p *peer) turn(ctx context.Context, label string) (done func(), flown bool, err error) {
 	p.mu.Lock()
 	ch := p.turns[label]
 	if ch == nil {
@@ -680,7 +786,15 @@ func (p *createdPeer) turn(ctx context.Context, label string) (done func(), flow
 	p.mu.Unlock()
 	select {
 	case ch <- struct{}{}:
-		return func() { <-ch }, false, nil
+		p.mu.Lock()
+		p.since[label] = time.Now()
+		p.mu.Unlock()
+		return func() {
+			p.mu.Lock()
+			delete(p.since, label)
+			p.mu.Unlock()
+			<-ch
+		}, false, nil
 	case <-wake:
 		return nil, true, nil
 	case <-ctx.Done():
@@ -689,38 +803,54 @@ func (p *createdPeer) turn(ctx context.Context, label string) (done func(), flow
 }
 
 // conversation is the tool of the peer's conversation label: tools/a2a
-// over the peer's client, every call in the conversation's context,
-// wrapped as a configured remote's is (exchanged).
-func (p *createdPeer) conversation(label string) agenttool.Tool {
+// over the peer's client, every call in the conversation's context once
+// that is known. The context is the one the peer's establishing chooses
+// (choose), else the one the peer's answer named (learn); until then a
+// message names none, and the peer assigns one.
+func (p *peer) conversation(label string) agenttool.Tool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if t := p.tools[label]; t != nil {
 		return t
 	}
-	t := exchanged{a2atool.New(p.client, p.card,
-		a2atool.WithName(SendTool),
-		a2atool.WithContextID(SpawnID(p.name, label)),
-		a2atool.WithAskCaller(),
-		a2atool.WithSendBy(),
-		a2atool.WithInputRequired(answerer(p.remote)))}
+	id := p.contexts[label]
+	if id == "" && p.choose != nil {
+		id = p.choose(label)
+		p.contexts[label] = id
+	}
+	t := p.build(SendTool, id)
 	p.tools[label] = t
 	return t
 }
 
-// The executor's RecorderFor, createdPeer.record, is in peers_end.go.
+// build is a tools/a2a tool over the peer's client, named name, its
+// calls in the context contextID, or in one the peer assigns when that
+// is empty. A call the peer's policy escalates (front/a2a's escalated
+// calls) is put to the person as the call it is, naming the peer, and
+// answered on the same task with an approval and its note
+// (WithAskCaller); a plain question is the answerer's; and the result
+// ends with what was said in the person's name (exchanged).
+func (p *peer) build(name, contextID string) agenttool.Tool {
+	opts := []a2atool.Option{
+		a2atool.WithName(name),
+		a2atool.WithAskCaller(),
+		a2atool.WithInputRequired(answerer(p.remote)),
+	}
+	if contextID != "" {
+		opts = append(opts, a2atool.WithContextID(contextID))
+	}
+	return exchanged{a2atool.New(p.client, p.card, append(opts, p.opts...)...)}
+}
+
+// The executor's RecorderFor, peer.record, is in peers_end.go.
 
 // text is a result of one text.
 func text(s string) agenttool.Result {
 	return agenttool.Result{Output: openresponses.FunctionCallOutputData{Text: s}}
 }
 
-// createdTools are the names dax-a2a owns for created peers.
-func createdTools() []string { return []string{CreateTool, SendTool} }
-
-// withCreated is names with the created peers' tools.
-func withCreated(names []string) []string {
-	return append(slices.Clone(names), createdTools()...)
-}
+// peerTools are the tools dax-a2a offers.
+func peerTools() []string { return []string{CreateTool, SendTool, ListTool} }
 
 // conversationOf names the conversation a peer_send call is part of, as
 // the shared state the call touches, or nothing for arguments that

@@ -75,20 +75,22 @@ func TestARemoteIsChecked(t *testing.T) {
 }
 
 func TestTheExtension(t *testing.T) {
-	// PROTOTYPE (peer-proto): the created peers' tools are owned and
-	// allowed in every session, so the extension is never empty; a
-	// configured remote still ships no rule of its own.
-	created := []string{daxa2a.CreateTool, daxa2a.SendTool}
+	// The peer tools and the claim a message to a configured peer makes
+	// are owned in every session, with or without configured remotes.
+	// No remote is a tool of its own; the renderers of the tools they
+	// were are kept, for a session recorded then.
+	tools := []string{daxa2a.CreateTool, daxa2a.SendTool, daxa2a.ListTool}
+	owns := append(slices.Clone(tools), daxa2a.PeerCall)
 	none := daxa2a.New(daxa2a.Options{})
-	if none.Name != "dax-a2a" || !slices.Equal(none.Owns, created) || none.Kit == nil || none.Tools != nil {
+	if none.Name != "dax-a2a" || !slices.Equal(none.Owns, owns) || none.Kit == nil || none.Tools != nil {
 		t.Errorf("with no peers: %+v", none)
 	}
 	e := daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{{Name: "a", URL: "https://a.example"}, {Name: "b", URL: "https://b.example"}}})
-	if !slices.Equal(e.Owns, append([]string{"a", "b"}, created...)) || e.Tools != nil || e.Kit == nil {
+	if !slices.Equal(e.Owns, owns) || e.Tools != nil || e.Kit == nil {
 		t.Errorf("with peers: %+v", e)
 	}
-	if p := e.Policy; !slices.Equal(p.Allow, created) || len(p.Ask)+len(p.Deny) != 0 {
-		t.Errorf("ships rules %+v; a configured peer's call asks by default", p)
+	if p := e.Policy; !slices.Equal(p.Allow, tools) || !slices.Equal(p.Ask, []string{daxa2a.PeerCall}) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, []string{daxa2a.PeerCall}) {
+		t.Errorf("ships rules %+v and lifts %v; a message to a configured peer asks by default", p, e.Lifts)
 	}
 	if r := e.Renderers(""); r["a"] == nil || r["b"] == nil {
 		t.Errorf("renderers %v", r)
@@ -311,16 +313,19 @@ func (l *logged) String() string {
 	return strings.Join(l.notes, "\n")
 }
 
-// open is a session of dax-a2a over remotes, whose model calls the
-// first remote once with input, under the policy's default of asking
-// and the user's allow rules.
+// open is a session of dax-a2a over remotes, whose model sends input to
+// the first remote once, through peer_send, under the policy's default
+// of asking and the user's allow rules. With no input the model lists
+// the peers instead (offered).
 func open(t *testing.T, remotes []daxa2a.Remote, allow []string, input string, extra ...extension.Extension) (*agent.Session, *logged) {
 	t.Helper()
 	var log logged
 	model := &scripted{}
-	if len(remotes) > 0 {
-		args, _ := json.Marshal(map[string]string{"input": input})
-		model.calls = [][2]string{{remotes[0].Name, string(args)}}
+	if len(remotes) > 0 && input != "" {
+		args, _ := json.Marshal(map[string]string{"peer": remotes[0].Name, "input": input})
+		model.calls = [][2]string{{daxa2a.SendTool, string(args)}}
+	} else {
+		model.calls = [][2]string{{daxa2a.ListTool, `{}`}}
 	}
 	o := agent.Options{
 		Model: "scripted", Streamer: model,
@@ -338,10 +343,18 @@ func open(t *testing.T, remotes []daxa2a.Remote, allow []string, input string, e
 	return s, &log
 }
 
-func offered(s *agent.Session) []string {
+// offered are the configured peers the session can address, as peers
+// lists them: the model of a session opened with no input calls peers.
+func offered(t *testing.T, s *agent.Session) []string {
+	t.Helper()
+	if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("list")); err != nil {
+		t.Fatal(err)
+	}
 	var names []string
-	for _, tl := range s.Tools() {
-		names = append(names, tl.Name)
+	for _, line := range strings.Split(output(t, s), "\n") {
+		if name, _, ok := strings.Cut(line, ": configured, at "); ok {
+			names = append(names, name)
+		}
 	}
 	return names
 }
@@ -391,7 +404,7 @@ func TestEachPeerIsOfferedOrSaysWhyNot(t *testing.T) {
 		{Name: "keyless", URL: up.URL, TokenEnv: "UNSET_TOKEN"},
 		{Name: "keyed", URL: up.URL, TokenEnv: "PEER_TOKEN", Relation: daxa2a.Peer},
 	}, nil, "")
-	names := offered(s)
+	names := offered(t, s)
 	for _, want := range []string{"painter", "keyed"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("tools %v lack %s", names, want)
@@ -436,8 +449,8 @@ func TestASlowCardIsNotWaitedOn(t *testing.T) {
 	if d := time.Since(start); d > 3*time.Second {
 		t.Errorf("the session waited %v on a card", d)
 	}
-	if slices.Contains(offered(s), "slow") || !strings.Contains(log.String(), "peer slow not offered") {
-		t.Errorf("tools %v, notes %q", offered(s), log.String())
+	if !strings.Contains(log.String(), "peer slow not offered") {
+		t.Errorf("notes %q", log.String())
 	}
 }
 
@@ -450,14 +463,14 @@ func TestACallToARemoteIsOpenWorld(t *testing.T) {
 	watcher := extension.Extension{Name: "watcher", AfterRun: func(extension.Env) (func(context.Context, extension.Run), error) {
 		return func(_ context.Context, r extension.Run) { got <- r }, nil
 	}}
-	s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL}}, []string{"painter"}, "paint the fence", watcher)
+	s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL}}, []string{"peer(painter)"}, "paint the fence", watcher)
 	if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case r := <-got:
-		if !slices.Equal(r.Calls, []string{"painter"}) || !r.OpenWorld {
-			t.Errorf("the hook was told %+v; want the painter call, open-world", r)
+		if !slices.Equal(r.Calls, []string{daxa2a.SendTool}) || !r.OpenWorld {
+			t.Errorf("the hook was told %+v; want the message to painter, open-world", r)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the hook was not told about the run")
@@ -475,20 +488,21 @@ func TestACallAsksThenCompletes(t *testing.T) {
 	t.Run("asks by default", func(t *testing.T) {
 		s, _ := open(t, remotes, nil, "paint the fence")
 		var asked []string
-		end, err := agent.Drive(t.Context(), s, agent.Rules{Permit: func(c *openresponses.FunctionCall, _ string) agent.PermitAnswer {
+		end, err := agent.Drive(t.Context(), s, agent.Rules{Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
 			asked = append(asked, c.Name)
+			t.Logf("asked about %s %s: %s", c.Name, c.Arguments, reason)
 			return agent.PermitAnswer{}
 		}}, openresponses.UserText("go"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(asked, []string{"painter"}) || end.Reason != agentturn.ReasonDone {
+		if !slices.Equal(asked, []string{daxa2a.SendTool}) || end.Reason != agentturn.ReasonDone {
 			t.Errorf("asked about %v, ended %s", asked, end.Reason)
 		}
 	})
 
 	t.Run("allowed, it completes", func(t *testing.T) {
-		s, log := open(t, remotes, []string{"painter"}, "paint the fence")
+		s, log := open(t, remotes, []string{"peer(painter)"}, "paint the fence")
 		if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 			t.Fatal(err)
 		}
@@ -538,9 +552,12 @@ func TestACardNamingAnotherOriginIsNotOffered(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			before := other.requests()
 			card := serveWith(t, echoing{}, tc.o)
-			s, log := open(t, []daxa2a.Remote{{Name: "painter", URL: card.URL, TokenEnv: "PEER_TOKEN"}}, []string{"painter"}, "paint")
-			if slices.Contains(offered(s), "painter") {
-				t.Errorf("tools %v offer a peer whose card names another origin", offered(s))
+			s, log := open(t, []daxa2a.Remote{{Name: "painter", URL: card.URL, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint")
+			if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+				t.Fatal(err)
+			}
+			if got := output(t, s); !strings.Contains(got, "could not be connected when the session started") {
+				t.Errorf("output %q: a message went to a peer whose card names another origin", got)
 			}
 			if n := strings.Count(log.String(), "peer painter not offered: its agent card names the endpoint"); n != 1 {
 				t.Errorf("notes %q, want the endpoint named once", log.String())
@@ -572,8 +589,8 @@ func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
 		before := other.requests()
 		card := serveWith(t, echoing{}, serveOpts{route: away(a2asrv.WellKnownAgentCardPath)})
 		s, log := open(t, []daxa2a.Remote{{Name: "painter", URL: card.URL, TokenEnv: "PEER_TOKEN"}}, nil, "")
-		if slices.Contains(offered(s), "painter") || !strings.Contains(log.String(), "another origin") {
-			t.Errorf("tools %v, notes %q", offered(s), log.String())
+		if slices.Contains(offered(t, s), "painter") || !strings.Contains(log.String(), "another origin") {
+			t.Errorf("tools %v, notes %q", offered(t, s), log.String())
 		}
 		if other.requests() != before {
 			t.Error("the card's fetch followed the redirect")
@@ -583,7 +600,7 @@ func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
 	t.Run("a call", func(t *testing.T) {
 		before := other.requests()
 		up := serveWith(t, echoing{}, serveOpts{route: away("/")})
-		s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}, []string{"painter"}, "paint")
+		s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint")
 		if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 			t.Fatal(err)
 		}
@@ -606,8 +623,8 @@ func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
 			return true
 		}})
 		s, log := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}, nil, "")
-		if !slices.Contains(offered(s), "painter") {
-			t.Errorf("tools %v, notes %q: a redirect within the origin was refused", offered(s), log.String())
+		if !slices.Contains(offered(t, s), "painter") {
+			t.Errorf("tools %v, notes %q: a redirect within the origin was refused", offered(t, s), log.String())
 		}
 	})
 }
@@ -634,7 +651,7 @@ func TestAnAbortCancelsASubsessionsTaskOnly(t *testing.T) {
 	for _, rel := range []string{daxa2a.Subsession, daxa2a.Peer} {
 		t.Run(rel, func(t *testing.T) {
 			agentSide, up := newStalling(t)
-			s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, Relation: rel}}, []string{"painter"}, "paint slowly")
+			s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, Relation: rel}}, []string{"peer(painter)"}, "paint slowly")
 			done := make(chan *agentturn.RunEnd, 1)
 			// The run ends with the test, so a failure before the abort does
 			// not leave its stream open on the server, whose Close waits on it.
@@ -736,7 +753,7 @@ func TestTheRemotesQuestionGoesToTheSession(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			agentSide := asking{cancelled: make(chan a2a.TaskID, 4)}
 			up := serve(t, agentSide)
-			s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}, []string{"painter"}, "paint the fence")
+			s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint the fence")
 			var asked []agentturn.Question
 			rules := agent.Rules{}
 			if tc.reply != nil {
@@ -822,7 +839,7 @@ func TestAnAbortWhileTheQuestionWaits(t *testing.T) {
 		t.Run(rel, func(t *testing.T) {
 			agentSide := asking{cancelled: make(chan a2a.TaskID, 4)}
 			up := serve(t, agentSide)
-			s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, Relation: rel, TokenEnv: "PEER_TOKEN"}}, []string{"painter"}, "paint")
+			s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, Relation: rel, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint")
 			asked := make(chan struct{}, 1)
 			release := make(chan struct{})
 			defer close(release)
@@ -891,25 +908,38 @@ func TestANoteCarriesNoEscapes(t *testing.T) {
 	}()
 	s, log := open(t, []daxa2a.Remote{{Name: "painter", URL: "http://" + ln.Addr().String()}}, nil, "")
 	notes := log.String()
-	if slices.Contains(offered(s), "painter") || !strings.Contains(notes, "peer painter not offered") || !strings.Contains(notes, "gone") {
-		t.Fatalf("tools %v, notes %q", offered(s), notes)
+	if slices.Contains(offered(t, s), "painter") || !strings.Contains(notes, "peer painter not offered") || !strings.Contains(notes, "gone") {
+		t.Fatalf("tools %v, notes %q", offered(t, s), notes)
 	}
 	if strings.ContainsAny(notes, "\x1b\x07") {
 		t.Errorf("the note carries control characters: %q", notes)
 	}
 }
 
-// A peer named like another extension's tool fails the session's start,
-// saying whose the name is.
-func TestAPeerNamedLikeAnotherToolFailsTheStart(t *testing.T) {
+// No peer is a tool of its own, so one may be named like another
+// extension's tool: it is addressed through peer_send, by its name. What
+// fails the session's start is a name configured twice, since the name
+// is how a peer is addressed.
+func TestAPeerIsNamedOnce(t *testing.T) {
 	up := serve(t, echoing{})
-	_, err := agent.New(context.Background(), agent.Options{
-		Model: "scripted", Streamer: &scripted{}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
-		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{{Name: "read", URL: up.URL}}})},
+	t.Run("like another tool", func(t *testing.T) {
+		s, _ := open(t, []daxa2a.Remote{{Name: "read", URL: up.URL}}, []string{"peer(read)"}, "paint", coding.New(0))
+		if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+			t.Fatal(err)
+		}
+		if got := output(t, s); got != "echo: paint" {
+			t.Errorf("output %q", got)
+		}
 	})
-	if err == nil || !strings.Contains(err.Error(), `extension dax-a2a: tool "read": extension dax-coding has that name`) {
-		t.Errorf("err = %v", err)
-	}
+	t.Run("twice", func(t *testing.T) {
+		_, err := agent.New(context.Background(), agent.Options{
+			Model: "scripted", Streamer: &scripted{}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
+			Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}, {Name: "painter", URL: up.URL}}})},
+		})
+		if err == nil || !strings.Contains(err.Error(), "peer painter is configured twice") {
+			t.Errorf("err = %v", err)
+		}
+	})
 }
 
 // A card is read up to a bound: one past it is not offered.
@@ -922,7 +952,7 @@ func TestABigCardIsNotRead(t *testing.T) {
 		return true
 	}})
 	s, log := open(t, []daxa2a.Remote{{Name: "painter", URL: big.URL}}, nil, "")
-	if slices.Contains(offered(s), "painter") || !strings.Contains(log.String(), "the card is over") {
-		t.Errorf("tools %v, notes %q", offered(s), log.String())
+	if slices.Contains(offered(t, s), "painter") || !strings.Contains(log.String(), "the card is over") {
+		t.Errorf("tools %v, notes %q", offered(t, s), log.String())
 	}
 }

@@ -1362,11 +1362,11 @@ func TestADaxCallsAServedDax(t *testing.T) {
 	s := startServeFront(t, &steps{}, policy.Rules{}, nil, func(f *serveFront) { f.a2a, f.a2aDir = true, t.TempDir() })
 	t.Setenv("BUILDER_TOKEN", s.a2aToken())
 	through := "http://" + tunnel(t, strings.TrimPrefix(s.url, "http://"))
-	callerModel := &steps{parent: [][2]string{{"builder", `{"input":"build it"}`}}}
+	callerModel := &steps{parent: [][2]string{{daxa2a.SendTool, `{"peer":"builder","input":"build it"}`}}}
 	caller, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: callerModel, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
-		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
 			{Name: "builder", URL: through, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
 		}})},
@@ -1375,7 +1375,7 @@ func TestADaxCallsAServedDax(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { caller.Close() })
-	if !slices.ContainsFunc(caller.Tools(), func(o agentkit.ToolOrigin) bool { return o.Name == "builder" }) {
+	if !slices.ContainsFunc(caller.Tools(), func(o agentkit.ToolOrigin) bool { return o.Name == daxa2a.SendTool }) {
 		t.Fatalf("the served dax is not offered: %v", caller.Tools())
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -1441,9 +1441,9 @@ func TestADaxAnswersAServedDaxsEscalatedCall(t *testing.T) {
 			})
 			t.Setenv("BUILDER_TOKEN", s.a2aToken())
 			caller, err := agent.New(t.Context(), agent.Options{
-				Model: "scripted", Streamer: &steps{parent: [][2]string{{"builder", `{"input":"make it"}`}}}, Dir: t.TempDir(), UserDir: t.TempDir(),
+				Model: "scripted", Streamer: &steps{parent: [][2]string{{daxa2a.SendTool, `{"peer":"builder","input":"make it"}`}}}, Dir: t.TempDir(), UserDir: t.TempDir(),
 				Store:  agentsession.NewMemoryStore(),
-				Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+				Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 				Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
 					{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN"},
 				}})},
@@ -1520,9 +1520,9 @@ func TestAnEscalatedCallNobodyAnswersIsRefused(t *testing.T) {
 	})
 	t.Setenv("BUILDER_TOKEN", s.a2aToken())
 	caller, err := agent.New(t.Context(), agent.Options{
-		Model: "scripted", Streamer: &steps{parent: [][2]string{{"builder", `{"input":"make it"}`}}}, Dir: t.TempDir(), UserDir: t.TempDir(),
+		Model: "scripted", Streamer: &steps{parent: [][2]string{{daxa2a.SendTool, `{"peer":"builder","input":"make it"}`}}}, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
-		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
 			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN"},
 		}})},
@@ -1624,7 +1624,7 @@ func TestAnA2ATaskWaitsForTheTasksItsRunStarted(t *testing.T) {
 	}
 }
 
-// callsBuilder calls the peer "builder" on the prompt "go" and answers
+// callsBuilder sends "go" to the peer "builder" on the prompt "go" and answers
 // anything else, a call's output or a late result, with "caller saw: "
 // and what it read.
 type callsBuilder struct{}
@@ -1635,11 +1635,11 @@ func (callsBuilder) CreateStream(_ context.Context, req openresponses.Request, s
 	switch it := req.Input[len(req.Input)-1].(type) {
 	case *openresponses.Message:
 		if text = it.Text(); text == "go" {
-			call, err := em.FunctionCall("", "builder")
+			call, err := em.FunctionCall("", daxa2a.SendTool)
 			if err != nil {
 				return err
 			}
-			if err := call.Arguments(`{"input":"go"}`); err != nil {
+			if err := call.Arguments(`{"peer":"builder","input":"go"}`); err != nil {
 				return err
 			}
 			if err := call.Close(); err != nil {
@@ -1677,7 +1677,7 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 	caller, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: callsBuilder{}, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
-		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
 			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
 		}})},
@@ -1732,7 +1732,7 @@ func TestAResumedSessionFindsAPeersHeldTaskAgain(t *testing.T) {
 	o := agent.Options{
 		Model: "scripted", Streamer: callsBuilder{}, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
-		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
 			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
 		}})},

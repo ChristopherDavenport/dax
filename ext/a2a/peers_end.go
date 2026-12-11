@@ -12,6 +12,7 @@ package a2a
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -52,6 +53,9 @@ type ending struct {
 type mirror struct {
 	peer, label string
 	task        agenttool.Task
+	// kept says the task outlives the session (peer.outlives): the
+	// close leaves it to its peer.
+	kept bool
 	// rec is the context of the peer_send call that handed the task
 	// back, without its cancellation: where the task's records go.
 	rec     context.Context
@@ -59,8 +63,8 @@ type mirror struct {
 }
 
 // newCreated is the created peers of the session env is, ending with it.
-func newCreated(env extension.Env, sub agents.Options) *created {
-	c := &created{env: env, sub: sub}
+func newCreated(env extension.Env, sub agents.Options) *peerSet {
+	c := &peerSet{env: env, sub: sub, peers: map[string]*peer{}, lost: map[string]string{}, reserved: map[string]bool{}}
 	c.stop, c.end = context.WithCancel(context.Background())
 	env.OnClose(c.close)
 	// Gap three: the main agent's background note lists each mirrored
@@ -71,7 +75,7 @@ func newCreated(env extension.Env, sub agents.Options) *created {
 
 // ended is the error a peer_create or peer_send gets once the session
 // is closing, and nil before.
-func (c *created) ended() error {
+func (c *peerSet) ended() error {
 	c.endMu.Lock()
 	defer c.endMu.Unlock()
 	if c.closing {
@@ -82,7 +86,7 @@ func (c *created) ended() error {
 
 // run counts one run of a peer's, refused once the session is closing;
 // release ends the count.
-func (c *created) run() (release func(), err error) {
+func (c *peerSet) run() (release func(), err error) {
 	c.endMu.Lock()
 	defer c.endMu.Unlock()
 	if c.closing {
@@ -95,8 +99,8 @@ func (c *created) run() (release func(), err error) {
 // mirror notes that t, handed back by the peer_send call ctx is of,
 // mirrors the held task of the conversation label of peer; gone forgets
 // it, when it ended.
-func (c *created) mirror(ctx context.Context, peer, label string, t agenttool.Task) (gone func()) {
-	m := &mirror{peer: peer, label: label, task: t, rec: context.WithoutCancel(ctx), started: time.Now()}
+func (c *peerSet) mirror(ctx context.Context, p *peer, label string, t agenttool.Task) (gone func()) {
+	m := &mirror{peer: p.name, label: label, kept: p.outlives, task: t, rec: context.WithoutCancel(ctx), started: time.Now()}
 	c.endMu.Lock()
 	if c.mirrors == nil {
 		c.mirrors = map[*mirror]struct{}{}
@@ -111,7 +115,7 @@ func (c *created) mirror(ctx context.Context, peer, label string, t agenttool.Ta
 }
 
 // mirrored are the mirrors still running.
-func (c *created) mirrored() []*mirror {
+func (c *peerSet) mirrored() []*mirror {
 	c.endMu.Lock()
 	defer c.endMu.Unlock()
 	out := make([]*mirror, 0, len(c.mirrors))
@@ -131,11 +135,13 @@ func (c *created) mirrored() []*mirror {
 // ended record is written beside the peer_send call that started it,
 // "cancelled: session closed", so a resumed session reads it as ended
 // and not as lost.
-func (c *created) close() {
+func (c *peerSet) close() {
 	c.endMu.Lock()
 	c.closing = true
 	c.endMu.Unlock()
-	mirrors := c.mirrored()
+	// A task that outlives the session is its peer's: the session let go
+	// of it without ending it, and a resumed session finds it again.
+	mirrors := slices.DeleteFunc(c.mirrored(), func(m *mirror) bool { return m.kept })
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
 	for _, m := range mirrors {
@@ -171,7 +177,7 @@ func (c *created) close() {
 // store, continues it. A session that records nothing runs the peer
 // unrecorded. The run is counted and its context ends with the session
 // (close).
-func (p *createdPeer) record(ctx context.Context, contextID string, a *agentturn.Agent) (context.Context, func(), error) {
+func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent) (context.Context, func(), error) {
 	kit := p.c.env.Kit()
 	if kit == nil {
 		return nil, nil, errors.New("the session is not built")

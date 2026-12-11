@@ -20,7 +20,7 @@ import (
 
 // moving lists the mirrored tasks still running, oldest first, for the
 // session's background note (extension.Env.InMotion).
-func (c *created) moving() []extension.Moving {
+func (c *peerSet) moving() []extension.Moving {
 	mirrors := c.mirrored()
 	slices.SortFunc(mirrors, func(a, b *mirror) int {
 		if n := a.started.Compare(b.started); n != 0 {

@@ -53,7 +53,7 @@ func unnamedPeer(env extension.Env) func(context.Context, agentturn.Config, agen
 }
 
 // unnamed runs cfg as an unnamed peer for one task call.
-func (c *created) unnamed(ctx context.Context, cfg agentturn.Config, call agenttool.Call, input string) (agenttool.Result, error) {
+func (c *peerSet) unnamed(ctx context.Context, cfg agentturn.Config, call agenttool.Call, input string) (agenttool.Result, error) {
 	kit := c.env.Kit()
 	if kit == nil {
 		return agenttool.Result{}, errors.New("the session is not built")
@@ -68,12 +68,7 @@ func (c *created) unnamed(ctx context.Context, cfg agentturn.Config, call agentt
 	stop, end := context.WithCancel(context.Background())
 	p.stop = stop
 	spawn := TaskSpawnID(call.ID)
-	send := exchanged{a2atool.New(p.client, p.card,
-		a2atool.WithName(cfg.Name),
-		a2atool.WithContextID(spawn),
-		a2atool.WithAskCaller(),
-		a2atool.WithSendBy(),
-		a2atool.WithInputRequired(answerer(p.remote)))}
+	send := p.build(cfg.Name, spawn)
 	inner, err := json.Marshal(a2atool.Args{Input: input})
 	if err != nil {
 		end()
@@ -85,7 +80,7 @@ func (c *created) unnamed(ctx context.Context, cfg agentturn.Config, call agentt
 		end()
 		return res, err
 	}
-	gone := c.mirror(ctx, cfg.Name, spawn, res.Task)
+	gone := c.mirror(ctx, p, spawn, res.Task)
 	go func() {
 		<-res.Task.Done()
 		gone()
