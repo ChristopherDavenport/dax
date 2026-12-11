@@ -276,15 +276,41 @@ func (r grepRenderer) Head(c view.Call) (toolview.Line, bool) {
 		return nil, false
 	}
 	head := toolview.Line{toolview.S(toolview.Emphasis, "/"+a.str("pattern")+"/")}
+	var where []string
 	if p := a.str("path"); p != "" && p != "." {
-		head = append(head, toolview.S(toolview.Dim, " in "), toolview.S(toolview.Plain, r.show(p)))
+		where = append(where, r.show(p))
+	}
+	// With path left out, the tool searches paths alone.
+	for _, p := range strs(a, "paths") {
+		where = append(where, r.show(p))
+	}
+	if len(where) > 0 {
+		head = append(head, toolview.S(toolview.Dim, " in "), toolview.S(toolview.Plain, strings.Join(where, ", ")))
 	}
 	var how []string
 	if inc := a.str("include"); inc != "" {
 		how = append(how, inc)
 	}
+	if exc := a.str("exclude"); exc != "" {
+		how = append(how, "not "+exc)
+	}
 	if a.flag("ignore_case") {
 		how = append(how, "-i")
+	}
+	if m := a.str("output_mode"); m != "" && m != "content" {
+		how = append(how, m)
+	}
+	before, after := grepContext(a)
+	switch {
+	case before > 0 && before == after:
+		how = append(how, fmt.Sprintf("-C %d", before))
+	default:
+		if before > 0 {
+			how = append(how, fmt.Sprintf("-B %d", before))
+		}
+		if after > 0 {
+			how = append(how, fmt.Sprintf("-A %d", after))
+		}
 	}
 	if len(how) > 0 {
 		head = append(head, toolview.S(toolview.Dim, " ("+strings.Join(how, ", ")+")"))
@@ -292,16 +318,63 @@ func (r grepRenderer) Head(c view.Call) (toolview.Line, bool) {
 	return head, true
 }
 
-// match is a line grep wrote: a path, a line number and the text.
-var match = regexp.MustCompile(`^(.+?):\d+:`)
+// grepContext is the lines a grep asked for before and after each
+// match: context, with before and after over it, as the tool takes them.
+func grepContext(a args) (before, after int) {
+	before, after = a.num("context"), a.num("context")
+	if _, ok := a.fields["before"]; ok {
+		before = a.num("before")
+	}
+	if _, ok := a.fields["after"]; ok {
+		after = a.num("after")
+	}
+	return before, after
+}
+
+// match is a line grep wrote: a path, a line number and the text;
+// contextLine is a line around one: path-N-text.
+var (
+	match       = regexp.MustCompile(`^(.+?):\d+:`)
+	contextLine = regexp.MustCompile(`^(.+?)-\d+-`)
+	countLine   = regexp.MustCompile(`^(.+):(\d+)$`)
+)
 
 func (r grepRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if _, failed := failure(c); !failed && c.State == view.CallEnded && !expanded &&
+		strings.HasPrefix(strings.TrimSpace(c.Output), "(no matches") {
+		// "(no matches)", or with a hint on the pattern after it.
+		return []toolview.Line{dim("· no matches")}, true
+	}
+	a := parseArgs(c.Args)
+	before, after := grepContext(a)
 	return counted(c, expanded, "(no matches)", "no matches", func(ls []string) string {
 		files := map[string]bool{}
 		n := 0
-		for _, l := range ls {
-			if m := match.FindStringSubmatch(l); m != nil {
-				files[m[1]] = true
+		switch a.str("output_mode") {
+		case "files":
+			return plural(len(ls), "file", "files")
+		case "count":
+			for _, l := range ls {
+				if m := countLine.FindStringSubmatch(l); m != nil {
+					k, _ := strconv.Atoi(m[2])
+					files[m[1]] = true
+					n += k
+				}
+			}
+		default:
+			for _, l := range ls {
+				m := match.FindStringSubmatchIndex(l)
+				if m == nil {
+					continue
+				}
+				// With context asked for, a line is a context line when
+				// its -N- comes before any :N:.
+				if before+after > 0 {
+					if cl := contextLine.FindStringSubmatchIndex(l); cl != nil && cl[1] <= m[1] {
+						continue
+					}
+				}
+				files[l[m[2]:m[3]]] = true
 				n++
 			}
 		}
@@ -329,8 +402,12 @@ func (r lsRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	})
 }
 
-// stopped is the note glob and grep end on when they hit their limit.
-var stopped = regexp.MustCompile(`^\.\.\. \(stopped at (\d+) `)
+// stopped is the note glob and grep end on when they hit their limit,
+// and filled the one grep ends on when its output reached its cap.
+var (
+	stopped = regexp.MustCompile(`^\.\.\. \(stopped at (\d+) `)
+	filled  = regexp.MustCompile(`^\.\.\. \(stopped after (\d+) KiB `)
+)
 
 // counted is the body of a search: the failure, or, ended and collapsed,
 // none (the tool's text for nothing found) as the word for it, or what
@@ -351,6 +428,8 @@ func counted(c view.Call, expanded bool, nothing, none string, count func([]stri
 	if n := len(ls); n > 0 {
 		if m := stopped.FindStringSubmatch(ls[n-1]); m != nil {
 			ls, note = ls[:n-1], " (stopped at "+m[1]+")"
+		} else if m := filled.FindStringSubmatch(ls[n-1]); m != nil {
+			ls, note = ls[:n-1], " (stopped at "+m[1]+" KiB)"
 		}
 		if n := len(ls); n > 0 && ls[n-1] == "" {
 			ls = ls[:n-1]

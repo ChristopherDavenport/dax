@@ -72,6 +72,8 @@ func TestFileToolsRefusePathsOutsideTheWorkspace(t *testing.T) {
 		{"grep path absolute", "grep", `{"pattern":"hunter2","path":"` + outside + `"}`},
 		{"grep path through a link", "grep", `{"pattern":"hunter2","path":"linkdir"}`},
 		{"grep file link", "grep", `{"pattern":"hunter2","path":"linkfile"}`},
+		{"grep paths, one absolute", "grep", `{"pattern":"hunter2","paths":["inside.txt","` + outside + `"]}`},
+		{"grep paths, one through a link", "grep", `{"pattern":"hunter2","path":"inside.txt","paths":["linkdir"]}`},
 	}
 	byName := map[string]func() interface {
 		Name() string

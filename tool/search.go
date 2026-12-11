@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"path"
 	"path/filepath"
@@ -272,28 +271,48 @@ func expandBraces(p string) ([]string, error) {
 
 // ---- grep
 
+// The most context lines grep shows on either side of a match, and the
+// most bytes of output one call returns.
+const (
+	maxGrepContext     = 50
+	maxGrepOutputBytes = 100 << 10
+)
+
 // GrepArgs are the arguments of the grep tool.
 type GrepArgs struct {
-	Pattern    string `json:"pattern" desc:"Regular expression, Go RE2 syntax: alternation is a|b (\\| is a literal bar)"`
-	Path       string `json:"path,omitempty" desc:"File or directory to search, relative to the workspace root or absolute inside it (default the root)"`
-	Include    string `json:"include,omitempty" desc:"Only search files whose path matches this glob, e.g. *.go, *.{go,md} or internal/**/*.go; a pattern with no / matches the file name"`
-	IgnoreCase bool   `json:"ignore_case,omitempty" desc:"Match case-insensitively"`
-	MaxResults int    `json:"max_results,omitempty" desc:"Maximum matching lines to return (default 200); use it rather than | head"`
+	Pattern    string   `json:"pattern" desc:"Regular expression, Go RE2 syntax: alternation is a|b (\\| is a literal bar)"`
+	Path       string   `json:"path,omitempty" desc:"File or directory to search, relative to the workspace root or absolute inside it (default the root)"`
+	Paths      []string `json:"paths,omitempty" desc:"More files or directories to search, as path; searched after path, in order"`
+	Include    string   `json:"include,omitempty" desc:"Only search files whose path matches this glob, e.g. *.go, *.{go,md} or internal/**/*.go; a pattern with no / matches the file name"`
+	Exclude    string   `json:"exclude,omitempty" desc:"Skip files whose path matches this glob, as include, e.g. *_test.go"`
+	IgnoreCase bool     `json:"ignore_case,omitempty" desc:"Match case-insensitively"`
+	Context    int      `json:"context,omitempty" desc:"Lines to show before and after each match, as grep -C (at most 50); context lines are path-N-text, groups apart are split by --"`
+	Before     int      `json:"before,omitempty" desc:"Lines to show before each match, as grep -B; overrides context"`
+	After      int      `json:"after,omitempty" desc:"Lines to show after each match, as grep -A; overrides context"`
+	OutputMode string   `json:"output_mode,omitempty" desc:"content (default): path:line:text per match; files: the paths that match; count: path:count per file"`
+	MaxResults int      `json:"max_results,omitempty" desc:"Maximum matching lines (files, in files or count mode) to return (default 200); use it rather than | head"`
 	// Stamp is the stamp of the facts the policy decided this call on
 	// (dax sets it); the tool runs only if they still hold.
 	Stamp string `json:"dax_stamp,omitempty" desc:"Set by dax; leave it out"`
 }
 
 // Grep returns a tool that searches files for a regular expression and
-// returns path:line:text for each matching line.
+// returns path:line:text for each matching line, with context lines
+// around them when asked, or the files that match, or a count a file.
+// It searches path and each of paths, and its facts claim names each.
 func Grep(ws *Files) agenttool.Tool {
-	return exactArgs[GrepArgs](grepTool(ws, agenttool.WithFacts(pathFacts(ws, "grep", "path", "."))))
+	return exactArgs[GrepArgs](grepTool(ws, agenttool.WithFacts(pathsFacts(ws, "grep", "."))))
 }
 
+// literalBar is grep's note for a search that found nothing with \| in
+// its pattern: the habit of grep's basic syntax, a literal bar in RE2.
+const literalBar = `(no matches; in Go RE2 \| matches a literal bar: write a|b for alternation)`
+
 func grepTool(ws *Files, claim agenttool.Option) agenttool.Tool {
-	return agenttool.New("grep", "Search file contents for a regular expression. Returns path:line:text, sorted by path. Skips binary files, .git, node_modules, vendor and similar directories. Use this, not grep or rg in bash.",
+	return agenttool.New("grep", "Search file contents for a regular expression. Returns path:line:text, sorted by path, with context lines around each match when asked, or the matching files, or a count a file. Skips binary files, .git, node_modules, vendor and similar directories. Use this, not grep or rg in bash; search several paths in one call with paths.",
 		func(ctx context.Context, in GrepArgs) (string, error) {
-			if err := ws.checkTouched("grep", ".", in.Path, in.Stamp); err != nil {
+			targets := searchPaths(in.Path, in.Paths)
+			if err := ws.checkTouchedPaths("grep", ".", targets, in.Stamp); err != nil {
 				return "", err
 			}
 			if in.Pattern == "" {
@@ -307,52 +326,148 @@ func grepTool(ws *Files, claim agenttool.Option) agenttool.Tool {
 			if err != nil {
 				return "", fmt.Errorf("bad pattern: %w", err)
 			}
-			var includes []string
+			mode := in.OutputMode
+			switch mode {
+			case "":
+				mode = "content"
+			case "content", "files", "count":
+			default:
+				return "", fmt.Errorf("output_mode %q: want content, files or count", in.OutputMode)
+			}
+			before, after := in.Context, in.Context
+			if in.Before != 0 {
+				before = in.Before
+			}
+			if in.After != 0 {
+				after = in.After
+			}
+			if before < 0 || after < 0 {
+				return "", errors.New("context, before and after must not be negative")
+			}
+			if mode != "content" && before+after > 0 {
+				return "", fmt.Errorf("context, before and after show lines around a match; output_mode %s shows none", mode)
+			}
+			before, after = min(before, maxGrepContext), min(after, maxGrepContext)
+			var includes, excludes []string
 			if in.Include != "" {
 				if includes, err = expandBraces(in.Include); err != nil {
 					return "", err
 				}
 			}
-			base, err := ws.relBase(in.Path)
-			if err != nil {
-				return "", err
+			if in.Exclude != "" {
+				if excludes, err = expandBraces(in.Exclude); err != nil {
+					return "", err
+				}
+			}
+			bases := []string{"."}
+			if len(targets) > 0 {
+				bases = nil
+			}
+			for _, t := range targets {
+				base, err := ws.relBase(t)
+				if err != nil {
+					return "", err
+				}
+				bases = append(bases, base)
 			}
 			limit := in.MaxResults
 			if limit <= 0 {
 				limit = defaultGrepResults
 			}
 			var b strings.Builder
-			n, truncated := 0, false
-			err = ws.walk(ctx, base, func(rel string) (bool, error) {
-				if includes != nil && !includeMatch(includes, rel) {
-					return false, nil
-				}
-				stop := ws.grepFile(rel, re, func(line int, text string) bool {
-					if n >= limit {
-						truncated = true
-						return false
+			n, truncated, full := 0, false, false
+			seen := map[string]bool{}
+			lastFile, lastLine := "", 0
+			for _, base := range bases {
+				err = ws.walk(ctx, base, func(rel string) (bool, error) {
+					if seen[rel] || includes != nil && !includeMatch(includes, rel) || excludes != nil && includeMatch(excludes, rel) {
+						return false, nil
 					}
-					if len(text) > maxGrepLineBytes {
-						text = text[:maxGrepLineBytes] + "..."
+					seen[rel] = true
+					count := 0
+					stop := ws.grepFile(rel, re, before, after, func(l grepLine) grepNext {
+						if l.lead && n >= limit {
+							return grepMore // before a match past the limit
+						}
+						if l.match && (mode == "content" && n >= limit || mode != "content" && count == 0 && n >= limit) {
+							truncated = true
+							return grepStop
+						}
+						if b.Len() >= maxGrepOutputBytes {
+							full = true
+							return grepStop
+						}
+						switch mode {
+						case "files":
+							b.WriteString(rel + "\n")
+							n++
+							return grepNextFile
+						case "count":
+							if count == 0 {
+								n++
+							}
+							count++
+							return grepMore
+						}
+						text := l.text
+						if len(text) > maxGrepLineBytes {
+							text = text[:maxGrepLineBytes] + "..."
+						}
+						if before+after > 0 && b.Len() > 0 && (rel != lastFile || l.n != lastLine+1) {
+							b.WriteString("--\n")
+						}
+						lastFile, lastLine = rel, l.n
+						if l.match {
+							fmt.Fprintf(&b, "%s:%d:%s\n", rel, l.n, text)
+							n++
+						} else {
+							fmt.Fprintf(&b, "%s-%d-%s\n", rel, l.n, text)
+						}
+						return grepMore
+					})
+					if count > 0 {
+						fmt.Fprintf(&b, "%s:%d\n", rel, count)
 					}
-					fmt.Fprintf(&b, "%s:%d:%s\n", rel, line, text)
-					n++
-					return true
+					return stop, nil
 				})
-				return stop, nil
-			})
-			if err != nil {
-				return "", err
+				if err != nil {
+					return "", err
+				}
+				if truncated || full {
+					break
+				}
 			}
 			if n == 0 {
+				if strings.Contains(in.Pattern, `\|`) {
+					return literalBar, nil
+				}
 				return "(no matches)", nil
 			}
 			out := strings.TrimSuffix(b.String(), "\n")
-			if truncated {
-				out += fmt.Sprintf("\n... (stopped at %d matches; narrow the pattern or path)", limit)
+			unit := "matches"
+			if mode != "content" {
+				unit = "files"
+			}
+			switch {
+			case truncated:
+				out += fmt.Sprintf("\n... (stopped at %d %s; narrow the pattern or path, or raise max_results)", limit, unit)
+			case full:
+				out += fmt.Sprintf("\n... (stopped after %d KiB of output, %d %s; narrow the pattern or path, or ask for less context)", maxGrepOutputBytes>>10, n, unit)
 			}
 			return out, nil
 		}, claim)
+}
+
+// searchPaths is the paths a search takes, path and then paths, with
+// the empty ones dropped; none for a search of the default.
+func searchPaths(path string, paths []string) []string {
+	var out []string
+	for _, p := range append([]string{path}, paths...) {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func includeMatch(globs []string, rel string) bool {
@@ -370,9 +485,28 @@ func includeMatch(globs []string, rel string) bool {
 	return false
 }
 
-// grepFile reports each matching line to emit until it returns false
-// and says whether the search is over.
-func (w *Files) grepFile(rel string, re *regexp.Regexp, emit func(line int, text string) bool) (stop bool) {
+// grepLine is a line grepFile shows: its number, its text, and whether
+// it matches, or is context before a match (lead) or after one.
+type grepLine struct {
+	n     int
+	text  string
+	match bool
+	lead  bool
+}
+
+// grepNext is what grepFile does after a line it showed.
+type grepNext int
+
+const (
+	grepMore     grepNext = iota // go on in this file
+	grepNextFile                 // go on with the next file
+	grepStop                     // the search is over
+)
+
+// grepFile shows each matching line, and up to before lines before and
+// after lines after it as context, each once, to emit, and says whether
+// the search is over.
+func (w *Files) grepFile(rel string, re *regexp.Regexp, before, after int, emit func(grepLine) grepNext) (stop bool) {
 	f, err := w.open(rel)
 	if err != nil {
 		return false
@@ -386,18 +520,48 @@ func (w *Files) grepFile(rel string, re *regexp.Regexp, emit func(line int, text
 	if bytes.IndexByte(head, 0) >= 0 {
 		return false
 	}
+	var held []grepLine // the lines before a match, at most before of them
+	left := 0           // context lines still to show after a match
+	show := func(l grepLine) (bool, bool) {
+		switch emit(l) {
+		case grepNextFile:
+			return true, false
+		case grepStop:
+			return true, true
+		}
+		return false, false
+	}
 	for line := 1; ; line++ {
 		text, err := br.ReadString('\n')
 		if text != "" {
-			text = strings.TrimRight(text, "\r\n")
-			if re.MatchString(text) && !emit(line, text) {
-				return true
+			l := grepLine{n: line, text: strings.TrimRight(text, "\r\n")}
+			switch {
+			case re.MatchString(l.text):
+				l.match = true
+				for _, h := range held {
+					h.lead = true
+					if done, over := show(h); done {
+						return over
+					}
+				}
+				held = held[:0]
+				if done, over := show(l); done {
+					return over
+				}
+				left = after
+			case left > 0:
+				left--
+				if done, over := show(l); done {
+					return over
+				}
+			case before > 0:
+				if len(held) == before {
+					held = append(held[:0], held[1:]...)
+				}
+				held = append(held, l)
 			}
 		}
 		if err != nil {
-			if err != io.EOF {
-				return false
-			}
 			return false
 		}
 	}

@@ -111,6 +111,16 @@ func TestGrep(t *testing.T) {
 		{"regexp", `{"pattern":"^func \\w+\\(\\)"}`, []string{"main.go:3:func main() {}"}, nil},
 		{"max results", `{"pattern":"package","max_results":2}`, []string{"... (stopped at 2 matches"}, nil},
 		{"no matches", `{"pattern":"zzzz"}`, []string{"(no matches)"}, nil},
+		{"several paths", `{"pattern":"package","path":"cmd","paths":["internal/b","main.go"]}`, []string{"cmd/dax/main.go:1:", "internal/b/deep/b.go:1:", "main.go:1:"}, []string{"internal/a"}},
+		{"paths alone", `{"pattern":"package","paths":["internal/a"]}`, []string{"internal/a/a.go:1:", "internal/a/a_test.go:1:"}, []string{"main.go"}},
+		{"a file named twice is searched once", `{"pattern":"package","path":"main.go","paths":["main.go","."]}`, []string{"main.go:1:"}, []string{"main.go:1:package main\nmain.go:1:"}},
+		{"exclude by name", `{"pattern":"package","path":"internal","exclude":"*_test.go"}`, []string{"internal/a/a.go:1:"}, []string{"a_test.go"}},
+		{"exclude by path glob with braces", `{"pattern":"package","exclude":"{internal,cmd}/**"}`, []string{"main.go:1:"}, []string{"internal", "cmd"}},
+		{"files mode", `{"pattern":"TODO","output_mode":"files"}`, []string{"README.md\ncmd/dax/main.go"}, []string{":2:"}},
+		{"count mode", `{"pattern":"main","output_mode":"count"}`, []string{"main.go:2", "cmd/dax/main.go:1"}, []string{"package"}},
+		{"files mode limit", `{"pattern":"package","output_mode":"files","max_results":2}`, []string{"... (stopped at 2 files"}, nil},
+		{"a literal bar that finds nothing", `{"pattern":"zzz\\|TODO"}`, []string{literalBar}, nil},
+		{"alternation", `{"pattern":"zzz|TODO: docs"}`, []string{"README.md:2:TODO: docs"}, nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,16 +148,48 @@ func TestGrep(t *testing.T) {
 	})
 	t.Run("errors", func(t *testing.T) {
 		for args, want := range map[string]string{
-			`{"pattern":""}`:                   "pattern is required",
-			`{"pattern":"("}`:                  "bad pattern",
-			`{"pattern":"x","path":"/etc"}`:    "outside the workspace",
-			`{"pattern":"x","path":"missing"}`: "no such file",
+			`{"pattern":"x","output_mode":"lines"}`:             "output_mode",
+			`{"pattern":"x","output_mode":"files","context":2}`: "shows none",
+			`{"pattern":"x","before":-1}`:                       "negative",
+			`{"pattern":"x","paths":["main.go","/etc"]}`:        "outside the workspace",
+			`{"pattern":"x","exclude":"{a"}`:                    "unclosed",
+			`{"pattern":""}`:                                    "pattern is required",
+			`{"pattern":"("}`:                                   "bad pattern",
+			`{"pattern":"x","path":"/etc"}`:                     "outside the workspace",
+			`{"pattern":"x","path":"missing"}`:                  "no such file",
 		} {
 			if _, err := call(context.Background(), Grep(ws), args); err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: err = %v, want %q", args, err, want)
 			}
 		}
 	})
+}
+
+func TestGrepContext(t *testing.T) {
+	ws := newWS(t, tree(t, map[string]string{
+		"a.txt": "one\ntwo\nhit 1\nthree\nfour\nfive\nsix\nhit 2\nhit 3\nseven\n",
+		"b.txt": "hit 4\nlast\n",
+	}))
+	for _, tc := range []struct {
+		name, args, want string
+	}{
+		{"context", `{"pattern":"hit","context":1}`,
+			"a.txt-2-two\na.txt:3:hit 1\na.txt-4-three\n--\na.txt-7-six\na.txt:8:hit 2\na.txt:9:hit 3\na.txt-10-seven\n--\nb.txt:1:hit 4\nb.txt-2-last"},
+		{"after only", `{"pattern":"hit 1","after":2}`, "a.txt:3:hit 1\na.txt-4-three\na.txt-5-four"},
+		{"before overrides context", `{"pattern":"hit 1","context":3,"before":1}`, "a.txt-2-two\na.txt:3:hit 1\na.txt-4-three\na.txt-5-four\na.txt-6-five"},
+		{"groups that touch are one", `{"pattern":"hit [12]","context":2}`, "a.txt-1-one\na.txt-2-two\na.txt:3:hit 1\na.txt-4-three\na.txt-5-four\na.txt-6-five\na.txt-7-six\na.txt:8:hit 2\na.txt-9-hit 3\na.txt-10-seven"},
+		{"the limit counts matches, not context", `{"pattern":"hit","context":1,"max_results":1}`, "a.txt-2-two\na.txt:3:hit 1\na.txt-4-three\n... (stopped at 1 matches"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := call(context.Background(), Grep(ws), tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(got, tc.want) {
+				t.Fatalf("got\n%s\nwant\n%s", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestLS(t *testing.T) {

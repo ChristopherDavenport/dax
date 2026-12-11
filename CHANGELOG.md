@@ -18,6 +18,14 @@ versions may break flags and the config file.
   is a literal bar) and its `include` shows the `{a,b}` form. read's
   description states its real output stop (2000 lines or 100 KiB a
   call) and that the note at the end gives the offset to continue at.
+- Added: grep takes `paths` (more files or directories, searched after
+  `path`), `exclude` (a glob of files to skip), `context`, `before` and
+  `after` (lines around each match, written `path-N-text`, with `--`
+  between groups, as grep -C/-B/-A) and `output_mode` (`content`, the
+  default; `files`, the paths that match; `count`, `path:count` a
+  file). A `\|` pattern that finds nothing says that RE2 alternation is
+  `a|b`. The terminal client's grep line shows the paths, the exclude,
+  the mode and the context, and counts files or matches by the mode.
 
 ## v0.0.71 - 2026-12-11
 

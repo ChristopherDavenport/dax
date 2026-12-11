@@ -129,7 +129,7 @@ func TestSchemas(t *testing.T) {
 		{Write(newWS(t, t.TempDir())), []string{"path", "content"}, nil},
 		{Edit(newWS(t, t.TempDir())), []string{"path", "old_string", "new_string"}, nil},
 		{Glob(newWS(t, t.TempDir())), []string{"pattern"}, []string{"path", "max_results"}},
-		{Grep(newWS(t, t.TempDir())), []string{"pattern"}, []string{"path", "include", "ignore_case", "max_results"}},
+		{Grep(newWS(t, t.TempDir())), []string{"pattern"}, []string{"path", "paths", "include", "exclude", "ignore_case", "context", "before", "after", "output_mode", "max_results"}},
 		{LS(newWS(t, t.TempDir())), nil, []string{"path"}},
 		{Bash(newWS(t, t.TempDir())), []string{"command"}, []string{"timeout_seconds"}},
 	} {
