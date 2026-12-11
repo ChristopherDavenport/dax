@@ -90,9 +90,9 @@ type Config struct {
 	// and version, for a server that records which client called.
 	ClientHeader string `json:"client_header,omitempty"`
 	// CacheTTL is how long Claude's prompt cache keeps the main
-	// conversation's prefix: 5m (the default) or 1h, which costs more to
-	// write and pays when you come back to a session after 5 to 60
-	// minutes. Only for the anthropic and vertex providers.
+	// conversation's prefix: 1h (the default, provider.DefaultCacheTTL),
+	// which costs more to write and pays when you come back to a session
+	// after 5 to 60 minutes, or 5m. Only for the anthropic and vertex providers.
 	CacheTTL string `json:"cache_ttl,omitempty"`
 	// SubagentCacheTTL is CacheTTL for the sub-agents' requests.
 	SubagentCacheTTL string `json:"subagent_cache_ttl,omitempty"`
@@ -2321,7 +2321,7 @@ type Settings struct {
 	APIKeyLogin         string   // empty: no sign-in hint with a key error
 	SessionHeader       string   // empty: no session header on model calls
 	ClientHeader        string   // empty: no client header on model calls
-	CacheTTL            string   // empty: Claude's default, 5m
+	CacheTTL            string   // empty: provider.DefaultCacheTTL, 1h
 	SubagentCacheTTL    string   // empty: Claude's default, 5m
 	Think               bool
 	ShowReasoning       bool   // the terminal client starts with reasoning expanded

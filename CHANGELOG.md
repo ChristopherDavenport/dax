@@ -14,6 +14,14 @@ versions may break flags and the config file.
   a fifth of all cache reads. `--compact N` is kept as given, `--compact
   0` still turns compaction off, and a window under 333k keeps three
   quarters. A switch of model sizes the budget the same way.
+- Changed: Claude's prompt cache keeps the main conversation for an
+  hour by default, on anthropic and vertex (`cache_ttl` unset was five
+  minutes): in recorded sessions a quarter of the turns came five to
+  sixty minutes after the last request and re-wrote the whole
+  conversation. `cache_ttl: "5m"` (or `--cache-ttl 5m`) keeps the old
+  behaviour; the sub-agents stay at five minutes unless
+  `subagent_cache_ttl` says otherwise, and the status line counts down
+  the hour.
 
 ## v0.0.71 - 2026-12-11
 

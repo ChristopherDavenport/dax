@@ -152,7 +152,7 @@ func (s *sessionFlags) defs() []flagDef {
 			to(func(f *config.Flags) { f.SessionHeader = &s.sessionHeader }),
 		flagOf(&s.clientHeader, "client-header", "", "header that carries dax's name and version, for a server that records which client called").
 			to(func(f *config.Flags) { f.ClientHeader = &s.clientHeader }),
-		flagOf(&s.cacheTTL, "cache-ttl", "", "how long Claude's prompt cache keeps the main conversation: 5m (the default) or 1h (anthropic and vertex)").
+		flagOf(&s.cacheTTL, "cache-ttl", "", "how long Claude's prompt cache keeps the main conversation: 1h (the default) or 5m (anthropic and vertex)").
 			to(func(f *config.Flags) { f.CacheTTL = &s.cacheTTL }),
 		flagOf(&s.subagentCacheTTL, "subagent-cache-ttl", "", "how long Claude's prompt cache keeps a sub-agent's requests: 5m (the default) or 1h (anthropic and vertex)").
 			to(func(f *config.Flags) { f.SubagentCacheTTL = &s.subagentCacheTTL }),

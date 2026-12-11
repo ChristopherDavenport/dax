@@ -17,11 +17,12 @@ func TestCacheTTLIsClaudesAlone(t *testing.T) {
 		provider, ttl, model string
 		want                 time.Duration
 	}{
-		{"anthropic", "", "claude-opus-5-5", 5 * time.Minute},
+		{"anthropic", "", "claude-opus-5-5", time.Hour}, // provider.DefaultCacheTTL
 		{"anthropic", "5m", "claude-haiku-4-5", 5 * time.Minute},
 		{"anthropic", "1h", "claude-opus-5-5", time.Hour},
 		{"vertex", "1h", "claude-sonnet-4-5", time.Hour},
-		{"vertex", "", "claude-sonnet-4-5", 5 * time.Minute},
+		{"vertex", "", "claude-sonnet-4-5", time.Hour},
+		{"vertex", "5m", "claude-sonnet-4-5", 5 * time.Minute},
 		{"vertex", "1h", "gemini-2.5-pro", 0},
 		{"openai", "1h", "gpt-5", 0},
 		{"openrouter", "", "anthropic/claude-opus-5-5", 0},

@@ -252,16 +252,16 @@ func tildeHome(dir string, here bool) string {
 // how long the provider keeps a model's prompt cache after the last
 // request that read or wrote it, which the cache segment counts down.
 // Claude, on anthropic or on vertex (its claude- models), keeps it for
-// cache_ttl, five minutes unless the config says "1h"; any other model
+// cache_ttl, an hour unless the config says "5m" (provider.MainCacheTTL); any other model
 // gets 0, which hides the segment, since no other provider promises a
 // window (OpenAI's automatic cache is kept five to ten minutes, as load
 // allows). Every Claude model gets the main conversation's TTL: the
 // line is the main conversation's, and subagent_cache_ttl is only the
 // sub-agents' own prefixes.
 func cacheTTL(provider, ttl string) func(model string) time.Duration {
-	d := 5 * time.Minute
-	if ttl == "1h" {
-		d = time.Hour
+	d := time.Hour
+	if ttl == "5m" {
+		d = 5 * time.Minute
 	}
 	switch provider {
 	case "anthropic":
