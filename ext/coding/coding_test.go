@@ -13,7 +13,6 @@ import (
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/facts/factspolicy"
-	"github.com/ChristopherDavenport/dax/internal/taskguide"
 )
 
 // dax-coding is an extension like any other: its tools in the order the
@@ -58,10 +57,10 @@ func TestDaxCodingIsAnExtensionOfItsOwnTools(t *testing.T) {
 			t.Errorf("instructions lack %q: %s", w, e.Instructions)
 		}
 	}
-	// The background tool offers start alone under tasks: the
-	// instructions name the task tool for waiting, not its old verb.
-	if !strings.Contains(e.Instructions, taskguide.WaitTool) || strings.Contains(e.Instructions, "background tool's wait") {
-		t.Errorf("instructions do not point waiting at %s: %s", taskguide.WaitTool, e.Instructions)
+	// The background tool offers start alone under tasks, and nothing
+	// waits: the instructions say that ending the turn does.
+	if !strings.Contains(e.Instructions, "end your turn") || strings.Contains(e.Instructions, "task_wait") {
+		t.Errorf("instructions do not say that ending the turn is how to wait: %s", e.Instructions)
 	}
 	if e.Renderers == nil || len(e.Renderers(ws.Root())) != len(names) {
 		t.Errorf("renderers do not draw its %d tools", len(names))

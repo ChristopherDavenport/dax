@@ -83,7 +83,7 @@ func handBack(r *registry, callID, tool string, t agenttool.Task) {
 	})
 }
 
-// TestTheToolsOverOneTask drives the four tools over one task that
+// TestTheToolsOverOneTask drives the three tools over one task that
 // keeps its output, in order: each step's tool, arguments and what its
 // output must hold.
 func TestTheToolsOverOneTask(t *testing.T) {
@@ -102,10 +102,8 @@ func TestTheToolsOverOneTask(t *testing.T) {
 		{"read by call id", "line one\n", taskguide.OutputTool, outputArgs{ID: "call_1"}, []string{"working", "\nline one"}},
 		{"read again by prefix", "", taskguide.OutputTool, outputArgs{ID: id[:8]}, []string{"[no new output]"}},
 		{"only the last kept", strings.Repeat("x", 100), taskguide.OutputTool, outputArgs{ID: id}, []string{"[36 bytes of new output left out; the last 64 follow]\n" + strings.Repeat("x", 64)}},
-		{"wait times out", "", taskguide.WaitTool, waitArgs{ID: id, Seconds: 1}, []string{"still running after 1s"}},
-		{"wait out of range", "", taskguide.WaitTool, waitArgs{ID: id, Seconds: 121}, []string{"ERR seconds 121: want 1 to 120"}},
 		{"cancel", "", taskguide.CancelTool, cancelArgs{ID: id}, []string{"cancelled: by the model", "[cancelled; its end comes to you as a message]"}},
-		{"wait after the end", "", taskguide.WaitTool, waitArgs{ID: id, Seconds: 1}, []string{"[ended; its result comes to you as a message]"}},
+		{"read after the end", "", taskguide.OutputTool, outputArgs{ID: id}, []string{"cancelled: by the model"}},
 		{"cancel after the end", "", taskguide.CancelTool, cancelArgs{ID: id}, []string{"[already ended; nothing to cancel]"}},
 		{"unknown", "", taskguide.OutputTool, outputArgs{ID: "nope"}, []string{"ERR no task \"nope\"; tasks lists them"}},
 	}

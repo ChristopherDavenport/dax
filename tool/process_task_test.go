@@ -90,7 +90,7 @@ func TestTheBackgroundToolOffersOnlyStart(t *testing.T) {
 			t.Errorf("the model is offered %s", gone)
 		}
 	}
-	for _, want := range []string{"task_output", "task_wait", "task_cancel", "tasks"} {
+	for _, want := range []string{"task_output", "task_cancel", "tasks", "To wait for it, end your turn"} {
 		if !strings.Contains(pt.Description(), want) {
 			t.Errorf("description lacks %s: %s", want, pt.Description())
 		}
@@ -104,7 +104,7 @@ func TestTheBackgroundToolOffersOnlyStart(t *testing.T) {
 	for action, want := range map[string]string{
 		`{"action":"list"}`:          "tasks lists it",
 		`{"action":"output","id":1}`: "task_output reads it",
-		`{"action":"wait","id":1}`:   "task_wait waits for it",
+		`{"action":"wait","id":1}`:   "ending your turn waits for it",
 		`{"action":"stop","id":1}`:   "task_cancel stops it",
 		`{"action":"stop","ID":1}`:   `"ID"`,
 	} {

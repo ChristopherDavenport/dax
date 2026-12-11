@@ -1,9 +1,10 @@
 // Package tasks is dax-tasks, the extension that gives the model one set
 // of tools for every task its calls start (agenttool RFC 0002, The
 // harness's part): tasks lists them, task_output reads one's output
-// early, task_wait waits for one to end, and task_cancel stops one,
-// whichever tool started it: a background process, a background
-// sub-agent, an MCP server's tool.
+// early, and task_cancel stops one, whichever tool started it: a
+// background process, a background sub-agent, an MCP server's tool.
+// None waits for one: a model waits by ending its turn, which the
+// task's end starts again (internal/taskguide).
 //
 // A task's end reaches the model by itself, as the late result the
 // session delivers; these tools never deliver it. The session, not this
@@ -51,19 +52,18 @@ const (
 	// show is the most of a task's output one call returns: its last
 	// bytes.
 	show = 16 << 10
-	// waitDefault and waitMost bound a wait, in seconds, as the
-	// background tool's do: a call held much longer drops some
-	// transports.
-	waitDefault = 60
-	waitMost    = 120
 	// cancelWait is how long task_cancel waits to see the task end.
 	cancelWait = 5 * time.Second
 	// lineMost is the most of a task's message its line shows.
 	lineMost = 120
 )
 
+// retiredWait is the tool that waited for a task to end, until
+// v0.0.69. Waiting is ending the turn (internal/taskguide).
+const retiredWait = "task_wait"
+
 // names are the task tools, in the order they are offered.
-var names = []string{taskguide.ListTool, taskguide.OutputTool, taskguide.WaitTool, taskguide.CancelTool}
+var names = []string{taskguide.ListTool, taskguide.OutputTool, taskguide.CancelTool}
 
 // New is dax-tasks. Its rules allow its tools, since they act only on
 // tasks the session's own calls started, which the policy already
@@ -78,7 +78,9 @@ func New() extension.Extension {
 			r := &registry{}
 			return []agentkit.Option{agentkit.WithTools(r.tools()...), agentkit.WithAfterToolCall(r.after)}, nil
 		},
-		Origins: extension.Harness(names...),
+		// task_wait, which waited for a task until v0.0.69, is still
+		// the harness's in the records that hold its calls.
+		Origins: extension.Harness(append(slices.Clone(names), retiredWait)...),
 	}
 }
 
@@ -203,14 +205,7 @@ type listArgs struct{}
 
 // outputArgs are task_output's arguments.
 type outputArgs struct {
-	ID   string `json:"id" desc:"the task's id, as the call that started it and tasks give it"`
-	Wait int    `json:"wait_seconds,omitempty" desc:"wait up to this many seconds (1 to 120) for the task to end before reading; 0 reads now"`
-}
-
-// waitArgs are task_wait's arguments.
-type waitArgs struct {
-	ID      string `json:"id" desc:"the task's id"`
-	Seconds int    `json:"seconds,omitempty" desc:"the most seconds to wait, 1 to 120 (default 60)"`
+	ID string `json:"id" desc:"the task's id, as the call that started it and tasks give it"`
 }
 
 // cancelArgs are task_cancel's arguments.
@@ -218,14 +213,13 @@ type cancelArgs struct {
 	ID string `json:"id" desc:"the task's id"`
 }
 
-// tools are the four task tools over r.
+// tools are the three task tools over r.
 func (r *registry) tools() []agenttool.Tool {
 	return []agenttool.Tool{
 		agenttool.New(taskguide.ListTool, taskguide.ListDesc, func(ctx context.Context, _ listArgs) (string, error) {
 			return r.list(ctx), nil
 		}),
 		agenttool.New(taskguide.OutputTool, taskguide.OutputDesc, r.outputTool),
-		agenttool.New(taskguide.WaitTool, taskguide.WaitDesc, r.waitTool),
 		agenttool.New(taskguide.CancelTool, taskguide.CancelDesc, r.cancelTool),
 	}
 }
@@ -235,31 +229,7 @@ func (r *registry) outputTool(ctx context.Context, in outputArgs) (string, error
 	if err != nil {
 		return "", err
 	}
-	if in.Wait != 0 {
-		if _, err := wait(ctx, e, in.Wait); err != nil {
-			return "", err
-		}
-	}
 	return r.output(ctx, e), nil
-}
-
-func (r *registry) waitTool(ctx context.Context, in waitArgs) (string, error) {
-	e, err := r.find(in.ID)
-	if err != nil {
-		return "", err
-	}
-	secs := in.Seconds
-	if secs == 0 {
-		secs = waitDefault
-	}
-	ended, err := wait(ctx, e, secs)
-	if err != nil {
-		return "", err
-	}
-	if !ended {
-		return fmt.Sprintf("%s\n[still running after %ds; its result comes as a message when it ends]", e.line(ctx), secs), nil
-	}
-	return e.line(ctx) + "\n[ended; its result comes to you as a message]", nil
 }
 
 func (r *registry) cancelTool(ctx context.Context, in cancelArgs) (string, error) {
@@ -283,24 +253,6 @@ func (r *registry) cancelTool(ctx context.Context, in cancelArgs) (string, error
 		return e.line(ctx) + "\n[cancel asked; it has not ended yet, and its end comes to you as a message]", nil
 	case <-ctx.Done():
 		return "", ctx.Err()
-	}
-}
-
-// wait waits for e to end, at most secs seconds, and says whether it
-// ended.
-func wait(ctx context.Context, e *entry, secs int) (bool, error) {
-	if secs < 1 || secs > waitMost {
-		return false, fmt.Errorf("seconds %d: want 1 to %d", secs, waitMost)
-	}
-	t := time.NewTimer(time.Duration(secs) * time.Second)
-	defer t.Stop()
-	select {
-	case <-e.task.Done():
-		return true, nil
-	case <-t.C:
-		return false, nil
-	case <-ctx.Done():
-		return false, ctx.Err()
 	}
 }
 
