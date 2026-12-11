@@ -96,7 +96,11 @@ func (s *Session) backgroundNote(ctx context.Context) (note openresponses.Item, 
 	if _, ok := callerOf(ctx); ok {
 		return nil, func() {}
 	}
-	items := s.InMotion()
+	// The main agent is told the main conversation's work: what an
+	// agent with work of its own started (extension.Moving.Owner, a
+	// created peer's process) is that agent's, and the main agent has
+	// the peer's task in the list instead.
+	items := slices.DeleteFunc(s.InMotion(), func(m extension.Moving) bool { return m.Owner != "" })
 	key := movingKey(items)
 	s.inMotionMu.Lock()
 	same := key == s.told

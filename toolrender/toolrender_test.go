@@ -230,6 +230,13 @@ func TestASubAgentShowsItsBriefAndTheStartOfItsReport(t *testing.T) {
 	if got, want := head(rs["task"], g), "Find the flag. (tools read glob grep ls +1)"; got != want {
 		t.Errorf("head: %q, want %q", got, want)
 	}
+	// A call that wrote the sub-agent's own prompt says so, not what.
+	withInstructions := json.RawMessage(`{"type":"object","properties":{"input":{},"tools":{},"model":{},"instructions":{},"background":{}}}`)
+	in := view.Call{Name: "task", State: view.CallRunning, Schema: withInstructions,
+		Args: `{"input":"Review main.go.","instructions":"You are a strict reviewer.","model":"main"}`}
+	if got, want := head(rs["task"], in), "Review main.go. (main model, instructions given)"; got != want {
+		t.Errorf("head: %q, want %q", got, want)
+	}
 	// A fork has its brief and nothing to say of a model or a context.
 	f := view.Call{Name: "fork", State: view.CallRunning, Args: `{"input":"Try the other fix.\nReport which holds."}`}
 	if got, want := head(rs["fork"], f), "Try the other fix."; got != want {

@@ -498,17 +498,7 @@ func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 	}
 	if ts, ok := a.fields["tools"].([]any); ok && len(ts) > 0 {
 		// The tools a call gives its sub-agent in place of the default.
-		var names []string
-		for _, t := range ts {
-			if s, ok := t.(string); ok {
-				names = append(names, clipTo(s, modelRunes))
-			}
-		}
-		const show = 4
-		if len(names) > show {
-			names = append(names[:show:show], fmt.Sprintf("+%d", len(names)-show))
-		}
-		how = append(how, "tools "+strings.Join(names, " "))
+		how = append(how, toolList(ts))
 	}
 	switch m := a.str("model"); m {
 	case "", "subagent":
@@ -517,6 +507,11 @@ func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 	default:
 		// A model the call names by its id, shown as foreign text.
 		how = append(how, "model "+clipTo(m, modelRunes))
+	}
+	if strings.TrimSpace(a.str("instructions")) != "" {
+		// The call wrote the sub-agent's own prompt (task's
+		// instructions); the text is in the expanded call's arguments.
+		how = append(how, "instructions given")
 	}
 	if a.flag(backgroundArg) {
 		how = append(how, "background")

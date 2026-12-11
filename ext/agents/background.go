@@ -43,7 +43,6 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
-	childagent "github.com/ChristopherDavenport/agentturn/tools/agent"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/taskguide"
@@ -164,16 +163,31 @@ func (b *backgrounds) trim() {
 // result is the child's call result as the task's result: the late
 // result the harness delivers. The header is dax's words.
 func (j *job) result(res agenttool.Result, err error) (agenttool.Result, error) {
-	took := time.Since(j.started).Round(time.Second)
+	return LateResult(j.name+" sub-agent", j.call, "run the task in the foreground", j.started, res, err), nil
+}
+
+// LateResult is the result of a call's work that ran as a task, as the
+// model reads it when the harness delivers it: a header in dax's words
+// saying what ran (what: "task sub-agent", or dax-a2a's "message to the
+// peer staging, conversation main"), which call started it, how it ended
+// and after how long, then the answer, cut. Work that stopped on a call
+// nobody could approve says so, names the call, and says how to have it
+// asked (foreground: "run the task in the foreground"). It is exported
+// so that every tool with a background argument, dax-agents' task and
+// fork and dax-a2a's peer_send, ends in one shape.
+func LateResult(what, callID, foreground string, started time.Time, res agenttool.Result, err error) agenttool.Result {
+	took := time.Since(started).Round(time.Second)
 	var how, payload string
-	var ire *childagent.InputRequiredError
+	// Whatever engine ran the child, a child agent or a peer: the error
+	// names what it waits on in one shape (agentturn.InputRequired).
+	var ire agentturn.InputRequired
 	switch {
 	case errors.As(err, &ire):
-		how = "stopped: it needs approval for a call, and nobody answered; run the task in the foreground, or allow the call"
+		how = "stopped: it needs approval for a call, and nobody answered; " + foreground + ", or allow the call"
 		var calls []string
-		for _, p := range ire.Pending {
-			if p.Call != nil {
-				calls = append(calls, p.Call.Name+" "+p.Call.Arguments)
+		for _, p := range ire.PendingCalls() {
+			if p.Name != "" {
+				calls = append(calls, p.Name+" "+string(p.Args))
 			}
 		}
 		payload = "[waiting on: " + strings.Join(calls, "; ") + "]"
@@ -184,9 +198,9 @@ func (j *job) result(res agenttool.Result, err error) (agenttool.Result, error) 
 	default:
 		how, payload = "finished", res.Output.Text
 	}
-	header := fmt.Sprintf("[Background %s sub-agent (call %s) %s after %s.]", j.name, j.call, how, took)
+	header := fmt.Sprintf("[Background %s (call %s) %s after %s.]", what, callID, how, took)
 	res.Output.Text = header + "\n" + clip(payload, answerBytes)
-	return res, nil
+	return res
 }
 
 // dispatch is the tool the model is offered under a child tool's name:

@@ -382,6 +382,21 @@ type Delivery struct {
 	MaxBytes int
 }
 
+// Rule is one rule of the user's or the project's, as Env.Rules gives
+// them: the session's policy decides by them, and an extension reads
+// them only to say something of one, never to decide.
+type Rule struct {
+	// Text is the rule as written: bash(git status:*), staging.
+	Text string
+	// Effect is allow, ask or deny.
+	Effect string
+	// Layer is where it is from: user (the user's config), project (the
+	// project's) or saved (an allow the user kept, "yes, always").
+	Layer string
+	// Path is the file it came from, "" when the session was not told.
+	Path string
+}
+
 // Moving is one piece of background work still in motion, as
 // Env.InMotion and ToolEnv.InMotion give it.
 type Moving struct {
@@ -402,6 +417,32 @@ type Moving struct {
 	// session counts among its tasks, so a count of what may start a
 	// run (agent.Session.Listening) leaves it out of the rest.
 	Task bool
+	// Owner is whose work it is when it is not the main conversation's:
+	// the owner on the context of the call that started it (WithOwner),
+	// and "" for the main agent's and its sub-agents'. The session tells
+	// the main agent only the work with no owner.
+	Owner string
+}
+
+// ownerKey carries the owner of the work a run starts.
+type ownerKey struct{}
+
+// WithOwner marks ctx as the run of an agent that is not the session's
+// main conversation and has background work of its own: owner names it
+// (dax-a2a gives a created peer's conversation, by its spawn ID). A tool
+// that lists what it has in motion carries OwnerFrom of the starting
+// call's context in Moving.Owner, so the main agent is not told that
+// work is its own. A task sub-agent's run is not marked: what it starts
+// is the main conversation's.
+func WithOwner(ctx context.Context, owner string) context.Context {
+	return context.WithValue(ctx, ownerKey{}, owner)
+}
+
+// OwnerFrom is the owner WithOwner put on ctx, and "" for none: the
+// main conversation's work.
+func OwnerFrom(ctx context.Context) string {
+	owner, _ := ctx.Value(ownerKey{}).(string)
+	return owner
 }
 
 // Env is the session as an extension's kit options see it.
@@ -547,6 +588,14 @@ type Env interface {
 	Omit(o agentkit.Omission)
 	// Log is a note for the user, as the front shows them.
 	Log(format string, args ...any)
+	// Rules are the rules the session was started with that are not an
+	// extension's: the user's, the project's and the allows the user
+	// kept, in that order, each layer's allows, asks and denies as
+	// written. Empty with the policy off. An extension reads them to
+	// tell the user of a rule that names something of its own that no
+	// longer exists (dax-a2a: a peer's tool of an earlier version); what
+	// a call gets is the policy's alone to decide.
+	Rules() []Rule
 	// SetMode puts the session in the permission mode (policy.Modes),
 	// recorded with reason, as /mode does: during a run, from its next
 	// turn. A tool the person's approval runs moves the session out of

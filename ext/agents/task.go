@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agentsmd"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
@@ -32,9 +34,10 @@ const taskTurns = 40
 // naming a model the user did not configure is asked about first
 // (model.go).
 type taskArgs struct {
-	Input string   `json:"input" desc:"The task, as a complete brief, since the sub-agent sees only this: the goal, the files involved, the conventions to follow and how to check the result"`
-	Tools []string `json:"tools,omitempty" desc:"The tools the sub-agent is given, by name. Leave out for the default set the description lists. Name tools to change it: fewer, to hold it to less (the tools that look, which the description lists, for an investigation that must change nothing); any other tool of yours the work needs, such as an MCP server's, which may be one listed as loaded on request and need not be loaded first; task, so it can delegate in turn. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours"`
-	Model string   `json:"model,omitempty" desc:"subagent (default): the faster, cheaper sub-agent model. main: the model running this conversation, for work that needs it. Or a model id as the provider spells it, for work that wants another model, such as a review by one; an id the user has not allowed asks them first"`
+	Input        string   `json:"input" desc:"The task, as a complete brief, since the sub-agent sees only this: the goal, the files involved, the conventions to follow and how to check the result"`
+	Tools        []string `json:"tools,omitempty" desc:"The tools the sub-agent is given, by name. Leave out for the default set the description lists. Name tools to change it: fewer, to hold it to less (the tools that look, which the description lists, for an investigation that must change nothing); any other tool of yours the work needs, such as an MCP server's, which may be one listed as loaded on request and need not be loaded first; task, so it can delegate in turn. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours"`
+	Model        string   `json:"model,omitempty" desc:"subagent (default): the faster, cheaper sub-agent model. main: the model running this conversation, for work that needs it. Or a model id as the provider spells it, for work that wants another model, such as a review by one; an id the user has not allowed asks them first"`
+	Instructions string   `json:"instructions,omitempty" desc:"The sub-agent's instructions, written by you: who it is and how it works, such as a reviewer's standards or a role to keep. Given, they stand in place of its default preamble and the coding agent's prompt; the project's instructions and memory still reach it. Leave out for the default"`
 }
 
 // task is the task sub-agent: a coding agent of its own, with every
@@ -57,8 +60,9 @@ type taskArgs struct {
 // sub-agent tools, which may be the person's (memory_search) and must
 // not be named to an A2A caller, whose agent card carries this text.
 //
-// The instructions are fixed in the configuration, so the child
-// session records what the child is told: the preamble and the main
+// The instructions are fixed in the configuration, or by a call that
+// gives its own (ownInstructions), so the child session records what
+// the child is told: the preamble and the main
 // agent's prompt without dax-agents' delegation guide (the sub-agent
 // has no sub-agents), as the child's own part, then the kit's memory
 // block and AGENTS.md chain as their own parts (ChildParts in New).
@@ -66,7 +70,6 @@ type taskArgs struct {
 // agent's; of memory the child has memory_search alone, the
 // extensions' SubagentTools.
 func (o Options) task(ctx context.Context, env extension.Env) agentturn.Config {
-	parts := []string{"You are a sub-agent of " + env.Name() + ". " + taskPreamble + " " + onlyYourTools, env.SystemPrompt(Name)}
 	model, think := o.now(env)
 	main, _ := env.Live()
 	tools := append(env.Tools(), env.SubagentTools()...)
@@ -80,7 +83,7 @@ func (o Options) task(ctx context.Context, env extension.Env) agentturn.Config {
 			"For a question, an investigation that should change nothing, give it only the tools that look: tools: " + quoted(names(env.ReadOnlyTools())) + "." + spelled(main, model),
 		Model:           env.SubagentModel(),
 		ModelName:       model,
-		Instructions:    strings.Join(parts, "\n\n"),
+		Instructions:    ownInstructions(env, ""),
 		Tools:           tools,
 		Reasoning:       env.Reasoning(ctx, model, think),
 		MaxTurns:        taskTurns,
@@ -92,12 +95,42 @@ func (o Options) task(ctx context.Context, env extension.Env) agentturn.Config {
 	}
 }
 
+// taskParts are the kit's parts a task's child is shown after its own
+// prompt: the memory block and the AGENTS.md chain.
+var taskParts = []string{agentkit.PartMemory, agentsmd.PartID}
+
 // taskCall is one task call's configuration and opening items, read
-// against what /think and /model have set by now.
+// against what /think and /model have set by now, for agentkit's child
+// agent, whose configuration the kit composed with its parts when it
+// was built.
 func (o Options) taskCall(env extension.Env) func(context.Context, taskArgs, agentturn.Transcript, agentturn.Config) (agentturn.Config, openresponses.Items, error) {
+	return o.resolveTask(env, true)
+}
+
+// resolveTask is taskCall. A call that gives instructions starts from
+// task's configuration again with them as the child's own prompt
+// (ownInstructions); composed, as the child agent's configuration is,
+// the kit's parts are added to it here, where the peer engine
+// (engine.go) adds them itself.
+func (o Options) resolveTask(env extension.Env, composed bool) func(context.Context, taskArgs, agentturn.Transcript, agentturn.Config) (agentturn.Config, openresponses.Items, error) {
 	return func(ctx context.Context, a taskArgs, _ agentturn.Transcript, cfg agentturn.Config) (agentturn.Config, openresponses.Items, error) {
 		if strings.TrimSpace(a.Input) == "" {
 			return cfg, nil, errors.New("input is required: the task for the sub-agent")
+		}
+		if strings.TrimSpace(a.Instructions) != "" {
+			own := o.task(ctx, env)
+			own.Instructions = ownInstructions(env, a.Instructions)
+			if composed {
+				kit := env.Kit()
+				if kit == nil {
+					return cfg, nil, errors.New("the session is not built")
+				}
+				var err error
+				if own, err = kit.ChildConfig(own, taskParts...); err != nil {
+					return cfg, nil, err
+				}
+			}
+			cfg = own
 		}
 		cfg, err := o.pick(ctx, env, cfg, a.Model)
 		if err != nil {
@@ -113,6 +146,28 @@ func (o Options) taskCall(env extension.Env) func(context.Context, taskArgs, age
 		return cfg, openresponses.Items{openresponses.UserText(a.Input)}, nil
 	}
 }
+
+// ownInstructions is a child's own prompt, a task's or a created
+// peer's, by one rule: the instructions the main agent gives, then the
+// line that holds the child to its own tools, which is not the main
+// agent's to drop; none given, the sub-agent preamble, that line and
+// dax's prompt (without dax-agents' delegation guide: the child has no
+// sub-agents). The kit's parts, the memory block and the AGENTS.md
+// chain, are added after it in both cases (ChildParts in New, the
+// caller's for a peer).
+func ownInstructions(env extension.Env, given string) string {
+	if strings.TrimSpace(given) != "" {
+		return strings.TrimSpace(given) + "\n\n" + onlyYourTools
+	}
+	return "You are a sub-agent of " + env.Name() + ". " + taskPreamble + " " + onlyYourTools + "\n\n" + env.SystemPrompt(mainGuides...)
+}
+
+// mainGuides are the extensions whose instructions guide the main agent
+// in dividing its work, left out of a child's prompt: dax-agents' guide
+// to its sub-agents and dax-a2a's to its peers. A child is given the
+// tools of either only by name, with their descriptions; the guides
+// speak to the agent that converses with the person.
+var mainGuides = []string{Name, "dax-a2a"}
 
 // contextField is the argument task took until v0.0.68, fresh or fork.
 const contextField = "context"

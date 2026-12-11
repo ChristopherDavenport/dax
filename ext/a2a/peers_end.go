@@ -1,0 +1,275 @@
+package a2a
+
+// A created peer ends with the session
+// that created it. The extension's close hook (extension.Env.OnClose)
+// refuses new peers and messages, cancels each conversation's task in
+// flight and every run going, and waits, bounded, for them to end, so
+// their ends are in the conversations' sessions before the record
+// closes. It is dax serve's way with its A2A callers' runs (the root
+// package's a2aPeers.recorderFor and close): a stop context every run's
+// context is tied to, and a count of the runs going.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/agentturn/session"
+
+	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/extension"
+)
+
+// closeWait is how long the session's close waits for the peers' runs
+// and tasks to end.
+const closeWait = 4 * time.Second
+
+// ending is how a session's created peers end with it.
+type ending struct {
+	// stop ends every run of every peer when the session closes; end
+	// cancels it.
+	stop context.Context
+	end  context.CancelFunc
+
+	endMu sync.Mutex
+	// closing says the session is closing: no peer is created, no
+	// message sent and no run started.
+	closing bool
+	// runs counts the peers' runs going, each from its record to its
+	// release.
+	runs sync.WaitGroup
+	// mirrors are the main agent's tasks that mirror a conversation's
+	// held task, or run a background message, while they run; cut are
+	// the background messages' that ended cancelled, which the close
+	// reads for the ones it cut (tellClosed).
+	mirrors map[*mirror]struct{}
+	cut     []*mirror
+}
+
+// mirror is one task of the main agent's that mirrors a conversation's
+// held A2A task, or runs a background message to it (owned).
+type mirror struct {
+	peer, label string
+	task        agenttool.Task
+	// owned says the task is the main agent's own, a background
+	// message's: the agent ends it at the close and writes its end.
+	owned bool
+	// call is the peer_send call that started the task.
+	call string
+	// kept says the task outlives the session (peer.outlives): the
+	// close leaves it to its peer.
+	kept bool
+	// rec is the context of the peer_send call that handed the task
+	// back, without its cancellation: where the task's records go.
+	rec     context.Context
+	started time.Time
+}
+
+// newCreated is the created peers of the session env is, ending with it.
+func newCreated(env extension.Env, sub agents.Options) *peerSet {
+	c := &peerSet{env: env, sub: sub, peers: map[string]*peer{}, lost: map[string]string{}, reserved: map[string]bool{}}
+	c.stop, c.end = context.WithCancel(context.Background())
+	env.OnClose(c.close)
+	// Gap three: the main agent's background note lists each mirrored
+	// task as one item (peers_moving.go).
+	env.InMotion(c.moving)
+	return c
+}
+
+// ended is the error a peer_create or peer_send gets once the session
+// is closing, and nil before.
+func (c *peerSet) ended() error {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	if c.closing {
+		return errors.New("the session is closing: its peers have ended")
+	}
+	return nil
+}
+
+// run counts one run of a peer's, refused once the session is closing;
+// release ends the count.
+func (c *peerSet) run() (release func(), err error) {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	if c.closing {
+		return nil, errors.New("the session is closing: its peers have ended")
+	}
+	c.runs.Add(1)
+	return c.runs.Done, nil
+}
+
+// mirror notes that t, of the peer_send call ctx is of, mirrors the
+// held task of the conversation label of peer, or runs a background
+// message to it (owned); forget forgets it when it ended.
+func (c *peerSet) mirror(ctx context.Context, p *peer, label string, t agenttool.Task, owned bool) *mirror {
+	call, _ := agenttool.CallFrom(ctx)
+	m := &mirror{peer: p.name, label: label, kept: p.outlives && !owned, owned: owned, call: call.ID,
+		task: t, rec: context.WithoutCancel(ctx), started: time.Now()}
+	c.endMu.Lock()
+	if c.mirrors == nil {
+		c.mirrors = map[*mirror]struct{}{}
+	}
+	c.mirrors[m] = struct{}{}
+	c.endMu.Unlock()
+	return m
+}
+
+// forget forgets m, which ended; cut says it ended cancelled, which the
+// close may have done.
+func (c *peerSet) forget(m *mirror, cut bool) {
+	if m == nil {
+		return
+	}
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	delete(c.mirrors, m)
+	if cut && m.owned && len(c.cut) < 64 {
+		c.cut = append(c.cut, m)
+	}
+}
+
+// mirrored are the mirrors still running.
+func (c *peerSet) mirrored() []*mirror {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	out := make([]*mirror, 0, len(c.mirrors))
+	for m := range c.mirrors {
+		out = append(out, m)
+	}
+	return out
+}
+
+// close is the session's close hook. The session has closed its agent's
+// tasks by now (agentturn's CloseTasks), which lets go of a mirrored
+// task without ending it, as a task of another owner's that may outlive
+// the process: a created peer's cannot, so its end is this hook's to
+// make and to record. Each mirrored task is cancelled, which sends the
+// peer tasks/cancel as task_cancel does; every run still going is cut by
+// the stop context; and when the peer's task has ended the mirror's
+// ended record is written beside the peer_send call that started it,
+// "cancelled: session closed", so a resumed session reads it as ended
+// and not as lost.
+func (c *peerSet) close() {
+	c.endMu.Lock()
+	c.closing = true
+	c.endMu.Unlock()
+	// A task that outlives the session is its peer's: the session let go
+	// of it without ending it, and a resumed session finds it again. A
+	// background message's is the agent's own, which CloseTasks ended.
+	mirrors := slices.DeleteFunc(c.mirrored(), func(m *mirror) bool { return m.kept || m.owned })
+	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
+	for _, m := range mirrors {
+		_ = m.task.Cancel(ctx)
+	}
+	c.end()
+	done := make(chan struct{})
+	go func() {
+		c.runs.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		c.env.Log("created peers: runs still going %v after the session's close asked them to end", closeWait)
+	}
+	for _, m := range mirrors {
+		select {
+		case <-m.task.Done():
+		case <-ctx.Done():
+			c.env.Log("peer %s: the task %s of its conversation %s had not ended when the session closed", m.peer, m.task.ID(), m.label)
+		}
+		if err := agenttool.BackgroundEnd(m.rec, agenttool.BackgroundKindTask, m.task.ID(), "cancelled: "+agentturn.CancelReasonSessionClosed); err != nil {
+			c.env.Log("peer %s: recording the end of the task %s: %v", m.peer, m.task.ID(), err)
+		}
+		c.tellClosed(m)
+	}
+	c.endMu.Lock()
+	cut := c.cut
+	c.cut = nil
+	c.endMu.Unlock()
+	for _, m := range cut {
+		if st, err := m.task.State(ctx); err == nil && st.Status == agenttool.TaskCancelled && strings.Contains(st.Message, agentturn.CancelReasonSessionClosed) {
+			c.tellClosed(m)
+		}
+	}
+}
+
+// tellClosed queues, for the resumed session's first run, that the task
+// m ended when the session closed: the ended record says so, and no
+// late result is delivered at a close (agentturn's CloseTasks), so the
+// model's transcript would still say an answer will follow. The session
+// takes a delivery until its close hooks have run, and writes it on the
+// record as a queued input, which a resumed session's next run takes
+// first (extension.Env.Deliver).
+func (c *peerSet) tellClosed(m *mirror) {
+	what := "task"
+	if m.owned {
+		what = "background message"
+	}
+	err := c.env.Deliver(extension.Delivery{
+		Trigger: agentturn.CalleeTrigger(m.call, m.task.ID()),
+		Header: fmt.Sprintf("The %s of the conversation %s of the peer %s (call %s, task %s) ended when the session closed, and its answer was not delivered. %s.",
+			what, m.label, m.peer, m.call, m.task.ID(), kept),
+		Payload: "cancelled: " + agentturn.CancelReasonSessionClosed,
+	})
+	if err != nil {
+		c.env.Log("peer %s: telling the next session that the task %s of its conversation %s ended at the close: %v", m.peer, m.task.ID(), m.label, err)
+	}
+}
+
+// record is the executor's RecorderFor: each conversation of a created
+// peer is a subsession of the main session, linked by the spawn ID that
+// is its context ID. The first task starts the child; a later one, each
+// with an agent of its own seeded from the executor's conversation
+// store, continues it. A session that records nothing runs the peer
+// unrecorded. The run is counted and its context ends with the session
+// (close).
+func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent) (context.Context, func(), error) {
+	kit := p.c.env.Kit()
+	if kit == nil {
+		return nil, nil, errors.New("the session is not built")
+	}
+	release, err := p.c.run()
+	if err != nil {
+		return nil, nil, err
+	}
+	cctx, err := kit.ContinueChild(ctx, contextID)
+	if errors.Is(err, session.ErrNoSpawn) {
+		cctx, err = kit.StartChild(ctx, contextID)
+	}
+	detach := func() {}
+	switch {
+	case errors.Is(err, agentkit.ErrNoChildRecorder):
+		cctx = ctx
+	case err != nil:
+		release()
+		return nil, nil, err
+	default:
+		detach = kit.AttachChild(a)
+	}
+	// What the run starts in the background is the conversation's, not
+	// the main agent's (peers_moving.go).
+	rctx, cancel := context.WithCancel(extension.WithOwner(cctx, contextID))
+	unhook := context.AfterFunc(p.c.stop, cancel)
+	if p.stop != nil {
+		// An unnamed peer's runs end with the peer too (peers_unnamed.go).
+		own := context.AfterFunc(p.stop, cancel)
+		session := unhook
+		unhook = func() bool { own(); return session() }
+	}
+	return rctx, func() {
+		unhook()
+		cancel()
+		detach()
+		release()
+	}, nil
+}

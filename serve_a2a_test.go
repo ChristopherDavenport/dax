@@ -24,6 +24,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/front/control"
+	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
@@ -1362,11 +1363,11 @@ func TestADaxCallsAServedDax(t *testing.T) {
 	s := startServeFront(t, &steps{}, policy.Rules{}, nil, func(f *serveFront) { f.a2a, f.a2aDir = true, t.TempDir() })
 	t.Setenv("BUILDER_TOKEN", s.a2aToken())
 	through := "http://" + tunnel(t, strings.TrimPrefix(s.url, "http://"))
-	callerModel := &steps{parent: [][2]string{{"builder", `{"input":"build it"}`}}}
+	callerModel := &steps{parent: [][2]string{{daxa2a.SendTool, `{"peer":"builder","input":"build it"}`}}}
 	caller, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: callerModel, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
-		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
 			{Name: "builder", URL: through, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
 		}})},
@@ -1375,7 +1376,7 @@ func TestADaxCallsAServedDax(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { caller.Close() })
-	if !slices.ContainsFunc(caller.Tools(), func(o agentkit.ToolOrigin) bool { return o.Name == "builder" }) {
+	if !slices.ContainsFunc(caller.Tools(), func(o agentkit.ToolOrigin) bool { return o.Name == daxa2a.SendTool }) {
 		t.Fatalf("the served dax is not offered: %v", caller.Tools())
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -1441,9 +1442,9 @@ func TestADaxAnswersAServedDaxsEscalatedCall(t *testing.T) {
 			})
 			t.Setenv("BUILDER_TOKEN", s.a2aToken())
 			caller, err := agent.New(t.Context(), agent.Options{
-				Model: "scripted", Streamer: &steps{parent: [][2]string{{"builder", `{"input":"make it"}`}}}, Dir: t.TempDir(), UserDir: t.TempDir(),
+				Model: "scripted", Streamer: &steps{parent: [][2]string{{daxa2a.SendTool, `{"peer":"builder","input":"make it"}`}}}, Dir: t.TempDir(), UserDir: t.TempDir(),
 				Store:  agentsession.NewMemoryStore(),
-				Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+				Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 				Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
 					{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN"},
 				}})},
@@ -1512,17 +1513,21 @@ func TestADaxAnswersAServedDaxsEscalatedCall(t *testing.T) {
 }
 
 // An escalated call nobody answers (the person cancels the question)
-// is refused on the remote's task, and the person is not asked it again
-// as a text question, which could not approve it (#83's review, L4).
-func TestAnEscalatedCallNobodyAnswersIsRefused(t *testing.T) {
+// is refused by nobody in the person's place: the caller's call ends
+// naming the call the remote waits on, as a task's does, the remote's
+// task is given up, so the call never runs, and the person is not asked
+// it again as a text question, which could not approve it (#83's
+// review, L4). Before, dax refused the call with a note and the remote
+// went on, so the caller's model could read a success nobody approved.
+func TestAnEscalatedCallNobodyAnswersEndsTheCallNamingIt(t *testing.T) {
 	s := startServeFront(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, nil, func(f *serveFront) {
 		f.a2a, f.a2aEscalate, f.a2aDir = true, true, t.TempDir()
 	})
 	t.Setenv("BUILDER_TOKEN", s.a2aToken())
 	caller, err := agent.New(t.Context(), agent.Options{
-		Model: "scripted", Streamer: &steps{parent: [][2]string{{"builder", `{"input":"make it"}`}}}, Dir: t.TempDir(), UserDir: t.TempDir(),
+		Model: "scripted", Streamer: &steps{parent: [][2]string{{daxa2a.SendTool, `{"peer":"builder","input":"make it"}`}}}, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
-		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
 			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN"},
 		}})},
@@ -1538,11 +1543,21 @@ func TestAnEscalatedCallNobodyAnswersIsRefused(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if _, err := agent.Drive(ctx, caller, agent.Rules{Reply: reply}, openresponses.UserText("go")); err != nil {
+	end, err := agent.Drive(ctx, caller, agent.Rules{Reply: reply}, openresponses.UserText("go"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(asked) != 1 {
 		t.Errorf("the caller's person was asked %d times, want once:\n%s", len(asked), strings.Join(asked, "\n"))
+	}
+	var out string
+	for _, it := range end.Items {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			out = o.Output.Text
+		}
+	}
+	if !strings.Contains(out, "needs input before it can finish") || !strings.Contains(out, "bash(") {
+		t.Errorf("the caller's call read %q, want it to end naming the call the remote waits on", out)
 	}
 	if _, err := os.Stat(filepath.Join(s.rig.dir, "PEER")); err == nil {
 		t.Error("the call nobody answered ran")
@@ -1562,8 +1577,9 @@ func TestAnEscalatedCallNobodyAnswersIsRefused(t *testing.T) {
 		}
 		got = append(got, decisions(sess)...)
 	}
-	if !slices.ContainsFunc(got, func(d string) bool { return strings.Contains(d, "refused this call") }) {
-		t.Errorf("the served side's decisions %q, want the call refused by the caller", got)
+	t.Logf("the served side's decisions: %q", got)
+	if slices.ContainsFunc(got, func(d string) bool { return strings.Contains(d, "refused this call") }) {
+		t.Errorf("the served side's decisions %q: the call was refused in the person's place", got)
 	}
 }
 
@@ -1624,7 +1640,73 @@ func TestAnA2ATaskWaitsForTheTasksItsRunStarted(t *testing.T) {
 	}
 }
 
-// callsBuilder calls the peer "builder" on the prompt "go" and answers
+// A caller's message naming a task the served dax holds working, for
+// the background work its run set going, is delivered into that task:
+// the agent reads it before its next answer, and the task goes on to
+// its end. Before, the message was refused as the conversation's task
+// in flight.
+func TestAMessageNamingAWorkingA2ATaskIsDeliveredIntoIt(t *testing.T) {
+	m := &backgroundThenEnd{command: "sleep 3; echo DONE-P"}
+	rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = m }, nil, false)
+	s := serveA2A(t, rig, false, t.TempDir())
+	c := s.client(aliceToken)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	res, err := c.SendMessage(ctx, &a2a.MessageSendParams{Message: say("c1", "go"), Config: &a2a.MessageSendConfig{Blocking: new(bool)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, ok := res.(*a2a.Task)
+	if !ok {
+		t.Fatalf("the answer is a %T, want a task", res)
+	}
+	// The task is held once the agent has started its command and ended
+	// its turn: its second model request.
+	for {
+		m.mu.Lock()
+		n := len(m.saw)
+		m.mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the agent never ended its first turn")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if _, err := a2atool.Steer(ctx, c, a2atool.TaskInfo{TaskID: task.ID, ContextID: task.ContextID}, a2a.TextPart{Text: "also PINEAPPLE"}); err != nil {
+		t.Fatalf("a message naming the working task: %v", err)
+	}
+	for {
+		got, err := c.GetTask(ctx, &a2a.TaskQueryParams{ID: task.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status.State.Terminal() {
+			if got.Status.State != a2a.TaskStateCompleted {
+				t.Fatalf("the task ended %s, want completed", got.Status.State)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the task did not end")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	m.mu.Lock()
+	saw := slices.Clone(m.saw)
+	m.mu.Unlock()
+	if !slices.Contains(saw, "also PINEAPPLE") {
+		t.Errorf("the agent's requests ended on %q, want one on the message delivered into the task", saw)
+	}
+	if !m.sawLate() {
+		t.Errorf("the task ended without the command's late result: %q", saw)
+	}
+}
+
+// callsBuilder sends "go" to the peer "builder" on the prompt "go" and answers
 // anything else, a call's output or a late result, with "caller saw: "
 // and what it read.
 type callsBuilder struct{}
@@ -1635,11 +1717,11 @@ func (callsBuilder) CreateStream(_ context.Context, req openresponses.Request, s
 	switch it := req.Input[len(req.Input)-1].(type) {
 	case *openresponses.Message:
 		if text = it.Text(); text == "go" {
-			call, err := em.FunctionCall("", "builder")
+			call, err := em.FunctionCall("", daxa2a.SendTool)
 			if err != nil {
 				return err
 			}
-			if err := call.Arguments(`{"input":"go"}`); err != nil {
+			if err := call.Arguments(`{"peer":"builder","input":"go"}`); err != nil {
 				return err
 			}
 			if err := call.Close(); err != nil {
@@ -1677,7 +1759,7 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 	caller, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: callsBuilder{}, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
-		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
 			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
 		}})},
@@ -1732,7 +1814,7 @@ func TestAResumedSessionFindsAPeersHeldTaskAgain(t *testing.T) {
 	o := agent.Options{
 		Model: "scripted", Streamer: callsBuilder{}, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
-		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"builder"}}},
+		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
 			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
 		}})},

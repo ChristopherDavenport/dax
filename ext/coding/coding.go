@@ -69,7 +69,9 @@ func New(maxRead int64) extension.Extension {
 			}
 			if e.InMotion != nil {
 				l := &tool.ProcessList{}
-				proc = append(proc, tool.WithList(l))
+				// A process a created peer's call started is the peer's
+				// (extension.WithOwner), and is listed as such.
+				proc = append(proc, tool.WithList(l), tool.WithOwner(extension.OwnerFrom))
 				e.InMotion(running(l))
 			}
 			return tool.BuiltinsWith(e.Files, maxRead, proc)
@@ -117,7 +119,7 @@ func running(l *tool.ProcessList) func() []extension.Moving {
 	return func() []extension.Moving {
 		var out []extension.Moving
 		for _, p := range l.Running() {
-			out = append(out, extension.Moving{Kind: "process", ID: strconv.Itoa(p.ID), What: p.Command, Started: p.Started, State: "running", Task: p.Task})
+			out = append(out, extension.Moving{Kind: "process", ID: strconv.Itoa(p.ID), What: p.Command, Started: p.Started, State: "running", Task: p.Task, Owner: p.Owner})
 		}
 		return out
 	}

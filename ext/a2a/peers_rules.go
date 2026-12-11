@@ -1,0 +1,139 @@
+package a2a
+
+// What peer_create and peer_send take and who may call them: the model
+// claim of a created peer, the limits of its definition, the runs that
+// may not create or send, and the line that tells the user of a rule
+// that names a configured peer's tool of before v0.0.71.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/ChristopherDavenport/agentpolicy"
+	"github.com/ChristopherDavenport/agenttool"
+
+	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/extension"
+)
+
+// ModelCall is the call a peer_create naming a model other than the
+// session's two is decided as, beside the call itself: its one argument
+// is model, the id, which a rule's specifier matches as a glob
+// (peer_model(claude-opus-*)). It is dax-a2a's own name, as task_model
+// is dax-agents': a claim names only its own extension's tools, so a
+// user's task_model(...) allow does not cover a peer, nor peer_model(...)
+// a task.
+const ModelCall = "peer_model"
+
+// modelField is the argument peer_create names the model in.
+const modelField = "model"
+
+// The limits of a created peer.
+const (
+	maxPeerDescription = 200
+	maxInstructions    = 32 << 10
+	maxCreated         = 16
+)
+
+// createFacts is the claim of a peer_create call: the call itself and,
+// when it names a model that is not one of the session's two, a
+// ModelCall of that id, asked about as task's task_model is, since it
+// can raise what the session spends. A key that is model in another
+// case is refused (agents.ModelOf), and the tool refuses it again.
+func (c *peerSet) createFacts(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
+	id, err := agents.ModelOf(args)
+	if err != nil {
+		return agenttool.Facts{}, err
+	}
+	if c.sub.Configured(c.env, id) {
+		return agenttool.Facts{}, nil
+	}
+	margs, err := json.Marshal(map[string]string{modelField: id})
+	if err != nil {
+		return agenttool.Facts{}, err
+	}
+	return agenttool.Facts{Calls: []agenttool.FactCall{
+		{Args: args},
+		{Tool: ModelCall, Args: margs, Text: "run a peer on model " + id},
+	}}, nil
+}
+
+// checkDefinition refuses a definition past the limits.
+func checkDefinition(a createArgs) error {
+	switch d := strings.TrimSpace(a.Description); {
+	case d == "":
+		return errors.New("description: say in a line what the peer is for")
+	case strings.ContainsAny(d, "\r\n"):
+		return errors.New("description: one line; put the rest in instructions")
+	case len(d) > maxPeerDescription:
+		return fmt.Errorf("description: %d bytes, at most %d; put the rest in instructions", len(d), maxPeerDescription)
+	}
+	if len(a.Instructions) > maxInstructions {
+		return fmt.Errorf("instructions: %d bytes, at most %d", len(a.Instructions), maxInstructions)
+	}
+	return nil
+}
+
+// mainOnly refuses tool in a run that is not the session's main
+// conversation: an A2A caller's, a peer's own (its runs carry the
+// conversation as their owner, peers_end.go's record), a sub-agent's or
+// a fork's (agents.Nested). peer_create and peer_send are the main
+// conversation's: a created peer lasts for the session, a conversation
+// is one sequence the session keeps, and a held or background task is
+// mirrored by a task of the main agent's, which no child has.
+func (c *peerSet) mainOnly(ctx context.Context, tool string) error {
+	const why = "peers are the session's main conversation's to create and converse with"
+	if _, caller := c.env.Caller(ctx); caller {
+		return fmt.Errorf("%s is refused to an A2A caller's conversation: %s", tool, why)
+	}
+	if extension.OwnerFrom(ctx) != "" {
+		return fmt.Errorf("%s is refused in a peer's own run: %s; say in your answer what you need of another peer", tool, why)
+	}
+	if agents.Nested(ctx) {
+		return fmt.Errorf("%s is refused to a sub-agent and a fork: %s; say in your answer what to send or create", tool, why)
+	}
+	return nil
+}
+
+// created counts the created peers. The caller holds c.mu.
+func (c *peerSet) created() int {
+	n := 0
+	for _, p := range c.peers {
+		if !p.outlives {
+			n++
+		}
+	}
+	return n
+}
+
+// withModelMatcher adds to ms how a rule's specifier matches a ModelCall: a
+// glob over the id.
+func withModelMatcher(ms map[string]agentpolicy.ToolMatcher) map[string]agentpolicy.ToolMatcher {
+	ms[ModelCall] = agentpolicy.ToolMatcher{Match: agentpolicy.GlobMatcher(modelField)}
+	return ms
+}
+
+// staleRules logs, once at the session's start, each rule of the user's
+// or the project's that names a configured peer's own tool, which each
+// peer was until v0.0.71: the rule text is the peer's name, or the name
+// with a specifier. Nothing has that name now, so the rule matches
+// nothing and the peer asks with no word of why. It only says so: what
+// a call gets is the policy's to decide.
+func staleRules(env extension.Env, names []string) {
+	for _, r := range env.Rules() {
+		for _, n := range names {
+			if r.Text != n && !strings.HasPrefix(r.Text, n+"(") {
+				continue
+			}
+			where := r.Layer
+			if r.Path != "" {
+				where += ", " + r.Path
+			}
+			env.Log("[%s rule %q (%s) names the tool the peer %s was before v0.0.71, which no longer exists, so it matches nothing: write %s(%s) instead]",
+				r.Effect, r.Text, where, n, PeerCall, n)
+		}
+	}
+}

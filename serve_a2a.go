@@ -119,6 +119,11 @@ func newA2APeers(sess *agent.Session, o a2aOptions) (*a2aPeers, error) {
 			Principal: authn.New(o.tokens).Principal,
 		}),
 		fronta2a.WithRecorderFor(p.recorderFor),
+		// A caller's message that names a task still working, held for
+		// the background work its run set going, is delivered into that
+		// task, as a message to a created peer's working conversation is,
+		// rather than refused as the conversation's task in flight.
+		fronta2a.WithDeliverWhileBusy(),
 	}
 	if o.escalate {
 		opts = append(opts, fronta2a.WithEscalation())

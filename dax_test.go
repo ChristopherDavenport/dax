@@ -104,20 +104,22 @@ func TestTheProgramsExtensionsFollowDaxsLessThoseLeftOut(t *testing.T) {
 	}
 }
 
-// dax-a2a is always one of dax's, offering a tool per peer the settings
-// name and nothing without them, and can be left out like the others.
+// dax-a2a is always one of dax's: it offers the peer tools with or
+// without a peer in the settings, never a tool per peer, and can be left
+// out like the others.
 func TestDaxA2AIsADefault(t *testing.T) {
 	var p program
+	owns := []string{a2a.CreateTool, a2a.SendTool, a2a.ListTool, a2a.PeerCall, a2a.ModelCall}
 	exts, err := p.selected(choice{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	i := slices.IndexFunc(exts, func(e extension.Extension) bool { return e.Name == a2a.Name })
-	if i < 0 || exts[i].Kit != nil || exts[i].Owns != nil {
-		t.Fatalf("extensions %v: want dax-a2a offering nothing", exts)
+	if i < 0 || exts[i].Kit == nil || !slices.Equal(exts[i].Owns, owns) {
+		t.Fatalf("extensions %v: want dax-a2a offering the peer tools", exts)
 	}
 	exts, _ = p.selected(choice{Peers: []a2a.Remote{{Name: "reviewer", URL: "https://r.example"}}})
-	if i = slices.IndexFunc(exts, func(e extension.Extension) bool { return e.Name == a2a.Name }); i < 0 || !slices.Equal(exts[i].Owns, []string{"reviewer"}) {
+	if i = slices.IndexFunc(exts, func(e extension.Extension) bool { return e.Name == a2a.Name }); i < 0 || !slices.Equal(exts[i].Owns, owns) {
 		t.Fatalf("with a peer: %+v", exts)
 	}
 	WithoutExtension(a2a.Name)(&p)
@@ -227,6 +229,9 @@ func TestTheFrontsClassifyDaxsTools(t *testing.T) {
 		{"tool_search", toolview.Harness},
 		{"exit_plan_mode", toolview.Harness},
 		{"peer", toolview.Harness},
+		{"peer_create", toolview.Harness},
+		{"peer_send", toolview.Harness},
+		{"peers", toolview.Harness},
 		{"read_output", toolview.Harness},
 		{"mcp__github__search", toolview.Unknown},
 	} {

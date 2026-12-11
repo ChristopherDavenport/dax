@@ -50,7 +50,7 @@ func peerTool(t *testing.T) agenttool.Tool {
 // tools/a2a wrote.
 func TestAPeersCallShowsItsRequestAndAnswer(t *testing.T) {
 	rs := Peers("painter", "reviewer")
-	if rs["painter"] == nil || rs["reviewer"] == nil || len(rs) != 2 {
+	if rs["painter"] == nil || rs["reviewer"] == nil || len(rs) != 5 {
 		t.Fatalf("renderers %v", rs)
 	}
 	r := rs["painter"]

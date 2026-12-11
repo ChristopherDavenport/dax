@@ -1,25 +1,29 @@
-// Package a2a is dax-a2a, the extension that offers the user's A2A
-// peers as tools: each agent named in the user's config is one tool,
-// agentturn's tools/a2a over a client of the agent's card, so a call
-// sends the model's request to the remote agent as one task and returns
-// its answer. It is built only from what package extension offers any
-// extension.
+// Package a2a is dax-a2a, the extension that offers the session's peers:
+// agents it converses with over A2A. A peer is one the user's config
+// names, served elsewhere, or one the main agent creates during the
+// session (peer_create), served in this process. Establishing the two
+// differs; conversing is the same: peer_send sends a message to a peer
+// by name, in a conversation the peer keeps between messages, through
+// agentturn's tools/a2a, and peers lists them. It is built only from
+// what package extension offers any extension.
 //
-// A peer's tool is control, not execution: it is added through the
-// kit (Owns), so it runs where the session does, with the user's
+// The peer tools are control, not execution: they are added through
+// the kit (Owns), so they run where the session does, with the user's
 // environment and the session's questions, and never in an executor,
-// which reads no config. It offers nothing when no peer is configured.
+// which reads no config.
 //
-// The relation decides what an abandoned call does. A subsession's task
-// (the default) is the call's own work: when the call is given up, an
-// abort say, tools/a2a sends tasks/cancel and returns without waiting.
-// A peer's task outlives the call and is never cancelled. A remote
-// agent's question during a call is put to whoever answers the
-// session's questions, as a tool's own question is; with nobody to
+// A configured peer's relation decides what an abandoned call does. A
+// subsession's task (the default) is the call's own work: when the call
+// is given up, an abort say, tools/a2a sends tasks/cancel and returns
+// without waiting. A peer's task outlives the call and is never
+// cancelled. A peer's question during a call is put to whoever answers
+// the session's questions, as a tool's own question is; with nobody to
 // answer, the call ends with the question for the model.
 //
-// Nothing is allowed by a shipped rule: every call asks unless the
-// user's config allows the peer by name.
+// The shipped rules allow the three tools and ask about a message to a
+// configured peer (PeerCall), which the user's config allows by the
+// peer's name: peer(staging). A created peer acts under the session's
+// policy, call by call, so a message to it asks nothing more.
 package a2a
 
 import (
@@ -32,6 +36,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,7 +54,9 @@ import (
 	"github.com/a2aproject/a2a-go/a2aclient"
 	"github.com/a2aproject/a2a-go/a2aclient/agentcard"
 
+	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/toolrender"
 )
 
@@ -75,8 +82,8 @@ const DefaultCardTimeout = 5 * time.Second
 // A Remote is one A2A agent the model may call, as the user's config
 // names it.
 type Remote struct {
-	// Name is the tool's name, which the model calls and a rule names.
-	// The card's own name never replaces it.
+	// Name is the peer's name, which peer_send's peer argument and a
+	// rule, peer(<name>), name. The card's own name never replaces it.
 	Name string
 	// URL is where the agent's card is: the agent's base URL, the card
 	// read from /.well-known/agent-card.json below it. https, or http to
@@ -92,10 +99,14 @@ type Remote struct {
 
 // Options configure dax-a2a.
 type Options struct {
-	// Remotes are the agents offered, one tool each, in this order.
+	// Remotes are the configured peers, addressed through peer_send by
+	// their names; a name is given once.
 	Remotes []Remote
 	// CardTimeout bounds each card's fetch; zero is DefaultCardTimeout.
 	CardTimeout time.Duration
+	// Subagent is dax-agents' options, which a created peer's model is
+	// resolved under as a task's is.
+	Subagent agents.Options
 
 	// transport carries the clients' requests; nil is
 	// http.DefaultTransport. Only this package's tests set it, to trust
@@ -160,33 +171,71 @@ func loopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// New is dax-a2a over the remotes in o. It owns a tool per remote and
-// ships no rule, so each call asks unless the user allows it. When the
-// session starts, each remote's card is fetched, within o.CardTimeout;
-// a remote whose card cannot be fetched, or whose token variable is not
-// set, is not offered, and the session says why once.
+// guide is the main agent's guide to its peers: when a peer is the
+// tool and when a task is, and how a conversation is carried on. The
+// tools' descriptions say how each works. It is the main agent's alone:
+// a sub-agent's and a created peer's prompt leave it out (dax-agents'
+// ownInstructions).
+const guide = "Peers are agents you hold a conversation with; use one for an agent you will come back to, such as a reviewer you send each revision to or a worker you redirect, and " + taskTool + " for work you can brief once and want one answer from.\n" +
+	"- A message to a conversation that is still working is delivered into that work.\n" +
+	"- When a peer asks you a question, your next message to it is the answer.\n" +
+	"- Name the conversation when you keep several with one peer; left out, it is " + DefaultConversation + "."
+
+// taskTool is dax-agents' sub-agent tool, which the guide compares a
+// peer with.
+const taskTool = "task"
+
+// New is dax-a2a over the remotes in o. It owns the peer tools
+// (peer_create, peer_send, peers) and the call a message to a
+// configured peer claims (PeerCall). Its rules allow the three tools,
+// since none does anything the policy does not decide again: each call
+// a created peer makes is decided by the session's policy, and a
+// message to a configured peer claims PeerCall, which the rules ask
+// about and a user's rule allows by the peer's name, peer(staging).
+//
+// When the session starts, each remote's card is fetched, within
+// o.CardTimeout; a remote whose card cannot be fetched, or whose token
+// variable is not set, is no peer of the session: the session says why
+// once, and a message to it is refused with the reason.
+//
+// No remote is a tool of its own. The renderers and origins of the
+// tools they were until v0.0.70, one a remote by its name, are kept so
+// that a session recorded then still draws.
 func New(o Options) extension.Extension {
 	e := extension.Extension{Name: Name}
-	if len(o.Remotes) == 0 {
-		return e
-	}
 	names := make([]string, len(o.Remotes))
 	for i, r := range o.Remotes {
 		names[i] = r.Name
 	}
-	e.Owns = names
+	e.Owns = append(peerTools(), PeerCall, ModelCall)
+	e.Policy = policy.Rules{Allow: peerTools(), Ask: []string{PeerCall, ModelCall}}
+	e.Matchers = extension.FixedMatchers(withModelMatcher(peerMatchers()))
+	// A user's allow of a peer by name, or of a created peer's model by
+	// id, is how the ask is lifted.
+	e.Lifts = []string{PeerCall, ModelCall}
+	// A fork may list the peers. It may not send or create: a
+	// conversation is one sequence the session keeps, and a fork's
+	// message would enter it unseen by the main conversation, under a
+	// task (held or background) no fork keeps (peers_rules.go mainOnly).
+	e.ForkTools = []string{ListTool}
 	for _, r := range o.Remotes {
 		if r.TokenEnv != "" {
 			e.Secrets = append(e.Secrets, r.TokenEnv)
 		}
 	}
+	e.Instructions = guide
 	e.Renderers = func(string) toolview.Renderers { return toolrender.Peers(names...) }
-	e.Origins = extension.Harness(names...)
+	e.Origins = extension.Harness(append(slices.Clone(names), peerTools()...)...)
 	e.Kit = func(env extension.Env) ([]agentkit.Option, error) {
+		seen := map[string]bool{}
 		for _, r := range o.Remotes {
 			if err := r.Check(); err != nil {
 				return nil, fmt.Errorf("%s: %w", Name, err)
 			}
+			if seen[r.Name] {
+				return nil, fmt.Errorf("%s: peer %s is configured twice; a peer's name is how it is addressed", Name, r.Name)
+			}
+			seen[r.Name] = true
 		}
 		timeout := o.CardTimeout
 		if timeout <= 0 {
@@ -194,44 +243,48 @@ func New(o Options) extension.Extension {
 		}
 		// The cards are fetched at once; what each found is said in
 		// the config's order.
-		tools := make([]agenttool.Tool, len(o.Remotes))
+		links := make([]link, len(o.Remotes))
 		errs := make([]error, len(o.Remotes))
 		var wg sync.WaitGroup
 		for i, r := range o.Remotes {
-			wg.Go(func() { tools[i], errs[i] = connect(context.Background(), r, timeout, o.transport) })
+			wg.Go(func() { links[i], errs[i] = connect(context.Background(), r, timeout, o.transport) })
 		}
 		wg.Wait()
-		var offered []agenttool.Tool
-		for i, t := range tools {
+		// A rule naming a peer's tool of before v0.0.71 says so.
+		staleRules(env, names)
+		c := newCreated(env, o.Subagent)
+		for i, r := range o.Remotes {
 			if errs[i] != nil {
-				env.Log("[peer %s not offered: %v]", o.Remotes[i].Name, errs[i])
+				env.Log("[peer %s not offered: %v]", r.Name, errs[i])
+				c.absent(r, errs[i])
 				continue
 			}
-			offered = append(offered, t)
+			c.configure(r, links[i])
 		}
-		if len(offered) == 0 {
-			return nil, nil
+		offered, err := c.tools(len(o.Remotes) > 0)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", Name, err)
 		}
 		return []agentkit.Option{agentkit.WithTools(offered...)}, nil
 	}
 	return e
 }
 
-// connect fetches r's card and builds its tool over a client of the
+// connect fetches r's card and builds a client of the
 // card's JSON-RPC endpoint, which must be at r's origin: the card, not
 // the user, names it, so a card that sends the work elsewhere (another
 // host, a port on this machine) is refused here and the peer is not
 // offered. The client sends the token, refuses a redirect to another
 // origin, and tells each call the endpoint it reached
 // (ObserveEndpoint).
-func connect(ctx context.Context, r Remote, timeout time.Duration, rt http.RoundTripper) (agenttool.Tool, error) {
+func connect(ctx context.Context, r Remote, timeout time.Duration, rt http.RoundTripper) (link, error) {
 	if rt == nil {
 		rt = http.DefaultTransport
 	}
 	token := ""
 	if r.TokenEnv != "" {
 		if token = os.Getenv(r.TokenEnv); token == "" {
-			return nil, fmt.Errorf("$%s, its token_env, is not set", r.TokenEnv)
+			return link{}, fmt.Errorf("$%s, its token_env, is not set", r.TokenEnv)
 		}
 	}
 	base, _ := url.Parse(r.URL) // checked
@@ -245,44 +298,32 @@ func connect(ctx context.Context, r Remote, timeout time.Duration, rt http.Round
 	cardClient := &http.Client{Timeout: timeout, CheckRedirect: g.redirect, Transport: limitBody{rt: rt, n: maxCardBytes}}
 	card, err := agentcard.NewResolver(cardClient).Resolve(ctx, r.URL, ropts...)
 	if err != nil {
-		return nil, fmt.Errorf("its agent card: %w", err)
+		return link{}, fmt.Errorf("its agent card: %w", err)
 	}
 	endpoint, ok := jsonRPCEndpoint(card)
 	if !ok {
-		return nil, errors.New("its agent card names no JSON-RPC endpoint")
+		return link{}, errors.New("its agent card names no JSON-RPC endpoint")
 	}
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" || origin(u) != g.origin || checkURL(endpointOf(u)) != nil {
-		return nil, fmt.Errorf("its agent card names the endpoint %q, which is not at %s", endpoint, g.origin)
+		return link{}, fmt.Errorf("its agent card names the endpoint %q, which is not at %s", endpoint, g.origin)
 	}
 	// The client is built over the one endpoint checked, whatever else
 	// the card lists.
 	one := *card
 	one.URL, one.PreferredTransport, one.AdditionalInterfaces = endpoint, a2a.TransportProtocolJSONRPC, nil
+	// The configured name is the peer's, in a question about one of its
+	// calls as everywhere else.
+	one.Name = r.Name
 	// The JSON-RPC client has no deadline of its own: a task runs as
 	// long as its call does, and an abort ends the call.
 	client, err := a2aclient.NewFromCard(ctx, &one,
 		a2aclient.WithJSONRPCTransport(&http.Client{CheckRedirect: g.redirect, Transport: rt}),
 		a2aclient.WithInterceptors(g, a2atool.ObserveEndpoint()))
 	if err != nil {
-		return nil, fmt.Errorf("its agent card: %w", err)
+		return link{}, fmt.Errorf("its agent card: %w", err)
 	}
-	opts := []a2atool.Option{
-		a2atool.WithName(r.Name),
-		a2atool.WithDescription(describe(r, card)),
-		// A call the remote's policy escalates (front/a2a's escalated
-		// calls) is put to the person as the call it is, naming the
-		// remote, and answered on the same task with an approval and
-		// its note (#83); who decided is not sent (WithSendBy), since
-		// a remote that does not take it refuses the approval. A plain
-		// question is the answerer's.
-		a2atool.WithAskCaller(),
-		a2atool.WithInputRequired(answerer(r)),
-	}
-	if r.Relation == Peer {
-		opts = append(opts, a2atool.WithoutCancelOnAbort())
-	}
-	return exchanged{a2atool.New(client, &one, opts...)}, nil
+	return link{client: client, card: &one, description: selfDescription(card)}, nil
 }
 
 // exchanged is a peer's tool whose output, or error, ends with the
@@ -454,20 +495,12 @@ func origin(u *url.URL) string {
 }
 
 // maxDescription bounds what the card's description and skills add to
-// the tool's description, which the model reads on every request.
+// what peers says of a peer, which the model reads.
 const maxDescription = 2000
 
-// describe is the tool's description: which agent it is, by the URL the
-// user configured, what an abandoned call does, then what the card says
-// of itself.
-func describe(r Remote, card *a2a.AgentCard) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Sends a request to the A2A agent at %s and returns its answer. ", r.URL)
-	if r.Relation == Peer {
-		b.WriteString("It is a peer: its work goes on if this call is abandoned.")
-	} else {
-		b.WriteString("Its task is stopped if this call is abandoned.")
-	}
+// selfDescription is what the card says of its agent: its description
+// and its skills, clipped.
+func selfDescription(card *a2a.AgentCard) string {
 	var self strings.Builder
 	self.WriteString(strings.TrimSpace(card.Description))
 	for _, s := range card.Skills {
@@ -478,11 +511,7 @@ func describe(r Remote, card *a2a.AgentCard) string {
 			self.WriteString(s.Description)
 		}
 	}
-	if s := strings.TrimSpace(self.String()); s != "" {
-		b.WriteString("\nThe agent describes itself:\n")
-		b.WriteString(clip(s, maxDescription))
-	}
-	return b.String()
+	return clip(strings.TrimSpace(self.String()), maxDescription)
 }
 
 // maxQuestion bounds the remote agent's question as the person is asked
@@ -498,40 +527,19 @@ const maxQuestion = 1000
 // aborted while the question waits. With nobody to ask, or a question
 // not answered, the call ends input-required, the question for the
 // model: nothing answers in the person's place.
-// refuseEscalated refuses every call the remote's status escalated to
-// this caller (front/a2a's escalated calls) when WithAskCaller could not
-// put them to the person: nobody was there, the question was
-// cancelled, or the ask failed. A text answer cannot approve a call, so
-// the round is refused, each call with a note saying why, rather than
-// asked again as a text question (#83's review). It reports false for
-// a status that waits on anything else.
-func refuseEscalated(r Remote, q *a2a.Message) ([]a2a.Part, bool) {
-	if q == nil {
-		return nil, false
-	}
-	if ids, _ := q.Metadata[fronta2a.MetaPendingCalls].([]any); len(ids) > 0 {
-		return nil, false
-	}
-	escalated, _ := q.Metadata[fronta2a.MetaEscalatedCalls].([]any)
-	if len(escalated) == 0 {
-		return nil, false
-	}
-	parts := make([]a2a.Part, 0, len(escalated))
-	for _, e := range escalated {
-		m, _ := e.(map[string]any)
-		id, _ := m["call_id"].(string)
-		if id == "" {
-			return nil, false
-		}
-		parts = append(parts, fronta2a.ApprovalPart(fronta2a.Approval{CallID: id, Note: "the caller's person did not answer whether " + r.Name + "'s call may run, so it is refused"}))
-	}
-	return parts, true
-}
-
+//
+// A status that waits on calls the remote's policy escalated to this
+// caller (front/a2a's escalated calls), which WithAskCaller could not
+// put to a person (nobody was there, the question was cancelled, or
+// the ask failed), is not answered here either: a text answer cannot
+// approve a call, and nothing refuses one in the person's place. The
+// call ends input-required naming the pending calls, one rule for a
+// task, a created peer and a configured remote (before v0.0.71 such a
+// call was refused with a note and the remote went on).
 func answerer(r Remote) a2atool.InputRequired {
 	return func(ctx context.Context, _ a2atool.TaskInfo, q *a2a.Message) ([]a2a.Part, error) {
-		if refused, ok := refuseEscalated(r, q); ok {
-			return refused, nil
+		if escalatedCalls(q) {
+			return nil, agentturn.ErrInputRequired
 		}
 		elicit, ok := agenttool.ElicitorFrom(ctx)
 		if !ok {
@@ -561,6 +569,16 @@ func answerer(r Remote) a2atool.InputRequired {
 		}
 		return nil, agentturn.ErrInputRequired
 	}
+}
+
+// escalatedCalls reports whether the status q waits on calls the remote
+// escalated to this caller for approval.
+func escalatedCalls(q *a2a.Message) bool {
+	if q == nil {
+		return false
+	}
+	escalated, _ := q.Metadata[fronta2a.MetaEscalatedCalls].([]any)
+	return len(escalated) > 0
 }
 
 // DeclinedError ends a call whose remote agent asked a question that was
