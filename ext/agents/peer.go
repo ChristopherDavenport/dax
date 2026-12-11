@@ -6,7 +6,7 @@ package agents
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"strings"
 
 	"github.com/ChristopherDavenport/agentturn"
@@ -40,18 +40,42 @@ type PeerSpec struct {
 // added. ctx is the context of the call that creates the peer, which
 // says whose call it is (grant).
 //
-// A model id that is not one of the session's two is refused: a task
-// call naming one is asked about through the task_model claim, and the
-// prototype's peer_create makes no such claim.
+// A model id that is not one of the session's two is taken as task
+// takes one: the tool that creates the peer claims it (ModelCall, read
+// with ModelOf and Configured), and it is priced here.
 func (o Options) PeerConfig(ctx context.Context, env extension.Env, p PeerSpec) (agentturn.Config, error) {
+	return o.peerConfig(ctx, env, p)
+}
+
+// Configured reports whether id names one of the session's two models,
+// a role or the name either is spelled with now: a call naming any
+// other claims a ModelCall of it.
+func (o Options) Configured(env extension.Env, id string) bool { return o.configured(env, id) }
+
+// ModelOf is the model a call's arguments name in their model field, ""
+// for none, as task's claim and run read it: a key that is model in
+// another case is refused.
+func ModelOf(args json.RawMessage) (string, error) { return modelOf(args) }
+
+// Nested reports whether ctx is inside a call of dax-agents': a
+// sub-agent's run or a fork's, at any depth. A tool that is the main
+// conversation's alone, and that a sub-agent may be given by name,
+// refuses there.
+func Nested(ctx context.Context) bool {
+	level, _ := ctx.Value(depthKey{}).(int)
+	return level > 0
+}
+
+// peerConfig is PeerConfig.
+func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) (agentturn.Config, error) {
 	cfg := o.task(ctx, env)
 	cfg.Name, cfg.Description = p.Name, p.Description
 	if strings.TrimSpace(p.Instructions) != "" {
 		cfg.Instructions = p.Instructions
 	}
-	if !o.configured(env, p.Model) {
-		return cfg, fmt.Errorf("model %q: a peer takes subagent, main or one of the session's two model ids (prototype: no question is asked about another)", p.Model)
-	}
+	// Any other model id is the caller's to have claimed first
+	// (ModelCall, as task claims it: dax-a2a's peer_create does); pick
+	// refuses one with no price under a cost limit, as it does task's.
 	cfg, err := o.pick(ctx, env, cfg, p.Model)
 	if err != nil {
 		return cfg, err

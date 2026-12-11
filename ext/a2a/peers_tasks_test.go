@@ -468,9 +468,10 @@ func TestAMessageRightAfterACancelledPeerTask(t *testing.T) {
 	t.Logf("the main agent's last answer: %q", lastAnswer(sess))
 }
 
-// OBSERVATION of what a resume does today with the mirrored task of a
-// created peer, which cannot outlive the process: peer_send resumes no
-// task, so the agent reads it as lost.
+// A created peer's held task ends when the session closes: its ended
+// record says so, and the resumed session's first run tells the model,
+// naming the peer and the conversation, so its transcript no longer
+// says an answer will follow.
 func TestAResumedSessionAndItsPeersHeldTask(t *testing.T) {
 	model := &heldScript{command: "sleep 3; echo DONE-P"}
 	model.calls = [][2]string{creating(), {daxa2a.SendTool, `{"peer":"builder","input":"go"}`}}
@@ -511,6 +512,16 @@ func TestAResumedSessionAndItsPeersHeldTask(t *testing.T) {
 	model.mu.Lock()
 	for i, s := range model.mainSaw {
 		t.Logf("main request %d read last: %q", i, s)
+	}
+	told := false
+	for _, r := range model.mainReqs {
+		if i := strings.Index(r, "ended when the session closed"); i >= 0 && strings.Contains(r, "the conversation main of the peer builder") {
+			told = true
+			t.Logf("the resumed model read: %.400s", r[max(0, strings.LastIndex(r[:i], "\n")):])
+		}
+	}
+	if !told {
+		t.Errorf("no request of the resumed main agent says the peer builder's task ended when the session closed")
 	}
 	for i, s := range model.peerSaw {
 		t.Logf("peer request %d read last user message: %q", i, s)

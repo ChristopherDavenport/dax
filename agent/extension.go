@@ -475,6 +475,31 @@ func (e *sessionEnv) Omit(o agentkit.Omission)                  { e.s.refused = 
 func (e *sessionEnv) Log(format string, args ...any)            { e.s.opts.log("%s", logText(format, args...)) }
 func (e *sessionEnv) SystemPrompt(except ...string) string      { return e.s.systemPrompt(except...) }
 
+// Rules implements extension.Env: the user's, the project's and the
+// saved rules the session's options carry.
+func (e *sessionEnv) Rules() []extension.Rule {
+	p := e.s.opts.Policy
+	if p == nil {
+		return nil
+	}
+	var out []extension.Rule
+	layer := func(name, path string, r policy.Rules) {
+		for _, t := range r.Allow {
+			out = append(out, extension.Rule{Text: t, Effect: "allow", Layer: name, Path: path})
+		}
+		for _, t := range r.Ask {
+			out = append(out, extension.Rule{Text: t, Effect: "ask", Layer: name, Path: path})
+		}
+		for _, t := range r.Deny {
+			out = append(out, extension.Rule{Text: t, Effect: "deny", Layer: name, Path: path})
+		}
+	}
+	layer("user", p.UserPath, p.User)
+	layer("project", p.ProjectPath, p.Project)
+	layer("saved", p.SavedPath, policy.Rules{Allow: p.Saved})
+	return out
+}
+
 // AgentsMD implements extension.Env: on an A2A caller's context, the
 // chain without the person's own files, as the caller's requests carry
 // it (caller.go).

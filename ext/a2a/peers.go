@@ -44,6 +44,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/taskguide"
 )
 
 // The peers' tools; ListTool is in peers_list.go.
@@ -100,9 +101,9 @@ type Definition struct {
 
 type createArgs struct {
 	Name         string   `json:"name" desc:"The peer's name, which peer_send names: lowercase letters, digits and hyphens, a letter first. Unique in this session"`
-	Description  string   `json:"description" desc:"What the peer is for, in a line"`
+	Description  string   `json:"description" desc:"What the peer is for, in one line of at most 200 bytes"`
 	Instructions string   `json:"instructions,omitempty" desc:"The peer's instructions, written by you: who it is and how it works. Given, they stand in place of the sub-agent preamble and prompt a task has; the project's AGENTS.md still follows them. Leave out and the peer has what a task has"`
-	Model        string   `json:"model,omitempty" desc:"As task's model: subagent (default) or main"`
+	Model        string   `json:"model,omitempty" desc:"As task's model: subagent (default), main, or a model id of the provider's; an id other than the session's two is asked about"`
 	Tools        []string `json:"tools,omitempty" desc:"As task's tools: the tools the peer is given, by name. Leave out for a task's default set. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours"`
 }
 
@@ -110,6 +111,7 @@ type sendArgs struct {
 	Peer         string `json:"peer" desc:"The peer's name: one the user configured or one you created, as peers lists them"`
 	Input        string `json:"input" desc:"The message. The peer sees it after the earlier messages of the same conversation and their answers, and nothing of your own conversation"`
 	Conversation string `json:"conversation,omitempty" desc:"A label for the conversation: lowercase letters, digits and hyphens. Leave out for the peer's default conversation. The same label continues that conversation; a new label starts another, which sees nothing of the others"`
+	Background   bool   `json:"background,omitempty" desc:"Send the message in the background: the call returns at once with a task id and the peer's answer arrives later as a message, which wakes you if your turn has ended. Use it to go on with other work while the peer works; a message you send to the same conversation meanwhile is delivered into the work. Leave out to wait for the answer"`
 }
 
 // peerSet are a session's peers, configured and created.
@@ -203,14 +205,6 @@ func (c *peerSet) newPeer(name string) *peer {
 		flights: map[string]*flight{}, flown: map[string]chan struct{}{}}
 }
 
-// flight is a conversation's task in flight after its call returned:
-// the A2A task, which a later message is delivered into, and the main
-// agent's task that mirrors it.
-type flight struct {
-	info a2atool.TaskInfo
-	task agenttool.Task
-}
-
 // tools are the peer tools over the session env is. open says a
 // message may reach an agent served elsewhere, whose answer may say
 // anything (extension.Run.OpenWorld): some peer is configured.
@@ -231,7 +225,10 @@ func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
 		agenttool.NewFunc(CreateTool,
 			"Establish a peer: an agent of its own that you converse with through "+SendTool+", which keeps each conversation between your messages. "+
 				"It runs nothing until you send it a message. A peer lasts for this session.",
-			createSchema, c.create),
+			createSchema, c.create,
+			// A model other than the session's two is asked about
+			// (ModelCall, peers_rules.go).
+			agenttool.WithFacts(c.createFacts)),
 		agenttool.NewFunc(SendTool,
 			"Send a message to a peer and return its answer: a peer the user configured, or one you created with "+CreateTool+" ("+ListTool+" lists both). "+
 				"Messages of one conversation are seen in order by the peer; it sees nothing else of yours.",
@@ -265,9 +262,18 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if !peerName.MatchString(a.Name) {
 		return agenttool.Result{}, fmt.Errorf("name %q: want lowercase letters, digits and hyphens, a letter first, at most 32", a.Name)
 	}
-	if _, caller := c.env.Caller(ctx); caller {
-		return agenttool.Result{}, errors.New("a peer is created by the session's own conversation, not an A2A caller's")
+	if err := c.mainOnly(ctx, CreateTool); err != nil {
+		return agenttool.Result{}, err
 	}
+	// The call's claim read the model from these arguments (createFacts):
+	// a key it refused is refused again here.
+	if _, err := agents.ModelOf(call.Args); err != nil {
+		return agenttool.Result{}, err
+	}
+	if err := checkDefinition(a); err != nil {
+		return agenttool.Result{}, err
+	}
+	a.Description = strings.TrimSpace(a.Description)
 	kit := c.env.Kit()
 	if kit == nil {
 		return agenttool.Result{}, errors.New("the session is not built")
@@ -285,6 +291,9 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	}
 	if _, ok := c.peers[a.Name]; ok {
 		return agenttool.Result{}, fmt.Errorf("a peer named %s exists; send to it with %s, or choose another name", a.Name, SendTool)
+	}
+	if n := c.created(); n >= maxCreated {
+		return agenttool.Result{}, fmt.Errorf("this session has created %d peers, the most it may; send to one of them with %s", n, SendTool)
 	}
 	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: a.Tools}
 	p, err := c.establish(ctx, kit, def)
@@ -306,8 +315,12 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	for _, t := range p.cfg.ResolveTools(ctx) {
 		names = append(names, t.Name())
 	}
-	return text(fmt.Sprintf("Created the peer %s on %s with the tools %s. It has run nothing: send it a message with %s.",
-		a.Name, p.cfg.ModelName, strings.Join(names, ", "), SendTool)), nil
+	own := ""
+	if !c.bare {
+		own = fmt.Sprintf(" It also has %s, %s and %s for its own background work.", taskguide.ListTool, taskguide.OutputTool, taskguide.CancelTool)
+	}
+	return text(fmt.Sprintf("Created the peer %s on %s with the tools %s.%s It has run nothing: send it a message with %s.",
+		a.Name, p.cfg.ModelName, strings.Join(names, ", "), own, SendTool)), nil
 }
 
 // restore builds again, once a process, the peers whose definitions the
@@ -630,6 +643,9 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	if _, err := peerArg(call.Args); err != nil {
 		return agenttool.Result{}, err
 	}
+	if err := c.mainOnly(ctx, SendTool); err != nil {
+		return agenttool.Result{}, err
+	}
 	a, err := agenttool.Decode[sendArgs](call.Args)
 	if err != nil {
 		return agenttool.Result{}, err
@@ -696,6 +712,9 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		if flown {
 			continue
 		}
+		if a.Background {
+			return c.background(ctx, call, p, label, done)
+		}
 		res, err := p.conversation(label).Execute(ctx, call)
 		if !p.learn(ctx, label, res, err) && err == nil {
 			// The peer answered in no context, so there is nothing to
@@ -707,12 +726,14 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			return res, err
 		}
 		info, _ := res.Details.(a2atool.TaskInfo)
-		p.fly(label, &flight{info: info, task: res.Task})
-		gone := c.mirror(ctx, p, label, res.Task)
+		p.fly(label, newFlight(info, res.Task))
+		m := c.mirror(ctx, p, label, res.Task, false)
+		// Whose task it is, for a resumed session (resume).
+		c.noteTask(ctx, PeerTask{Task: res.Task.ID(), Peer: p.name, Conversation: label})
 		go func() {
 			<-res.Task.Done()
 			p.land(label)
-			gone()
+			c.forget(m, false)
 			done()
 		}()
 		return res, nil
@@ -725,10 +746,11 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 // answer comes with the task's, as the late result of the call that
 // started it.
 func (p *peer) steer(ctx context.Context, label string, f *flight, input string) (agenttool.Result, error) {
-	if f.info.TaskID == "" {
-		return agenttool.Result{}, fmt.Errorf("the conversation %s of %s is working, and its call did not say on which task: wait for its late result", label, p.name)
+	info, ok := f.named(ctx)
+	if !ok {
+		return agenttool.Result{}, fmt.Errorf("the conversation %s of %s is working, and the peer has not said on which task: wait for its late result", label, p.name)
 	}
-	task, err := a2atool.Steer(ctx, p.client, f.info, a2a.TextPart{Text: input})
+	task, err := a2atool.Steer(ctx, p.client, info, a2a.TextPart{Text: input})
 	if err != nil {
 		return agenttool.Result{}, fmt.Errorf("delivering to the working conversation %s of %s: %w", label, p.name, err)
 	}

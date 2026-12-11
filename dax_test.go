@@ -109,7 +109,7 @@ func TestTheProgramsExtensionsFollowDaxsLessThoseLeftOut(t *testing.T) {
 // out like the others.
 func TestDaxA2AIsADefault(t *testing.T) {
 	var p program
-	owns := []string{a2a.CreateTool, a2a.SendTool, a2a.ListTool, a2a.PeerCall}
+	owns := []string{a2a.CreateTool, a2a.SendTool, a2a.ListTool, a2a.PeerCall, a2a.ModelCall}
 	exts, err := p.selected(choice{})
 	if err != nil {
 		t.Fatal(err)

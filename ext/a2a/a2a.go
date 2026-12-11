@@ -193,11 +193,17 @@ func New(o Options) extension.Extension {
 	for i, r := range o.Remotes {
 		names[i] = r.Name
 	}
-	e.Owns = append(peerTools(), PeerCall)
-	e.Policy = policy.Rules{Allow: peerTools(), Ask: []string{PeerCall}}
-	e.Matchers = extension.FixedMatchers(peerMatchers())
-	// A user's allow of a peer by name is how the ask is lifted.
-	e.Lifts = []string{PeerCall}
+	e.Owns = append(peerTools(), PeerCall, ModelCall)
+	e.Policy = policy.Rules{Allow: peerTools(), Ask: []string{PeerCall, ModelCall}}
+	e.Matchers = extension.FixedMatchers(withModelMatcher(peerMatchers()))
+	// A user's allow of a peer by name, or of a created peer's model by
+	// id, is how the ask is lifted.
+	e.Lifts = []string{PeerCall, ModelCall}
+	// A fork may list the peers. It may not send or create: a
+	// conversation is one sequence the session keeps, and a fork's
+	// message would enter it unseen by the main conversation, under a
+	// task (held or background) no fork keeps (peers_rules.go mainOnly).
+	e.ForkTools = []string{ListTool}
 	for _, r := range o.Remotes {
 		if r.TokenEnv != "" {
 			e.Secrets = append(e.Secrets, r.TokenEnv)
@@ -229,6 +235,8 @@ func New(o Options) extension.Extension {
 			wg.Go(func() { links[i], errs[i] = connect(context.Background(), r, timeout, o.transport) })
 		}
 		wg.Wait()
+		// A rule naming a peer's tool of before v0.0.71 says so.
+		staleRules(env, names)
 		c := newCreated(env, o.Subagent)
 		for i, r := range o.Remotes {
 			if errs[i] != nil {

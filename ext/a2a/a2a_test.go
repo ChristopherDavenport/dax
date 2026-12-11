@@ -75,12 +75,15 @@ func TestARemoteIsChecked(t *testing.T) {
 }
 
 func TestTheExtension(t *testing.T) {
-	// The peer tools and the claim a message to a configured peer makes
-	// are owned in every session, with or without configured remotes.
-	// No remote is a tool of its own; the renderers of the tools they
-	// were are kept, for a session recorded then.
+	// The peer tools, the claim a message to a configured peer makes and
+	// the claim of a created peer on another model are owned in every
+	// session, with or without configured remotes; both claims ask until
+	// a user's rule lifts them. No remote is a tool of its own; the
+	// renderers of the tools they were are kept, for a session recorded
+	// then. A fork may list the peers and do nothing else with them.
 	tools := []string{daxa2a.CreateTool, daxa2a.SendTool, daxa2a.ListTool}
-	owns := append(slices.Clone(tools), daxa2a.PeerCall)
+	claims := []string{daxa2a.PeerCall, daxa2a.ModelCall}
+	owns := append(slices.Clone(tools), claims...)
 	none := daxa2a.New(daxa2a.Options{})
 	if none.Name != "dax-a2a" || !slices.Equal(none.Owns, owns) || none.Kit == nil || none.Tools != nil {
 		t.Errorf("with no peers: %+v", none)
@@ -89,7 +92,10 @@ func TestTheExtension(t *testing.T) {
 	if !slices.Equal(e.Owns, owns) || e.Tools != nil || e.Kit == nil {
 		t.Errorf("with peers: %+v", e)
 	}
-	if p := e.Policy; !slices.Equal(p.Allow, tools) || !slices.Equal(p.Ask, []string{daxa2a.PeerCall}) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, []string{daxa2a.PeerCall}) {
+	if !slices.Equal(e.ForkTools, []string{daxa2a.ListTool}) {
+		t.Errorf("a fork may call %v, want the listing alone", e.ForkTools)
+	}
+	if p := e.Policy; !slices.Equal(p.Allow, tools) || !slices.Equal(p.Ask, claims) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, claims) {
 		t.Errorf("ships rules %+v and lifts %v; a message to a configured peer asks by default", p, e.Lifts)
 	}
 	if r := e.Renderers(""); r["a"] == nil || r["b"] == nil {

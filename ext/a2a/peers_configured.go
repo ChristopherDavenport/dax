@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"sort"
 	"strings"
 
 	"github.com/ChristopherDavenport/agentpolicy"
@@ -227,37 +226,6 @@ func (c *peerSet) facts(_ context.Context, args json.RawMessage) (agenttool.Fact
 		{Args: args},
 		{Tool: PeerCall, Args: pargs, Text: p.claim},
 	}}, nil
-}
-
-// resume is peer_send's agenttool.TaskResumer: a task a call handed back
-// before the session ended (a peer's task held open for work it left
-// running) is found again by its ID at the peer that holds it. The
-// record does not say which peer that is yet, so each peer whose tasks
-// outlive the session is asked, in the order of their names.
-func (c *peerSet) resume(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
-	c.mu.Lock()
-	var ps []*peer
-	for _, p := range c.peers {
-		if p.outlives {
-			ps = append(ps, p)
-		}
-	}
-	c.mu.Unlock()
-	sort.Slice(ps, func(i, j int) bool { return ps[i].name < ps[j].name })
-	var first error
-	for _, p := range ps {
-		t, err := agenttool.ResumeTaskOf(ctx, p.build(SendTool, ""), started)
-		if err == nil {
-			return t, nil
-		}
-		if first == nil || errors.Is(first, agenttool.ErrTaskLost) {
-			first = err
-		}
-	}
-	if first == nil {
-		first = fmt.Errorf("%w: no peer of this session keeps a task after it", agenttool.ErrTaskLost)
-	}
-	return nil, first
 }
 
 // appendText ends res with s, as text of its own.

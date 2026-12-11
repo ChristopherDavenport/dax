@@ -80,10 +80,10 @@ func (c *peerSet) unnamed(ctx context.Context, cfg agentturn.Config, call agentt
 		end()
 		return res, err
 	}
-	gone := c.mirror(ctx, p, spawn, res.Task)
+	m := c.mirror(ctx, p, spawn, res.Task, false)
 	go func() {
 		<-res.Task.Done()
-		gone()
+		c.forget(m, false)
 		end()
 	}()
 	return res, nil
