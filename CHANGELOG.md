@@ -34,6 +34,13 @@ versions may break flags and the config file.
   offset=2001)`, in place of `... (3231 more lines; use offset=2001)`,
   and a read from an offset to the end says `... (lines 8-10 of 10)`.
   A read of the whole file has no note, as before.
+- Changed: edit returns, after `edited <path>`, the lines the new text
+  is on (`edited a.go: lines 3-5`, `: line 3`, or `: removed text at
+  line 3`) and those lines with 3 lines around them, numbered as read
+  numbers them, at most 40 lines (a note says how many more and the
+  offset to read from), so a model need not read the file again to
+  check an edit. The terminal client's edit line shows the lines,
+  `a.go:3-5 +2 −1`.
 
 ## v0.0.71 - 2026-12-11
 

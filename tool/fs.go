@@ -331,7 +331,7 @@ func Edit(ws *Files, opts ...ReadOption) agenttool.Tool {
 
 func editTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.Tool {
 	limitBytes := readCap(opts)
-	return agenttool.New("edit", "Replace old_string with new_string in a file. old_string must appear exactly once; include enough surrounding lines to make it unique.",
+	return agenttool.New("edit", "Replace old_string with new_string in a file. old_string must appear exactly once; include enough surrounding lines to make it unique. Returns the changed lines with "+fmt.Sprint(editContext)+" lines around them, numbered as read numbers them, so there is no need to read the file again to check the edit.",
 		func(_ context.Context, in EditArgs) (string, error) {
 			if err := ws.checkTouched("edit", "", in.Path, in.Stamp); err != nil {
 				return "", err
@@ -353,11 +353,60 @@ func editTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.T
 			default:
 				return "", fmt.Errorf("old_string matches %d times; add context to make it unique", n)
 			}
-			out := strings.Replace(src, in.Old, in.New, 1)
+			at := strings.Index(src, in.Old)
+			out := src[:at] + in.New + src[at+len(in.Old):]
 			rel, err := ws.writeFile(in.Path, []byte(out), false)
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("edited %s", rel), nil
+			return editedLines(rel, out, at, len(in.New)), nil
 		}, claim)
+}
+
+// editContext is how many lines edit shows before and after the lines
+// it changed, and editMaxLines how many lines it shows in all.
+const (
+	editContext  = 3
+	editMaxLines = 40
+)
+
+// editedLines is edit's result for the file rel, now src, whose bytes
+// at..at+n are the new text: a line naming the file and the lines the
+// new text is on, then those lines with editContext lines around them,
+// numbered as read numbers them, at most editMaxLines of them.
+func editedLines(rel, src string, at, n int) string {
+	first := strings.Count(src[:at], "\n") + 1
+	last := first
+	if n > 0 {
+		last = first + strings.Count(strings.TrimSuffix(src[at:at+n], "\n"), "\n")
+	}
+	lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
+	if src == "" {
+		lines = nil
+	}
+	var b strings.Builder
+	switch {
+	case n == 0:
+		fmt.Fprintf(&b, "edited %s: removed text at line %d\n", rel, first)
+	case first == last:
+		fmt.Fprintf(&b, "edited %s: line %d\n", rel, first)
+	default:
+		fmt.Fprintf(&b, "edited %s: lines %d-%d\n", rel, first, last)
+	}
+	from, to := max(first-editContext, 1), min(last+editContext, len(lines))
+	cut := to - from + 1 - editMaxLines
+	if cut > 0 {
+		to -= cut
+	}
+	for i := from; i <= to; i++ {
+		line := lines[i-1]
+		if len(line) > maxLineBytes {
+			line = line[:maxLineBytes] + "... [line truncated]"
+		}
+		fmt.Fprintf(&b, "%6d\t%s\n", i, line)
+	}
+	if cut > 0 {
+		fmt.Fprintf(&b, "... (%d more lines not shown; read from offset=%d to see them)\n", cut, to+1)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
 }

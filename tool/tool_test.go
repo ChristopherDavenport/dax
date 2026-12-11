@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -97,6 +98,53 @@ func TestEdit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEditShowsTheLinesAroundItsChange(t *testing.T) {
+	var long strings.Builder
+	for i := 1; i <= 60; i++ {
+		fmt.Fprintf(&long, "l%d\n", i)
+	}
+	tests := []struct {
+		name, src, args, want string
+	}{
+		{"one line", "a\nb\nc\nd\ne\nf\ng\nh\n", `{"path":"f","old_string":"e","new_string":"E"}`,
+			"edited f: line 5\n     2\tb\n     3\tc\n     4\td\n     5\tE\n     6\tf\n     7\tg\n     8\th"},
+		{"several lines at the start", "a\nb\nc\n", `{"path":"f","old_string":"a\n","new_string":"x\ny\n"}`,
+			"edited f: lines 1-2\n     1\tx\n     2\ty\n     3\tb\n     4\tc"},
+		{"removed", "a\nb\nc\n", `{"path":"f","old_string":"b\n","new_string":""}`,
+			"edited f: removed text at line 2\n     1\ta\n     2\tc"},
+		{"no newline at the end", "a\nb", `{"path":"f","old_string":"b","new_string":"B"}`,
+			"edited f: line 2\n     1\ta\n     2\tB"},
+		{"emptied", "a", `{"path":"f","old_string":"a","new_string":""}`,
+			"edited f: removed text at line 1"},
+		{"cut", "x\n", `{"path":"f","old_string":"x\n","new_string":` + strconv.Quote(long.String()) + `}`,
+			"edited f: lines 1-60\n" + numbered(1, 40) + "\n... (20 more lines not shown; read from offset=41 to see them)"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "f"), []byte(tc.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := call(context.Background(), Edit(newWS(t, dir)), tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("got\n%s\nwant\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
+// numbered is lines lN from..to as read and edit number them.
+func numbered(from, to int) string {
+	var out []string
+	for i := from; i <= to; i++ {
+		out = append(out, fmt.Sprintf("%6d\tl%d", i, i))
+	}
+	return strings.Join(out, "\n")
 }
 
 func TestReadOffsetLimit(t *testing.T) {

@@ -213,6 +213,9 @@ func (r editRenderer) Head(c view.Call) (toolview.Line, bool) {
 		return nil, false
 	}
 	head := toolview.Line{toolview.S(toolview.Emphasis, r.show(a.str("path")))}
+	if at := editedAt(c); at != "" {
+		head = append(head, toolview.S(toolview.Dim, ":"+at))
+	}
 	if a.complete {
 		added, removed := counts(diff(lines(a.str("old_string")), lines(a.str("new_string"))))
 		head = append(head,
@@ -224,9 +227,28 @@ func (r editRenderer) Head(c view.Call) (toolview.Line, bool) {
 	return head, true
 }
 
-// Loud keeps an edit on the screen, and so its diff: its output, "edited
-// x.go", is one line, and the client would fold it away with the calls
-// that say nothing.
+// editedAtRE finds, in the first line of an edit's output, the lines
+// the new text is on: "edited x.go: lines 3-5", "...: line 3" or
+// "...: removed text at line 3".
+var editedAtRE = regexp.MustCompile(`^edited .*: (?:lines? |removed text at line )(\d+(?:-\d+)?)$`)
+
+// editedAt is the line or lines an ended edit's new text is on, as its
+// output names them, or "" when it does not (an output of an older dax
+// says only "edited x.go").
+func editedAt(c view.Call) string {
+	if c.State != view.CallEnded {
+		return ""
+	}
+	first, _, _ := strings.Cut(c.Output, "\n")
+	if m := editedAtRE.FindStringSubmatch(first); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// Loud keeps an edit on the screen, and so its diff: the client would
+// fold it away with the calls that say little. The diff is drawn from
+// the arguments; the numbered lines of the output are the model's.
 func (editRenderer) Loud() bool { return true }
 
 func (r editRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
