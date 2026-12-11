@@ -25,6 +25,59 @@ versions may break flags and the config file.
   to arrive after the prompt was answered. The editor's cancel ends the
   wait and leaves the tasks running. `dax serve`'s A2A does not hold
   yet.
+- Added: `task` takes `tools`, the tools its sub-agent is given, by
+  name: any of the caller's. Left out, the sub-agent has the coding
+  tools and `memory_search` as before; named, it has exactly those:
+  fewer, to hold it to less; an MCP server's tool, which a sub-agent
+  could not have until now, and which may be a deferred server's, given
+  without being loaded into the main conversation; `skill`; or `task`,
+  so a sub-agent can start sub-agents of its own, to
+  `max_subagent_depth` levels. Every call a sub-agent makes is decided
+  by the policy as before, so naming a tool allows nothing. A sub-agent
+  hands on no more than it has. Not given: `fork` and the tools a fork
+  is refused. An A2A caller's task may name only tools of the default,
+  so a caller's sub-agent has the default or fewer and never a tool of
+  the person's. The task's description lists the default's coding
+  tools.
+- Changed: `explore` is removed. An investigation is a `task` given
+  only the tools that look, `"tools": ["read", "glob", "grep", "ls",
+  "bash"]`, which `task`'s description spells out and the delegation
+  guide tells the main agent to do. `explore` was a sub-agent of its
+  own, with a paragraph of instructions, none of the project's, and 20
+  turns (10 before v0.0.67). It went on three measurements from
+  recorded sessions and live runs on Claude: under its first limit 36
+  of 72 explores stopped there and gave the main agent nothing; six of
+  those questions replayed through `explore` and through a `task` with
+  the same tools came back the same size at the same turns, the task's
+  answer the better in four and as good in two, with no wrong claim
+  found to explore's five; and of four broad questions put to a main
+  agent with both tools and to one with `task` alone, the second still
+  delegated where it paid, passed the read-only tools on every such
+  call, and its answers were the better in one, the worse in one and as
+  good in two. A rule of yours that names `explore` names no tool now.
+  Recorded sessions that hold its calls are drawn as before. The banner
+  names the sub-agents' model as `(sub-agents: <model>)`.
+- Changed: a sub-agent and a fork inherit the grants the main
+  conversation holds. A grant you made "for this session" already
+  reached them; the tools of a skill the main agent read under
+  `--trust-skills` now do too, for as long as the main conversation
+  holds them, where a child's call the skill covers used to ask. No ask
+  or deny rule is passed over.
+- Changed: a fork may call `skill`, as a sub-agent given it may;
+  v0.0.68 refused it.
+- Fixed: the terminal client drew a `task` call with its plain renderer
+  since v0.0.68: the task renderer required the `context` property,
+  which the tool's schema no longer has. It requires `input` and
+  `model`, and draws `context` and `tools` where a call gives them.
+- Fixed: what a background sub-agent or fork starts is counted from its
+  own level toward `max_subagent_depth`; the level was dropped when the
+  call became a task, so one more level could nest.
+- Fixed: the README said a fork is asked again about what you allowed
+  for the session. It is not: the grant reaches a fork as it reaches a
+  sub-agent.
+- Changed: `extension.Env` has `Tool(name)`, the session's tool of that
+  name whoever added it, a deferred server's included; dax-skills names
+  `skill` in its `ForkTools`.
 
 ## v0.0.68 - 2026-12-10
 

@@ -36,7 +36,7 @@ const forkDescription = "Continue this conversation on a side branch for one pie
 	"anything you have just decided in input. It works " +
 	"under the same policy and returns a report; what it read and tried stays out of this conversation. Use it only " +
 	"when the work depends on what was said and decided here and a brief would leave that out: a fork sends this " +
-	"whole conversation with every request it makes, at this model's price, so a task or an explore with a complete " +
+	"whole conversation with every request it makes, at this model's price, so a task with a complete " +
 	"brief is usually the better call. Several fork calls in one turn run in parallel from the same point."
 
 // forkArgs are the fork tool's arguments. A fork names no model and no
@@ -64,9 +64,9 @@ func forkDirective(refused []string) string {
 }
 
 // fork is the fork tool: the main agent continued on a branch of its
-// conversation (agentkit.WithForkAgent). Where task and explore are
-// agents of dax-agents' own making, with their own instructions, tools
-// and model, a fork has none of its own: it runs under the session's
+// conversation (agentkit.WithForkAgent). Where task is an agent of
+// dax-agents' own making, with its own instructions, tools and model,
+// a fork has none of its own: it runs under the session's
 // assembled configuration as it stands at the call, its session begins
 // from its parent's before the response that made the call, and its
 // first request is its parent's request and one message more, so the

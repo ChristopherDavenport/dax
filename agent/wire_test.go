@@ -413,7 +413,7 @@ type switchable struct {
 
 func (m *switchable) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	m.mu.Lock()
-	sub := strings.Contains(req.Instructions, "You are a sub-agent of dax") || strings.Contains(req.Instructions, "read-only explorer")
+	sub := strings.Contains(req.Instructions, "You are a sub-agent of dax")
 	if sub {
 		m.child = append(m.child, req)
 	}
@@ -474,7 +474,6 @@ func TestSubagentsFollowThinkAndModel(t *testing.T) {
 	for _, c := range []struct{ tool, args string }{
 		{"task", `{"input":"x","model":"main"}`},
 		{"task", `{"input":"x"}`},
-		{"explore", `{"input":"x"}`},
 	} {
 		if r := run(c.tool, c.args); r.Model != "other" || r.Reasoning.Effort != "none" {
 			t.Errorf("after /think off and /model other: %s %s asked %s at %q, want other at none", c.tool, c.args, r.Model, r.Reasoning.Effort)

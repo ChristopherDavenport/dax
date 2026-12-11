@@ -192,7 +192,7 @@ Where dax does not keep to this yet, and what each needs:
    happened to match its first word.
 9. **Background work reports to the session that started it, framed as
    data.** What the model starts and goes on without (a `background`
-   process, an `explore` or `task` with `background: true`) hands its
+   process, a `task` or `fork` with `background: true`) hands its
    result back as the agent's own input. Run as a task (agenttool RFC
    0002), its end is its call's late result and starts a run when the
    session is idle; handed over through `Env.Deliver`, it starts none
@@ -284,9 +284,23 @@ Every dax-agents call counts a level on its context, so
 `max_subagent_depth` bounds forks and sub-agents alike
 (`Env.SubagentDepth`).
 
+A `task` call may name its sub-agent's tools (`ext/agents/grant.go`):
+any of the caller's, resolved by name through `Env.Tool`, which finds
+an extension's, the kit's own and a deferred MCP server's that is not
+loaded. The list is the sub-agent's configuration, recorded in its
+session; it grants nothing, since every call a child makes is decided
+by `Env.ChildPolicy`. A `task` among them carries the list
+on its calls' context, so a sub-agent hands on no more than it has, and
+the tools a fork is refused are refused here too. A child's verdict
+that asks for want of a rule is decided again under the session's grant
+scope (`sessionGrantFor`), so a child inherits the grants the main
+conversation holds, the person's and a skill's.
+
 When dax-agents is on, the main agent's prompt carries its guide to the
-sub-agents: its context lasts the session, so broad reading goes to
-`explore` and a change it can brief completely to `task`, while a known
+sub-agent: its context lasts the session, so broad reading and a
+change it can brief completely go to a `task`, the first with only the
+tools that look (`Env.ReadOnlyTools`, which the tool's description
+names), while a known
 file, a small change or code it must see to decide stays with it. It
 checks a report before building on it and passes the findings on in its
 reply, since a front shows only the start of a report. The tools'
@@ -554,7 +568,7 @@ the session shows it to a model whose vendor says it takes images
 its place otherwise. The test is made again on every request, by the
 model the request names, in the session's BeforeModelCall
 (`beforeModelCall`, the main agent's and, through
-`Env.ChildBeforeModelCall`, explore's and task's): a sub-agent on a
+`Env.ChildBeforeModelCall`, a task's): a sub-agent on a
 model of its own is judged by that model, and the images a
 conversation holds are said, not sent, once `/model`, a resume or
 `/resume` moves it to a model that takes none. Being a hook, it acts
@@ -714,7 +728,7 @@ own are built from the same fields a program's are:
 | Extension | Package | Offers |
 |---|---|---|
 | dax-coding | `ext/coding` | read, write, edit, glob, grep, ls, bash; their rules, matchers, aliases, the bash stamp, the prompt's nudge, renderers |
-| dax-agents | `ext/agents` | explore and task, from every extension's tools; fork, the main agent continued on a branch; the delegation guide |
+| dax-agents | `ext/agents` | task, from every extension's tools; fork, the main agent continued on a branch; the delegation guide |
 | dax-skills | `ext/skills` | the skill tool and catalogue; grants under `--trust-skills` |
 | dax-memory | `ext/memory` | the memory tools and block; the background pass after a run |
 | dax-a2a | `ext/a2a` | a tool per peer in the user's config; renderers; no rules |
@@ -771,7 +785,7 @@ each call. A tool is built over that rather than over the kit
 which the kit does not hold. Then each extension's `Kit`, which
 returns agentkit options (skills, memory, child agents, guards) over an
 `extension.Env` that sees every extension's tools, so dax-agents gives
-`explore` a read-only tool an extension listed after it adds. The
+a `task` a tool an extension listed after it adds. The
 session's own options go after the extensions', so where an option
 replaces, the session's is in force; a `Kit` that sets a policy on a
 session whose policy is off is an error. One tool value is shared by
@@ -779,7 +793,7 @@ every agent that has it, possibly at once, so a tool that keeps state
 guards it, as agenttool's contract asks.
 
 An extension's `Tools` are execution; the tools its `Kit` adds
-(memory, explore and task, skill) are control and run where the
+(memory, task and fork, skill) are control and run where the
 session does. The session runs the execution through an executor
 (`internal/executor`): today `InProcess`, every extension's `Tools`
 built once over the `ToolEnv`, and later one served from a sandbox.
@@ -1054,7 +1068,7 @@ composed text (`agentsession.WordsOf`). dax ships two:
   that run where the session does can deliver: with an executor
   elsewhere (`--executor`, `dax execute`) `ToolEnv.Deliver` is nil and
   the tool is as it was, polled with `output`.
-- an `explore` or `task` called with `background: true`
+- a `task` or `fork` called with `background: true`
   (`ext/agents/background.go`): trigger `callee` (`agentturn.CalleeTrigger`,
   ref the call). agentturn's `WithDetach` is a choice of the tool, so
   each sub-agent is two child tools, a foreground one and a

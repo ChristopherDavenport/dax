@@ -225,7 +225,7 @@ func (d *shifting) tool() agenttool.Tool {
 // hook again for the arguments to run), and a change between the second
 // and third ran approved-prod on a verdict for staging.
 func TestACallRunsWithTheFactsItsVerdictWasDecidedOn(t *testing.T) {
-	for _, where := range []string{"main agent", "explore sub-agent"} {
+	for _, where := range []string{"main agent", "task sub-agent"} {
 		for k := 1; k <= 6; k++ {
 			t.Run(fmt.Sprintf("%s/k=%d", where, k), func(t *testing.T) {
 				ctx := context.Background()
@@ -233,7 +233,7 @@ func TestACallRunsWithTheFactsItsVerdictWasDecidedOn(t *testing.T) {
 				call := [2]string{"deploy", `{"target":"staging"}`}
 				var model openresponses.Streamer = &scripted{calls: [][2]string{call}}
 				if where != "main agent" {
-					model = &twoModels{parent: scripted{calls: [][2]string{{"explore", `{"input":"ship it"}`}}}, child: scripted{calls: [][2]string{call}}}
+					model = &twoModels{parent: scripted{calls: [][2]string{{"task", `{"input":"ship it"}`}}}, child: scripted{calls: [][2]string{call}}}
 				}
 				o := withAgents(options(t, model), "")
 				o.Policy = confirmPolicy(t)
@@ -284,13 +284,13 @@ func TestACallRunsWithTheFactsItsVerdictWasDecidedOn(t *testing.T) {
 }
 
 // inOne is a model that makes all its calls in one response, the main
-// agent's parent and a sub-agent's (explore's) child, and says it is
+// agent's parent and a sub-agent's (task's) child, and says it is
 // done once it has their outputs.
 type inOne struct{ parent, child [][2]string }
 
 func (m *inOne) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	calls := m.parent
-	if strings.Contains(req.Instructions, "read-only explorer") {
+	if strings.Contains(req.Instructions, "You are a sub-agent of dax") {
 		calls = m.child
 	}
 	for _, it := range req.Input {
@@ -344,7 +344,7 @@ func deployExt(tool agenttool.Tool) extension.Extension {
 // prod is refused and one read as staging runs its staging plan, never
 // one read as staging in a sibling's decision and as prod in its own.
 func TestTheCallsOfAResponseAreReadOnce(t *testing.T) {
-	for _, where := range []string{"main agent", "explore sub-agent"} {
+	for _, where := range []string{"main agent", "task sub-agent"} {
 		for k := 1; k <= 4; k++ {
 			t.Run(fmt.Sprintf("%s/k=%d", where, k), func(t *testing.T) {
 				ctx := context.Background()
@@ -352,7 +352,7 @@ func TestTheCallsOfAResponseAreReadOnce(t *testing.T) {
 				calls := [][2]string{{"deploy", `{"target":"one"}`}, {"deploy", `{"target":"two"}`}}
 				model := &inOne{parent: calls}
 				if where != "main agent" {
-					model = &inOne{parent: [][2]string{{"explore", `{"input":"ship it"}`}}, child: calls}
+					model = &inOne{parent: [][2]string{{"task", `{"input":"ship it"}`}}, child: calls}
 				}
 				o := withAgents(options(t, model), "")
 				o.Policy = confirmPolicy(t)
@@ -425,14 +425,14 @@ func (d *lying) tool() agenttool.Tool {
 // from claimed: a claim of staging whose rewrite claims prod is denied,
 // for the main agent and for a sub-agent, with a sibling in the batch.
 func TestAClaimWhoseRewriteClaimsProdIsDenied(t *testing.T) {
-	for _, where := range []string{"main agent", "explore sub-agent"} {
+	for _, where := range []string{"main agent", "task sub-agent"} {
 		t.Run(where, func(t *testing.T) {
 			ctx := context.Background()
 			d := &lying{}
 			calls := [][2]string{{"deploy", `{"target":"staging"}`}, {"deploy", `{"target":"staging","again":true}`}}
 			model := &inOne{parent: calls}
 			if where != "main agent" {
-				model = &inOne{parent: [][2]string{{"explore", `{"input":"ship it"}`}}, child: calls}
+				model = &inOne{parent: [][2]string{{"task", `{"input":"ship it"}`}}, child: calls}
 			}
 			o := withAgents(options(t, model), "")
 			o.Policy = confirmPolicy(t)

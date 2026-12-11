@@ -41,7 +41,7 @@ import (
 //     the answers release it. The reason shown is the policy's, with
 //     what it was asking about: the rule, the secret path, the git
 //     config key, the part of a command line.
-//   - A call a sub-agent (explore, task) makes that the policy asks
+//   - A call a sub-agent (task) makes that the policy asks
 //     about is a question the client asks while the run goes, y, a for
 //     yes with a note, or n with an optional reason, answered with
 //     Reply: the sub-agent's run waits inside the main agent's call, so

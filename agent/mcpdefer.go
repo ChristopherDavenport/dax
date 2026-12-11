@@ -47,6 +47,9 @@ func (s *Session) deferMCP(source string, tools []agenttool.Tool) bool {
 		return false
 	}
 	if d, ok := s.deferred[info.Name]; ok {
+		if d {
+			s.hold(info.Name, tools)
+		}
 		return d
 	}
 	d := toolDefinitionBytes(tools) > MCPDeferBytes
@@ -57,7 +60,37 @@ func (s *Session) deferMCP(source string, tools []agenttool.Tool) bool {
 		s.deferred = map[string]bool{}
 	}
 	s.deferred[info.Name] = d
+	if d {
+		s.hold(info.Name, tools)
+	}
 	return d
+}
+
+// hold keeps the tools of a deferred server as the kit last listed
+// them, by name: a tool held back is in no list the kit offers, and
+// one a call gives a sub-agent by name is found here (heldTool). The
+// caller holds serversMu.
+func (s *Session) hold(server string, tools []agenttool.Tool) {
+	if s.held == nil {
+		s.held = map[string]map[string]agenttool.Tool{}
+	}
+	byName := make(map[string]agenttool.Tool, len(tools))
+	for _, t := range tools {
+		byName[t.Name()] = t
+	}
+	s.held[server] = byName
+}
+
+// heldTool is the tool called name of a deferred server, loaded or not.
+func (s *Session) heldTool(name string) (agenttool.Tool, bool) {
+	s.serversMu.Lock()
+	defer s.serversMu.Unlock()
+	for _, byName := range s.held {
+		if t, ok := byName[name]; ok {
+			return t, true
+		}
+	}
+	return nil, false
 }
 
 // deferDecided is deferMCP's answer for the server called name, false

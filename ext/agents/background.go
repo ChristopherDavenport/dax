@@ -1,6 +1,6 @@
 package agents
 
-// Background sub-agents: explore and task take an optional
+// Background sub-agents: task and fork take an optional
 // `background: true`, which runs the call's sub-agent as a task
 // (agenttool RFC 0002, experimental): the call returns at once with an id,
 // and the harness, which owns the task, delivers the child's answer as
@@ -10,7 +10,7 @@ package agents
 // own for them: a second set of verbs for the same thing competed with
 // them when a real model was given both.
 //
-// The model is offered one explore and one task with the extra
+// The model is offered one task and one fork with the extra
 // argument (Env.WrapOwned): background false runs the child in the
 // call; true runs the same child tool's call as the work of a task
 // (agenttool.RunAsTaskFunc). Under a harness that takes no tasks the
@@ -276,9 +276,15 @@ func (d *dispatch) Execute(ctx context.Context, call agenttool.Call) (agenttool.
 	// The harness rebases the work on its run's context; a fork reads
 	// the parent's conversation from the call's, so it goes along.
 	parent, _ := agentturn.TranscriptFromContext(ctx)
+	level := ctx.Value(depthKey{})
 	res, err := agenttool.RunAsTaskFunc(ctx, func(tctx context.Context) (agenttool.Result, error) {
 		if parent != nil {
 			tctx = agentturn.ContextWithTranscript(tctx, parent)
+		}
+		if level != nil {
+			// The level counted above goes along too, so what a
+			// background child starts is counted from it.
+			tctx = context.WithValue(tctx, depthKey{}, level)
 		}
 		return j.result(d.fg.Execute(tctx, call))
 	}, func(t agenttool.Task) agenttool.Result {

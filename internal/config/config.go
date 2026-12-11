@@ -114,7 +114,8 @@ type Config struct {
 	// Effort is the reasoning effort Think asks for: minimal, low (the
 	// default), medium, high or xhigh.
 	Effort string `json:"effort,omitempty"`
-	// Agents offers the explore and task sub-agents; default true.
+	// Agents offers dax-agents' tools, the task sub-agent and fork;
+	// default true.
 	Agents *bool `json:"agents,omitempty"`
 	// InstructionsFile is a file of your own instructions, added to
 	// the system prompt after dax's and before the AGENTS.md chain.

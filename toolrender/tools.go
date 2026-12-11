@@ -496,6 +496,20 @@ func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if ctx := a.str("context"); ctx == "fork" {
 		how = append(how, "fork")
 	}
+	if ts, ok := a.fields["tools"].([]any); ok && len(ts) > 0 {
+		// The tools a call gives its sub-agent in place of the default.
+		var names []string
+		for _, t := range ts {
+			if s, ok := t.(string); ok {
+				names = append(names, clipTo(s, modelRunes))
+			}
+		}
+		const show = 4
+		if len(names) > show {
+			names = append(names[:show:show], fmt.Sprintf("+%d", len(names)-show))
+		}
+		how = append(how, "tools "+strings.Join(names, " "))
+	}
 	switch m := a.str("model"); m {
 	case "", "subagent":
 	case "main":
