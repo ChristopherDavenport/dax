@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.68 - 2026-12-10
 
 - Added: `fork`, a tool of dax-agents: the main agent itself, continued
   on a side branch of the conversation for one piece of work. A fork
