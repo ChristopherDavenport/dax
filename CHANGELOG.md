@@ -5,6 +5,117 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: one peer tool set, offered in every session: `peer_create`,
+  `peer_send` and `peers`. `peer_send` (`peer`, `input`,
+  `conversation`, `background`) sends a message to a peer by name and
+  returns its answer, to a peer you configured (`peers` in your config,
+  unchanged) or to one the main agent created. A peer keeps
+  conversations by label (`conversation`, `main` when left out): a later
+  message to a label continues that conversation, and a new label
+  starts another that sees nothing of the others. For a configured peer
+  the remote's A2A context is kept per label, recorded in the session
+  and found again on resume; a call to a configured peer used to be a
+  new conversation every time. Two messages to one conversation in one
+  response are delivered in the order the model wrote them. `peers`
+  lists both kinds, with what each is for, where it runs and its
+  conversations.
+- Added: peers the main agent creates. `peer_create` (`name`,
+  `description`, `instructions`, `model`, `tools`) establishes an agent
+  of its own, which runs nothing until it is sent a message.
+  `instructions`, written by the main agent, stand in place of dax's
+  sub-agent preamble and prompt, and the project's AGENTS.md chain
+  still follows them; `model` and `tools` are taken as `task` takes
+  them. A model other than the session's two asks first, as the call
+  `peer_model`, which a rule allows by id, `peer_model(claude-opus-*)`;
+  a `task_model(...)` rule does not cover a peer. A created peer runs
+  in this process on the A2A code a remote one is reached through
+  (agentturn's `front/a2a` served to `tools/a2a`, joined in memory), so
+  it behaves as a remote does, and it is tied to the session: each of
+  its conversations is a subsession in the session's record, each call
+  it makes is decided by the session's policy as a sub-agent's is, it
+  acts in the session's workspace, it ends when the session closes, and
+  a resumed session builds it again from the record. It has `tasks`,
+  `task_output` and `task_cancel` of its own for its background work,
+  which the main agent's background note leaves out. At most 16 a
+  session; the description is one line of at most 200 bytes, the
+  instructions at most 32 KiB.
+- Added: `background: true` on `peer_send` returns the call at once
+  with a task id, and the peer's answer arrives later as the task's
+  late result, at most four at once. A peer that answers but leaves
+  work running holds its task and the call becomes a task of the
+  session that mirrors it, for a created peer as for a served dax. A
+  message to a conversation whose task is working is delivered into
+  that work, and `task_cancel` stops it. After a restart a configured
+  peer's held task is asked for at that peer again; a created peer's
+  task, or a background message's, is told as lost, naming the peer
+  and the conversation; a task the session closed on is told at the
+  resumed session's first run. `peer_create` and `peer_send` are the
+  main conversation's: an A2A caller, a peer's own run, a sub-agent
+  and a fork are refused them, and a fork may call `peers`.
+- Added: `task` takes `instructions`, as `peer_create` does: given,
+  they stand in place of dax's sub-agent preamble and prompt, and the
+  project's AGENTS.md chain still follows them.
+- Added: `dax serve --a2a` delivers a caller's message that names a
+  working task into that task, as a message to a peer's working
+  conversation is.
+- Changed: a configured peer is no longer a tool of its own, named by
+  its key in `peers`; the model sends to it with `peer_send` and the
+  peer's name. **A rule that allowed a peer by name (`"allow":
+  ["reviewer"]`) matches nothing now, so every message to that peer
+  asks: write `"allow": ["peer(reviewer)"]`**, or `peer(*)` for every
+  configured peer. As a session starts it logs one line for each rule,
+  yours, the project's or an allow you kept, that names a configured
+  peer's old tool, with the rule to write in its place. A message to a
+  created peer asks nothing more: its calls are decided one by one.
+- Changed: a call a peer's policy escalates to you, when nobody is
+  there to answer (`-p` at the end of its input, a background message),
+  ends the call naming what waits: `agent "<name>" needs input before
+  it can finish: 1 pending tool call(s): …`. Nothing is refused in your
+  place. A configured peer's escalated call used to be refused with a
+  note, and the remote went on without it.
+- Changed: a call to a peer whose run stopped with a cause and no
+  answer, at its turn limit say, fails with `agent "<name>" stopped
+  (<cause>) without a final answer`; it used to return an empty answer.
+  A served dax of this version sends the cause.
+- Changed: under `dax serve --a2a-escalate`, a call the policy allows
+  after an asked call of the same response waits for the caller's
+  answer, runs in the model's order when the caller approves, and is
+  not run when the caller refuses: its output says the caller refused
+  the call it was held beside. It used to run at once.
+- Changed: the texts the model reads of a peer's held task, a detached
+  call and a task that could not be asked for again name the agent, by
+  its card, where they named the tool.
+- Changed: the public API. `extension.Env` has `Rules()`, the user's,
+  the project's and the kept rules as `extension.Rule` (text, effect,
+  layer, file), for an extension to tell of a rule that names something
+  of its own that is gone, never to decide by; another implementation
+  of `Env` must add it. `extension.Moving.Owner`, `extension.WithOwner`
+  and `extension.OwnerFrom` say whose background work an item is, and
+  the main agent's note lists only work with no owner; `tool.WithOwner`
+  and `tool.ProcessInfo.Owner` carry it for dax-coding's processes.
+  `ext/tasks.ForAgent` is the task tools over a registry of their own,
+  for another agent of the session. `ext/agents` adds `PeerSpec`,
+  `Options.PeerConfig`, `Options.Configured`, `ModelOf`, `Nested` and
+  `LateResult`; its `UnnamedPeer` hook and `EngineEnv`
+  (`DAX_TASK_ENGINE=peer`, which runs `task` on the peer engine) are
+  experimental and not for use. `ext/a2a`'s `New` returns the peer tools
+  in place of a tool per remote, takes `Options.Subagent`, and adds
+  `CreateTool`, `SendTool`, `ListTool`, `PeerCall`, `ModelCall`,
+  `DefaultConversation`, `SpawnID`, `TaskSpawnID`, `PeerNS`,
+  `Definition`, `ConversationNS`, `Conversation`, `TaskNS` and
+  `PeerTask`.
+- Dependencies: agenttool v0.0.36 to v0.0.37, which brings the per-call
+  resource (`WithCallResource`) that orders two messages to one
+  conversation in a response.
+- Dependencies: agentturn v0.0.50 to v0.0.51 (and its `front/a2a`,
+  `session` and `tools/a2a` modules), which brings the in-memory join
+  a created peer is reached through (`WithInProcessHTTP`), the stop
+  cause (`MetaStopped`, `NoAnswerError`), pending calls named in an
+  unanswered escalation, the held calls under escalation and the texts
+  that name the agent.
+
 ## v0.0.70 - 2026-12-10
 
 - Fixed: a task of `dax serve --a2a` stays working while the background

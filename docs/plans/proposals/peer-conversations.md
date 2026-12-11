@@ -1,9 +1,13 @@
 # Peers the main agent establishes and converses with
 
-Status: draft for review (2026-12-11), fifth version, after the
-user's decisions of that day (Decisions). Nothing built for release; the
-prototype is done (scratch branches, unpushed), and what it found is
-in the sections it touched. It takes up what
+Status: stages 1 to 3 built for dax v0.0.71 (2026-12-11): the peer
+tool set over configured and created peers, created peers in process
+on the shared A2A code, background messages, held tasks and resume,
+and `instructions` on `task`, on agenttool v0.0.37 and agentturn
+v0.0.51. Not yet built: `task` moved onto the peer engine (section 10's
+last stage; behind the experimental `DAX_TASK_ENGINE=peer` switch
+until it is), and what the stages left for later. The prototype's
+findings are in the sections they touched. It takes up what
 [subagent-sessions.md](subagent-sessions.md) left under "Placement,
 later" and answers it another way: instead of dax starting a second
 process and calling it over A2A, what a remote A2A agent can do is
