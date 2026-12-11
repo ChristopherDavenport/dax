@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.69 - 2026-12-10
 
 - Changed: nothing waits for a task. `task_wait` is removed, and so is
   `task_output`'s `wait_seconds`: an agent waits by ending its turn, and
