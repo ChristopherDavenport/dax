@@ -4,23 +4,23 @@ go 1.26.0
 
 require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.8
-	github.com/ChristopherDavenport/agentconsole v0.0.37
-	github.com/ChristopherDavenport/agenteval v0.0.20
-	github.com/ChristopherDavenport/agentkit v0.0.28
+	github.com/ChristopherDavenport/agentconsole v0.0.38
+	github.com/ChristopherDavenport/agenteval v0.0.21
+	github.com/ChristopherDavenport/agentkit v0.0.29
 	github.com/ChristopherDavenport/agentmemory v0.0.15
 	github.com/ChristopherDavenport/agentpolicy v0.0.22
-	github.com/ChristopherDavenport/agentredact v0.0.6
-	github.com/ChristopherDavenport/agentredact/secrets v0.0.6
-	github.com/ChristopherDavenport/agentsession v0.0.44
+	github.com/ChristopherDavenport/agentredact v0.0.7
+	github.com/ChristopherDavenport/agentredact/secrets v0.0.7
+	github.com/ChristopherDavenport/agentsession v0.0.45
 	github.com/ChristopherDavenport/agentskill v0.0.14
 	github.com/ChristopherDavenport/agentsmd v0.0.6
 	github.com/ChristopherDavenport/agenttool v0.0.36
 	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.36
 	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.36
-	github.com/ChristopherDavenport/agentturn v0.0.48
-	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.48
-	github.com/ChristopherDavenport/agentturn/session v0.0.48
-	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.48
+	github.com/ChristopherDavenport/agentturn v0.0.49
+	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.49
+	github.com/ChristopherDavenport/agentturn/session v0.0.49
+	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.49
 	github.com/ChristopherDavenport/agentworkspace v0.0.14
 	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.14
 	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.14
@@ -102,8 +102,8 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect

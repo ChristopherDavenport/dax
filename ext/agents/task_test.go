@@ -355,15 +355,17 @@ func TestATaskRecordsItsPolicyDecisions(t *testing.T) {
 	t.Fatal("no task session")
 }
 
-// The context may only name one the tool offers, and the model a role
-// or an id with no space in it, written once; anything else is refused
-// before a sub-agent starts, and the main agent sees why.
+// The model is a role or an id with no space in it, written once, and
+// the context argument task once took is refused in any case with a
+// word for the fork tool; each is refused before a sub-agent starts,
+// and the main agent sees why.
 func TestTaskArgumentsAreChecked(t *testing.T) {
 	for args, want := range map[string]string{
-		`{"input":"x","model":"gpt 9"}`:     `model "gpt 9": want subagent, main or a model id`,
-		`{"input":"x","Model":"gpt-9"}`:     `argument "Model" is "model" in another case`,
-		`{"input":"x","context":"inherit"}`: `context "inherit": want fresh or fork`,
-		`{"input":"  "}`:                    "input is required",
+		`{"input":"x","model":"gpt 9"}`:   `model "gpt 9": want subagent, main or a model id`,
+		`{"input":"x","Model":"gpt-9"}`:   `argument "Model" is "model" in another case`,
+		`{"input":"x","context":"fork"}`:  `task takes no context argument: a task always starts fresh, seeing only input. To continue this conversation on a branch, call fork`,
+		`{"input":"x","Context":"fresh"}`: `task takes no Context argument`,
+		`{"input":"  "}`:                  "input is required",
 	} {
 		model := &taskModels{parent: scripted{calls: [][2]string{{"task", args}}}}
 		o := options(t, model, &agents.Options{})

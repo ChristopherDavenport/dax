@@ -654,6 +654,42 @@ func TestMaxTurnsPrecedence(t *testing.T) {
 	}
 }
 
+// max_subagent_depth is the user's, the project's only when lower, and
+// the default (DefaultSubagentDepth) when no layer sets one; 0 is a real
+// value, so presence is the pointer's.
+func TestMaxSubagentDepthPrecedence(t *testing.T) {
+	user5 := parse(t, `{"max_subagent_depth":5}`, false)
+	user2 := parse(t, `{"max_subagent_depth":2}`, false)
+	user0 := parse(t, `{"max_subagent_depth":0}`, false)
+	project2 := parse(t, `{"max_subagent_depth":2}`, true)
+	project5 := parse(t, `{"max_subagent_depth":5}`, true)
+	project1 := parse(t, `{"max_subagent_depth":1}`, true)
+	project7 := parse(t, `{"max_subagent_depth":7}`, true)
+	project4 := parse(t, `{"max_subagent_depth":4}`, true)
+	for _, tc := range []struct {
+		name   string
+		layers []Layer
+		want   int
+	}{
+		{"none", nil, DefaultSubagentDepth},
+		{"the user's", []Layer{user5}, 5},
+		{"the user's 0 is none", []Layer{user0}, 0},
+		{"a project's lower one", []Layer{user5, project2}, 2},
+		{"a project's higher one is no tighter", []Layer{user2, project5}, 2},
+		{"a project's where the user set none", []Layer{project1}, 1},
+		{"a project cannot raise the default", []Layer{project7}, DefaultSubagentDepth},
+		{"a project cannot raise the user's 0", []Layer{user0, project4}, 0},
+	} {
+		s, err := Resolve(tc.layers, Flags{}, "")
+		if err != nil || s.MaxSubagentDepth != tc.want {
+			t.Errorf("%s: max_subagent_depth %d (%v), want %d", tc.name, s.MaxSubagentDepth, err, tc.want)
+		}
+	}
+	if _, err := Parse([]byte(`{"max_subagent_depth":-1}`), "/u/c.json", false); err == nil || !strings.Contains(err.Error(), "max_subagent_depth") {
+		t.Errorf("a negative max_subagent_depth: %v", err)
+	}
+}
+
 // context_window is per model: the user's sets it, and a project's may
 // only lower it, kept apart so the session can hold it to the vendor's
 // figure too (#171).

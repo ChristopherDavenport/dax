@@ -221,6 +221,11 @@ func TestASubAgentShowsItsBriefAndTheStartOfItsReport(t *testing.T) {
 	if got, want := head(rs["task"], c), "Rename Steer to Nudge in internal/agent. (fork, main model)"; got != want {
 		t.Errorf("head: %q, want %q", got, want)
 	}
+	// A fork has its brief and nothing to say of a model or a context.
+	f := view.Call{Name: "fork", State: view.CallRunning, Args: `{"input":"Try the other fix.\nReport which holds."}`}
+	if got, want := head(rs["fork"], f), "Try the other fix."; got != want {
+		t.Errorf("fork head: %q, want %q", got, want)
+	}
 	// A model the call names by its id is shown, on either tool; the
 	// roles' default is not.
 	for args, want := range map[string]string{

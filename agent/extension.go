@@ -21,6 +21,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/facts/factspolicy"
+	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/internal/prompt"
 	"github.com/ChristopherDavenport/dax/policy"
@@ -51,6 +52,9 @@ type assembly struct {
 	// personOnly are the extensions' PersonOnly tools, which an A2A
 	// caller is refused (Session.personOnlyRefusal).
 	personOnly map[string]bool
+	// forkRefused are the names the extensions own and do not give a
+	// fork (extension.Extension.ForkTools), sorted.
+	forkRefused []string
 }
 
 // ownedName is a name an extension owns: whose it is, and whether its
@@ -238,6 +242,16 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		// A name the extension owns is a tool its kit options add, which
 		// exists once the kit is built, after the policy's matchers: its
 		// subjects are looked up at each decision.
+		for _, n := range e.ForkTools {
+			if !slices.Contains(e.Owns, n) {
+				return nil, fmt.Errorf("extension %s: gives a fork %q, which is not a tool it owns", e.Name, n)
+			}
+		}
+		for _, n := range e.Owns {
+			if !slices.Contains(e.ForkTools, n) {
+				a.forkRefused = append(a.forkRefused, n)
+			}
+		}
 		for _, n := range e.Owns {
 			m := ms[n]
 			a.owned[n] = ownedName{ext: e.Name, subjects: m.Subjects != nil}
@@ -474,6 +488,21 @@ func (e *sessionEnv) Priced(model string) error { return e.s.priced(model) }
 
 // SubagentLive implements extension.Env.
 func (e *sessionEnv) SubagentLive() string { return e.s.SubagentModel() }
+
+// SubagentDepth implements extension.Env.
+func (e *sessionEnv) SubagentDepth() int {
+	if d := e.s.opts.MaxSubagentDepth; d != nil {
+		return *d
+	}
+	return config.DefaultSubagentDepth
+}
+
+// ForkRefused implements extension.Env.
+func (e *sessionEnv) ForkRefused() []string {
+	out := slices.Clone(e.a.forkRefused)
+	slices.Sort(out)
+	return out
+}
 
 func (e *sessionEnv) Live() (string, bool) {
 	think, main := e.s.now()

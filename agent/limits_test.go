@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/compact"
 	"github.com/ChristopherDavenport/openresponses"
@@ -200,4 +201,63 @@ type compactingEcho struct{ thrashing }
 
 func (*compactingEcho) Compact(context.Context, openresponses.CompactRequest) (*openresponses.CompactResponse, error) {
 	return &openresponses.CompactResponse{Usage: &openresponses.Usage{InputTokens: 140, OutputTokens: 10}}, nil
+}
+
+// sessionsByID is a reader over sessions held in memory.
+type sessionsByID map[string]*agentsession.Session
+
+func (m sessionsByID) Read(_ context.Context, id string) (*agentsession.Session, error) {
+	s, ok := m[id]
+	if !ok {
+		return nil, agentsession.ErrNoSession
+	}
+	return s, nil
+}
+
+// A resumed session's limits go on from what its record spent, its
+// children's included, and a fork is counted for what it wrote: its
+// session opens with its parent's entries, which were counted in the
+// parent, and counting them again would stop a session at its limit
+// for work it did once.
+func TestTheMetersSeedCountsAForksPrefixOnce(t *testing.T) {
+	usage := func(n int) *openresponses.Usage { return &openresponses.Usage{InputTokens: n} }
+	parent := agentsession.New(agentsession.Header{ID: "p"})
+	base, err := parent.Append(&agentsession.ResponseEntry{Model: "m", Usage: usage(100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parent.Append(agentsession.NewSubsessionLink("p/c1", "c1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parent.Append(agentsession.NewSubsessionLink("p/c2", "c2")); err != nil {
+		t.Fatal(err)
+	}
+	// A fork, which opens with the parent's first response, and a
+	// sub-agent, which opens with nothing.
+	fork, err := agentsession.Fork(parent, base, agentsession.Header{ID: "p/c1", ParentSession: "p", SpawnedBy: "c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fork.Header().Base == "" {
+		t.Fatal("the fork has no base: the test needs one")
+	}
+	if _, err := fork.Append(&agentsession.ResponseEntry{Model: "m", Usage: usage(10)}); err != nil {
+		t.Fatal(err)
+	}
+	fresh := agentsession.New(agentsession.Header{ID: "p/c2", ParentSession: "p", SpawnedBy: "c2"})
+	if _, err := fresh.Append(&agentsession.ResponseEntry{Model: "m", Usage: usage(1)}); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &meter{maxTokens: 1000}
+	m.seed(context.Background(), sessionsByID{"p": parent, "p/c1": fork, "p/c2": fresh}, "p", "m")
+	if m.tokens != 111 {
+		t.Errorf("the seed counted %d tokens, want 111: the parent's 100, the fork's own 10 and the sub-agent's 1", m.tokens)
+	}
+	// The fork resumed as a session of its own is counted whole.
+	own := &meter{maxTokens: 1000}
+	own.seed(context.Background(), sessionsByID{"p/c1": fork}, "p/c1", "m")
+	if own.tokens != 110 {
+		t.Errorf("the fork's own seed counted %d tokens, want 110", own.tokens)
+	}
 }

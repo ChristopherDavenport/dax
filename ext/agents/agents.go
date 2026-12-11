@@ -2,7 +2,9 @@
 // agent two sub-agents as tools: explore, a read-only investigator, and
 // task, a coding agent of its own for a piece of work. Each runs on a
 // fresh transcript, recorded as a child session, under the parent's
-// policy, and its final answer comes back as the tool's output.
+// policy, and its final answer comes back as the tool's output. It
+// also offers fork, which is no sub-agent: the main agent itself,
+// continued on a branch of its conversation (fork.go).
 //
 // It is built only from what package extension offers any extension:
 // the sub-agents' tools are every extension's (env.Tools, and the
@@ -58,9 +60,11 @@ const delegation = "Your context lasts the whole session; spend it on decisions,
 	"- explore: a question whose answer means reading or searching many files, such as where something is used or how a feature works. " +
 	"Ask one focused question and ask for the conclusion with paths and lines, not file contents. Split a broad sweep into several explores.\n" +
 	"- task: a change you can brief completely, giving the goal, the files, the conventions and how to check it. " +
-	"A fresh task sees only your brief. Use context fork only when the brief would leave out what was decided here.\n" +
+	"A task sees only your brief.\n" +
+	"- fork: work that depends on what was said and decided here, where a brief would leave that out. " +
+	"It is you, continued on a side branch, and it costs this whole conversation with every request it makes: prefer a task or an explore whenever a brief can be complete.\n" +
 	"- Calls in one turn run in parallel; give parallel tasks separate files.\n" +
-	"- background: true on explore or task returns at once and delivers the answer later, as a message that wakes you; use it for work that is not on the path of your next step, never to wait. " +
+	"- background: true on explore, task or fork returns at once and delivers the answer later, as a message that wakes you; use it for work that is not on the path of your next step, never to wait. " +
 	"At most 4 run at once; " + taskguide.ListTool + " lists them and " + taskguide.CancelTool + " stops one. A background sub-agent asks the user as a foreground one does; if nobody answers, a call the policy asks about stops it.\n" +
 	"- Work directly when you know the file or symbol, when the change is small, or when you need to see the code to decide.\n" +
 	"- Do not repeat a search you delegated. Before you build on a sub-agent's report, read the lines it depends on.\n" +
@@ -75,10 +79,13 @@ const delegation = "Your context lasts the whole session; spend it on decisions,
 // what the session spends.
 func New(o Options) extension.Extension {
 	return extension.Extension{
-		Name:     Name,
-		Owns:     []string{"explore", "task", ModelCall},
-		Policy:   policy.Rules{Allow: []string{"explore", "task"}, Ask: []string{ModelCall}},
-		Matchers: extension.FixedMatchers(modelMatchers()),
+		Name:   Name,
+		Owns:   []string{"explore", "task", ForkTool, ModelCall},
+		Policy: policy.Rules{Allow: []string{"explore", "task", ForkTool}, Ask: []string{ModelCall}},
+		// A fork has its parent's tools, these among them: it may start
+		// sub-agents and forks of its own, to the session's depth.
+		ForkTools: []string{"explore", "task", ForkTool, ModelCall},
+		Matchers:  extension.FixedMatchers(modelMatchers()),
 		// A user's allow of a model by name is how the ask is lifted:
 		// task_model(claude-opus-*).
 		Lifts:        []string{ModelCall},
@@ -87,6 +94,7 @@ func New(o Options) extension.Extension {
 			ctx := context.Background()
 			bg := newBackgrounds()
 			bg.facts = o.facts(env)
+			bg.depth = env.SubagentDepth
 			env.WrapOwned(bg.wrap)
 			env.InMotion(bg.moving)
 			// A call the session's policy asks about inside a
@@ -108,10 +116,11 @@ func New(o Options) extension.Extension {
 			return []agentkit.Option{
 				child(o.explore(ctx, env), childagent.WithCallConfig(o.exploreCall(env)), agentkit.PartMemory),
 				child(o.task(ctx, env), childagent.WithCallConfig(o.taskCall(env)), agentkit.PartMemory, agentsmd.PartID),
+				o.fork(env),
 			}, nil
 		},
 		Renderers: func(string) toolview.Renderers { return toolrender.SubAgents() },
-		Origins:   extension.Harness("explore", "task"),
+		Origins:   extension.Harness("explore", "task", ForkTool),
 	}
 }
 

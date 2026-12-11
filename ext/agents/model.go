@@ -125,6 +125,9 @@ func (o Options) pick(ctx context.Context, env extension.Env, cfg agentturn.Conf
 // one's does.
 func (o Options) facts(env extension.Env) func(context.Context, json.RawMessage) (agenttool.Facts, error) {
 	return func(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
+		if err := contextGone(args); err != nil {
+			return agenttool.Facts{}, err
+		}
 		id, err := modelOf(args)
 		if err != nil {
 			return agenttool.Facts{}, err

@@ -153,10 +153,16 @@ func (s meteredCompactor) Compact(ctx context.Context, req openresponses.Compact
 // seed counts what the session id already spent, as its record holds
 // it, its sub-agents' sessions included, so a resumed session's limits
 // go on from there. A record that cannot be read counts nothing more.
+//
+// A child with a base, a fork of its parent's conversation, opens with
+// its parent's entries, which the parent's walk counted: of such a
+// child only its own entries are added, as agentsession.DelegatedWork
+// counts it. The session resumed is counted whole, base or none: what
+// its conversation holds is what it spent.
 func (m *meter) seed(ctx context.Context, r agentsession.Reader, id, model string) {
 	seen := map[string]bool{}
-	var walk func(id string)
-	walk = func(id string) {
+	var walk func(id string, parent map[string]bool)
+	walk = func(id string, parent map[string]bool) {
 		if seen[id] {
 			return
 		}
@@ -165,7 +171,18 @@ func (m *meter) seed(ctx context.Context, r agentsession.Reader, id, model strin
 		if err != nil {
 			return
 		}
-		for _, e := range rec.Entries() {
+		if rec.Header().Base == "" {
+			parent = nil
+		}
+		entries := rec.Entries()
+		own := make(map[string]bool, len(entries))
+		for _, e := range entries {
+			own[e.Base().ID] = true
+		}
+		for _, e := range entries {
+			if parent[e.Base().ID] {
+				continue
+			}
 			switch e := e.(type) {
 			case *agentsession.ResponseEntry:
 				m.add(e.Model, e.Usage)
@@ -173,10 +190,10 @@ func (m *meter) seed(ctx context.Context, r agentsession.Reader, id, model strin
 				m.add(model, e.Usage)
 			case *agentsession.LinkEntry:
 				if e.Rel == agentsession.RelSubsession {
-					walk(e.Session)
+					walk(e.Session, own)
 				}
 			}
 		}
 	}
-	walk(id)
+	walk(id, nil)
 }

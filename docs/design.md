@@ -267,6 +267,23 @@ says without `-v` (`agentsMDNotice` in `front.go`): the model was not
 given instructions the person may count on, and the nearest file, the
 most specific, is the one to go.
 
+A fork is no sub-agent (`ext/agents/fork.go`, `agentkit.WithForkAgent`):
+it runs the session's assembled configuration as it stands at the call,
+its session beginning from its parent's before the response that made
+the call, so its first request is its parent's and one message more and
+the provider's cache serves it the prefix. dax-agents changes only what
+no request begins with: the model in force, a child's policy
+(`Env.ChildPolicy`), result hooks and turn limit. It is sent its
+parent's tools and refused, in its `BeforeToolCall`, those an extension
+owns and does not give a fork (`Extension.ForkTools`,
+`Env.ForkRefused`): a tool an extension adds through its kit options
+acts on the session, and one that changes what outlives a child is the
+main conversation's. What it is told of itself is in its first message,
+not its instructions, which are the main agent's and stay true of it.
+Every dax-agents call counts a level on its context, so
+`max_subagent_depth` bounds forks and sub-agents alike
+(`Env.SubagentDepth`).
+
 When dax-agents is on, the main agent's prompt carries its guide to the
 sub-agents: its context lasts the session, so broad reading goes to
 `explore` and a change it can brief completely to `task`, while a known
@@ -697,7 +714,7 @@ own are built from the same fields a program's are:
 | Extension | Package | Offers |
 |---|---|---|
 | dax-coding | `ext/coding` | read, write, edit, glob, grep, ls, bash; their rules, matchers, aliases, the bash stamp, the prompt's nudge, renderers |
-| dax-agents | `ext/agents` | explore and task, from every extension's tools; the delegation guide |
+| dax-agents | `ext/agents` | explore and task, from every extension's tools; fork, the main agent continued on a branch; the delegation guide |
 | dax-skills | `ext/skills` | the skill tool and catalogue; grants under `--trust-skills` |
 | dax-memory | `ext/memory` | the memory tools and block; the background pass after a run |
 | dax-a2a | `ext/a2a` | a tool per peer in the user's config; renderers; no rules |

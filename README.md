@@ -300,10 +300,8 @@ sub-agent model, recorded as a child session:
 - `task` carries out a coding task with the file tools and bash, then
   reports what it changed, what it ran and what is left. Its instructions
   are dax's, your `instructions_file`, the memory block and the AGENTS.md
-  chain, without skills. The main agent chooses, per call:
-  - `context`: `fresh` (the default) sees only the brief, so the brief
-    must be complete; `fork` also sees the conversation so far, for a
-    task that depends on what was said or decided in it.
+  chain, without skills. It starts fresh, seeing only its brief, so the
+  brief must be complete. The main agent chooses, per call:
   - `model`: `subagent` (the default) runs the sub-agent model; `main`
     runs the main model, for a task that needs it; or a model id as
     your provider spells it, for work that wants another model, a
@@ -350,11 +348,59 @@ wins. `/new` keeps the one you set. Under `--max-cost` a sub-agent
 model the pricing file does not price is refused when it is set, and
 at a resume that would go on with it.
 
-  A fork's conversation is recorded in the child session as its own
-  opening items, so the child verifies like any session. On OpenRouter
-  the defaults were the cheapest in a trial: a fresh Flash sub-agent
-  cost about a twentieth of a Pro one at the same pass rate, and a Pro
-  fork about twice a fresh Pro task.
+  On OpenRouter the defaults were the cheapest in a trial: a Flash
+  sub-agent cost about a twentieth of a Pro one at the same pass rate.
+
+### Forks
+
+`fork` is not a sub-agent: it is the main agent itself, continued on a
+side branch of the conversation for one piece of work. Where a `task`
+has its own instructions and tools and sees only its brief, a fork has
+the main agent's instructions, tools and model, and everything said so
+far; it takes the work as its next message, does it under the same
+policy, and its report comes back as the call's output, so what it read
+and tried stays out of the main conversation. "So far" ends before the
+response that makes the call: what the model writes in the same turn
+as the call is not the fork's, and the tool tells the model to put a
+decision it has just made into the call's input. It is for work that
+depends on what was said and decided, where a brief would leave that
+out. (`task` took a `context` argument for this until v0.0.68, which
+copied the conversation into a sub-agent with other instructions and
+tools; a call that still gives it is refused with a word for `fork`.)
+
+- **What it costs.** A fork sends the whole conversation with every
+  request it makes, at the main model's price. Its first request is the
+  main agent's last one and one message more, the instructions and
+  tools byte for byte, so on a provider that caches a request's
+  beginning (Anthropic's) the fork reads what the main agent already
+  wrote: measured on Claude Haiku, 69.7k of 70.1k tokens from the
+  cache, and the same for a second fork from the same point. A `task`
+  or an `explore` with a complete brief is still usually the cheaper
+  call, and the tool's description tells the model so.
+- **What it may not do.** A fork is sent every tool the main agent is,
+  since a shorter list would change the request's beginning, and is
+  refused the ones that act on the main conversation and outlive a
+  child: `skill` and `skill_manage`, `tool_search`, `exit_plan_mode`
+  and the task tools (`tasks`, `task_output`, `task_wait`,
+  `task_cancel`). The message that starts it names them. It keeps
+  memory and `read_output`. The main agent may start a fork with
+  `background: true`, as it may a sub-agent; inside a fork the argument
+  does nothing, and the call runs in the foreground.
+- **The record.** A fork's session begins from the main one's, before
+  the response that made the call: its header names the session, the
+  call and the entry it begins from, and nothing of the conversation is
+  written twice. `dax sessions verify` checks it like any session, and
+  the client draws it as its own entries under a line saying where it
+  was forked. A session's cost counts a fork for what it wrote, not for
+  the conversation it began with.
+- **Nesting.** A fork may start sub-agents, and forks of its own, which
+  begin from the fork. `max_subagent_depth` (default 3) is how many
+  levels may nest below the ones the main agent starts; a call past it
+  is refused and the fork does that part itself.
+- A fork's grants are its own: what you allowed "for this session" in
+  the main conversation is asked about again in a fork, and its
+  questions reach you as a sub-agent's do. A fork's run is bounded at
+  40 turns, with the same last-turn note.
 
 Both see the memory block as the main agent does, rendered again for
 each of their requests, and can search memory with `memory_search`; they
@@ -368,7 +414,7 @@ workspace lock, so two sub-agents editing one file cannot lose an edit,
 though they can still make changes that do not fit together; the
 sub-agent is told to change only the files its task is about.
 
-Both are offered by default; `--agents=false` or `"agents": false`
+All three are offered by default; `--agents=false` or `"agents": false`
 turns them off. They are the `dax-agents` extension, which ships an
 allow rule for starting one, since what a sub-agent then does is decided
 call by call by the same policy.
@@ -615,6 +661,7 @@ names the file and the field.
 | `context_window` | the window, in tokens, a model is served at, by model: `{"qwen3.5:9b": 65536}`, for a server that cannot say or says the wrong one; it sizes the default `--compact` budget (three quarters of it). A project's file may only lower one, and to no less than 4096 |
 | `bash_max_output`, `mcp_max_output` | the most bytes of a `bash` call's result (default 30000), and of a result of a tool that is not dax's own (an MCP server's, a sub-agent's, a peer's; default 100000), the model is sent: a longer one is sent as its first and last halves, with how much was left out between them, so the end of a log, where the error is, arrives. The whole is kept with the session, never in the workspace, named in the result by an output id (`out_…`; the session's record maps it to the blob in a `agentkit.output_kept` entry; a session recorded before v0.0.56 keeps reading its `dax.output_kept` entries), and the model reads it with `read_output`. 2048 to 1048576; a project's file may only lower them |
 | `max_turns` | stop each run after this many turns (`[stopped: max_turns]`, exit 3 under `-p`); default none. A project's file may set it only lower than yours |
+| `max_subagent_depth` | how many levels of sub-agents and forks may nest below the ones the main agent starts; default 3, and 0 for none, so only the main agent starts one. A call past it is refused. A project's file may set it only lower than yours |
 | `snapshot_max_bytes` | the most bytes of a run-end snapshot's patch (`-p`'s `--snapshot`) the session keeps; default 8388608 (8 MiB). A patch past it is recorded with its size and no patch, its error `too large`. 1024 to 268435456. Your file only: a repository cannot raise what goes into every session |
 | `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |
@@ -1759,7 +1806,7 @@ short body under it:
 | `bash` | `$` and the command's first line, its timeout if set; while it runs, how long it has run and its limit (`· 12s / 2m`) | how many lines it printed; a failure's exit status and last 3 lines | the whole output and the exit status |
 | `read` | the path and the lines it read (`a.go:120-199`), those asked for until it has, and the path alone for a whole file | what it read, numbered, when that is a part of the file of at most 20 lines; otherwise how many lines, with `whole file` when it read all of it | the output |
 | `grep`, `glob`, `ls` | the pattern or directory, where and how | the matches and files, the files or the entries counted | the output |
-| `explore`, `task` | the brief's first line, `fork`, `main model` or `model <id>` when set, and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
+| `explore`, `task`, `fork` | the brief's first line, `main model` or `model <id>` when set (and `fork` on a task recorded before v0.0.68 that gave `context`), and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
 
 The code in a diff, in what a write wrote and in a short read is drawn in
 its language's colors, which the file's name says.

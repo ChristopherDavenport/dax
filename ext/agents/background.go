@@ -69,6 +69,9 @@ type backgrounds struct {
 	// facts is the claim of a call of either tool (model.go), set
 	// before the tools are wrapped.
 	facts func(context.Context, json.RawMessage) (agenttool.Facts, error)
+	// depth is how deep the session lets sub-agents nest
+	// (extension.Env.SubagentDepth), nil for no limit.
+	depth func() int
 
 	mu   sync.Mutex
 	jobs []*job
@@ -245,6 +248,18 @@ func (d *dispatch) Execute(ctx context.Context, call agenttool.Call) (agenttool.
 	if _, err := modelOf(call.Args); err != nil {
 		return agenttool.Result{}, err
 	}
+	if d.Name() == "task" {
+		if err := contextGone(call.Args); err != nil {
+			return agenttool.Result{}, err
+		}
+	}
+	if d.b.depth != nil {
+		// The child's run, and every call inside it, is one level in.
+		var err error
+		if ctx, err = deeper(ctx, d.Name(), d.b.depth()); err != nil {
+			return agenttool.Result{}, err
+		}
+	}
 	bg, rest := splitBackground(call.Args)
 	call.Args = rest
 	if _, takes := agenttool.TasksFrom(ctx); !bg || !takes {
@@ -270,7 +285,11 @@ func (d *dispatch) Execute(ctx context.Context, call agenttool.Call) (agenttool.
 		d.b.mu.Lock()
 		j.t = t
 		d.b.mu.Unlock()
-		return agenttool.Text(taskguide.Started("The "+d.Name()+" sub-agent", t.ID()))
+		what := "The " + d.Name() + " sub-agent"
+		if d.Name() == ForkTool {
+			what = "The fork"
+		}
+		return agenttool.Text(taskguide.Started(what, t.ID()))
 	})
 	if err != nil {
 		d.b.release(j)
