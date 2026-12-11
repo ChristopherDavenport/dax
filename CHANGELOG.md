@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.70 - 2026-12-10
 
 - Fixed: a task of `dax serve --a2a` stays working while the background
   work its runs started is in motion, a `background` command or a
