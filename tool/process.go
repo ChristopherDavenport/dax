@@ -120,6 +120,15 @@ func WithExitNotice(fn func(ExitNotice)) ProcessOption {
 	return func(p *processes) { p.notice = fn }
 }
 
+// WithOwner has the tool ask fn, of each start call's context, whose
+// the process is, which ProcessInfo.Owner then says: "" is the host's
+// main conversation. PROTOTYPE (peer-proto): one tool holds the
+// processes of every agent of a session, and a host tells each agent
+// only its own.
+func WithOwner(fn func(context.Context) string) ProcessOption {
+	return func(p *processes) { p.owner = fn }
+}
+
 // WithList attaches l to the tool, so l reads the processes it holds.
 // One list is attached to one tool; attaching it to a second moves it.
 func WithList(l *ProcessList) ProcessOption {
@@ -142,6 +151,10 @@ type ProcessInfo struct {
 	// 0002), so its end is the call's late result and the harness
 	// counts it among its tasks.
 	Task bool
+	// Owner is whose process it is, as WithOwner's function said of the
+	// start call's context; "" without one, and for the main
+	// conversation.
+	Owner string
 }
 
 // ProcessList reads, and only reads, the processes a background tool
@@ -170,7 +183,7 @@ func (l *ProcessList) Running() []ProcessInfo {
 	var out []ProcessInfo
 	for _, r := range p.byID {
 		if !r.exited() {
-			out = append(out, ProcessInfo{ID: r.id, Command: r.command, Started: r.started, Task: r.asTask})
+			out = append(out, ProcessInfo{ID: r.id, Command: r.command, Started: r.started, Task: r.asTask, Owner: r.owner})
 		}
 	}
 	p.mu.Unlock()
@@ -232,6 +245,8 @@ type processes struct {
 
 	// notice is told of a process that ended on its own, or nil.
 	notice func(ExitNotice)
+	// owner says whose process a start call's is (WithOwner), or nil.
+	owner func(context.Context) string
 
 	mu     sync.Mutex
 	next   int
@@ -251,6 +266,10 @@ type proc struct {
 	call    string
 	started time.Time
 	p       workspace.Process
+
+	// owner is whose process it is (WithOwner), "" for the main
+	// conversation's; set before the process is listed.
+	owner string
 
 	// rec is the start call's context without its cancellation, which
 	// keeps the recorder and the call, so the ended record is filed
@@ -460,6 +479,9 @@ func (p *processes) start(ctx context.Context, in ProcessArgs) (agenttool.Result
 	r := &proc{id: p.next, command: in.Command, started: time.Now(), done: make(chan struct{}), redact: plan, holds: 1, asTask: asTask}
 	if c, ok := agenttool.CallFrom(ctx); ok {
 		r.call = c.ID
+	}
+	if p.owner != nil {
+		r.owner = p.owner(ctx)
 	}
 	p.byID[r.id] = r
 	p.mu.Unlock()

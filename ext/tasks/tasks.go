@@ -84,6 +84,21 @@ func New() extension.Extension {
 	}
 }
 
+// ForAgent is the task tools over a registry of their own, and the
+// after-tool hook that feeds it, for one more agent of the session's
+// that has tasks of its own and is not the session's main agent
+// (PROTOTYPE, peer-proto: a created peer of dax-a2a). The tools list,
+// read and cancel only the tasks that agent's calls handed back, which
+// the hook must see: put the tools in the agent's configuration and
+// chain the hook into its AfterToolCall. They never see the main
+// agent's tasks, and the main agent's never see these. The shipped rule
+// that allows the three names (New) decides them for that agent as for
+// the main one.
+func ForAgent() (tools []agenttool.Tool, after func(context.Context, agentturn.ToolResultInfo) (*agentturn.ToolOverride, error)) {
+	r := &registry{}
+	return r.tools(), r.after
+}
+
 // registry is the tasks one session's calls handed back.
 type registry struct {
 	mu   sync.Mutex

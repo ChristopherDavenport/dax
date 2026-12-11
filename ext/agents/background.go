@@ -43,7 +43,6 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
-	childagent "github.com/ChristopherDavenport/agentturn/tools/agent"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/taskguide"
@@ -166,14 +165,16 @@ func (b *backgrounds) trim() {
 func (j *job) result(res agenttool.Result, err error) (agenttool.Result, error) {
 	took := time.Since(j.started).Round(time.Second)
 	var how, payload string
-	var ire *childagent.InputRequiredError
+	// Whatever engine ran the child, a child agent or a peer: the error
+	// names what it waits on in one shape (agentturn.InputRequired).
+	var ire agentturn.InputRequired
 	switch {
 	case errors.As(err, &ire):
 		how = "stopped: it needs approval for a call, and nobody answered; run the task in the foreground, or allow the call"
 		var calls []string
-		for _, p := range ire.Pending {
-			if p.Call != nil {
-				calls = append(calls, p.Call.Name+" "+p.Call.Arguments)
+		for _, p := range ire.PendingCalls() {
+			if p.Name != "" {
+				calls = append(calls, p.Name+" "+string(p.Args))
 			}
 		}
 		payload = "[waiting on: " + strings.Join(calls, "; ") + "]"

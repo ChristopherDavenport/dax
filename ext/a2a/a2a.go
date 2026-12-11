@@ -49,7 +49,9 @@ import (
 	"github.com/a2aproject/a2a-go/a2aclient"
 	"github.com/a2aproject/a2a-go/a2aclient/agentcard"
 
+	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/toolrender"
 )
 
@@ -96,6 +98,9 @@ type Options struct {
 	Remotes []Remote
 	// CardTimeout bounds each card's fetch; zero is DefaultCardTimeout.
 	CardTimeout time.Duration
+	// Subagent is dax-agents' options, which a created peer's model is
+	// resolved under as a task's is (PROTOTYPE, peer-proto).
+	Subagent agents.Options
 
 	// transport carries the clients' requests; nil is
 	// http.DefaultTransport. Only this package's tests set it, to trust
@@ -167,26 +172,33 @@ func loopback(host string) bool {
 // set, is not offered, and the session says why once.
 func New(o Options) extension.Extension {
 	e := extension.Extension{Name: Name}
-	if len(o.Remotes) == 0 {
-		return e
-	}
 	names := make([]string, len(o.Remotes))
 	for i, r := range o.Remotes {
 		names[i] = r.Name
 	}
-	e.Owns = names
+	// PROTOTYPE (peer-proto): the created peers' tools are offered in
+	// every session, with or without configured remotes, and allowed by
+	// a shipped rule as dax-agents allows task: creating a peer and
+	// sending to it do nothing of themselves, and each call the peer
+	// makes is decided by the session's policy.
+	e.Owns = withCreated(names)
+	e.Policy = policy.Rules{Allow: createdTools()}
 	for _, r := range o.Remotes {
 		if r.TokenEnv != "" {
 			e.Secrets = append(e.Secrets, r.TokenEnv)
 		}
 	}
 	e.Renderers = func(string) toolview.Renderers { return toolrender.Peers(names...) }
-	e.Origins = extension.Harness(names...)
+	e.Origins = extension.Harness(withCreated(names)...)
 	e.Kit = func(env extension.Env) ([]agentkit.Option, error) {
 		for _, r := range o.Remotes {
 			if err := r.Check(); err != nil {
 				return nil, fmt.Errorf("%s: %w", Name, err)
 			}
+		}
+		offered, err := newCreated(env, o.Subagent).tools()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", Name, err)
 		}
 		timeout := o.CardTimeout
 		if timeout <= 0 {
@@ -201,16 +213,12 @@ func New(o Options) extension.Extension {
 			wg.Go(func() { tools[i], errs[i] = connect(context.Background(), r, timeout, o.transport) })
 		}
 		wg.Wait()
-		var offered []agenttool.Tool
 		for i, t := range tools {
 			if errs[i] != nil {
 				env.Log("[peer %s not offered: %v]", o.Remotes[i].Name, errs[i])
 				continue
 			}
 			offered = append(offered, t)
-		}
-		if len(offered) == 0 {
-			return nil, nil
 		}
 		return []agentkit.Option{agentkit.WithTools(offered...)}, nil
 	}
@@ -498,40 +506,20 @@ const maxQuestion = 1000
 // aborted while the question waits. With nobody to ask, or a question
 // not answered, the call ends input-required, the question for the
 // model: nothing answers in the person's place.
-// refuseEscalated refuses every call the remote's status escalated to
-// this caller (front/a2a's escalated calls) when WithAskCaller could not
-// put them to the person: nobody was there, the question was
-// cancelled, or the ask failed. A text answer cannot approve a call, so
-// the round is refused, each call with a note saying why, rather than
-// asked again as a text question (#83's review). It reports false for
-// a status that waits on anything else.
-func refuseEscalated(r Remote, q *a2a.Message) ([]a2a.Part, bool) {
-	if q == nil {
-		return nil, false
-	}
-	if ids, _ := q.Metadata[fronta2a.MetaPendingCalls].([]any); len(ids) > 0 {
-		return nil, false
-	}
-	escalated, _ := q.Metadata[fronta2a.MetaEscalatedCalls].([]any)
-	if len(escalated) == 0 {
-		return nil, false
-	}
-	parts := make([]a2a.Part, 0, len(escalated))
-	for _, e := range escalated {
-		m, _ := e.(map[string]any)
-		id, _ := m["call_id"].(string)
-		if id == "" {
-			return nil, false
-		}
-		parts = append(parts, fronta2a.ApprovalPart(fronta2a.Approval{CallID: id, Note: "the caller's person did not answer whether " + r.Name + "'s call may run, so it is refused"}))
-	}
-	return parts, true
-}
-
+//
+// A status that waits on calls the remote's policy escalated to this
+// caller (front/a2a's escalated calls), which WithAskCaller could not
+// put to a person (nobody was there, the question was cancelled, or
+// the ask failed), is not answered here either: a text answer cannot
+// approve a call, and nothing refuses one in the person's place. The
+// call ends input-required naming the pending calls, one rule for a
+// task, a created peer and a configured remote (peer-proto, step 5b;
+// until then every such call was refused with a note and the remote
+// went on).
 func answerer(r Remote) a2atool.InputRequired {
 	return func(ctx context.Context, _ a2atool.TaskInfo, q *a2a.Message) ([]a2a.Part, error) {
-		if refused, ok := refuseEscalated(r, q); ok {
-			return refused, nil
+		if escalatedCalls(q) {
+			return nil, agentturn.ErrInputRequired
 		}
 		elicit, ok := agenttool.ElicitorFrom(ctx)
 		if !ok {
@@ -561,6 +549,16 @@ func answerer(r Remote) a2atool.InputRequired {
 		}
 		return nil, agentturn.ErrInputRequired
 	}
+}
+
+// escalatedCalls reports whether the status q waits on calls the remote
+// escalated to this caller for approval.
+func escalatedCalls(q *a2a.Message) bool {
+	if q == nil {
+		return false
+	}
+	escalated, _ := q.Metadata[fronta2a.MetaEscalatedCalls].([]any)
+	return len(escalated) > 0
 }
 
 // DeclinedError ends a call whose remote agent asked a question that was

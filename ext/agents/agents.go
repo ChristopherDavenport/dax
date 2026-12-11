@@ -121,6 +121,14 @@ func New(o Options) extension.Extension {
 				return agentkit.WithChildAgent(cfg, agentkit.ChildParts(parts...),
 					agentkit.ChildAgentOptions(call, childagent.WithAskParent()))
 			}
+			// PROTOTYPE (peer-proto, step five): under
+			// DAX_TASK_ENGINE=peer the task tool runs each call as an
+			// unnamed peer (engine.go); unset, the path below.
+			if task, ok, err := o.onEngine(ctx, env); err != nil {
+				return nil, err
+			} else if ok {
+				return []agentkit.Option{task, o.fork(env)}, nil
+			}
 			return []agentkit.Option{
 				child(o.task(ctx, env), childagent.WithCallConfig(o.taskCall(env)), agentkit.PartMemory, agentsmd.PartID),
 				o.fork(env),

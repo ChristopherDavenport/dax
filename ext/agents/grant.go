@@ -54,7 +54,7 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 				out = append(out, t)
 			}
 		}
-		return handing(out), true, nil
+		return handing(ctx, out), true, nil
 	}
 	refused := env.ForkRefused()
 	_, caller := env.Caller(ctx)
@@ -89,7 +89,7 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 	if len(out) == 0 {
 		return nil, false, fmt.Errorf("tools: name at least one tool, or leave tools out for the default")
 	}
-	return handing(out), true, nil
+	return handing(ctx, out), true, nil
 }
 
 // named is the tool of ts called name, or nil.
@@ -104,18 +104,26 @@ func named(ts []agenttool.Tool, name string) agenttool.Tool {
 
 // handing is ts with dax-agents' own tool among them, task, carrying
 // the names of ts on the context of each call, so the sub-agent such a
-// call starts is given no more than its caller has.
-func handing(ts []agenttool.Tool) []agenttool.Tool {
+// call starts is given no more than its caller has. It carries the
+// level ctx, the context of the call the sub-agent is started by, is
+// at as well (deeper), closed over as the names are: a sub-agent's run
+// need not descend from its call's context (a peer's is served on a
+// fresh one), and the nesting limit counts all the same.
+func handing(ctx context.Context, ts []agenttool.Tool) []agenttool.Tool {
 	names := make([]string, len(ts))
 	for i, t := range ts {
 		names[i] = t.Name()
 	}
+	level := ctx.Value(depthKey{})
 	out := slices.Clone(ts)
 	for i, t := range out {
 		if t.Name() != "task" {
 			continue
 		}
 		out[i] = agenttool.Wrap(t, func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+			if level != nil {
+				ctx = context.WithValue(ctx, depthKey{}, level)
+			}
 			return t.Execute(context.WithValue(ctx, grantKey{}, names), call)
 		})
 	}

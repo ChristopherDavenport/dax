@@ -75,16 +75,20 @@ func TestARemoteIsChecked(t *testing.T) {
 }
 
 func TestTheExtension(t *testing.T) {
+	// PROTOTYPE (peer-proto): the created peers' tools are owned and
+	// allowed in every session, so the extension is never empty; a
+	// configured remote still ships no rule of its own.
+	created := []string{daxa2a.CreateTool, daxa2a.SendTool}
 	none := daxa2a.New(daxa2a.Options{})
-	if none.Name != "dax-a2a" || none.Owns != nil || none.Kit != nil || none.Tools != nil || none.Renderers != nil {
+	if none.Name != "dax-a2a" || !slices.Equal(none.Owns, created) || none.Kit == nil || none.Tools != nil {
 		t.Errorf("with no peers: %+v", none)
 	}
 	e := daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{{Name: "a", URL: "https://a.example"}, {Name: "b", URL: "https://b.example"}}})
-	if !slices.Equal(e.Owns, []string{"a", "b"}) || e.Tools != nil || e.Kit == nil {
+	if !slices.Equal(e.Owns, append([]string{"a", "b"}, created...)) || e.Tools != nil || e.Kit == nil {
 		t.Errorf("with peers: %+v", e)
 	}
-	if p := e.Policy; len(p.Allow)+len(p.Ask)+len(p.Deny) != 0 {
-		t.Errorf("ships rules %+v; a peer's call asks by default", p)
+	if p := e.Policy; !slices.Equal(p.Allow, created) || len(p.Ask)+len(p.Deny) != 0 {
+		t.Errorf("ships rules %+v; a configured peer's call asks by default", p)
 	}
 	if r := e.Renderers(""); r["a"] == nil || r["b"] == nil {
 		t.Errorf("renderers %v", r)
