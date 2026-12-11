@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.71 - 2026-12-11
 
 - Added: one peer tool set, offered in every session: `peer_create`,
   `peer_send` and `peers`. `peer_send` (`peer`, `input`,
