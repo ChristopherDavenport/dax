@@ -5,6 +5,27 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: nothing waits for a task. `task_wait` is removed, and so is
+  `task_output`'s `wait_seconds`: an agent waits by ending its turn, and
+  the task's end, which always came to it as a message, starts the next
+  run. With the tools a model waited in a loop of calls of up to two
+  minutes each, every one a request that sent the whole conversation
+  again, for a result that was coming anyway. What a task's start tells
+  the model, the task tools' descriptions, the `background` tool's, the
+  coding instructions and the delegation guide say so: go on with other
+  work, and when what is left needs the result, say so and end the
+  turn. A rule of yours that names `task_wait` names no tool now.
+  Records that hold its calls are drawn as before.
+- Changed: an editor's prompt over ACP (`--front acp`) stays open until
+  the tasks its run started have ended and the runs their results start
+  are over, as `-p` does, so what a background process or sub-agent
+  reports reaches the editor inside the turn that started it; it used
+  to arrive after the prompt was answered. The editor's cancel ends the
+  wait and leaves the tasks running. `dax serve`'s A2A does not hold
+  yet.
+
 ## v0.0.68 - 2026-12-10
 
 - Added: `fork`, a tool of dax-agents: the main agent itself, continued

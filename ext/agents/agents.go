@@ -64,7 +64,7 @@ const delegation = "Your context lasts the whole session; spend it on decisions,
 	"- fork: work that depends on what was said and decided here, where a brief would leave that out. " +
 	"It is you, continued on a side branch, and it costs this whole conversation with every request it makes: prefer a task or an explore whenever a brief can be complete.\n" +
 	"- Calls in one turn run in parallel; give parallel tasks separate files.\n" +
-	"- background: true on explore, task or fork returns at once and delivers the answer later, as a message that wakes you; use it for work that is not on the path of your next step, never to wait. " +
+	"- background: true on explore, task or fork returns at once and delivers the answer later, as a message that wakes you; use it for work that is not on the path of your next step. When all that is left is its answer, end your turn: that is how you wait, and no tool waits for you. " +
 	"At most 4 run at once; " + taskguide.ListTool + " lists them and " + taskguide.CancelTool + " stops one. A background sub-agent asks the user as a foreground one does; if nobody answers, a call the policy asks about stops it.\n" +
 	"- Work directly when you know the file or symbol, when the change is small, or when you need to see the code to decide.\n" +
 	"- Do not repeat a search you delegated. Before you build on a sub-agent's report, read the lines it depends on.\n" +

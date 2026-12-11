@@ -5,7 +5,7 @@ package agents
 // (agenttool RFC 0002, experimental): the call returns at once with an id,
 // and the harness, which owns the task, delivers the child's answer as
 // the call's late result when it ends. The task tools (ext/tasks:
-// tasks, task_output, task_wait, task_cancel) list, read and cancel the
+// tasks, task_output, task_cancel) list, read and cancel the
 // children as they do any task; this extension offers no tool of its
 // own for them: a second set of verbs for the same thing competed with
 // them when a real model was given both.

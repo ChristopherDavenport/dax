@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/openresponses"
+
+	"github.com/ChristopherDavenport/dax/internal/acp"
 )
 
 // backgroundThenEnd starts a background command, then ends its turn; it
@@ -104,5 +106,33 @@ func TestPrintWaitsForTheTasksItsRunStarted(t *testing.T) {
 	}
 	if time.Since(start) < time.Second {
 		t.Errorf("-p returned in %v, before the command could end", time.Since(start))
+	}
+}
+
+// ACP's session/prompt stays open the same way: the editor's turn ends
+// when the task the run started has ended and the run its result
+// started is over, so that run's message reaches the editor inside the
+// turn and not after the prompt was answered.
+func TestAnACPPromptWaitsForTheTasksItsRunStarted(t *testing.T) {
+	m := &backgroundThenEnd{command: "sleep 1.5; echo DONE-P"}
+	sess, _ := sessionOver(t, m)
+	e := startACP(t, sess, sess.Dir())
+	e.setPermit(func(acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		return acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: acp.AllowOnce}}
+	})
+	e.call(acp.MethodInitialize, acp.InitializeRequest{ProtocolVersion: 1})
+	var created acp.NewSessionResponse
+	json.Unmarshal(e.call(acp.MethodSessionNew, acp.NewSessionRequest{CWD: sess.Dir()}).Result, &created)
+	start := time.Now()
+	var res acp.PromptResponse
+	json.Unmarshal(e.call(acp.MethodSessionPrompt, acp.PromptRequest{SessionID: created.SessionID, Prompt: []acp.ContentBlock{acp.Text("go")}}).Result, &res)
+	if res.StopReason != acp.StopEndTurn {
+		t.Errorf("stop reason %q", res.StopReason)
+	}
+	if !m.sawLate() {
+		t.Fatalf("the prompt was answered after %v without the task's late result reaching the model: saw %q", time.Since(start), m.saw)
+	}
+	if us := e.updates(); !has(us, acp.UpdateAgentMessage, "it said DONE-P") {
+		t.Errorf("the run the late result started did not reach the editor inside the turn: %+v", us)
 	}
 }

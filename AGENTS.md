@@ -69,8 +69,8 @@ package's shape.
 - `ext/plan` (dax-plan): plan mode's `exit_plan_mode`.
 - `ext/hooks` (dax-hooks): the user's PreToolUse and PostToolUse hooks.
 - `ext/a2a` (dax-a2a): the user's A2A peers as tools.
-- `ext/tasks` (dax-tasks): `tasks`, `task_output`, `task_wait` and
-  `task_cancel` over the agent's open tasks (agenttool RFC 0002).
+- `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
+  over the agent's open tasks (agenttool RFC 0002).
 - `ext/toolsearch` (dax-toolsearch): large MCP servers' tools held
   back until `tool_search` loads them (agentkit's `WithToolSearch`
   over `Env.DeferMCP`, `agent/mcpdefer.go`).

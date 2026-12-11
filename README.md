@@ -318,7 +318,8 @@ sub-agent model, recorded as a child session:
   - `background`: `true` returns the call at once with an id and delivers
     the answer later, as a message that wakes the agent (a new run when
     it is idle, the run in flight when that will still take it). At most
-    four run at once, and `background_agents` lists them and cancels one.
+    four run at once; `tasks` lists them, `task_output` reads one early
+    and `task_cancel` stops one.
     A background sub-agent cannot ask you: a call the policy asks about
     stops it, and the agent is told. It ends with the session.
 
@@ -332,6 +333,21 @@ A `background` process that ends on its own reports to the agent the same
 way: its command, exit status and duration, and the tail of the output it
 has not read, framed as untrusted data. (Not with an executor elsewhere,
 where the tool is polled.)
+
+**The agent waits by ending its turn.** No tool waits for a task, a
+background process or a background sub-agent: its end arrives as a
+message and starts the next run, so an agent with nothing left to do but
+wait says so and stops, and is woken with the result. Until v0.0.69
+`task_wait`, and `task_output`'s `wait_seconds`, held a call open for up
+to two minutes at a time, and a model waited in a loop of them, each a
+request carrying the whole conversation. The front is what waits: `-p`
+stays open until the tasks its run started have ended and the runs
+their results start are over (or `--timeout`), and so does an editor's
+prompt over ACP, whose turn ends then, or when the editor cancels,
+which leaves the tasks running. A server started in the background and
+never stopped holds either open, so the agent is told to stop one when
+it is done with it. `dax serve`'s A2A does not hold yet: a caller's
+task is answered when its run ends.
 
   Each call reads `/think` and `/model` as they stand: `main` is the
   model `/model` last chose, and with no sub-agent model named the
@@ -381,7 +397,7 @@ tools; a call that still gives it is refused with a word for `fork`.)
   since a shorter list would change the request's beginning, and is
   refused the ones that act on the main conversation and outlive a
   child: `skill` and `skill_manage`, `tool_search`, `exit_plan_mode`
-  and the task tools (`tasks`, `task_output`, `task_wait`,
+  and the task tools (`tasks`, `task_output`,
   `task_cancel`). The message that starts it names them. It keeps
   memory and `read_output`. The main agent may start a fork with
   `background: true`, as it may a sub-agent; inside a fork the argument
