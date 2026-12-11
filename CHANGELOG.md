@@ -16,9 +16,15 @@ versions may break flags and the config file.
   the model, the task tools' descriptions, the `background` tool's, the
   coding instructions and the delegation guide say so: go on with other
   work, and when what is left needs the result, say so and end the
-  turn. `-p` already stays open until its run's tasks have ended. A
-  rule of yours that names `task_wait` names no tool now. Records that
-  hold its calls are drawn as before.
+  turn. A rule of yours that names `task_wait` names no tool now.
+  Records that hold its calls are drawn as before.
+- Changed: an editor's prompt over ACP (`--front acp`) stays open until
+  the tasks its run started have ended and the runs their results start
+  are over, as `-p` does, so what a background process or sub-agent
+  reports reaches the editor inside the turn that started it; it used
+  to arrive after the prompt was answered. The editor's cancel ends the
+  wait and leaves the tasks running. `dax serve`'s A2A does not hold
+  yet.
 
 ## v0.0.68 - 2026-12-10
 

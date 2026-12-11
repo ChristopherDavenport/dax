@@ -340,11 +340,14 @@ message and starts the next run, so an agent with nothing left to do but
 wait says so and stops, and is woken with the result. Until v0.0.69
 `task_wait`, and `task_output`'s `wait_seconds`, held a call open for up
 to two minutes at a time, and a model waited in a loop of them, each a
-request carrying the whole conversation. Under `-p` the process stays
-open until the tasks its run started have ended and the runs their
-results start are over (or `--timeout`). A front that answers one
-request with one run, ACP and `dax serve`'s A2A, returns when that run
-ends: a task's result then starts a run after the answer was given.
+request carrying the whole conversation. The front is what waits: `-p`
+stays open until the tasks its run started have ended and the runs
+their results start are over (or `--timeout`), and so does an editor's
+prompt over ACP, whose turn ends then, or when the editor cancels,
+which leaves the tasks running. A server started in the background and
+never stopped holds either open, so the agent is told to stop one when
+it is done with it. `dax serve`'s A2A does not hold yet: a caller's
+task is answered when its run ends.
 
   Each call reads `/think` and `/model` as they stand: `main` is the
   model `/model` last chose, and with no sub-agent model named the

@@ -338,7 +338,14 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 		// The run's tasks are its work: -p stays open until they end,
 		// and the runs their late results start are this prompt's too
 		// (agenttool RFC 0002, The harness's part, step 7).
-		end, err = awaitTasks(ctx, t, rules, end)
+		// An interrupt ends the wait, and the close then cancels what
+		// is left.
+		wctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+		end, err = awaitTasks(wctx, t, end, func(ctx context.Context, _ *agentturn.RunEnd) (*agentturn.RunEnd, error) {
+			// A run a late result started asks: the same rules answer.
+			return agent.Drive(ctx, t, rules)
+		})
+		stop()
 	}
 	if end != nil && f.info.Trajectory != "" {
 		w, ok := t.(interface {
@@ -1321,24 +1328,27 @@ var osExit = os.Exit
 // run (agenttool RFC 0002), and nothing else would in a one-shot run.
 const strandedTicks = 5
 
-// awaitTasks keeps a one-shot run open while the tasks it started are
-// in motion (agenttool RFC 0002, The harness's part,
-// step 7): -p closes the session when it returns, which would cancel them
-// and drop their late results. Each late result starts a run of its
-// own, which is followed here, its questions put to the same rules, and
-// the last run's end is the one -p reports. It stops waiting at ctx's
-// end (--timeout) or on an interrupt, and the close then cancels what
-// is left. The agent is idle only when seen so twice, 200ms apart: a
+// awaitTasks keeps a request open while the tasks its run started are
+// in motion (agenttool RFC 0002, The harness's part, step 7), for a
+// front that answers one request with what the agent did: -p, which
+// closes the session when it returns and would cancel them and drop
+// their late results, and ACP's session/prompt, whose answer ends the
+// turn the editor shows. The model waits for a task by ending its turn
+// (internal/taskguide), so the front is what waits. Each late result
+// starts a run of its own, which is followed here, and the last run's
+// end is the one returned. A run that ends asking is put to asked,
+// which answers and resumes it and returns how that ended; with a nil
+// asked it is left as it is. It stops waiting at ctx's end (-p's
+// --timeout or interrupt, the editor's cancel), leaving the tasks to
+// whoever holds the session. The agent is idle only when seen so twice, 200ms apart: a
 // task leaves the list just before its late result starts a run. Input
 // still queued then, which no run will take, holds it strandedTicks
 // looks at most.
-func awaitTasks(ctx context.Context, t agentturn.Control, rules agent.Rules, end *agentturn.RunEnd) (*agentturn.RunEnd, error) {
+func awaitTasks(ctx context.Context, t agentturn.Control, end *agentturn.RunEnd, asked func(context.Context, *agentturn.RunEnd) (*agentturn.RunEnd, error)) (*agentturn.RunEnd, error) {
 	ag, ok := t.(interface{ Agent() *agentturn.Agent })
 	if !ok || ag.Agent() == nil {
 		return end, nil
 	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
-	defer stop()
 	ends := make(chan *agentturn.RunEnd, 16)
 	defer t.Subscribe(func(_ context.Context, ev agentturn.Event) error {
 		if e, ok := ev.(*agentturn.RunEnd); ok {
@@ -1367,13 +1377,14 @@ func awaitTasks(ctx context.Context, t agentturn.Control, rules agent.Rules, end
 		select {
 		case e := <-ends:
 			end = e
-			if e.Reason == agentturn.ReasonInputRequired {
-				// A run a late result started asks: the same rules answer.
-				next, err := agent.Drive(ctx, t, rules)
+			if e.Reason == agentturn.ReasonInputRequired && asked != nil {
+				next, err := asked(ctx, e)
 				if err != nil {
 					return end, err
 				}
-				end = next
+				if next != nil {
+					end = next
+				}
 			}
 		case <-ctx.Done():
 			return end, nil
