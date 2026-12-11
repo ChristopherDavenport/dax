@@ -1512,9 +1512,13 @@ func TestADaxAnswersAServedDaxsEscalatedCall(t *testing.T) {
 }
 
 // An escalated call nobody answers (the person cancels the question)
-// is refused on the remote's task, and the person is not asked it again
-// as a text question, which could not approve it (#83's review, L4).
-func TestAnEscalatedCallNobodyAnswersIsRefused(t *testing.T) {
+// is refused by nobody in the person's place: the caller's call ends
+// naming the call the remote waits on, as a task's does, the remote's
+// task is given up, so the call never runs, and the person is not asked
+// it again as a text question, which could not approve it (#83's
+// review, L4). Before, dax refused the call with a note and the remote
+// went on, so the caller's model could read a success nobody approved.
+func TestAnEscalatedCallNobodyAnswersEndsTheCallNamingIt(t *testing.T) {
 	s := startServeFront(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, nil, func(f *serveFront) {
 		f.a2a, f.a2aEscalate, f.a2aDir = true, true, t.TempDir()
 	})
@@ -1538,11 +1542,21 @@ func TestAnEscalatedCallNobodyAnswersIsRefused(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if _, err := agent.Drive(ctx, caller, agent.Rules{Reply: reply}, openresponses.UserText("go")); err != nil {
+	end, err := agent.Drive(ctx, caller, agent.Rules{Reply: reply}, openresponses.UserText("go"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(asked) != 1 {
 		t.Errorf("the caller's person was asked %d times, want once:\n%s", len(asked), strings.Join(asked, "\n"))
+	}
+	var out string
+	for _, it := range end.Items {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			out = o.Output.Text
+		}
+	}
+	if !strings.Contains(out, "needs input before it can finish") || !strings.Contains(out, "bash(") {
+		t.Errorf("the caller's call read %q, want it to end naming the call the remote waits on", out)
 	}
 	if _, err := os.Stat(filepath.Join(s.rig.dir, "PEER")); err == nil {
 		t.Error("the call nobody answered ran")
@@ -1562,8 +1576,9 @@ func TestAnEscalatedCallNobodyAnswersIsRefused(t *testing.T) {
 		}
 		got = append(got, decisions(sess)...)
 	}
-	if !slices.ContainsFunc(got, func(d string) bool { return strings.Contains(d, "refused this call") }) {
-		t.Errorf("the served side's decisions %q, want the call refused by the caller", got)
+	t.Logf("the served side's decisions: %q", got)
+	if slices.ContainsFunc(got, func(d string) bool { return strings.Contains(d, "refused this call") }) {
+		t.Errorf("the served side's decisions %q: the call was refused in the person's place", got)
 	}
 }
 
