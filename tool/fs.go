@@ -22,7 +22,7 @@ const (
 
 // ReadArgs are the arguments of the read tool.
 type ReadArgs struct {
-	Path   string `json:"path" desc:"File path, relative to the workspace or absolute inside it"`
+	Path   string `json:"path" desc:"File path, relative to the workspace root or absolute inside it"`
 	Offset int    `json:"offset,omitempty" desc:"1-based line to start at (default 1)"`
 	Limit  int    `json:"limit,omitempty" desc:"Maximum lines to return (default 2000)"`
 	// Stamp is the stamp of the facts the policy decided this call on
@@ -69,7 +69,7 @@ func Read(ws *Files, opts ...ReadOption) agenttool.Tool {
 
 func readTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.Tool {
 	limitBytes := readCap(opts)
-	return agenttool.New("read", "Read a file. Returns numbered lines. Use offset and limit for large files; only the first "+fmt.Sprint(limitBytes>>10)+" KiB of a file can be read, so use grep to find a line in a larger one. An image (PNG, JPEG, GIF or WebP, up to "+fmt.Sprint(MaxImageBytes>>20)+" MiB) is returned as the image, for a model that takes images.",
+	return agenttool.New("read", "Read a file. Returns numbered lines, at most limit lines (default 2000) or "+fmt.Sprint(maxReadBytes>>10)+" KiB in one call; a note at the end says what is left and the offset to continue at. Use this, not cat, sed -n, head or tail in bash; to read several files, call read several times in one response. Only the first "+fmt.Sprint(limitBytes>>10)+" KiB of a file can be read; use grep to find a line in a larger one. An image (PNG, JPEG, GIF or WebP, up to "+fmt.Sprint(MaxImageBytes>>20)+" MiB) is returned as the image, for a model that takes images.",
 		func(_ context.Context, in ReadArgs) (agenttool.Result, error) {
 			text := func(s string, err error) (agenttool.Result, error) {
 				return agenttool.Result{Output: openresponses.FunctionCallOutputData{Text: s}}, err
@@ -226,7 +226,7 @@ func readLine(br *bufio.Reader) (string, bool) {
 
 // WriteArgs are the arguments of the write tool.
 type WriteArgs struct {
-	Path    string `json:"path" desc:"File path"`
+	Path    string `json:"path" desc:"File path, relative to the workspace root or absolute inside it"`
 	Content string `json:"content" desc:"Full file content"`
 	// Stamp is the stamp of the facts the policy decided this call on
 	// (dax sets it); the tool runs only if they still hold.
@@ -256,7 +256,7 @@ func writeTool(ws *Files, claim agenttool.Option) agenttool.Tool {
 
 // EditArgs are the arguments of the edit tool.
 type EditArgs struct {
-	Path string `json:"path" desc:"File path"`
+	Path string `json:"path" desc:"File path, relative to the workspace root or absolute inside it"`
 	Old  string `json:"old_string" desc:"Exact text to find"`
 	New  string `json:"new_string" desc:"Replacement text"`
 	// Stamp is the stamp of the facts the policy decided this call on

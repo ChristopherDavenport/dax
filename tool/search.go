@@ -113,7 +113,7 @@ func (w *Files) relBase(p string) (string, error) {
 // GlobArgs are the arguments of the glob tool.
 type GlobArgs struct {
 	Pattern    string `json:"pattern" desc:"Glob pattern, e.g. **/*.go or cmd/*/main.go. ** matches any number of directories; * and ? stay within one path segment; {a,b} alternates"`
-	Path       string `json:"path,omitempty" desc:"Directory to search, relative to the workspace (default the workspace root); the pattern is relative to it"`
+	Path       string `json:"path,omitempty" desc:"Directory to search, relative to the workspace root or absolute inside it (default the root); the pattern is relative to it"`
 	MaxResults int    `json:"max_results,omitempty" desc:"Maximum paths to return (default 1000)"`
 	// Stamp is the stamp of the facts the policy decided this call on
 	// (dax sets it); the tool runs only if they still hold.
@@ -128,7 +128,7 @@ func Glob(ws *Files) agenttool.Tool {
 }
 
 func globTool(ws *Files, claim agenttool.Option) agenttool.Tool {
-	return agenttool.New("glob", "Find files by glob pattern, e.g. **/*.go. Paths are relative to the search directory and sorted. Skips .git, node_modules, vendor and similar directories.",
+	return agenttool.New("glob", "Find files by glob pattern, e.g. **/*.go. Paths are relative to the search directory and sorted. Skips .git, node_modules, vendor and similar directories. Use this, not find in bash.",
 		func(ctx context.Context, in GlobArgs) (string, error) {
 			if err := ws.checkTouched("glob", ".", in.Path, in.Stamp); err != nil {
 				return "", err
@@ -274,11 +274,11 @@ func expandBraces(p string) ([]string, error) {
 
 // GrepArgs are the arguments of the grep tool.
 type GrepArgs struct {
-	Pattern    string `json:"pattern" desc:"Regular expression (Go RE2 syntax)"`
-	Path       string `json:"path,omitempty" desc:"File or directory to search, relative to the workspace (default the workspace root)"`
-	Include    string `json:"include,omitempty" desc:"Only search files whose path matches this glob, e.g. *.go or internal/**/*.go; a pattern with no / matches the file name"`
+	Pattern    string `json:"pattern" desc:"Regular expression, Go RE2 syntax: alternation is a|b (\\| is a literal bar)"`
+	Path       string `json:"path,omitempty" desc:"File or directory to search, relative to the workspace root or absolute inside it (default the root)"`
+	Include    string `json:"include,omitempty" desc:"Only search files whose path matches this glob, e.g. *.go, *.{go,md} or internal/**/*.go; a pattern with no / matches the file name"`
 	IgnoreCase bool   `json:"ignore_case,omitempty" desc:"Match case-insensitively"`
-	MaxResults int    `json:"max_results,omitempty" desc:"Maximum matching lines to return (default 200)"`
+	MaxResults int    `json:"max_results,omitempty" desc:"Maximum matching lines to return (default 200); use it rather than | head"`
 	// Stamp is the stamp of the facts the policy decided this call on
 	// (dax sets it); the tool runs only if they still hold.
 	Stamp string `json:"dax_stamp,omitempty" desc:"Set by dax; leave it out"`
@@ -291,7 +291,7 @@ func Grep(ws *Files) agenttool.Tool {
 }
 
 func grepTool(ws *Files, claim agenttool.Option) agenttool.Tool {
-	return agenttool.New("grep", "Search file contents for a regular expression. Returns path:line:text, sorted by path. Skips binary files, .git, node_modules, vendor and similar directories.",
+	return agenttool.New("grep", "Search file contents for a regular expression. Returns path:line:text, sorted by path. Skips binary files, .git, node_modules, vendor and similar directories. Use this, not grep or rg in bash.",
 		func(ctx context.Context, in GrepArgs) (string, error) {
 			if err := ws.checkTouched("grep", ".", in.Path, in.Stamp); err != nil {
 				return "", err
@@ -407,7 +407,7 @@ func (w *Files) grepFile(rel string, re *regexp.Regexp, emit func(line int, text
 
 // LSArgs are the arguments of the ls tool.
 type LSArgs struct {
-	Path string `json:"path,omitempty" desc:"Directory to list, relative to the workspace (default the workspace root)"`
+	Path string `json:"path,omitempty" desc:"Directory to list, relative to the workspace root or absolute inside it (default the root)"`
 	// Stamp is the stamp of the facts the policy decided this call on
 	// (dax sets it); the tool runs only if they still hold.
 	Stamp string `json:"dax_stamp,omitempty" desc:"Set by dax; leave it out"`
@@ -420,7 +420,7 @@ func LS(ws *Files) agenttool.Tool {
 }
 
 func lsTool(ws *Files, claim agenttool.Option) agenttool.Tool {
-	return agenttool.New("ls", "List the entries of one directory, sorted: directories end in /, files show their size in bytes.",
+	return agenttool.New("ls", "List the entries of one directory, sorted: directories end in /, files show their size in bytes. Use this, not ls in bash.",
 		func(_ context.Context, in LSArgs) (string, error) {
 			if err := ws.checkTouched("ls", ".", in.Path, in.Stamp); err != nil {
 				return "", err

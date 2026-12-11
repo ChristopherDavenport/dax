@@ -36,7 +36,10 @@ const Name = "dax-coding"
 
 // instructions are dax-coding's part of the system prompt.
 const instructions = "Use the tools to inspect and change files and run commands; do not guess at file contents. " +
-	"Prefer glob, grep and ls over shell commands to find and list files. File tools reach only the working directory. " +
+	"Look at files with read, grep, glob and ls, not with cat, sed -n, head, tail, wc, grep, rg, find or ls in bash; keep bash for builds, tests, git and other programs. " +
+	"To look at several things, call several tools in one response rather than chaining commands in one bash call. " +
+	"Give file tools paths relative to the working directory, or absolute inside it, rather than cd into a directory first; bound output with max_results or limit, not | head. " +
+	"File tools reach only the working directory. " +
 	"Read before you edit. " +
 	"Start a server, a watcher or a long build, test run or release with the background tool, not with & in bash, and stop a server when done. " +
 	"Its end comes to you by itself as a message and wakes you if your turn has ended: go on with other work, and when what is left needs the end, end your turn; never sleep in bash to poll it. " +

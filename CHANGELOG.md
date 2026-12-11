@@ -5,6 +5,20 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: the bash tool's description and dax-coding's instruction
+  line now steer looking at files to read, grep, glob and ls rather than
+  cat, sed -n, head, tail, wc, grep, rg, find or ls in bash; ask for
+  several tool calls in one response rather than looks chained in one
+  bash call; ask for paths relative to the workspace root (or absolute
+  inside it) rather than a `cd` first; and for `max_results` or `limit`
+  rather than `| head`. Every file tool's `path` says the same about
+  absolute paths, grep's `pattern` says RE2 alternation is `a|b` (`\|`
+  is a literal bar) and its `include` shows the `{a,b}` form. read's
+  description states its real output stop (2000 lines or 100 KiB a
+  call) and that the note at the end gives the offset to continue at.
+
 ## v0.0.71 - 2026-12-11
 
 - Added: one peer tool set, offered in every session: `peer_create`,
