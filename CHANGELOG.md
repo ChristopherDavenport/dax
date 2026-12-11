@@ -41,6 +41,13 @@ versions may break flags and the config file.
   offset to read from), so a model need not read the file again to
   check an edit. The terminal client's edit line shows the lines,
   `a.go:3-5 +2 −1`.
+- Added: ls takes `paths` (more directories, listed after `path`, each
+  under a `dir/:` heading, with a blank line between) and `pattern` (a
+  glob on names, `*` and `?` within the name; nothing matching says
+  `(no entries match <pattern>)`). The policy decides an ls on every
+  directory it names, as grep's `paths`. The terminal client's ls line
+  shows the directories and the pattern, and counts entries and
+  directories.
 
 ## v0.0.71 - 2026-12-11
 

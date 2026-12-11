@@ -571,67 +571,108 @@ func (w *Files) grepFile(rel string, re *regexp.Regexp, before, after int, emit 
 
 // LSArgs are the arguments of the ls tool.
 type LSArgs struct {
-	Path string `json:"path,omitempty" desc:"Directory to list, relative to the workspace root or absolute inside it (default the root)"`
+	Path    string   `json:"path,omitempty" desc:"Directory to list, relative to the workspace root or absolute inside it (default the root)"`
+	Paths   []string `json:"paths,omitempty" desc:"More directories to list, as path; each listed under its own heading, after path, in order"`
+	Pattern string   `json:"pattern,omitempty" desc:"Only names matching this glob, e.g. *.go (* and ? within the name)"`
 	// Stamp is the stamp of the facts the policy decided this call on
 	// (dax sets it); the tool runs only if they still hold.
 	Stamp string `json:"dax_stamp,omitempty" desc:"Set by dax; leave it out"`
 }
 
-// LS returns a tool that lists one directory: names sorted, directories
-// with a trailing slash, files with their size.
+// LS returns a tool that lists directories: names sorted, directories
+// with a trailing slash, files with their size. It lists path and each
+// of paths, and its facts claim names each.
 func LS(ws *Files) agenttool.Tool {
-	return exactArgs[LSArgs](lsTool(ws, agenttool.WithFacts(pathFacts(ws, "ls", "path", "."))))
+	return exactArgs[LSArgs](lsTool(ws, agenttool.WithFacts(pathsFacts(ws, "ls", "."))))
 }
 
 func lsTool(ws *Files, claim agenttool.Option) agenttool.Tool {
-	return agenttool.New("ls", "List the entries of one directory, sorted: directories end in /, files show their size in bytes. Use this, not ls in bash.",
+	return agenttool.New("ls", "List the entries of a directory, sorted: directories end in /, files show their size in bytes. List several directories in one call with paths, each under its own heading; pattern keeps the names that match a glob. Use this, not ls in bash.",
 		func(_ context.Context, in LSArgs) (string, error) {
-			if err := ws.checkTouched("ls", ".", in.Path, in.Stamp); err != nil {
+			targets := searchPaths(in.Path, in.Paths)
+			if err := ws.checkTouchedPaths("ls", ".", targets, in.Stamp); err != nil {
 				return "", err
 			}
-			rel, err := ws.relBase(in.Path)
-			if err != nil {
-				return "", err
+			if _, err := path.Match(in.Pattern, ""); err != nil {
+				return "", fmt.Errorf("pattern %q: %w", in.Pattern, err)
 			}
-			info, err := ws.stat(rel)
-			if err != nil {
-				return "", wrap(in.Path, err)
-			}
-			if !info.IsDir() {
-				return "", fmt.Errorf("%s is not a directory", rel)
-			}
-			entries, err := ws.readDir(rel)
-			if err != nil {
-				return "", wrap(in.Path, err)
-			}
-			slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
-			if len(entries) == 0 {
-				return "(empty)", nil
+			if len(targets) <= 1 {
+				p := ""
+				if len(targets) == 1 {
+					p = targets[0]
+				}
+				_, out, err := listDir(ws, p, in.Pattern)
+				return out, err
 			}
 			var b strings.Builder
-			for _, e := range entries {
-				name := e.Name()
-				switch {
-				case e.IsDir():
-					b.WriteString(name + "/\n")
-				case e.Type()&fs.ModeSymlink != 0:
-					fi, err := ws.stat(path.Join(filepath.ToSlash(rel), name))
-					switch {
-					case err != nil:
-						b.WriteString(name + "@ (link outside the workspace or broken)\n")
-					case fi.IsDir():
-						b.WriteString(name + "@/\n")
-					default:
-						fmt.Fprintf(&b, "%s@  %d\n", name, fi.Size())
-					}
-				default:
-					size := int64(0)
-					if fi, err := e.Info(); err == nil {
-						size = fi.Size()
-					}
-					fmt.Fprintf(&b, "%s  %d\n", name, size)
+			for i, p := range targets {
+				if i > 0 {
+					b.WriteString("\n\n")
 				}
+				rel, out, err := listDir(ws, p, in.Pattern)
+				if err != nil {
+					return "", err
+				}
+				fmt.Fprintf(&b, "%s:\n%s", strings.TrimSuffix(rel, "/")+"/", out)
 			}
-			return strings.TrimSuffix(b.String(), "\n"), nil
+			return b.String(), nil
 		}, claim)
+}
+
+// listDir is ls's listing of the directory p, with only the names that
+// match pattern when it is not "", and p relative to the workspace.
+func listDir(ws *Files, p, pattern string) (string, string, error) {
+	rel, err := ws.relBase(p)
+	if err != nil {
+		return "", "", err
+	}
+	info, err := ws.stat(rel)
+	if err != nil {
+		return "", "", wrap(p, err)
+	}
+	if !info.IsDir() {
+		return "", "", fmt.Errorf("%s is not a directory", rel)
+	}
+	entries, err := ws.readDir(rel)
+	if err != nil {
+		return "", "", wrap(p, err)
+	}
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	var b strings.Builder
+	for _, e := range entries {
+		name := e.Name()
+		if pattern != "" {
+			if ok, _ := path.Match(pattern, name); !ok {
+				continue
+			}
+		}
+		switch {
+		case e.IsDir():
+			b.WriteString(name + "/\n")
+		case e.Type()&fs.ModeSymlink != 0:
+			fi, err := ws.stat(path.Join(filepath.ToSlash(rel), name))
+			switch {
+			case err != nil:
+				b.WriteString(name + "@ (link outside the workspace or broken)\n")
+			case fi.IsDir():
+				b.WriteString(name + "@/\n")
+			default:
+				fmt.Fprintf(&b, "%s@  %d\n", name, fi.Size())
+			}
+		default:
+			size := int64(0)
+			if fi, err := e.Info(); err == nil {
+				size = fi.Size()
+			}
+			fmt.Fprintf(&b, "%s  %d\n", name, size)
+		}
+	}
+	switch {
+	case b.Len() > 0:
+		return rel, strings.TrimSuffix(b.String(), "\n"), nil
+	case len(entries) == 0:
+		return rel, "(empty)", nil
+	default:
+		return rel, fmt.Sprintf("(no entries match %s)", pattern), nil
+	}
 }

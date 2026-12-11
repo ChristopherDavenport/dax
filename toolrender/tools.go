@@ -406,7 +406,8 @@ func (r grepRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	})
 }
 
-// lsRenderer shows an ls as its directory, and what it holds as a count.
+// lsRenderer shows an ls as its directories and pattern, and what they
+// hold as a count.
 type lsRenderer struct{ paths }
 
 func (r lsRenderer) Head(c view.Call) (toolview.Line, bool) {
@@ -417,12 +418,36 @@ func (r lsRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if !a.complete {
 		return nil, false
 	}
-	return toolview.Line{toolview.S(toolview.Emphasis, r.show(a.str("path")))}, true
+	var where []string
+	if p := a.str("path"); p != "" || len(strs(a, "paths")) == 0 {
+		where = append(where, r.show(p))
+	}
+	for _, p := range strs(a, "paths") {
+		where = append(where, r.show(p))
+	}
+	head := toolview.Line{toolview.S(toolview.Emphasis, strings.Join(where, ", "))}
+	if pat := a.str("pattern"); pat != "" {
+		head = append(head, toolview.S(toolview.Dim, " ("+pat+")"))
+	}
+	return head, true
 }
 
 func (r lsRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	return counted(c, expanded, "(empty)", "empty", func(ls []string) string {
-		return plural(len(ls), "entry", "entries")
+		entries, dirs := 0, 0
+		for _, l := range ls {
+			switch {
+			case strings.HasSuffix(l, "/:"):
+				dirs++
+			case l == "", l == "(empty)", strings.HasPrefix(l, "(no entries match "):
+			default:
+				entries++
+			}
+		}
+		if dirs > 1 {
+			return plural(entries, "entry", "entries") + " in " + plural(dirs, "directory", "directories")
+		}
+		return plural(entries, "entry", "entries")
 	})
 }
 

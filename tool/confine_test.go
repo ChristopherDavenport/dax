@@ -67,6 +67,8 @@ func TestFileToolsRefusePathsOutsideTheWorkspace(t *testing.T) {
 		{"edit through a directory link", "edit", `{"path":"linkdir/secret.txt","old_string":"hunter2","new_string":"x"}`},
 		{"ls absolute", "ls", `{"path":"` + outside + `"}`},
 		{"ls through a link", "ls", `{"path":"linkdir"}`},
+		{"ls paths, one absolute", "ls", `{"paths":[".","` + outside + `"]}`},
+		{"ls paths, one through a link", "ls", `{"path":".","paths":["linkdir"]}`},
 		{"glob path dotdot", "glob", `{"pattern":"*","path":".."}`},
 		{"glob path through a link", "glob", `{"pattern":"*","path":"linkdir"}`},
 		{"grep path absolute", "grep", `{"pattern":"hunter2","path":"` + outside + `"}`},

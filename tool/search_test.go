@@ -219,6 +219,25 @@ func TestLS(t *testing.T) {
 			t.Errorf("%s: err = %v, want %q", args, err, want)
 		}
 	}
+	for _, tc := range []struct{ args, want string }{
+		{`{"path":"internal/a","pattern":"*_test.go"}`, "a_test.go  24"},
+		{`{"path":"internal/a","pattern":"*.md"}`, "(no entries match *.md)"},
+		{`{"path":"internal/a","paths":["cmd"]}`, "internal/a/:\na.go  10\na_test.go  24\n\ncmd/:\ndax/"},
+		{`{"paths":["internal/a","."],"pattern":"main*"}`, "internal/a/:\n(no entries match main*)\n\n./:\nmain.go  29"},
+	} {
+		if got, err := call(context.Background(), LS(ws), tc.args); err != nil || got != tc.want {
+			t.Errorf("%s = %q, %v; want %q", tc.args, got, err, tc.want)
+		}
+	}
+	for args, want := range map[string]string{
+		`{"pattern":"["}`:                    "syntax error",
+		`{"path":"cmd","paths":["nope"]}`:    "no such file",
+		`{"path":"cmd","paths":["main.go"]}`: "not a directory",
+	} {
+		if _, err := call(context.Background(), LS(ws), args); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", args, err, want)
+		}
+	}
 	empty := newWS(t, t.TempDir())
 	if got, _ := call(context.Background(), LS(empty), `{}`); got != "(empty)" {
 		t.Errorf("empty dir: %q", got)
