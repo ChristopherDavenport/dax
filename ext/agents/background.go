@@ -1,6 +1,6 @@
 package agents
 
-// Background sub-agents: explore and task take an optional
+// Background sub-agents: task and fork take an optional
 // `background: true`, which runs the call's sub-agent as a task
 // (agenttool RFC 0002, experimental): the call returns at once with an id,
 // and the harness, which owns the task, delivers the child's answer as
@@ -10,7 +10,7 @@ package agents
 // own for them: a second set of verbs for the same thing competed with
 // them when a real model was given both.
 //
-// The model is offered one explore and one task with the extra
+// The model is offered one task and one fork with the extra
 // argument (Env.WrapOwned): background false runs the child in the
 // call; true runs the same child tool's call as the work of a task
 // (agenttool.RunAsTaskFunc). Under a harness that takes no tasks the

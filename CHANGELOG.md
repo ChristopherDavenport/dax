@@ -12,8 +12,8 @@ versions may break flags and the config file.
   tools and `memory_search` as before; named, it has exactly those:
   fewer, to hold it to less; an MCP server's tool, which a sub-agent
   could not have until now, and which may be a deferred server's, given
-  without being loaded into the main conversation; `skill`; or `task`
-  and `explore`, so a sub-agent can start sub-agents of its own, to
+  without being loaded into the main conversation; `skill`; or `task`,
+  so a sub-agent can start sub-agents of its own, to
   `max_subagent_depth` levels. Every call a sub-agent makes is decided
   by the policy as before, so naming a tool allows nothing. A sub-agent
   hands on no more than it has. Not given: `fork` and the tools a fork
@@ -21,6 +21,24 @@ versions may break flags and the config file.
   so a caller's sub-agent has the default or fewer and never a tool of
   the person's. The task's description lists the default's coding
   tools.
+- Changed: `explore` is removed. An investigation is a `task` given
+  only the tools that look, `"tools": ["read", "glob", "grep", "ls",
+  "bash"]`, which `task`'s description spells out and the delegation
+  guide tells the main agent to do. `explore` was a sub-agent of its
+  own, with a paragraph of instructions, none of the project's, and 20
+  turns (10 before v0.0.67). It went on three measurements from
+  recorded sessions and live runs on Claude: under its first limit 36
+  of 72 explores stopped there and gave the main agent nothing; six of
+  those questions replayed through `explore` and through a `task` with
+  the same tools came back the same size at the same turns, the task's
+  answer the better in four and as good in two, with no wrong claim
+  found to explore's five; and of four broad questions put to a main
+  agent with both tools and to one with `task` alone, the second still
+  delegated where it paid, passed the read-only tools on every such
+  call, and its answers were the better in one, the worse in one and as
+  good in two. A rule of yours that names `explore` names no tool now.
+  Recorded sessions that hold its calls are drawn as before. The banner
+  names the sub-agents' model as `(sub-agents: <model>)`.
 - Changed: a sub-agent and a fork inherit the grants the main
   conversation holds. A grant you made "for this session" already
   reached them; the tools of a skill the main agent read under

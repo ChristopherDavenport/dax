@@ -7,9 +7,6 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 )
 
-// exploreTurns bounds an explore's run.
-const exploreTurns = 20
-
 // lastTurnSource is the instructions layer source of the last-turn
 // note on a sub-agent's record, so the note reads as composed by
 // dax-agents and never as the main agent's words.

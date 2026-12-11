@@ -280,9 +280,10 @@ func remoteOptions(t *testing.T, model openresponses.Streamer, ex *Executor) Opt
 // A session with an executor runs every extension's tools there: the
 // model is offered them in the executor's order, a read the policy
 // allows is decided on the executor's facts and runs there with its
-// stamp, the main agent's and the explore sub-agent's alike, the
-// record, the prompt and explore's prompt name the executor's
-// workspace, and this directory's AGENTS.md is not read.
+// stamp, the main agent's and the task sub-agent's alike, the
+// record, the prompt and the task's prompt, which carries the main
+// one, name the executor's workspace, and this directory's AGENTS.md is
+// not read, by the main agent or for the task.
 func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 	ctx := context.Background()
 	box := newRemoteBox(t)
@@ -290,7 +291,7 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 	ex, _ := box.dial(t)
 	read := [2]string{"read", `{"path":"notes.txt"}`}
 	model := &instructed{Streamer: &twoModels{
-		parent: scripted{calls: [][2]string{read, {"explore", `{"input":"read the notes"}`}}},
+		parent: scripted{calls: [][2]string{read, {"task", `{"input":"read the notes"}`}}},
 		child:  scripted{calls: [][2]string{read}},
 	}}
 	o := remoteOptions(t, model, ex)
@@ -367,7 +368,7 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 	}
 	model.mu.Lock()
 	defer model.mu.Unlock()
-	main, explore := false, false
+	main, sub := false, false
 	for _, ins := range model.seen {
 		if strings.Contains(ins, "Run go test before saying done") {
 			t.Error("the prompt carries this directory's AGENTS.md")
@@ -375,14 +376,15 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 		if strings.Contains(ins, o.Dir) {
 			t.Errorf("a prompt names this directory %s", o.Dir)
 		}
-		if strings.Contains(ins, "read-only explorer working in /work.") {
-			explore = true
-		} else if strings.Contains(ins, "/work") {
+		switch task := strings.HasPrefix(ins, "You are a sub-agent of dax"); {
+		case task && strings.Contains(ins, "/work"):
+			sub = true
+		case !task && strings.Contains(ins, "/work"):
 			main = true
 		}
 	}
-	if !main || !explore {
-		t.Errorf("the executor's root in the main prompt %v, in explore's %v", main, explore)
+	if !main || !sub {
+		t.Errorf("the executor's root in the main prompt %v, in the task's %v", main, sub)
 	}
 }
 
@@ -397,7 +399,7 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 func TestAResponsesFactsAreReadInTwoRequests(t *testing.T) {
 	reads := [][2]string{{"read", `{"path":"a.txt"}`}, {"read", `{"path":"b.txt"}`}, {"read", `{"path":"c.txt"}`}}
 	asking := append([][2]string{{"read", `{"path":".env"}`}}, reads[1:]...)
-	explore := [][2]string{{"explore", `{"input":"read them"}`}}
+	task := [][2]string{{"task", `{"input":"read them"}`}}
 	for _, tc := range []struct {
 		name          string
 		parent, child [][2]string
@@ -407,8 +409,8 @@ func TestAResponsesFactsAreReadInTwoRequests(t *testing.T) {
 	}{
 		{"main agent", reads, nil, 0, 3, 2},
 		{"main agent, its first call asking", asking, nil, 1, 2, 2},
-		{"explore sub-agent", explore, reads, 0, 3, 2},
-		{"explore sub-agent, its first call asking", explore, asking, 1, 2, 4},
+		{"task sub-agent", task, reads, 0, 3, 2},
+		{"task sub-agent, its first call asking", task, asking, 1, 2, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -559,7 +561,7 @@ func TestAnExecutorThatCannotAnswerBlocks(t *testing.T) {
 			write(t, filepath.Join(box.dir, "notes.txt"), "notes\n")
 			ex, ss := box.dial(t)
 			model := &twoModels{
-				parent: scripted{calls: [][2]string{tc.call, {"explore", `{"input":"look"}`}}},
+				parent: scripted{calls: [][2]string{tc.call, {"task", `{"input":"look"}`}}},
 				child:  scripted{calls: [][2]string{tc.call}},
 			}
 			o := remoteOptions(t, model, ex)

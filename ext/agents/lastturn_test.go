@@ -26,7 +26,7 @@ type busy struct {
 const lastTurnMark = "This is your last turn"
 
 func (m *busy) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	if !strings.Contains(req.Instructions, "You are a read-only explorer") && !strings.Contains(req.Instructions, "You are a sub-agent of dax") {
+	if !strings.Contains(req.Instructions, "You are a sub-agent of dax") {
 		return m.parent.CreateStream(ctx, req, sink)
 	}
 	m.mu.Lock()
@@ -90,9 +90,8 @@ func TestASubagentOutOfTurnsIsToldToAnswer(t *testing.T) {
 		heed       bool
 		want       string
 	}{
-		{name: "explore answers on its last turn", tool: "explore", turns: 20, heed: true, want: "found: nothing yet"},
 		{name: "task answers on its last turn", tool: "task", turns: 40, heed: true, want: "found: nothing yet"},
-		{name: "a child that calls a tool anyway stops", tool: "explore", turns: 20, want: "stopped (max_turns) without a final answer"},
+		{name: "a child that calls a tool anyway stops", tool: "task", turns: 40, want: "stopped (max_turns) without a final answer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model := &busy{parent: scripted{calls: [][2]string{{tc.tool, `{"input":"look around"}`}}}, heed: tc.heed}

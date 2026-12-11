@@ -26,7 +26,7 @@ func TestAControllerHoldingOnlyTheControlDrivesASession(t *testing.T) {
 	model := &twoModels{
 		parent: scripted{calls: [][2]string{
 			{"bash", `{"command":"touch by-parent"}`},
-			{"explore", `{"input":"look around"}`},
+			{"task", `{"input":"look around"}`},
 		}},
 		child: scripted{calls: [][2]string{{"bash", `{"command":"touch by-child"}`}}},
 	}
@@ -91,7 +91,7 @@ func TestAControllerHoldingOnlyTheControlDrivesASession(t *testing.T) {
 		t.Errorf("permitted %q, want the parent's bash call", permitted)
 	}
 	if len(replied) != 1 || !strings.Contains(replied[0], "by-child") {
-		t.Errorf("replied to %q, want the explore child's bash call", replied)
+		t.Errorf("replied to %q, want the task child's bash call", replied)
 	}
 	for _, name := range []string{"by-parent", "by-child"} {
 		if _, err := os.Stat(filepath.Join(o.Dir, name)); err != nil {

@@ -23,7 +23,7 @@ const (
 
 // Started is the guidance for work running as the task id, for a call's
 // immediate result. what names the work in a few words, capitalised, as
-// the start of a sentence: "Background process [3]", "The explore
+// the start of a sentence: "Background process [3]", "The task
 // sub-agent".
 func Started(what, id string) string {
 	return fmt.Sprintf("%s is running as task %s. "+

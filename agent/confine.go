@@ -108,7 +108,7 @@ type confiner struct {
 }
 
 // childDecisionKey marks a sub-agent's decision, which box.confine
-// does not cover: the explore agent's read-only guarantee rests on the
+// does not cover: a sub-agent held to the read-only tools rests on the
 // analyzer, so a sub-agent's calls ask or run as they do without it.
 type childDecisionKey struct{}
 

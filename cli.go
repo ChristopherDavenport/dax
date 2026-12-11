@@ -584,7 +584,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if p.named {
 		opts.Name, opts.Version = p.name, p.version
 	}
-	// Every request, the explorer's and the compaction summary's too,
+	// Every request, a sub-agent's and the compaction summary's too,
 	// has its reasoning effort fitted to what the vendor says the model
 	// takes. The notice goes through opts.Log as the front leaves it.
 	opts.Streamer = modelinfo.Wrap(m.Streamer, m.Describer, func(msg string) {
@@ -1175,7 +1175,7 @@ func describeModel(ctx context.Context, s openresponses.Streamer, m provider.Mod
 // are offered and run another.
 func modelNames(m provider.Model, withAgents bool) string {
 	if withAgents && m.SubagentName != m.Name {
-		return m.Name + " (explore: " + m.SubagentName + ")"
+		return m.Name + " (sub-agents: " + m.SubagentName + ")"
 	}
 	return m.Name
 }

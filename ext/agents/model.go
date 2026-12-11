@@ -22,7 +22,7 @@ import (
 // money goes, so the call claims it (ModelCall) and dax-agents' rules
 // ask; a user's rule allows a model by name, task_model(<id>).
 
-// ModelCall is the call a task or explore call naming a model other
+// ModelCall is the call a task call naming a model other
 // than the session's two is decided as, beside the call itself: its
 // one argument is model, the id, which a rule's specifier matches as a
 // glob (task_model(claude-opus-*)). It is a name dax-agents owns, not a
@@ -117,7 +117,7 @@ func (o Options) pick(ctx context.Context, env extension.Env, cfg agentturn.Conf
 	return call(ctx, env, cfg, id, think), nil
 }
 
-// facts is the claim of a task or explore call: the call itself and,
+// facts is the claim of a task call: the call itself and,
 // when it names a model that is not one of the session's two, a
 // ModelCall of that id, which is what the policy is asked about. The
 // call is decided before the child starts, in the main agent's run, so

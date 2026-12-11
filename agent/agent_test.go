@@ -713,7 +713,7 @@ func TestAModelSwitchLeavesTheOldReasoningOutAndTheSecondResponseStillVerifies(t
 	}
 }
 
-// names records the model name each request carried, the explore
+// names records the model name each request carried, the task
 // child's apart from the parent's.
 type names struct {
 	scripted
@@ -723,7 +723,7 @@ type names struct {
 
 func (m *names) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	m.mu.Lock()
-	if strings.Contains(req.Instructions, "read-only explorer") {
+	if strings.Contains(req.Instructions, "You are a sub-agent of dax") {
 		m.child = append(m.child, req.Model)
 	} else {
 		m.parent = append(m.parent, req.Model)
@@ -734,14 +734,14 @@ func (m *names) CreateStream(ctx context.Context, req openresponses.Request, sin
 
 func TestTheSubagentRunsItsOwnModel(t *testing.T) {
 	for _, tc := range []struct{ sub, want string }{{"deepseek/flash", "deepseek/flash"}, {"", "deepseek/pro"}} {
-		model := &names{scripted: scripted{calls: [][2]string{{"explore", `{"input":"what is here?"}`}}}}
+		model := &names{scripted: scripted{calls: [][2]string{{"task", `{"input":"what is here?"}`}}}}
 		o := withAgents(options(t, model), tc.sub)
 		o.Model = "deepseek/pro"
 		s, err := New(context.Background(), o)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := promptOn(context.Background(), s, "explore", nil); err != nil {
+		if _, err := promptOn(context.Background(), s, "look", nil); err != nil {
 			t.Fatal(err)
 		}
 		s.Close()
@@ -764,7 +764,7 @@ func TestTheSubagentRunsItsOwnModel(t *testing.T) {
 }
 
 // sessions records the session ID on each model call's context, the
-// main run's and the explorer's apart.
+// main run's and the task child's apart.
 type sessions struct {
 	scripted
 	mu            sync.Mutex
@@ -773,7 +773,7 @@ type sessions struct {
 
 func (m *sessions) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	m.mu.Lock()
-	if strings.Contains(req.Instructions, "read-only explorer") {
+	if strings.Contains(req.Instructions, "You are a sub-agent of dax") {
 		m.child = append(m.child, session.SessionIDFromContext(ctx))
 	} else {
 		m.parent = append(m.parent, session.SessionIDFromContext(ctx))
@@ -786,14 +786,14 @@ func (m *sessions) CreateStream(ctx context.Context, req openresponses.Request, 
 // a session header names the main run's or the sub-agent's.
 func TestEachModelCallCarriesItsSessionID(t *testing.T) {
 	ctx := context.Background()
-	model := &sessions{scripted: scripted{calls: [][2]string{{"explore", `{"input":"what is here?"}`}}}}
+	model := &sessions{scripted: scripted{calls: [][2]string{{"task", `{"input":"what is here?"}`}}}}
 	o := withAgents(options(t, model), "")
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := promptOn(ctx, s, "explore", nil); err != nil {
+	if _, err := promptOn(ctx, s, "look", nil); err != nil {
 		t.Fatal(err)
 	}
 	sums, err := List(ctx, o.Root, o.Dir)
@@ -818,20 +818,20 @@ func TestEachModelCallCarriesItsSessionID(t *testing.T) {
 	}
 	for _, id := range model.child {
 		if id != child {
-			t.Errorf("explorer's call carried %q, want its own session %s", id, child)
+			t.Errorf("the task child's call carried %q, want its own session %s", id, child)
 		}
 	}
 }
 
 func TestAChildSessionIsListedAndAJSONLSessionImports(t *testing.T) {
 	ctx := context.Background()
-	model := &scripted{calls: [][2]string{{"explore", `{"input":"what is here?"}`}}}
+	model := &scripted{calls: [][2]string{{"task", `{"input":"what is here?"}`}}}
 	o := withAgents(options(t, model), "")
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := promptOn(ctx, s, "explore", nil); err != nil {
+	if _, err := promptOn(ctx, s, "look", nil); err != nil {
 		t.Fatal(err)
 	}
 	parent := s.ID()
@@ -1003,12 +1003,12 @@ func TestACallHeldWhenTheSessionStoppedIsAskedAgain(t *testing.T) {
 	}
 }
 
-// delegating is scripted for the parent; the explore child, known by
+// delegating is scripted for the parent; the task child, known by
 // its instructions, runs one bash call and answers.
 type delegating struct{ scripted }
 
 func (m *delegating) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	if strings.Contains(req.Instructions, "read-only explorer") {
+	if strings.Contains(req.Instructions, "You are a sub-agent of dax") {
 		child := scripted{calls: [][2]string{{"bash", `{"command":"echo from the child"}`}}}
 		return child.CreateStream(ctx, req, sink)
 	}
@@ -1016,7 +1016,7 @@ func (m *delegating) CreateStream(ctx context.Context, req openresponses.Request
 }
 
 // agentkit v0.0.4 revokes every skill grant at the first call it
-// decides in another conversation. The explore child records into a
+// decides in another conversation. The task child records into a
 // session of its own, but its calls are decided by its own hook, not
 // the kit's engine, so a child run between a skill read and the call
 // the skill allows leaves the grant standing. And the child inherits
@@ -1027,7 +1027,7 @@ func TestAChildInheritsAndLeavesTheParentsSkillGrant(t *testing.T) {
 	ctx := context.Background()
 	model := &delegating{scripted{calls: [][2]string{
 		{"skill", `{"name":"greet"}`},
-		{"explore", `{"task":"what is here?"}`},
+		{"task", `{"input":"what is here?"}`},
 		{"bash", `{"command":"echo hello"}`},
 	}}}
 	o := options(t, model)

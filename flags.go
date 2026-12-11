@@ -199,7 +199,7 @@ func (s *sessionFlags) defs() []flagDef {
 					}
 				}
 			}),
-		flagOf(&s.agents, "agents", true, "offer the sub-agents as tools: explore (read-only) and task (changes files)").
+		flagOf(&s.agents, "agents", true, "offer the task sub-agent and fork as tools").
 			to(func(f *config.Flags) { f.Agents = &s.agents }),
 		flagOf(&s.compactServer, "compact-server", false, "with --compact, use the server's compaction endpoint instead of a local summary"),
 		flagOf(&s.agentsMD, "agents-md", true, "put ~/.dax/AGENTS.md, the agents_md_global files and the AGENTS.md files from the repository's root down to this directory in the instructions"),

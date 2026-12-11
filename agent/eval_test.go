@@ -36,11 +36,11 @@ func runnerOf(store agentsession.Store, o Options) *agenteval.Runner {
 // session links to the run's, and Compare reads two such runs (#144).
 func TestADaxConfigurationRunsUnderAnEvaluationRunner(t *testing.T) {
 	ctx := context.Background()
-	model := &scripted{calls: [][2]string{{"explore", `{"input":"what is here?"}`}}}
+	model := &scripted{calls: [][2]string{{"task", `{"input":"what is here?"}`}}}
 	o := withAgents(options(t, model), "")
 	o.Root = ""
 	store := agentsession.NewMemoryStore()
-	suite := &agenteval.Suite{Name: "dax", Tasks: []agenteval.Task{{ID: "look", Instruction: "explore"}}}
+	suite := &agenteval.Suite{Name: "dax", Tasks: []agenteval.Task{{ID: "look", Instruction: "look"}}}
 
 	report, err := runnerOf(store, o).Run(ctx, suite)
 	if err != nil {
@@ -89,7 +89,7 @@ func TestADaxConfigurationRunsUnderAnEvaluationRunner(t *testing.T) {
 		}
 	}
 	if child == "" {
-		t.Fatalf("%d session(s): want explore's linked to the run's %s", n, res.SessionID)
+		t.Fatalf("%d session(s): want the task's linked to the run's %s", n, res.SessionID)
 	}
 
 	// Two configurations, compared: the second keeps the context

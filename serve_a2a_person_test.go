@@ -83,7 +83,7 @@ func outputs(t *testing.T, s *a2aServed, id string) string {
 func TestAnA2ACallerCannotUseThePersonsMemoryOrSkills(t *testing.T) {
 	for _, tc := range []struct {
 		tool, args string
-		child      bool // called by the caller's explore sub-agent
+		child      bool // called by the caller's task sub-agent
 	}{
 		{"memory_search", `{"query":"zebra"}`, false},
 		{"memory_save", `{"scope":"user","name":"planted","content":"planted"}`, false},
@@ -100,9 +100,9 @@ func TestAnA2ACallerCannotUseThePersonsMemoryOrSkills(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := &steps{parent: [][2]string{{tc.tool, tc.args}}}
 			if tc.child {
-				m = &steps{parent: [][2]string{{"explore", `{"input":"look"}`}}, child: [][2]string{{tc.tool, tc.args}}}
+				m = &steps{parent: [][2]string{{"task", `{"input":"look"}`}}, child: [][2]string{{tc.tool, tc.args}}}
 			}
-			rig := startRig(t, m, policy.Rules{Allow: []string{"explore"}}, withThePersonsOwn(t), nil, false)
+			rig := startRig(t, m, policy.Rules{Allow: []string{"task"}}, withThePersonsOwn(t), nil, false)
 			s := serveA2A(t, rig, false, t.TempDir())
 			v := &answeringView{}
 			v.attach(t, s.rig.sess, agenttool.ActionAccept)
@@ -189,8 +189,8 @@ func (m *instructionsSeen) seen() []string {
 // included, is shown to the person's own requests alone, and the
 // caller's conversation records none of it (#157's review, H1).
 func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
-	m := &instructionsSeen{steps: &steps{parent: [][2]string{{"explore", `{"input":"look"}`}}}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"explore"}}, func(o *agent.Options) {
+	m := &instructionsSeen{steps: &steps{parent: [][2]string{{"task", `{"input":"look"}`}}}}
+	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"task"}}, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
 		o.Streamer = m
 	}, nil, false)
@@ -234,8 +234,8 @@ func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
 // own and its sub-agents', list the installed skill and not the learned
 // one, which the person's own requests still list.
 func TestAnA2ACallersCatalogueLeavesOutLearnedSkills(t *testing.T) {
-	m := &instructionsSeen{steps: &steps{parent: [][2]string{{"explore", `{"input":"look"}`}}}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"explore"}}, func(o *agent.Options) {
+	m := &instructionsSeen{steps: &steps{parent: [][2]string{{"task", `{"input":"look"}`}}}}
+	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"task"}}, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
 		o.Streamer = m
 	}, nil, false)
@@ -306,8 +306,8 @@ func TestA2AIsNotServedOverThePersonsOwnFiles(t *testing.T) {
 // of it (#157's review, L-b).
 func TestAnA2ACallersRequestsCarryNotThePersonsAgentsMD(t *testing.T) {
 	const personal, global, project = "PERSONAL-RULE-ostrich", "GLOBAL-RULE-heron", "PROJECT-RULE-otter"
-	m := &instructionsSeen{steps: &steps{parent: [][2]string{{"explore", `{"input":"look"}`}}}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"explore"}}, func(o *agent.Options) {
+	m := &instructionsSeen{steps: &steps{parent: [][2]string{{"task", `{"input":"look"}`}}}}
+	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"task"}}, func(o *agent.Options) {
 		o.Streamer = m
 		o.AgentsMD = true
 		g := filepath.Join(t.TempDir(), "rules.md")
@@ -419,8 +419,8 @@ func TestAnA2ACallersTaskGivesNoToolBeyondTheDefault(t *testing.T) {
 // their definitions out, and so does the agent card, while the
 // person's own requests still offer them (#157's review, L-c).
 func TestAnA2ACallerIsNotOfferedThePersonsTools(t *testing.T) {
-	m := &toolsSeen{steps: &steps{parent: [][2]string{{"explore", `{"input":"look"}`}}}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"explore"}}, func(o *agent.Options) {
+	m := &toolsSeen{steps: &steps{parent: [][2]string{{"task", `{"input":"look"}`}}}}
+	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"task"}}, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
 		o.Streamer = m
 	}, nil, false)
@@ -444,7 +444,7 @@ func TestAnA2ACallerIsNotOfferedThePersonsTools(t *testing.T) {
 	}
 	var sub bool
 	for _, names := range theirs {
-		sub = sub || !slices.Contains(names, "explore")
+		sub = sub || !slices.Contains(names, "task")
 		for _, name := range append(kept, "memory_patch", "memory_forget", "memory_insert") {
 			if slices.Contains(names, name) {
 				t.Errorf("a caller's request offers %s: %v", name, names)

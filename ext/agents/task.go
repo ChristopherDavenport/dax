@@ -33,7 +33,7 @@ const taskTurns = 40
 // (model.go).
 type taskArgs struct {
 	Input string   `json:"input" desc:"The task, as a complete brief, since the sub-agent sees only this: the goal, the files involved, the conventions to follow and how to check the result"`
-	Tools []string `json:"tools,omitempty" desc:"The tools the sub-agent is given, by name. Leave out for the default set the description lists. Name tools to change it: fewer, to hold it to less (read, glob, grep and ls for an investigation that must change nothing); any other tool of yours the work needs, such as an MCP server's, which may be one listed as loaded on request and need not be loaded first; task or explore, so it can delegate in turn. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours"`
+	Tools []string `json:"tools,omitempty" desc:"The tools the sub-agent is given, by name. Leave out for the default set the description lists. Name tools to change it: fewer, to hold it to less (the tools that look, which the description lists, for an investigation that must change nothing); any other tool of yours the work needs, such as an MCP server's, which may be one listed as loaded on request and need not be loaded first; task, so it can delegate in turn. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours"`
 	Model string   `json:"model,omitempty" desc:"subagent (default): the faster, cheaper sub-agent model. main: the model running this conversation, for work that needs it. Or a model id as the provider spells it, for work that wants another model, such as a review by one; an id the user has not allowed asks them first"`
 }
 
@@ -72,11 +72,12 @@ func (o Options) task(ctx context.Context, env extension.Env) agentturn.Config {
 	tools := append(env.Tools(), env.SubagentTools()...)
 	return agentturn.Config{
 		Name: "task",
-		Description: "Start a sub-agent that carries out a coding task in this project: it reads, writes and edits " +
-			"files and runs commands under the same policy, then reports what it did. It starts fresh, " +
+		Description: "Start a sub-agent that carries out a piece of work in this project, a change or an investigation: it reads, writes and edits " +
+			"files and runs commands under the same policy, then reports what it did or found. It starts fresh, " +
 			"seeing only input, and by default runs the sub-agent model, which suits a task you can brief completely. Several " +
 			"task calls in one turn run in parallel; give parallel tasks separate files. Review what a task reports " +
-			"before relying on it. Its tools, unless you name others in tools: " + strings.Join(names(env.Tools()), ", ") + "." + spelled(main, model),
+			"before relying on it. Its tools, unless you name others in tools: " + strings.Join(names(env.Tools()), ", ") + ". " +
+			"For a question, an investigation that should change nothing, give it only the tools that look: tools: " + quoted(names(env.ReadOnlyTools())) + "." + spelled(main, model),
 		Model:           env.SubagentModel(),
 		ModelName:       model,
 		Instructions:    strings.Join(parts, "\n\n"),
@@ -140,4 +141,13 @@ func names(ts []agenttool.Tool) []string {
 		out[i] = t.Name()
 	}
 	return out
+}
+
+// quoted is names as the JSON array a call's tools argument takes.
+func quoted(names []string) string {
+	b, err := json.Marshal(names)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
 }

@@ -27,7 +27,7 @@ type byBrief struct {
 }
 
 func (m *byBrief) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	if !strings.Contains(req.Instructions, "You are a sub-agent of dax") && !strings.Contains(req.Instructions, "read-only explorer") {
+	if !strings.Contains(req.Instructions, "You are a sub-agent of dax") {
 		return m.parent.CreateStream(ctx, req, sink)
 	}
 	brief := ""
@@ -151,23 +151,22 @@ func TestATaskIsRefusedToolsThatAreNotItsCallersToGive(t *testing.T) {
 	}
 }
 
-// A sub-agent given task or explore may start sub-agents of its own,
-// and hands on no more than it has: a tool it was not given is refused,
-// a task it starts with no tools named has those of the default it
-// holds itself, and so has an explore.
+// A sub-agent given task may start sub-agents of its own, and hands on
+// no more than it has: a tool it was not given is refused, and a task
+// it starts with no tools named has those of the default it holds
+// itself. explore, a sub-agent's tool until v0.0.69, is no tool to give.
 func TestASubagentHandsOnNoMoreThanItHas(t *testing.T) {
 	var ran int
 	model := &byBrief{
-		parent: scripted{calls: [][2]string{{"task", `{"input":"outer","tools":["read","glob","task","explore"]}`}}},
+		parent: scripted{calls: [][2]string{{"task", `{"input":"outer","tools":["read","glob","task"]}`}}},
 		subs: map[string]scripted{"outer": {calls: [][2]string{
 			{"task", `{"input":"more","tools":["read","write"]}`},
 			{"task", `{"input":"same"}`},
 			{"task", `{"input":"less","tools":["glob"]}`},
-			{"explore", `{"input":"around"}`},
 		}}},
 	}
 	runGrant(t, model, &ran)
-	if got := model.toolsOf("outer"); got != "read,glob,task,explore" {
+	if got := model.toolsOf("outer"); got != "read,glob,task" {
 		t.Fatalf("the outer task was sent %s", got)
 	}
 	if got := model.toolsOf("more"); got != "(never started)" {
@@ -178,9 +177,6 @@ func TestASubagentHandsOnNoMoreThanItHas(t *testing.T) {
 	}
 	if got := model.toolsOf("less"); got != "glob" {
 		t.Errorf("a sub-agent's task given glob was sent %s", got)
-	}
-	if got := model.toolsOf("around"); got != "read,glob" {
-		t.Errorf("a sub-agent's explore was sent %s, want explore's tools that its caller holds", got)
 	}
 	model.mu.Lock()
 	defer model.mu.Unlock()

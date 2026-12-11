@@ -59,8 +59,8 @@ func (deployRenderer) Head(c view.Call) (toolview.Line, bool) {
 func (deployRenderer) Body(view.Call, bool) ([]toolview.Line, bool) { return nil, false }
 
 // A program built on dax: dax's flags, config, providers, session store,
-// fronts and extensions, with one extension of its own holding two tools. changelog only looks, so the
-// explore sub-agent has it too, and it runs unasked; deploy asks before
+// fronts and extensions, with one extension of its own holding two tools. changelog only looks, so it is
+// one of the tools a sub-agent is given for an investigation, and it runs unasked; deploy asks before
 // every call, and the user's config can say otherwise with a rule such
 // as deploy(staging), which the env matcher reads.
 func Example() {

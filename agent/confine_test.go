@@ -201,8 +201,8 @@ func TestBoxConfineDecisions(t *testing.T) {
 		"unit files":          {"", "mcp__files__read_file", `{}`},
 		"unit gh":             {"", "mcp__gh__create_issue", `{}`},
 		"unit runc":           {"", "mcp__weak__x", `{}`},
-		"explore rm -rf src":  {"explore", "bash", bashArgs("rm -rf src")},
-		"explore ls src":      {"explore", "bash", bashArgs("ls src")},
+		"task rm -rf src":     {"task", "bash", bashArgs("rm -rf src")},
+		"task ls src":         {"task", "bash", bashArgs("ls src")},
 		"task write src/a.go": {"task", "write", `{"path":"src/a.go","content":"x"}`},
 	}
 	// Without box.confine, and with a plain executor whatever the mode,
@@ -211,7 +211,7 @@ func TestBoxConfineDecisions(t *testing.T) {
 		"ls src": allow, "git status": allow, "go test": ask, "rm -rf src": ask, "sh -c hook": ask,
 		"redirect hook": ask, "rm -rf .git": ask, "write src/a.go": ask, "write .git/config": ask,
 		"write .envrc": ask, "edit ci.yml": ask, "unit files": ask, "unit gh": ask, "unit runc": ask,
-		"explore rm -rf src": ask, "explore ls src": allow, "task write src/a.go": ask,
+		"task rm -rf src": ask, "task ls src": allow, "task write src/a.go": ask,
 	}
 	with := func(changes map[string]agentturn.ToolAction) map[string]agentturn.ToolAction {
 		out := map[string]agentturn.ToolAction{}
@@ -250,7 +250,7 @@ func TestBoxConfineDecisions(t *testing.T) {
 			edit: func(p *policy.Settings) { p.User.Deny = []string{"bash(rm:*)"} },
 			want: with(map[string]agentturn.ToolAction{
 				"go test": allow, "rm -rf src": deny, "rm -rf .git": deny, "write src/a.go": allow, "unit files": allow,
-				"explore rm -rf src": deny,
+				"task rm -rf src": deny,
 			})},
 		{name: "workspace, a project's bare asks", box: confineBoxJSON, mode: config.ConfineWorkspace,
 			edit: func(p *policy.Settings) { p.Project.Ask = []string{"bash", "mcp__*"} },
@@ -258,7 +258,7 @@ func TestBoxConfineDecisions(t *testing.T) {
 			// they cover asks as without box.confine, and write and edit,
 			// which share the workspace's claim with bash, are not
 			// claimed either.
-			want: with(map[string]agentturn.ToolAction{"ls src": ask, "git status": ask, "explore ls src": ask})},
+			want: with(map[string]agentturn.ToolAction{"ls src": ask, "git status": ask, "task ls src": ask})},
 		// dontAsk refuses what would ask, and a box's confinement still
 		// answers its own asks: a confined call runs (#145's review, L2).
 		{name: "workspace, dontAsk", box: confineBoxJSON, mode: config.ConfineWorkspace,

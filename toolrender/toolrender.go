@@ -55,7 +55,8 @@ func Renderers(dir string) toolview.Renderers {
 
 // SubAgents are the renderers of dax-agents' task, explore and fork
 // calls: the brief, and the start of the report, or for a background
-// start the id it runs under. A renderer requires of the schema only
+// start the id it runs under. explore, a sub-agent until v0.0.69, is
+// drawn for the records that hold its calls. A renderer requires of the schema only
 // the properties every version of its tool has had, input and model:
 // task's context, which it took until v0.0.68, and its tools, which it
 // takes since v0.0.69, are drawn where a call gives them.

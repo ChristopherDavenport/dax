@@ -11,11 +11,10 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
-// grantKey carries, on the context of a task or explore call a
-// sub-agent makes, the names of the tools that sub-agent was given: a
-// sub-agent hands on no more than it has. A call with none on its
-// context is the main agent's, or a fork's, whose tools are the main
-// agent's.
+// grantKey carries, on the context of a task call a sub-agent makes,
+// the names of the tools that sub-agent was given: a sub-agent hands on
+// no more than it has. A call with none on its context is the main
+// agent's, or a fork's, whose tools are the main agent's.
 type grantKey struct{}
 
 // grant is the tools a call gives its sub-agent, and whether they
@@ -41,8 +40,8 @@ type grantKey struct{}
 // With no names, a call of the main agent's has def as it is, and a
 // sub-agent's has those of def it was itself given.
 //
-// A task or an explore among the tools carries the list on to the
-// calls made of it (grantKey), and counts a level (deeper).
+// A task among the tools carries the list on to the calls made of it
+// (grantKey), and counts a level (deeper).
 func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.Tool, names []string) ([]agenttool.Tool, bool, error) {
 	held, nested := ctx.Value(grantKey{}).([]string)
 	if len(names) == 0 {
@@ -103,10 +102,9 @@ func named(ts []agenttool.Tool, name string) agenttool.Tool {
 	return nil
 }
 
-// handing is ts with dax-agents' own tools among them, task and
-// explore, carrying the names of ts on the context of each call, so
-// the sub-agent such a call starts is given no more than its caller
-// has.
+// handing is ts with dax-agents' own tool among them, task, carrying
+// the names of ts on the context of each call, so the sub-agent such a
+// call starts is given no more than its caller has.
 func handing(ts []agenttool.Tool) []agenttool.Tool {
 	names := make([]string, len(ts))
 	for i, t := range ts {
@@ -114,7 +112,7 @@ func handing(ts []agenttool.Tool) []agenttool.Tool {
 	}
 	out := slices.Clone(ts)
 	for i, t := range out {
-		if n := t.Name(); n != "task" && n != "explore" {
+		if t.Name() != "task" {
 			continue
 		}
 		out[i] = agenttool.Wrap(t, func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
