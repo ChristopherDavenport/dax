@@ -53,13 +53,15 @@ func Renderers(dir string) toolview.Renderers {
 	}
 }
 
-// SubAgents are the renderers of dax-agents' task and explore calls: the
-// brief, and the start of the report, or for a background start the id
-// it runs under.
+// SubAgents are the renderers of dax-agents' task, explore and fork
+// calls: the brief, and the start of the report, or for a background
+// start the id it runs under. task's context is drawn for the records
+// that hold it: the tool took it until v0.0.68.
 func SubAgents() toolview.Renderers {
 	return toolview.Renderers{
 		"task":    agentRenderer{props: []string{"input", "context", "model"}},
 		"explore": agentRenderer{props: []string{"input", "model"}},
+		"fork":    agentRenderer{props: []string{"input"}},
 	}
 }
 

@@ -85,8 +85,10 @@ func New(dir string, opts ...Option) extension.Extension {
 		Name:         Name,
 		// memory_read is the kit's to offer: under an index scope
 		// (WithIndex), and in a request whose block the budget dropped.
-		Owns:   []string{agentmemory.SaveTool, agentmemory.PatchTool, agentmemory.ForgetTool, agentmemory.SearchTool, agentmemory.ReadTool, agentmemory.InsertTool, agentkit.ConversationSearchTool},
-		Policy: policy.Rules{Allow: []string{agentmemory.SearchTool, agentmemory.ReadTool, agentkit.ConversationSearchTool}},
+		Owns: []string{agentmemory.SaveTool, agentmemory.PatchTool, agentmemory.ForgetTool, agentmemory.SearchTool, agentmemory.ReadTool, agentmemory.InsertTool, agentkit.ConversationSearchTool},
+		// A fork is the main agent on a branch, and remembers as it does.
+		ForkTools: []string{agentmemory.SaveTool, agentmemory.PatchTool, agentmemory.ForgetTool, agentmemory.SearchTool, agentmemory.ReadTool, agentmemory.InsertTool, agentkit.ConversationSearchTool},
+		Policy:    policy.Rules{Allow: []string{agentmemory.SearchTool, agentmemory.ReadTool, agentkit.ConversationSearchTool}},
 		// The memory tools' rows: a write as its entry, a search as its query.
 		Renderers: func(string) toolview.Renderers { return toolrender.Memory() },
 		Origins:   extension.Harness(agentmemory.SaveTool, agentmemory.PatchTool, agentmemory.ForgetTool, agentmemory.SearchTool, agentmemory.ReadTool, agentmemory.InsertTool, agentkit.ConversationSearchTool),

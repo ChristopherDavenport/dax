@@ -5,6 +5,61 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: `fork`, a tool of dax-agents: the main agent itself, continued
+  on a side branch of the conversation for one piece of work. A fork
+  has the main agent's instructions, tools and model and everything
+  said so far, takes the work as its next message, and returns a
+  report. Its session begins from the main one's, before the response
+  that made the call (a subsession with a base), so nothing is recorded
+  twice, and its first request is the main agent's and one message
+  more, instructions and tools byte for byte, which a provider that
+  caches a request's beginning serves from what the main agent wrote.
+  It still sends the whole conversation with every request, at the main
+  model's price, and the tool's description and the delegation guide
+  say to prefer a `task` or an `explore` when a brief can be complete.
+  A fork is refused the tools that act on the main conversation and
+  outlive a child (`skill`, `skill_manage`, `tool_search`,
+  `exit_plan_mode`, the task tools), which the message that starts it
+  names; it keeps memory and `read_output`, and may start sub-agents
+  and forks of its own. Its run is bounded at 40 turns. The plan is
+  `docs/plans/proposals/subagent-sessions.md` (#264).
+- Changed: `task` no longer takes `context`. A task always starts
+  fresh, seeing only its brief; a call that gives `context`, in any
+  case, is refused before a sub-agent starts, with a word for `fork`.
+  `context: fork` copied the conversation into a sub-agent under the
+  task's own instructions, tools and model, so nothing of it was read
+  from the provider's cache and its reasoning items were dropped.
+  Records that hold the argument are still drawn with it.
+- Fixed: a session resumed under `--max-cost` or `--max-tokens` counts
+  a fork for what it wrote. The limits' count of what a record already
+  spent read each child session whole, and a fork's opens with its
+  parent's conversation, so that part would have been counted once more
+  for every fork.
+- Added: `max_subagent_depth` in the config: how many levels of
+  sub-agents and forks may nest below the ones the main agent starts,
+  3 by default and 0 for none. A call past it is refused with the
+  setting's name. A project's file may set it only lower than yours.
+- Changed: `extension.Extension` has `ForkTools`, the tools among
+  `Owns` that a fork may call (a name outside `Owns` fails the
+  session's start), and `extension.Env` has `ForkRefused`, every
+  extension's owned tools a fork may not call, and `SubagentDepth`.
+  A program's own extension that adds tools through its kit options
+  has them refused in a fork until it names them in `ForkTools`.
+  `agent.Options` has `MaxSubagentDepth`. `ext/agents` exports
+  `ForkTool`, and `toolrender.SubAgents` draws `fork`.
+- Dependencies: agentkit v0.0.29, up from v0.0.28, for
+  `WithForkAgent` and `ForkConfig`; agentturn and its nested modules
+  v0.0.49, up from v0.0.48, for `tools/agent`'s `WithFork` and the
+  recorder's `ForkCall`; agentsession v0.0.45, up from v0.0.44, format
+  0.24, in which a session with a base is counted for what it wrote, so
+  a session's delegated cost does not count a fork's prefix again;
+  agentconsole v0.0.38, up from v0.0.37, which draws a fork's own
+  entries under a line naming where it was forked; agenteval v0.0.21
+  and agentredact v0.0.7, which publishes a session with a base only
+  after the one it began from.
+
 ## v0.0.67 - 2026-12-10
 
 - Changed: a resumed session runs the model its record last ran, where

@@ -79,6 +79,8 @@ func New(maxRead int64) extension.Extension {
 		// read_output reads the session's own kept outputs, so it runs
 		// where the session does, through the kit.
 		Owns: []string{"read_output"},
+		// A fork reads the outputs kept on its prefix as its parent does.
+		ForkTools: []string{"read_output"},
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			return []agentkit.Option{agentkit.WithTools(tool.ReadOutput())}, nil
 		},

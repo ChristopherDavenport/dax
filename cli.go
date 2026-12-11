@@ -642,6 +642,8 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		return errors.New("--max-tokens and --max-cost: want 0 or more")
 	}
 	opts.MaxTurns, opts.MaxTokens, opts.MaxCost = settings.MaxTurns, s.maxTokens, s.maxCost
+	depth := settings.MaxSubagentDepth
+	opts.MaxSubagentDepth = &depth
 	if cost != nil {
 		opts.Price = agent.Price(cost)
 	}

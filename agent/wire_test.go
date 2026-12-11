@@ -29,8 +29,26 @@ type wire struct {
 	efforts map[string][]openresponses.ReasoningEffort // by model
 }
 
-// taskModels is a scripted parent and a scripted task child, the child
-// told apart by the task preamble, keeping the child's requests.
+// forkMark opens a fork's directive (ext/agents).
+const forkMark = "You are now a fork of this conversation"
+
+// isChild reports whether req is a child's: a sub-agent's, known by its
+// preamble, or a fork's, whose instructions are the main agent's and
+// which is known by the directive among its messages.
+func isChild(req openresponses.Request) bool {
+	if strings.Contains(req.Instructions, "You are a sub-agent of dax") {
+		return true
+	}
+	for _, it := range req.Input {
+		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser && strings.Contains(m.Text(), forkMark) {
+			return true
+		}
+	}
+	return false
+}
+
+// taskModels is a scripted parent and a scripted child, a task or a
+// fork (isChild), keeping the child's requests.
 type taskModels struct {
 	parent, child scripted
 	mu            sync.Mutex
@@ -38,7 +56,7 @@ type taskModels struct {
 }
 
 func (m *taskModels) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	if strings.Contains(req.Instructions, "You are a sub-agent of dax") {
+	if isChild(req) {
 		m.mu.Lock()
 		m.childReqs = append(m.childReqs, req)
 		m.mu.Unlock()
@@ -103,28 +121,35 @@ func recorded(t *testing.T, o Options, id string) []string {
 }
 
 // What a session records as sent must be what was sent: every request
-// hash in the parent's and the task child's sessions is the hash of a
+// hash in the parent's and the child's sessions is the hash of a
 // request the model received, and every request the model received is
 // recorded. The effort fitting and the task's instructions both
 // changed requests below the recorder, which dax sessions verify cannot see, since
 // it checks the record against itself.
+//
+// A fork is held to more: its first request is the request of the
+// response that made the call and one message more, everything but the
+// input byte for byte, the instructions, the tools, the model and the
+// effort fitted to it, so a provider's cache serves the fork its
+// parent's prefix (docs/plans/proposals/subagent-sessions.md, section
+// 2).
 func TestTheRecordIsWhatWasSent(t *testing.T) {
 	for _, tc := range []struct {
-		name, args string
+		name, tool, args string
 		// efforts is what each model must have been asked for: --think's
 		// low fitted to the main model (none only) and to the sub-agent
 		// model (none, high).
 		efforts map[string]openresponses.ReasoningEffort
 		fork    bool
 	}{
-		{"fresh on the sub-agent model", `{"input":"write hello.txt saying hi"}`, map[string]openresponses.ReasoningEffort{"pro": "none", "flash": "high"}, false},
-		{"fork on the main model", `{"input":"write hello.txt saying hi","context":"fork","model":"main"}`, map[string]openresponses.ReasoningEffort{"pro": "none"}, true},
-		{"fork on the sub-agent model", `{"input":"write hello.txt saying hi","context":"fork"}`, map[string]openresponses.ReasoningEffort{"pro": "none", "flash": "high"}, true},
+		{"a task on the sub-agent model", "task", `{"input":"write hello.txt saying hi"}`, map[string]openresponses.ReasoningEffort{"pro": "none", "flash": "high"}, false},
+		{"a task on the main model", "task", `{"input":"write hello.txt saying hi","model":"main"}`, map[string]openresponses.ReasoningEffort{"pro": "none"}, false},
+		{"a fork", "fork", `{"input":"write hello.txt saying hi"}`, map[string]openresponses.ReasoningEffort{"pro": "none"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			w := &wire{next: &taskModels{
-				parent: scripted{calls: [][2]string{{"task", tc.args}}},
+				parent: scripted{calls: [][2]string{{tc.tool, tc.args}}},
 				child:  scripted{calls: [][2]string{{"write", `{"path":"hello.txt","content":"hi\n"}`}}},
 			}}
 			o := options(t, nil)
@@ -160,7 +185,7 @@ func TestTheRecordIsWhatWasSent(t *testing.T) {
 				}
 			}
 			if children != 1 {
-				t.Fatalf("%d child sessions, want the task's", children)
+				t.Fatalf("%d child sessions, want the %s's", children, tc.tool)
 			}
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -186,25 +211,50 @@ func TestTheRecordIsWhatWasSent(t *testing.T) {
 				}
 			}
 			// The child's first request: a fork opens with the main
-			// agent's conversation, the user's message and the task call
-			// answered with a placeholder, then the brief; a fresh task
-			// with the brief alone.
-			var first *openresponses.Request
+			// agent's conversation, as it stood before the response that
+			// made the call, then its directive and the work; a task with
+			// the brief alone.
+			var first, main *openresponses.Request
 			for i := range w.reqs {
-				if strings.Contains(w.reqs[i].Instructions, "You are a sub-agent of dax") {
+				switch {
+				case isChild(w.reqs[i]) && first == nil:
 					first = &w.reqs[i]
-					break
+				case !isChild(w.reqs[i]) && main == nil:
+					main = &w.reqs[i]
 				}
 			}
-			if first == nil {
-				t.Fatal("no child request")
+			if first == nil || main == nil {
+				t.Fatal("no child request, or no main one")
 			}
 			seesParent := strings.Contains(itemsText(first.Input), "go on with the plan we settled")
 			if seesParent != tc.fork {
 				t.Errorf("the child sees the main agent's conversation: %v, want %v", seesParent, tc.fork)
 			}
-			if tc.fork && !strings.Contains(itemsText(first.Input), "Everything above is the main agent's conversation") {
-				t.Error("a fork's brief lacks its directive")
+			if !tc.fork {
+				return
+			}
+			if !strings.Contains(itemsText(first.Input), forkMark) {
+				t.Error("a fork's first message of its own lacks its directive")
+			}
+			// main is the request whose response made the call.
+			rest := func(r openresponses.Request) string {
+				r.Input = nil
+				b, err := json.Marshal(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(b)
+			}
+			if got, want := rest(*first), rest(*main); got != want {
+				t.Errorf("the fork's first request differs from its parent's in more than its input:\n fork:   %s\n parent: %s", got, want)
+			}
+			if len(first.Input) != len(main.Input)+1 {
+				t.Fatalf("the fork's input has %d items, want its parent's %d and one more", len(first.Input), len(main.Input))
+			}
+			begins, _ := json.Marshal(first.Input[:len(main.Input)])
+			whole, _ := json.Marshal(main.Input)
+			if string(begins) != string(whole) {
+				t.Errorf("the fork's input does not begin with its parent's:\n fork:   %s\n parent: %s", begins, whole)
 			}
 		})
 	}

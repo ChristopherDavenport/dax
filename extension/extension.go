@@ -80,6 +80,18 @@ type Extension struct {
 	// facts claim (agenttool.Factual) is decided on that claim, as a
 	// call of one of Tools is, once the session's kit is built.
 	Owns []string
+	// ForkTools names, of the tools in Owns, those a fork of the main
+	// agent may call. A fork is the main agent continued on a branch of
+	// its conversation (dax-agents' fork): it is sent every tool its
+	// parent is, so that its requests begin as its parent's do, and
+	// what it may not call is refused when it calls it. A tool in Owns
+	// acts on the session, where a tool in Tools acts on the
+	// workspace, and one that changes what outlives a child, the
+	// session's tasks, its mode, the tools it has loaded, is the main
+	// conversation's alone: so a name in Owns is refused in a fork
+	// unless it is named here (Env.ForkRefused). A name that is not in
+	// Owns is an error.
+	ForkTools []string
 	// SubagentTools are tools of the extension's that the sub-agents
 	// other extensions build may take too (Env.SubagentTools): control
 	// tools that only read, such as dax-memory's memory_search over the
@@ -504,6 +516,17 @@ type Env interface {
 	// call the policy asks about put to the user from inside the run.
 	// Nil when the session has no policy.
 	ChildPolicy(name string) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)
+	// ForkRefused names the tools a fork of the main agent is sent and
+	// may not call, sorted: every extension's Owns but its ForkTools.
+	// An extension that offers a fork refuses them in the fork's
+	// BeforeToolCall, ahead of ChildPolicy, and names them to the fork.
+	ForkRefused() []string
+	// SubagentDepth is how many levels of sub-agents may nest below the
+	// ones the main agent starts, the user's max_subagent_depth: 0 is
+	// none, so only the main agent starts one. An extension whose
+	// children can start children counts the levels and refuses a call
+	// past it.
+	SubagentDepth() int
 	// ChildAfterToolCall is the AfterToolCall hook a sub-agent's
 	// configuration takes: every extension's AfterToolCall, in order,
 	// as the main agent runs them. Nil when no extension has one.

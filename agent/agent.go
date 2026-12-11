@@ -127,6 +127,10 @@ type Options struct {
 	// MaxTurns stops each run after this many turns, stopped with
 	// cause max_turns; zero is no limit. The sub-agents keep their own.
 	MaxTurns int
+	// MaxSubagentDepth is how many levels of sub-agents may nest below
+	// the ones the main agent starts; nil is the default,
+	// config.DefaultSubagentDepth (3), and 0 is none.
+	MaxSubagentDepth *int
 	// MaxTokens and MaxCost stop a run, stopped with cause guard,
 	// before its next model call once the session's model calls, the
 	// sub-agents' among them, have used this many tokens (input and
@@ -925,6 +929,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	o = o.named()
 	if o.MaxTurns < 0 || o.MaxTokens < 0 || o.MaxCost < 0 {
 		return nil, errors.New("a limit on turns, tokens or cost is zero or more")
+	}
+	if o.MaxSubagentDepth != nil && *o.MaxSubagentDepth < 0 {
+		return nil, errors.New("a limit on sub-agent depth is zero or more")
 	}
 	// Every model call the session makes, a sub-agent's or a fold's
 	// summary among them, goes through the meter.
