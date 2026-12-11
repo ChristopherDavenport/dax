@@ -5,6 +5,38 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: a task of `dax serve --a2a` stays working while the background
+  work its runs started is in motion, a `background` command or a
+  background sub-agent, as `-p` and an editor's prompt do. Each one's
+  end starts a run of the same task, recorded in the conversation's
+  session and kept in the conversation, and the last run's answer is
+  the task's. The task used to complete at the first run's end, and the
+  work's result then started a run on an agent nobody held: the caller
+  never saw it and the conversation did not keep it. When a task ends,
+  by an answer, a cancel, a failure or a question put to the caller,
+  what is still running is cancelled with it. Work that never ends
+  holds the task working until the caller cancels it.
+- Changed: a call to a peer mirrors a task the peer holds open. When
+  the agent has answered but left work running in the background, a
+  served dax among them, the call returns with the answer so far and
+  becomes a task of the session: `tasks` lists it, the agent's last
+  answer arrives as the call's late result when the work has ended,
+  `task_cancel` and an abort send the agent `tasks/cancel` (for a
+  `peer` relation too), and a resumed session finds it again by its
+  ID. The call used to wait for all of the agent's background work.
+  While a served task waits, its status says how many background tasks
+  it waits on.
+- Fixed: a late result queued for an A2A conversation's next run, a
+  task an abort cancelled, is written to the conversation's session.
+  The caller's configuration carried the served session's recorder for
+  it, so it could be written into your own session's record.
+- Dependencies: agentturn v0.0.49 to v0.0.50 (and its `front/a2a`,
+  `session` and `tools/a2a` modules), which brings the A2A task's wait
+  for its agent's tasks, the held status, the call's task that mirrors
+  it and `Agent.WaitForTasks`.
+
 ## v0.0.69 - 2026-12-10
 
 - Changed: nothing waits for a task. `task_wait` is removed, and so is

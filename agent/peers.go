@@ -32,8 +32,10 @@ import (
 // attached to the session (Viewing), naming the caller's conversation
 // (PeerRecord.Attach). With none attached it is not asked, and when the
 // last one goes while it waits it is given up: the policy's question
-// becomes a refusal, never an allow. Its ToolRecorder is nil;
-// PeerRecord.Attach routes a run's records to the conversation's
+// becomes a refusal, never an allow. Its ToolRecorder and RedeliverLate
+// are nil;
+// PeerRecord.Attach routes a run's records, and a late result queued
+// for a next run, to the conversation's
 // session. The conversations keep the model it names, and each folds
 // under that model's compaction budget, the session's when it is
 // called, which PeerRecord.Attach gives the conversation as its own at
@@ -51,6 +53,9 @@ func (s *Session) PeerConfig() agentturn.Config {
 	s.servingCallers()
 	cfg := s.ag.Config()
 	cfg.ToolRecorder = nil
+	// Nor is the session's record where a conversation's late result is
+	// queued: PeerRecord.Attach names the conversation's own.
+	cfg.RedeliverLate = nil
 	// The person's memory is not a caller's: the store reads empty on
 	// a caller's context (extension.Env.Caller), so the kit renders
 	// each of its requests with no memory block, and the text a run
@@ -135,6 +140,7 @@ func (p *PeerRecord) ID() string { return p.rec.SessionID() }
 func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string) (context.Context, func(), error) {
 	cfg := a.Config()
 	cfg.ToolRecorder = p.rec.RecordFunc()
+	cfg.RedeliverLate = p.rec.Redeliver
 	if err := a.SetConfig(cfg); err != nil {
 		return nil, nil, err
 	}
