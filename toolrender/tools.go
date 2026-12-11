@@ -43,6 +43,8 @@ func (r readRenderer) Head(c view.Call) (toolview.Line, bool) {
 	}
 	from, n := a.num("offset"), a.num("limit")
 	switch {
+	case a.num("tail") > 0:
+		head = append(head, toolview.S(toolview.Dim, fmt.Sprintf(" tail %d", a.num("tail"))))
 	case from > 0 && n > 0:
 		head = append(head, toolview.S(toolview.Dim, fmt.Sprintf(":%d-%d", from, from+n-1)))
 	case from > 0:
@@ -97,7 +99,7 @@ func (r readRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 				shown = append(shown, [2]string{strings.TrimSpace(num), text})
 			}
 		case strings.HasPrefix(l, "... ("):
-			// "... (312 more lines; use offset=81)" or the byte cap.
+			// "... (lines 1-80 of 392; use offset=81)" or the byte cap.
 			note = " " + strings.TrimPrefix(l, "... ")
 		case strings.HasPrefix(l, "("):
 			// "(file has 12 lines; offset 40 is past the end)"

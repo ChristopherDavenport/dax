@@ -26,6 +26,14 @@ versions may break flags and the config file.
   file). A `\|` pattern that finds nothing says that RE2 alternation is
   `a|b`. The terminal client's grep line shows the paths, the exclude,
   the mode and the context, and counts files or matches by the mode.
+- Added: read takes `tail`, the last lines of the file (at most 2000;
+  not with `offset` or `limit`). The terminal client's read line shows
+  `tail N` until it ends.
+- Changed: read's note at the end of part of a file now gives the lines
+  returned and the file's line count, `... (lines 1-2000 of 5231; use
+  offset=2001)`, in place of `... (3231 more lines; use offset=2001)`,
+  and a read from an offset to the end says `... (lines 8-10 of 10)`.
+  A read of the whole file has no note, as before.
 
 ## v0.0.71 - 2026-12-11
 

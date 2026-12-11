@@ -25,6 +25,7 @@ type ReadArgs struct {
 	Path   string `json:"path" desc:"File path, relative to the workspace root or absolute inside it"`
 	Offset int    `json:"offset,omitempty" desc:"1-based line to start at (default 1)"`
 	Limit  int    `json:"limit,omitempty" desc:"Maximum lines to return (default 2000)"`
+	Tail   int    `json:"tail,omitempty" desc:"Return the last tail lines of the file instead (at most 2000); not with offset or limit"`
 	// Stamp is the stamp of the facts the policy decided this call on
 	// (dax sets it); the tool runs only if they still hold.
 	Stamp string `json:"dax_stamp,omitempty" desc:"Set by dax; leave it out"`
@@ -69,7 +70,7 @@ func Read(ws *Files, opts ...ReadOption) agenttool.Tool {
 
 func readTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.Tool {
 	limitBytes := readCap(opts)
-	return agenttool.New("read", "Read a file. Returns numbered lines, at most limit lines (default 2000) or "+fmt.Sprint(maxReadBytes>>10)+" KiB in one call; a note at the end says what is left and the offset to continue at. Use this, not cat, sed -n, head or tail in bash; to read several files, call read several times in one response. Only the first "+fmt.Sprint(limitBytes>>10)+" KiB of a file can be read; use grep to find a line in a larger one. An image (PNG, JPEG, GIF or WebP, up to "+fmt.Sprint(MaxImageBytes>>20)+" MiB) is returned as the image, for a model that takes images.",
+	return agenttool.New("read", "Read a file. Returns numbered lines, at most limit lines (default 2000) or "+fmt.Sprint(maxReadBytes>>10)+" KiB in one call; tail returns the last lines instead. When it returns part of a file, a note at the end gives the lines returned, the file's line count and the offset to continue at. Use this, not cat, sed -n, head or tail in bash; to read several files, call read several times in one response. Only the first "+fmt.Sprint(limitBytes>>10)+" KiB of a file can be read; use grep to find a line in a larger one. An image (PNG, JPEG, GIF or WebP, up to "+fmt.Sprint(MaxImageBytes>>20)+" MiB) is returned as the image, for a model that takes images.",
 		func(_ context.Context, in ReadArgs) (agenttool.Result, error) {
 			text := func(s string, err error) (agenttool.Result, error) {
 				return agenttool.Result{Output: openresponses.FunctionCallOutputData{Text: s}}, err
@@ -89,11 +90,23 @@ func readTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.T
 				}
 				// Not the image its name says: read as text.
 			}
+			if in.Tail < 0 {
+				return text("", errors.New("tail must not be negative"))
+			}
+			if in.Tail > 0 && (in.Offset > 0 || in.Limit > 0) {
+				return text("", errors.New("tail returns the last lines of the file; leave out offset and limit with it"))
+			}
 			f, _, size, err := ws.openRegular(in.Path)
 			if err != nil {
 				return text("", err)
 			}
 			defer f.Close()
+			if in.Tail > 0 {
+				if size > limitBytes {
+					return text(fmt.Sprintf("(tail reads the last lines, but read scans only the first %d bytes of this %d-byte file; use grep to find a line)", limitBytes, size), nil)
+				}
+				return text(readTail(bufio.NewReaderSize(f, 64<<10), min(in.Tail, defaultReadLines)), nil)
+			}
 			start := max(in.Offset, 1)
 			limit := in.Limit
 			if limit <= 0 {
@@ -126,14 +139,61 @@ func readTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.T
 			case shown == 0:
 				return text(fmt.Sprintf("(offset %d is beyond the first %d bytes of this %d-byte file, which is all read will scan; use grep to find a line)", start, limitBytes, size), nil)
 			}
-			if full {
-				fmt.Fprintf(&b, "... (%d more lines; use offset=%d)\n", n-(start-1)-shown, start+shown)
+			// Part of the file: the lines shown and how many it has, or
+			// has in what read scanned.
+			of := fmt.Sprint(n)
+			if capped {
+				of = fmt.Sprintf("the first %d", n)
+			}
+			switch {
+			case full:
+				fmt.Fprintf(&b, "... (%s of %s; use offset=%d)\n", lineSpan(start, start+shown-1), of, start+shown)
+			case start > 1:
+				fmt.Fprintf(&b, "... (%s of %s)\n", lineSpan(start, start+shown-1), of)
 			}
 			if capped {
 				fmt.Fprintf(&b, "... (stopped after the first %d of %d bytes; use grep to find a line later in the file)\n", limitBytes, size)
 			}
 			return text(truncate(b.String(), maxReadBytes+maxLineBytes), nil)
 		}, claim)
+}
+
+// lineSpan names lines from to to: "lines 3-6", or "line 3".
+func lineSpan(from, to int) string {
+	if from == to {
+		return fmt.Sprintf("line %d", from)
+	}
+	return fmt.Sprintf("lines %d-%d", from, to)
+}
+
+// readTail is the last n lines br holds, numbered, as many of them as
+// fit in read's output, and a note of the lines shown and the file's
+// count when that is not the whole file. It holds only those lines.
+func readTail(br *bufio.Reader, n int) string {
+	var held []string // numbered lines, the last ones read
+	bytes, total := 0, 0
+	for {
+		line, ok := readLine(br)
+		if !ok {
+			break
+		}
+		total++
+		l := fmt.Sprintf("%6d\t%s\n", total, line)
+		held = append(held, l)
+		bytes += len(l)
+		for len(held) > n || len(held) > 1 && bytes > maxReadBytes {
+			bytes -= len(held[0])
+			held = held[1:]
+		}
+	}
+	if total == 0 {
+		return "(file has 0 lines)"
+	}
+	out := strings.Join(held, "")
+	if first := total - len(held) + 1; first > 1 {
+		out += fmt.Sprintf("... (%s of %d)\n", lineSpan(first, total), total)
+	}
+	return truncate(out, maxReadBytes+maxLineBytes)
 }
 
 // MaxImageBytes is the largest image read returns as one: about what a

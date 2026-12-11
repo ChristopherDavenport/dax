@@ -82,7 +82,9 @@ func TestRenderersDrawWhatTheToolsWrote(t *testing.T) {
 		body, expanded   []string // nil: the renderer declines
 	}{
 		{name: "read a range", tool: "read", args: `{"path":"a.go","offset":3,"limit":4}`,
-			head: "a.go:3-6", body: []string{"3  line 3", "4  line 4", "5  line 5", "6  line 6", "… (4 more lines; use offset=7)"}},
+			head: "a.go:3-6", body: []string{"3  line 3", "4  line 4", "5  line 5", "6  line 6", "… (lines 3-6 of 10; use offset=7)"}},
+		{name: "read the tail", tool: "read", args: `{"path":"a.go","tail":2}`,
+			head: "a.go:9-10", body: []string{" 9  line 9", "10  line 10", "… (lines 9-10 of 10)"}},
 		{name: "read a whole file", tool: "read", args: `{"path":"sub/b.go"}`,
 			head: "sub/b.go", body: []string{"· whole file, 3 lines"}},
 		{name: "read past the end", tool: "read", args: `{"path":"a.go","offset":40}`,
@@ -184,6 +186,9 @@ func TestAHeadNamesThePathWhileTheArgumentsStream(t *testing.T) {
 	}
 	if got := head(rs["read"], view.Call{Name: "read", Args: `{"pa`, State: view.CallOpen}); got != "(declined)" {
 		t.Errorf("read streaming: %q", got)
+	}
+	if got := head(rs["read"], view.Call{Name: "read", Args: `{"path":"a.go","tail":20}`, State: view.CallRunning}); got != "a.go tail 20" {
+		t.Errorf("read of a tail, running: %q", got)
 	}
 }
 
@@ -506,8 +511,8 @@ func TestAShortReadShowsItsLinesAndALongOneACount(t *testing.T) {
 		}
 		return out
 	}
-	c := view.Call{Name: "read", Args: `{"path":"a.go","offset":98,"limit":3}`, State: view.CallEnded, Output: output(98, 100) + "... (40 more lines; use offset=101)\n"}
-	want := []string{" 98      x := 98", " 99      x := 99", "100      x := 100", "… (40 more lines; use offset=101)"}
+	c := view.Call{Name: "read", Args: `{"path":"a.go","offset":98,"limit":3}`, State: view.CallEnded, Output: output(98, 100) + "... (lines 98-100 of 140; use offset=101)\n"}
+	want := []string{" 98      x := 98", " 99      x := 99", "100      x := 100", "… (lines 98-100 of 140; use offset=101)"}
 	if got := drawn(rs["read"].Body(c, false)); !slices.Equal(got, want) {
 		t.Errorf("short = %q, want %q", got, want)
 	}
@@ -545,11 +550,11 @@ func TestAShortReadShowsItsLinesAndALongOneACount(t *testing.T) {
 	if got := drawn(rs["read"].Body(c, false)); !slices.Equal(got, []string{"· whole file, 30 lines"}) || head(rs["read"], c) != "a.go" {
 		t.Errorf("whole file = %q", got)
 	}
-	c.Args, c.Output = `{"path":"a.go","limit":30}`, output(1, 30)+"... (40 more lines; use offset=31)\n"
+	c.Args, c.Output = `{"path":"a.go","limit":30}`, output(1, 30)+"... (lines 1-30 of 70; use offset=31)\n"
 	if got := head(rs["read"], c); got != "a.go:1-30" {
 		t.Errorf("cut from the top: head = %q, want the lines it read", got)
 	}
-	if got := drawn(rs["read"].Body(c, false)); !slices.Equal(got, []string{"· 30 lines (40 more lines; use offset=31)"}) {
+	if got := drawn(rs["read"].Body(c, false)); !slices.Equal(got, []string{"· 30 lines (lines 1-30 of 70; use offset=31)"}) {
 		t.Errorf("cut from the top = %q", got)
 	}
 	// An empty file is a count, and expanded the client shows the output.
@@ -600,7 +605,7 @@ func TestCodeLinesNameTheirFile(t *testing.T) {
 	for name, c := range map[string]view.Call{
 		"edit":  {Name: "edit", Args: `{"path":"/work/cmd/main.go","old_string":"a := 1","new_string":"a := 2"}`, State: view.CallEnded, Output: "edited cmd/main.go"},
 		"write": {Name: "write", Args: `{"path":"cmd/main.go","content":"package main\n"}`, State: view.CallEnded, Output: "wrote 13 bytes to cmd/main.go"},
-		"read":  {Name: "read", Args: `{"path":"cmd/main.go","offset":4,"limit":1}`, State: view.CallEnded, Output: "     4\tfunc main() {}\n... (3 more lines; use offset=5)\n"},
+		"read":  {Name: "read", Args: `{"path":"cmd/main.go","offset":4,"limit":1}`, State: view.CallEnded, Output: "     4\tfunc main() {}\n... (line 4 of 7; use offset=5)\n"},
 	} {
 		for _, expanded := range []bool{false, true} {
 			body, ok := rs[name].Body(c, expanded)
