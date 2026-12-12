@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.74 - 2026-12-12
 
 - Fixed: `/model <entry>` and the served `model` command sent the
   entry's name as the model id and kept the start's effort and think;
