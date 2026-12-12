@@ -73,6 +73,12 @@ type frontInfo struct {
 	// conversation's prompt cache ("5m", "1h", empty for an hour),
 	// which the terminal client's status line counts down.
 	CacheTTL string
+	// Connection is the provider and cache_ttl of the connection that
+	// serves a model id: its catalogue entry's, else Provider and
+	// CacheTTL. The status line counts the cache down by the live
+	// model's, so a /model switch to another provider follows it. nil
+	// means Provider and CacheTTL for every model.
+	Connection func(model string) (provider, cacheTTL string)
 	// ModelInfo is a line about what the model takes; empty when its
 	// vendor says nothing.
 	ModelInfo string

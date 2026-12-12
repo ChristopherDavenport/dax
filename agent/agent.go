@@ -134,6 +134,15 @@ type Options struct {
 	// lifetime unless instruction_refresh says otherwise, so a memory
 	// write by another session does not re-write a warm cached prefix.
 	InstructionRefresh agentkit.Refresh
+	// CacheLifetime is how long the provider keeps a conversation's
+	// prompt cache on the model named (by its id), read when an A2A
+	// caller's conversation starts a task (PeerConfig): one whose last
+	// response is older than its model's lifetime, or a new one, takes
+	// the session's model as the person last set it, and a warm one
+	// stays on the model it ran. dax's command gives the provider's
+	// lifetime of each catalogue entry; nil keeps every conversation on
+	// the model the callers were first served.
+	CacheLifetime func(model string) time.Duration
 	// MaxSubagentDepth is how many levels of sub-agents may nest below
 	// the ones the main agent starts; nil is the default,
 	// config.DefaultSubagentDepth (3), and 0 is none.

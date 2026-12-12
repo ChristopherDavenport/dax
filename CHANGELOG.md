@@ -31,6 +31,23 @@ versions may break flags and the config file.
   `agent.ModelConnections` interface (the catalogue's connections a
   switch builds and uses), and `Session.ModelEntry` and
   `Session.ModelProvider` (the live entry and provider).
+- Changed: `instruction_refresh: when_cold` holds the instructions for
+  the shortest cache lifetime among the models `/model` may switch to
+  (the start model and every `models` entry), no longer the start
+  provider's alone; the status line's cache countdown follows the
+  connection of the model in use.
+- Changed: under `dax serve --a2a`, an A2A caller's conversation no
+  longer stays on the model the session started with. A new
+  conversation, or one whose prompt cache on the model it last ran has
+  gone cold (past that provider's cache lifetime: 1h for claude-cli and
+  anthropic's default `cache_ttl`, 5m for the others), runs the model
+  `/model` last set, with its reasoning; a warm one stays on its model
+  so its cached prefix is read again. Each conversation folds under the
+  compaction budget of the model it runs.
+- Changed: public API: `agent.Options.CacheLifetime`, how long the
+  provider keeps a conversation's prompt cache on a model, which an A2A
+  caller's conversation is judged warm or cold by; nil keeps every
+  conversation on the model the callers were first served.
 
 ## v0.0.73 - 2026-12-12
 

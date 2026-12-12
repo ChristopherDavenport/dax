@@ -300,7 +300,7 @@ func (f *tuiFront) session(ctx context.Context, sess *agent.Session, hh *herdrHo
 			go h.run(sctx)
 		}
 	}
-	line.CacheTTL = cacheTTL(f.info.Provider, f.info.CacheTTL)
+	line.CacheTTL = liveCacheTTL(f.info)
 	line.CacheExpired = cacheExpired(hh)
 	opts = append(opts, console.WithStatus(line))
 	// A running bash call shows its limit beside the time it has run,

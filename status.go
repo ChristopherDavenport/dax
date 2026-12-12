@@ -248,6 +248,22 @@ func tildeHome(dir string, here bool) string {
 	return dir
 }
 
+// liveCacheTTL is console.StatusLine.CacheTTL for the model the
+// session runs: cacheTTL of the connection serving it
+// (frontInfo.Connection), so after a /model switch to another
+// provider the segment counts that provider's lifetime, or hides.
+func liveCacheTTL(fi frontInfo) func(model string) time.Duration {
+	if fi.Connection == nil {
+		return cacheTTL(fi.Provider, fi.CacheTTL)
+	}
+	return func(model string) time.Duration {
+		if f := cacheTTL(fi.Connection(model)); f != nil {
+			return f(model)
+		}
+		return 0
+	}
+}
+
 // cacheTTL is console.StatusLine.CacheTTL for the session's provider:
 // how long the provider keeps a model's prompt cache after the last
 // request that read or wrote it, which the cache segment counts down.

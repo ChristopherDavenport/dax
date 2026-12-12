@@ -20,6 +20,7 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/session"
+	"github.com/ChristopherDavenport/openresponses"
 )
 
 // PeerConfig is the configuration an A2A caller's conversation runs
@@ -36,11 +37,14 @@ import (
 // are nil;
 // PeerRecord.Attach routes a run's records, and a late result queued
 // for a next run, to the conversation's
-// session. The conversations keep the model it names, and each folds
-// under that model's compaction budget, the session's when it is
-// called, which PeerRecord.Attach gives the conversation as its own at
-// each run: a switch of the person's (SetModel) sizes the person's
-// budget alone.
+// session. Each run's model and reasoning are PeerRecord.Attach's
+// (callerModel): with Options.CacheLifetime, a new conversation, or one
+// whose prompt cache has gone cold, runs the session's model as the
+// person last set it, and a warm one stays on the model it ran; without
+// it, every conversation runs the model PeerConfig first named. Each
+// folds under the compaction budget of the model it runs, which
+// PeerRecord.Attach gives the conversation as its own at each run: a
+// switch of the person's (SetModel) sizes the person's budget alone.
 //
 // Its calls, and its sub-agents', are decided by the session's engine
 // held to the stricter of the default permission mode and the person's
@@ -94,6 +98,9 @@ func withoutMemory(parts []agentkit.Part) []agentkit.Part {
 type PeerRecord struct {
 	s   *Session
 	rec *session.Recorder
+	// sess is the conversation's session as it was opened, read for the
+	// model and the time of its last response (callerModel).
+	sess *agentsession.Session
 }
 
 // OpenPeer starts the session that records an A2A caller's conversation,
@@ -106,21 +113,22 @@ func (s *Session) OpenPeer(ctx context.Context, id string) (*PeerRecord, error) 
 	}
 	opts := []session.Option{session.WithInstructionsParts(s.Kit.PartsFor), s.envOption()}
 	var (
-		rec *session.Recorder
-		err error
+		rec  *session.Recorder
+		sess *agentsession.Session
+		err  error
 	)
 	if id != "" {
-		rec, _, err = session.Resume(ctx, s.store, id, opts...)
+		rec, sess, err = session.Resume(ctx, s.store, id, opts...)
 	} else {
 		// Marked as a caller's, so /resume leaves it out (Sessions).
 		h := s.header()
 		h.Extra[headerOrigin], _ = json.Marshal(originPeer)
-		rec, _, err = session.Start(ctx, s.store, h, opts...)
+		rec, sess, err = session.Start(ctx, s.store, h, opts...)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &PeerRecord{s: s, rec: rec}, nil
+	return &PeerRecord{s: s, rec: rec, sess: sess}, nil
 }
 
 // ID is the session's ID.
@@ -133,12 +141,14 @@ func (p *PeerRecord) ID() string { return p.rec.SessionID() }
 // from, which a front is told with each (who: the caller, say). detach
 // undoes it once the run is over, and revokes the skill grants the run
 // made, as the session's own end at its next message, so the kit keeps
-// nothing for a conversation between its tasks but its compaction: the
-// conversation folds under the A2A callers' budget (pinCaller), and the
-// kit keeps the fold it made, for its next task, among its last 1024
+// nothing for a conversation between its tasks but its compaction. The
+// run's model and reasoning are set on a first (callerModel), and the
+// conversation folds under that model's budget (pinCaller); the kit
+// keeps the fold it made, for its next task, among its last 1024
 // conversations given a budget.
 func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string) (context.Context, func(), error) {
 	cfg := a.Config()
+	cfg.ModelName, cfg.Reasoning = p.s.callerModel(p.sess, cfg, p.rec.SessionID())
 	cfg.ToolRecorder = p.rec.RecordFunc()
 	cfg.RedeliverLate = p.rec.Redeliver
 	if err := a.SetConfig(cfg); err != nil {
@@ -150,7 +160,7 @@ func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string)
 	ctx = session.ContextWithSessionID(ctx, id)
 	ctx = agentmemory.WithSession(ctx, id)
 	ctx = context.WithValue(ctx, peerKey{}, who+" (session "+id+")")
-	p.s.pinCaller(ctx)
+	p.s.pinCaller(ctx, cfg.ModelName)
 	grants := context.WithoutCancel(ctx)
 	return ctx, func() {
 		unsubscribe()
@@ -164,6 +174,58 @@ func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string)
 			p.s.opts.log("[A2A conversation in session %s: a revocation was not recorded: %v]", id, err)
 		}
 	}, nil
+}
+
+// callerModel is the model, and its reasoning, the next run of an A2A
+// caller's conversation runs on, recorded in sess (session id) and
+// started under cfg, the callers' configuration. Without
+// Options.CacheLifetime it is cfg's, the model PeerConfig first named.
+// With it, a conversation whose last response is within the cache
+// lifetime of the model that response was asked of is warm, and stays
+// on that model and reasoning, so its cached prefix is read again; a
+// new one, or a cold one, has nothing cached to lose and takes the
+// session's model and reasoning as the person last set them (SetModel).
+func (s *Session) callerModel(sess *agentsession.Session, cfg agentturn.Config, id string) (string, openresponses.ReasoningConfig) {
+	lifetime := s.opts.CacheLifetime
+	if lifetime == nil {
+		return cfg.ModelName, cfg.Reasoning
+	}
+	live := s.ag.Config()
+	ran, at, ok := lastRun(sess)
+	if !ok {
+		return live.ModelName, live.Reasoning
+	}
+	if s.clockNow().Sub(at) <= lifetime(ran.Model) {
+		return ran.Model, ran.Reasoning
+	}
+	if ran.Model != live.ModelName {
+		s.opts.log("[A2A conversation in session %s: its prompt cache on %s has gone cold, so it goes on with %s]", id, ran.Model, live.ModelName)
+	}
+	return live.ModelName, live.Reasoning
+}
+
+// lastRun is what sess's path last ran under: the settings in force at
+// its leaf, whose model and reasoning its last response was asked
+// with, and when that response was written; false for a conversation
+// with no response yet, or a path whose settings cannot be read.
+func lastRun(sess *agentsession.Session) (agentsession.Settings, time.Time, bool) {
+	if sess == nil {
+		return agentsession.Settings{}, time.Time{}, false
+	}
+	var at time.Time
+	for _, e := range sess.Path(sess.Leaf()) {
+		if r, ok := e.(*agentsession.ResponseEntry); ok {
+			at = r.Timestamp
+		}
+	}
+	if at.IsZero() {
+		return agentsession.Settings{}, time.Time{}, false
+	}
+	c, err := sess.Context()
+	if err != nil || c.Settings.Model == "" {
+		return agentsession.Settings{}, time.Time{}, false
+	}
+	return c.Settings, at, true
 }
 
 type peerKey struct{}
