@@ -104,6 +104,12 @@ type Options struct {
 	// session goes on with the model its record last ran (recorded.go),
 	// unless ModelGiven.
 	Model string
+	// ModelEntry is the name of the catalogue entry (Models) the session
+	// starts on, "" without a catalogue or for a raw id. Two entries may
+	// name one model id on one connection (an entry per effort), so the
+	// start entry is found by this name, and by Model only when it is "".
+	// It is recorded in a new session's header (dax:model_entry).
+	ModelEntry string
 	// ModelGiven says Model was named for this start, by --model on the
 	// command line, and not read from a config file: a resumed session
 	// then runs it in place of the model its record last ran, and may be
@@ -1014,7 +1020,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	}
 	s.live.think, s.live.main, s.live.sub = o.Think, o.Model, o.SubagentModel
 	s.live.effort, s.live.provider = o.Effort, o.Provider
-	if e := o.entry(o.Model); e != nil {
+	if e := o.startEntry(); e != nil {
 		s.live.entry, s.live.provider = e.Name, e.Provider
 	}
 	s.sizing.now = sizesOf(o)
@@ -1999,8 +2005,11 @@ func (s *Session) setModelOn(name, on string, record bool) error {
 	s.live.main, s.live.think, s.live.effort = id, think, effort
 	s.live.entry, s.live.provider = entry, provider
 	s.live.mu.Unlock()
-	if record && (entry != wasEntry || provider != wasProvider) {
-		s.recordModel(ctx, entry, provider)
+	// A change of id alone is recorded with a catalogue, where a resume
+	// before the next run would otherwise read the old id's entry;
+	// without one the kit's config entry at that run records it.
+	if record && ((id != before && len(o.Models) > 0) || entry != wasEntry || provider != wasProvider) {
+		s.recordModel(ctx, id, entry, provider)
 	}
 	s.resize(ctx, id, record)
 	return nil

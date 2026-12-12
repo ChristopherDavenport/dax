@@ -27,10 +27,19 @@ versions may break flags and the config file.
   of another provider is refused. Without a catalogue the provider
   check reads the switches recorded on the path too. A resumed
   session's cost limit prices a fold with the model in force at it.
+  With a catalogue a switch records its model id too (`dax:model`), so
+  a resume before the next prompt goes on with the model switched to.
+  Two entries naming one id (an entry per effort) are told apart by
+  name at the start, in the header and on `/new`. Plan mode, and
+  `act_model` on leaving it, keep the model in use when a `/model` has
+  moved the session to another provider than `plan_model`'s or
+  `act_model`'s, and say so once.
 - Changed: public API: `agent.Options.Connections` and the
   `agent.ModelConnections` interface (the catalogue's connections a
   switch builds and uses), and `Session.ModelEntry` and
-  `Session.ModelProvider` (the live entry and provider).
+  `Session.ModelProvider` (the live entry and provider), and
+  `agent.Options.ModelEntry` (the entry the session starts on, by
+  name, so two entries of one id on one connection keep apart).
 - Changed: `instruction_refresh: when_cold` holds the instructions for
   the shortest cache lifetime among the models `/model` may switch to
   (the start model and every `models` entry), no longer the start

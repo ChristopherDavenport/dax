@@ -584,7 +584,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	swLine := strings.Join(swLines, "; ")
 	opts := agent.Options{
 		Extensions: exts,
-		Streamer:   m.Streamer, Model: m.Name, Think: settings.Think,
+		Streamer:   m.Streamer, Model: m.Name, ModelEntry: settings.MainEntry, Think: settings.Think,
 		// A resumed session goes on with the model its record last ran,
 		// unless this command line names one.
 		ModelGiven: given("model"), Provider: settings.Provider,

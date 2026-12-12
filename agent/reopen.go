@@ -109,8 +109,14 @@ func (s *Session) Reopen(ctx context.Context, id string) (*Session, error) {
 	// the model its record last ran, which resumed has put in force;
 	// one that recorded none takes this one's, on the connection it ran
 	// on here: a raw id stays bound where it is.
-	if model != n.Model() && recorded == "" {
-		if err := n.setModelOn(model, model, true); err != nil {
+	// The live entry is switched to by its name, not its id, which
+	// another entry (another effort) may share.
+	entry, target := s.ModelEntry(), model
+	if entry != "" {
+		target = entry
+	}
+	if (model != n.Model() || entry != n.ModelEntry()) && recorded == "" {
+		if err := n.setModelOn(target, model, true); err != nil {
 			return fail(err)
 		}
 	}

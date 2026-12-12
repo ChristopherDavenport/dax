@@ -249,7 +249,7 @@ func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside) map[str
 	// force: a catalogue entry's when the model is one, else the
 	// session's provider.
 	provider, entry := o.Provider, ""
-	if e := o.entry(o.Model); e != nil {
+	if e := o.startEntry(); e != nil {
 		provider, entry = e.Provider, e.Name
 	}
 	if provider != "" {

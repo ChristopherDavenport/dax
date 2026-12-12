@@ -28,7 +28,10 @@ func recordedModel(sess *agentsession.Session) string {
 
 // recordedModelAt is the model in force at entry id of sess, the one a
 // model call appended after it would go to; "" when the path to it
-// names none or id is not in sess.
+// names none or id is not in sess. It is the last the path names, of
+// the kit's config entries (written at a run) and dax's switches
+// (recordModel's dax:model, written at /model), so a switch with no run
+// after it counts, and a later run's config wins over an older switch.
 func recordedModelAt(sess *agentsession.Session, id string) string {
 	if sess == nil || id == "" {
 		return ""
@@ -37,8 +40,34 @@ func recordedModelAt(sess *agentsession.Session, id string) string {
 	if err != nil {
 		return ""
 	}
-	return c.Settings.Model
+	model := c.Settings.Model
+	for _, e := range sess.Path(id) {
+		switch e := e.(type) {
+		case *agentsession.ConfigEntry:
+			if e.Model != "" {
+				model = e.Model
+			}
+		case *agentsession.CustomEntry:
+			if e.NS != contextNS {
+				continue
+			}
+			var data map[string]json.RawMessage
+			if json.Unmarshal(e.Data, &data) != nil {
+				continue
+			}
+			var next string
+			if raw, has := data[recordedModelMember]; has && json.Unmarshal(raw, &next) == nil && next != "" {
+				model = next
+			}
+		}
+	}
+	return model
 }
+
+// recordedModelMember is the member of a context custom entry naming
+// the model id a switch put in force (recordModel), read before the kit
+// records it at the next run.
+const recordedModelMember = "dax:model"
 
 // planned is plan mode's model as sess's path last recorded it put in
 // force, and the model it replaced (the plan-model entry, mode.go),
@@ -124,11 +153,13 @@ func recordedProviderAt(sess *agentsession.Session, id string) string {
 	return recordedMemberAt(sess, id, headerProvider)
 }
 
-// recordModel writes the entry and provider in force from now into the
-// session's record, both members in one custom entry, an entry "" for a
-// raw id; nothing for a session not recorded. A write that fails is
+// recordModel writes the model id, entry and provider in force from now
+// into the session's record, the three members in one custom entry, an
+// entry "" for a raw id; nothing for a session not recorded. The id is
+// there because the kit records it only at the next run, and a resume
+// before one reads it here (recordedModelAt). A write that fails is
 // said, and the model is in force all the same.
-func (s *Session) recordModel(ctx context.Context, entry, provider string) {
+func (s *Session) recordModel(ctx context.Context, id, entry, provider string) {
 	if s.Kit == nil {
 		return
 	}
@@ -136,7 +167,7 @@ func (s *Session) recordModel(ctx context.Context, entry, provider string) {
 	if rec == nil {
 		return
 	}
-	if _, err := rec.Annotate(context.WithoutCancel(ctx), contextNS, map[string]any{headerModelEntry: entry, headerProvider: provider}); err != nil {
+	if _, err := rec.Annotate(context.WithoutCancel(ctx), contextNS, map[string]any{recordedModelMember: id, headerModelEntry: entry, headerProvider: provider}); err != nil {
 		fmt.Fprintf(warnings{}, "dax: recording the model's entry and provider: %v\n", err)
 	}
 }
@@ -151,6 +182,16 @@ func (o Options) entryNamed(name string) *ModelEntry {
 		return &o.Models[i]
 	}
 	return nil
+}
+
+// startEntry is the catalogue entry the session starts on: the one
+// ModelEntry names, when it runs Model, else the one Model names (by
+// name or else id); nil for a raw id or no catalogue.
+func (o Options) startEntry() *ModelEntry {
+	if e := o.entryNamed(o.ModelEntry); e != nil && (e.Model == o.Model || e.Name == o.Model) {
+		return e
+	}
+	return o.entry(o.Model)
 }
 
 // naming is the first catalogue entry whose model id is id; nil when
@@ -176,8 +217,8 @@ func (s *Session) resumedModel(sess *agentsession.Session, id string) error {
 		return err
 	}
 	leaf := sess.Leaf()
-	if entry, provider := s.ModelEntry(), s.ModelProvider(); entry != recordedEntryAt(sess, leaf) || provider != recordedProviderAt(sess, leaf) {
-		s.recordModel(context.Background(), entry, provider)
+	if model, entry, provider := s.Model(), s.ModelEntry(), s.ModelProvider(); (model != recordedModel(sess) && len(s.opts.Models) > 0) || entry != recordedEntryAt(sess, leaf) || provider != recordedProviderAt(sess, leaf) {
+		s.recordModel(context.Background(), model, entry, provider)
 	}
 	return nil
 }

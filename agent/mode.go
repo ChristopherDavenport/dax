@@ -169,6 +169,9 @@ func (s *Session) actModel(answers []agentturn.Answer) {
 				if to == "" {
 					return
 				}
+				if what == "act_model" && s.offProvider("leaving plan mode", what, to, s.liveModel()) {
+					return
+				}
 				if err := s.SetModel(to); err != nil {
 					fmt.Fprintf(warnings{}, "dax: %s %s: %v\n", what, to, err)
 				}
@@ -183,11 +186,20 @@ func (s *Session) actModel(answers []agentturn.Answer) {
 // session is still in plan mode, the model it replaced, keeping that
 // to put back, or that model once plan mode was left unapproved. It
 // starts the run with no approval of the plan's exit noted.
+//
+// plan_model is not moved to when it is on another provider than the
+// session runs on now (offProvider): the config holds it to the start
+// entry's connection only, and a /model since may have left it.
 func (s *Session) modelBeforeRun() {
+	live := s.liveModel()
 	s.modes.mu.Lock()
 	m := s.modes.model
 	s.modes.model, s.modes.approved = "", false
 	toPlan := m != "" && s.modes.mode == policy.ModePlan
+	if toPlan && s.offProvider("plan mode", "plan_model", m, live) {
+		s.modes.mu.Unlock()
+		return
+	}
 	if toPlan && s.modes.before == "" {
 		s.modes.before = s.Model()
 	}
@@ -212,6 +224,33 @@ func (s *Session) modelBeforeRun() {
 		// else keeps it past this process.
 		s.annotateMode(context.Background(), modeEntry{Mode: policy.ModePlan, From: policy.ModePlan, Reason: planModelReason, Model: m, Replaced: before})
 	}
+}
+
+// liveNow is the model in force, as a warning names it, and the
+// provider it runs on.
+type liveNow struct{ name, provider string }
+
+// liveModel is the model in force now: its entry's name, else its id.
+func (s *Session) liveModel() liveNow {
+	name := s.ModelEntry()
+	if name == "" {
+		name = s.Model()
+	}
+	return liveNow{name: name, provider: s.ModelProvider()}
+}
+
+// offProvider says, and warns once, when to (field's model, plan_model
+// or act_model) is a catalogue entry on another provider than live's:
+// the config holds those to the start entry's connection alone, so after
+// a /model to another provider the switch is not made and doing (plan
+// mode, leaving plan mode) keeps the live model.
+func (s *Session) offProvider(doing, field, to string, live liveNow) bool {
+	e := s.opts.entry(to)
+	if e == nil || live.provider == "" || e.Provider == live.provider {
+		return false
+	}
+	fmt.Fprintf(warnings{}, "dax: %s keeps model %s: %s %s is on %s, the session is on %s\n", doing, live.name, field, to, e.Provider, live.provider)
+	return true
 }
 
 // leavePlan is what leaving plan mode does to the model, under
