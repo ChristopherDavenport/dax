@@ -276,8 +276,14 @@ Answered too: with no default, `task`, `peer_create` and
 stays; `main` is not offered as a model for a side unit (list the
 model to use it).
 
-1. With a default: `/model subagent <name>` and the recorded
-   `dax:subagent_model` become `/model default <entry>` and a recorded
-   default entry?
+Answered: the default is the **sub-agent default**, so the commands
+stay as they are: `/model <entry>` sets the primary, `/model subagent
+<entry>` sets the sub-agent default (`commands.go:275`), the served
+`model` command keeps `for: subagent`, and `dax:subagent_model` keeps
+its name, now holding an entry name. `/model subagent` is withdrawn
+when there is no default.
+
+1. The config field: keep `default_model`, or name it for the same
+   framing (`subagent_default`)?
 2. An A2A caller's conversation after `/model`: which entry it runs on
    (not checked).
