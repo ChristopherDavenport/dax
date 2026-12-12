@@ -28,6 +28,7 @@ versions may break flags and the config file.
   main model.
 - Changed: `subagent_model` is refused beside `models`.
 - Changed: public API: `agents.ModelEntry`, `agents.Options.Models`,
+  `agents.Options.ModelDescription`, `agents.Options.SubagentDefault`,
   `agent.ModelEntry`, `agent.Options.Models`, and `extension.Env` gains
   `Fit` (breaking for other `Env` implementations).
 

@@ -18,8 +18,10 @@ import (
 // recorded.go). The header holds the one a session starts with and a
 // custom entry each change, under the header member's name.
 
-// SubagentModel is the sub-agent model's name in force, "" when the
-// session names none and the sub-agents run the main model.
+// SubagentModel is the sub-agent default in force, a model id or, with
+// a catalogue, an entry's name; "" when the session names none, and the
+// sub-agent default is then the catalogue's Default entry or, with
+// none, there are no side units.
 func (s *Session) SubagentModel() string {
 	s.live.mu.Lock()
 	defer s.live.mu.Unlock()

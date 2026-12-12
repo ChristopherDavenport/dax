@@ -81,6 +81,16 @@ func (o Options) modelDesc(env extension.Env) string {
 	return b.String()
 }
 
+// ModelDescription is the description of a side unit's model argument,
+// task's and a created peer's alike (dax-a2a's peer_create), so the two
+// read the same.
+func (o Options) ModelDescription(env extension.Env) string { return o.modelDesc(env) }
+
+// SubagentDefault is the sub-agent default as the session has it at
+// assembly; "" when there is none, and so no side units: task is not
+// offered, nor dax-a2a's peer_create.
+func (o Options) SubagentDefault(env extension.Env) string { return o.fallback(env) }
+
 // sorted are the catalogue's entries by name.
 func (o Options) sorted() []ModelEntry {
 	es := slices.Clone(o.Models)

@@ -416,10 +416,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// names the main model; the provider's own sub-agent name, when it
 	// is only the main model's, is not: with no default there are no
 	// side units, and task is not offered.
-	subagent := m.SubagentName
-	if subagent == m.Name && settings.Sources["subagent_model"] == "default" {
-		subagent = ""
-	}
+	subagent := subagentDefault(m.Name, m.SubagentName, settings.Sources["subagent_model"])
 	// With a catalogue its Default entry is the sub-agent default, and
 	// with no Default entry there is none.
 	catalogue := agentEntries(modelEntries(settings))
@@ -788,6 +785,20 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// agentturn's control contract, with dax's controls, as a front over
 	// a wire would.
 	return f.Run(ctx, sess)
+}
+
+// subagentDefault is the sub-agent model of a session with no
+// catalogue: sub, the provider's resolved sub-agent name, unless it is
+// only the main model's (name) and the user set no subagent_model
+// (source "default"). A subagent_model the user set, in a config file
+// or with --subagent-model, is a default even when it names the main
+// model. "" means no side units: task, peer_create and /model subagent
+// are not offered.
+func subagentDefault(name, sub, source string) string {
+	if sub == name && source == "default" {
+		return ""
+	}
+	return sub
 }
 
 // windowsByModel is agent.Options.WindowOf: the window of start, the

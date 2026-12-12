@@ -206,7 +206,8 @@ func TestASubagentsQuestionIsAnsweredWithANoteFromAnAttachedView(t *testing.T) {
 // A slash command in the attached view runs against the served session
 // through the served commands.
 func TestASlashCommandRunsAgainstTheServedSession(t *testing.T) {
-	s := startServe(t, &steps{}, policy.Rules{})
+	// A sub-agent default, so /model subagent has one to change.
+	s := startServeWith(t, &steps{}, policy.Rules{}, func(o *agent.Options) { o.SubagentModel = "echo" })
 	r := s.attach()
 	r.type_("/model other-model\r")
 	r.waitOutput("[model other-model from the next request]")

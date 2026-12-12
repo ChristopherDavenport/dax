@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/ChristopherDavenport/agentpolicy"
@@ -68,59 +67,6 @@ func (c *peerSet) createFacts(_ context.Context, args json.RawMessage) (agenttoo
 // pick); a definition on the record naming one is built again on the
 // model it resolved to (restore).
 var roles = []string{"main", "subagent"}
-
-// subDefault is the sub-agent default as the session has it at
-// assembly, decided as dax-agents decides whether task is offered: the
-// catalogue's Default entry's name, else with no catalogue the session's
-// sub-agent model (/model subagent, a record's), else o.Model; "" for
-// none, when peer_create is not offered.
-func subDefault(o agents.Options, env extension.Env) string {
-	for _, e := range o.Models {
-		if e.Default {
-			return e.Name
-		}
-	}
-	if len(o.Models) > 0 {
-		return ""
-	}
-	if sub := env.SubagentLive(); sub != "" {
-		return sub
-	}
-	return o.Model
-}
-
-// modelDesc is the description of peer_create's model argument, the
-// same text task's has (dax-agents' modelDesc): the catalogue's
-// entries, sorted by name, each "name (provider): use" with the default
-// marked, or with no catalogue the sub-agent model as the default, then
-// any other id. It is fixed when the session is assembled and the same
-// for the same configuration, so the prefix stays cached.
-func modelDesc(o agents.Options, env extension.Env) string {
-	var b strings.Builder
-	if len(o.Models) > 0 {
-		es := slices.Clone(o.Models)
-		slices.SortFunc(es, func(a, b agents.ModelEntry) int { return strings.Compare(a.Name, b.Name) })
-		b.WriteString("The model the sub-agent runs, by the name of one of these entries: ")
-		for i, e := range es {
-			if i > 0 {
-				b.WriteString("; ")
-			}
-			b.WriteString(e.Name)
-			if e.Provider != "" {
-				b.WriteString(" (" + e.Provider + ")")
-			}
-			b.WriteString(": " + e.Use)
-			if e.Default {
-				b.WriteString(" (default)")
-			}
-		}
-		b.WriteString(". ")
-	} else if sub := subDefault(o, env); sub != "" {
-		b.WriteString("The model the sub-agent runs: " + sub + " (default), the sub-agent model. ")
-	}
-	b.WriteString("Or a model id as the provider spells it, which asks the user first")
-	return b.String()
-}
 
 // withModelDesc is schema with its model property's description set to
 // desc, which a struct tag cannot say.

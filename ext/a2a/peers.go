@@ -229,13 +229,13 @@ func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
 	// sub-agent model, there is no side unit to create, as there is no
 	// task (dax-agents): peer_create is not offered, and peer_send and
 	// peers stay for the configured peers.
-	if subDefault(c.sub, c.env) != "" {
+	if c.sub.SubagentDefault(c.env) != "" {
 		out = append(out, agenttool.NewFunc(CreateTool,
 			"Establish a peer: an agent of its own that you converse with through "+SendTool+", which keeps each conversation between your messages. "+
 				"It runs nothing until you send it a message. A peer lasts for this session.",
 			// The model argument lists the session's entries, as task's
 			// does.
-			withModelDesc(createSchema, modelDesc(c.sub, c.env)), c.create,
+			withModelDesc(createSchema, c.sub.ModelDescription(c.env)), c.create,
 			// A model the user did not choose is asked about (ModelCall,
 			// peers_rules.go).
 			agenttool.WithFacts(c.createFacts)))
