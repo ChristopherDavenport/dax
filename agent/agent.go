@@ -1919,6 +1919,7 @@ func (s *Session) setModel(name string, record bool) error {
 	ctx := context.Background()
 	s.live.mu.Lock()
 	think, before, provider := s.live.think, s.live.main, s.live.provider
+	wasEntry, wasProvider := s.live.entry, s.live.provider
 	s.live.mu.Unlock()
 	o := s.opts
 	id, entry, effort := name, "", o.Effort
@@ -1961,6 +1962,9 @@ func (s *Session) setModel(name string, record bool) error {
 	s.live.main, s.live.think, s.live.effort = id, think, effort
 	s.live.entry, s.live.provider = entry, provider
 	s.live.mu.Unlock()
+	if record && (entry != wasEntry || provider != wasProvider) {
+		s.recordModel(ctx, entry, provider)
+	}
 	s.resize(ctx, id, record)
 	return nil
 }
