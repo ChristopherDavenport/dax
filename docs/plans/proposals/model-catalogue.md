@@ -41,8 +41,12 @@ sub-agent model becomes the default entry).
 - **A listed entry runs without asking.**
 - **A raw id outside the list is still accepted, and asks first** (the
   `task_model` rule as today), in case a model is applied by hand.
-- **No `subagent` role.** `main` stays (the model running now).
-  **`default_model`** names the entry a call that names none gets.
+- **No roles.** Neither `subagent` nor `main` is a value of `model`:
+  the primary's model is not offered to a side unit; to use it there,
+  list it in `models`. **`default_model`** names the entry a call that
+  names none gets.
+- **`fork` stays**, always: it is the primary continued, on the
+  primary's model, not a side unit.
 - **Switching the main model across providers is in scope**, sized
   first (below): the whole prefix is rebuilt from the record each
   request, so it is reachable.
@@ -120,13 +124,21 @@ sub-agent model becomes the default entry).
 ### 2. What the model sees and what asks
 
 - `task`'s and `peer_create`'s `model` description lists the entries:
-  name, provider, use, the default marked, then `main`, then "or a
-  model id, which asks the user". It replaces `spelled`
-  (`ext/agents/model.go:46`). Fixed at assembly, as today; no prompt
-  part added.
-- `configured` (`model.go:86`) counts `main`, every entry name and
-  every entry's id: no `task_model` claim. Anything else claims it and
-  asks, unchanged.
+  name, provider, use, the default marked, then "or a model id, which
+  asks the user". No `main`, no `subagent`: the primary's model is
+  not offered to a side unit. To run side units on it, list it as an
+  entry. It replaces `spelled` (`ext/agents/model.go:46`). Fixed at
+  assembly, as today; no prompt part added.
+- `configured` (`model.go:86`) counts every entry name and every
+  entry's id (in the shorthand, `subagent_model`): no `task_model`
+  claim. Anything else claims it and asks, the primary's id included
+  unless it is listed. `main` and `subagent` as values are refused,
+  naming the entries (a `Changed:` line). A created peer recorded
+  before with `model: "main"` or `"subagent"` is restored on the
+  model its definition resolved to (`ResolvedModel`,
+  `ext/a2a/peers.go:94-97`), not refused.
+- `fork` is the primary continued, on the primary's model, and stays
+  whatever the catalogue holds; it takes no `model`.
 - A name that is both an entry and an id of another provider is the
   entry.
 
@@ -260,15 +272,12 @@ connections found out: one instance serves every claude-cli entry, and
 a second login is ruled out by the provider's terms (section 5).
 
 Answered too: with no default, `task`, `peer_create` and
-`/model subagent` are withdrawn (the primary and side units).
+`/model subagent` are withdrawn (the primary and side units); `fork`
+stays; `main` is not offered as a model for a side unit (list the
+model to use it).
 
 1. With a default: `/model subagent <name>` and the recorded
    `dax:subagent_model` become `/model default <entry>` and a recorded
    default entry?
-2. "Almost never": `task`/`peer_create` keep `model: "main"` as an
-   explicit choice when side units exist?
-3. `fork` runs the primary's model by design (the parent continued).
-   With only the primary, is it withdrawn too, or kept as the primary
-   itself?
-4. An A2A caller's conversation after `/model`: which entry it runs on
+2. An A2A caller's conversation after `/model`: which entry it runs on
    (not checked).
