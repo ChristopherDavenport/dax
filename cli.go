@@ -636,6 +636,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		described = router.Main()
 		opts.Streamer, opts.SubagentStreamer = router.Streamer(), router.SubagentStreamer()
 		opts.Fit, opts.TakesImages = router.Fit, router.TakesImages
+		opts.Connections = router
 		winDescriber = router
 		userWindows = entryWindows(settings)
 		opts.Models = modelEntries(settings)
@@ -824,16 +825,20 @@ type modelDescriber interface {
 	Describe(context.Context, string) (modelinfo.Info, error)
 }
 
-// catalogueRoutes are the catalogue's connections other than the main
-// one (main), each with the ids its entries name: entries on one
-// connection share one provider.
+// catalogueRoutes are the catalogue's connections, each with the ids
+// its entries name: entries on one connection share one provider. The
+// first route is the main one's (main, built already), so every
+// entry's id is routed and only a raw id follows the live connection.
 func catalogueRoutes(s config.Settings, main provider.Spec) []provider.Route {
 	mainConn := s.Models[s.MainEntry].Connection
 	var conns []config.Connection
-	var routes []provider.Route
+	routes := []provider.Route{{Spec: main, Main: true}}
 	for _, n := range s.EntryNames() {
 		e := s.Models[n]
 		if e.Connection.Same(mainConn) {
+			if !slices.Contains(routes[0].Models, e.Model) {
+				routes[0].Models = append(routes[0].Models, e.Model)
+			}
 			continue
 		}
 		i := slices.IndexFunc(conns, e.Connection.Same)
@@ -843,6 +848,8 @@ func catalogueRoutes(s config.Settings, main provider.Spec) []provider.Route {
 			spec.KeyScrub = provider.ScrubFor(spec, s.Credentials())
 			conns, routes = append(conns, e.Connection), append(routes, provider.Route{Spec: spec})
 			i = len(routes) - 1
+		} else {
+			i++ // routes[0] is the main connection's
 		}
 		if !slices.Contains(routes[i].Models, e.Model) {
 			routes[i].Models = append(routes[i].Models, e.Model)

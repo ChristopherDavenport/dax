@@ -18,11 +18,13 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 )
 
-// Route is a connection of the catalogue other than the main one: the
-// spec its model is built from and the model ids it serves.
+// Route is a connection of the catalogue: the spec its model is built
+// from and the model ids it serves. Main marks the main connection's
+// own ids, whose Spec is not used: that connection is built already.
 type Route struct {
 	Spec   Spec
 	Models []string
+	Main   bool
 }
 
 // BuildFunc builds a connection's model; New is the one dax runs, a
@@ -31,10 +33,12 @@ type BuildFunc func(context.Context, Spec) (Model, error)
 
 // Router sends each request to the connection serving its model id:
 // the main connection, built before the session starts, for its own
-// ids and any id no route names, and each route's, built on its first
-// request (claude-cli checks its login and starts processes, a key
-// command runs) and kept until Close. A build that fails is that
-// request's error and is tried again on the next.
+// ids, each route's, built on its first request (claude-cli checks its
+// login and starts processes, a key command runs) and kept until
+// Close, and the live connection for an id no route names (a raw id
+// /model gave). The live connection is the main one until Use names
+// an id of another. A build that fails is that request's error and is
+// tried again on the next.
 type Router struct {
 	main    *conn
 	routes  []*conn
@@ -44,6 +48,7 @@ type Router struct {
 
 	mu     sync.Mutex
 	closed bool
+	live   *conn
 }
 
 // conn is one connection: its model once built, wrapped in its own
@@ -68,7 +73,14 @@ func NewRouter(main Model, routes []Route, build BuildFunc, notify func(string))
 	r := &Router{byModel: map[string]*conn{}, build: build, notify: notify}
 	r.main = &conn{}
 	r.main.set(main, notify)
+	r.live = r.main
 	for _, rt := range routes {
+		if rt.Main {
+			for _, id := range rt.Models {
+				r.byModel[id] = r.main
+			}
+			continue
+		}
 		c := &conn{spec: rt.Spec}
 		r.routes = append(r.routes, c)
 		for _, id := range rt.Models {
@@ -87,12 +99,43 @@ func (c *conn) set(m Model, notify func(string)) {
 	}
 }
 
-// connFor is the connection serving model.
+// connFor is the connection serving model: its route's, or the live
+// connection for an id no route names.
 func (r *Router) connFor(model string) *conn {
 	if c, ok := r.byModel[model]; ok {
 		return c
 	}
-	return r.main
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.live
+}
+
+// Use builds model's connection now, so a sign-in or key command that
+// fails is the switch's error rather than the next request's, and,
+// when a route names model, makes that connection the live one, which
+// later raw ids go to. A raw id keeps the live connection. On an error
+// nothing changes.
+func (r *Router) Use(ctx context.Context, model string) error {
+	c, err := r.get(ctx, r.connFor(model))
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.live = c
+	r.mu.Unlock()
+	return nil
+}
+
+// Compacts reports whether model's connection has a compaction
+// endpoint, building the connection if it is not yet; it leaves the
+// live connection as it is.
+func (r *Router) Compacts(ctx context.Context, model string) (bool, error) {
+	c, err := r.get(ctx, r.connFor(model))
+	if err != nil {
+		return false, err
+	}
+	_, ok := c.s.(compactor)
+	return ok, nil
 }
 
 // get is c built, building it now if it is not.

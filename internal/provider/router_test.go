@@ -145,3 +145,90 @@ func TestScrubForKeepsAConnectionsOwnKeyAndClaudeCLIsSignIn(t *testing.T) {
 		})
 	}
 }
+
+// compactingStreamer is a fakeStreamer with a compaction endpoint.
+type compactingStreamer struct{ fakeStreamer }
+
+func (compactingStreamer) Compact(context.Context, openresponses.CompactRequest) (*openresponses.CompactResponse, error) {
+	return &openresponses.CompactResponse{}, nil
+}
+
+func TestTheRouterRoutesEveryEntryAndSendsARawIDToTheLiveConnection(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		use    string // the model Use is given first, "" for none
+		models []string
+		want   []string
+	}{
+		{"the main connection's entries are routed", "", []string{"m1", "raw"}, []string{"main:m1", "main:raw"}},
+		{"a raw id follows the entry Use chose", "a1", []string{"raw", "m1", "b1"}, []string{"a:raw", "main:m1", "b:b1"}},
+		{"Use of a raw id keeps the live connection", "raw", []string{"other"}, []string{"main:other"}},
+		{"Use of the main connection's entry takes it back", "m1", []string{"raw"}, []string{"main:raw"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &fakeBuild{builds: map[string]int{}}
+			main := Model{Streamer: fakeStreamer{"main", &b.got}}
+			r := NewRouter(main, []Route{
+				{Models: []string{"m1"}, Main: true},
+				{Spec: Spec{BaseURL: "a"}, Models: []string{"a1"}},
+				{Spec: Spec{BaseURL: "b"}, Models: []string{"b1"}},
+			}, b.build, nil)
+			if tc.use != "" {
+				if err := r.Use(ctx, tc.use); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, m := range tc.models {
+				if err := r.Streamer().CreateStream(ctx, openresponses.Request{Model: m}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !slices.Equal(b.got, tc.want) {
+				t.Fatalf("got %v, want %v", b.got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUseBuildsTheConnectionNowAndAFailureChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	b := &fakeBuild{builds: map[string]int{}, failFirst: 1}
+	r := newTestRouter(b)
+	if err := r.Use(ctx, "a1"); err == nil {
+		t.Fatal("a failed build was not Use's error")
+	}
+	if b.builds["a"] != 1 {
+		t.Fatalf("builds = %v, want a built once by Use", b.builds)
+	}
+	if err := r.Streamer().CreateStream(ctx, openresponses.Request{Model: "raw"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"main:raw"}; !slices.Equal(b.got, want) {
+		t.Fatalf("after a failed Use got %v, want %v: the live connection changed", b.got, want)
+	}
+	if err := r.Use(ctx, "a1"); err != nil || b.builds["a"] != 2 {
+		t.Fatalf("Use again = %v, builds %v; want the build retried", err, b.builds)
+	}
+}
+
+func TestCompactsAsksTheModelsOwnConnection(t *testing.T) {
+	ctx := context.Background()
+	var got []string
+	main := Model{Streamer: compactingStreamer{fakeStreamer{"main", &got}}}
+	b := &fakeBuild{builds: map[string]int{}}
+	r := NewRouter(main, []Route{{Spec: Spec{BaseURL: "a"}, Models: []string{"a1"}}}, b.build, nil)
+	for _, tc := range []struct {
+		model string
+		want  bool
+	}{{"main-model", true}, {"a1", false}} {
+		ok, err := r.Compacts(ctx, tc.model)
+		if err != nil || ok != tc.want {
+			t.Errorf("Compacts(%s) = %v, %v; want %v", tc.model, ok, err, tc.want)
+		}
+	}
+	// Compacts leaves the live connection alone: a raw id stays on main.
+	if ok, _ := r.Compacts(ctx, "raw"); !ok {
+		t.Error("Compacts moved the live connection")
+	}
+}
