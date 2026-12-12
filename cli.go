@@ -23,6 +23,7 @@ import (
 	"github.com/ChristopherDavenport/agentconsole/client"
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agenteval/price"
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
 	"github.com/ChristopherDavenport/agentturn/session"
@@ -495,7 +496,10 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			dialed = append(dialed, a)
 		}
 	} else {
-		local, err := workspace.NewLocal(dir, toolsEnv(settings, m.KeyEnv, secrets...), followLinks(settings.FollowLinks)...)
+		localOpts := append(followLinks(settings.FollowLinks), agent.ReadRootOptions(dir, settings.ReadRoots, settings.FollowLinks, func(format string, args ...any) {
+			fmt.Printf(format+"\n", args...)
+		})...)
+		local, err := workspace.NewLocal(dir, toolsEnv(settings, m.KeyEnv, secrets...), localOpts...)
 		if err != nil {
 			return fmt.Errorf("workspace: %w", err)
 		}
@@ -569,6 +573,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		Bare:           leftOut,
 		AgentsMDGlobal: settings.AgentsMDGlobal,
 		FollowLinks:    settings.FollowLinks,
+		ReadRoots:      settings.ReadRoots,
 		PassEnv:        settings.PassEnv,
 		KeyEnv:         m.KeyEnv,
 		MaxReadBytes:   settings.MaxReadBytes,
@@ -642,6 +647,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		return errors.New("--max-tokens and --max-cost: want 0 or more")
 	}
 	opts.MaxTurns, opts.MaxTokens, opts.MaxCost = settings.MaxTurns, s.maxTokens, s.maxCost
+	opts.InstructionRefresh = instructionRefresh(settings.InstructionRefresh, provider.CacheLifetime(settings.Provider, settings.CacheTTL, m.Name))
 	depth := settings.MaxSubagentDepth
 	opts.MaxSubagentDepth = &depth
 	if cost != nil {
@@ -1247,4 +1253,20 @@ func oauthOf(o *config.MCPOAuth) *agent.OAuth {
 		return nil
 	}
 	return &agent.OAuth{ClientID: o.ClientID, ClientSecretEnv: o.ClientSecretEnv, CallbackPort: o.CallbackPort}
+}
+
+// instructionRefresh is instruction_refresh as the kit's
+// agentkit.Refresh: when_cold holds the instructions for ttl, the
+// provider's cache lifetime (provider.CacheLifetime), after a
+// conversation's last call. The lifetime is the starting model's: a
+// /model switch to a model the provider caches for another lifetime
+// (vertex, from a claude- model to another) keeps it.
+func instructionRefresh(mode string, ttl time.Duration) agentkit.Refresh {
+	switch mode {
+	case "never":
+		return agentkit.RefreshNever()
+	case "each_call":
+		return agentkit.RefreshEachCall()
+	}
+	return agentkit.RefreshWhenCold(ttl)
 }

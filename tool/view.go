@@ -6,6 +6,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 )
 
 // view is the workspace as the policy's checks read it. Paths are
@@ -26,12 +28,20 @@ type view struct {
 	// workspace's own list (a workspace.Local's FollowLinks), none for
 	// a workspace that has none.
 	follow []string
+	// rooted is the workspace when it offers read roots (roots, its
+	// ReadRoots), whose files a reading tool's claim reads to say what
+	// a path under one touches; nil and none otherwise.
+	rooted workspace.ReadRooted
+	roots  []string
 }
 
 // view is w as the checks read it.
 func (w *Files) view() view {
 	v := view{dir: w.dir, real: w.real, fsys: w.ws.FS(), follow: w.follow}
 	v.links, _ = v.fsys.(fs.ReadLinkFS)
+	if r, ok := w.ws.(workspace.ReadRooted); ok {
+		v.rooted, v.roots = r, r.ReadRoots()
+	}
 	return v
 }
 

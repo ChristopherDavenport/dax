@@ -223,6 +223,20 @@ once it ends. For runs that keep the cache warm by themselves:
 }
 ```
 
+The instructions, the system prompt with its memory block, are the
+start of every request, so a memory entry another session writes would
+re-write the whole cached conversation at the next call. By default
+(`instruction_refresh` `when_cold`, `--instruction-refresh`) dax holds a
+conversation's instructions byte for byte while its prompt cache is
+warm and tells the model what changed in memory as a note message
+instead; once the cache has gone cold, when the provider's lifetime has
+passed since the conversation's last call, they are rendered fresh. The
+lifetime is `cache_ttl` on `anthropic` and on `vertex`'s Claude models,
+an hour on `claude-cli`, and five minutes on every other provider.
+`never` holds them for the whole conversation (a fold or a model switch
+still renders them again) and `each_call` renders them before every
+call, as dax did before.
+
 `vertex` is Google Vertex AI, which serves Claude and Gemini behind one
 project and login. Each request goes to the Anthropic adapter for a
 `claude-` model and to the Gemini adapter for a `gemini-` model, so the
@@ -833,11 +847,13 @@ names the file and the field.
 | `api_key_login` | how to sign in again, a URL or a command, shown when `api_key_command` fails or its key is refused; one line, at most 500 bytes |
 | `session_header` | the header each model call carries its session's ID in, for a server that groups calls by session (see above) |
 | `client_header` | the header each model call carries `dax/<version>` in, for a server that records which client called |
+| `instruction_refresh` | when the instructions are rendered again: `when_cold` (the default; held while the prompt cache is warm, the memory changes told as a note), `never` or `each_call` (see above) |
 | `cache_ttl`, `subagent_cache_ttl` | how long Claude's prompt cache keeps the main conversation's requests, `1h` (the default) or `5m`, and the sub-agents', `5m` (the default) or `1h`; `anthropic` and `vertex` only (see above) |
 | `instructions_file` | your own instructions, added to the system prompt after dax's; a relative path is relative to the file that names it |
 | `skills_dirs` | more skill directories, after `.dax/skills` and `~/.dax/skills`; one that does not exist is an error |
 | `agents_md_global` | your own instruction files for every session, whatever the repository holds, such as an `AGENTS.md` in a directory above your checkouts: read on this machine after `~/.dax/AGENTS.md` and before the repository's `AGENTS.md` chain, in order; a missing one is skipped; a relative path is relative to the file that names it |
 | `follow_links` | directories outside the project, each absolute or under `~/`, that a symbolic link inside the project may lead into and be followed by the file tools, as though what it leads to were in the project: `read`, `write`, `edit`, `ls`, `glob` and `grep` act through it, and the policy decides a call on the path's name in the project, so your rules for the project apply and nothing asks just for going through such a link. A link anywhere else out stays refused, and a call whose path goes through one asks. A directory that does not exist is an error as the session starts. Your config alone sets it (it widens what the tools reach); the last file that names it replaces the list, `[]` clearing it. Only a workspace on this machine follows: a served workspace (`--workspace`, `--box`, an executor at a URL) follows nothing, and neither do `dax workspace` and `dax execute`, which read no config |
+| `allowed` | what the tools may reach beyond the project without asking. Its one kind of entry today is `read_roots`: directories outside the project, each absolute or under `~/` (not `/` or your home itself), that `read`, `grep`, `glob` and `ls` may read by absolute path and nothing may write, such as the Go module cache: `{"allowed": {"read_roots": ["~/go/pkg/mod"]}}`. A directory that does not exist is left out as the session starts, with a one-line note. Your config alone sets it; the last file that names `read_roots` replaces the list, `[]` clearing it. A served workspace (`--workspace`, `--box`, an executor at a URL) offers its own roots, which are used instead. See [Read roots](#read-roots) |
 | `agents_md_budget` | the most bytes the `AGENTS.md` files may take together, yours first (`~/.dax/AGENTS.md`, `agents_md_global`), then the repository's from its root down; default 65536. The first file that would take the total past it is cut at the last line that fits, with a line saying how many of its bytes were left out, and every file after it is left out whole; the session says so as it starts, in the terminal client, the REPL, on `-p`'s standard error, and to an editor (`--front acp`) as a message ahead of the first reply and on standard error, naming the file, where it was cut and how much went (or, for a file left out whole, its size) and the budget. 1024 to 1048576. A project's file may set it only lower, and then it bounds the repository's files alone, after yours: a repository can make its own instructions cost less, never raise the total or push yours out |
 | `memory_dir` | where the model's memory lives; `""` turns memory off. Default `~/.dax/memory` |
 | `memory` | the background memory pass (see [The background pass](#the-background-pass)): `{"background": "off", "background_every": 1, "background_max_tokens": 8000, "background_trivial_tokens": 500, "index_scopes": []}`, those the defaults. `background` is `off`, `propose` or `auto`; `--memory-background` overrides it. `index_scopes` names the scopes, `user` and `project`, the memory block renders as an index, each entry its heading alone, read whole with `memory_read` (see [Memory](#memory)). Not in a project file: a repository cannot turn on writes to your memory |
@@ -876,8 +892,8 @@ drop the shipped allow rules (their asks and denies stay), and set
 `"fallback"` to `ask` or `deny`, and `"default_mode"` to `dontAsk`, when
 that is stricter than yours. It cannot bring back what you dropped or
 loosen what you set, and its rules rank below yours so they cannot cancel
-one of yours. It may **not** set `provider`, `model`, `subagent_model`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
-`instructions_file`, `skills_dirs`, `agents_md_global`, `follow_links`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors` or `hooks`: dax
+one of yours. It may **not** set `provider`, `model`, `subagent_model`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `instruction_refresh`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
+`instructions_file`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors` or `hooks`: dax
 refuses the file with an error naming the field and saying to put it in
 your own config. (Where the model runs, what it is told and remembers, and
 what programs start are decisions that send your code, your files and your
@@ -907,6 +923,7 @@ no other account could have written it.
 | `--api-key-command 'program arg ...'` | overrides `api_key_command`, split as a shell splits words with nothing expanded; `""` turns it off, and `api_key_login` with it |
 | `--api-key-login hint` | overrides `api_key_login` |
 | `--session-header name`, `--client-header name` | override `session_header` and `client_header`; `""` turns one off |
+| `--instruction-refresh when_cold\|never\|each_call` | overrides `instruction_refresh`; `""` gives the default back |
 | `--cache-ttl 5m\|1h`, `--subagent-cache-ttl 5m\|1h` | override `cache_ttl` and `subagent_cache_ttl`; `""` gives one its default back |
 | `--config path` | the user config file |
 | `--memory dir` | memory directory; `off` or empty disables it |
@@ -961,6 +978,20 @@ reach); the policy is what stands in front of it. `glob` and `grep` skip
 `.git`, `node_modules`, `vendor`, `.venv`, `__pycache__` and similar trees
 by name; there is no `.gitignore` support. Search a skipped directory by
 naming it as `path`.
+
+### Read roots
+
+A read root is a directory outside the project that the file tools may
+read, never write: `read`, `grep`, `glob` and `ls` take an absolute path
+inside one, and the policy allows such a read without asking, unless its
+name looks like a secret (`.env`, a key file), which asks as it does in
+the project. `write`, `edit` and every other write are refused there, and
+a path that climbs out of a root with `..` or leaves it through a link is
+refused like any other way out. On this machine the roots are your
+config's `allowed.read_roots`; a served workspace (a container, a remote
+machine, a tunnel) offers its own, spelled as its processes see them, and
+dax follows what it offers. `bash` is not changed: a command that reads
+a root is decided as any other.
 
 ## Environment of commands and servers
 

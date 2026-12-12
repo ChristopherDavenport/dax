@@ -127,6 +127,13 @@ type Options struct {
 	// MaxTurns stops each run after this many turns, stopped with
 	// cause max_turns; zero is no limit. The sub-agents keep their own.
 	MaxTurns int
+	// InstructionRefresh says when the kit renders a conversation's
+	// instructions again (agentkit.WithInstructionRefresh). The zero
+	// value is agentkit.RefreshEachCall, every call; dax's command
+	// gives agentkit.RefreshWhenCold with the provider's cache
+	// lifetime unless instruction_refresh says otherwise, so a memory
+	// write by another session does not re-write a warm cached prefix.
+	InstructionRefresh agentkit.Refresh
 	// MaxSubagentDepth is how many levels of sub-agents may nest below
 	// the ones the main agent starts; nil is the default,
 	// config.DefaultSubagentDepth (3), and 0 is none.
@@ -367,6 +374,12 @@ type Options struct {
 	// workspace.Local the session opens when Workspace and Executor are
 	// nil, and ignored otherwise. Each must be absolute and exist.
 	FollowLinks []string
+	// ReadRoots are directories outside Dir the file tools may read and
+	// never write (workspace.WithReadRoots): for the workspace.Local
+	// the session opens when Workspace and Executor are nil, and
+	// ignored otherwise, where the workspace offers its own. One that
+	// is not an existing directory is left out with a note through Log.
+	ReadRoots []string
 	// KeyEnv is the variable the provider's key was read from. It is
 	// removed from the same environments even when its name does not
 	// look like a credential's, unless PassEnv names it, as are the
@@ -1154,6 +1167,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		agentkit.WithReasoning(o.reasoningFor(ctx, o.Model)),
 		agentkit.WithRetry(agentturn.Retry{MaxAttempts: 3}),
 		agentkit.WithInstructions(s.systemPrompt()),
+		agentkit.WithInstructionRefresh(o.InstructionRefresh),
 	)
 	if o.MaxTurns > 0 {
 		kopts = append(kopts, agentkit.WithMaxTurns(o.MaxTurns))
@@ -2937,12 +2951,13 @@ func isChildAsk(reason string) bool {
 func (o Options) secrets() []string { return Secrets(o.Extensions, o.KeyEnv, o.MCP) }
 
 // localOptions are the options of the workspace.Local the session
-// opens over Dir: its FollowLinks.
+// opens over Dir: its FollowLinks and its ReadRoots.
 func (o Options) localOptions() []workspace.LocalOption {
-	if len(o.FollowLinks) == 0 {
-		return nil
+	var opts []workspace.LocalOption
+	if len(o.FollowLinks) > 0 {
+		opts = append(opts, workspace.WithFollowLinks(o.FollowLinks...))
 	}
-	return []workspace.LocalOption{workspace.WithFollowLinks(o.FollowLinks...)}
+	return append(opts, ReadRootOptions(o.Dir, o.ReadRoots, o.FollowLinks, o.log)...)
 }
 
 // Secrets are the variables every child of a session loses whatever

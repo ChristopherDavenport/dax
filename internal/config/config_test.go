@@ -288,6 +288,7 @@ func TestValidation(t *testing.T) {
 		{"unknown provider", `{"provider":"cohere"}`, false, `provider "cohere": want one of ollama, openai, openrouter, openresponses, anthropic, gemini`},
 		{"unknown effort", `{"effort":"max"}`, false, `effort "max": want one of minimal, low, medium, high, xhigh`},
 		{"none is not an effort", `{"effort":"none"}`, false, `effort "none"`},
+		{"unknown instruction_refresh", `{"instruction_refresh":"sometimes"}`, false, `instruction_refresh "sometimes": want one of when_cold, never, each_call`},
 		{"bad api_key_env", `{"api_key_env":"MY-KEY"}`, false, `api_key_env: "MY-KEY" is not a variable name`},
 		{"bad base url", `{"base_url":"localhost:11434"}`, false, "want an http:// or https:// URL"},
 		{"bad base url scheme", `{"base_url":"ftp://x"}`, false, "want an http://"},
@@ -309,6 +310,14 @@ func TestValidation(t *testing.T) {
 		{"follow_links with an empty path", `{"follow_links":["/a",""]}`, false, "follow_links: an empty path"},
 		{"follow_links relative", `{"follow_links":["shared"]}`, false, `follow_links: "shared": want an absolute directory`},
 		{"follow_links dot relative", `{"follow_links":["../shared"]}`, false, `follow_links: "../shared": want an absolute directory`},
+		{"project allowed", `{"allowed":{"read_roots":["/opt/mod"]}}`, true, "allowed: a project file may only tighten"},
+		{"project empty allowed", `{"allowed":{}}`, true, "allowed: a project file may only tighten"},
+		{"allowed unknown kind", `{"allowed":{"write_roots":["/x"]}}`, false, `unknown field "write_roots"`},
+		{"read_roots with an empty path", `{"allowed":{"read_roots":["/a"," "]}}`, false, "allowed.read_roots: an empty path"},
+		{"read_roots relative", `{"allowed":{"read_roots":["go/pkg/mod"]}}`, false, `allowed.read_roots: "go/pkg/mod": want an absolute directory`},
+		{"read_roots bare tilde", `{"allowed":{"read_roots":["~"]}}`, false, `allowed.read_roots: "~": want an absolute directory`},
+		{"read_roots home", `{"allowed":{"read_roots":["~/"]}}`, false, `allowed.read_roots: "~/": a read root may not be`},
+		{"read_roots root", `{"allowed":{"read_roots":["/usr/.."]}}`, false, `allowed.read_roots: "/usr/..": a read root may not be`},
 		{"project provider", `{"provider":"gemini"}`, true, "provider: a project file may only tighten"},
 		{"project model", `{"model":"x"}`, true, "model: a project file may only tighten"},
 		{"project base_url", `{"base_url":"http://127.0.0.1:1/v1"}`, true, "base_url: a project file may only tighten"},
@@ -341,6 +350,7 @@ func TestValidation(t *testing.T) {
 		{"unknown herdr", `{"herdr":"on"}`, false, `herdr "on": want auto or off`},
 		{"project herdr auto", `{"herdr":"auto"}`, true, "herdr: a project file may only turn herdr off"},
 		{"project effort", `{"effort":"xhigh"}`, true, "effort: a project file may only tighten"},
+		{"project instruction_refresh", `{"instruction_refresh":"each_call"}`, true, "instruction_refresh: a project file may only tighten"},
 		{"project agents", `{"agents":true}`, true, "agents: a project file may only tighten"},
 		{"project instructions_file", `{"instructions_file":"~/.aws/credentials"}`, true, "instructions_file: a project file may only tighten"},
 		{"project skills_dirs", `{"skills_dirs":["/etc"]}`, true, "skills_dirs: a project file may only tighten"},
@@ -558,6 +568,7 @@ func TestResolveRefusals(t *testing.T) {
 		{"api_key_env flag with the default", nil, Flags{APIKeyEnv: ptr("K")}, "not ollama (flag)"},
 		{"bad effort flag", nil, Flags{Effort: ptr("max")}, `effort "max"`},
 		{"empty effort flag", nil, Flags{Effort: ptr("")}, `effort ""`},
+		{"bad instruction_refresh flag", nil, Flags{InstructionRefresh: ptr("always")}, `instruction_refresh "always"`},
 		{"bad api_key_env flag", nil, Flags{Provider: ptr("openresponses"), BaseURL: ptr("https://x"), APIKeyEnv: ptr("$(id)")}, "is not a variable name"},
 		{"api_key_command with the default", []Layer{parse(t, `{"api_key_command":["helper"]}`, false)}, Flags{}, "api_key_command is for a provider that takes a key, not ollama (/home/u/.config/dax/config.json)"},
 		{"api_key_command flag with vertex", nil, Flags{Provider: ptr("vertex"), APIKeyCommand: []string{"helper"}}, "not vertex (flag)"},
@@ -793,6 +804,33 @@ func TestEffortPrecedence(t *testing.T) {
 	}
 }
 
+func TestInstructionRefreshPrecedence(t *testing.T) {
+	never := parse(t, `{"instruction_refresh":"never"}`, false)
+	each := parse(t, `{"instruction_refresh":"each_call"}`, false)
+	for _, c := range []struct {
+		name   string
+		layers []Layer
+		flags  Flags
+		want   string
+	}{
+		{"default", nil, Flags{}, "when_cold"},
+		{"file", []Layer{never}, Flags{}, "never"},
+		{"later file", []Layer{never, each}, Flags{}, "each_call"},
+		{"flag over file", []Layer{never}, Flags{InstructionRefresh: ptr("each_call")}, "each_call"},
+		{"empty flag gives the default back", []Layer{never}, Flags{InstructionRefresh: ptr("")}, "when_cold"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := Resolve(c.layers, c.flags, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.InstructionRefresh != c.want {
+				t.Fatalf("instruction_refresh %q, want %q", s.InstructionRefresh, c.want)
+			}
+		})
+	}
+}
+
 func TestAPIKeyLogin(t *testing.T) {
 	user := parse(t, `{"provider":"openai","api_key_command":["helper"],"api_key_login":"https://example.com/sign-in"}`, false)
 	s, err := Resolve([]Layer{user}, Flags{}, "")
@@ -956,6 +994,41 @@ func TestFollowLinksPrecedence(t *testing.T) {
 			}
 			if strings.Join(s.FollowLinks, "|") != strings.Join(tc.want, "|") || (tc.want == nil) != (s.FollowLinks == nil) {
 				t.Errorf("follow_links = %q, want %q", s.FollowLinks, tc.want)
+			}
+		})
+	}
+}
+
+// allowed.read_roots: the user's files alone name it (a project's is
+// refused in Parse), ~ expanded and cleaned; the last file that names
+// it replaces the list, [] clearing it, and a file that leaves it out,
+// or gives an allowed section without it, keeps the one before.
+func TestReadRootsPrecedence(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	first := parse(t, `{"allowed":{"read_roots":["~/go/pkg/mod","/opt/lib/../cache"]}}`, false)
+	second := parse(t, `{"allowed":{"read_roots":["/srv/mod"]}}`, false)
+	cleared := parse(t, `{"allowed":{"read_roots":[]}}`, false)
+	empty := parse(t, `{"allowed":{}}`, false)
+	silent := parse(t, `{"model":"m"}`, false)
+	for _, tc := range []struct {
+		name   string
+		layers []Layer
+		want   []string
+	}{
+		{"none", nil, nil},
+		{"the user's file", []Layer{first}, []string{filepath.Join(home, "go/pkg/mod"), "/opt/cache"}},
+		{"a later file replaces it", []Layer{first, second}, []string{"/srv/mod"}},
+		{"a file that leaves it out keeps it", []Layer{first, silent}, []string{filepath.Join(home, "go/pkg/mod"), "/opt/cache"}},
+		{"an allowed section without it keeps it", []Layer{first, empty}, []string{filepath.Join(home, "go/pkg/mod"), "/opt/cache"}},
+		{"[] clears it", []Layer{first, cleared}, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := Resolve(tc.layers, Flags{}, "/mem")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(s.ReadRoots, "|") != strings.Join(tc.want, "|") || (tc.want == nil) != (s.ReadRoots == nil) {
+				t.Errorf("read_roots = %q, want %q", s.ReadRoots, tc.want)
 			}
 		})
 	}

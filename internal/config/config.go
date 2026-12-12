@@ -49,6 +49,13 @@ var Providers = []string{"ollama", "openai", "openrouter", "openresponses", "ant
 // think false.
 var Efforts = []string{"minimal", "low", "medium", "high", "xhigh"}
 
+// InstructionRefreshes are the values instruction_refresh may name:
+// when_cold (the default) holds a conversation's instructions byte for
+// byte while its prompt cache is warm and renders them again once it is
+// cold, never holds them for the whole conversation, and each_call
+// renders them before every model call.
+var InstructionRefreshes = []string{"when_cold", "never", "each_call"}
+
 // Config is one file's settings. A field left out of the file is left
 // to the layer below.
 type Config struct {
@@ -114,6 +121,14 @@ type Config struct {
 	// Effort is the reasoning effort Think asks for: minimal, low (the
 	// default), medium, high or xhigh.
 	Effort string `json:"effort,omitempty"`
+	// InstructionRefresh says when a conversation's instructions (the
+	// system prompt, with its memory block) are rendered again:
+	// when_cold (the default) holds them while the provider's prompt
+	// cache is warm, so another session's memory write reaches the
+	// model as a note instead of re-writing the cached prefix; never
+	// holds them for the whole conversation; each_call renders them
+	// before every call. Your file only: holding is not a tightening.
+	InstructionRefresh string `json:"instruction_refresh,omitempty"`
 	// Agents offers dax-agents' tools, the task sub-agent and fork;
 	// default true.
 	Agents *bool `json:"agents,omitempty"`
@@ -138,6 +153,9 @@ type Config struct {
 	// file that names it replaces the list. A remote workspace follows
 	// nothing.
 	FollowLinks []string `json:"follow_links,omitempty"`
+	// Allowed lists what the tools may reach beyond the project
+	// without asking: today read roots. Your config alone sets it.
+	Allowed *Allowed `json:"allowed,omitempty"`
 	// AgentsMDBudget is the most bytes the AGENTS.md files together may
 	// take, your own first: the first file that would take the total
 	// past it is cut at a line, every file after it is left out whole,
@@ -1055,6 +1073,19 @@ func CheckMCPName(name string) error {
 
 func (l *Layer) validate() error {
 	c := &l.Config
+	if a := c.Allowed; a != nil {
+		if err := checkPaths("allowed.read_roots", a.ReadRoots); err != nil {
+			return err
+		}
+		for _, d := range a.ReadRoots {
+			if !filepath.IsAbs(d) && !strings.HasPrefix(d, "~/") {
+				return fmt.Errorf("allowed.read_roots: %q: want an absolute directory, or one under ~/", d)
+			}
+			if filepath.Clean(d) == "/" || filepath.Clean(d) == "~" {
+				return fmt.Errorf("allowed.read_roots: %q: a read root may not be the file system's root or your home directory", d)
+			}
+		}
+	}
 	if c.Provider != "" && !slices.Contains(Providers, c.Provider) {
 		return fmt.Errorf(`provider %q: want one of %s`, c.Provider, strings.Join(Providers, ", "))
 	}
@@ -1079,6 +1110,9 @@ func (l *Layer) validate() error {
 		return fmt.Errorf(`herdr %q: want auto or off`, c.Herdr)
 	case l.Project && c.Herdr == "auto":
 		return fmt.Errorf("herdr: a project file may only turn herdr off; put herdr in your own config (%s)", Path())
+	}
+	if c.InstructionRefresh != "" && !slices.Contains(InstructionRefreshes, c.InstructionRefresh) {
+		return fmt.Errorf(`instruction_refresh %q: want one of %s`, c.InstructionRefresh, strings.Join(InstructionRefreshes, ", "))
 	}
 	if c.Effort != "" && !slices.Contains(Efforts, c.Effort) {
 		return fmt.Errorf(`effort %q: want one of %s`, c.Effort, strings.Join(Efforts, ", "))
@@ -1148,8 +1182,8 @@ func (l *Layer) validate() error {
 			{"api_key_env", c.APIKeyEnv != ""}, {"api_key_command", len(c.APIKeyCommand) > 0},
 			{"api_key_login", c.APIKeyLogin != ""}, {"session_header", c.SessionHeader != ""}, {"client_header", c.ClientHeader != ""},
 			{"cache_ttl", c.CacheTTL != ""}, {"subagent_cache_ttl", c.SubagentCacheTTL != ""},
-			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
-			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"memory_dir", c.MemoryDir != nil},
+			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
+			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
 			{"pass_env", len(c.PassEnv) > 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
 			{"pricing_file", c.PricingFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
 		} {
@@ -2215,6 +2249,11 @@ func (l *Layer) resolvePaths() {
 	for i, d := range l.FollowLinks {
 		l.FollowLinks[i] = fix(d)
 	}
+	if l.Allowed != nil {
+		for i, d := range l.Allowed.ReadRoots {
+			l.Allowed.ReadRoots[i] = fix(d)
+		}
+	}
 	if l.MemoryDir != nil && *l.MemoryDir != "" {
 		m := fix(*l.MemoryDir)
 		l.MemoryDir = &m
@@ -2250,6 +2289,17 @@ func resolvePath(p, base string) string {
 
 // checkPaths refuses an empty entry in a list of paths, which would
 // otherwise name the directory the list is relative to.
+// Allowed is the config's allowed section: what the tools may reach
+// beyond the project without asking.
+type Allowed struct {
+	// ReadRoots are directories outside the project, such as the Go
+	// module cache, that read, grep, glob and ls may read and nothing
+	// may write: each absolute or under ~/, cleaned. One that does not
+	// exist is left out as the session starts, with a note. A served
+	// workspace offers its own roots and these are not used.
+	ReadRoots []string `json:"read_roots,omitempty"`
+}
+
 func checkPaths(field string, paths []string) error {
 	for _, p := range paths {
 		if strings.TrimSpace(p) == "" {
@@ -2268,8 +2318,11 @@ type Flags struct {
 	// APIKeyCommand is the program and arguments; nil was not given.
 	APIKeyCommand                    []string
 	APIKeyLogin, PricingFile, Effort *string
-	SessionHeader, ClientHeader      *string
-	CacheTTL, SubagentCacheTTL       *string
+	// InstructionRefresh is --instruction-refresh; "" gives the default
+	// back.
+	InstructionRefresh          *string
+	SessionHeader, ClientHeader *string
+	CacheTTL, SubagentCacheTTL  *string
 	// Executor replaces the config's executor: a command line split as
 	// a shell splits words, or an http or https URL where it serves; ""
 	// clears it.
@@ -2328,13 +2381,18 @@ type Settings struct {
 	CoAuthor            bool   // the model credits dax in a Co-Authored-By trailer on commits
 	Herdr               string // auto or off: report to herdr in a herdr pane
 	Effort              string // the effort Think asks for
+	InstructionRefresh  string // when_cold, never or each_call
 	Agents              bool
 	InstructionsFile    string
 	SkillsDirs          []string
 	AgentsMDGlobal      []string // the user's own instruction files, absolute
 	// FollowLinks are the directories a link in the workspace may be
 	// followed into, absolute: the last user file that names them.
-	FollowLinks     []string
+	FollowLinks []string
+	// ReadRoots are the directories outside the workspace the file
+	// tools may read and never write, absolute and cleaned: the last
+	// user file whose allowed section names them.
+	ReadRoots       []string
 	MemoryDir       string   // empty: off; Resolve fills the default in
 	PricingFile     string   // empty: no terminal-client cost
 	Executor        []string // the executor's program and arguments; empty: ExecutorURL, or the tools run in this process
@@ -2428,7 +2486,7 @@ type Rules = policy.Rules
 // defaultMemory is the memory directory when no layer names one.
 func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	s := Settings{
-		Provider: "ollama", Think: true, Effort: "low", Agents: true, MemoryDir: defaultMemory, Herdr: "auto",
+		Provider: "ollama", Think: true, Effort: "low", InstructionRefresh: "when_cold", Agents: true, MemoryDir: defaultMemory, Herdr: "auto",
 		Memory:        Memory{Background: "off", BackgroundEvery: 1, BackgroundMaxTokens: 8000, BackgroundTrivialTokens: 500},
 		BashMaxOutput: DefaultBashMaxOutput, ToolMaxOutput: DefaultToolMaxOutput, AgentsMDBudget: DefaultAgentsMDBudget,
 		MaxSubagentDepth: DefaultSubagentDepth,
@@ -2528,6 +2586,9 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		if l.CoAuthor != nil {
 			s.CoAuthor = *l.CoAuthor
 		}
+		if l.InstructionRefresh != "" {
+			s.InstructionRefresh = l.InstructionRefresh
+		}
 		if l.Effort != "" {
 			s.Effort = l.Effort
 		}
@@ -2556,6 +2617,11 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		// list replaces it, [] included.
 		if l.FollowLinks != nil && !l.Project {
 			s.FollowLinks = slices.Clone(l.FollowLinks)
+		}
+		// Likewise allowed.read_roots: refused in a project's file, the
+		// last user file that names it replaces it.
+		if a := l.Allowed; a != nil && a.ReadRoots != nil && !l.Project {
+			s.ReadRoots = slices.Clone(a.ReadRoots)
 		}
 		if l.MemoryDir != nil {
 			s.MemoryDir = *l.MemoryDir
@@ -2759,6 +2825,12 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	if f.Effort != nil {
 		s.Effort = *f.Effort
 	}
+	if f.InstructionRefresh != nil {
+		s.InstructionRefresh = *f.InstructionRefresh
+		if s.InstructionRefresh == "" {
+			s.InstructionRefresh = "when_cold"
+		}
+	}
 	if f.Agents != nil {
 		s.Agents = *f.Agents
 	}
@@ -2866,6 +2938,9 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		if s.Provider != "ollama" && s.Provider != "openresponses" && s.Provider != "anthropic" {
 			return s, fmt.Errorf("base_url is for the ollama, openresponses and anthropic providers, not %s (%s); use provider openresponses for another server", s.Provider, s.Sources["base_url"])
 		}
+	}
+	if !slices.Contains(InstructionRefreshes, s.InstructionRefresh) {
+		return s, fmt.Errorf("instruction_refresh %q: want one of %s", s.InstructionRefresh, strings.Join(InstructionRefreshes, ", "))
 	}
 	if !slices.Contains(Efforts, s.Effort) {
 		return s, fmt.Errorf("effort %q: want one of %s", s.Effort, strings.Join(Efforts, ", "))

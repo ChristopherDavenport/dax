@@ -70,12 +70,16 @@ func Read(ws *Files, opts ...ReadOption) agenttool.Tool {
 
 func readTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.Tool {
 	limitBytes := readCap(opts)
-	return agenttool.New("read", "Read a file. Returns numbered lines, at most limit lines (default 2000) or "+fmt.Sprint(maxReadBytes>>10)+" KiB in one call; tail returns the last lines instead. When it returns part of a file, a note at the end gives the lines returned, the file's line count and the offset to continue at. Use this, not cat, sed -n, head or tail in bash; to read several files, call read several times in one response. Only the first "+fmt.Sprint(limitBytes>>10)+" KiB of a file can be read; use grep to find a line in a larger one. An image (PNG, JPEG, GIF or WebP, up to "+fmt.Sprint(MaxImageBytes>>20)+" MiB) is returned as the image, for a model that takes images.",
+	return agenttool.New("read", "Read a file. Returns numbered lines, at most limit lines (default 2000) or "+fmt.Sprint(maxReadBytes>>10)+" KiB in one call; tail returns the last lines instead. When it returns part of a file, a note at the end gives the lines returned, the file's line count and the offset to continue at. Use this, not cat, sed -n, head or tail in bash; to read several files, call read several times in one response. Only the first "+fmt.Sprint(limitBytes>>10)+" KiB of a file can be read; use grep to find a line in a larger one. An image (PNG, JPEG, GIF or WebP, up to "+fmt.Sprint(MaxImageBytes>>20)+" MiB) is returned as the image, for a model that takes images. An absolute path under one of the workspace's read roots (such as a module cache) can be read too.",
 		func(_ context.Context, in ReadArgs) (agenttool.Result, error) {
 			text := func(s string, err error) (agenttool.Result, error) {
 				return agenttool.Result{Output: openresponses.FunctionCallOutputData{Text: s}}, err
 			}
 			if err := ws.checkTouched("read", "", in.Path, in.Stamp); err != nil {
+				return text("", err)
+			}
+			ws, err := ws.forRead(in.Path)
+			if err != nil {
 				return text("", err)
 			}
 			if mt := ImageType(in.Path, nil); mt != "" {

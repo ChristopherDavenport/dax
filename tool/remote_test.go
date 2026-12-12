@@ -476,3 +476,87 @@ func bearer(t *testing.T, url, token string) *http.Client {
 	}
 	return c
 }
+
+// rootedMapped is the container stand-in offering read roots: a module
+// cache mounted at the path it has on this machine, so the roots it
+// names are its backing Local's.
+type rootedMapped struct{ *mapped }
+
+func (r rootedMapped) ReadRoots() []string { return r.backing.ReadRoots() }
+func (r rootedMapped) ReadRootFS(dir string) (fs.FS, error) {
+	return r.backing.ReadRootFS(dir)
+}
+
+// The reading tools follow the read roots a workspace offers, on this
+// machine, in the container stand-in, and over remote and the tunnel,
+// where the roots are the served workspace's, read over the wire: a
+// file there reads by its absolute name, which the tools print, is
+// claimed as ref:<name>, and is never written; a link out of the root
+// is refused.
+func TestTheReadRootsAreTheSameInEveryWorkspace(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, root, outside := filepath.Join(base, "work"), filepath.Join(base, "root"), filepath.Join(base, "outside")
+	for _, d := range []string{dir, filepath.Join(root, "pkg"), outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := filepath.Join(root, "pkg", "a.go")
+	os.WriteFile(a, []byte("package pkg // rooted\n"), 0o644)
+	os.WriteFile(filepath.Join(outside, "secret"), []byte("hunter2\n"), 0o644)
+	os.Symlink(outside, filepath.Join(root, "out"))
+	rootedLocal := func() *workspace.Local {
+		l, err := workspace.NewLocal(dir, DefaultEnv(nil), workspace.WithReadRoots(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		return l
+	}
+	container := func() workspace.Workspace {
+		return rootedMapped{&mapped{backing: rootedLocal(), dir: dir}}
+	}
+	for _, tc := range []struct {
+		name string
+		ws   workspace.Workspace
+	}{
+		{"local", rootedLocal()}, {"container", container()}, {"remote", served(t, container())}, {"tunnel", tunneled(t, container())},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := workspace.ReadRootsOf(tc.ws); !slices.Equal(got, []string{root}) {
+				t.Fatalf("read roots = %q, want %q", got, root)
+			}
+			f, ctx := NewFiles(tc.ws), context.Background()
+			if out, err := call(ctx, Read(f), `{"path":"`+a+`"}`); err != nil || !strings.Contains(out, "rooted") {
+				t.Errorf("read = %q, %v", out, err)
+			}
+			if out, err := call(ctx, Grep(f), `{"pattern":"rooted","path":"`+root+`"}`); err != nil || !strings.Contains(out, a+":1:") {
+				t.Errorf("grep = %q, %v", out, err)
+			}
+			if out, err := call(ctx, Glob(f), `{"pattern":"**/*.go","path":"`+root+`"}`); err != nil || !strings.Contains(out, a) {
+				t.Errorf("glob = %q, %v", out, err)
+			}
+			if out, err := call(ctx, LS(f), `{"path":"`+filepath.Join(root, "pkg")+`"}`); err != nil || !strings.Contains(out, "a.go") {
+				t.Errorf("ls = %q, %v", out, err)
+			}
+			if got := paths(factsOf(t, Read(f), `{"path":"`+a+`"}`).Calls); !slices.Equal(got, []string{RefPrefix + a}) {
+				t.Errorf("read claims %q, want %q", got, RefPrefix+a)
+			}
+			if got := factsOf(t, Read(f), `{"path":"`+filepath.Join(root, "out", "secret")+`"}`).Calls; !asks(got) {
+				t.Errorf("a read through a link out of the root claims %q, which does not ask", paths(got))
+			}
+			if out, err := call(ctx, Read(f), `{"path":"`+filepath.Join(root, "out", "secret")+`"}`); err == nil || strings.Contains(out, "hunter2") {
+				t.Errorf("read through a link out of the root = %q, %v", out, err)
+			}
+			if _, err := call(ctx, Write(f), `{"path":"`+filepath.Join(root, "b.go")+`","content":"x"}`); err == nil || !strings.Contains(err.Error(), "read root") {
+				t.Errorf("write into the root: err = %v, want refused", err)
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Join(root, "b.go")); err == nil {
+		t.Error("a file was written into the read root")
+	}
+}
