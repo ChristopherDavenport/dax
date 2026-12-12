@@ -69,6 +69,32 @@ versions may break flags and the config file.
   agentkit)`. A run of commands reads `ran 3 commands: grep, go, git`,
   not `cd, cd, cd`.
 
+- Added: `instruction_refresh` (`--instruction-refresh`), when the
+  instructions are rendered again: `when_cold` (the default), `never` or
+  `each_call`. While a conversation's prompt cache is warm, nothing in
+  its instructions changes, so the cached prefix is kept; a memory
+  change another session made reaches the model as one note, marked as
+  memory's, at the next turn, and its own writes it already saw in
+  their results. At the first request after the cache went cold, a
+  fold, a change of tools or model, or a memory block that no longer
+  fits, the instructions are rendered fresh. The cache's lifetime is
+  the provider's: `cache_ttl` on anthropic and on vertex's Claude
+  models (an hour unless it says 5m), an hour on claude-cli, five
+  minutes elsewhere. A warm `--resume` restores the recorded
+  instructions. In recorded sessions, 148 of 154 turns after a memory
+  change rewrote the whole cached conversation, a third of all spend.
+- Changed: `agent.Options.InstructionRefresh` (agentkit's `Refresh`)
+  sets the mode for a program on `agent.New`; its zero value renders
+  each call, as before.
+- Changed: a fork keeps the kit's turn hooks (the memory note, skill
+  messages, nested AGENTS.md) and adds its last-turn note after them,
+  where it replaced them before.
+- Dependencies: agentkit v0.0.29 to v0.0.30 (`WithInstructionRefresh`,
+  `Kit.MemoryNote`, `WithClock`), agentturn v0.0.51 to v0.0.52 and its
+  `front/a2a`, `session` and `tools/a2a` modules (a sub-agent that stops
+  without a final answer returns what it had got to: its last text and
+  the calls after it), agenttool/mcpclient v0.0.36 to v0.0.37.
+
 ## v0.0.71 - 2026-12-11
 
 - Added: one peer tool set, offered in every session: `peer_create`,

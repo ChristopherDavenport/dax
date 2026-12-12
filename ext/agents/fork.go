@@ -97,7 +97,12 @@ func (o Options) forkCall(env extension.Env) func(context.Context, forkArgs, age
 		cfg.MaxTurns = forkTurns
 		cfg.BeforeToolCall = notAForks(refused, env.ChildPolicy(ForkTool))
 		cfg.AfterToolCall = env.ChildAfterToolCall()
-		cfg.BeforeTurn = lastTurn(forkTurns, env.ChildBeforeTurn())
+		// The kit's turn hooks are kept (ForkConfig's chain: the held
+		// instructions' memory note, skill messages, nested AGENTS.md
+		// among them), with the last-turn note after them; the nested
+		// AGENTS.md hook is already in that chain, so it is not added
+		// again.
+		cfg.BeforeTurn = lastTurn(forkTurns, cfg.BeforeTurn)
 		return cfg, openresponses.Items{openresponses.UserText(forkDirective(refused) + "\n\n" + a.Input)}, nil
 	}
 }
