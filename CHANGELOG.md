@@ -31,6 +31,19 @@ versions may break flags and the config file.
   `agents.Options.ModelDescription`, `agents.Options.SubagentDefault`,
   `agent.ModelEntry`, `agent.Options.Models`, and `extension.Env` gains
   `Fit` (breaking for other `Env` implementations) (#280).
+- Changed: the Ollama, OpenAI and OpenRouter connections name their
+  provider as the issuer of what they return (`WithIssuer`): their
+  records are stamped with it, and another issuer's records, such as
+  Claude's reasoning kept from before `/model` moved the session, are
+  left out of their requests. An `openresponses` connection still sends
+  every record.
+- Dependencies: openresponses and its `providers/anthropic` and
+  `providers/gemini` modules v0.0.23 to v0.0.24 (one issuer rule for
+  provider records: each adapter stamps its own and sends back only its
+  own; `WithProviderSlugs` replaced by `WithAcceptedIssuers`), and
+  claude-cli-openresponses-provider v0.0.3 to v0.0.4 (its `claudecli`
+  items and reasoning carry its issuer, and only stamped ones are read
+  back).
 
 ## v0.0.72 - 2026-12-11
 

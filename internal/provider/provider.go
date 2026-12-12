@@ -305,15 +305,16 @@ func New(ctx context.Context, spec Spec) (Model, error) {
 				return transport(spec, keys, bearer, next)
 			}))
 		}
-		// A provider's own API refuses an item under another
-		// provider's slug, such as Claude's redacted thinking kept
-		// from before /model moved the session, so the client leaves
-		// every such item out (openresponses extensions.md section
-		// 1.6). An openresponses server may be a proxy over one of
-		// those adapters that needs its items back, so it gets them.
+		// The provider is the issuer of what its API returns: the
+		// client stamps those records and sends back only its own,
+		// leaving out another issuer's, such as Claude's reasoning
+		// kept from before /model moved the session (openresponses
+		// extensions.md section 1.6). An openresponses server may be
+		// a proxy over adapters that need their records back, so it
+		// names no issuer and gets every record.
 		var aopts []openresponses.AdapterOption
 		if spec.Provider != "openresponses" {
-			aopts = append(aopts, openresponses.WithProviderSlugs())
+			aopts = append(aopts, openresponses.WithIssuer(spec.Provider))
 		}
 		m.Streamer = openresponses.NewClient(base, opts...).AsAdapter(aopts...)
 		m.Endpoint = base
