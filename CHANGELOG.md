@@ -5,6 +5,24 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: `/model <entry>` and the served `model` command sent the
+  entry's name as the model id and kept the start's effort and think;
+  they now send the entry's id under the entry's effort and think.
+- Changed: `/model` switches the main agent across the catalogue's
+  connections: an entry's name or id builds its connection at once (a
+  failed sign-in or key command is the switch's error), a raw id stays
+  on the connection in use, and under `--compact-server` a model whose
+  provider has no compaction endpoint is refused. The reply names the
+  entry, its provider and id, and says when the provider changed that
+  nothing is cached there, so the next request sends the whole
+  conversation.
+- Changed: public API: `agent.Options.Connections` and the
+  `agent.ModelConnections` interface (the catalogue's connections a
+  switch builds and uses), and `Session.ModelEntry` and
+  `Session.ModelProvider` (the live entry and provider).
+
 ## v0.0.73 - 2026-12-12
 
 - Added: the `models` catalogue and `subagent_default`. Each entry of
