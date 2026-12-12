@@ -367,6 +367,12 @@ type Options struct {
 	// workspace.Local the session opens when Workspace and Executor are
 	// nil, and ignored otherwise. Each must be absolute and exist.
 	FollowLinks []string
+	// ReadRoots are directories outside Dir the file tools may read and
+	// never write (workspace.WithReadRoots): for the workspace.Local
+	// the session opens when Workspace and Executor are nil, and
+	// ignored otherwise, where the workspace offers its own. One that
+	// is not an existing directory is left out with a note through Log.
+	ReadRoots []string
 	// KeyEnv is the variable the provider's key was read from. It is
 	// removed from the same environments even when its name does not
 	// look like a credential's, unless PassEnv names it, as are the
@@ -2937,12 +2943,13 @@ func isChildAsk(reason string) bool {
 func (o Options) secrets() []string { return Secrets(o.Extensions, o.KeyEnv, o.MCP) }
 
 // localOptions are the options of the workspace.Local the session
-// opens over Dir: its FollowLinks.
+// opens over Dir: its FollowLinks and its ReadRoots.
 func (o Options) localOptions() []workspace.LocalOption {
-	if len(o.FollowLinks) == 0 {
-		return nil
+	var opts []workspace.LocalOption
+	if len(o.FollowLinks) > 0 {
+		opts = append(opts, workspace.WithFollowLinks(o.FollowLinks...))
 	}
-	return []workspace.LocalOption{workspace.WithFollowLinks(o.FollowLinks...)}
+	return append(opts, ReadRootOptions(o.Dir, o.ReadRoots, o.FollowLinks, o.log)...)
 }
 
 // Secrets are the variables every child of a session loses whatever
