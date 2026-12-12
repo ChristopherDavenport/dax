@@ -36,10 +36,16 @@ func (s *Session) SetSubagentModel(name string) error {
 	if name == "" {
 		return errors.New("no model named")
 	}
+	if name == "main" || name == "subagent" {
+		return s.noRoles(name)
+	}
+	if !s.sideUnits() {
+		return errors.New("there are no side units: no sub-agent default is configured (set subagent_default, naming an entry of models, or subagent_model)")
+	}
 	if s.ag.State().Running {
 		return errors.New("the sub-agent model waits for the run to end")
 	}
-	if err := s.priced(name); err != nil {
+	if err := s.subagentPriced(name); err != nil {
 		return err
 	}
 	s.live.mu.Lock()
@@ -50,6 +56,47 @@ func (s *Session) SetSubagentModel(name string) error {
 		s.recordSubagentModel(context.Background(), name)
 	}
 	return nil
+}
+
+// sideUnits reports whether the session has a sub-agent default, and so
+// side units: with a catalogue, an entry marked default; without one, a
+// sub-agent model of its own (Options.SubagentModel, a record's). With
+// none, task is not offered and /model subagent has nothing to change.
+func (s *Session) sideUnits() bool {
+	if len(s.opts.Models) > 0 {
+		for _, e := range s.opts.Models {
+			if e.Default {
+				return true
+			}
+		}
+		return false
+	}
+	return s.SubagentModel() != ""
+}
+
+// subagentPriced is priced for the model a sub-agent name runs: an
+// entry of the catalogue by its name runs the entry's model id, any
+// other name is an id.
+func (s *Session) subagentPriced(name string) error {
+	for _, e := range s.opts.Models {
+		if e.Name == name {
+			return s.priced(e.Model)
+		}
+	}
+	return s.priced(name)
+}
+
+// noRoles is the error of a sub-agent model named by a role: there are
+// none, the entries (or a model id) are named instead.
+func (s *Session) noRoles(name string) error {
+	var names []string
+	for _, e := range s.opts.Models {
+		names = append(names, e.Name)
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("model %q: there are no roles; name a model id as the provider spells it", name)
+	}
+	return fmt.Errorf("model %q: there are no roles; name one of the entries %s, or a model id as the provider spells it", name, strings.Join(names, ", "))
 }
 
 // recordSubagentModel writes the sub-agent model in force from now
@@ -114,7 +161,7 @@ func (s *Session) resumedSubagentModel(sess *agentsession.Session, id string) er
 	if name == "" || name == s.SubagentModel() {
 		return nil
 	}
-	if err := s.priced(name); err != nil {
+	if err := s.subagentPriced(name); err != nil {
 		return fmt.Errorf("session %s's sub-agents were recorded on model %s: %w", id, name, err)
 	}
 	s.live.mu.Lock()

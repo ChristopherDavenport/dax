@@ -142,8 +142,12 @@ func confirmPolicy(t *testing.T) *policy.Settings {
 }
 
 // withAgents adds dax-agents to o, as --agents does, on the sub-agent
-// model sub (empty: the main model).
+// model sub (empty: the main model's name, which the sub-agent default
+// must name now: with none there are no side units).
 func withAgents(o Options, sub string) Options {
+	if sub == "" && o.SubagentModel == "" {
+		sub = o.Model
+	}
 	o.Extensions = append(slices.Clone(o.Extensions), agents.New(agents.Options{Model: sub}))
 	return o
 }
@@ -735,8 +739,9 @@ func (m *names) CreateStream(ctx context.Context, req openresponses.Request, sin
 func TestTheSubagentRunsItsOwnModel(t *testing.T) {
 	for _, tc := range []struct{ sub, want string }{{"deepseek/flash", "deepseek/flash"}, {"", "deepseek/pro"}} {
 		model := &names{scripted: scripted{calls: [][2]string{{"task", `{"input":"what is here?"}`}}}}
-		o := withAgents(options(t, model), tc.sub)
+		o := options(t, model)
 		o.Model = "deepseek/pro"
+		o = withAgents(o, tc.sub)
 		s, err := New(context.Background(), o)
 		if err != nil {
 			t.Fatal(err)

@@ -210,19 +210,21 @@ func (o Options) pick(ctx context.Context, env extension.Env, cfg agentturn.Conf
 }
 
 // onEntry is cfg on an entry's model: its think, when it sets one, in
-// place of the session's, and its effort in place of the one /think
-// fits.
+// place of the session's, and its effort in place of /think's, fitted
+// to the model as /think's is.
 func (o Options) onEntry(ctx context.Context, env extension.Env, cfg agentturn.Config, e ModelEntry, think bool) agentturn.Config {
 	if e.Think != nil {
 		think = *e.Think
 	}
 	cfg = call(ctx, env, cfg, e.Model, think)
 	if think && e.Effort != "" {
+		r := openresponses.ReasoningConfig{Summary: openresponses.ReasoningSummaryAuto}
 		if e.Effort == "max" {
-			cfg.Reasoning.SetExtendedEffort(e.Effort)
+			r.SetExtendedEffort(e.Effort)
 		} else {
-			cfg.Reasoning.Effort = openresponses.ReasoningEffort(e.Effort)
+			r.Effort = openresponses.ReasoningEffort(e.Effort)
 		}
+		cfg.Reasoning = env.Fit(ctx, e.Model, r)
 	}
 	return cfg
 }

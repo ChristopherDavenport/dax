@@ -549,6 +549,10 @@ func (e *sessionEnv) Reasoning(ctx context.Context, model string, think bool) op
 	return o.reasoningFor(ctx, model)
 }
 
+func (e *sessionEnv) Fit(ctx context.Context, model string, r openresponses.ReasoningConfig) openresponses.ReasoningConfig {
+	return e.s.opts.fit(ctx, model, r)
+}
+
 func (e *sessionEnv) ChildPolicy(name string) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 	if e.s.opts.Policy == nil {
 		return nil

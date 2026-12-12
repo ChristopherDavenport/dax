@@ -411,11 +411,13 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// executor starts, whose command must not get their credentials;
 	// what chooses them is the user's and the flags', which a project's
 	// layer, read only once the executor runs, cannot set.
-	// The sub-agents' own model, "" when it is only the main model's
-	// name: they then run the main model in force at each call, which
-	// /model changes, and nothing pins them to the one it started as.
+	// The sub-agents' own model, the sub-agent default. A subagent_model
+	// the user set (a config file, --subagent-model) is one even when it
+	// names the main model; the provider's own sub-agent name, when it
+	// is only the main model's, is not: with no default there are no
+	// side units, and task is not offered.
 	subagent := m.SubagentName
-	if subagent == m.Name {
+	if subagent == m.Name && settings.Sources["subagent_model"] == "default" {
 		subagent = ""
 	}
 	// With a catalogue its Default entry is the sub-agent default, and

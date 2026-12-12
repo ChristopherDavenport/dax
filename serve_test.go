@@ -138,7 +138,7 @@ func (s *served) attach() *tuiRig {
 	f := &attachFront{
 		hc:      s.hc,
 		name:    "dax",
-		exts:    []extension.Extension{coding.New(0), agents.New(agents.Options{})},
+		exts:    []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"})},
 		console: []console.Option{console.WithInput(pr), console.WithOutput(r.out), console.WithoutSignalHandler(), console.WithWindowSize(220, 50)},
 		out:     r.pre,
 	}
