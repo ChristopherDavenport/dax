@@ -12,7 +12,7 @@ import (
 
 // Summarizers are the summarizers of dax-coding's tools, for the line a
 // collapsed run of quiet calls shows: bash's commands by their first
-// words (`ran 3 commands: mkdir, cd, touch`), in place of the client's
+// words (`ran 3 commands: mkdir, go, touch`), a leading `cd DIR &&` passed over, in place of the client's
 // counts. It reads the calls alone and declines a run it cannot say
 // anything useful of. A read has none: its renderer is loud, so a read
 // is never in a run. dir is the workspace, for a summarizer that shows
@@ -40,10 +40,12 @@ var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./+:@~-]+$`)
 var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // firstWord is the program a command starts, from its first line, past
-// leading assignments; "" when the command is empty or starts with
-// anything but a plain word (a quote, a substitution, a subshell).
+// a leading `cd DIR &&` and leading assignments; "" when the command is
+// empty or starts with anything but a plain word (a quote, a
+// substitution, a subshell).
 func firstWord(cmd string) string {
 	first, _, _ := strings.Cut(strings.TrimSpace(cmd), "\n")
+	_, first = cdPrefix(first)
 	for _, w := range strings.Fields(first) {
 		if assignment.MatchString(w) {
 			continue

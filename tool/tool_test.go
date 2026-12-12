@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -99,6 +100,53 @@ func TestEdit(t *testing.T) {
 	}
 }
 
+func TestEditShowsTheLinesAroundItsChange(t *testing.T) {
+	var long strings.Builder
+	for i := 1; i <= 60; i++ {
+		fmt.Fprintf(&long, "l%d\n", i)
+	}
+	tests := []struct {
+		name, src, args, want string
+	}{
+		{"one line", "a\nb\nc\nd\ne\nf\ng\nh\n", `{"path":"f","old_string":"e","new_string":"E"}`,
+			"edited f: line 5\n     2\tb\n     3\tc\n     4\td\n     5\tE\n     6\tf\n     7\tg\n     8\th"},
+		{"several lines at the start", "a\nb\nc\n", `{"path":"f","old_string":"a\n","new_string":"x\ny\n"}`,
+			"edited f: lines 1-2\n     1\tx\n     2\ty\n     3\tb\n     4\tc"},
+		{"removed", "a\nb\nc\n", `{"path":"f","old_string":"b\n","new_string":""}`,
+			"edited f: removed text at line 2\n     1\ta\n     2\tc"},
+		{"no newline at the end", "a\nb", `{"path":"f","old_string":"b","new_string":"B"}`,
+			"edited f: line 2\n     1\ta\n     2\tB"},
+		{"emptied", "a", `{"path":"f","old_string":"a","new_string":""}`,
+			"edited f: removed text at line 1"},
+		{"cut", "x\n", `{"path":"f","old_string":"x\n","new_string":` + strconv.Quote(long.String()) + `}`,
+			"edited f: lines 1-60\n" + numbered(1, 40) + "\n... (20 more lines not shown; read from offset=41 to see them)"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "f"), []byte(tc.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := call(context.Background(), Edit(newWS(t, dir)), tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("got\n%s\nwant\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
+// numbered is lines lN from..to as read and edit number them.
+func numbered(from, to int) string {
+	var out []string
+	for i := from; i <= to; i++ {
+		out = append(out, fmt.Sprintf("%6d\tl%d", i, i))
+	}
+	return strings.Join(out, "\n")
+}
+
 func TestReadOffsetLimit(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "f"), []byte("one\ntwo\nthree\nfour\n"), 0o644)
@@ -106,7 +154,7 @@ func TestReadOffsetLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"2\ttwo", "3\tthree", "1 more lines; use offset=4"} {
+	for _, want := range []string{"2\ttwo", "3\tthree", "... (lines 2-3 of 4; use offset=4)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -114,6 +162,67 @@ func TestReadOffsetLimit(t *testing.T) {
 	if strings.Contains(out, "one") || strings.Contains(out, "four") {
 		t.Errorf("output has lines outside the window:\n%s", out)
 	}
+}
+
+func TestReadNotesAndTail(t *testing.T) {
+	dir := t.TempDir()
+	var ten strings.Builder
+	for i := 1; i <= 10; i++ {
+		fmt.Fprintf(&ten, "l%d\n", i)
+	}
+	os.WriteFile(filepath.Join(dir, "f"), []byte(ten.String()), 0o644)
+	os.WriteFile(filepath.Join(dir, "empty"), nil, 0o644)
+	ws := newWS(t, dir)
+	for _, tc := range []struct {
+		name, args string
+		want       string // the whole output, or the error
+		err        bool
+	}{
+		{name: "whole file has no note", args: `{"path":"f","limit":20}`,
+			want: lines(1, 10)},
+		{name: "cut by limit", args: `{"path":"f","limit":3}`,
+			want: lines(1, 3) + "... (lines 1-3 of 10; use offset=4)\n"},
+		{name: "offset to the end", args: `{"path":"f","offset":8}`,
+			want: lines(8, 10) + "... (lines 8-10 of 10)\n"},
+		{name: "tail", args: `{"path":"f","tail":3}`,
+			want: lines(8, 10) + "... (lines 8-10 of 10)\n"},
+		{name: "one line", args: `{"path":"f","offset":5,"limit":1}`,
+			want: lines(5, 5) + "... (line 5 of 10; use offset=6)\n"},
+		{name: "tail of the whole file", args: `{"path":"f","tail":30}`,
+			want: lines(1, 10)},
+		{name: "tail of an empty file", args: `{"path":"empty","tail":3}`,
+			want: "(file has 0 lines)"},
+		{name: "tail with offset", args: `{"path":"f","tail":3,"offset":2}`, err: true,
+			want: "tail returns the last lines of the file; leave out offset and limit with it"},
+		{name: "tail with limit", args: `{"path":"f","tail":3,"limit":2}`, err: true,
+			want: "tail returns the last lines of the file; leave out offset and limit with it"},
+		{name: "negative tail", args: `{"path":"f","tail":-1}`, err: true,
+			want: "tail must not be negative"},
+		{name: "tail in another case", args: `{"path":"f","Tail":3}`, err: true,
+			want: `argument "Tail" is "tail" in another case`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := call(context.Background(), Read(ws), tc.args)
+			if tc.err {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err = %v, want %q (output %q)", err, tc.want, out)
+				}
+				return
+			}
+			if err != nil || out != tc.want {
+				t.Fatalf("got %q, %v; want %q", out, err, tc.want)
+			}
+		})
+	}
+}
+
+// lines is what read writes for lines from to to of a file of lN.
+func lines(from, to int) string {
+	var b strings.Builder
+	for i := from; i <= to; i++ {
+		fmt.Fprintf(&b, "%6d\tl%d\n", i, i)
+	}
+	return b.String()
 }
 
 func TestSchemas(t *testing.T) {
@@ -125,11 +234,11 @@ func TestSchemas(t *testing.T) {
 		required []string
 		optional []string
 	}{
-		{Read(newWS(t, t.TempDir())), []string{"path"}, []string{"offset", "limit"}},
+		{Read(newWS(t, t.TempDir())), []string{"path"}, []string{"offset", "limit", "tail"}},
 		{Write(newWS(t, t.TempDir())), []string{"path", "content"}, nil},
 		{Edit(newWS(t, t.TempDir())), []string{"path", "old_string", "new_string"}, nil},
 		{Glob(newWS(t, t.TempDir())), []string{"pattern"}, []string{"path", "max_results"}},
-		{Grep(newWS(t, t.TempDir())), []string{"pattern"}, []string{"path", "include", "ignore_case", "max_results"}},
+		{Grep(newWS(t, t.TempDir())), []string{"pattern"}, []string{"path", "paths", "include", "exclude", "ignore_case", "context", "before", "after", "output_mode", "max_results"}},
 		{LS(newWS(t, t.TempDir())), nil, []string{"path"}},
 		{Bash(newWS(t, t.TempDir())), []string{"command"}, []string{"timeout_seconds"}},
 	} {

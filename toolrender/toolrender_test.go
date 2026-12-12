@@ -82,7 +82,9 @@ func TestRenderersDrawWhatTheToolsWrote(t *testing.T) {
 		body, expanded   []string // nil: the renderer declines
 	}{
 		{name: "read a range", tool: "read", args: `{"path":"a.go","offset":3,"limit":4}`,
-			head: "a.go:3-6", body: []string{"3  line 3", "4  line 4", "5  line 5", "6  line 6", "… (4 more lines; use offset=7)"}},
+			head: "a.go:3-6", body: []string{"3  line 3", "4  line 4", "5  line 5", "6  line 6", "… (lines 3-6 of 10; use offset=7)"}},
+		{name: "read the tail", tool: "read", args: `{"path":"a.go","tail":2}`,
+			head: "a.go:9-10", body: []string{" 9  line 9", "10  line 10", "… (lines 9-10 of 10)"}},
 		{name: "read a whole file", tool: "read", args: `{"path":"sub/b.go"}`,
 			head: "sub/b.go", body: []string{"· whole file, 3 lines"}},
 		{name: "read past the end", tool: "read", args: `{"path":"a.go","offset":40}`,
@@ -90,8 +92,12 @@ func TestRenderersDrawWhatTheToolsWrote(t *testing.T) {
 		{name: "write", tool: "write", args: `{"path":"new.go","content":"a\nb\n"}`,
 			head: "new.go (2 lines)", body: []string{"+ a", "+ b"}, expanded: []string{"+ a", "+ b"}},
 		{name: "edit", tool: "edit", args: `{"path":"a.go","old_string":"line 3\nline 4","new_string":"line 3\nLINE 4\nline 4b"}`,
-			head: "a.go +2 −1", body: []string{"  line 3", "- line 4", "+ LINE 4", "+ line 4b"},
+			head: "a.go:3-5 +2 −1", body: []string{"  line 3", "- line 4", "+ LINE 4", "+ line 4b"},
 			expanded: []string{"  line 3", "- line 4", "+ LINE 4", "+ line 4b"}},
+		{name: "edit of one line", tool: "edit", args: `{"path":"a.go","old_string":"line 7","new_string":"LINE 7"}`,
+			head: "a.go:7 +1 −1", body: []string{"- line 7", "+ LINE 7"}, expanded: []string{"- line 7", "+ LINE 7"}},
+		{name: "edit that removes", tool: "edit", args: `{"path":"a.go","old_string":"line 7\n","new_string":""}`,
+			head: "a.go:7 +0 −1", body: []string{"- line 7"}, expanded: []string{"- line 7"}},
 		{name: "edit that misses", tool: "edit", args: `{"path":"a.go","old_string":"nope","new_string":"yes"}`,
 			head: "a.go +1 −1", body: []string{"old_string not found in file"},
 			expanded: []string{"old_string not found in file", "- nope", "+ yes"}},
@@ -109,6 +115,22 @@ func TestRenderersDrawWhatTheToolsWrote(t *testing.T) {
 			head: "/steer/ (*.go, -i)", body: []string{"· 1 match in 1 file"}},
 		{name: "grep that finds nothing", tool: "grep", args: `{"pattern":"zebra"}`,
 			head: "/zebra/", body: []string{"· no matches"}},
+		{name: "grep with a bar that finds nothing", tool: "grep", args: `{"pattern":"zebra\\|yak"}`,
+			head: `/zebra\|yak/`, body: []string{"· no matches"}},
+		{name: "grep in several paths", tool: "grep", args: `{"pattern":"steer","path":"sub","paths":["a.go"],"ignore_case":true}`,
+			head: "/steer/ in sub, a.go (-i)", body: []string{"· 2 matches in 2 files"}},
+		{name: "grep in paths alone", tool: "grep", args: `{"pattern":"line 1$","paths":["a.go"]}`,
+			head: "/line 1$/ in a.go", body: []string{"· 1 match in 1 file"}},
+		{name: "grep excluding", tool: "grep", args: `{"pattern":"[Ss]teer","exclude":"*.txt"}`,
+			head: "/[Ss]teer/ (not *.txt)", body: []string{"· 1 match in 1 file"}},
+		{name: "grep for files", tool: "grep", args: `{"pattern":"line|Steer","output_mode":"files"}`,
+			head: "/line|Steer/ (files)", body: []string{"· 2 files"}},
+		{name: "grep for counts", tool: "grep", args: `{"pattern":"line [1-3]$|steer","output_mode":"count"}`,
+			head: "/line [1-3]$|steer/ (count)", body: []string{"· 4 matches in 2 files"}},
+		{name: "grep with context", tool: "grep", args: `{"pattern":"line [37]$","context":1}`,
+			head: "/line [37]$/ (-C 1)", body: []string{"· 2 matches in 1 file"}},
+		{name: "grep with lines before", tool: "grep", args: `{"pattern":"line 5$","before":2,"after":0}`,
+			head: "/line 5$/ (-B 2)", body: []string{"· 1 match in 1 file"}},
 		{name: "grep with a bad pattern", tool: "grep", args: `{"pattern":"("}`,
 			head: "/(/", body: []string{"bad pattern: error parsing regexp: missing closing ): `(`"},
 			expanded: []string{"bad pattern: error parsing regexp: missing closing ): `(`"}},
@@ -116,6 +138,14 @@ func TestRenderersDrawWhatTheToolsWrote(t *testing.T) {
 			head: ".", body: []string{"· 2 entries"}},
 		{name: "ls a directory", tool: "ls", args: `{"path":"sub"}`,
 			head: "sub", body: []string{"· 2 entries"}},
+		{name: "ls several directories", tool: "ls", args: `{"path":"sub","paths":["."]}`,
+			head: "sub, .", body: []string{"· 4 entries in 2 directories"}},
+		{name: "ls paths alone", tool: "ls", args: `{"paths":["sub"]}`,
+			head: "sub", body: []string{"· 2 entries"}},
+		{name: "ls with a pattern", tool: "ls", args: `{"pattern":"*.go"}`,
+			head: ". (*.go)", body: []string{"· 1 entry"}},
+		{name: "ls with a pattern nothing matches", tool: "ls", args: `{"path":"sub","pattern":"*.md"}`,
+			head: "sub (*.md)", body: []string{"· 0 entries"}},
 		{name: "bash", tool: "bash", args: `{"command":"echo hi"}`,
 			head: "$ echo hi", body: []string{"· 1 line (ctrl+o)"}, expanded: []string{"hi", "exit 0"}},
 		{name: "bash that prints nothing", tool: "bash", args: `{"command":"true"}`,
@@ -168,6 +198,9 @@ func TestAHeadNamesThePathWhileTheArgumentsStream(t *testing.T) {
 	}
 	if got := head(rs["read"], view.Call{Name: "read", Args: `{"pa`, State: view.CallOpen}); got != "(declined)" {
 		t.Errorf("read streaming: %q", got)
+	}
+	if got := head(rs["read"], view.Call{Name: "read", Args: `{"path":"a.go","tail":20}`, State: view.CallRunning}); got != "a.go tail 20" {
+		t.Errorf("read of a tail, running: %q", got)
 	}
 }
 
@@ -454,6 +487,29 @@ func TestThePlanIsDrawnWholeWhileItWaits(t *testing.T) {
 	}
 }
 
+// A bash line names the command after a leading cd, and the directory
+// apart, relative to the workspace when inside it.
+func TestBashHeadNamesTheCommandAfterItsCd(t *testing.T) {
+	r := Renderers("/work")["bash"]
+	for _, tc := range []struct{ cmd, want string }{
+		{"cd /work/agentkit && go test ./...", "$ go test ./... (in agentkit)"},
+		{"cd agentkit; make check", "$ make check (in agentkit)"},
+		{"cd /tmp && ls", "$ ls (in /tmp)"},
+		{`cd "/work/my dir" && ls`, "$ ls (in my dir)"},
+		{"cd a && cd b && git status", "$ git status (in a/b)"},
+		{"cd a && go vet\ngo test", "$ go vet (in a) (+1 lines)"},
+		{"cd x", "$ cd x"},
+		{"cd $(pwd) && ls", "$ cd $(pwd) && ls"},
+		{"cd x || exit 1", "$ cd x || exit 1"},
+		{"go test ./...", "$ go test ./..."},
+	} {
+		a, _ := json.Marshal(map[string]string{"command": tc.cmd})
+		if got := head(r, view.Call{Name: "bash", Args: string(a)}); got != tc.want {
+			t.Errorf("%q: head %q, want %q", tc.cmd, got, tc.want)
+		}
+	}
+}
+
 // A bare renderer's head stands in for the tool's name, so it must say
 // what the tool is by itself, and decline a call it was not written for.
 func TestBashAndBackgroundHeadsStandInForTheName(t *testing.T) {
@@ -490,8 +546,8 @@ func TestAShortReadShowsItsLinesAndALongOneACount(t *testing.T) {
 		}
 		return out
 	}
-	c := view.Call{Name: "read", Args: `{"path":"a.go","offset":98,"limit":3}`, State: view.CallEnded, Output: output(98, 100) + "... (40 more lines; use offset=101)\n"}
-	want := []string{" 98      x := 98", " 99      x := 99", "100      x := 100", "… (40 more lines; use offset=101)"}
+	c := view.Call{Name: "read", Args: `{"path":"a.go","offset":98,"limit":3}`, State: view.CallEnded, Output: output(98, 100) + "... (lines 98-100 of 140; use offset=101)\n"}
+	want := []string{" 98      x := 98", " 99      x := 99", "100      x := 100", "… (lines 98-100 of 140; use offset=101)"}
 	if got := drawn(rs["read"].Body(c, false)); !slices.Equal(got, want) {
 		t.Errorf("short = %q, want %q", got, want)
 	}
@@ -529,11 +585,11 @@ func TestAShortReadShowsItsLinesAndALongOneACount(t *testing.T) {
 	if got := drawn(rs["read"].Body(c, false)); !slices.Equal(got, []string{"· whole file, 30 lines"}) || head(rs["read"], c) != "a.go" {
 		t.Errorf("whole file = %q", got)
 	}
-	c.Args, c.Output = `{"path":"a.go","limit":30}`, output(1, 30)+"... (40 more lines; use offset=31)\n"
+	c.Args, c.Output = `{"path":"a.go","limit":30}`, output(1, 30)+"... (lines 1-30 of 70; use offset=31)\n"
 	if got := head(rs["read"], c); got != "a.go:1-30" {
 		t.Errorf("cut from the top: head = %q, want the lines it read", got)
 	}
-	if got := drawn(rs["read"].Body(c, false)); !slices.Equal(got, []string{"· 30 lines (40 more lines; use offset=31)"}) {
+	if got := drawn(rs["read"].Body(c, false)); !slices.Equal(got, []string{"· 30 lines (lines 1-30 of 70; use offset=31)"}) {
 		t.Errorf("cut from the top = %q", got)
 	}
 	// An empty file is a count, and expanded the client shows the output.
@@ -584,7 +640,7 @@ func TestCodeLinesNameTheirFile(t *testing.T) {
 	for name, c := range map[string]view.Call{
 		"edit":  {Name: "edit", Args: `{"path":"/work/cmd/main.go","old_string":"a := 1","new_string":"a := 2"}`, State: view.CallEnded, Output: "edited cmd/main.go"},
 		"write": {Name: "write", Args: `{"path":"cmd/main.go","content":"package main\n"}`, State: view.CallEnded, Output: "wrote 13 bytes to cmd/main.go"},
-		"read":  {Name: "read", Args: `{"path":"cmd/main.go","offset":4,"limit":1}`, State: view.CallEnded, Output: "     4\tfunc main() {}\n... (3 more lines; use offset=5)\n"},
+		"read":  {Name: "read", Args: `{"path":"cmd/main.go","offset":4,"limit":1}`, State: view.CallEnded, Output: "     4\tfunc main() {}\n... (line 4 of 7; use offset=5)\n"},
 	} {
 		for _, expanded := range []bool{false, true} {
 			body, ok := rs[name].Body(c, expanded)

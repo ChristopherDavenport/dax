@@ -22,9 +22,10 @@ const (
 
 // ReadArgs are the arguments of the read tool.
 type ReadArgs struct {
-	Path   string `json:"path" desc:"File path, relative to the workspace or absolute inside it"`
+	Path   string `json:"path" desc:"File path, relative to the workspace root or absolute inside it"`
 	Offset int    `json:"offset,omitempty" desc:"1-based line to start at (default 1)"`
 	Limit  int    `json:"limit,omitempty" desc:"Maximum lines to return (default 2000)"`
+	Tail   int    `json:"tail,omitempty" desc:"Return the last tail lines of the file instead (at most 2000); not with offset or limit"`
 	// Stamp is the stamp of the facts the policy decided this call on
 	// (dax sets it); the tool runs only if they still hold.
 	Stamp string `json:"dax_stamp,omitempty" desc:"Set by dax; leave it out"`
@@ -69,7 +70,7 @@ func Read(ws *Files, opts ...ReadOption) agenttool.Tool {
 
 func readTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.Tool {
 	limitBytes := readCap(opts)
-	return agenttool.New("read", "Read a file. Returns numbered lines. Use offset and limit for large files; only the first "+fmt.Sprint(limitBytes>>10)+" KiB of a file can be read, so use grep to find a line in a larger one. An image (PNG, JPEG, GIF or WebP, up to "+fmt.Sprint(MaxImageBytes>>20)+" MiB) is returned as the image, for a model that takes images.",
+	return agenttool.New("read", "Read a file. Returns numbered lines, at most limit lines (default 2000) or "+fmt.Sprint(maxReadBytes>>10)+" KiB in one call; tail returns the last lines instead. When it returns part of a file, a note at the end gives the lines returned, the file's line count and the offset to continue at. Use this, not cat, sed -n, head or tail in bash; to read several files, call read several times in one response. Only the first "+fmt.Sprint(limitBytes>>10)+" KiB of a file can be read; use grep to find a line in a larger one. An image (PNG, JPEG, GIF or WebP, up to "+fmt.Sprint(MaxImageBytes>>20)+" MiB) is returned as the image, for a model that takes images.",
 		func(_ context.Context, in ReadArgs) (agenttool.Result, error) {
 			text := func(s string, err error) (agenttool.Result, error) {
 				return agenttool.Result{Output: openresponses.FunctionCallOutputData{Text: s}}, err
@@ -89,11 +90,23 @@ func readTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.T
 				}
 				// Not the image its name says: read as text.
 			}
+			if in.Tail < 0 {
+				return text("", errors.New("tail must not be negative"))
+			}
+			if in.Tail > 0 && (in.Offset > 0 || in.Limit > 0) {
+				return text("", errors.New("tail returns the last lines of the file; leave out offset and limit with it"))
+			}
 			f, _, size, err := ws.openRegular(in.Path)
 			if err != nil {
 				return text("", err)
 			}
 			defer f.Close()
+			if in.Tail > 0 {
+				if size > limitBytes {
+					return text(fmt.Sprintf("(tail reads the last lines, but read scans only the first %d bytes of this %d-byte file; use grep to find a line)", limitBytes, size), nil)
+				}
+				return text(readTail(bufio.NewReaderSize(f, 64<<10), min(in.Tail, defaultReadLines)), nil)
+			}
 			start := max(in.Offset, 1)
 			limit := in.Limit
 			if limit <= 0 {
@@ -126,14 +139,61 @@ func readTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.T
 			case shown == 0:
 				return text(fmt.Sprintf("(offset %d is beyond the first %d bytes of this %d-byte file, which is all read will scan; use grep to find a line)", start, limitBytes, size), nil)
 			}
-			if full {
-				fmt.Fprintf(&b, "... (%d more lines; use offset=%d)\n", n-(start-1)-shown, start+shown)
+			// Part of the file: the lines shown and how many it has, or
+			// has in what read scanned.
+			of := fmt.Sprint(n)
+			if capped {
+				of = fmt.Sprintf("the first %d", n)
+			}
+			switch {
+			case full:
+				fmt.Fprintf(&b, "... (%s of %s; use offset=%d)\n", lineSpan(start, start+shown-1), of, start+shown)
+			case start > 1:
+				fmt.Fprintf(&b, "... (%s of %s)\n", lineSpan(start, start+shown-1), of)
 			}
 			if capped {
 				fmt.Fprintf(&b, "... (stopped after the first %d of %d bytes; use grep to find a line later in the file)\n", limitBytes, size)
 			}
 			return text(truncate(b.String(), maxReadBytes+maxLineBytes), nil)
 		}, claim)
+}
+
+// lineSpan names lines from to to: "lines 3-6", or "line 3".
+func lineSpan(from, to int) string {
+	if from == to {
+		return fmt.Sprintf("line %d", from)
+	}
+	return fmt.Sprintf("lines %d-%d", from, to)
+}
+
+// readTail is the last n lines br holds, numbered, as many of them as
+// fit in read's output, and a note of the lines shown and the file's
+// count when that is not the whole file. It holds only those lines.
+func readTail(br *bufio.Reader, n int) string {
+	var held []string // numbered lines, the last ones read
+	bytes, total := 0, 0
+	for {
+		line, ok := readLine(br)
+		if !ok {
+			break
+		}
+		total++
+		l := fmt.Sprintf("%6d\t%s\n", total, line)
+		held = append(held, l)
+		bytes += len(l)
+		for len(held) > n || len(held) > 1 && bytes > maxReadBytes {
+			bytes -= len(held[0])
+			held = held[1:]
+		}
+	}
+	if total == 0 {
+		return "(file has 0 lines)"
+	}
+	out := strings.Join(held, "")
+	if first := total - len(held) + 1; first > 1 {
+		out += fmt.Sprintf("... (%s of %d)\n", lineSpan(first, total), total)
+	}
+	return truncate(out, maxReadBytes+maxLineBytes)
 }
 
 // MaxImageBytes is the largest image read returns as one: about what a
@@ -226,7 +286,7 @@ func readLine(br *bufio.Reader) (string, bool) {
 
 // WriteArgs are the arguments of the write tool.
 type WriteArgs struct {
-	Path    string `json:"path" desc:"File path"`
+	Path    string `json:"path" desc:"File path, relative to the workspace root or absolute inside it"`
 	Content string `json:"content" desc:"Full file content"`
 	// Stamp is the stamp of the facts the policy decided this call on
 	// (dax sets it); the tool runs only if they still hold.
@@ -256,7 +316,7 @@ func writeTool(ws *Files, claim agenttool.Option) agenttool.Tool {
 
 // EditArgs are the arguments of the edit tool.
 type EditArgs struct {
-	Path string `json:"path" desc:"File path"`
+	Path string `json:"path" desc:"File path, relative to the workspace root or absolute inside it"`
 	Old  string `json:"old_string" desc:"Exact text to find"`
 	New  string `json:"new_string" desc:"Replacement text"`
 	// Stamp is the stamp of the facts the policy decided this call on
@@ -271,7 +331,7 @@ func Edit(ws *Files, opts ...ReadOption) agenttool.Tool {
 
 func editTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.Tool {
 	limitBytes := readCap(opts)
-	return agenttool.New("edit", "Replace old_string with new_string in a file. old_string must appear exactly once; include enough surrounding lines to make it unique.",
+	return agenttool.New("edit", "Replace old_string with new_string in a file. old_string must appear exactly once; include enough surrounding lines to make it unique. Returns the changed lines with "+fmt.Sprint(editContext)+" lines around them, numbered as read numbers them, so there is no need to read the file again to check the edit.",
 		func(_ context.Context, in EditArgs) (string, error) {
 			if err := ws.checkTouched("edit", "", in.Path, in.Stamp); err != nil {
 				return "", err
@@ -293,11 +353,60 @@ func editTool(ws *Files, claim agenttool.Option, opts ...ReadOption) agenttool.T
 			default:
 				return "", fmt.Errorf("old_string matches %d times; add context to make it unique", n)
 			}
-			out := strings.Replace(src, in.Old, in.New, 1)
+			at := strings.Index(src, in.Old)
+			out := src[:at] + in.New + src[at+len(in.Old):]
 			rel, err := ws.writeFile(in.Path, []byte(out), false)
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("edited %s", rel), nil
+			return editedLines(rel, out, at, len(in.New)), nil
 		}, claim)
+}
+
+// editContext is how many lines edit shows before and after the lines
+// it changed, and editMaxLines how many lines it shows in all.
+const (
+	editContext  = 3
+	editMaxLines = 40
+)
+
+// editedLines is edit's result for the file rel, now src, whose bytes
+// at..at+n are the new text: a line naming the file and the lines the
+// new text is on, then those lines with editContext lines around them,
+// numbered as read numbers them, at most editMaxLines of them.
+func editedLines(rel, src string, at, n int) string {
+	first := strings.Count(src[:at], "\n") + 1
+	last := first
+	if n > 0 {
+		last = first + strings.Count(strings.TrimSuffix(src[at:at+n], "\n"), "\n")
+	}
+	lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
+	if src == "" {
+		lines = nil
+	}
+	var b strings.Builder
+	switch {
+	case n == 0:
+		fmt.Fprintf(&b, "edited %s: removed text at line %d\n", rel, first)
+	case first == last:
+		fmt.Fprintf(&b, "edited %s: line %d\n", rel, first)
+	default:
+		fmt.Fprintf(&b, "edited %s: lines %d-%d\n", rel, first, last)
+	}
+	from, to := max(first-editContext, 1), min(last+editContext, len(lines))
+	cut := to - from + 1 - editMaxLines
+	if cut > 0 {
+		to -= cut
+	}
+	for i := from; i <= to; i++ {
+		line := lines[i-1]
+		if len(line) > maxLineBytes {
+			line = line[:maxLineBytes] + "... [line truncated]"
+		}
+		fmt.Fprintf(&b, "%6d\t%s\n", i, line)
+	}
+	if cut > 0 {
+		fmt.Fprintf(&b, "... (%d more lines not shown; read from offset=%d to see them)\n", cut, to+1)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
 }

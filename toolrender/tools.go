@@ -43,6 +43,8 @@ func (r readRenderer) Head(c view.Call) (toolview.Line, bool) {
 	}
 	from, n := a.num("offset"), a.num("limit")
 	switch {
+	case a.num("tail") > 0:
+		head = append(head, toolview.S(toolview.Dim, fmt.Sprintf(" tail %d", a.num("tail"))))
 	case from > 0 && n > 0:
 		head = append(head, toolview.S(toolview.Dim, fmt.Sprintf(":%d-%d", from, from+n-1)))
 	case from > 0:
@@ -97,7 +99,7 @@ func (r readRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 				shown = append(shown, [2]string{strings.TrimSpace(num), text})
 			}
 		case strings.HasPrefix(l, "... ("):
-			// "... (312 more lines; use offset=81)" or the byte cap.
+			// "... (lines 1-80 of 392; use offset=81)" or the byte cap.
 			note = " " + strings.TrimPrefix(l, "... ")
 		case strings.HasPrefix(l, "("):
 			// "(file has 12 lines; offset 40 is past the end)"
@@ -211,6 +213,9 @@ func (r editRenderer) Head(c view.Call) (toolview.Line, bool) {
 		return nil, false
 	}
 	head := toolview.Line{toolview.S(toolview.Emphasis, r.show(a.str("path")))}
+	if at := editedAt(c); at != "" {
+		head = append(head, toolview.S(toolview.Dim, ":"+at))
+	}
 	if a.complete {
 		added, removed := counts(diff(lines(a.str("old_string")), lines(a.str("new_string"))))
 		head = append(head,
@@ -222,9 +227,28 @@ func (r editRenderer) Head(c view.Call) (toolview.Line, bool) {
 	return head, true
 }
 
-// Loud keeps an edit on the screen, and so its diff: its output, "edited
-// x.go", is one line, and the client would fold it away with the calls
-// that say nothing.
+// editedAtRE finds, in the first line of an edit's output, the lines
+// the new text is on: "edited x.go: lines 3-5", "...: line 3" or
+// "...: removed text at line 3".
+var editedAtRE = regexp.MustCompile(`^edited .*: (?:lines? |removed text at line )(\d+(?:-\d+)?)$`)
+
+// editedAt is the line or lines an ended edit's new text is on, as its
+// output names them, or "" when it does not (an output of an older dax
+// says only "edited x.go").
+func editedAt(c view.Call) string {
+	if c.State != view.CallEnded {
+		return ""
+	}
+	first, _, _ := strings.Cut(c.Output, "\n")
+	if m := editedAtRE.FindStringSubmatch(first); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// Loud keeps an edit on the screen, and so its diff: the client would
+// fold it away with the calls that say little. The diff is drawn from
+// the arguments; the numbered lines of the output are the model's.
 func (editRenderer) Loud() bool { return true }
 
 func (r editRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
@@ -276,15 +300,41 @@ func (r grepRenderer) Head(c view.Call) (toolview.Line, bool) {
 		return nil, false
 	}
 	head := toolview.Line{toolview.S(toolview.Emphasis, "/"+a.str("pattern")+"/")}
+	var where []string
 	if p := a.str("path"); p != "" && p != "." {
-		head = append(head, toolview.S(toolview.Dim, " in "), toolview.S(toolview.Plain, r.show(p)))
+		where = append(where, r.show(p))
+	}
+	// With path left out, the tool searches paths alone.
+	for _, p := range strs(a, "paths") {
+		where = append(where, r.show(p))
+	}
+	if len(where) > 0 {
+		head = append(head, toolview.S(toolview.Dim, " in "), toolview.S(toolview.Plain, strings.Join(where, ", ")))
 	}
 	var how []string
 	if inc := a.str("include"); inc != "" {
 		how = append(how, inc)
 	}
+	if exc := a.str("exclude"); exc != "" {
+		how = append(how, "not "+exc)
+	}
 	if a.flag("ignore_case") {
 		how = append(how, "-i")
+	}
+	if m := a.str("output_mode"); m != "" && m != "content" {
+		how = append(how, m)
+	}
+	before, after := grepContext(a)
+	switch {
+	case before > 0 && before == after:
+		how = append(how, fmt.Sprintf("-C %d", before))
+	default:
+		if before > 0 {
+			how = append(how, fmt.Sprintf("-B %d", before))
+		}
+		if after > 0 {
+			how = append(how, fmt.Sprintf("-A %d", after))
+		}
 	}
 	if len(how) > 0 {
 		head = append(head, toolview.S(toolview.Dim, " ("+strings.Join(how, ", ")+")"))
@@ -292,16 +342,63 @@ func (r grepRenderer) Head(c view.Call) (toolview.Line, bool) {
 	return head, true
 }
 
-// match is a line grep wrote: a path, a line number and the text.
-var match = regexp.MustCompile(`^(.+?):\d+:`)
+// grepContext is the lines a grep asked for before and after each
+// match: context, with before and after over it, as the tool takes them.
+func grepContext(a args) (before, after int) {
+	before, after = a.num("context"), a.num("context")
+	if _, ok := a.fields["before"]; ok {
+		before = a.num("before")
+	}
+	if _, ok := a.fields["after"]; ok {
+		after = a.num("after")
+	}
+	return before, after
+}
+
+// match is a line grep wrote: a path, a line number and the text;
+// contextLine is a line around one: path-N-text.
+var (
+	match       = regexp.MustCompile(`^(.+?):\d+:`)
+	contextLine = regexp.MustCompile(`^(.+?)-\d+-`)
+	countLine   = regexp.MustCompile(`^(.+):(\d+)$`)
+)
 
 func (r grepRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if _, failed := failure(c); !failed && c.State == view.CallEnded && !expanded &&
+		strings.HasPrefix(strings.TrimSpace(c.Output), "(no matches") {
+		// "(no matches)", or with a hint on the pattern after it.
+		return []toolview.Line{dim("· no matches")}, true
+	}
+	a := parseArgs(c.Args)
+	before, after := grepContext(a)
 	return counted(c, expanded, "(no matches)", "no matches", func(ls []string) string {
 		files := map[string]bool{}
 		n := 0
-		for _, l := range ls {
-			if m := match.FindStringSubmatch(l); m != nil {
-				files[m[1]] = true
+		switch a.str("output_mode") {
+		case "files":
+			return plural(len(ls), "file", "files")
+		case "count":
+			for _, l := range ls {
+				if m := countLine.FindStringSubmatch(l); m != nil {
+					k, _ := strconv.Atoi(m[2])
+					files[m[1]] = true
+					n += k
+				}
+			}
+		default:
+			for _, l := range ls {
+				m := match.FindStringSubmatchIndex(l)
+				if m == nil {
+					continue
+				}
+				// With context asked for, a line is a context line when
+				// its -N- comes before any :N:.
+				if before+after > 0 {
+					if cl := contextLine.FindStringSubmatchIndex(l); cl != nil && cl[1] <= m[1] {
+						continue
+					}
+				}
+				files[l[m[2]:m[3]]] = true
 				n++
 			}
 		}
@@ -309,7 +406,8 @@ func (r grepRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	})
 }
 
-// lsRenderer shows an ls as its directory, and what it holds as a count.
+// lsRenderer shows an ls as its directories and pattern, and what they
+// hold as a count.
 type lsRenderer struct{ paths }
 
 func (r lsRenderer) Head(c view.Call) (toolview.Line, bool) {
@@ -320,17 +418,45 @@ func (r lsRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if !a.complete {
 		return nil, false
 	}
-	return toolview.Line{toolview.S(toolview.Emphasis, r.show(a.str("path")))}, true
+	var where []string
+	if p := a.str("path"); p != "" || len(strs(a, "paths")) == 0 {
+		where = append(where, r.show(p))
+	}
+	for _, p := range strs(a, "paths") {
+		where = append(where, r.show(p))
+	}
+	head := toolview.Line{toolview.S(toolview.Emphasis, strings.Join(where, ", "))}
+	if pat := a.str("pattern"); pat != "" {
+		head = append(head, toolview.S(toolview.Dim, " ("+pat+")"))
+	}
+	return head, true
 }
 
 func (r lsRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	return counted(c, expanded, "(empty)", "empty", func(ls []string) string {
-		return plural(len(ls), "entry", "entries")
+		entries, dirs := 0, 0
+		for _, l := range ls {
+			switch {
+			case strings.HasSuffix(l, "/:"):
+				dirs++
+			case l == "", l == "(empty)", strings.HasPrefix(l, "(no entries match "):
+			default:
+				entries++
+			}
+		}
+		if dirs > 1 {
+			return plural(entries, "entry", "entries") + " in " + plural(dirs, "directory", "directories")
+		}
+		return plural(entries, "entry", "entries")
 	})
 }
 
-// stopped is the note glob and grep end on when they hit their limit.
-var stopped = regexp.MustCompile(`^\.\.\. \(stopped at (\d+) `)
+// stopped is the note glob and grep end on when they hit their limit,
+// and filled the one grep ends on when its output reached its cap.
+var (
+	stopped = regexp.MustCompile(`^\.\.\. \(stopped at (\d+) `)
+	filled  = regexp.MustCompile(`^\.\.\. \(stopped after (\d+) KiB `)
+)
 
 // counted is the body of a search: the failure, or, ended and collapsed,
 // none (the tool's text for nothing found) as the word for it, or what
@@ -351,6 +477,8 @@ func counted(c view.Call, expanded bool, nothing, none string, count func([]stri
 	if n := len(ls); n > 0 {
 		if m := stopped.FindStringSubmatch(ls[n-1]); m != nil {
 			ls, note = ls[:n-1], " (stopped at "+m[1]+")"
+		} else if m := filled.FindStringSubmatch(ls[n-1]); m != nil {
+			ls, note = ls[:n-1], " (stopped at "+m[1]+" KiB)"
 		}
 		if n := len(ls); n > 0 && ls[n-1] == "" {
 			ls = ls[:n-1]
@@ -363,20 +491,24 @@ func counted(c view.Call, expanded bool, nothing, none string, count func([]stri
 
 // bashRenderer shows a command as the command, and what it printed as a
 // count when it succeeded and its last lines when it failed.
-type bashRenderer struct{}
+type bashRenderer struct{ paths }
 
 // Bare makes the head `$ <command>` stand in for the tool's name on the
 // collapsed line, so a call reads `○ $ ls` and not `○ bash $ ls`.
 func (bashRenderer) Bare() bool { return true }
 
-func (bashRenderer) Head(c view.Call) (toolview.Line, bool) {
+func (r bashRenderer) Head(c view.Call) (toolview.Line, bool) {
 	a := parseArgs(c.Args)
 	cmd := a.str("command")
 	if !fits(c.Schema, "command", "timeout_seconds") || strings.TrimSpace(cmd) == "" {
 		return nil, false
 	}
 	ls := lines(strings.TrimSpace(cmd))
-	head := toolview.Line{toolview.S(toolview.Dim, "$ "), toolview.S(toolview.Emphasis, ls[0])}
+	dir, first := cdPrefix(ls[0])
+	head := toolview.Line{toolview.S(toolview.Dim, "$ "), toolview.S(toolview.Emphasis, first)}
+	if dir != "" {
+		head = append(head, toolview.S(toolview.Dim, " (in "+r.show(dir)+")"))
+	}
 	if len(ls) > 1 {
 		head = append(head, toolview.S(toolview.Dim, fmt.Sprintf(" (+%d lines)", len(ls)-1)))
 	}
@@ -384,6 +516,32 @@ func (bashRenderer) Head(c view.Call) (toolview.Line, bool) {
 		head = append(head, toolview.S(toolview.Dim, fmt.Sprintf(" (timeout %ds)", t)))
 	}
 	return head, true
+}
+
+// leadingCd is a command line's leading `cd DIR &&` or `cd DIR;`, DIR
+// a plain word or one quoted whole, and what follows it.
+var leadingCd = regexp.MustCompile(`^cd\s+("[^"$` + "`" + `\\]+"|'[^']+'|[A-Za-z0-9_./+:@~-]+)\s*(?:&&|;)\s*(\S.*)$`)
+
+// cdPrefix splits a command line that starts by changing directory,
+// `cd DIR && go test ./...`, into the directory, unquoted, and the rest,
+// so a line can name the command it runs rather than cd. After several
+// such cds dir is the last. dir is "" when line starts with none.
+func cdPrefix(line string) (dir, rest string) {
+	rest = strings.TrimSpace(line)
+	for {
+		m := leadingCd.FindStringSubmatch(rest)
+		if m == nil {
+			return dir, rest
+		}
+		d := m[1]
+		if len(d) >= 2 && (d[0] == '"' || d[0] == '\'') {
+			d = d[1 : len(d)-1]
+		}
+		if dir != "" && !strings.HasPrefix(d, "/") && !strings.HasPrefix(d, "~") {
+			d = dir + "/" + d
+		}
+		dir, rest = d, m[2]
+	}
 }
 
 // status is the last line bash writes: "[exit N]" or "[killed after D]".

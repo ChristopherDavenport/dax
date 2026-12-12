@@ -60,6 +60,11 @@ func TestAFileToolRunsOnlyOnTheFactsItWasAllowedOn(t *testing.T) {
 				t.Errorf("grep = %q", out)
 			}
 		}},
+		{"grep paths", func(f *Files) agenttool.Tool { return Grep(f) }, `{"pattern":"notes","path":".","paths":["notes.txt"]}`, func(t *testing.T, _, out string) {
+			if !strings.Contains(out, "notes") {
+				t.Errorf("grep = %q", out)
+			}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()

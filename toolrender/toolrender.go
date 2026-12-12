@@ -47,7 +47,7 @@ func Renderers(dir string) toolview.Renderers {
 		"glob":  globRenderer{p},
 		"grep":  grepRenderer{p},
 		"ls":    lsRenderer{p},
-		"bash":  bashRenderer{},
+		"bash":  bashRenderer{p},
 		// background start shows its command as bash does.
 		"background": backgroundRenderer{},
 	}
