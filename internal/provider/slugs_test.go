@@ -13,12 +13,13 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 )
 
-// A provider's own API (Ollama, OpenAI, OpenRouter) refuses an item
-// under another provider's slug, such as the Claude adapter's redacted
-// thinking a conversation kept from before /model moved it, so the
-// client leaves those out (openresponses extensions.md section 1.6). An
-// openresponses server may be a proxy over the Claude adapter that
-// needs them back, so it is sent everything.
+// A provider's own API (Ollama, OpenAI, OpenRouter) refuses another
+// issuer's record, such as the Claude adapter's redacted thinking a
+// conversation kept from before /model moved it, which that adapter
+// stamped with its issuer, so the client leaves those out
+// (openresponses extensions.md section 1.6). An openresponses server
+// may be a proxy over the Claude adapter that needs them back, so it is
+// sent everything.
 func TestProviderItemsAreLeftOutForAProvidersOwnAPI(t *testing.T) {
 	for _, tc := range []struct {
 		provider string
@@ -42,7 +43,7 @@ func TestProviderItemsAreLeftOutForAProvidersOwnAPI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			thinking := &openresponses.UnknownItem{Type: "anthropic.redacted_thinking", Raw: json.RawMessage(`{"type":"anthropic.redacted_thinking","data":"x"}`)}
+			thinking := openresponses.StampItem(&openresponses.UnknownItem{Type: "anthropic.redacted_thinking", Raw: json.RawMessage(`{"type":"anthropic.redacted_thinking","data":"x"}`)}, "anthropic")
 			_ = m.Streamer.CreateStream(context.Background(), openresponses.Request{Model: "m", Input: openresponses.Items{openresponses.UserText("hi"), thinking}}, discard)
 			mu.Lock()
 			defer mu.Unlock()
