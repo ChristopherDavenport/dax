@@ -30,7 +30,11 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # The box runs as the host's uid, with HOME on a tmpfs, so no user is made
-# here. The box sets HOME and GOPATH itself; these are the same values for
+# here, and ubuntu's own user (uid 1000) is removed: otherwise a host uid
+# of 1000 would be named "ubuntu" in the box, and any other uid nothing.
+RUN userdel --remove ubuntu
+
+# The box sets HOME and GOPATH itself; these are the same values for
 # an image run on its own.
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 HOME=/home/dax
 

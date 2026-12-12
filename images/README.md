@@ -69,17 +69,18 @@ docker does not have is skipped, with a message.
 The last run, with `dax-workspace-go:latest` under `runc`, `runsc` and
 `kata`, exited 1 with these rows that differ and are not expected:
 
-- `go`: the image has Go 1.26.12, the host 1.26.11. This is the image's
-  to fix: change `GO_VERSION` and both sums in `go/Dockerfile` together.
-- `user`: the host shows `chris`, the image `ubuntu`. `ubuntu:24.04` ships
-  a user at uid 1000, and the box runs as the host's uid, so it finds that
-  name. Removing it from the base would not help: the lookup would then
-  fail, and the name still would not be the host's.
+- `go`: the image has Go 1.26.12, the host 1.26.11, which govulncheck
+  flags. Bring the host up, or pin the image to the host's release by
+  changing `GO_VERSION` and both sums in `go/Dockerfile` together.
+- `user`: the host shows its name, the box none (`id -un` fails). The
+  base removes `ubuntu:24.04`'s own `ubuntu` user at uid 1000, so the
+  answer does not depend on whether the host's uid happens to be 1000.
 - `git_identity`: the host has one in its git config; the box's home is a
   tmpfs, so the box has none.
 - `nproc` under `kata`: 1 against the host's 32. A Kata VM has the vCPUs
-  its configuration gives it, and the box's `cpus` limit does not change
-  that.
+  its configuration gives it. `parity.sh` passes no `--cpus`; the box
+  does, and under Kata `--cpus 2` gives three vCPUs
+  (`../docs/plans/proposals/box-host.md`, Runtimes).
 
 ## Not the image's to fix
 
