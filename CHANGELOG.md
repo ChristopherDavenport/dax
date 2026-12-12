@@ -68,6 +68,30 @@ versions may break flags and the config file.
   relative to the workspace when inside it: `$ go test ./... (in
   agentkit)`. A run of commands reads `ran 3 commands: grep, go, git`,
   not `cd, cd, cd`.
+- Added: an `allowed` config section, whose `read_roots` names
+  directories outside the project (absolute or under `~/`, not `/` or
+  your home itself) that the tools may read and never write, such as
+  the Go module cache: `{"allowed": {"read_roots": ["~/go/pkg/mod"]}}`.
+  Your config alone sets it (a project's file naming it is refused);
+  the last file that names it replaces the list, `[]` clearing it. A
+  directory that does not exist, or that is the workspace or a
+  `follow_links` directory, above one or inside one, is left out as the
+  session starts with a one-line note. See README "Read roots".
+- Added: read, grep, glob and ls read a path under one of the
+  workspace's read roots by its absolute name, and print the names
+  under it absolute so the model can read them again. The policy sees
+  such a path as `ref:<path>`: the shipped read allow takes it, and a
+  secret-looking name there (`.env`, a `.pem`) asks as it does in the
+  project. write and edit there are refused, and a path that climbs
+  out of a root with `..` or leaves it through a link is refused like
+  any other way out; bash is decided as before. A served workspace
+  (`--workspace`, `--box`, a tunnel, an executor at a URL) offers its
+  own roots, spelled as its processes see them, and dax follows those
+  instead of your config's.
+- Dependencies: agentworkspace, and its `mcpworkspace` and `tunnel`
+  modules, v0.0.14 to v0.0.15, which bring read roots
+  (`WithReadRoots`, `ReadRooted`, `ReadRootsOf`, and remote serving a
+  workspace's roots).
 
 - Added: `instruction_refresh` (`--instruction-refresh`), when the
   instructions are rendered again: `when_cold` (the default), `never` or

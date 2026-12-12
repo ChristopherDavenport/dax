@@ -310,6 +310,14 @@ func TestValidation(t *testing.T) {
 		{"follow_links with an empty path", `{"follow_links":["/a",""]}`, false, "follow_links: an empty path"},
 		{"follow_links relative", `{"follow_links":["shared"]}`, false, `follow_links: "shared": want an absolute directory`},
 		{"follow_links dot relative", `{"follow_links":["../shared"]}`, false, `follow_links: "../shared": want an absolute directory`},
+		{"project allowed", `{"allowed":{"read_roots":["/opt/mod"]}}`, true, "allowed: a project file may only tighten"},
+		{"project empty allowed", `{"allowed":{}}`, true, "allowed: a project file may only tighten"},
+		{"allowed unknown kind", `{"allowed":{"write_roots":["/x"]}}`, false, `unknown field "write_roots"`},
+		{"read_roots with an empty path", `{"allowed":{"read_roots":["/a"," "]}}`, false, "allowed.read_roots: an empty path"},
+		{"read_roots relative", `{"allowed":{"read_roots":["go/pkg/mod"]}}`, false, `allowed.read_roots: "go/pkg/mod": want an absolute directory`},
+		{"read_roots bare tilde", `{"allowed":{"read_roots":["~"]}}`, false, `allowed.read_roots: "~": want an absolute directory`},
+		{"read_roots home", `{"allowed":{"read_roots":["~/"]}}`, false, `allowed.read_roots: "~/": a read root may not be`},
+		{"read_roots root", `{"allowed":{"read_roots":["/usr/.."]}}`, false, `allowed.read_roots: "/usr/..": a read root may not be`},
 		{"project provider", `{"provider":"gemini"}`, true, "provider: a project file may only tighten"},
 		{"project model", `{"model":"x"}`, true, "model: a project file may only tighten"},
 		{"project base_url", `{"base_url":"http://127.0.0.1:1/v1"}`, true, "base_url: a project file may only tighten"},
@@ -986,6 +994,41 @@ func TestFollowLinksPrecedence(t *testing.T) {
 			}
 			if strings.Join(s.FollowLinks, "|") != strings.Join(tc.want, "|") || (tc.want == nil) != (s.FollowLinks == nil) {
 				t.Errorf("follow_links = %q, want %q", s.FollowLinks, tc.want)
+			}
+		})
+	}
+}
+
+// allowed.read_roots: the user's files alone name it (a project's is
+// refused in Parse), ~ expanded and cleaned; the last file that names
+// it replaces the list, [] clearing it, and a file that leaves it out,
+// or gives an allowed section without it, keeps the one before.
+func TestReadRootsPrecedence(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	first := parse(t, `{"allowed":{"read_roots":["~/go/pkg/mod","/opt/lib/../cache"]}}`, false)
+	second := parse(t, `{"allowed":{"read_roots":["/srv/mod"]}}`, false)
+	cleared := parse(t, `{"allowed":{"read_roots":[]}}`, false)
+	empty := parse(t, `{"allowed":{}}`, false)
+	silent := parse(t, `{"model":"m"}`, false)
+	for _, tc := range []struct {
+		name   string
+		layers []Layer
+		want   []string
+	}{
+		{"none", nil, nil},
+		{"the user's file", []Layer{first}, []string{filepath.Join(home, "go/pkg/mod"), "/opt/cache"}},
+		{"a later file replaces it", []Layer{first, second}, []string{"/srv/mod"}},
+		{"a file that leaves it out keeps it", []Layer{first, silent}, []string{filepath.Join(home, "go/pkg/mod"), "/opt/cache"}},
+		{"an allowed section without it keeps it", []Layer{first, empty}, []string{filepath.Join(home, "go/pkg/mod"), "/opt/cache"}},
+		{"[] clears it", []Layer{first, cleared}, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := Resolve(tc.layers, Flags{}, "/mem")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(s.ReadRoots, "|") != strings.Join(tc.want, "|") || (tc.want == nil) != (s.ReadRoots == nil) {
+				t.Errorf("read_roots = %q, want %q", s.ReadRoots, tc.want)
 			}
 		})
 	}

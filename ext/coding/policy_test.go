@@ -31,9 +31,9 @@ type (
 // shipped is dax-coding's rules for a session rooted at dir, as the
 // session hands them to policy.Build: the names they may use are its
 // tools and its aliases.
-func shipped(t *testing.T, dir string) policy.Shipped {
+func shipped(t *testing.T, dir string, opts ...workspace.LocalOption) policy.Shipped {
 	t.Helper()
-	ws, files := local(t, dir)
+	ws, files := local(t, dir, opts...)
 	e := New(0)
 	var owns []string
 	for _, tl := range e.Tools(extension.ToolEnv{Workspace: ws, Files: files}) {
@@ -45,10 +45,10 @@ func shipped(t *testing.T, dir string) policy.Shipped {
 }
 
 // local opens dir as a local workspace for the test, and its tools'
-// view of it.
-func local(t testing.TB, dir string) (workspace.Workspace, *tool.Files) {
+// view of it, opened with opts.
+func local(t testing.TB, dir string, opts ...workspace.LocalOption) (workspace.Workspace, *tool.Files) {
 	t.Helper()
-	ws, err := workspace.NewLocal(dir, tool.DefaultEnv(nil))
+	ws, err := workspace.NewLocal(dir, tool.DefaultEnv(nil), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,9 +59,9 @@ func local(t testing.TB, dir string) (workspace.Workspace, *tool.Files) {
 // sessionMatchers are dax-coding's matchers as a session in dir builds
 // them: how its rules match, with each tool's subjects taken from its
 // facts claim.
-func sessionMatchers(t testing.TB, dir string) map[string]agentpolicy.ToolMatcher {
+func sessionMatchers(t testing.TB, dir string, opts ...workspace.LocalOption) map[string]agentpolicy.ToolMatcher {
 	t.Helper()
-	ws, files := local(t, dir)
+	ws, files := local(t, dir, opts...)
 	x := New(0)
 	tools := x.Tools(extension.ToolEnv{Workspace: ws, Files: files})
 	own := slices.Collect(maps.Keys(x.Aliases))
@@ -79,12 +79,19 @@ func sessionMatchers(t testing.TB, dir string) map[string]agentpolicy.ToolMatche
 // under s: dax-coding's rules beside s's, its matchers and aliases.
 func engine(t *testing.T, dir string, s Settings) *agentpolicy.Engine {
 	t.Helper()
-	s.Shipped = append(slices.Clone(s.Shipped), shipped(t, dir))
+	return engineOver(t, dir, s)
+}
+
+// engineOver is engine over a workspace opened with opts, such as
+// WithReadRoots.
+func engineOver(t *testing.T, dir string, s Settings, opts ...workspace.LocalOption) *agentpolicy.Engine {
+	t.Helper()
+	s.Shipped = append(slices.Clone(s.Shipped), shipped(t, dir, opts...))
 	p, err := policy.Build(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng, err := agentpolicy.Build(p, sessionMatchers(t, dir), agentpolicy.WithAliases(aliases))
+	eng, err := agentpolicy.Build(p, sessionMatchers(t, dir, opts...), agentpolicy.WithAliases(aliases))
 	if err != nil {
 		t.Fatal(err)
 	}

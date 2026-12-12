@@ -112,7 +112,7 @@ func (w *Files) relBase(p string) (string, error) {
 // GlobArgs are the arguments of the glob tool.
 type GlobArgs struct {
 	Pattern    string `json:"pattern" desc:"Glob pattern, e.g. **/*.go or cmd/*/main.go. ** matches any number of directories; * and ? stay within one path segment; {a,b} alternates"`
-	Path       string `json:"path,omitempty" desc:"Directory to search, relative to the workspace root or absolute inside it (default the root); the pattern is relative to it"`
+	Path       string `json:"path,omitempty" desc:"Directory to search, relative to the workspace root or absolute inside it or a read root (default the root); the pattern is relative to it"`
 	MaxResults int    `json:"max_results,omitempty" desc:"Maximum paths to return (default 1000)"`
 	// Stamp is the stamp of the facts the policy decided this call on
 	// (dax sets it); the tool runs only if they still hold.
@@ -127,7 +127,7 @@ func Glob(ws *Files) agenttool.Tool {
 }
 
 func globTool(ws *Files, claim agenttool.Option) agenttool.Tool {
-	return agenttool.New("glob", "Find files by glob pattern, e.g. **/*.go. Paths are relative to the search directory and sorted. Skips .git, node_modules, vendor and similar directories. Use this, not find in bash.",
+	return agenttool.New("glob", "Find files by glob pattern, e.g. **/*.go. Paths are relative to the search directory and sorted. Skips .git, node_modules, vendor and similar directories. A path under one of the workspace's read roots is searched too, and its paths are given absolute. Use this, not find in bash.",
 		func(ctx context.Context, in GlobArgs) (string, error) {
 			if err := ws.checkTouched("glob", ".", in.Path, in.Stamp); err != nil {
 				return "", err
@@ -143,6 +143,10 @@ func globTool(ws *Files, claim agenttool.Option) agenttool.Tool {
 				if _, err := path.Match(strings.ReplaceAll(p, "**", "*"), ""); err != nil {
 					return "", fmt.Errorf("bad pattern %q: %w", in.Pattern, err)
 				}
+			}
+			ws, err := ws.forRead(in.Path)
+			if err != nil {
+				return "", err
 			}
 			base, err := ws.relBase(in.Path)
 			if err != nil {
@@ -166,7 +170,7 @@ func globTool(ws *Files, claim agenttool.Option) agenttool.Tool {
 							truncated = true
 							return true, nil
 						}
-						hits = append(hits, rel)
+						hits = append(hits, ws.shown(rel))
 						break
 					}
 				}
@@ -281,7 +285,7 @@ const (
 // GrepArgs are the arguments of the grep tool.
 type GrepArgs struct {
 	Pattern    string   `json:"pattern" desc:"Regular expression, Go RE2 syntax: alternation is a|b (\\| is a literal bar)"`
-	Path       string   `json:"path,omitempty" desc:"File or directory to search, relative to the workspace root or absolute inside it (default the root)"`
+	Path       string   `json:"path,omitempty" desc:"File or directory to search, relative to the workspace root or absolute inside it or a read root (default the root)"`
 	Paths      []string `json:"paths,omitempty" desc:"More files or directories to search, as path; searched after path, in order"`
 	Include    string   `json:"include,omitempty" desc:"Only search files whose path matches this glob, e.g. *.go, *.{go,md} or internal/**/*.go; a pattern with no / matches the file name"`
 	Exclude    string   `json:"exclude,omitempty" desc:"Skip files whose path matches this glob, as include, e.g. *_test.go"`
@@ -309,7 +313,7 @@ func Grep(ws *Files) agenttool.Tool {
 const literalBar = `(no matches; in Go RE2 \| matches a literal bar: write a|b for alternation)`
 
 func grepTool(ws *Files, claim agenttool.Option) agenttool.Tool {
-	return agenttool.New("grep", "Search file contents for a regular expression. Returns path:line:text, sorted by path, with context lines around each match when asked, or the matching files, or a count a file. Skips binary files, .git, node_modules, vendor and similar directories. Use this, not grep or rg in bash; search several paths in one call with paths.",
+	return agenttool.New("grep", "Search file contents for a regular expression. Returns path:line:text, sorted by path, with context lines around each match when asked, or the matching files, or a count a file. Skips binary files, .git, node_modules, vendor and similar directories. An absolute path under one of the workspace's read roots is searched too. Use this, not grep or rg in bash; search several paths in one call with paths.",
 		func(ctx context.Context, in GrepArgs) (string, error) {
 			targets := searchPaths(in.Path, in.Paths)
 			if err := ws.checkTouchedPaths("grep", ".", targets, in.Stamp); err != nil {
@@ -359,16 +363,24 @@ func grepTool(ws *Files, claim agenttool.Option) agenttool.Tool {
 					return "", err
 				}
 			}
-			bases := []string{"."}
+			type searched struct {
+				files *Files
+				base  string
+			}
+			bases := []searched{{ws, "."}}
 			if len(targets) > 0 {
 				bases = nil
 			}
 			for _, t := range targets {
-				base, err := ws.relBase(t)
+				r, err := ws.forRead(t)
 				if err != nil {
 					return "", err
 				}
-				bases = append(bases, base)
+				base, err := r.relBase(t)
+				if err != nil {
+					return "", err
+				}
+				bases = append(bases, searched{r, base})
 			}
 			limit := in.MaxResults
 			if limit <= 0 {
@@ -378,14 +390,16 @@ func grepTool(ws *Files, claim agenttool.Option) agenttool.Tool {
 			n, truncated, full := 0, false, false
 			seen := map[string]bool{}
 			lastFile, lastLine := "", 0
-			for _, base := range bases {
-				err = ws.walk(ctx, base, func(rel string) (bool, error) {
-					if seen[rel] || includes != nil && !includeMatch(includes, rel) || excludes != nil && includeMatch(excludes, rel) {
+			for _, sb := range bases {
+				ws := sb.files
+				err = ws.walk(ctx, sb.base, func(name string) (bool, error) {
+					rel := ws.shown(name)
+					if seen[rel] || includes != nil && !includeMatch(includes, name) || excludes != nil && includeMatch(excludes, name) {
 						return false, nil
 					}
 					seen[rel] = true
 					count := 0
-					stop := ws.grepFile(rel, re, before, after, func(l grepLine) grepNext {
+					stop := ws.grepFile(name, re, before, after, func(l grepLine) grepNext {
 						if l.lead && n >= limit {
 							return grepMore // before a match past the limit
 						}
@@ -571,7 +585,7 @@ func (w *Files) grepFile(rel string, re *regexp.Regexp, before, after int, emit 
 
 // LSArgs are the arguments of the ls tool.
 type LSArgs struct {
-	Path    string   `json:"path,omitempty" desc:"Directory to list, relative to the workspace root or absolute inside it (default the root)"`
+	Path    string   `json:"path,omitempty" desc:"Directory to list, relative to the workspace root or absolute inside it or a read root (default the root)"`
 	Paths   []string `json:"paths,omitempty" desc:"More directories to list, as path; each listed under its own heading, after path, in order"`
 	Pattern string   `json:"pattern,omitempty" desc:"Only names matching this glob, e.g. *.go (* and ? within the name)"`
 	// Stamp is the stamp of the facts the policy decided this call on
@@ -587,7 +601,7 @@ func LS(ws *Files) agenttool.Tool {
 }
 
 func lsTool(ws *Files, claim agenttool.Option) agenttool.Tool {
-	return agenttool.New("ls", "List the entries of a directory, sorted: directories end in /, files show their size in bytes. List several directories in one call with paths, each under its own heading; pattern keeps the names that match a glob. Use this, not ls in bash.",
+	return agenttool.New("ls", "List the entries of a directory, sorted: directories end in /, files show their size in bytes. List several directories in one call with paths, each under its own heading; pattern keeps the names that match a glob. An absolute path under one of the workspace's read roots can be listed too. Use this, not ls in bash.",
 		func(_ context.Context, in LSArgs) (string, error) {
 			targets := searchPaths(in.Path, in.Paths)
 			if err := ws.checkTouchedPaths("ls", ".", targets, in.Stamp); err != nil {
@@ -622,6 +636,10 @@ func lsTool(ws *Files, claim agenttool.Option) agenttool.Tool {
 // listDir is ls's listing of the directory p, with only the names that
 // match pattern when it is not "", and p relative to the workspace.
 func listDir(ws *Files, p, pattern string) (string, string, error) {
+	ws, err := ws.forRead(p)
+	if err != nil {
+		return "", "", err
+	}
 	rel, err := ws.relBase(p)
 	if err != nil {
 		return "", "", err
@@ -669,10 +687,10 @@ func listDir(ws *Files, p, pattern string) (string, string, error) {
 	}
 	switch {
 	case b.Len() > 0:
-		return rel, strings.TrimSuffix(b.String(), "\n"), nil
+		return ws.shown(rel), strings.TrimSuffix(b.String(), "\n"), nil
 	case len(entries) == 0:
-		return rel, "(empty)", nil
+		return ws.shown(rel), "(empty)", nil
 	default:
-		return rel, fmt.Sprintf("(no entries match %s)", pattern), nil
+		return ws.shown(rel), fmt.Sprintf("(no entries match %s)", pattern), nil
 	}
 }

@@ -37,6 +37,10 @@ type Files struct {
 	// follow are the directories a link in the workspace may lead into
 	// and be followed (a workspace.Local's FollowLinks), cleaned.
 	follow []string
+	// rootFS, when set, makes this a reader of one of the workspace's
+	// read roots (forRead): dir is the root, rootFS its files, and
+	// nothing through it writes.
+	rootFS fs.FS
 	// writes is held across each write, and across an edit's read and
 	// write, so two calls running at once (sub-agents in one batch, or
 	// parallel calls of one agent) cannot lose an edit to a write
@@ -59,6 +63,76 @@ func NewFiles(ws workspace.Workspace) *Files {
 		}
 	}
 	return f
+}
+
+// readRoot is the read root of the workspace that path, absolute and
+// outside the workspace, names, and path's name relative to it; ok is
+// false for any other path. It checks the name alone: the root's FS
+// refuses a ".." or a link that leaves it.
+func (w *Files) readRoot(path string) (root, rel string, ok bool) {
+	if !filepath.IsAbs(path) {
+		return "", "", false
+	}
+	if _, in := normalizePath(w.dir, w.real, path); in {
+		return "", "", false
+	}
+	return underRoot(workspace.ReadRootsOf(w.ws), path)
+}
+
+// underRoot is the one of roots that path, absolute, is in, and its
+// name relative to it.
+func underRoot(roots []string, path string) (root, rel string, ok bool) {
+	path = filepath.Clean(path)
+	for _, r := range roots {
+		if !filepath.IsAbs(r) {
+			continue
+		}
+		r = filepath.Clean(r)
+		if x, err := filepath.Rel(r, path); err == nil && local(x) {
+			return r, x, true
+		}
+	}
+	return "", "", false
+}
+
+// forRead is the Files a read of path goes through: w itself, unless
+// path is absolute, outside the workspace and inside one of its read
+// roots (workspace.ReadRooted), and then a reader of that root alone,
+// whose names are relative to the root and which writes nothing. Only
+// the reading tools (read, grep, glob, ls) take it; every write, and
+// every exported method, keeps to the workspace.
+func (w *Files) forRead(path string) (*Files, error) {
+	root, _, ok := w.readRoot(path)
+	if !ok {
+		return w, nil
+	}
+	rr, ok := w.ws.(workspace.ReadRooted)
+	if !ok {
+		return w, nil
+	}
+	fsys, err := rr.ReadRootFS(root)
+	if err != nil {
+		return nil, wrap(path, err)
+	}
+	return &Files{ws: w.ws, dir: root, rootFS: fsys}, nil
+}
+
+// shown is rel, a name w's methods take, as the reading tools print
+// it: as it is in the workspace, the absolute path under a read root,
+// so the model can read it again by the name it was shown.
+func (w *Files) shown(rel string) string {
+	if w.rootFS == nil {
+		return rel
+	}
+	return filepath.Join(w.dir, filepath.FromSlash(rel))
+}
+
+// fsys is the file system w's names are in.
+func (w *Files) fsys() fs.FS {
+	if w.rootFS != nil {
+		return w.rootFS
+	}
+	return w.ws.FS()
 }
 
 // Workspace is the workspace the files are in.
@@ -228,6 +302,9 @@ func (w *Files) ReadDir(path string) ([]fs.DirEntry, error) {
 func (w *Files) openRegular(path string) (f fs.File, rel string, size int64, err error) {
 	rel, err = w.Rel(path)
 	if err != nil {
+		if _, _, ok := w.readRoot(path); ok && w.rootFS == nil {
+			return nil, "", 0, fmt.Errorf("%w: %s is in a read root; only read, grep, glob and ls reach it", ErrOutside, path)
+		}
 		return nil, "", 0, err
 	}
 	file, err := w.open(rel)
@@ -260,8 +337,14 @@ func (w *Files) readFileMax(path string, max int64) ([]byte, error) {
 }
 
 func (w *Files) writeFile(path string, data []byte, _ bool) (string, error) {
+	if w.rootFS != nil {
+		return "", fmt.Errorf("%w: %s is in a read root, which is never written", ErrOutside, path)
+	}
 	rel, err := w.Rel(path)
 	if err != nil {
+		if _, _, ok := w.readRoot(path); ok {
+			return "", fmt.Errorf("%w: %s is in a read root, which may be read and never written", ErrOutside, path)
+		}
 		return "", err
 	}
 	// The workspace creates the directories above the file, and refuses
@@ -277,13 +360,13 @@ func (w *Files) writeFile(path string, data []byte, _ bool) (string, error) {
 // name is a workspace-relative path as the workspace's FS names it.
 func name(rel string) string { return filepath.ToSlash(rel) }
 
-func (w *Files) stat(rel string) (fs.FileInfo, error) { return fs.Stat(w.ws.FS(), name(rel)) }
+func (w *Files) stat(rel string) (fs.FileInfo, error) { return fs.Stat(w.fsys(), name(rel)) }
 
 // readDir lists a directory; the workspace opens it as one, without
 // blocking, so a FIFO or a device in its place is an error at once.
-func (w *Files) readDir(rel string) ([]fs.DirEntry, error) { return fs.ReadDir(w.ws.FS(), name(rel)) }
+func (w *Files) readDir(rel string) ([]fs.DirEntry, error) { return fs.ReadDir(w.fsys(), name(rel)) }
 
 // open opens a name for reading without blocking: a FIFO would
 // otherwise wait for a writer that never comes. The caller checks what
 // it opened is a regular file.
-func (w *Files) open(rel string) (fs.File, error) { return w.ws.FS().Open(name(rel)) }
+func (w *Files) open(rel string) (fs.File, error) { return w.fsys().Open(name(rel)) }
