@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.72 - 2026-12-11
 
 - Changed: the default compaction budget is three quarters of the
   model's context window, as before, but no more than 250000 estimated
