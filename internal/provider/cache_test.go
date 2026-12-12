@@ -179,12 +179,13 @@ func TestCacheTTLsReachTheWire(t *testing.T) {
 		separate          bool
 		wantMain, wantSub string // "" is an ephemeral cache_control with no ttl, Claude's 5 minutes
 	}{
-		{"", "", false, "", ""},
+		{"", "", true, "1h", ""}, // the main conversation's default is DefaultCacheTTL
 		{"5m", "", false, "", ""},
 		{"1h", "1h", false, "1h", "1h"},
 		{"1h", "", true, "1h", ""},
 		{"1h", "5m", true, "1h", ""},
-		{"", "1h", true, "", "1h"},
+		{"", "1h", false, "1h", "1h"},
+		{"5m", "1h", true, "", "1h"},
 	} {
 		t.Run(tc.main+"/"+tc.sub, func(t *testing.T) {
 			main, sub, separate := claudeAdapters(client.Messages, Spec{CacheTTL: tc.main, SubagentCacheTTL: tc.sub})
@@ -215,11 +216,13 @@ func TestNewCacheTTLs(t *testing.T) {
 		spec     Spec
 		separate bool
 	}{
-		{Spec{Provider: "anthropic"}, false},
+		{Spec{Provider: "anthropic"}, true},
+		{Spec{Provider: "anthropic", CacheTTL: "5m"}, false},
 		{Spec{Provider: "anthropic", CacheTTL: "1h", SubagentCacheTTL: "1h"}, false},
 		{Spec{Provider: "anthropic", CacheTTL: "1h"}, true},
 		{Spec{Provider: "vertex", CacheTTL: "1h", SubagentCacheTTL: "5m"}, true},
-		{Spec{Provider: "vertex", SubagentCacheTTL: "5m"}, false},
+		{Spec{Provider: "vertex", SubagentCacheTTL: "5m"}, true},
+		{Spec{Provider: "vertex", CacheTTL: "5m", SubagentCacheTTL: "5m"}, false},
 	} {
 		t.Run(tc.spec.Provider+"/"+tc.spec.CacheTTL+"/"+tc.spec.SubagentCacheTTL, func(t *testing.T) {
 			m, err := build(tc.spec)

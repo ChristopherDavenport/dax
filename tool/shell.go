@@ -707,6 +707,77 @@ func pathFacts(f *Files, name, field, def string) func(context.Context, json.Raw
 	}
 }
 
+// pathsFacts is the facts claim of a file tool that takes one path in
+// "path" and more in "paths" (grep, ls): each path's calls, as pathFacts
+// gives them for a call of that path alone, path's first and then those
+// of paths in order, or def's when the call names none; and the
+// arguments carrying the stamp of them all. A key that is path, paths
+// or dax_stamp in another case is an error (exactKeys).
+func pathsFacts(f *Files, name, def string) func(context.Context, json.RawMessage) (agenttool.Facts, error) {
+	v := f.view()
+	return func(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
+		if err := exactKeys(args, "dax_stamp", "path", "paths"); err != nil {
+			return agenttool.Facts{}, err
+		}
+		var in struct {
+			Path  string
+			Paths []string
+		}
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(args, &m); err != nil {
+			return agenttool.Facts{}, err
+		}
+		if raw, ok := m["path"]; ok {
+			if err := json.Unmarshal(raw, &in.Path); err != nil {
+				return agenttool.Facts{}, err
+			}
+		}
+		if raw, ok := m["paths"]; ok {
+			if err := json.Unmarshal(raw, &in.Paths); err != nil {
+				return agenttool.Facts{}, err
+			}
+		}
+		calls, err := pathsCalls(v, def, searchPaths(in.Path, in.Paths))
+		if err != nil {
+			return agenttool.Facts{}, err
+		}
+		rewrite, err := withStamp(args, factsStamp(name, calls))
+		return agenttool.Facts{Calls: calls, Rewrite: rewrite}, err
+	}
+}
+
+// pathsCalls is what a file tool's call of each of paths would touch,
+// in order (pathCalls), or of def when paths is empty.
+func pathsCalls(v view, def string, paths []string) ([]agenttool.FactCall, error) {
+	if len(paths) == 0 {
+		return pathCalls(v, "path", def, json.RawMessage(`{}`))
+	}
+	var calls []agenttool.FactCall
+	for _, p := range paths {
+		args, _ := json.Marshal(map[string]string{"path": p})
+		c, err := pathCalls(v, "path", def, args)
+		if err != nil {
+			return nil, err
+		}
+		calls = append(calls, c...)
+	}
+	return calls, nil
+}
+
+// checkTouchedPaths is checkTouched for a tool that takes several
+// paths (pathsFacts): the call runs only if what each of paths touches,
+// read now, is what it was allowed on.
+func (f *Files) checkTouchedPaths(name, def string, paths []string, stamp string) error {
+	if stamp == "" {
+		return nil
+	}
+	calls, err := pathsCalls(f.view(), def, paths)
+	if err != nil || !hmac.Equal([]byte(factsStamp(name, calls)), []byte(stamp)) {
+		return errTouched
+	}
+	return nil
+}
+
 // checkTouched is a file tool's side of its stamp: a call that carries
 // one runs only if the facts of path, read now, are the facts it was
 // allowed on, so a path that became a link to somewhere else since is

@@ -220,6 +220,9 @@ func TestTheToolsAndChecksAreTheSameInAContainer(t *testing.T) {
 			if out, err := call(ctx, Grep(f), `{"pattern":"package","path":"`+abs("src")+`"}`); err != nil || !strings.Contains(out, "src/a.go:1:") {
 				t.Errorf("grep = %q, %v", out, err)
 			}
+			if out, err := call(ctx, Grep(f), `{"pattern":"package|hi","path":"README.md","paths":["`+abs("src")+`"],"context":1}`); err != nil || !strings.Contains(out, "README.md:1:# hi") || !strings.Contains(out, "src/a.go:1:") {
+				t.Errorf("grep paths = %q, %v", out, err)
+			}
 			if out, err := call(ctx, Glob(f), `{"pattern":"**/*.go"}`); err != nil || !strings.Contains(out, "src/a.go") {
 				t.Errorf("glob = %q, %v", out, err)
 			}

@@ -18,12 +18,30 @@ var cacheTTLs = map[string]sdk.CacheControlEphemeralTTL{
 	"1h": sdk.CacheControlEphemeralTTLTTL1h,
 }
 
+// DefaultCacheTTL is the main conversation's cache_ttl when the config
+// gives none. One hour, not Claude's five minutes: in recorded sessions
+// a quarter of the person's turns came five to sixty minutes after the
+// last request, and each of those re-wrote the whole conversation at a
+// five-minute TTL. The sub-agents' default stays five minutes (see
+// claudeAdapters).
+const DefaultCacheTTL = "1h"
+
+// MainCacheTTL is the TTL the main conversation's requests ask for:
+// ttl, or DefaultCacheTTL when it is empty.
+func MainCacheTTL(ttl string) string {
+	if ttl == "" {
+		return DefaultCacheTTL
+	}
+	return ttl
+}
+
 // claudeAdapters are the Claude adapters over messages for the main
 // conversation and for the sub-agents, each caching for its own TTL,
 // and whether they are two. When the two TTLs ask for the same, the
 // sub-agents share the main adapter.
 //
-// The main conversation is where a 1-hour cache pays: its prefix is
+// The main conversation asks for MainCacheTTL, one hour unless the
+// config says 5m. The main conversation is where a 1-hour cache pays: its prefix is
 // the whole session, and a user who comes back after twenty minutes
 // reads it again. A sub-agent's prefix is its own short run, rarely
 // read again after it ends, so writing it at the 1-hour price (twice
@@ -37,8 +55,9 @@ func claudeAdapters(messages sdk.MessageService, spec Spec) (main, sub openrespo
 		}
 		return withClaudeCache(anthropic.New(messages, opts...))
 	}
-	main = adapter(spec.CacheTTL)
-	if cacheTTLs[spec.SubagentCacheTTL] == cacheTTLs[spec.CacheTTL] {
+	mainTTL := MainCacheTTL(spec.CacheTTL)
+	main = adapter(mainTTL)
+	if cacheTTLs[spec.SubagentCacheTTL] == cacheTTLs[mainTTL] {
 		return main, main, false
 	}
 	return main, adapter(spec.SubagentCacheTTL), true

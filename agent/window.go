@@ -181,7 +181,11 @@ func (s *Session) resize(ctx context.Context, model string, record bool) {
 			fmt.Fprintf(warnings{}, "dax: compaction budget for %s: %v\n", model, err)
 			now.Compact = was.Compact
 		case now.Compact > 0:
-			s.opts.log("[compaction budget %d tokens from the next request: three quarters of %s's %d-token context window]", now.Compact, model, now.Window)
+			share := "three quarters of"
+			if int64(now.Compact) < now.Window*3/4 {
+				share = "the most dax sizes, below three quarters of"
+			}
+			s.opts.log("[compaction budget %d tokens from the next request: %s %s's %d-token context window]", now.Compact, share, model, now.Window)
 		default:
 			s.opts.log("[no compaction budget from the next request: %s's context window is unknown; /compact still folds]", model)
 		}

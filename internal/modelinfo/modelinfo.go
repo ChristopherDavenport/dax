@@ -184,13 +184,20 @@ func (i Info) WithWindow(user, proj, flag int64) Info {
 	return i
 }
 
+// MaxCompactBudget is the most CompactBudget gives, in tokens, however
+// large the window: past it every request re-reads a context that costs
+// more than a summary of it (recorded sessions on 1M-token windows
+// spent a fifth of their cache reads above 250k), so a larger window
+// folds at this budget unless --compact says otherwise.
+const MaxCompactBudget = 250_000
+
 // CompactBudget is the compaction budget the model's context window
 // allows: three quarters of it, leaving room for the instructions, the
-// tool schemas and the reply, none of which the estimate weighs. The
-// model's longest output is not taken off: dax sends no
-// max_output_tokens, and a vendor may report one nearly the window's
-// size. Zero when the window is unknown.
-func (i Info) CompactBudget() int { return int(i.ContextWindow * 3 / 4) }
+// tool schemas and the reply, none of which the estimate weighs, and
+// no more than MaxCompactBudget. The model's longest output is not
+// taken off: dax sends no max_output_tokens, and a vendor may report
+// one nearly the window's size. Zero when the window is unknown.
+func (i Info) CompactBudget() int { return int(min(i.ContextWindow*3/4, MaxCompactBudget)) }
 
 func tokens(n int64) string {
 	switch {

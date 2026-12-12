@@ -296,7 +296,8 @@ type Options struct {
 	Compact int
 	// CompactFrom says where Compact came from, for the header's
 	// dax.context: "flag" (--compact) or "window" (three quarters of
-	// Window); empty with Compact 0 is "off".
+	// Window, at most modelinfo.MaxCompactBudget); empty with Compact 0
+	// is "off".
 	CompactFrom string
 	// Window is the context window, in tokens, dax believes the model
 	// has, 0 unknown, and WindowFrom where that came from: the vendor's
@@ -308,7 +309,8 @@ type Options struct {
 	// and where that came from, as Window and WindowFrom are: what a
 	// switch of model (SetModel) sizes the context by. When Compact
 	// came from the window (CompactFrom "window"), the switch sizes the
-	// budget from the new window, three quarters of it, and the
+	// budget from the new window, three quarters of it up to
+	// modelinfo.MaxCompactBudget, and the
 	// compaction is built even with a budget of 0, which folds only
 	// when asked (Compact), for a later switch to size; a budget from
 	// anywhere else is kept. nil leaves the context as the session

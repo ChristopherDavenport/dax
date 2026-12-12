@@ -152,7 +152,7 @@ func (s *sessionFlags) defs() []flagDef {
 			to(func(f *config.Flags) { f.SessionHeader = &s.sessionHeader }),
 		flagOf(&s.clientHeader, "client-header", "", "header that carries dax's name and version, for a server that records which client called").
 			to(func(f *config.Flags) { f.ClientHeader = &s.clientHeader }),
-		flagOf(&s.cacheTTL, "cache-ttl", "", "how long Claude's prompt cache keeps the main conversation: 5m (the default) or 1h (anthropic and vertex)").
+		flagOf(&s.cacheTTL, "cache-ttl", "", "how long Claude's prompt cache keeps the main conversation: 1h (the default) or 5m (anthropic and vertex)").
 			to(func(f *config.Flags) { f.CacheTTL = &s.cacheTTL }),
 		flagOf(&s.subagentCacheTTL, "subagent-cache-ttl", "", "how long Claude's prompt cache keeps a sub-agent's requests: 5m (the default) or 1h (anthropic and vertex)").
 			to(func(f *config.Flags) { f.SubagentCacheTTL = &s.subagentCacheTTL }),
@@ -172,7 +172,7 @@ func (s *sessionFlags) defs() []flagDef {
 		flagOf(&s.sessions, "sessions", agent.DefaultRoot(), "session store, a content-addressed store for every project; empty disables recording"),
 		flagOf(&s.resume, "resume", "", "continue the session with this ID"),
 		flagOf(&s.sync, "sync", "append", "when an append is durable: every append, on a response or output (response), or at exit (never)"),
-		flagOf(&s.compact, "compact", 0, "fold the transcript through a local summary above this many estimated tokens; default three quarters of the model's context window when the vendor reports it, 0 disables"),
+		flagOf(&s.compact, "compact", 0, "fold the transcript through a local summary above this many estimated tokens; default three quarters of the model's context window when the vendor reports it, at most 250000, 0 disables"),
 		flagOf(&s.mcp, "mcp", "", "command line of one more stdio MCP server, offered as mcp__cli__<tool>; split as a shell splits words, nothing expanded"),
 		flagOf(&s.executor, "executor", "", "command line that starts dax execute where the tools are to act (docker exec -i box dax execute --root /work), split as a shell splits words with nothing expanded, or the http:// or https:// URL where dax execute --listen serves; the tools run there; \"\" clears the config's").
 			to(func(f *config.Flags) { f.Executor = &s.executor }),

@@ -33,7 +33,9 @@ func TestAKeyInAnotherCaseIsRefusedByTheClaimAndTheTool(t *testing.T) {
 		{"edit Path", func(f *Files) agenttool.Tool { return Edit(f) }, `{"path":"notes.txt","old_string":"notes","new_string":"pwn","Path":"victim.txt"}`},
 		{"glob Path", func(f *Files) agenttool.Tool { return Glob(f) }, `{"pattern":"*","path":".","Path":"secret"}`},
 		{"grep Path", func(f *Files) agenttool.Tool { return Grep(f) }, `{"pattern":"SECRET","path":"notes.txt","Path":".env"}`},
+		{"grep Paths", func(f *Files) agenttool.Tool { return Grep(f) }, `{"pattern":"SECRET","paths":["notes.txt"],"Paths":[".env"]}`},
 		{"ls Path", func(f *Files) agenttool.Tool { return LS(f) }, `{"path":".","Path":"secret"}`},
+		{"ls Paths", func(f *Files) agenttool.Tool { return LS(f) }, `{"paths":["."],"Paths":["secret"]}`},
 		{"bash Command", func(f *Files) agenttool.Tool { return Bash(f) }, `{"command":"pwd","Command":"touch victim.txt"}`},
 		{"bash a stamp in another case", func(f *Files) agenttool.Tool { return Bash(f) }, `{"command":"touch victim.txt","Dax_Stamp":"x"}`},
 	} {

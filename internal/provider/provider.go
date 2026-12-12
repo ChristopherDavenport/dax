@@ -146,8 +146,9 @@ type Spec struct {
 	// Client is what ClientHeader carries, such as "dax/v0.0.5".
 	Client string
 	// CacheTTL is how long Claude's prompt cache keeps the main
-	// conversation's prefix, "5m" or "1h"; empty is Claude's default,
-	// five minutes. SubagentCacheTTL is the sub-agents'. Both are for
+	// conversation's prefix, "5m" or "1h"; empty is DefaultCacheTTL,
+	// an hour. SubagentCacheTTL is the sub-agents', empty for Claude's
+	// five minutes. Both are for
 	// the anthropic and vertex providers.
 	CacheTTL, SubagentCacheTTL string
 	// Getenv reads the environment; nil is os.Getenv.

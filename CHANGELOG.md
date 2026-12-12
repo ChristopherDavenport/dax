@@ -5,6 +5,70 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: the default compaction budget is three quarters of the
+  model's context window, as before, but no more than 250000 estimated
+  tokens, so a model with a 1M-token window folds at 250000 instead of
+  750000: in recorded sessions, cache reads above 250k of context cost
+  a fifth of all cache reads. `--compact N` is kept as given, `--compact
+  0` still turns compaction off, and a window under 333k keeps three
+  quarters. A switch of model sizes the budget the same way.
+- Changed: Claude's prompt cache keeps the main conversation for an
+  hour by default, on anthropic and vertex (`cache_ttl` unset was five
+  minutes): in recorded sessions a quarter of the turns came five to
+  sixty minutes after the last request and re-wrote the whole
+  conversation. `cache_ttl: "5m"` (or `--cache-ttl 5m`) keeps the old
+  behaviour; the sub-agents stay at five minutes unless
+  `subagent_cache_ttl` says otherwise, and the status line counts down
+  the hour.
+- Changed: the bash tool's description and dax-coding's instruction
+  line now steer looking at files to read, grep, glob and ls rather than
+  cat, sed -n, head, tail, wc, grep, rg, find or ls in bash; ask for
+  several tool calls in one response rather than looks chained in one
+  bash call; ask for paths relative to the workspace root (or absolute
+  inside it) rather than a `cd` first; and for `max_results` or `limit`
+  rather than `| head`. Every file tool's `path` says the same about
+  absolute paths, grep's `pattern` says RE2 alternation is `a|b` (`\|`
+  is a literal bar) and its `include` shows the `{a,b}` form. read's
+  description states its real output stop (2000 lines or 100 KiB a
+  call) and that the note at the end gives the offset to continue at.
+- Added: grep takes `paths` (more files or directories, searched after
+  `path`), `exclude` (a glob of files to skip), `context`, `before` and
+  `after` (lines around each match, written `path-N-text`, with `--`
+  between groups, as grep -C/-B/-A) and `output_mode` (`content`, the
+  default; `files`, the paths that match; `count`, `path:count` a
+  file). A `\|` pattern that finds nothing says that RE2 alternation is
+  `a|b`. The terminal client's grep line shows the paths, the exclude,
+  the mode and the context, and counts files or matches by the mode.
+- Added: read takes `tail`, the last lines of the file (at most 2000;
+  not with `offset` or `limit`). The terminal client's read line shows
+  `tail N` until it ends.
+- Changed: read's note at the end of part of a file now gives the lines
+  returned and the file's line count, `... (lines 1-2000 of 5231; use
+  offset=2001)`, in place of `... (3231 more lines; use offset=2001)`,
+  and a read from an offset to the end says `... (lines 8-10 of 10)`.
+  A read of the whole file has no note, as before.
+- Changed: edit returns, after `edited <path>`, the lines the new text
+  is on (`edited a.go: lines 3-5`, `: line 3`, or `: removed text at
+  line 3`) and those lines with 3 lines around them, numbered as read
+  numbers them, at most 40 lines (a note says how many more and the
+  offset to read from), so a model need not read the file again to
+  check an edit. The terminal client's edit line shows the lines,
+  `a.go:3-5 +2 −1`.
+- Added: ls takes `paths` (more directories, listed after `path`, each
+  under a `dir/:` heading, with a blank line between) and `pattern` (a
+  glob on names, `*` and `?` within the name; nothing matching says
+  `(no entries match <pattern>)`). The policy decides an ls on every
+  directory it names, as grep's `paths`. The terminal client's ls line
+  shows the directories and the pattern, and counts entries and
+  directories.
+- Changed: the terminal client's bash line names the command after a
+  leading `cd DIR &&` or `cd DIR;` and shows the directory apart,
+  relative to the workspace when inside it: `$ go test ./... (in
+  agentkit)`. A run of commands reads `ran 3 commands: grep, go, git`,
+  not `cd, cd, cd`.
+
 ## v0.0.71 - 2026-12-11
 
 - Added: one peer tool set, offered in every session: `peer_create`,
