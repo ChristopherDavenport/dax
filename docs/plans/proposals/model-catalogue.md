@@ -43,7 +43,7 @@ sub-agent model becomes the default entry).
   `task_model` rule as today), in case a model is applied by hand.
 - **No roles.** Neither `subagent` nor `main` is a value of `model`:
   the primary's model is not offered to a side unit; to use it there,
-  list it in `models`. **`default_model`** names the entry a call that
+  list it in `models`. **`subagent_default`** names the entry a call that
   names none gets.
 - **`fork` stays**, always: it is the primary continued, on the
   primary's model, not a side unit.
@@ -53,13 +53,13 @@ sub-agent model becomes the default entry).
 - **`use` is required** on every entry: an entry with no use gives the
   model no guidance.
 - **`subagent_model` is refused** once `models` exists, with a message
-  naming `default_model`.
-- **No `default_model`, no sub-agents**: the session does not use
+  naming `subagent_default`.
+- **No `subagent_default`, no sub-agents**: the session does not use
   sub-agents.
 - **The primary unit and side units.** The main model is the primary
   unit; sub-agents and created peers are side units, and the primary
   should almost never run a side unit directly. So with neither
-  `models` nor a default (`default_model`, or `subagent_model` in the
+  `models` nor a default (`subagent_default`, or `subagent_model` in the
   shorthand), only the primary exists and the delegation tools are
   withdrawn: no `task`, no `peer_create`, no `/model subagent`. The
   primary keeps its own tools.
@@ -82,7 +82,7 @@ sub-agent model becomes the default entry).
             "use": "work whose content must not leave the machine"}
 },
 "model": "opus",
-"default_model": "haiku"
+"subagent_default": "haiku"
 ```
 
 - An entry: `provider`, `model`, `use` (required, non-empty), and the connection fields the
@@ -91,13 +91,13 @@ sub-agent model becomes the default entry).
   optional `context_window`. Validated per entry by the function the
   top level's checks move into (`internal/config/config.go:1150-1175`,
   `2978-3019`).
-- `model`, `plan_model`, `act_model` and `default_model` name an entry,
+- `model`, `plan_model`, `act_model` and `subagent_default` name an entry,
   or, with no `models`, a model id of the top-level provider as today:
   the top-level `provider`/`model` are the one-entry shorthand, and a
   config with no `models` keeps `subagent_model` as today, so every
   existing config keeps working. Beside `models`, `subagent_model` is
-  refused: "subagent_model: name an entry in default_model".
-- **No default: no side units.** With no `default_model` (or, with no
+  refused: "subagent_model: name an entry in subagent_default".
+- **No default: no side units.** With no `subagent_default` (or, with no
   `models`, no `subagent_model`), `task`, `peer_create` and
   `/model subagent` are withdrawn; configured peers stay (they are the
   user's own agents, not side units of the primary model). Today a
@@ -110,7 +110,7 @@ sub-agent model becomes the default entry).
   agentturn's reasoning omission by model name
   (`agentturn/agent.go:438-448`) and the price lookup all key on the
   id, and all three are then right.
-- User layer only: `models` and `default_model` join the project
+- User layer only: `models` and `subagent_default` join the project
   refusals (`config.go:1176-1193`); an entry carries a key command.
 - Every entry's key variable joins `Settings.Credentials()`
   (`config.go:3217`) and the tools' scrubbed environment
@@ -179,6 +179,19 @@ dax side:
   (`agent/limits.go:162-199`).
 - `InstructionRefresh` takes one cache TTL from the start provider
   (`cli.go:650`): use the shortest across entries, or the live one.
+- **An A2A caller's conversation after `/model`** (user, 2026-12-11):
+  it goes on with the model it was running, unless the prefix rules
+  apply: the model is part of the prefix, so it moves only when the
+  conversation's cache is cold, as instructions do under
+  `instruction_refresh: when_cold`. Today `dax serve --a2a` takes
+  `PeerConfig` once at start (`serve_a2a.go:110`) and every caller
+  conversation stays on the start model for good (`agent/window.go:50`,
+  `pinCaller`), new ones included. Change: each conversation records
+  its model (it does: its own session, `OpenPeer`); a run whose
+  conversation is cold, or a new conversation, takes the primary's
+  model now; a warm one keeps its own. The fold budget follows the
+  model each conversation runs (`pinCaller` per conversation, not one
+  for all callers).
 
 History across providers. Every adapter rebuilds the request from the
 input items each time; claude-cli rewrites a history it did not
@@ -256,7 +269,7 @@ non-inline images and files.
 
 1. open-responses: `claudecli.` among the other-provider slugs in every
    adapter; `ClientAdapter` stamps an issuer. A release.
-2. dax: `models`, `default_model`, entries in `task`/`peer_create`,
+2. dax: `models`, `subagent_default`, entries in `task`/`peer_create`,
    listed entries unasked, lazy per-connection providers, the router,
    per-entry modelinfo and prices. No sibling release needed.
 3. dax: `/model <entry>` across providers, entry recorded per change,
@@ -267,7 +280,7 @@ non-inline images and files.
 ## Open questions
 
 Answered 2026-12-11: `use` required; `subagent_model` refused beside
-`models`; no `default_model` means no sub-agents; several claude-cli
+`models`; no `subagent_default` means no sub-agents; several claude-cli
 connections found out: one instance serves every claude-cli entry, and
 a second login is ruled out by the provider's terms (section 5).
 
@@ -283,7 +296,7 @@ stay as they are: `/model <entry>` sets the primary, `/model subagent
 its name, now holding an entry name. `/model subagent` is withdrawn
 when there is no default.
 
-1. The config field: keep `default_model`, or name it for the same
-   framing (`subagent_default`)?
-2. An A2A caller's conversation after `/model`: which entry it runs on
-   (not checked).
+The config field is `subagent_default`. An A2A caller's conversation
+keeps its model until its cache is cold (section 4).
+
+None open.
