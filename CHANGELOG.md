@@ -16,7 +16,7 @@ versions may break flags and the config file.
   a call naming none gets, and `/model subagent <entry>` changes it. Each
   connection's provider is built on its first use behind one router, by
   the request's model. An entry's effort is fitted to its model as
-  `/think`'s is.
+  `/think`'s is (#280).
 - Changed: `main` and `subagent` are no longer values of `task`'s and
   `peer_create`'s `model` (nor of `/model subagent`): to run a side unit
   on the primary's model, list it in `models`. With no sub-agent default
@@ -25,12 +25,12 @@ versions may break flags and the config file.
   withdrawn, so a config with no `subagent_model` no longer runs
   sub-agents on the main model; `fork` stays, and configured peers stay.
   A `subagent_model` the user sets keeps them, even when it names the
-  main model.
-- Changed: `subagent_model` is refused beside `models`.
+  main model (#280).
+- Changed: `subagent_model` is refused beside `models` (#280).
 - Changed: public API: `agents.ModelEntry`, `agents.Options.Models`,
   `agents.Options.ModelDescription`, `agents.Options.SubagentDefault`,
   `agent.ModelEntry`, `agent.Options.Models`, and `extension.Env` gains
-  `Fit` (breaking for other `Env` implementations).
+  `Fit` (breaking for other `Env` implementations) (#280).
 
 ## v0.0.72 - 2026-12-11
 
