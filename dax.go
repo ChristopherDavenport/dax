@@ -160,6 +160,9 @@ type choice struct {
 	// Agents builds dax-agents, its sub-agents on SubagentModel.
 	Agents        bool
 	SubagentModel string
+	// Models is the user's model catalogue, the entries a sub-agent or
+	// peer call names by name, sorted by name.
+	Models []agents.ModelEntry
 	// Skills builds dax-skills over SkillsDirs, trusting their
 	// allowed-tools when TrustSkills.
 	Skills      bool
@@ -185,7 +188,7 @@ type choice struct {
 func (p program) selected(c choice) ([]extension.Extension, error) {
 	defaults := []extension.Extension{coding.New(c.MaxReadBytes)}
 	if c.Agents {
-		defaults = append(defaults, agents.New(agents.Options{Model: c.SubagentModel}))
+		defaults = append(defaults, agents.New(agents.Options{Model: c.SubagentModel, Models: c.Models}))
 	}
 	if c.Skills {
 		defaults = append(defaults, skills.New(skills.Options{Dirs: c.SkillsDirs, Trust: c.TrustSkills}))
@@ -193,7 +196,7 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	if c.MemoryDir != "" {
 		defaults = append(defaults, memory.New(c.MemoryDir, memory.WithBackground(c.MemoryBackground), memory.WithIndex(c.MemoryIndex...)))
 	}
-	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel}}), plan.New(), toolsearch.New(), tasks.New())
+	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}}), plan.New(), toolsearch.New(), tasks.New())
 	if len(c.Hooks.PreToolUse) > 0 || len(c.Hooks.PostToolUse) > 0 {
 		defaults = append(defaults, hooks.New(c.Hooks))
 	}

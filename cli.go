@@ -418,9 +418,15 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if subagent == m.Name {
 		subagent = ""
 	}
+	// With a catalogue its Default entry is the sub-agent default, and
+	// with no Default entry there is none.
+	catalogue := agentEntries(modelEntries(settings))
+	if len(catalogue) > 0 {
+		subagent = ""
+	}
 	exts, err := p.selected(choice{
 		MaxReadBytes: settings.MaxReadBytes,
-		Agents:       settings.Agents, SubagentModel: subagent,
+		Agents:       settings.Agents, SubagentModel: subagent, Models: catalogue,
 		Skills: s.skills, SkillsDirs: settings.SkillsDirs, TrustSkills: s.trustSkills,
 		MemoryDir:        settings.MemoryDir,
 		MemoryBackground: backgroundPass(settings.Memory, m.SubagentName, fr.prompt != "", serving),
@@ -853,6 +859,15 @@ func modelEntries(s config.Settings) []agent.ModelEntry {
 	for _, n := range s.EntryNames() {
 		e := s.Models[n]
 		out = append(out, agent.ModelEntry{Name: n, Provider: e.Provider, Model: e.Model, Use: e.Use, Effort: e.Effort, Think: e.Think, Default: n == s.SubagentDefault})
+	}
+	return out
+}
+
+// agentEntries are the catalogue's entries as dax-agents takes them.
+func agentEntries(es []agent.ModelEntry) []agents.ModelEntry {
+	var out []agents.ModelEntry
+	for _, e := range es {
+		out = append(out, agents.ModelEntry{Name: e.Name, Provider: e.Provider, Model: e.Model, Use: e.Use, Effort: e.Effort, Think: e.Think, Default: e.Default})
 	}
 	return out
 }

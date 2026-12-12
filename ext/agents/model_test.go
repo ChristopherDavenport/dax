@@ -21,6 +21,8 @@ type picking struct {
 	parent scripted
 	mu     sync.Mutex
 	asked  []string
+	// efforts are the reasoning efforts the sub-agents' requests named.
+	efforts []string
 	// tools are the tools of the main agent's last request.
 	tools []openresponses.Tool
 }
@@ -34,6 +36,7 @@ func (m *picking) CreateStream(ctx context.Context, req openresponses.Request, s
 	}
 	m.mu.Lock()
 	m.asked = append(m.asked, req.Model)
+	m.efforts = append(m.efforts, string(req.Reasoning.Effort))
 	m.mu.Unlock()
 	return (&scripted{}).CreateStream(ctx, req, sink)
 }
@@ -62,9 +65,9 @@ func TestASubagentOnAnotherModelAsks(t *testing.T) {
 		ran string
 	}{
 		{name: "the default is the sub-agent model, unasked", call: [2]string{"task", `{"input":"x"}`}, ran: "flash"},
-		{name: "the role subagent", call: [2]string{"task", `{"input":"x","model":"subagent"}`}, ran: "flash"},
-		{name: "the role main", call: [2]string{"task", `{"input":"x","model":"main"}`}, ran: "pro"},
-		{name: "the main model by its name", call: [2]string{"task", `{"input":"x","model":"pro"}`}, ran: "pro"},
+		{name: "the role subagent is refused", call: [2]string{"task", `{"input":"x","model":"subagent"}`}},
+		{name: "the role main is refused", call: [2]string{"task", `{"input":"x","model":"main"}`}},
+		{name: "the main model by its name asks: it is no side unit's unless listed", call: [2]string{"task", `{"input":"x","model":"pro"}`}, approve: true, asks: 1, ran: "pro"},
 		{name: "the sub-agent model by its name", call: [2]string{"task", `{"input":"x","model":"flash"}`}, ran: "flash"},
 		{name: "another model asks, and runs approved", call: [2]string{"task", `{"input":"x","model":"opus-9"}`}, approve: true, asks: 1, ran: "opus-9"},
 		{name: "another model refused starts nothing", call: [2]string{"task", `{"input":"x","model":"opus-9"}`}, asks: 1},
@@ -104,7 +107,7 @@ func TestASubagentOnAnotherModelAsks(t *testing.T) {
 				t.Errorf("asked %q, want %d questions", asked, tc.asks)
 			}
 			for _, q := range asked {
-				if !strings.Contains(q, "opus-") {
+				if !strings.Contains(q, "on model ") {
 					t.Errorf("the question %q does not name the model", q)
 				}
 			}
@@ -151,8 +154,8 @@ func TestASubagentOnAnUnpricedModelIsRefused(t *testing.T) {
 	}
 }
 
-// task describes its model argument, and says how the session's models
-// are spelled.
+// task describes its model argument: with no catalogue, the sub-agent
+// model as the default, then any other id.
 func TestTheSubagentToolSaysHowModelsAreSpelled(t *testing.T) {
 	model := &picking{}
 	o := options(t, model, &agents.Options{})
@@ -165,25 +168,8 @@ func TestTheSubagentToolSaysHowModelsAreSpelled(t *testing.T) {
 	if _, err := prompt(context.Background(), s, "go", nil); err != nil {
 		t.Fatal(err)
 	}
-	var descs []string
-	model.mu.Lock()
-	defer model.mu.Unlock()
-	for _, rt := range model.tools {
-		tl, ok := rt.(*openresponses.FunctionTool)
-		if !ok || tl.Name != "task" {
-			continue
-		}
-		if !strings.Contains(tl.Description, "as this provider spells pro and flash.") {
-			t.Errorf("%s's description does not spell the session's models: %q", tl.Name, tl.Description)
-		}
-		params := string(tl.Parameters)
-		i := strings.Index(params, "subagent (default)")
-		if i < 0 {
-			t.Fatalf("%s's parameters describe no model: %s", tl.Name, params)
-		}
-		descs = append(descs, params[i:i+strings.Index(params[i:], `"`)])
-	}
-	if len(descs) != 1 {
-		t.Errorf("want task alone describing a model argument, got %q", descs)
+	const want = "The model the sub-agent runs: flash (default), the sub-agent model. Or a model id as the provider spells it, which asks the user first"
+	if got := modelArgDesc(t, model.lastTools(), "task"); got != want {
+		t.Errorf("task's model argument says %q, want %q", got, want)
 	}
 }

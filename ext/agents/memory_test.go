@@ -38,7 +38,7 @@ func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 		Meta: map[string]string{agentmemory.MetaDescription: "how errors are wrapped"}}); err != nil {
 		t.Fatal(err)
 	}
-	o.Extensions = []extension.Extension{coding.New(0), agents.New(agents.Options{}), memory.New(memDir)}
+	o.Extensions = []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), memory.New(memDir)}
 	s, err := agent.New(ctx, o)
 	if err != nil {
 		t.Fatal(err)

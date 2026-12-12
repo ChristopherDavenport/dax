@@ -71,6 +71,9 @@ type backgrounds struct {
 	// depth is how deep the session lets sub-agents nest
 	// (extension.Env.SubagentDepth), nil for no limit.
 	depth func() int
+	// modelDesc is task's model argument's description, which names the
+	// session's entries (Options.modelDesc).
+	modelDesc string
 
 	mu   sync.Mutex
 	jobs []*job
@@ -226,6 +229,15 @@ func (d *dispatch) Parameters() json.RawMessage {
 	}
 	prop, _ := json.Marshal(map[string]any{"type": "boolean", "description": backgroundDesc})
 	props[backgroundArg] = prop
+	// task's model argument lists the session's entries, which a struct
+	// tag cannot.
+	if raw, ok := props[modelField]; ok && d.b.modelDesc != "" && d.fg.Name() == "task" {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) == nil {
+			m["description"], _ = json.Marshal(d.b.modelDesc)
+			props[modelField], _ = json.Marshal(m)
+		}
+	}
 	schema["properties"], _ = json.Marshal(props)
 	out, err := json.Marshal(schema)
 	if err != nil {
