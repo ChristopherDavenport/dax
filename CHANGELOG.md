@@ -7,6 +7,11 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: `instruction_refresh: when_cold` holds the instructions for
+  the shortest cache lifetime among the models `/model` may switch to
+  (the start model and every `models` entry), no longer the start
+  provider's alone; the status line's cache countdown follows the
+  connection of the model in use.
 - Changed: under `dax serve --a2a`, an A2A caller's conversation no
   longer stays on the model the session started with. A new
   conversation, or one whose prompt cache on the model it last ran has
