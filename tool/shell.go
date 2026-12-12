@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -619,7 +620,7 @@ const unresolvedTool = "dax:links-unknown"
 func PathSubjects(f *Files, field, def string) agentpolicy.Subjects {
 	v := f.view()
 	return func(_ context.Context, args json.RawMessage) ([]agentpolicy.Subject, error) {
-		calls, err := pathCalls(v, field, def, args)
+		calls, err := pathCalls(v, field, def, args, false)
 		if err != nil {
 			return nil, err
 		}
@@ -642,12 +643,70 @@ func PathCalls(f *Files, name string) ([]agenttool.FactCall, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pathCalls(f.view(), "path", "", args)
+	return pathCalls(f.view(), "path", "", args, false)
+}
+
+// RefPrefix starts the subject of a reading tool's path (read, grep,
+// glob, ls) that is in one of the workspace's read roots, the path
+// absolute: ref:/home/u/go/pkg/mod/x. A rule tells a read root's file
+// apart from the project's by it, and a secret-looking name under a
+// root is still one (Read(ci:*/.env*) matches ref:/r/.env).
+const RefPrefix = "ref:"
+
+// readsRoots reports whether the file tool name reads the workspace's
+// read roots: the reading tools alone, never a write.
+func readsRoots(name string) bool {
+	switch name {
+	case "read", "grep", "glob", "ls":
+		return true
+	}
+	return false
+}
+
+// rootCalls is what a reading tool's call of raw, an absolute path
+// outside the workspace, touches when raw is in one of v's read roots:
+// the path as a ref: subject, and what its links lead to inside that
+// root, read through the root's own files; a link that leads out of
+// the root gets a subject no rule names, and a root whose links
+// cannot be read a call no rule names, so each asks. ok is false when
+// raw is in no read root.
+func rootCalls(v view, raw string) (calls []agenttool.FactCall, ok bool) {
+	if v.rooted == nil || !filepath.IsAbs(raw) {
+		return nil, false
+	}
+	root, rel, ok := underRoot(v.roots, raw)
+	if !ok {
+		return nil, false
+	}
+	subject := func(rel string) json.RawMessage {
+		a, _ := json.Marshal(map[string]string{"path": RefPrefix + filepath.Join(root, rel)})
+		return a
+	}
+	a := subject(rel)
+	calls = []agenttool.FactCall{{Args: a, Text: raw}}
+	fsys, err := v.rooted.ReadRootFS(root)
+	if err != nil {
+		return append(calls, agenttool.FactCall{Args: a, Tool: unresolvedTool, Text: raw + " (the read root cannot be read)"}), true
+	}
+	rv := view{dir: root, fsys: fsys}
+	rv.links, _ = fsys.(fs.ReadLinkFS)
+	switch target, r := rv.resolve(rel); {
+	case r == inside && target != rel:
+		calls = append(calls, agenttool.FactCall{Args: subject(target), Text: raw + " -> " + filepath.Join(root, target)})
+	case r == outside:
+		sa, _ := json.Marshal(map[string]string{"path": sentinel + raw})
+		calls = append(calls, agenttool.FactCall{Args: sa, Text: raw + "  [a link on its way leads out of the read root]"})
+	case r == unknown:
+		calls = append(calls, agenttool.FactCall{Args: a, Tool: unresolvedTool, Text: raw + " (where its links lead cannot be read)"})
+	}
+	return calls, true
 }
 
 // pathCalls is what a file tool's call would touch: the path in field,
 // normalised, and what its links lead to (see PathSubjects).
-func pathCalls(v view, field, def string, args json.RawMessage) ([]agenttool.FactCall, error) {
+// roots says the tool reads the workspace's read roots (readsRoots): a
+// path in one is then a ref: subject (rootCalls) rather than outside.
+func pathCalls(v view, field, def string, args json.RawMessage, roots bool) ([]agenttool.FactCall, error) {
 	if err := exactKeys(args, field); err != nil {
 		return nil, err
 	}
@@ -666,6 +725,11 @@ func pathCalls(v view, field, def string, args json.RawMessage) ([]agenttool.Fac
 	}
 	rel, ok := v.rel(raw)
 	if !ok {
+		if roots {
+			if calls, in := rootCalls(v, raw); in {
+				return calls, nil
+			}
+		}
 		rel = sentinel + raw
 	}
 	a, _ := json.Marshal(map[string]string{"path": rel})
@@ -698,7 +762,7 @@ func pathFacts(f *Files, name, field, def string) func(context.Context, json.Raw
 		if err := exactKeys(args, "dax_stamp"); err != nil {
 			return agenttool.Facts{}, err
 		}
-		calls, err := pathCalls(v, field, def, args)
+		calls, err := pathCalls(v, field, def, args, readsRoots(name))
 		if err != nil {
 			return agenttool.Facts{}, err
 		}
@@ -737,7 +801,7 @@ func pathsFacts(f *Files, name, def string) func(context.Context, json.RawMessag
 				return agenttool.Facts{}, err
 			}
 		}
-		calls, err := pathsCalls(v, def, searchPaths(in.Path, in.Paths))
+		calls, err := pathsCalls(v, def, searchPaths(in.Path, in.Paths), readsRoots(name))
 		if err != nil {
 			return agenttool.Facts{}, err
 		}
@@ -748,14 +812,14 @@ func pathsFacts(f *Files, name, def string) func(context.Context, json.RawMessag
 
 // pathsCalls is what a file tool's call of each of paths would touch,
 // in order (pathCalls), or of def when paths is empty.
-func pathsCalls(v view, def string, paths []string) ([]agenttool.FactCall, error) {
+func pathsCalls(v view, def string, paths []string, roots bool) ([]agenttool.FactCall, error) {
 	if len(paths) == 0 {
-		return pathCalls(v, "path", def, json.RawMessage(`{}`))
+		return pathCalls(v, "path", def, json.RawMessage(`{}`), roots)
 	}
 	var calls []agenttool.FactCall
 	for _, p := range paths {
 		args, _ := json.Marshal(map[string]string{"path": p})
-		c, err := pathCalls(v, "path", def, args)
+		c, err := pathCalls(v, "path", def, args, roots)
 		if err != nil {
 			return nil, err
 		}
@@ -771,7 +835,7 @@ func (f *Files) checkTouchedPaths(name, def string, paths []string, stamp string
 	if stamp == "" {
 		return nil
 	}
-	calls, err := pathsCalls(f.view(), def, paths)
+	calls, err := pathsCalls(f.view(), def, paths, readsRoots(name))
 	if err != nil || !hmac.Equal([]byte(factsStamp(name, calls)), []byte(stamp)) {
 		return errTouched
 	}
@@ -792,7 +856,7 @@ func (f *Files) checkTouched(name, def, path, stamp string) error {
 	if path != "" {
 		args, _ = json.Marshal(map[string]string{"path": path})
 	}
-	calls, err := pathCalls(f.view(), "path", def, args)
+	calls, err := pathCalls(f.view(), "path", def, args, readsRoots(name))
 	if err != nil || !hmac.Equal([]byte(factsStamp(name, calls)), []byte(stamp)) {
 		return errTouched
 	}
