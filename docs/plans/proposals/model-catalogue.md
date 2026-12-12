@@ -52,6 +52,13 @@ sub-agent model becomes the default entry).
   naming `default_model`.
 - **No `default_model`, no sub-agents**: the session does not use
   sub-agents.
+- **The primary unit and side units.** The main model is the primary
+  unit; sub-agents and created peers are side units, and the primary
+  should almost never run a side unit directly. So with neither
+  `models` nor a default (`default_model`, or `subagent_model` in the
+  shorthand), only the primary exists and the delegation tools are
+  withdrawn: no `task`, no `peer_create`, no `/model subagent`. The
+  primary keeps its own tools.
 - **Several claude-cli connections**: find out whether they can run
   side by side (answered in section 5: one instance serves them all).
 
@@ -86,10 +93,13 @@ sub-agent model becomes the default entry).
   config with no `models` keeps `subagent_model` as today, so every
   existing config keeps working. Beside `models`, `subagent_model` is
   refused: "subagent_model: name an entry in default_model".
-- **No `default_model`: no sub-agents.** `task` is not offered and a
-  created peer cannot be established (`peer_create` is not offered;
-  configured peers stay). `fork` stays: it runs the main model, as
-  the parent.
+- **No default: no side units.** With no `default_model` (or, with no
+  `models`, no `subagent_model`), `task`, `peer_create` and
+  `/model subagent` are withdrawn; configured peers stay (they are the
+  user's own agents, not side units of the primary model). Today a
+  config with no `subagent_model` runs sub-agents on the main model
+  (`ext/agents/agents.go:146-155`); that changes, so it gets a
+  `Changed:` line.
 - **Ids unique per connection.** Two entries may share a provider and
   an id only with the same connection (an entry per effort, say);
   the same id on two connections is refused. The router (section 3),
@@ -224,9 +234,11 @@ non-inline images and files.
   skipped by `resumable`) and a per-writer temp name for the state file.
   Offline test with the fake CLI: one key across two instances, the
   second does not resume the first's live session (fails today).
-- Live check for the user to approve (Haiku): two `dax -p --provider
-  claude-cli --model haiku` at once; then one session whose `task`
-  names `haiku`.
+- **Live check (2026-12-11, Haiku, installed dax, `--bare`)**: two
+  `dax --provider claude-cli --model haiku -p …` at once both answered,
+  left no run directory and wrote one state file each; one session
+  whose `task` named `haiku` answered through the child, with two state
+  files (main and child) on one instance and no run directory left.
 
 ## Stages
 
@@ -247,9 +259,16 @@ Answered 2026-12-11: `use` required; `subagent_model` refused beside
 connections found out: one instance serves every claude-cli entry, and
 a second login is ruled out by the provider's terms (section 5).
 
-1. `/model subagent <name>` and the recorded `dax:subagent_model`:
-   become `/model default <entry>` and a recorded default entry?
-2. No `default_model`: is `peer_create` withdrawn with `task` (as
-   written), or kept, its `model` then required?
-3. An A2A caller's conversation after `/model`: which entry it runs on
+Answered too: with no default, `task`, `peer_create` and
+`/model subagent` are withdrawn (the primary and side units).
+
+1. With a default: `/model subagent <name>` and the recorded
+   `dax:subagent_model` become `/model default <entry>` and a recorded
+   default entry?
+2. "Almost never": `task`/`peer_create` keep `model: "main"` as an
+   explicit choice when side units exist?
+3. `fork` runs the primary's model by design (the parent continued).
+   With only the primary, is it withdrawn too, or kept as the primary
+   itself?
+4. An A2A caller's conversation after `/model`: which entry it runs on
    (not checked).
