@@ -138,6 +138,9 @@ type Config struct {
 	// file that names it replaces the list. A remote workspace follows
 	// nothing.
 	FollowLinks []string `json:"follow_links,omitempty"`
+	// Allowed lists what the tools may reach beyond the project
+	// without asking: today read roots. Your config alone sets it.
+	Allowed *Allowed `json:"allowed,omitempty"`
 	// AgentsMDBudget is the most bytes the AGENTS.md files together may
 	// take, your own first: the first file that would take the total
 	// past it is cut at a line, every file after it is left out whole,
@@ -1055,6 +1058,19 @@ func CheckMCPName(name string) error {
 
 func (l *Layer) validate() error {
 	c := &l.Config
+	if a := c.Allowed; a != nil {
+		if err := checkPaths("allowed.read_roots", a.ReadRoots); err != nil {
+			return err
+		}
+		for _, d := range a.ReadRoots {
+			if !filepath.IsAbs(d) && !strings.HasPrefix(d, "~/") {
+				return fmt.Errorf("allowed.read_roots: %q: want an absolute directory, or one under ~/", d)
+			}
+			if filepath.Clean(d) == "/" || filepath.Clean(d) == "~" {
+				return fmt.Errorf("allowed.read_roots: %q: a read root may not be the file system's root or your home directory", d)
+			}
+		}
+	}
 	if c.Provider != "" && !slices.Contains(Providers, c.Provider) {
 		return fmt.Errorf(`provider %q: want one of %s`, c.Provider, strings.Join(Providers, ", "))
 	}
@@ -1149,7 +1165,7 @@ func (l *Layer) validate() error {
 			{"api_key_login", c.APIKeyLogin != ""}, {"session_header", c.SessionHeader != ""}, {"client_header", c.ClientHeader != ""},
 			{"cache_ttl", c.CacheTTL != ""}, {"subagent_cache_ttl", c.SubagentCacheTTL != ""},
 			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
-			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"memory_dir", c.MemoryDir != nil},
+			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
 			{"pass_env", len(c.PassEnv) > 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
 			{"pricing_file", c.PricingFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
 		} {
@@ -2215,6 +2231,11 @@ func (l *Layer) resolvePaths() {
 	for i, d := range l.FollowLinks {
 		l.FollowLinks[i] = fix(d)
 	}
+	if l.Allowed != nil {
+		for i, d := range l.Allowed.ReadRoots {
+			l.Allowed.ReadRoots[i] = fix(d)
+		}
+	}
 	if l.MemoryDir != nil && *l.MemoryDir != "" {
 		m := fix(*l.MemoryDir)
 		l.MemoryDir = &m
@@ -2250,6 +2271,17 @@ func resolvePath(p, base string) string {
 
 // checkPaths refuses an empty entry in a list of paths, which would
 // otherwise name the directory the list is relative to.
+// Allowed is the config's allowed section: what the tools may reach
+// beyond the project without asking.
+type Allowed struct {
+	// ReadRoots are directories outside the project, such as the Go
+	// module cache, that read, grep, glob and ls may read and nothing
+	// may write: each absolute or under ~/, cleaned. One that does not
+	// exist is left out as the session starts, with a note. A served
+	// workspace offers its own roots and these are not used.
+	ReadRoots []string `json:"read_roots,omitempty"`
+}
+
 func checkPaths(field string, paths []string) error {
 	for _, p := range paths {
 		if strings.TrimSpace(p) == "" {
@@ -2334,7 +2366,11 @@ type Settings struct {
 	AgentsMDGlobal      []string // the user's own instruction files, absolute
 	// FollowLinks are the directories a link in the workspace may be
 	// followed into, absolute: the last user file that names them.
-	FollowLinks     []string
+	FollowLinks []string
+	// ReadRoots are the directories outside the workspace the file
+	// tools may read and never write, absolute and cleaned: the last
+	// user file whose allowed section names them.
+	ReadRoots       []string
 	MemoryDir       string   // empty: off; Resolve fills the default in
 	PricingFile     string   // empty: no terminal-client cost
 	Executor        []string // the executor's program and arguments; empty: ExecutorURL, or the tools run in this process
@@ -2556,6 +2592,11 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		// list replaces it, [] included.
 		if l.FollowLinks != nil && !l.Project {
 			s.FollowLinks = slices.Clone(l.FollowLinks)
+		}
+		// Likewise allowed.read_roots: refused in a project's file, the
+		// last user file that names it replaces it.
+		if a := l.Allowed; a != nil && a.ReadRoots != nil && !l.Project {
+			s.ReadRoots = slices.Clone(a.ReadRoots)
 		}
 		if l.MemoryDir != nil {
 			s.MemoryDir = *l.MemoryDir
