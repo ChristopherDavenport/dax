@@ -1,6 +1,11 @@
 # A model catalogue: named models, each with its provider and its use
 
-Status: draft for review (2026-12-11). Nothing built.
+Status: stages 1 and 2 shipped (openresponses v0.0.24 with
+claude-cli-openresponses-provider v0.0.4; dax v0.0.73). Stage 3 built
+on branch `model-switch` (2026-12-12): `/model <entry>` across
+providers, the entry and provider recorded per change and resumed by,
+A2A callers by the prompt cache, instruction refresh by the shortest
+lifetime among the entries.
 
 Repositories: dax; open-responses (stage 1, a release dax waits on for
 switching the main model across providers). No agentkit or agentturn

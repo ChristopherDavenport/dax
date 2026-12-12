@@ -40,20 +40,6 @@ func recordedModelAt(sess *agentsession.Session, id string) string {
 	return c.Settings.Model
 }
 
-// recordedProvider is the provider h records the session ran under
-// (headerProvider), "" for a session recorded before dax wrote it.
-func recordedProvider(h agentsession.Header) string {
-	raw, ok := member(h, headerProvider)
-	if !ok {
-		return ""
-	}
-	var name string
-	if json.Unmarshal(raw, &name) != nil {
-		return ""
-	}
-	return name
-}
-
 // planned is plan mode's model as sess's path last recorded it put in
 // force, and the model it replaced (the plan-model entry, mode.go),
 // when the path has not moved off it since: a later config naming

@@ -232,7 +232,9 @@ warm and tells the model what changed in memory as a note message
 instead; once the cache has gone cold, when the provider's lifetime has
 passed since the conversation's last call, they are rendered fresh. The
 lifetime is `cache_ttl` on `anthropic` and on `vertex`'s Claude models,
-an hour on `claude-cli`, and five minutes on every other provider.
+an hour on `claude-cli`, and five minutes on every other provider; with
+`models`, the shortest among the start model and the entries `/model`
+may switch to.
 `never` holds them for the whole conversation (a fold or a model switch
 still renders them again) and `each_call` renders them before every
 call, as dax did before.
@@ -951,7 +953,7 @@ no other account could have written it.
 | `--agents-md-global 'a.md:b.md'` | overrides `agents_md_global`, split on `:` as `PATH` is, so a path may hold a space; `""` clears it |
 | `--bare` | a run that does not depend on your home directory, for an eval or a comparison: leaves out your config (and with it your MCP servers, peers and rules), `~/.dax/AGENTS.md`, `agents_md_global`, skills and memory. The repository's `AGENTS.md` files and `.dax/config.json` stay, as part of the task. `--config`, `--agents-md`, `--agents-md-global`, `--skills` or `--memory` beside it brings that one source back. Your config is not even parsed unless `--config` brings it back, and `~/.dax/mcp-trust.json` is neither read nor written: a project's MCP servers start only with `--trust-mcp`, for that run. The session's header records the run as bare and what it left out (`dax.profile`) |
 | `--agents-md`, `--skills`, `--trust-skills` | the AGENTS.md files (`~/.dax/AGENTS.md`, `agents_md_global` and the repository's chain; an `AGENTS.md` below where the session starts reaches the model, and a sub-agent, the turn after a file tool touches a path in its directory or a `bash` line reads or writes one (`cat svc/main.go`, a redirect), once, as a message the record holds as composed from that file, never as your words), skills, and a skill's `allowed-tools` running unasked until the next message, for skills in `~/.dax/skills` and `skills_dirs` only, never the repository's |
-| `--context-window N` | the start model's window for this run, over `context_window` and what the vendor says; a model `/model` or plan mode switches to takes its own window, the vendor's or `context_window`'s, and the start model this one again; under `dax serve --a2a` the callers stay on the start model, and its budget bounds the one a switch sizes |
+| `--context-window N` | the start model's window for this run, over `context_window` and what the vendor says; a model `/model` or plan mode switches to takes its own window, the vendor's or `context_window`'s, and the start model this one again; under `dax serve --a2a` a caller's conversation runs the model it last ran while its prompt cache is warm and the session's model when it is new or cold, its budget sized for that model |
 | `--compact N`, `--compact-server` | fold the transcript above N estimated tokens, locally or through the server; without `--compact`, N is three quarters of the model's context window when the vendor reports the window, but no more than 250000 tokens (a 1M-token window folds at 250000, past which each request re-reads a costly context; give `--compact N` for more), and sized again from the new model's on a switch of model; with no window known nothing folds for its size until a switch to a model whose window is known, but `/compact` and a context-length refusal still fold. `--compact N` is kept through a switch, and `--compact 0` turns compaction off. Under `dax serve --a2a` the budget a switch sizes is held to the A2A callers' too (see [Serving peers](#serving-peers-dax-serve---a2a)). Every message the record holds as yours (a prompt, a steer, a note with an answer you typed; see [Sessions](#sessions)) up to 8 KiB is kept verbatim through every fold, after the summary, the newest of them up to a quarter of N in all, so the task's exact words outlive it; so is `-p`'s prompt, which claims nobody, and the request a prompt template or an MCP prompt sent, which is composed but is what you chose to send, after `--resume` or a head move too. The compaction entry records what it kept. A longer one, a pasted log, and any other message dax composed are folded like the rest |
 | `--mcp "cmd"` | one more stdio MCP server, as `mcp__cli__<tool>`; split as `--executor` is |
 | `--trust-mcp` | start the MCP servers the project's config names, and trust that set for the project from now on (`~/.dax/mcp-trust.json`) |
@@ -2218,8 +2220,17 @@ model wrote.
   terminal client `@` completes the servers' resources. `dax attach`
   sends the line as typed.
 - `/model name`, `/think on|off`: the model and reasoning from the next
-  request. `/model subagent name` is the sub-agents' model, from their
-  next call (see [Sub-agents](#sub-agents)). A switch of model, by `/model`, plan mode's `plan_model` and
+  request. With `models`, `name` is an entry (or its model id): the
+  requests go to the entry's provider, under its `effort` and `think`
+  where it sets them, and the entry's connection is made at once, so a
+  failed sign-in is the command's error and nothing changes. Any other
+  name is a model id on the provider in use. A switch to another
+  provider says so: nothing is cached there, so the next request sends
+  the whole conversation (and Gemini 3 drops earlier reasoning,
+  claude-cli images and files not inline). Under `--compact-server` a
+  provider without a compaction endpoint is refused. `/model subagent
+  name` is the sub-agents' model, from their next call (see
+  [Sub-agents](#sub-agents)). A switch of model, by `/model`, plan mode's `plan_model` and
   `act_model` or an attached view, also takes the new model's context
   window (the vendor's, under `context_window` for it), and a
   compaction budget sized from the window is sized again from the new
@@ -2480,16 +2491,19 @@ dax serve --a2a --listen 127.0.0.1:7878
   after a restart a task's ID is unknown, and the caller goes on with a
   new message in the same context.
 - **The same agent, the same workspace.** A conversation runs under the
-  served session's model and reasoning as they stood when serve
-  started, and its extensions, rules and MCP servers as they are: an
+  served session's extensions, rules and MCP servers as they are: an
   MCP server added or removed in an attached view is added or removed
-  for the conversations too. Each conversation folds under the
-  compaction budget of the model the callers run, the session's when
-  serve started: a switch of model by an attached view sizes the
-  session's budget alone, so neither folds earlier or later than its
-  own model needs. A budget of none, the start model's window not
-  known, stays none for the callers: they fold when asked or when the
-  provider refuses the length. Its tools act in the same workspace. The
+  for the conversations too. Its model follows the prompt cache: a new
+  conversation, or one whose cache on the model it last ran has gone
+  cold (that provider's lifetime passed since its last response), runs
+  the session's model and reasoning as `/model` last set them; a warm
+  one goes on with the model it last ran, so a switch does not throw
+  its cache away. Each conversation folds under the compaction budget
+  of the model it runs this time: the callers' first model keeps the
+  budget it was served with, another model's is sized from its window
+  (a `--compact` budget holds for every model). A budget of none, the
+  start model's window not known, stays none for the callers on it:
+  they fold when asked or when the provider refuses the length. Its tools act in the same workspace. The
   conversations and the served session run at the same time, on the
   same files, as parallel sub-agents do; nothing orders them. One
   conversation runs one task at a time: a message while one is in
@@ -2860,10 +2874,16 @@ entry. To change it, change it again: `/model`, or `--model` on the
 command line beside `--resume`, which wins. A session recorded in plan
 mode on `plan_model` goes on with it only in plan mode, the model it
 replaced kept to put back; resumed outside plan mode it runs the model
-`plan_model` replaced. The header records the provider
-(`"dax:provider"`), and a resume under another provider is refused,
-naming both, since a model's name means nothing there: resume under the
-recorded provider, or name a model with `--model`. Under `--max-cost` a
+`plan_model` replaced. The record names the provider (`"dax:provider"`)
+and, with `models`, the entry (`"dax:model_entry"`), in the header and
+again at each switch that changes them. With `models`, a resume goes on
+with the recorded entry, found by its name, else by its model id, on
+whatever provider the entry now names (said, since nothing is cached
+there); a recorded model that no entry names, from another provider, is
+refused, naming it. Without `models`, a resume under another provider
+than the one the record last ran is refused, naming both, since a
+model's name means nothing there: resume under the recorded provider,
+or name a model with `--model`. Under `--max-cost` a
 resume onto a recorded model the pricing file does not price is refused
 before anything spends.
 
