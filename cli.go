@@ -829,7 +829,8 @@ type modelDescriber interface {
 // catalogueRoutes are the catalogue's connections, each with the ids
 // its entries name: entries on one connection share one provider. The
 // first route is the main one's (main, built already), so every
-// entry's id is routed and only a raw id follows the live connection.
+// entry's id is routed and only a raw id is bound, to the connection
+// of the model in force when it was chosen (provider.Router.Bind).
 func catalogueRoutes(s config.Settings, main provider.Spec) []provider.Route {
 	mainConn := s.Models[s.MainEntry].Connection
 	var conns []config.Connection

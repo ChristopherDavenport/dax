@@ -107,9 +107,10 @@ func (s *Session) Reopen(ctx context.Context, id string) (*Session, error) {
 	// The model by SetModel, as /model set it here: a price the meter
 	// asks for at open is the starting model's. A resumed session keeps
 	// the model its record last ran, which resumed has put in force;
-	// one that recorded none takes this one's.
+	// one that recorded none takes this one's, on the connection it ran
+	// on here: a raw id stays bound where it is.
 	if model != n.Model() && recorded == "" {
-		if err := n.SetModel(model); err != nil {
+		if err := n.setModelOn(model, model, true); err != nil {
 			return fail(err)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
@@ -153,18 +154,21 @@ func (compactingStreamer) Compact(context.Context, openresponses.CompactRequest)
 	return &openresponses.CompactResponse{}, nil
 }
 
-func TestTheRouterRoutesEveryEntryAndSendsARawIDToTheLiveConnection(t *testing.T) {
+func TestTheRouterRoutesEveryEntryAndARawIDByItsBinding(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name   string
-		use    string // the model Use is given first, "" for none
+		binds  [][2]string // each Bind's model and on, in order
 		models []string
 		want   []string
 	}{
-		{"the main connection's entries are routed", "", []string{"m1", "raw"}, []string{"main:m1", "main:raw"}},
-		{"a raw id follows the entry Use chose", "a1", []string{"raw", "m1", "b1"}, []string{"a:raw", "main:m1", "b:b1"}},
-		{"Use of a raw id keeps the live connection", "raw", []string{"other"}, []string{"main:other"}},
-		{"Use of the main connection's entry takes it back", "m1", []string{"raw"}, []string{"main:raw"}},
+		{"an unbound raw id goes to main", nil, []string{"m1", "raw"}, []string{"main:m1", "main:raw"}},
+		{"a bound raw id stays on its connection after another entry is chosen", [][2]string{{"raw", "a1"}, {"b1", "raw"}}, []string{"raw", "m1", "b1", "other"}, []string{"a:raw", "main:m1", "b:b1", "main:other"}},
+		{"an entry's id keeps its route", [][2]string{{"a1", "b1"}}, []string{"a1"}, []string{"a:a1"}},
+		{"a raw id chosen on a bound raw id takes its connection", [][2]string{{"raw", "a1"}, {"raw2", "raw"}}, []string{"raw2", "raw"}, []string{"a:raw2", "a:raw"}},
+		{"chosen again on another provider it rebinds", [][2]string{{"raw", "a1"}, {"raw", "b1"}}, []string{"raw"}, []string{"b:raw"}},
+		{"chosen again on main it goes back to main", [][2]string{{"raw", "a1"}, {"raw", "m1"}}, []string{"raw"}, []string{"main:raw"}},
+		{"chosen on nothing it goes to main", [][2]string{{"raw", "a1"}, {"raw", ""}}, []string{"raw"}, []string{"main:raw"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := &fakeBuild{builds: map[string]int{}}
@@ -174,10 +178,8 @@ func TestTheRouterRoutesEveryEntryAndSendsARawIDToTheLiveConnection(t *testing.T
 				{Spec: Spec{BaseURL: "a"}, Models: []string{"a1"}},
 				{Spec: Spec{BaseURL: "b"}, Models: []string{"b1"}},
 			}, b.build, nil)
-			if tc.use != "" {
-				if err := r.Use(ctx, tc.use); err != nil {
-					t.Fatal(err)
-				}
+			for _, bd := range tc.binds {
+				r.Bind(bd[0], bd[1])
 			}
 			for _, m := range tc.models {
 				if err := r.Streamer().CreateStream(ctx, openresponses.Request{Model: m}, nil); err != nil {
@@ -191,44 +193,57 @@ func TestTheRouterRoutesEveryEntryAndSendsARawIDToTheLiveConnection(t *testing.T
 	}
 }
 
-func TestUseBuildsTheConnectionNowAndAFailureChangesNothing(t *testing.T) {
+// Prepare builds the connection a model would run on and returns its
+// build's error, and moves no request: only Bind does.
+func TestPrepareBuildsTheConnectionAndChangesNoRouting(t *testing.T) {
 	ctx := context.Background()
 	b := &fakeBuild{builds: map[string]int{}, failFirst: 1}
 	r := newTestRouter(b)
-	if err := r.Use(ctx, "a1"); err == nil {
-		t.Fatal("a failed build was not Use's error")
+	send := func(m string) {
+		t.Helper()
+		if err := r.Streamer().CreateStream(ctx, openresponses.Request{Model: m}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Prepare(ctx, "raw", "a1"); err == nil || !strings.Contains(err.Error(), "cannot build") {
+		t.Fatalf("Prepare = %v, want the build's error", err)
 	}
 	if b.builds["a"] != 1 {
-		t.Fatalf("builds = %v, want a built once by Use", b.builds)
+		t.Fatalf("builds = %v, want a built once by Prepare", b.builds)
 	}
-	if err := r.Streamer().CreateStream(ctx, openresponses.Request{Model: "raw"}, nil); err != nil {
-		t.Fatal(err)
+	if err := r.Prepare(ctx, "raw", "a1"); err != nil || b.builds["a"] != 2 {
+		t.Fatalf("Prepare again = %v, builds %v; want the build retried", err, b.builds)
 	}
-	if want := []string{"main:raw"}; !slices.Equal(b.got, want) {
-		t.Fatalf("after a failed Use got %v, want %v: the live connection changed", b.got, want)
+	// An entry's id is prepared on its own connection, whatever on is:
+	// b's first build fails, a is built already.
+	if err := r.Prepare(ctx, "b1", "a1"); err == nil || b.builds["b"] != 1 {
+		t.Fatalf("Prepare(b1) = %v, builds %v; want b's own build tried", err, b.builds)
 	}
-	if err := r.Use(ctx, "a1"); err != nil || b.builds["a"] != 2 {
-		t.Fatalf("Use again = %v, builds %v; want the build retried", err, b.builds)
+	send("raw")
+	r.Bind("raw", "a1")
+	send("raw")
+	if want := []string{"main:raw", "a:raw"}; !slices.Equal(b.got, want) {
+		t.Fatalf("got %v, want %v: the raw id moved before Bind", b.got, want)
 	}
 }
 
-func TestCompactsAsksTheModelsOwnConnection(t *testing.T) {
+func TestCompactsAsksTheConnectionTheModelWouldRunOn(t *testing.T) {
 	ctx := context.Background()
 	var got []string
 	main := Model{Streamer: compactingStreamer{fakeStreamer{"main", &got}}}
 	b := &fakeBuild{builds: map[string]int{}}
 	r := NewRouter(main, []Route{{Spec: Spec{BaseURL: "a"}, Models: []string{"a1"}}}, b.build, nil)
 	for _, tc := range []struct {
-		model string
-		want  bool
-	}{{"main-model", true}, {"a1", false}} {
-		ok, err := r.Compacts(ctx, tc.model)
+		model, on string
+		want      bool
+	}{{"main-model", "", true}, {"a1", "", false}, {"raw", "a1", false}, {"raw", "", true}} {
+		ok, err := r.Compacts(ctx, tc.model, tc.on)
 		if err != nil || ok != tc.want {
-			t.Errorf("Compacts(%s) = %v, %v; want %v", tc.model, ok, err, tc.want)
+			t.Errorf("Compacts(%s, %s) = %v, %v; want %v", tc.model, tc.on, ok, err, tc.want)
 		}
 	}
-	// Compacts leaves the live connection alone: a raw id stays on main.
-	if ok, _ := r.Compacts(ctx, "raw"); !ok {
-		t.Error("Compacts moved the live connection")
+	// Compacts binds nothing: a raw id asked on a1 still goes to main.
+	if err := r.Streamer().CreateStream(ctx, openresponses.Request{Model: "raw"}, nil); err != nil || !slices.Equal(got, []string{"main:raw"}) {
+		t.Errorf("after Compacts a raw id went %v (%v), want main", got, err)
 	}
 }
