@@ -85,7 +85,7 @@ func TestAConfiguredPeerKeepsItsConversation(t *testing.T) {
 		return agent.Options{
 			Model: "scripted", Streamer: model, Dir: dir, UserDir: userDir, Store: store,
 			Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}},
-			Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})},
+			Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})},
 		}
 	}
 	calls := [][2]string{
@@ -157,7 +157,7 @@ func TestConfiguredAndCreatedPeersAreListedAndAddressedAlike(t *testing.T) {
 	s, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}},
-		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{
+		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
 			Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})},
 	})
 	if err != nil {
@@ -233,7 +233,7 @@ func TestAMessageToAConfiguredPeerAsks(t *testing.T) {
 			s, err := agent.New(t.Context(), agent.Options{
 				Model: "scripted", Streamer: &peerScript{calls: tc.calls}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
 				Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: tc.user}, Project: policy.Rules{Allow: tc.project}},
-				Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: remotes, CardTimeout: 2 * time.Second})},
+				Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: remotes, CardTimeout: 2 * time.Second})},
 			})
 			if err != nil {
 				t.Fatal(err)
