@@ -6,6 +6,7 @@ package agent
 // MaxCost), metered where the calls go out.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sync"
@@ -187,7 +188,10 @@ func (m *meter) seed(ctx context.Context, r agentsession.Reader, id, model strin
 			case *agentsession.ResponseEntry:
 				m.add(e.Model, e.Usage)
 			case *agentsession.CompactionEntry:
-				m.add(model, e.Usage)
+				// The summary was asked of the model in force at the
+				// fold, which the entry's settings checkpoint names;
+				// model only for an entry that names none.
+				m.add(cmp.Or(e.Config.Model, model), e.Usage)
 			case *agentsession.LinkEntry:
 				if e.Rel == agentsession.RelSubsession {
 					walk(e.Session, own)

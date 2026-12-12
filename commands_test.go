@@ -443,3 +443,46 @@ func TestASkillIsACommand(t *testing.T) {
 		t.Errorf("/rel completes %+v", got)
 	}
 }
+
+// catalogueControls is a session with a model catalogue: SetModel takes
+// an entry's name to its provider and id, and any other name stays on
+// the live provider.
+type catalogueControls struct {
+	fakeControls
+	model, entry, provider string
+}
+
+func (c *catalogueControls) SetModel(name string) error {
+	entries := map[string][2]string{"sonnet": {"claude-cli", "sonnet"}, "fast": {"openrouter", "z-ai/glm-5.3-flash"}}
+	if e, ok := entries[name]; ok {
+		c.entry, c.provider, c.model = name, e[0], e[1]
+		return nil
+	}
+	c.entry, c.model = "", name
+	return nil
+}
+
+func (c *catalogueControls) Model() string         { return c.model }
+func (c *catalogueControls) ModelEntry() string    { return c.entry }
+func (c *catalogueControls) ModelProvider() string { return c.provider }
+
+func TestModelSaysTheEntryAndAnotherProvider(t *testing.T) {
+	for _, tc := range []struct {
+		name, line, want string
+	}{
+		{"an entry on the same provider", "/model sonnet", "[model sonnet (claude-cli sonnet) from the next request]"},
+		{"an entry on another provider", "/model fast", "[model fast (openrouter z-ai/glm-5.3-flash) from the next request; another provider: nothing is cached there, so the next request sends the whole conversation]"},
+		{"a raw id", "/model claude-opus-raw", "[model claude-opus-raw from the next request]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctl := &catalogueControls{model: "opus", entry: "opus", provider: "claude-cli"}
+			r, err := command(context.Background(), &fakeTurn{}, ctl, tc.line, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.out != tc.want {
+				t.Fatalf("got %q, want %q", r.out, tc.want)
+			}
+		})
+	}
+}

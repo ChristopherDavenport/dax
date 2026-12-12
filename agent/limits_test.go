@@ -261,3 +261,33 @@ func TestTheMetersSeedCountsAForksPrefixOnce(t *testing.T) {
 		t.Errorf("the fork's own seed counted %d tokens, want 110", own.tokens)
 	}
 }
+
+// A fold's summary is priced with the model in force at the fold, which
+// its settings checkpoint names, not the model the resume starts on; a
+// fold that names none falls back to it.
+func TestTheMetersSeedPricesAFoldWithItsOwnModel(t *testing.T) {
+	for _, tc := range []struct {
+		name, folded string
+		want         float64
+	}{
+		{"the fold's model", "dear", 10},
+		{"a fold naming none", "", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := agentsession.New(agentsession.Header{ID: "p"})
+			fold := &agentsession.CompactionEntry{Summary: openresponses.UserMessage(&openresponses.InputText{Text: "the summary"}), Config: agentsession.Settings{Model: tc.folded}, Usage: &openresponses.Usage{InputTokens: 1}}
+			if _, err := sess.Append(fold); err != nil {
+				t.Fatal(err)
+			}
+			perToken := map[string]float64{"dear": 10, "cheap": 1}
+			m := &meter{maxCost: 100, price: func(model string, u openresponses.Usage) (float64, bool) {
+				p, ok := perToken[model]
+				return p * float64(u.InputTokens), ok
+			}}
+			m.seed(context.Background(), sessionsByID{"p": sess}, "p", "cheap")
+			if m.cost != tc.want || m.unpriced != "" {
+				t.Errorf("the seed cost %v (unpriced %q), want %v", m.cost, m.unpriced, tc.want)
+			}
+		})
+	}
+}

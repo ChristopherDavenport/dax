@@ -18,11 +18,13 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 )
 
-// Route is a connection of the catalogue other than the main one: the
-// spec its model is built from and the model ids it serves.
+// Route is a connection of the catalogue: the spec its model is built
+// from and the model ids it serves. Main marks the main connection's
+// own ids, whose Spec is not used: that connection is built already.
 type Route struct {
 	Spec   Spec
 	Models []string
+	Main   bool
 }
 
 // BuildFunc builds a connection's model; New is the one dax runs, a
@@ -31,10 +33,15 @@ type BuildFunc func(context.Context, Spec) (Model, error)
 
 // Router sends each request to the connection serving its model id:
 // the main connection, built before the session starts, for its own
-// ids and any id no route names, and each route's, built on its first
-// request (claude-cli checks its login and starts processes, a key
-// command runs) and kept until Close. A build that fails is that
-// request's error and is tried again on the next.
+// ids, each route's, built on its first request (claude-cli checks its
+// login and starts processes, a key command runs) and kept until
+// Close. An id no route names (a raw id /model gave) goes to the
+// connection Bind bound it to, else to the main one, as before the
+// catalogue. A binding is the id's, not a session's: a session opened
+// later (/new, /resume) or another unit naming no raw id is not moved
+// by it, and the same raw id chosen again on another connection is
+// bound again there. A build that fails is that request's error and
+// is tried again on the next.
 type Router struct {
 	main    *conn
 	routes  []*conn
@@ -44,6 +51,7 @@ type Router struct {
 
 	mu     sync.Mutex
 	closed bool
+	bound  map[string]*conn // raw id → its connection, never main
 }
 
 // conn is one connection: its model once built, wrapped in its own
@@ -65,10 +73,16 @@ func NewRouter(main Model, routes []Route, build BuildFunc, notify func(string))
 	if build == nil {
 		build = New
 	}
-	r := &Router{byModel: map[string]*conn{}, build: build, notify: notify}
+	r := &Router{byModel: map[string]*conn{}, bound: map[string]*conn{}, build: build, notify: notify}
 	r.main = &conn{}
 	r.main.set(main, notify)
 	for _, rt := range routes {
+		if rt.Main {
+			for _, id := range rt.Models {
+				r.byModel[id] = r.main
+			}
+			continue
+		}
 		c := &conn{spec: rt.Spec}
 		r.routes = append(r.routes, c)
 		for _, id := range rt.Models {
@@ -87,12 +101,66 @@ func (c *conn) set(m Model, notify func(string)) {
 	}
 }
 
-// connFor is the connection serving model.
+// connFor is the connection serving model: its route's, the one a
+// raw id is bound to, or the main one for an unbound raw id.
 func (r *Router) connFor(model string) *conn {
 	if c, ok := r.byModel[model]; ok {
 		return c
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c, ok := r.bound[model]; ok {
+		return c
+	}
 	return r.main
+}
+
+// target is the connection model would run on if chosen now while on
+// is the model in use: its route's for an entry's id, else on's
+// connection, which a raw id stays on.
+func (r *Router) target(model, on string) *conn {
+	if c, ok := r.byModel[model]; ok {
+		return c
+	}
+	return r.connFor(on)
+}
+
+// Prepare builds the connection model would run on, chosen while on is
+// the model in use (see target), so a sign-in or key command that fails
+// is the switch's error rather than the next request's. It changes no
+// routing: Bind does that once the switch is taken.
+func (r *Router) Prepare(ctx context.Context, model, on string) error {
+	_, err := r.get(ctx, r.target(model, on))
+	return err
+}
+
+// Bind binds a raw id to on's connection, so its requests go there
+// from now on; an entry's id keeps its route, and a raw id on the main
+// connection is unbound, which sends it there.
+func (r *Router) Bind(model, on string) {
+	if _, ok := r.byModel[model]; ok {
+		return
+	}
+	c := r.connFor(on)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c == r.main {
+		delete(r.bound, model)
+		return
+	}
+	r.bound[model] = c
+}
+
+// Compacts reports whether the connection model would run on, chosen
+// while on is in use, has a compaction endpoint, building the
+// connection if it is not yet; it changes no routing.
+func (r *Router) Compacts(ctx context.Context, model, on string) (bool, error) {
+	c, err := r.get(ctx, r.target(model, on))
+	if err != nil {
+		return false, err
+	}
+	_, ok := c.s.(compactor)
+	return ok, nil
 }
 
 // get is c built, building it now if it is not.

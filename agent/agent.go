@@ -104,6 +104,12 @@ type Options struct {
 	// session goes on with the model its record last ran (recorded.go),
 	// unless ModelGiven.
 	Model string
+	// ModelEntry is the name of the catalogue entry (Models) the session
+	// starts on, "" without a catalogue or for a raw id. Two entries may
+	// name one model id on one connection (an entry per effort), so the
+	// start entry is found by this name, and by Model only when it is "".
+	// It is recorded in a new session's header (dax:model_entry).
+	ModelEntry string
 	// ModelGiven says Model was named for this start, by --model on the
 	// command line, and not read from a config file: a resumed session
 	// then runs it in place of the model its record last ran, and may be
@@ -134,6 +140,15 @@ type Options struct {
 	// lifetime unless instruction_refresh says otherwise, so a memory
 	// write by another session does not re-write a warm cached prefix.
 	InstructionRefresh agentkit.Refresh
+	// CacheLifetime is how long the provider keeps a conversation's
+	// prompt cache on the model named (by its id), read when an A2A
+	// caller's conversation starts a task (PeerConfig): one whose last
+	// response is older than its model's lifetime, or a new one, takes
+	// the session's model as the person last set it, and a warm one
+	// stays on the model it ran. dax's command gives the provider's
+	// lifetime of each catalogue entry; nil keeps every conversation on
+	// the model the callers were first served.
+	CacheLifetime func(model string) time.Duration
 	// MaxSubagentDepth is how many levels of sub-agents may nest below
 	// the ones the main agent starts; nil is the default,
 	// config.DefaultSubagentDepth (3), and 0 is none.
@@ -157,6 +172,12 @@ type Options struct {
 	// for the one-model shorthand. Streamer already routes each entry's
 	// id to its connection; this says which entries there are.
 	Models []ModelEntry
+	// Connections, when not nil, are the catalogue's connections behind
+	// Streamer: SetModel builds the new model's connection before the
+	// switch, so a failed sign-in is the switch's error, and makes it
+	// the one a raw id goes to. dax's is its provider router; a program
+	// with one model leaves it nil.
+	Connections ModelConnections
 	// Fit is the reasoning effort to ask a model for in place of the
 	// one Think implies, from what its vendor says it takes; nil asks
 	// as configured. It is applied where each configuration is built,
@@ -586,6 +607,10 @@ type Session struct {
 	templates []PromptTemplate
 	// tasks are what a fold keeps beside the person's own messages.
 	tasks tasks
+	// serverCompaction is set when the kit folds through the model's
+	// compaction endpoint (--compact-server), which every model SetModel
+	// switches to must then have.
+	serverCompaction bool
 	// forwards are the ports Forward put on this machine's loopback, by
 	// the workspace's port; each ends with the session.
 	fwdMu    sync.Mutex
@@ -597,10 +622,17 @@ type Session struct {
 	sizing sizing
 	// base is the Options the session was opened with, as the caller
 	// gave them, which Reopen opens another over.
-	base   Options
-	live   live
-	modes  modes
-	grants grants
+	base Options
+	live live
+	// switching is held for the whole of a switch of model or of
+	// reasoning (setModel, SetThink), so two at once, a served /model
+	// and a /think, cannot interleave their reads of live, the agent's
+	// config and the router's bindings. live.mu stays for the short
+	// reads everyone else makes; nothing that takes switching is called
+	// with it held.
+	switching sync.Mutex
+	modes     modes
+	grants    grants
 	// grantRules are the extensions' GrantRule by tool (GrantOffer).
 	grantRules map[string]func(context.Context, string, json.RawMessage) string
 	// personOnly are the tools an A2A caller is refused
@@ -733,6 +765,12 @@ type live struct {
 	mu    sync.Mutex
 	think bool
 	main  string
+	// effort is the reasoning effort Think asks for: the live entry's
+	// when it names one, else Options.Effort.
+	effort openresponses.ReasoningEffort
+	// entry is the live catalogue entry's name, "" for a raw id or no
+	// catalogue; provider is the live connection's provider.
+	entry, provider string
 	// sub is the sub-agent model's name, "" when the session names
 	// none (subagent.go).
 	sub string
@@ -981,6 +1019,10 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		s.refused = append(s.refused, omission("config", path.Join(ws.Root(), config.ProjectName), noRead))
 	}
 	s.live.think, s.live.main, s.live.sub = o.Think, o.Model, o.SubagentModel
+	s.live.effort, s.live.provider = o.Effort, o.Provider
+	if e := o.startEntry(); e != nil {
+		s.live.entry, s.live.provider = e.Name, e.Provider
+	}
 	s.sizing.now = sizesOf(o)
 	// The user's own templates are of the home directory a bare run
 	// leaves out; the project's are part of its task.
@@ -1407,6 +1449,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			// The budget then stays 0 through a switch, which says why
 			// (window.go).
 			if c, ok := model.(compact.Compactor); ok {
+				s.serverCompaction = true
 				kopts = append(kopts, agentkit.WithCompactor(c, o.Compact, compact.WithPin(s.tasks.pin)), fold)
 			} else if o.Compact > 0 {
 				return nil, errors.New("--compact-server: this provider has no compaction endpoint")
@@ -1870,8 +1913,18 @@ func held(p agentturn.PendingCall) bool {
 	return p.Reason == agentturn.PendingDeferred && !p.Dispatched
 }
 
-// SetModel changes the model name for later runs, with the reasoning
-// fitted to it. The loop leaves the reasoning items another model
+// SetModel changes the model for later runs, with the reasoning fitted
+// to it. With a catalogue (Options.Models), name may be an entry's name
+// or its model id: the requests then carry the entry's id, under the
+// entry's effort and think where it sets them (else the session's
+// current ones), and its connection is built now (Options.Connections),
+// so a failed sign-in is this call's error. Any other name is a raw id
+// bound to the connection of the model in force, which it stays on
+// until it is chosen again on another (ModelConnections). Under
+// --compact-server, a model whose connection has no compaction endpoint
+// is refused. On an error, a run going among them, nothing changes.
+// ModelEntry and ModelProvider then say what it chose. One switch of
+// model or reasoning is taken at a time. The loop leaves the reasoning items another model
 // produced out of the new model's requests, so a switch under --think
 // sends no signature the new model refuses; the recorder writes those
 // requests' responses unhashed.
@@ -1888,20 +1941,108 @@ func (s *Session) SetModel(name string) error { return s.setModel(name, true) }
 // record is set. A resume leaves that to resumedContext, which writes
 // the context only when it is not the one the record last had.
 func (s *Session) setModel(name string, record bool) error {
-	think, _ := s.now()
+	return s.setModelOn(name, "", record)
+}
+
+// setModelOn is setModel with on, the model whose connection a raw id
+// is bound to: "" is the model in force here, which is the switch a
+// person makes. Reopen gives the old session's model, so a raw id it
+// carries over keeps the connection it ran on there.
+//
+// The order is what keeps a refusal from changing anything: the
+// compaction check and Prepare build and ask without moving any
+// request; SetConfig, which refuses while a run is going, is the
+// switch; only then is a raw id bound and live updated.
+func (s *Session) setModelOn(name, on string, record bool) error {
+	s.switching.Lock()
+	defer s.switching.Unlock()
+	ctx := context.Background()
+	s.live.mu.Lock()
+	think, before, provider, effort := s.live.think, s.live.main, s.live.provider, s.opts.Effort
+	wasEntry, wasProvider := s.live.entry, s.live.provider
+	s.live.mu.Unlock()
+	if on == "" {
+		on = before
+	}
 	o := s.opts
-	o.Think = think
+	id, entry := name, ""
+	if e := o.entry(name); e != nil {
+		id, entry, provider = e.Model, e.Name, e.Provider
+		if e.Think != nil {
+			think = *e.Think
+		}
+		if e.Effort != "" {
+			effort = openresponses.ReasoningEffort(e.Effort)
+		}
+	}
+	conns := o.Connections
+	if conns != nil {
+		if s.serverCompaction {
+			ok, err := conns.Compacts(ctx, id, on)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("model %s: its provider has no compaction endpoint, which this session's compaction (--compact-server) needs", name)
+			}
+		}
+		if err := conns.Prepare(ctx, id, on); err != nil {
+			return err
+		}
+	}
+	o.Think, o.Effort = think, effort
 	a := s.ag
 	cfg := a.Config()
-	cfg.ModelName = name
-	cfg.Reasoning = o.reasoningFor(context.Background(), name)
+	cfg.ModelName = id
+	cfg.Reasoning = o.reasoningFor(ctx, id)
 	if err := a.SetConfig(cfg); err != nil {
 		return err
 	}
+	if conns != nil {
+		conns.Bind(id, on)
+	}
 	s.live.mu.Lock()
-	s.live.main = name
+	s.live.main, s.live.think, s.live.effort = id, think, effort
+	s.live.entry, s.live.provider = entry, provider
 	s.live.mu.Unlock()
-	s.resize(context.Background(), name, record)
+	// A change of id alone is recorded with a catalogue, where a resume
+	// before the next run would otherwise read the old id's entry;
+	// without one the kit's config entry at that run records it.
+	if record && ((id != before && len(o.Models) > 0) || entry != wasEntry || provider != wasProvider) {
+		s.recordModel(ctx, id, entry, provider)
+	}
+	s.resize(ctx, id, record)
+	return nil
+}
+
+// ModelEntry is the name of the catalogue entry later runs go to, as
+// the start or SetModel chose it; "" for a raw id or a session with no
+// catalogue. A front's reply to /model names it.
+func (s *Session) ModelEntry() string {
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
+	return s.live.entry
+}
+
+// ModelProvider is the provider later runs go to: the live entry's, or
+// for a raw id the connection it stays on. A front's reply to /model
+// says when a switch changed it, so nothing is cached for the next
+// request.
+func (s *Session) ModelProvider() string {
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
+	return s.live.provider
+}
+
+// entry is the catalogue entry name names, by its name or else its
+// model id; nil when there is none.
+func (o Options) entry(name string) *ModelEntry {
+	if i := slices.IndexFunc(o.Models, func(e ModelEntry) bool { return e.Name == name }); i >= 0 {
+		return &o.Models[i]
+	}
+	if i := slices.IndexFunc(o.Models, func(e ModelEntry) bool { return e.Model == name }); i >= 0 {
+		return &o.Models[i]
+	}
 	return nil
 }
 
@@ -2031,15 +2172,33 @@ func (s *Session) Dir() string { return s.opts.Dir }
 // model in force, and keeps the setting for a later SetModel. The
 // sub-agents follow it from their next call.
 func (s *Session) SetThink(on bool) error {
-	s.live.mu.Lock()
-	s.live.think = on
-	s.live.mu.Unlock()
-	o := s.opts
+	s.switching.Lock()
+	defer s.switching.Unlock()
+	o := s.liveOptions()
 	o.Think = on
 	a := s.ag
 	cfg := a.Config()
 	cfg.Reasoning = o.reasoningFor(context.Background(), cfg.ModelName)
-	return a.SetConfig(cfg)
+	if err := a.SetConfig(cfg); err != nil {
+		return err
+	}
+	s.live.mu.Lock()
+	s.live.think = on
+	s.live.mu.Unlock()
+	return nil
+}
+
+// liveOptions is the session's Options with the reasoning in force:
+// Think as /think or the live entry set it, and Effort as the live
+// entry set it, else Options.Effort. What asks for reasoning on the
+// session's behalf (a fork, the memory pass, a sub-agent's call) reads
+// these, not the Options the session started with.
+func (s *Session) liveOptions() Options {
+	o := s.opts
+	s.live.mu.Lock()
+	o.Think, o.Effort = s.live.think, s.live.effort
+	s.live.mu.Unlock()
+	return o
 }
 
 // Compact has the next request fold the conversation whatever the
@@ -2987,6 +3146,24 @@ func Secrets(exts []extension.Extension, keyEnv string, servers []MCPServer) []s
 		out = append(out, m.SecretEnv...)
 	}
 	return out
+}
+
+// ModelConnections are the model catalogue's connections as a session
+// switches between them (Options.Connections). An entry's id runs on
+// its entry's connection; a raw id runs on the connection it was bound
+// to when it was chosen, else the main one. In each method on is the
+// model in use when model is chosen, whose connection a raw id stays
+// on.
+type ModelConnections interface {
+	// Prepare builds the connection model would run on, if it is not
+	// yet, and changes no routing.
+	Prepare(ctx context.Context, model, on string) error
+	// Bind binds a raw id to on's connection, once the switch is taken;
+	// for an entry's id it does nothing.
+	Bind(model, on string)
+	// Compacts reports whether the connection model would run on has a
+	// compaction endpoint, building it if it is not yet.
+	Compacts(ctx context.Context, model, on string) (bool, error)
 }
 
 // ModelEntry is one entry of the model catalogue, as Options.Models

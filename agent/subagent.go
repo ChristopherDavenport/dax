@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -121,47 +120,31 @@ func (s *Session) recordSubagentModel(ctx context.Context, name string) {
 // sess last named: the last custom entry carrying the member, else the
 // header's; "" when neither names one.
 func recordedSubagentModel(sess *agentsession.Session, id string) string {
-	if sess == nil {
-		return ""
-	}
-	var name string
-	if raw, ok := member(sess.Header(), headerSubagentModel); ok {
-		_ = json.Unmarshal(raw, &name)
-	}
-	for _, e := range sess.Path(id) {
-		ce, ok := e.(*agentsession.CustomEntry)
-		if !ok || ce.NS != contextNS {
-			continue
-		}
-		var data map[string]json.RawMessage
-		if json.Unmarshal(ce.Data, &data) != nil {
-			continue
-		}
-		var next string
-		if raw, has := data[headerSubagentModel]; has && json.Unmarshal(raw, &next) == nil {
-			name = next
-		}
-	}
-	return name
+	return recordedMemberAt(sess, id, headerSubagentModel)
 }
 
 // resumedSubagentModel puts in force the sub-agent model the session
 // resumed as id goes on with: the one its record last named, unless
 // this start named one (Options.SubagentModelGiven) or the record is
 // another provider's, whose names mean nothing here (a resume
-// resumedModel let through because a model was named). Under a cost
-// limit a recorded model with no price is refused, as the main one is.
+// resumedModel let through because a model was named). A name that is
+// an entry of the current catalogue is taken whatever the provider:
+// the entry says where it runs. Under a cost limit a recorded model
+// with no price is refused, as the main one is.
 func (s *Session) resumedSubagentModel(sess *agentsession.Session, id string) error {
 	o := s.opts
 	if o.SubagentModelGiven {
 		return nil
 	}
-	if was := recordedProvider(sess.Header()); was != "" && o.Provider != "" && was != o.Provider {
-		return nil
-	}
-	name := recordedSubagentModel(sess, sess.Leaf())
+	leaf := sess.Leaf()
+	name := recordedSubagentModel(sess, leaf)
 	if name == "" || name == s.SubagentModel() {
 		return nil
+	}
+	if o.entryNamed(name) == nil {
+		if was := recordedProviderAt(sess, leaf); was != "" && o.Provider != "" && was != o.Provider {
+			return nil
+		}
 	}
 	if err := s.subagentPriced(name); err != nil {
 		return fmt.Errorf("session %s's sub-agents were recorded on model %s: %w", id, name, err)

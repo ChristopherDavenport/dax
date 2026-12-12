@@ -318,13 +318,22 @@ func (s *Session) ContinueFrom(ctx context.Context, entryID string) error {
 	}
 	s.claimUnclaimed()
 	// The branch goes on with the model it last ran, as a resumed
-	// session does (recorded.go).
+	// session does (recorded.go): the catalogue entry recorded there
+	// when the catalogue still has it, as the catalogue now has it, else
+	// the model id.
 	if sess := s.Kit.Session(); sess != nil {
-		if model := recordedModelAt(sess, entryID); model != "" && model != s.Model() {
+		model, target, moved := recordedModelAt(sess, entryID), "", false
+		if e := s.opts.entryNamed(recordedEntryAt(sess, entryID)); e != nil {
+			model, target = e.Model, e.Name
+			moved = e.Name != s.ModelEntry() || e.Model != s.Model()
+		} else {
+			target, moved = model, model != "" && model != s.Model()
+		}
+		if moved {
 			if err := s.priced(model); err != nil {
 				return fmt.Errorf("the head moved, and the model is still %s: %w", s.Model(), err)
 			}
-			if err := s.SetModel(model); err != nil {
+			if err := s.SetModel(target); err != nil {
 				return fmt.Errorf("the head moved, and the model is still %s: %w", s.Model(), err)
 			}
 		}

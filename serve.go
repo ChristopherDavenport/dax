@@ -591,7 +591,13 @@ func serveCommands(ctl agent.Controls, head headMover, dir string) map[string]co
 				}
 				switch a.For {
 				case "":
-					return nil, ctl.SetModel(a.Name)
+					// The reply /model shows, which an attached front
+					// prints as its own (remoteControls).
+					note, err := switchModel(ctl, a.Name)
+					if err != nil {
+						return nil, err
+					}
+					return json.Marshal(modelNote{Note: note})
 				case "subagent":
 					return nil, ctl.SetSubagentModel(a.Name)
 				}

@@ -544,7 +544,7 @@ func (e *sessionEnv) Live() (string, bool) {
 }
 
 func (e *sessionEnv) Reasoning(ctx context.Context, model string, think bool) openresponses.ReasoningConfig {
-	o := e.s.opts
+	o := e.s.liveOptions()
 	o.Think = think
 	return o.reasoningFor(ctx, model)
 }

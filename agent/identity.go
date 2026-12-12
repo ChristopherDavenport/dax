@@ -62,6 +62,12 @@ const (
 	// is reached through (Options.Provider), which a resume checks: a
 	// model's name means nothing to another provider.
 	headerProvider = "dax:provider"
+	// headerModelEntry is the name of the catalogue entry (Options.Models)
+	// the session's model is, absent for a raw id or a session with no
+	// catalogue. A resume finds the entry by it, so the session goes on
+	// with what the entry now names. A switch that changes the entry or
+	// the provider is a custom entry carrying both members (recorded.go).
+	headerModelEntry = "dax:model_entry"
 	// headerSubagentModel is the model name the session's sub-agents
 	// start on (Options.SubagentModel). It is a dax:<name> member and
 	// not a dotted setting: it shapes the children's requests, each
@@ -239,9 +245,21 @@ func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside) map[str
 	if ws, err := json.Marshal(recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root, Host: d.Host, Instance: d.Instance}); err == nil {
 		out[headerWorkspace] = ws
 	}
-	if o.Provider != "" {
-		if p, err := json.Marshal(o.Provider); err == nil {
+	// The provider and entry the session starts on, as New puts them in
+	// force: a catalogue entry's when the model is one, else the
+	// session's provider.
+	provider, entry := o.Provider, ""
+	if e := o.startEntry(); e != nil {
+		provider, entry = e.Provider, e.Name
+	}
+	if provider != "" {
+		if p, err := json.Marshal(provider); err == nil {
 			out[headerProvider] = p
+		}
+	}
+	if entry != "" {
+		if m, err := json.Marshal(entry); err == nil {
+			out[headerModelEntry] = m
 		}
 	}
 	if o.SubagentModel != "" {

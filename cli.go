@@ -584,7 +584,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	swLine := strings.Join(swLines, "; ")
 	opts := agent.Options{
 		Extensions: exts,
-		Streamer:   m.Streamer, Model: m.Name, Think: settings.Think,
+		Streamer:   m.Streamer, Model: m.Name, ModelEntry: settings.MainEntry, Think: settings.Think,
 		// A resumed session goes on with the model its record last ran,
 		// unless this command line names one.
 		ModelGiven: given("model"), Provider: settings.Provider,
@@ -636,6 +636,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		described = router.Main()
 		opts.Streamer, opts.SubagentStreamer = router.Streamer(), router.SubagentStreamer()
 		opts.Fit, opts.TakesImages = router.Fit, router.TakesImages
+		opts.Connections = router
 		winDescriber = router
 		userWindows = entryWindows(settings)
 		opts.Models = modelEntries(settings)
@@ -695,7 +696,8 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		return errors.New("--max-tokens and --max-cost: want 0 or more")
 	}
 	opts.MaxTurns, opts.MaxTokens, opts.MaxCost = settings.MaxTurns, s.maxTokens, s.maxCost
-	opts.InstructionRefresh = instructionRefresh(settings.InstructionRefresh, provider.CacheLifetime(settings.Provider, settings.CacheTTL, m.Name))
+	opts.InstructionRefresh = instructionRefresh(settings.InstructionRefresh, shortestLifetime(settings, m.Name))
+	opts.CacheLifetime = cacheLifetimeOf(settings)
 	depth := settings.MaxSubagentDepth
 	opts.MaxSubagentDepth = &depth
 	if cost != nil {
@@ -745,7 +747,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// interface in front.go and gets a case in selectFront.
 	fi := frontInfo{
 		Name: p.name, Version: p.version, Renderers: renderers, Summarizers: summarizers, Origin: origin,
-		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Model: modelNames(m, hasExtension(exts, agents.Name)), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(ex, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
+		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Connection: connectionOf(settings), Model: modelNames(m, hasExtension(exts, agents.Name)), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(ex, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
 		Policy: policySummary(settings.Policy, exts), Cost: cost, Price: opts.Price, Verbose: fr.verbose,
 		Status: settings.Status, Colors: settings.Colors, Windows: windowsOf(userWindows, m.Name, opts.Window),
 		UserConfig: user.Path,
@@ -824,16 +826,21 @@ type modelDescriber interface {
 	Describe(context.Context, string) (modelinfo.Info, error)
 }
 
-// catalogueRoutes are the catalogue's connections other than the main
-// one (main), each with the ids its entries name: entries on one
-// connection share one provider.
+// catalogueRoutes are the catalogue's connections, each with the ids
+// its entries name: entries on one connection share one provider. The
+// first route is the main one's (main, built already), so every
+// entry's id is routed and only a raw id is bound, to the connection
+// of the model in force when it was chosen (provider.Router.Bind).
 func catalogueRoutes(s config.Settings, main provider.Spec) []provider.Route {
 	mainConn := s.Models[s.MainEntry].Connection
 	var conns []config.Connection
-	var routes []provider.Route
+	routes := []provider.Route{{Spec: main, Main: true}}
 	for _, n := range s.EntryNames() {
 		e := s.Models[n]
 		if e.Connection.Same(mainConn) {
+			if !slices.Contains(routes[0].Models, e.Model) {
+				routes[0].Models = append(routes[0].Models, e.Model)
+			}
 			continue
 		}
 		i := slices.IndexFunc(conns, e.Connection.Same)
@@ -843,6 +850,8 @@ func catalogueRoutes(s config.Settings, main provider.Spec) []provider.Route {
 			spec.KeyScrub = provider.ScrubFor(spec, s.Credentials())
 			conns, routes = append(conns, e.Connection), append(routes, provider.Route{Spec: spec})
 			i = len(routes) - 1
+		} else {
+			i++ // routes[0] is the main connection's
 		}
 		if !slices.Contains(routes[i].Models, e.Model) {
 			routes[i].Models = append(routes[i].Models, e.Model)
@@ -1392,12 +1401,53 @@ func oauthOf(o *config.MCPOAuth) *agent.OAuth {
 	return &agent.OAuth{ClientID: o.ClientID, ClientSecretEnv: o.ClientSecretEnv, CallbackPort: o.CallbackPort}
 }
 
+// cacheLifetimeOf is how long the provider keeps a conversation's
+// prompt cache on the model whose id is given (provider.CacheLifetime),
+// as agent.Options.CacheLifetime asks: the connection of the catalogue
+// entry that runs it, the first by name, else the session's own.
+func cacheLifetimeOf(s config.Settings) func(model string) time.Duration {
+	conn := connectionOf(s)
+	return func(model string) time.Duration {
+		p, ttl := conn(model)
+		return provider.CacheLifetime(p, ttl, model)
+	}
+}
+
+// connectionOf is the provider and cache_ttl of the connection serving
+// a model id: the catalogue entry that runs it, the first by name, else
+// the session's own (frontInfo.Connection).
+func connectionOf(s config.Settings) func(model string) (string, string) {
+	return func(model string) (string, string) {
+		for _, n := range s.EntryNames() {
+			if e := s.Models[n]; e.Model == model {
+				return e.Provider, e.CacheTTL
+			}
+		}
+		return s.Provider, s.CacheTTL
+	}
+}
+
+// shortestLifetime is the shortest cache lifetime among the models the
+// main conversation may run: start, and every catalogue entry, which
+// /model may switch to. The kit holds one lifetime for instruction
+// refresh (agentkit.RefreshWhenCold), so a conversation on a model
+// cached for longer may take changed instructions while its cache is
+// still warm, at the cost of one prefix rewrite; one on a shorter-lived
+// model never sends a cold prefix it held for longer.
+func shortestLifetime(s config.Settings, start string) time.Duration {
+	of := cacheLifetimeOf(s)
+	d := of(start)
+	for _, n := range s.EntryNames() {
+		d = min(d, of(s.Models[n].Model))
+	}
+	return d
+}
+
 // instructionRefresh is instruction_refresh as the kit's
 // agentkit.Refresh: when_cold holds the instructions for ttl, the
 // provider's cache lifetime (provider.CacheLifetime), after a
-// conversation's last call. The lifetime is the starting model's: a
-// /model switch to a model the provider caches for another lifetime
-// (vertex, from a claude- model to another) keeps it.
+// conversation's last call: shortestLifetime, the shortest of the
+// models /model may switch the session to.
 func instructionRefresh(mode string, ttl time.Duration) agentkit.Refresh {
 	switch mode {
 	case "never":

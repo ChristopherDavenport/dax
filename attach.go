@@ -380,10 +380,30 @@ func (r *remoteControls) call(ctx context.Context, name string, args any) (json.
 }
 
 func (r *remoteControls) SetModel(name string) error {
+	_, err := r.setModelNoted(name)
+	return err
+}
+
+// setModelNoted is SetModel and the served session's reply to it, ""
+// from a served dax that gives none.
+func (r *remoteControls) setModelNoted(name string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	_, err := r.call(ctx, cmdModel, modelArgs{Name: name})
-	return err
+	raw, err := r.call(ctx, cmdModel, modelArgs{Name: name})
+	if err != nil {
+		return "", err
+	}
+	var n modelNote
+	if len(raw) > 0 && string(raw) != "null" {
+		_ = json.Unmarshal(raw, &n)
+	}
+	return n.Note, nil
+}
+
+// modelNote is the served model command's answer: the reply /model
+// shows for the switch.
+type modelNote struct {
+	Note string `json:"note,omitempty"`
 }
 
 func (r *remoteControls) SetSubagentModel(name string) error {

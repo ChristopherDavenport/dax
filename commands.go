@@ -281,10 +281,11 @@ func runCommand(ctx context.Context, t agentturn.Control, ctl agent.Controls, li
 			}
 			return commandResult{out: "[sub-agent model " + f[1] + " from the next sub-agent call]"}, nil
 		}
-		if err := ctl.SetModel(arg); err != nil {
+		out, err := switchModel(ctl, arg)
+		if err != nil {
 			return commandResult{}, err
 		}
-		return commandResult{out: "[model " + arg + " from the next request]"}, nil
+		return commandResult{out: out}, nil
 	case "/think":
 		if arg != "on" && arg != "off" {
 			return commandResult{}, errors.New("usage: /think on|off")
@@ -949,4 +950,53 @@ func skillsCommand(ctl agent.Controls, arg string) (commandResult, error) {
 		tools = "none"
 	}
 	return commandResult{out: fmt.Sprintf("[approved the skill %s as it is now (%s); allowed-tools: %s, granted under --trust-skills at its next read; a change to its frontmatter needs approving again]", name, a.Digest, tools)}, nil
+}
+
+// modelState is what a session says of its live model: the Session's
+// own, which /model's reply names.
+type modelState interface {
+	Model() string
+	ModelEntry() string
+	ModelProvider() string
+}
+
+// modelNoter is a served session's controls, whose model command
+// answers with the served session's own reply.
+type modelNoter interface {
+	setModelNoted(name string) (string, error)
+}
+
+// switchModel is SetModel and /model's reply: the catalogue entry the
+// name chose, its provider and id, and, when the provider changed, that
+// nothing is cached there, so the next request sends the whole
+// conversation. A raw id, or a session that does not say, gets the
+// name alone.
+func switchModel(ctl agent.Controls, name string) (string, error) {
+	plain := "[model " + name + " from the next request]"
+	if n, ok := ctl.(modelNoter); ok {
+		note, err := n.setModelNoted(name)
+		if err != nil {
+			return "", err
+		}
+		if note == "" { // a served dax from before the reply
+			note = plain
+		}
+		return note, nil
+	}
+	m, ok := ctl.(modelState)
+	before := ""
+	if ok {
+		before = m.ModelProvider()
+	}
+	if err := ctl.SetModel(name); err != nil {
+		return "", err
+	}
+	if !ok || m.ModelEntry() == "" {
+		return plain, nil
+	}
+	out := fmt.Sprintf("[model %s (%s %s) from the next request", m.ModelEntry(), m.ModelProvider(), m.Model())
+	if before != "" && m.ModelProvider() != before {
+		out += "; another provider: nothing is cached there, so the next request sends the whole conversation"
+	}
+	return out + "]", nil
 }

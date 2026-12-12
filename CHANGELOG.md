@@ -5,6 +5,59 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: `/model <entry>` and the served `model` command sent the
+  entry's name as the model id and kept the start's effort and think;
+  they now send the entry's id under the entry's effort and think (#282).
+- Changed: `/model` switches the main agent across the catalogue's
+  connections: an entry's name or id builds its connection at once (a
+  failed sign-in or key command is the switch's error), a raw id stays
+  on the connection in use, and under `--compact-server` a model whose
+  provider has no compaction endpoint is refused. The reply names the
+  entry, its provider and id, and says when the provider changed that
+  nothing is cached there, so the next request sends the whole
+  conversation (#282).
+- Changed: the record names the catalogue entry and provider a session
+  runs on, in the header (`dax:model_entry`, `dax:provider`) and at each
+  switch that changes either. A resume, and moving the head to an
+  entry, take the recorded entry as the catalogue now has it, found by
+  its name or else its id; an entry that now names another id or
+  provider is warned of, not refused, and only a record no entry names
+  of another provider is refused. Without a catalogue the provider
+  check reads the switches recorded on the path too. A resumed
+  session's cost limit prices a fold with the model in force at it.
+  With a catalogue a switch records its model id too (`dax:model`), so
+  a resume before the next prompt goes on with the model switched to.
+  Two entries naming one id (an entry per effort) are told apart by
+  name at the start, in the header and on `/new`. Plan mode, and
+  `act_model` on leaving it, keep the model in use when a `/model` has
+  moved the session to another provider than `plan_model`'s or
+  `act_model`'s, and say so once (#282).
+- Changed: public API: `agent.Options.Connections` and the
+  `agent.ModelConnections` interface (the catalogue's connections a
+  switch builds and uses), and `Session.ModelEntry` and
+  `Session.ModelProvider` (the live entry and provider), and
+  `agent.Options.ModelEntry` (the entry the session starts on, by
+  name, so two entries of one id on one connection keep apart) (#282).
+- Changed: `instruction_refresh: when_cold` holds the instructions for
+  the shortest cache lifetime among the models `/model` may switch to
+  (the start model and every `models` entry), no longer the start
+  provider's alone; the status line's cache countdown follows the
+  connection of the model in use (#282).
+- Changed: under `dax serve --a2a`, an A2A caller's conversation no
+  longer stays on the model the session started with. A new
+  conversation, or one whose prompt cache on the model it last ran has
+  gone cold (past that provider's cache lifetime: 1h for claude-cli and
+  anthropic's default `cache_ttl`, 5m for the others), runs the model
+  `/model` last set, with its reasoning; a warm one stays on its model
+  so its cached prefix is read again. Each conversation folds under the
+  compaction budget of the model it runs (#282).
+- Changed: public API: `agent.Options.CacheLifetime`, how long the
+  provider keeps a conversation's prompt cache on a model, which an A2A
+  caller's conversation is judged warm or cold by; nil keeps every
+  conversation on the model the callers were first served (#282).
+
 ## v0.0.73 - 2026-12-12
 
 - Added: the `models` catalogue and `subagent_default`. Each entry of
