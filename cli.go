@@ -372,15 +372,35 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		return err
 	}
 
-	m, err := provider.New(ctx, provider.Spec{Provider: settings.Provider, Model: settings.Model, SubagentModel: settings.SubagentModel, BaseURL: settings.BaseURL, KeyEnv: settings.APIKeyEnv, KeyCommand: settings.APIKeyCommand, KeyLogin: settings.APIKeyLogin, KeyScrub: settings.Credentials(), SessionHeader: settings.SessionHeader, ClientHeader: settings.ClientHeader, CacheTTL: settings.CacheTTL, SubagentCacheTTL: settings.SubagentCacheTTL, Client: p.name + "/" + p.version})
+	mainSpec := provider.Spec{Provider: settings.Provider, Model: settings.Model, SubagentModel: settings.SubagentModel, BaseURL: settings.BaseURL, KeyEnv: settings.APIKeyEnv, KeyCommand: settings.APIKeyCommand, KeyLogin: settings.APIKeyLogin, KeyScrub: settings.Credentials(), SessionHeader: settings.SessionHeader, ClientHeader: settings.ClientHeader, CacheTTL: settings.CacheTTL, SubagentCacheTTL: settings.SubagentCacheTTL, Client: p.name + "/" + p.version}
+	if len(settings.Models) > 0 {
+		// The other entries' keys are scrubbed, never this connection's
+		// own, nor a claude-cli connection's sign-in.
+		mainSpec.KeyScrub = provider.ScrubFor(mainSpec, settings.Credentials())
+	}
+	m, err := provider.New(ctx, mainSpec)
 	if err != nil {
 		return err
 	}
-	if m.Close != nil {
+	// With a catalogue the router holds every connection, the main one
+	// built above and the others built on first use; modelLog is where
+	// their modelinfo reports go once the session's log is known.
+	var router *provider.Router
+	var modelLog func(string)
+	closeModels := m.Close
+	if len(settings.Models) > 0 {
+		router = provider.NewRouter(m, catalogueRoutes(settings, mainSpec), nil, func(msg string) {
+			if modelLog != nil {
+				modelLog(msg)
+			}
+		})
+		closeModels = router.Close
+	}
+	if closeModels != nil {
 		// A model that runs processes of its own (claude-cli's CLI) is
 		// closed however dax ends: on return, on an exit a front makes
 		// itself (exitNow), and when the terminal goes away.
-		defer closeAtExit(m.Close)()
+		defer closeAtExit(closeModels)()
 	}
 	hookOpts, err := hookOptions(settings.Hooks)
 	if err != nil {
@@ -415,7 +435,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// extensions' secrets, the key's variable and every MCP server's
 	// token and secret variables. A project's servers name neither, so
 	// the user's settings, read before the executor, hold them all.
-	secrets := agent.Secrets(exts, m.KeyEnv, mcpServersOf(settings, s.mcp))
+	// Every catalogue entry's key variable is the models' alone (none in
+	// the shorthand, whose key is m.KeyEnv).
+	secrets := append(agent.Secrets(exts, m.KeyEnv, mcpServersOf(settings, s.mcp)), settings.ModelKeyEnvs()...)
 	// Where the tools act: this directory, or an executor elsewhere
 	// whose tools act where it runs. A container or a remote runtime
 	// is another workspace.Workspace, given to the session and to the
@@ -592,14 +614,39 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// Every request, a sub-agent's and the compaction summary's too,
 	// has its reasoning effort fitted to what the vendor says the model
 	// takes. The notice goes through opts.Log as the front leaves it.
-	opts.Streamer = modelinfo.Wrap(m.Streamer, m.Describer, func(msg string) {
+	notify := func(msg string) {
 		if opts.Log != nil {
 			opts.Log("%s", msg)
 		}
-	})
+	}
+	// described is the main model's streamer as modelinfo wraps it, and
+	// winDescriber says what any other model's window is (nil: nothing).
+	var described openresponses.Streamer
+	var winDescriber modelDescriber
+	userWindows := settings.ContextWindow
+	if router != nil {
+		// With a catalogue each request goes by its model id to its
+		// entry's connection, each fitted by its own describer.
+		modelLog = notify
+		described = router.Main()
+		opts.Streamer, opts.SubagentStreamer = router.Streamer(), router.SubagentStreamer()
+		opts.Fit, opts.TakesImages = router.Fit, router.TakesImages
+		winDescriber = router
+		userWindows = entryWindows(settings)
+		opts.Models = modelEntries(settings)
+	} else {
+		opts.Streamer = modelinfo.Wrap(m.Streamer, m.Describer, notify)
+		described = opts.Streamer
+		if d := modelinfo.Of(opts.Streamer); d != nil && m.Describer != nil {
+			winDescriber = d
+		}
+	}
 	// The fitting happens where each configuration is built, so the
-	// session records the effort that is sent.
-	if w := modelinfo.Of(opts.Streamer); w != nil {
+	// session records the effort that is sent. The router's are set
+	// above.
+	switch w := modelinfo.Of(opts.Streamer); {
+	case router != nil:
+	case w != nil:
 		opts.Fit = w.Fit
 		opts.TakesImages = w.TakesImages
 		// The sub-agents' own streamer, when they have one, is checked
@@ -607,14 +654,14 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		if m.SubagentStreamer != nil {
 			opts.SubagentStreamer = w.Over(m.SubagentStreamer)
 		}
-	} else {
+	default:
 		opts.SubagentStreamer = m.SubagentStreamer
 	}
-	info, modelLine := describeModel(ctx, opts.Streamer, m)
+	info, modelLine := describeModel(ctx, described, m)
 	if s.contextWindow < 0 {
 		return errors.New("--context-window: want a number of tokens, 0 for the vendor's")
 	}
-	if w := info.WithWindow(settings.ContextWindow[m.Name], settings.ProjectContextWindow[m.Name], int64(s.contextWindow)); w.WindowFrom != info.WindowFrom {
+	if w := info.WithWindow(userWindows[m.Name], settings.ProjectContextWindow[m.Name], int64(s.contextWindow)); w.WindowFrom != info.WindowFrom {
 		info, modelLine = w, w.String()
 	}
 	opts.CompactFrom = "flag"
@@ -628,11 +675,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// the vendor's, under the user's context_window for it and the
 	// project's. --context-window is the start model's alone, so the
 	// start model's window is the one settled on here.
-	describer := modelinfo.Of(opts.Streamer)
-	if m.Describer == nil {
-		describer = nil
-	}
-	opts.WindowOf = windowsByModel(describer, m.Name, info, settings.ContextWindow, settings.ProjectContextWindow)
+	opts.WindowOf = windowsByModel(winDescriber, m.Name, info, userWindows, settings.ProjectContextWindow)
 	if settings.InstructionsFile != "" {
 		data, err := os.ReadFile(settings.InstructionsFile)
 		if err != nil {
@@ -659,7 +702,15 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// with its own unless this command line names one.
 		opts.SubagentModel, opts.SubagentModelGiven = subagent, given("subagent-model")
 	}
-	if hasExtension(exts, agents.Name) && m.SubagentName != "" && m.SubagentName != m.Name {
+	if router != nil {
+		// Any entry's model may take a side unit's calls, so each needs
+		// a price before anything spends under --max-cost.
+		for _, n := range settings.EntryNames() {
+			if id := settings.Models[n].Model; id != m.Name && !slices.Contains(opts.PricedModels, id) {
+				opts.PricedModels = append(opts.PricedModels, id)
+			}
+		}
+	} else if hasExtension(exts, agents.Name) && m.SubagentName != "" && m.SubagentName != m.Name {
 		// The sub-agents' calls count toward --max-cost too, so their
 		// model needs a price before anything spends.
 		opts.PricedModels = []string{m.SubagentName}
@@ -691,7 +742,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		Name: p.name, Version: p.version, Renderers: renderers, Summarizers: summarizers, Origin: origin,
 		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Model: modelNames(m, hasExtension(exts, agents.Name)), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(ex, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
 		Policy: policySummary(settings.Policy, exts), Cost: cost, Price: opts.Price, Verbose: fr.verbose,
-		Status: settings.Status, Colors: settings.Colors, Windows: windowsOf(settings.ContextWindow, m.Name, opts.Window),
+		Status: settings.Status, Colors: settings.Colors, Windows: windowsOf(userWindows, m.Name, opts.Window),
 		UserConfig: user.Path,
 		Herdr:      settings.Herdr, Args: p.args, Recording: s.sessions != "",
 	}
@@ -735,7 +786,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 // model the session starts with, as dax settled on it (--context-window
 // included), and of any other model what the vendor says (describer,
 // nil for none) under the user's and the project's context_window.
-func windowsByModel(describer *modelinfo.Streamer, startName string, start modelinfo.Info, user, proj map[string]int64) func(context.Context, string) (int64, string) {
+func windowsByModel(describer modelDescriber, startName string, start modelinfo.Info, user, proj map[string]int64) func(context.Context, string) (int64, string) {
 	return func(ctx context.Context, name string) (int64, string) {
 		if name == startName {
 			return windowOf(start)
@@ -746,6 +797,64 @@ func windowsByModel(describer *modelinfo.Streamer, startName string, start model
 		}
 		return windowOf(i.WithWindow(user[name], proj[name], 0))
 	}
+}
+
+// modelDescriber says what a model takes: a *modelinfo.Streamer, or
+// the router, which asks the model's own connection.
+type modelDescriber interface {
+	Describe(context.Context, string) (modelinfo.Info, error)
+}
+
+// catalogueRoutes are the catalogue's connections other than the main
+// one (main), each with the ids its entries name: entries on one
+// connection share one provider.
+func catalogueRoutes(s config.Settings, main provider.Spec) []provider.Route {
+	mainConn := s.Models[s.MainEntry].Connection
+	var conns []config.Connection
+	var routes []provider.Route
+	for _, n := range s.EntryNames() {
+		e := s.Models[n]
+		if e.Connection.Same(mainConn) {
+			continue
+		}
+		i := slices.IndexFunc(conns, e.Connection.Same)
+		if i < 0 {
+			spec := provider.Spec{Provider: e.Provider, Model: e.Model, SubagentModel: e.Model, BaseURL: e.BaseURL, KeyEnv: e.APIKeyEnv, KeyCommand: e.APIKeyCommand, KeyLogin: e.APIKeyLogin,
+				SessionHeader: e.SessionHeader, ClientHeader: e.ClientHeader, CacheTTL: e.CacheTTL, SubagentCacheTTL: e.CacheTTL, Client: main.Client}
+			spec.KeyScrub = provider.ScrubFor(spec, s.Credentials())
+			conns, routes = append(conns, e.Connection), append(routes, provider.Route{Spec: spec})
+			i = len(routes) - 1
+		}
+		if !slices.Contains(routes[i].Models, e.Model) {
+			routes[i].Models = append(routes[i].Models, e.Model)
+		}
+	}
+	return routes
+}
+
+// entryWindows are the user's context_window by model id with each
+// catalogue entry's own context_window over it.
+func entryWindows(s config.Settings) map[string]int64 {
+	out := maps.Clone(s.ContextWindow)
+	if out == nil {
+		out = map[string]int64{}
+	}
+	for _, e := range s.Models {
+		if e.ContextWindow > 0 {
+			out[e.Model] = e.ContextWindow
+		}
+	}
+	return out
+}
+
+// modelEntries are the catalogue's entries as the session offers them.
+func modelEntries(s config.Settings) []agent.ModelEntry {
+	var out []agent.ModelEntry
+	for _, n := range s.EntryNames() {
+		e := s.Models[n]
+		out = append(out, agent.ModelEntry{Name: n, Provider: e.Provider, Model: e.Model, Use: e.Use, Effort: e.Effort, Think: e.Think, Default: n == s.SubagentDefault})
+	}
+	return out
 }
 
 // windowOf is the window info gives and where it came from, the
