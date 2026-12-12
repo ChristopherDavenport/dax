@@ -2,6 +2,7 @@ package tool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agenttool"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 )
 
@@ -322,5 +324,155 @@ func TestUpdateIsOneStepAgainstOtherWrites(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); len(b) != 20 {
 		t.Errorf("a failed update changed the file to %q", b)
+	}
+}
+
+// rooted builds a workspace with a read root beside it (WithReadRoots):
+// root holds a file, a directory, a .env, a link that stays in it and
+// one that leads out to outside, which holds a secret and is no root.
+func rooted(t *testing.T) (f *Files, dir, root, outside string) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(base, "work")
+	root = filepath.Join(base, "root")
+	outside = filepath.Join(base, "outside")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{dir, filepath.Join(root, "pkg"), outside} {
+		must(os.MkdirAll(d, 0o755))
+	}
+	must(os.WriteFile(filepath.Join(dir, "inside.txt"), []byte("ok\n"), 0o644))
+	must(os.WriteFile(filepath.Join(root, "pkg", "a.go"), []byte("package pkg\n// TODO rooted\n"), 0o644))
+	must(os.WriteFile(filepath.Join(root, ".env"), []byte("TOKEN=1\n"), 0o644))
+	must(os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("hunter2\n"), 0o644))
+	must(os.Symlink("pkg/a.go", filepath.Join(root, "alias.go")))                      // stays in
+	must(os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(root, "out"))) // leads out
+	must(os.Symlink(outside, filepath.Join(root, "outdir")))                           // leads out
+	l, err := workspace.NewLocal(dir, DefaultEnv(nil), workspace.WithReadRoots(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	return NewFiles(l), dir, root, outside
+}
+
+// The reading tools reach a read root by its absolute name and print
+// the names under it absolute; nothing writes there, and a name that
+// climbs or links out of the root, or a directory that is no root, is
+// refused as before.
+func TestTheReadingToolsReadARootAndNothingElse(t *testing.T) {
+	f, _, root, outside := rooted(t)
+	a := filepath.Join(root, "pkg", "a.go")
+	tools := map[string]func(string) (string, error){
+		"read":  func(s string) (string, error) { return call(context.Background(), Read(f), s) },
+		"write": func(s string) (string, error) { return call(context.Background(), Write(f), s) },
+		"edit":  func(s string) (string, error) { return call(context.Background(), Edit(f), s) },
+		"ls":    func(s string) (string, error) { return call(context.Background(), LS(f), s) },
+		"glob":  func(s string) (string, error) { return call(context.Background(), Glob(f), s) },
+		"grep":  func(s string) (string, error) { return call(context.Background(), Grep(f), s) },
+	}
+	for _, tc := range []struct {
+		name, tool, args string
+		want             string // in the output; "" means refused
+		refusal          string // in the error when refused
+	}{
+		{"read a file", "read", `{"path":"` + a + `"}`, "TODO rooted", ""},
+		{"read a link that stays in", "read", `{"path":"` + filepath.Join(root, "alias.go") + `"}`, "TODO rooted", ""},
+		{"grep path", "grep", `{"pattern":"TODO","path":"` + root + `"}`, a + ":2:", ""},
+		{"grep paths", "grep", `{"pattern":"TODO","paths":["inside.txt","` + filepath.Join(root, "pkg") + `"]}`, a + ":2:", ""},
+		{"glob", "glob", `{"pattern":"**/*.go","path":"` + root + `"}`, a, ""},
+		{"ls", "ls", `{"path":"` + filepath.Join(root, "pkg") + `"}`, "a.go", ""},
+		{"write into the root", "write", `{"path":"` + filepath.Join(root, "new.go") + `","content":"x"}`, "", "read root"},
+		{"write over a file in the root", "write", `{"path":"` + a + `","content":"x"}`, "", "read root"},
+		{"edit a file in the root", "edit", `{"path":"` + a + `","old_string":"TODO","new_string":"x"}`, "", "read root"},
+		{"read dotdot out of the root", "read", `{"path":"` + root + `/../outside/secret.txt"}`, "", "outside the workspace"},
+		{"read dotdot inside the root name", "read", `{"path":"` + root + `/pkg/../../outside/secret.txt"}`, "", "outside the workspace"},
+		{"read a link out of the root", "read", `{"path":"` + filepath.Join(root, "out") + `"}`, "", ""},
+		{"read through a directory link out", "read", `{"path":"` + filepath.Join(root, "outdir", "secret.txt") + `"}`, "", ""},
+		{"grep a link out of the root", "grep", `{"pattern":"hunter2","path":"` + filepath.Join(root, "outdir") + `"}`, "", ""},
+		{"ls a link out of the root", "ls", `{"path":"` + filepath.Join(root, "outdir") + `"}`, "", ""},
+		{"read a directory that is no root", "read", `{"path":"` + filepath.Join(outside, "secret.txt") + `"}`, "", "outside the workspace"},
+		{"grep a directory that is no root", "grep", `{"pattern":"hunter2","path":"` + outside + `"}`, "", "outside the workspace"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := tools[tc.tool](tc.args)
+			if tc.want != "" {
+				if err != nil || !strings.Contains(out, tc.want) {
+					t.Fatalf("err = %v, out = %q; want %q", err, out, tc.want)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.refusal) {
+				t.Fatalf("err = %v, out = %q; want a refusal saying %q", err, out, tc.refusal)
+			}
+			if strings.Contains(out, "hunter2") {
+				t.Fatalf("leaked the secret: %q", out)
+			}
+		})
+	}
+	if b, _ := os.ReadFile(a); string(b) != "package pkg\n// TODO rooted\n" {
+		t.Errorf("a file in the read root was modified: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(root, "new.go")); err == nil {
+		t.Error("a file was written into the read root")
+	}
+}
+
+// A reading tool's name in a read root is claimed as ref:<the absolute
+// name>; a link out of the root holds the sentinel, so it asks. A write
+// or edit there, and bash, claim what they did before: no ref:.
+func TestAReadRootsClaim(t *testing.T) {
+	f, _, root, _ := rooted(t)
+	a := filepath.Join(root, "pkg", "a.go")
+	ref := func(p string) string { return RefPrefix + p }
+	for _, tc := range []struct {
+		tool agenttool.Tool
+		args string
+		want []string // the subjects' paths, sentinels as the prefix
+		asks bool
+	}{
+		{Read(f), `{"path":"` + a + `"}`, []string{ref(a)}, false},
+		{Read(f), `{"path":"` + filepath.Join(root, "alias.go") + `"}`, []string{ref(filepath.Join(root, "alias.go")), ref(a)}, false},
+		{Read(f), `{"path":"` + filepath.Join(root, ".env") + `"}`, []string{ref(filepath.Join(root, ".env"))}, false},
+		{LS(f), `{"path":"` + root + `"}`, []string{ref(root)}, false},
+		{Glob(f), `{"pattern":"*","path":"` + root + `"}`, []string{ref(root)}, false},
+		{Grep(f), `{"pattern":"x","path":"` + root + `"}`, []string{ref(root)}, false},
+		{Grep(f), `{"pattern":"x","paths":["inside.txt","` + a + `"]}`, []string{"inside.txt", ref(a)}, false},
+		{Read(f), `{"path":"` + filepath.Join(root, "out") + `"}`, []string{ref(filepath.Join(root, "out")), sentinel}, true},
+		{Read(f), `{"path":"` + filepath.Join(root, "outdir", "secret.txt") + `"}`, []string{ref(filepath.Join(root, "outdir", "secret.txt")), sentinel}, true},
+		{Read(f), `{"path":"` + root + `/../outside/secret.txt"}`, []string{sentinel}, true},
+		{Write(f), `{"path":"` + a + `","content":"x"}`, []string{sentinel}, true},
+		{Edit(f), `{"path":"` + a + `","old_string":"a","new_string":"b"}`, []string{sentinel}, true},
+	} {
+		t.Run(tc.tool.Name()+" "+tc.args, func(t *testing.T) {
+			calls := factsOf(t, tc.tool, tc.args).Calls
+			got := paths(calls)
+			if asks(calls) != tc.asks {
+				t.Errorf("asks = %v, want %v: %q", !tc.asks, tc.asks, got)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("subjects = %q, want %q", got, tc.want)
+			}
+			for i, w := range tc.want {
+				if w == sentinel && !strings.HasPrefix(got[i], sentinel) || w != sentinel && got[i] != w {
+					t.Errorf("subjects = %q, want %q", got, tc.want)
+				}
+			}
+		})
+	}
+	for _, cmd := range []string{"cat " + a, "cat " + a + " && echo done", "echo x > " + filepath.Join(root, "new.go")} {
+		args, _ := json.Marshal(map[string]string{"command": cmd})
+		for _, p := range paths(factsOf(t, Bash(f), string(args)).Calls) {
+			if strings.Contains(p, RefPrefix) {
+				t.Errorf("bash %q claims %q; a read root's ref: is the reading tools' alone", cmd, p)
+			}
+		}
 	}
 }
