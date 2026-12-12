@@ -18,6 +18,15 @@ versions may break flags and the config file.
   entry, its provider and id, and says when the provider changed that
   nothing is cached there, so the next request sends the whole
   conversation.
+- Changed: the record names the catalogue entry and provider a session
+  runs on, in the header (`dax:model_entry`, `dax:provider`) and at each
+  switch that changes either. A resume, and moving the head to an
+  entry, take the recorded entry as the catalogue now has it, found by
+  its name or else its id; an entry that now names another id or
+  provider is warned of, not refused, and only a record no entry names
+  of another provider is refused. Without a catalogue the provider
+  check reads the switches recorded on the path too. A resumed
+  session's cost limit prices a fold with the model in force at it.
 - Changed: public API: `agent.Options.Connections` and the
   `agent.ModelConnections` interface (the catalogue's connections a
   switch builds and uses), and `Session.ModelEntry` and
