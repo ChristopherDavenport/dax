@@ -223,6 +223,20 @@ once it ends. For runs that keep the cache warm by themselves:
 }
 ```
 
+The instructions, the system prompt with its memory block, are the
+start of every request, so a memory entry another session writes would
+re-write the whole cached conversation at the next call. By default
+(`instruction_refresh` `when_cold`, `--instruction-refresh`) dax holds a
+conversation's instructions byte for byte while its prompt cache is
+warm and tells the model what changed in memory as a note message
+instead; once the cache has gone cold, when the provider's lifetime has
+passed since the conversation's last call, they are rendered fresh. The
+lifetime is `cache_ttl` on `anthropic` and on `vertex`'s Claude models,
+an hour on `claude-cli`, and five minutes on every other provider.
+`never` holds them for the whole conversation (a fold or a model switch
+still renders them again) and `each_call` renders them before every
+call, as dax did before.
+
 `vertex` is Google Vertex AI, which serves Claude and Gemini behind one
 project and login. Each request goes to the Anthropic adapter for a
 `claude-` model and to the Gemini adapter for a `gemini-` model, so the
@@ -833,6 +847,7 @@ names the file and the field.
 | `api_key_login` | how to sign in again, a URL or a command, shown when `api_key_command` fails or its key is refused; one line, at most 500 bytes |
 | `session_header` | the header each model call carries its session's ID in, for a server that groups calls by session (see above) |
 | `client_header` | the header each model call carries `dax/<version>` in, for a server that records which client called |
+| `instruction_refresh` | when the instructions are rendered again: `when_cold` (the default; held while the prompt cache is warm, the memory changes told as a note), `never` or `each_call` (see above) |
 | `cache_ttl`, `subagent_cache_ttl` | how long Claude's prompt cache keeps the main conversation's requests, `1h` (the default) or `5m`, and the sub-agents', `5m` (the default) or `1h`; `anthropic` and `vertex` only (see above) |
 | `instructions_file` | your own instructions, added to the system prompt after dax's; a relative path is relative to the file that names it |
 | `skills_dirs` | more skill directories, after `.dax/skills` and `~/.dax/skills`; one that does not exist is an error |
@@ -876,7 +891,7 @@ drop the shipped allow rules (their asks and denies stay), and set
 `"fallback"` to `ask` or `deny`, and `"default_mode"` to `dontAsk`, when
 that is stricter than yours. It cannot bring back what you dropped or
 loosen what you set, and its rules rank below yours so they cannot cancel
-one of yours. It may **not** set `provider`, `model`, `subagent_model`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
+one of yours. It may **not** set `provider`, `model`, `subagent_model`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `instruction_refresh`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
 `instructions_file`, `skills_dirs`, `agents_md_global`, `follow_links`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors` or `hooks`: dax
 refuses the file with an error naming the field and saying to put it in
 your own config. (Where the model runs, what it is told and remembers, and
@@ -907,6 +922,7 @@ no other account could have written it.
 | `--api-key-command 'program arg ...'` | overrides `api_key_command`, split as a shell splits words with nothing expanded; `""` turns it off, and `api_key_login` with it |
 | `--api-key-login hint` | overrides `api_key_login` |
 | `--session-header name`, `--client-header name` | override `session_header` and `client_header`; `""` turns one off |
+| `--instruction-refresh when_cold\|never\|each_call` | overrides `instruction_refresh`; `""` gives the default back |
 | `--cache-ttl 5m\|1h`, `--subagent-cache-ttl 5m\|1h` | override `cache_ttl` and `subagent_cache_ttl`; `""` gives one its default back |
 | `--config path` | the user config file |
 | `--memory dir` | memory directory; `off` or empty disables it |

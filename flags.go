@@ -105,6 +105,7 @@ type sessionFlags struct {
 	config                                                  string
 	think, showReasoning, coAuthor                          bool
 	effort                                                  string
+	instructionRefresh                                      string
 	noPolicy                                                bool
 	mode                                                    string
 	sessions, resume, sync                                  string
@@ -165,6 +166,8 @@ func (s *sessionFlags) defs() []flagDef {
 			to(func(f *config.Flags) { f.CoAuthor = &s.coAuthor }),
 		flagOf(&s.effort, "effort", "", "the reasoning effort --think asks for: minimal, low (default), medium, high or xhigh").
 			to(func(f *config.Flags) { f.Effort = &s.effort }),
+		flagOf(&s.instructionRefresh, "instruction-refresh", "", "when the instructions are rendered again: when_cold (the default; held while the prompt cache is warm), never or each_call").
+			to(func(f *config.Flags) { f.InstructionRefresh = &s.instructionRefresh }),
 		flagOf(&s.noPolicy, "no-policy", false, "the old name of --mode bypassPermissions: run every call no deny rule refuses, without asking").
 			to(func(f *config.Flags) { f.NoPolicy = s.noPolicy }),
 		flagOf(&s.mode, "mode", "", "the permission mode to start in: default, acceptEdits, plan, dontAsk or bypassPermissions (/mode changes it); default policy.default_mode").

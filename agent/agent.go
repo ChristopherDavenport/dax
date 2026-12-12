@@ -127,6 +127,13 @@ type Options struct {
 	// MaxTurns stops each run after this many turns, stopped with
 	// cause max_turns; zero is no limit. The sub-agents keep their own.
 	MaxTurns int
+	// InstructionRefresh says when the kit renders a conversation's
+	// instructions again (agentkit.WithInstructionRefresh). The zero
+	// value is agentkit.RefreshEachCall, every call; dax's command
+	// gives agentkit.RefreshWhenCold with the provider's cache
+	// lifetime unless instruction_refresh says otherwise, so a memory
+	// write by another session does not re-write a warm cached prefix.
+	InstructionRefresh agentkit.Refresh
 	// MaxSubagentDepth is how many levels of sub-agents may nest below
 	// the ones the main agent starts; nil is the default,
 	// config.DefaultSubagentDepth (3), and 0 is none.
@@ -1154,6 +1161,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		agentkit.WithReasoning(o.reasoningFor(ctx, o.Model)),
 		agentkit.WithRetry(agentturn.Retry{MaxAttempts: 3}),
 		agentkit.WithInstructions(s.systemPrompt()),
+		agentkit.WithInstructionRefresh(o.InstructionRefresh),
 	)
 	if o.MaxTurns > 0 {
 		kopts = append(kopts, agentkit.WithMaxTurns(o.MaxTurns))
