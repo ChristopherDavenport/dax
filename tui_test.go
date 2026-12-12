@@ -180,7 +180,7 @@ func startRig(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.Opti
 	o := agent.Options{
 		Model: "scripted", Streamer: m, Dir: dir, Root: filepath.Join(base, "sessions"),
 		UserDir:    filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{}), memory.New(filepath.Join(base, "user", "memory"))},
+		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), memory.New(filepath.Join(base, "user", "memory"))},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {
 		t.Fatal(err)

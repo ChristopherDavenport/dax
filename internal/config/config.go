@@ -70,8 +70,23 @@ type Config struct {
 	PlanModel string `json:"plan_model,omitempty"`
 	ActModel  string `json:"act_model,omitempty"`
 	// SubagentModel is the model the sub-agents run; empty takes the
-	// provider's default for them, else the main model.
+	// provider's default for them, and with neither the session has no
+	// sub-agents. With Models it is refused: SubagentDefault names an
+	// entry in its place.
 	SubagentModel string `json:"subagent_model,omitempty"`
+	// Models is the user's model catalogue: named entries, each a model
+	// with its provider, its connection and what it is for (ModelEntry).
+	// Given, Model, PlanModel and ActModel name entries, and the top
+	// level's provider and connection fields are refused: they are the
+	// one-entry shorthand the catalogue replaces. A sub-agent's or a
+	// created peer's model names an entry, which runs without asking.
+	// Your file only: an entry carries a key command. A later file's
+	// entry replaces an earlier one of the same name.
+	Models map[string]ModelEntry `json:"models,omitempty"`
+	// SubagentDefault names the entry of Models a sub-agent or a created
+	// peer runs when its call names none; with Models and none, the
+	// session has no sub-agents. Your file only.
+	SubagentDefault string `json:"subagent_default,omitempty"`
 	// BaseURL is the endpoint of an Open Responses server: another
 	// Ollama host, or the server the openresponses provider talks to;
 	// or, for anthropic, a server that speaks the Messages API in
@@ -1147,38 +1162,22 @@ func (l *Layer) validate() error {
 			return fmt.Errorf("context_window.%s: %d; a project's file may set a window of %d tokens or more", m, n, MinProjectContextWindow)
 		}
 	}
-	if c.BaseURL != "" {
-		if err := checkBaseURL(c.BaseURL); err != nil {
-			return err
-		}
-	}
-	if c.APIKeyEnv != "" && !envName.MatchString(c.APIKeyEnv) {
-		return fmt.Errorf("api_key_env: %q is not a variable name", c.APIKeyEnv)
-	}
-	if err := checkKeyCommand(c.APIKeyCommand); err != nil {
+	if err := checkConnectionFields(Connection{Provider: c.Provider, BaseURL: c.BaseURL, APIKeyEnv: c.APIKeyEnv, APIKeyCommand: c.APIKeyCommand,
+		APIKeyLogin: c.APIKeyLogin, SessionHeader: c.SessionHeader, ClientHeader: c.ClientHeader, CacheTTL: c.CacheTTL, SubagentCacheTTL: c.SubagentCacheTTL}); err != nil {
 		return err
 	}
-	if err := checkKeyLogin(c.APIKeyLogin); err != nil {
+	if err := checkModels(c.Models); err != nil {
 		return err
 	}
-	if err := checkHeaderName("session_header", c.SessionHeader); err != nil {
-		return err
-	}
-	if err := checkHeaderName("client_header", c.ClientHeader); err != nil {
-		return err
-	}
-	if err := checkCacheTTL("cache_ttl", c.CacheTTL); err != nil {
-		return err
-	}
-	if err := checkCacheTTL("subagent_cache_ttl", c.SubagentCacheTTL); err != nil {
-		return err
+	if len(c.Models) > 0 && c.SubagentModel != "" {
+		return errors.New("subagent_model: name an entry in subagent_default")
 	}
 	if l.Project {
 		for _, f := range []struct {
 			name string
 			set  bool
 		}{
-			{"provider", c.Provider != ""}, {"model", c.Model != ""}, {"subagent_model", c.SubagentModel != ""}, {"plan_model", c.PlanModel != ""}, {"act_model", c.ActModel != ""}, {"base_url", c.BaseURL != ""},
+			{"provider", c.Provider != ""}, {"model", c.Model != ""}, {"subagent_model", c.SubagentModel != ""}, {"models", len(c.Models) > 0}, {"subagent_default", c.SubagentDefault != ""}, {"plan_model", c.PlanModel != ""}, {"act_model", c.ActModel != ""}, {"base_url", c.BaseURL != ""},
 			{"api_key_env", c.APIKeyEnv != ""}, {"api_key_command", len(c.APIKeyCommand) > 0},
 			{"api_key_login", c.APIKeyLogin != ""}, {"session_header", c.SessionHeader != ""}, {"client_header", c.ClientHeader != ""},
 			{"cache_ttl", c.CacheTTL != ""}, {"subagent_cache_ttl", c.SubagentCacheTTL != ""},
@@ -1216,7 +1215,11 @@ func (l *Layer) validate() error {
 				return err
 			}
 		}
-		if err := checkExecutorEnv("executor.pass_env", x.PassEnv, c.APIKeyEnv); err != nil {
+		keyEnvs := []string{c.APIKeyEnv}
+		for _, n := range sortedKeys(c.Models) {
+			keyEnvs = append(keyEnvs, c.Models[n].APIKeyEnv)
+		}
+		if err := checkExecutorEnv("executor.pass_env", x.PassEnv, keyEnvs...); err != nil {
 			return err
 		}
 	}
@@ -1738,14 +1741,14 @@ func loopbackHost(host string) bool {
 }
 
 // checkExecutorEnv refuses a launcher's pass list that names something
-// other than a variable, or names keyEnv, the variable of the model's
-// key, which never leaves this process.
-func checkExecutorEnv(field string, names []string, keyEnv string) error {
+// other than a variable, or names one of keyEnvs, the variables of the
+// models' keys (api_key_env), which never leave this process.
+func checkExecutorEnv(field string, names []string, keyEnvs ...string) error {
 	for _, v := range names {
 		if !envName.MatchString(v) {
 			return fmt.Errorf("%s: %q is not a variable name", field, v)
 		}
-		if keyEnv != "" && v == keyEnv {
+		if slices.Contains(keyEnvs, v) {
 			return fmt.Errorf("%s: %s holds the model's key (api_key_env), which never reaches the executor", field, v)
 		}
 	}
@@ -2364,7 +2367,16 @@ type Flags struct {
 type Settings struct {
 	Provider      string
 	Model         string // empty: the provider's default
-	SubagentModel string // empty: the provider's default, else Model
+	SubagentModel string // empty: the provider's default, else no sub-agents; empty beside Models
+	// Models is the model catalogue by entry name, nil for the
+	// shorthand. Beside it, Provider, Model and the connection fields are
+	// MainEntry's, the entry model names, and PlanModel and ActModel are
+	// ids of entries on its connection.
+	Models    map[string]ModelSettings
+	MainEntry string
+	// SubagentDefault names the entry the sub-agents and created peers
+	// run when a call names none; "" beside Models is no sub-agents.
+	SubagentDefault string
 	// PlanModel and ActModel are plan mode's model and the one an
 	// approved plan moves to; empty leaves the model as it is.
 	PlanModel, ActModel string
@@ -2501,7 +2513,20 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	// subagent_cache_ttl belong to the provider in force where they were
 	// set; setFor records which one that was.
 	setFor := map[string]string{}
+	// models and subagent_default are the user's (refused in a
+	// project's file): a later file's entry replaces an earlier one of
+	// its name, and modelSrc says which file gave each.
+	models, modelSrc := map[string]ModelEntry{}, map[string]string{}
+	var subagentDefault string
 	for _, l := range layers {
+		if !l.Project {
+			for n, e := range l.Models {
+				models[n], modelSrc[n] = e, l.Path
+			}
+			if l.SubagentDefault != "" {
+				subagentDefault = l.SubagentDefault
+			}
+		}
 		if l.Provider != "" {
 			s.Provider, s.Sources["provider"] = l.Provider, l.Path
 		}
@@ -2886,7 +2911,7 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		return s, err
 	}
 	if f.ExecutorPassEnv != nil {
-		if err := checkExecutorEnv("--executor-pass-env", f.ExecutorPassEnv, ""); err != nil {
+		if err := checkExecutorEnv("--executor-pass-env", f.ExecutorPassEnv); err != nil {
 			return s, err
 		}
 		s.ExecutorPassEnv = f.ExecutorPassEnv
@@ -2928,16 +2953,16 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	for _, n := range sortedKeys(peers) {
 		s.Peers = append(s.Peers, peers[n])
 	}
+	if err := s.resolveModels(models, modelSrc, subagentDefault, f); err != nil {
+		return s, err
+	}
 	if !slices.Contains(Providers, s.Provider) {
 		return s, fmt.Errorf("provider %q: want one of %s", s.Provider, strings.Join(Providers, ", "))
 	}
-	if s.BaseURL != "" {
-		if err := checkBaseURL(s.BaseURL); err != nil {
-			return s, err
-		}
-		if s.Provider != "ollama" && s.Provider != "openresponses" && s.Provider != "anthropic" {
-			return s, fmt.Errorf("base_url is for the ollama, openresponses and anthropic providers, not %s (%s); use provider openresponses for another server", s.Provider, s.Sources["base_url"])
-		}
+	topConn := Connection{Provider: s.Provider, BaseURL: s.BaseURL, APIKeyEnv: s.APIKeyEnv, APIKeyCommand: s.APIKeyCommand, APIKeyLogin: s.APIKeyLogin,
+		SessionHeader: s.SessionHeader, ClientHeader: s.ClientHeader, CacheTTL: s.CacheTTL, SubagentCacheTTL: s.SubagentCacheTTL}
+	if err := checkConnection("", topConn, func(field string) string { return s.Sources[field] }); err != nil {
+		return s, err
 	}
 	if !slices.Contains(InstructionRefreshes, s.InstructionRefresh) {
 		return s, fmt.Errorf("instruction_refresh %q: want one of %s", s.InstructionRefresh, strings.Join(InstructionRefreshes, ", "))
@@ -2945,10 +2970,7 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	if !slices.Contains(Efforts, s.Effort) {
 		return s, fmt.Errorf("effort %q: want one of %s", s.Effort, strings.Join(Efforts, ", "))
 	}
-	if s.Provider == "openresponses" && s.BaseURL == "" {
-		return s, errors.New("provider openresponses needs a base_url")
-	}
-	if err := checkExecutorEnv("executor.pass_env", s.ExecutorPassEnv, s.APIKeyEnv); err != nil {
+	if err := checkExecutorEnv("executor.pass_env", s.ExecutorPassEnv, s.apiKeyEnvs()...); err != nil {
 		return s, err
 	}
 	// The workspace's token is sent to it alone, and a hub's is
@@ -2973,60 +2995,6 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 			if p.TokenEnv != "" && slices.Contains(list.names, p.TokenEnv) {
 				return s, fmt.Errorf("%s: %s holds peer %s's token (token_env), which only that peer is sent; take it out of %s", list.field, p.TokenEnv, p.Name, list.field)
 			}
-		}
-	}
-	if s.APIKeyEnv != "" {
-		if !envName.MatchString(s.APIKeyEnv) {
-			return s, fmt.Errorf("api_key_env: %q is not a variable name", s.APIKeyEnv)
-		}
-		if s.Provider != "openresponses" {
-			return s, fmt.Errorf("api_key_env is for the openresponses provider, not %s (%s)", s.Provider, s.Sources["api_key_env"])
-		}
-	}
-	if len(s.APIKeyCommand) > 0 {
-		if err := checkKeyCommand(s.APIKeyCommand); err != nil {
-			return s, err
-		}
-		if s.Provider == "ollama" || s.Provider == "vertex" || s.Provider == "claude-cli" {
-			return s, fmt.Errorf("api_key_command is for a provider that takes a key, not %s (%s)", s.Provider, s.Sources["api_key_command"])
-		}
-		if s.APIKeyEnv != "" {
-			return s, fmt.Errorf("api_key_command (%s) and api_key_env (%s) are two sources for one key; set one", s.Sources["api_key_command"], s.Sources["api_key_env"])
-		}
-	}
-	for _, h := range []struct{ field, name string }{{"session_header", s.SessionHeader}, {"client_header", s.ClientHeader}} {
-		if h.name == "" {
-			continue
-		}
-		if err := checkHeaderName(h.field, h.name); err != nil {
-			return s, err
-		}
-		if s.Provider == "vertex" || s.Provider == "claude-cli" {
-			// vertex's requests are the Google client's, and
-			// claude-cli's the claude CLI's: neither takes a header.
-			return s, fmt.Errorf("%s is not supported by the %s provider (%s)", h.field, s.Provider, s.Sources[h.field])
-		}
-	}
-	if s.SessionHeader != "" && strings.EqualFold(s.SessionHeader, s.ClientHeader) {
-		return s, fmt.Errorf("session_header and client_header both name %s; name two headers", s.SessionHeader)
-	}
-	for _, t := range []struct{ field, ttl string }{{"cache_ttl", s.CacheTTL}, {"subagent_cache_ttl", s.SubagentCacheTTL}} {
-		if t.ttl == "" {
-			continue
-		}
-		if err := checkCacheTTL(t.field, t.ttl); err != nil {
-			return s, err
-		}
-		if s.Provider != "anthropic" && s.Provider != "vertex" {
-			return s, fmt.Errorf("%s is for Claude's prompt cache, on the anthropic or vertex provider, not %s (%s)", t.field, s.Provider, s.Sources[t.field])
-		}
-	}
-	if s.APIKeyLogin != "" {
-		if err := checkKeyLogin(s.APIKeyLogin); err != nil {
-			return s, err
-		}
-		if len(s.APIKeyCommand) == 0 {
-			return s, fmt.Errorf("api_key_login (%s) is for api_key_command, which is not set", s.Sources["api_key_login"])
 		}
 	}
 	return s, nil
@@ -3072,7 +3040,7 @@ func checkConnectionTokens(s Settings) error {
 				return fmt.Errorf("%s: %s holds %s; take it out of %s", list.field, t.env, t.what, list.field)
 			}
 		}
-		if t.env == s.APIKeyEnv {
+		if slices.Contains(s.apiKeyEnvs(), t.env) {
 			return fmt.Errorf("%s: %s is api_key_env too, the model's key; name a variable of the workspace's own", t.field, t.env)
 		}
 		for _, m := range s.MCP {
@@ -3137,8 +3105,8 @@ func checkConnectionTokens(s Settings) error {
 // child.
 func checkSecretEnv(s Settings) error {
 	others := map[string]string{}
-	if s.APIKeyEnv != "" {
-		others[s.APIKeyEnv] = "api_key_env, the model's key"
+	for _, v := range s.apiKeyEnvs() {
+		others[v] = "api_key_env, the model's key"
 	}
 	for _, m := range s.MCP {
 		if m.TokenEnv != "" {
@@ -3211,11 +3179,12 @@ func checkSecretEnv(s Settings) error {
 
 // Credentials are the variables of the credentials s gives servers and
 // peers, besides the model's key: each MCP server's token_env and
-// secret_env and each peer's token_env. They are theirs alone, so a
-// child that is none of them (the key command, the box host's launcher)
+// secret_env and each peer's token_env, and the key variable of each
+// entry of models (ModelKeyEnvs). They are theirs alone, so a child
+// that is none of them (the key command, the box host's launcher)
 // loses them.
 func (s Settings) Credentials() []string {
-	var out []string
+	out := s.ModelKeyEnvs()
 	for _, m := range s.MCP {
 		if m.TokenEnv != "" {
 			out = append(out, m.TokenEnv)
@@ -3236,6 +3205,11 @@ func (s Settings) Credentials() []string {
 // Credentials are Settings.Credentials of the layer l alone.
 func (l Layer) Credentials() []string {
 	var out []string
+	for _, n := range sortedKeys(l.Models) {
+		if v := l.Models[n].connection().KeyEnv(); v != "" && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
 	for _, n := range sortedKeys(l.MCPServers) {
 		m := l.MCPServers[n]
 		if m.TokenEnv != "" {

@@ -177,7 +177,7 @@ func TestTheREPLAnswersAQuestionWithANote(t *testing.T) {
 	o := agent.Options{
 		Model: "scripted", Streamer: m, Dir: filepath.Join(base, "project"), Root: filepath.Join(base, "sessions"),
 		UserDir:    filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{})},
+		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"})},
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {
@@ -275,7 +275,7 @@ func printSession(t *testing.T, ctx context.Context, m *steps) (*agent.Session, 
 	o := agent.Options{
 		Model: "scripted", Streamer: m, Dir: filepath.Join(base, "project"), Root: filepath.Join(base, "sessions"),
 		UserDir:    filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{})},
+		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"})},
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {

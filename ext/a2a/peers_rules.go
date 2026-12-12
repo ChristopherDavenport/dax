@@ -39,7 +39,8 @@ const (
 )
 
 // createFacts is the claim of a peer_create call: the call itself and,
-// when it names a model that is not one of the session's two, a
+// when it names a model the user did not choose (not an entry, by name
+// or id, nor the sub-agent model: agents.Options.Configured), a
 // ModelCall of that id, asked about as task's task_model is, since it
 // can raise what the session spends. A key that is model in another
 // case is refused (agents.ModelOf), and the tool refuses it again.
@@ -59,6 +60,37 @@ func (c *peerSet) createFacts(_ context.Context, args json.RawMessage) (agenttoo
 		{Args: args},
 		{Tool: ModelCall, Args: margs, Text: "run a peer on model " + id},
 	}}, nil
+}
+
+// roles are the names a created peer's model once took for the
+// session's two models. A call naming one is refused (dax-agents'
+// pick); a definition on the record naming one is built again on the
+// model it resolved to (restore).
+var roles = []string{"main", "subagent"}
+
+// withModelDesc is schema with its model property's description set to
+// desc, which a struct tag cannot say.
+func withModelDesc(schema json.RawMessage, desc string) json.RawMessage {
+	var s map[string]json.RawMessage
+	if json.Unmarshal(schema, &s) != nil {
+		return schema
+	}
+	var props map[string]json.RawMessage
+	if json.Unmarshal(s["properties"], &props) != nil {
+		return schema
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(props[modelField], &m) != nil {
+		return schema
+	}
+	m["description"], _ = json.Marshal(desc)
+	props[modelField], _ = json.Marshal(m)
+	s["properties"], _ = json.Marshal(props)
+	out, err := json.Marshal(s)
+	if err != nil {
+		return schema
+	}
+	return out
 }
 
 // checkDefinition refuses a definition past the limits.

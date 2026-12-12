@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -91,7 +92,9 @@ type Definition struct {
 	Name         string `json:"name"`
 	Description  string `json:"description"`
 	Instructions string `json:"instructions,omitempty"`
-	// Model is the model argument as given: "", subagent, main or an id.
+	// Model is the model argument as given: "", an entry's name or an
+	// id; subagent or main on a peer created before the catalogue, which
+	// is built again on ResolvedModel.
 	Model string `json:"model"`
 	// ResolvedModel is the model Model named when the peer was created.
 	ResolvedModel string `json:"resolved_model"`
@@ -103,7 +106,7 @@ type createArgs struct {
 	Name         string   `json:"name" desc:"The peer's name, which peer_send names: lowercase letters, digits and hyphens, a letter first. Unique in this session"`
 	Description  string   `json:"description" desc:"What the peer is for, in one line of at most 200 bytes"`
 	Instructions string   `json:"instructions,omitempty" desc:"The peer's instructions, written by you: who it is and how it works. Given, they stand in place of the sub-agent preamble and prompt a task has; the project's AGENTS.md still follows them. Leave out and the peer has what a task has"`
-	Model        string   `json:"model,omitempty" desc:"As task's model: subagent (default), main, or a model id of the provider's; an id other than the session's two is asked about"`
+	Model        string   `json:"model,omitempty" desc:"As task's model: an entry's name, or a model id as the provider spells it, which asks the user first. Leave out for the sub-agent default"`
 	Tools        []string `json:"tools,omitempty" desc:"As task's tools: the tools the peer is given, by name. Leave out for a task's default set. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours"`
 }
 
@@ -221,14 +224,23 @@ func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []agenttool.Tool{
-		agenttool.NewFunc(CreateTool,
+	var out []agenttool.Tool
+	// With no sub-agent default, no catalogue's Default entry and no
+	// sub-agent model, there is no side unit to create, as there is no
+	// task (dax-agents): peer_create is not offered, and peer_send and
+	// peers stay for the configured peers.
+	if c.sub.SubagentDefault(c.env) != "" {
+		out = append(out, agenttool.NewFunc(CreateTool,
 			"Establish a peer: an agent of its own that you converse with through "+SendTool+", which keeps each conversation between your messages. "+
 				"It runs nothing until you send it a message. A peer lasts for this session.",
-			createSchema, c.create,
-			// A model other than the session's two is asked about
-			// (ModelCall, peers_rules.go).
-			agenttool.WithFacts(c.createFacts)),
+			// The model argument lists the session's entries, as task's
+			// does.
+			withModelDesc(createSchema, c.sub.ModelDescription(c.env)), c.create,
+			// A model the user did not choose is asked about (ModelCall,
+			// peers_rules.go).
+			agenttool.WithFacts(c.createFacts)))
+	}
+	return append(out,
 		agenttool.NewFunc(SendTool,
 			"Send a message to a peer and return its answer: a peer the user configured, or one you created with "+CreateTool+" ("+ListTool+" lists both). "+
 				"Messages of one conversation are seen in order by the peer; it sees nothing else of yours.",
@@ -249,7 +261,7 @@ func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
 			"List the peers you can send a message to with "+SendTool+": the ones the user configured and the ones you created, "+
 				"each with what it is for, where it runs and its conversations.",
 			listSchema, c.list),
-	}, nil
+	), nil
 }
 
 // create is peer_create: it builds the peer's configuration, serves it
@@ -392,6 +404,12 @@ func (c *peerSet) restore(ctx context.Context, kit *agentkit.Kit) error {
 			continue
 		}
 		d := defs[name]
+		// A peer created before the catalogue may name a role, which a
+		// call may no longer: it goes on with the model the role
+		// resolved to then.
+		if slices.Contains(roles, d.Model) && d.ResolvedModel != "" {
+			d.Model = d.ResolvedModel
+		}
 		p, err := c.establish(ctx, kit, d)
 		if err != nil {
 			if c.lost == nil {

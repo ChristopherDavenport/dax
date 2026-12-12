@@ -112,6 +112,7 @@ func TestTheSubagentModelIsRecordedAndResumed(t *testing.T) {
 func TestAnUnpricedSubagentModelIsRefused(t *testing.T) {
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
+	o.SubagentModel = "echo"
 	a, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)

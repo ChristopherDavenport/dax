@@ -28,15 +28,16 @@ const taskPreamble = "The main agent gave you one task, in the last message. Car
 // an exploration.
 const taskTurns = 40
 
-// taskArgs are the task tool's arguments. Model is
-// a role, subagent or main, or a model id as the provider spells it:
-// the schema is the same whatever the configuration names, and a call
+// taskArgs are the task tool's arguments. Model is an entry of the
+// user's catalogue by name or a model id as the provider spells it; its
+// description here is replaced at assembly by one that lists the
+// entries (Options.modelDesc, set by the dispatch wrapper), and a call
 // naming a model the user did not configure is asked about first
 // (model.go).
 type taskArgs struct {
 	Input        string   `json:"input" desc:"The task, as a complete brief, since the sub-agent sees only this: the goal, the files involved, the conventions to follow and how to check the result"`
 	Tools        []string `json:"tools,omitempty" desc:"The tools the sub-agent is given, by name. Leave out for the default set the description lists. Name tools to change it: fewer, to hold it to less (the tools that look, which the description lists, for an investigation that must change nothing); any other tool of yours the work needs, such as an MCP server's, which may be one listed as loaded on request and need not be loaded first; task, so it can delegate in turn. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours"`
-	Model        string   `json:"model,omitempty" desc:"subagent (default): the faster, cheaper sub-agent model. main: the model running this conversation, for work that needs it. Or a model id as the provider spells it, for work that wants another model, such as a review by one; an id the user has not allowed asks them first"`
+	Model        string   `json:"model,omitempty" desc:"The model the sub-agent runs; leave out for the default. Or a model id as the provider spells it, which asks the user first"`
 	Instructions string   `json:"instructions,omitempty" desc:"The sub-agent's instructions, written by you: who it is and how it works, such as a reviewer's standards or a role to keep. Given, they stand in place of its default preamble and the coding agent's prompt; the project's instructions and memory still reach it. Leave out for the default"`
 }
 
@@ -70,22 +71,18 @@ type taskArgs struct {
 // agent's; of memory the child has memory_search alone, the
 // extensions' SubagentTools.
 func (o Options) task(ctx context.Context, env extension.Env) agentturn.Config {
-	model, think := o.now(env)
-	main, _ := env.Live()
 	tools := append(env.Tools(), env.SubagentTools()...)
-	return agentturn.Config{
+	cfg := agentturn.Config{
 		Name: "task",
 		Description: "Start a sub-agent that carries out a piece of work in this project, a change or an investigation: it reads, writes and edits " +
 			"files and runs commands under the same policy, then reports what it did or found. It starts fresh, " +
 			"seeing only input, and by default runs the sub-agent model, which suits a task you can brief completely. Several " +
 			"task calls in one turn run in parallel; give parallel tasks separate files. Review what a task reports " +
 			"before relying on it. Its tools, unless you name others in tools: " + strings.Join(names(env.Tools()), ", ") + ". " +
-			"For a question, an investigation that should change nothing, give it only the tools that look: tools: " + quoted(names(env.ReadOnlyTools())) + "." + spelled(main, model),
+			"For a question, an investigation that should change nothing, give it only the tools that look: tools: " + quoted(names(env.ReadOnlyTools())) + ".",
 		Model:           env.SubagentModel(),
-		ModelName:       model,
 		Instructions:    ownInstructions(env, ""),
 		Tools:           tools,
-		Reasoning:       env.Reasoning(ctx, model, think),
 		MaxTurns:        taskTurns,
 		Retry:           agentturn.Retry{MaxAttempts: 3},
 		BeforeToolCall:  env.ChildPolicy("task"),
@@ -93,6 +90,12 @@ func (o Options) task(ctx context.Context, env extension.Env) agentturn.Config {
 		BeforeTurn:      lastTurn(taskTurns, env.ChildBeforeTurn()),
 		BeforeModelCall: env.ChildBeforeModelCall(),
 	}
+	// The sub-agent default, as a call naming no model runs it; with
+	// none, task is not offered, and a peer names its model.
+	if picked, err := o.pick(ctx, env, cfg, ""); err == nil {
+		cfg = picked
+	}
+	return cfg
 }
 
 // taskParts are the kit's parts a task's child is shown after its own

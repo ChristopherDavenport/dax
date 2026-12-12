@@ -22,6 +22,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
+	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
@@ -157,6 +158,11 @@ func conversing() *peerScript {
 	}}
 }
 
+// scriptedSub is the tests' sub-agent default: the scripted model the
+// main agent runs, so peer_create is offered and a peer created with no
+// model runs on it.
+var scriptedSub = agents.Options{Model: "scripted"}
+
 // newSession is a session over model with the coding tools and the
 // created peers' tools, the peer tools allowed by the user's rules.
 func newSession(t *testing.T, model openresponses.Streamer, store agentsession.Store) *agent.Session {
@@ -183,7 +189,7 @@ func peerOptions(model openresponses.Streamer, store agentsession.Store, dir, us
 		Model: "scripted", Streamer: model, Dir: dir, UserDir: userDir,
 		Store:      store,
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{daxa2a.CreateTool, daxa2a.SendTool}}},
-		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{})},
+		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub})},
 	}
 }
 

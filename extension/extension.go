@@ -539,6 +539,11 @@ type Env interface {
 	// Reasoning is the reasoning a request to model asks for under
 	// think, fitted to what the model's vendor says it takes.
 	Reasoning(ctx context.Context, model string, think bool) openresponses.ReasoningConfig
+	// Fit is r fitted to what model's vendor says it takes, as
+	// Reasoning fits /think's effort: for an effort chosen elsewhere,
+	// a catalogue entry's say. An effort fitted to none asks for no
+	// summary.
+	Fit(ctx context.Context, model string, r openresponses.ReasoningConfig) openresponses.ReasoningConfig
 	// ChildBeforeTurn is the BeforeTurn hook a sub-agent's
 	// configuration takes: the AGENTS.md files below the start
 	// directory that the sub-agent's own work reaches, given as the main

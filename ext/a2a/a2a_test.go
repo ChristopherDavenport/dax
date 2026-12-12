@@ -84,11 +84,11 @@ func TestTheExtension(t *testing.T) {
 	tools := []string{daxa2a.CreateTool, daxa2a.SendTool, daxa2a.ListTool}
 	claims := []string{daxa2a.PeerCall, daxa2a.ModelCall}
 	owns := append(slices.Clone(tools), claims...)
-	none := daxa2a.New(daxa2a.Options{})
+	none := daxa2a.New(daxa2a.Options{Subagent: scriptedSub})
 	if none.Name != "dax-a2a" || !slices.Equal(none.Owns, owns) || none.Kit == nil || none.Tools != nil {
 		t.Errorf("with no peers: %+v", none)
 	}
-	e := daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{{Name: "a", URL: "https://a.example"}, {Name: "b", URL: "https://b.example"}}})
+	e := daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "a", URL: "https://a.example"}, {Name: "b", URL: "https://b.example"}}})
 	if !slices.Equal(e.Owns, owns) || e.Tools != nil || e.Kit == nil {
 		t.Errorf("with peers: %+v", e)
 	}
@@ -338,7 +338,7 @@ func open(t *testing.T, remotes []daxa2a.Remote, allow []string, input string, e
 		Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:      agentsession.NewMemoryStore(),
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: allow}},
-		Extensions: append([]extension.Extension{daxa2a.New(daxa2a.Options{Remotes: remotes, CardTimeout: 2 * time.Second}.WithTransport(tlsTransport))}, extra...),
+		Extensions: append([]extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: remotes, CardTimeout: 2 * time.Second}.WithTransport(tlsTransport))}, extra...),
 		Log:        log.log,
 	}
 	s, err := agent.New(context.Background(), o)
@@ -442,7 +442,7 @@ func TestASlowCardIsNotWaitedOn(t *testing.T) {
 	t.Cleanup(slow.Close)
 	t.Cleanup(func() { close(block) })
 	start := time.Now()
-	ext := daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{{Name: "slow", URL: slow.URL}}, CardTimeout: 200 * time.Millisecond})
+	ext := daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "slow", URL: slow.URL}}, CardTimeout: 200 * time.Millisecond})
 	var log logged
 	s, err := agent.New(context.Background(), agent.Options{
 		Model: "scripted", Streamer: &scripted{}, Dir: t.TempDir(), UserDir: t.TempDir(),
@@ -940,7 +940,7 @@ func TestAPeerIsNamedOnce(t *testing.T) {
 	t.Run("twice", func(t *testing.T) {
 		_, err := agent.New(context.Background(), agent.Options{
 			Model: "scripted", Streamer: &scripted{}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
-			Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}, {Name: "painter", URL: up.URL}}})},
+			Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}, {Name: "painter", URL: up.URL}}})},
 		})
 		if err == nil || !strings.Contains(err.Error(), "peer painter is configured twice") {
 			t.Errorf("err = %v", err)

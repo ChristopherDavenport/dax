@@ -29,6 +29,7 @@ package agents
 
 import (
 	"context"
+	"slices"
 
 	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
@@ -47,13 +48,44 @@ const Name = "dax-agents"
 
 // Options configure dax-agents.
 type Options struct {
-	// Model is the model name the sub-agents' requests carry when the
-	// session names no sub-agent model of its own
-	// (agent.Options.SubagentModel, /model subagent, a resumed
-	// session's record: extension.Env's SubagentLive), which wins; with
-	// neither, it is the main agent's model in force at each call,
-	// which /model changes.
+	// Model is the sub-agent model with no catalogue: the model name a
+	// task call naming none runs when the session names no sub-agent
+	// model of its own (agent.Options.SubagentModel, /model subagent, a
+	// resumed session's record: extension.Env's SubagentLive), which
+	// wins. With neither, and no Models, there is no sub-agent default
+	// and task is not offered; fork still is.
 	Model string
+	// Models is the user's model catalogue (config models): the entries
+	// a call names by name, each running without a question, and the
+	// one marked Default, which a call naming no model runs. Given, it
+	// is the sub-agent default in place of Model.
+	Models []ModelEntry
+}
+
+// ModelEntry is one entry of the user's model catalogue as dax-agents
+// offers it to a task call: exported so that a program assembling
+// dax-agents itself can pass its own catalogue.
+type ModelEntry struct {
+	// Name is what a call's model argument names the entry by.
+	Name string
+	// Provider is the entry's provider, shown beside its name in the
+	// model argument's description.
+	Provider string
+	// Model is the model id the entry's requests carry; the session's
+	// streamer routes them by it.
+	Model string
+	// Use says when to use the entry, in the user's words, in the model
+	// argument's description.
+	Use string
+	// Effort is the reasoning effort the entry runs at, "" for the one
+	// the session's /think fits to the model.
+	Effort string
+	// Think, when set, turns reasoning on or off for the entry in place
+	// of the session's /think.
+	Think *bool
+	// Default marks the sub-agent default: the entry a call naming no
+	// model runs. At most one entry is the default.
+	Default bool
 }
 
 // delegation is the main agent's guide to its sub-agents: when to hand
@@ -96,11 +128,12 @@ func New(o Options) extension.Extension {
 		// A user's allow of a model by name is how the ask is lifted:
 		// task_model(claude-opus-*).
 		Lifts:        []string{ModelCall},
-		Instructions: delegation,
+		Instructions: o.guide(),
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			ctx := context.Background()
 			bg := newBackgrounds()
 			bg.facts = o.facts(env)
+			bg.modelDesc = o.modelDesc(env)
 			bg.depth = env.SubagentDepth
 			env.WrapOwned(bg.wrap)
 			env.InMotion(bg.moving)
@@ -123,6 +156,11 @@ func New(o Options) extension.Extension {
 			// Experimental: under DAX_TASK_ENGINE=peer the task tool
 			// runs each call as an unnamed peer (engine.go); unset, the
 			// path below.
+			// With no sub-agent default there is no task: the primary
+			// runs a side unit only when the user names a model for one.
+			if o.fallback(env) == "" {
+				return []agentkit.Option{o.fork(env)}, nil
+			}
 			if task, ok, err := o.onEngine(ctx, env); err != nil {
 				return nil, err
 			} else if ok {
@@ -140,18 +178,40 @@ func New(o Options) extension.Extension {
 	}
 }
 
-// now is the sub-agent model and the reasoning setting in force: the
-// session's sub-agent model, else the configured one, else the main
-// agent's.
+// now is the sub-agent default in force and the reasoning setting:
+// with a catalogue, the entry the session's sub-agent model names (by
+// name or model id), else the Default entry; with none, the session's
+// sub-agent model, else Options.Model. "" is no default: sub-agents no
+// longer follow the main agent's model.
 func (o Options) now(env extension.Env) (model string, think bool) {
-	main, think := env.Live()
-	if sub := env.SubagentLive(); sub != "" {
-		return sub, think
-	}
-	if o.Model != "" {
+	_, think = env.Live()
+	live := env.SubagentLive()
+	if len(o.Models) == 0 {
+		if live != "" {
+			return live, think
+		}
 		return o.Model, think
 	}
-	return main, think
+	if live != "" {
+		for _, e := range o.sorted() {
+			if live == e.Name || live == e.Model {
+				return e.Name, think
+			}
+		}
+		return live, think
+	}
+	return o.fallback(env), think
+}
+
+// guide is the delegation guide when task can be offered: with no
+// sub-agent default configured, which leaves fork alone, it is left
+// out.
+func (o Options) guide() string {
+	if len(o.Models) > 0 && !slices.ContainsFunc(o.Models, func(e ModelEntry) bool { return e.Default }) ||
+		len(o.Models) == 0 && o.Model == "" {
+		return ""
+	}
+	return delegation
 }
 
 // call is cfg for one sub-agent call on model, with the effort /think

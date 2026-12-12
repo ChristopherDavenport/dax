@@ -127,7 +127,7 @@ func TestTheSessionRunsTheExtensionsToolsThroughItsExecutor(t *testing.T) {
 			Matchers: extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{"deploy": {Match: agentpolicy.GlobMatcher("env")}}),
 			Policy:   policy.Rules{Allow: []string{"deploy(staging)"}},
 		},
-		agents.New(agents.Options{}),
+		agents.New(agents.Options{Model: o.Model}),
 	}
 	s, err := New(ctx, o)
 	if err != nil {

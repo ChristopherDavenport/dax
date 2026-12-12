@@ -66,7 +66,7 @@ func TestABackgroundMessageToEitherKindOfPeer(t *testing.T) {
 			s, err := agent.New(t.Context(), agent.Options{
 				Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(), Store: store,
 				Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}},
-				Extensions: []extension.Extension{coding.New(0), a2a.New(a2a.Options{
+				Extensions: []extension.Extension{coding.New(0), a2a.New(a2a.Options{Subagent: scriptedSub,
 					Remotes: []a2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})},
 			})
 			if err != nil {
@@ -183,7 +183,7 @@ func TestAStaleRuleOfAConfiguredPeerIsLogged(t *testing.T) {
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask",
 			UserPath: "/home/u/.dax/config.json", User: policy.Rules{Allow: []string{"painter", "peer(painter)", "painterly"}},
 			ProjectPath: "/work/.dax/config.json", Project: policy.Rules{Deny: []string{"painter"}}},
-		Extensions: []extension.Extension{a2a.New(a2a.Options{Remotes: []a2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})},
+		Extensions: []extension.Extension{a2a.New(a2a.Options{Subagent: scriptedSub, Remotes: []a2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})},
 		Log: func(format string, args ...any) {
 			mu.Lock()
 			defer mu.Unlock()

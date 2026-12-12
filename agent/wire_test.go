@@ -143,7 +143,7 @@ func TestTheRecordIsWhatWasSent(t *testing.T) {
 		fork    bool
 	}{
 		{"a task on the sub-agent model", "task", `{"input":"write hello.txt saying hi"}`, map[string]openresponses.ReasoningEffort{"pro": "none", "flash": "high"}, false},
-		{"a task on the main model", "task", `{"input":"write hello.txt saying hi","model":"main"}`, map[string]openresponses.ReasoningEffort{"pro": "none"}, false},
+		{"a task naming the sub-agent model", "task", `{"input":"write hello.txt saying hi","model":"flash"}`, map[string]openresponses.ReasoningEffort{"pro": "none", "flash": "high"}, false},
 		{"a fork", "fork", `{"input":"write hello.txt saying hi"}`, map[string]openresponses.ReasoningEffort{"pro": "none"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -447,8 +447,8 @@ func TestSubagentsFollowThinkAndModel(t *testing.T) {
 	o := options(t, nil)
 	o.Streamer = modelinfo.Wrap(m, efforts{"pro": {"none", "low"}, "other": {"none", "low"}}, nil)
 	o.Fit = modelinfo.Of(o.Streamer).Fit
-	o = withAgents(o, "")
 	o.Model, o.Think = "pro", true
+	o = withAgents(o, "pro")
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
@@ -471,12 +471,14 @@ func TestSubagentsFollowThinkAndModel(t *testing.T) {
 	if err := s.SetModel("other"); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct{ tool, args string }{
-		{"task", `{"input":"x","model":"main"}`},
-		{"task", `{"input":"x"}`},
+	// The sub-agent default names its model, which /model does not move:
+	// the primary's model runs a side unit only when the user names it.
+	for _, c := range []struct{ tool, args, want string }{
+		{"task", `{"input":"x","model":"other"}`, "other"},
+		{"task", `{"input":"x"}`, "pro"},
 	} {
-		if r := run(c.tool, c.args); r.Model != "other" || r.Reasoning.Effort != "none" {
-			t.Errorf("after /think off and /model other: %s %s asked %s at %q, want other at none", c.tool, c.args, r.Model, r.Reasoning.Effort)
+		if r := run(c.tool, c.args); r.Model != c.want || r.Reasoning.Effort != "none" {
+			t.Errorf("after /think off and /model other: %s %s asked %s at %q, want %s at none", c.tool, c.args, r.Model, r.Reasoning.Effort, c.want)
 		}
 	}
 	// The main agent's own setting holds too.

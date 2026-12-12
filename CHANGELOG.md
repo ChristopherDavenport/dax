@@ -5,6 +5,33 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: the `models` catalogue and `subagent_default`. Each entry of
+  `models` names a provider, a model id, its connection (`base_url`,
+  `api_key_*`), effort and think, and a required `use`, when to use it,
+  which `task` and `peer_create` show in their `model` argument; they
+  take an entry's name, and a listed entry runs without asking (any
+  other id still asks, `task_model`). `subagent_default` names the entry
+  a call naming none gets, and `/model subagent <entry>` changes it. Each
+  connection's provider is built on its first use behind one router, by
+  the request's model. An entry's effort is fitted to its model as
+  `/think`'s is (#280).
+- Changed: `main` and `subagent` are no longer values of `task`'s and
+  `peer_create`'s `model` (nor of `/model subagent`): to run a side unit
+  on the primary's model, list it in `models`. With no sub-agent default
+  (no `subagent_default`, no `subagent_model`, and no provider sub-agent
+  model of its own) `task`, `peer_create` and `/model subagent` are
+  withdrawn, so a config with no `subagent_model` no longer runs
+  sub-agents on the main model; `fork` stays, and configured peers stay.
+  A `subagent_model` the user sets keeps them, even when it names the
+  main model (#280).
+- Changed: `subagent_model` is refused beside `models` (#280).
+- Changed: public API: `agents.ModelEntry`, `agents.Options.Models`,
+  `agents.Options.ModelDescription`, `agents.Options.SubagentDefault`,
+  `agent.ModelEntry`, `agent.Options.Models`, and `extension.Env` gains
+  `Fit` (breaking for other `Env` implementations) (#280).
+
 ## v0.0.72 - 2026-12-11
 
 - Changed: the default compaction budget is three quarters of the

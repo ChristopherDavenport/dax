@@ -138,7 +138,7 @@ func (s *served) attach() *tuiRig {
 	f := &attachFront{
 		hc:      s.hc,
 		name:    "dax",
-		exts:    []extension.Extension{coding.New(0), agents.New(agents.Options{})},
+		exts:    []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"})},
 		console: []console.Option{console.WithInput(pr), console.WithOutput(r.out), console.WithoutSignalHandler(), console.WithWindowSize(220, 50)},
 		out:     r.pre,
 	}
@@ -206,7 +206,8 @@ func TestASubagentsQuestionIsAnsweredWithANoteFromAnAttachedView(t *testing.T) {
 // A slash command in the attached view runs against the served session
 // through the served commands.
 func TestASlashCommandRunsAgainstTheServedSession(t *testing.T) {
-	s := startServe(t, &steps{}, policy.Rules{})
+	// A sub-agent default, so /model subagent has one to change.
+	s := startServeWith(t, &steps{}, policy.Rules{}, func(o *agent.Options) { o.SubagentModel = "echo" })
 	r := s.attach()
 	r.type_("/model other-model\r")
 	r.waitOutput("[model other-model from the next request]")

@@ -837,6 +837,8 @@ names the file and the field.
 | field | meaning |
 |---|---|
 | `provider`, `model`, `subagent_model`, `base_url`, `think`, `effort` | as above; `base_url` is for `ollama`, `openresponses` and `anthropic` |
+| `models` | named entries, each a model: `provider` and `model` (the provider's id) required, `use` required (when to use it, at most 300 bytes, which the main agent reads where it picks a model), and the connection fields of the top level (`base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`) plus `effort`, `think` and `context_window`. A name is a letter, then letters, digits, `-` and `_`, at most 64; `main` and `subagent` are refused. Beside `models`, `model` names the entry the session runs (its connection and reasoning become the session's; `--effort` and `--think` still win), `plan_model` and `act_model` name entries on its connection, the top level's `provider` and connection fields are refused, and `subagent_model` is refused (use `subagent_default`). One model id goes to one connection. A later file's entry replaces an earlier one of its name. Your file only |
+| `subagent_default` | the entry of `models` a sub-agent or a created peer runs when its call names none; `--subagent-model <entry>` overrides it for the run. Needs `models`. Your file only |
 | `plan_model`, `act_model` | the model plan mode moves to, and the one your approval of a plan moves to (see [Permission modes](#permission-modes)); empty leaves the model as it is. Like `model`, each is the provider's it was set beside |
 | `agents` | offer dax-agents' tools, the `task` sub-agent and `fork`; default `true` |
 | `show_reasoning` | start the terminal client with every reasoning row expanded, as Ctrl-R with no row selected does; Ctrl-R still toggles. Default `false`: reasoning is a collapsed row. Your file only |
@@ -892,7 +894,7 @@ drop the shipped allow rules (their asks and denies stay), and set
 `"fallback"` to `ask` or `deny`, and `"default_mode"` to `dontAsk`, when
 that is stricter than yours. It cannot bring back what you dropped or
 loosen what you set, and its rules rank below yours so they cannot cancel
-one of yours. It may **not** set `provider`, `model`, `subagent_model`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `instruction_refresh`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
+one of yours. It may **not** set `provider`, `model`, `subagent_model`, `models`, `subagent_default`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `instruction_refresh`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
 `instructions_file`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors` or `hooks`: dax
 refuses the file with an error naming the field and saying to put it in
 your own config. (Where the model runs, what it is told and remembers, and

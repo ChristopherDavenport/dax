@@ -136,6 +136,12 @@ func options(t *testing.T, model openresponses.Streamer, sub *agents.Options) ag
 		"---\nname: greet\ndescription: How to greet the user.\nallowed-tools: Bash(echo:*)\n---\nSay hello.\n")
 	o.Extensions = []extension.Extension{coding.New(0)}
 	if sub != nil {
+		// With no sub-agent model of its own there is no task; the
+		// tests here run theirs on the main model's name, as sub-agents
+		// once followed it, unless they name one.
+		if sub.Model == "" && len(sub.Models) == 0 {
+			sub.Model = "echo"
+		}
 		o.Extensions = append(o.Extensions, agents.New(*sub))
 	}
 	o.Extensions = append(o.Extensions, layers(o.UserDir))
@@ -361,7 +367,7 @@ func TestATaskRecordsItsPolicyDecisions(t *testing.T) {
 // and the main agent sees why.
 func TestTaskArgumentsAreChecked(t *testing.T) {
 	for args, want := range map[string]string{
-		`{"input":"x","model":"gpt 9"}`:   `model "gpt 9": want subagent, main or a model id`,
+		`{"input":"x","model":"gpt 9"}`:   `model "gpt 9": want an entry's name or a model id`,
 		`{"input":"x","Model":"gpt-9"}`:   `argument "Model" is "model" in another case`,
 		`{"input":"x","context":"fork"}`:  `task takes no context argument: a task always starts fresh, seeing only input. To continue this conversation on a branch, call fork`,
 		`{"input":"x","Context":"fresh"}`: `task takes no Context argument`,

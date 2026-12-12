@@ -152,6 +152,11 @@ type Options struct {
 	// sub-agents'), each of which Price must know under MaxCost, checked
 	// at start as Model is.
 	PricedModels []string
+	// Models is the model catalogue (the config's models), sorted by
+	// name: the models a side unit may be put on without asking. Empty
+	// for the one-model shorthand. Streamer already routes each entry's
+	// id to its connection; this says which entries there are.
+	Models []ModelEntry
 	// Fit is the reasoning effort to ask a model for in place of the
 	// one Think implies, from what its vendor says it takes; nil asks
 	// as configured. It is applied where each configuration is built,
@@ -2982,4 +2987,16 @@ func Secrets(exts []extension.Extension, keyEnv string, servers []MCPServer) []s
 		out = append(out, m.SecretEnv...)
 	}
 	return out
+}
+
+// ModelEntry is one entry of the model catalogue, as Options.Models
+// carries it: a name the main agent may give for a side unit's model,
+// the provider and model id it runs, when to use it, and the reasoning
+// it asks for (empty Effort and nil Think leave the session's).
+// Default marks the entry a call naming none gets (subagent_default).
+type ModelEntry struct {
+	Name, Provider, Model, Use string
+	Effort                     string
+	Think                      *bool
+	Default                    bool
 }
