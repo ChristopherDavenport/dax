@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/compact"
@@ -469,5 +470,68 @@ func TestASwitchToTheSameWindowRecordsNothing(t *testing.T) {
 	}
 	if data := string(projected(t, o, s)); strings.Contains(data, `"ns":"dax"`) {
 		t.Error("a change of the window's source alone was recorded")
+	}
+}
+
+// With Options.CacheLifetime, an A2A caller's conversation runs the
+// model the person last set when it is new, or when its prompt cache
+// on the model it ran has gone cold, and stays on that model while it
+// is warm; each folds under the budget of the model it runs (stage 3
+// of the model catalogue).
+func TestACallersConversationTakesTheSessionsModelWhenNewOrCold(t *testing.T) {
+	ctx := context.Background()
+	o := sizedOptions(options(t, &foldModels{}), 24000, 0, map[string]int64{"echo": 24000, "small": 8000})
+	o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
+	o.CacheLifetime = func(model string) time.Duration {
+		if model == "echo" {
+			return time.Hour
+		}
+		return 5 * time.Minute
+	}
+	s, err := New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var later time.Duration
+	s.sizing.clock = func() time.Time { return time.Now().Add(later) }
+	cfg := s.PeerConfig()
+	warm, err := s.OpenPeer(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	callerPrompts(t, ctx, warm, agentturn.New(cfg), "first")
+	if err := s.SetModel("small"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		id    string
+		later time.Duration
+		want  string
+	}{
+		{"new", "", 0, "small"},
+		{"warm", warm.ID(), 30 * time.Minute, "echo"},
+		{"cold", warm.ID(), 2 * time.Hour, "small"},
+	} {
+		later = tc.later
+		p, err := s.OpenPeer(ctx, tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := agentturn.New(cfg)
+		_, detach, err := p.Attach(ctx, a, "A2A caller")
+		if err != nil {
+			t.Fatal(err)
+		}
+		detach()
+		if got := a.Config().ModelName; got != tc.want {
+			t.Errorf("%s conversation runs %s, want %s", tc.name, got, tc.want)
+		}
+	}
+	for model, want := range map[string]int{"echo": 18000, "small": 6000} {
+		if got := s.callerBudget(ctx, model); got != want {
+			t.Errorf("a caller's conversation on %s folds at %d, want %d", model, got, want)
+		}
 	}
 }

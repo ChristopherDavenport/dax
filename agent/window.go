@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
@@ -46,11 +47,15 @@ type sizing struct {
 	switching sync.Mutex
 	mu        sync.Mutex
 	now       sizes
-	// callers is the budget the A2A callers' model needs, once
-	// PeerConfig handed their configuration out: they stay on the model
-	// the session ran then, and each caller's conversation folds under
-	// it (pinCaller). nil while no caller is served.
-	callers *int
+	// callers is the model the session ran when PeerConfig first
+	// handed the A2A callers' configuration out, and the budget it
+	// needed then: the conversations' start without
+	// Options.CacheLifetime (callerModel). nil while no caller is
+	// served.
+	callers *callerStart
+	// clock is the time a caller's conversation is judged warm or cold
+	// at (callerModel); nil is time.Now. Tests set it.
+	clock func() time.Time
 	// noEndpoint is set when --compact-server found no compaction
 	// endpoint, so no budget is sized; said once a switch finds a
 	// window (noCompaction).
@@ -68,35 +73,72 @@ func (s *Session) noCompaction() {
 	s.opts.CompactFrom = ""
 }
 
+// callerStart is the A2A callers' start: the model the session ran
+// when their configuration was first handed out, and its budget.
+type callerStart struct {
+	model  string
+	budget int
+}
+
 // servingCallers notes that A2A callers run on the session's model and
 // budget as they are now, which a later switch of the person's leaves
-// in force for them, and returns that budget: each caller's
-// conversation is pinned to it (pinCaller), and the kit-wide budget is
-// the person's alone (resize).
-func (s *Session) servingCallers() int {
+// in force for a conversation that stays on it, and returns them: a
+// conversation on that model is pinned to that budget (pinCaller), and
+// the kit-wide budget is the person's alone (resize).
+func (s *Session) servingCallers() callerStart {
+	model := s.ag.Config().ModelName
 	s.sizing.mu.Lock()
 	defer s.sizing.mu.Unlock()
 	if s.sizing.callers == nil {
-		b := s.sizing.now.Compact
-		s.sizing.callers = &b
+		s.sizing.callers = &callerStart{model: model, budget: s.sizing.now.Compact}
 	}
 	return *s.sizing.callers
 }
 
+// clockNow is the time by the session's clock.
+func (s *Session) clockNow() time.Time {
+	s.sizing.mu.Lock()
+	clock := s.sizing.clock
+	s.sizing.mu.Unlock()
+	if clock == nil {
+		return time.Now()
+	}
+	return clock()
+}
+
+// callerBudget is the compaction budget of an A2A caller's conversation
+// that runs model: the callers' start budget on the start's model, else
+// one sized from model's window (Options.WindowOf) as resize sizes the
+// person's, when the budget is the window's; a budget the person set
+// (--compact) is every model's.
+func (s *Session) callerBudget(ctx context.Context, model string) int {
+	start := s.servingCallers()
+	if model == start.model {
+		return start.budget
+	}
+	z := s.sizes()
+	if z.CompactFrom != "window" || s.opts.WindowOf == nil {
+		return z.Compact
+	}
+	window, _ := s.opts.WindowOf(ctx, model)
+	return modelinfo.Info{ContextWindow: window}.CompactBudget()
+}
+
 // pinCaller gives the A2A caller's conversation ctx runs in, by its
-// grant scope, the callers' budget (servingCallers) as its own
-// (agentkit's SetCompactionBudgetFor), so a switch of the person's
-// model, which sets the kit-wide budget, does not fold it earlier or
-// later than the model it stays on needs. A budget of 0, a model whose
-// window was not known when the callers were first served, is no
-// budget, as agentkit has it: the conversation folds only when asked
-// or when the provider refuses its length. It is called at each run,
-// not only the first, so a conversation the kit let go of, past its
-// last 1024 given one, is pinned again before it runs; setting the
-// same budget again keeps the fold the conversation's transform
-// remembers. Nothing is pinned when the session does not compact.
-func (s *Session) pinCaller(ctx context.Context) {
-	budget := s.servingCallers()
+// grant scope, the budget of the model it runs this run
+// (callerBudget) as its own (agentkit's SetCompactionBudgetFor), so a
+// switch of the person's model, which sets the kit-wide budget, does
+// not fold it earlier or later than its own model needs. A budget of
+// 0, a model whose window is not known, is no budget, as agentkit has
+// it: the conversation folds only when asked or when the provider
+// refuses its length. It is called at each run, not only the first,
+// so a conversation the kit let go of, past its last 1024 given one,
+// is pinned again before it runs, and one that moved to another model
+// (callerModel) folds under that model's; setting the same budget
+// again keeps the fold the conversation's transform remembers.
+// Nothing is pinned when the session does not compact.
+func (s *Session) pinCaller(ctx context.Context, model string) {
+	budget := s.callerBudget(ctx, model)
 	switch err := s.Kit.SetCompactionBudgetFor(s.Kit.GrantScope(ctx), budget); {
 	case err == nil, errors.Is(err, agentkit.ErrNoCompaction):
 	default:

@@ -696,6 +696,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	}
 	opts.MaxTurns, opts.MaxTokens, opts.MaxCost = settings.MaxTurns, s.maxTokens, s.maxCost
 	opts.InstructionRefresh = instructionRefresh(settings.InstructionRefresh, provider.CacheLifetime(settings.Provider, settings.CacheTTL, m.Name))
+	opts.CacheLifetime = cacheLifetimeOf(settings)
 	depth := settings.MaxSubagentDepth
 	opts.MaxSubagentDepth = &depth
 	if cost != nil {
@@ -1390,6 +1391,21 @@ func oauthOf(o *config.MCPOAuth) *agent.OAuth {
 		return nil
 	}
 	return &agent.OAuth{ClientID: o.ClientID, ClientSecretEnv: o.ClientSecretEnv, CallbackPort: o.CallbackPort}
+}
+
+// cacheLifetimeOf is how long the provider keeps a conversation's
+// prompt cache on the model whose id is given (provider.CacheLifetime),
+// as agent.Options.CacheLifetime asks: the connection of the catalogue
+// entry that runs it, the first by name, else the session's own.
+func cacheLifetimeOf(s config.Settings) func(model string) time.Duration {
+	return func(model string) time.Duration {
+		for _, n := range s.EntryNames() {
+			if e := s.Models[n]; e.Model == model {
+				return provider.CacheLifetime(e.Provider, e.CacheTTL, model)
+			}
+		}
+		return provider.CacheLifetime(s.Provider, s.CacheTTL, model)
+	}
 }
 
 // instructionRefresh is instruction_refresh as the kit's
