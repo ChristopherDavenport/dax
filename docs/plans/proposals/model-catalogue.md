@@ -46,6 +46,14 @@ sub-agent model becomes the default entry).
 - **Switching the main model across providers is in scope**, sized
   first (below): the whole prefix is rebuilt from the record each
   request, so it is reachable.
+- **`use` is required** on every entry: an entry with no use gives the
+  model no guidance.
+- **`subagent_model` is refused** once `models` exists, with a message
+  naming `default_model`.
+- **No `default_model`, no sub-agents**: the session does not use
+  sub-agents.
+- **Several claude-cli connections**: find out whether they can run
+  side by side (answered in section 5: one instance serves them all).
 
 ## The proposal
 
@@ -66,7 +74,7 @@ sub-agent model becomes the default entry).
 "default_model": "haiku"
 ```
 
-- An entry: `provider`, `model`, `use`, and the connection fields the
+- An entry: `provider`, `model`, `use` (required, non-empty), and the connection fields the
   top level has today (`base_url`, `api_key_env`, `api_key_command`,
   `api_key_login`, `headers`, cache TTL), `effort`, `think`, and an
   optional `context_window`. Validated per entry by the function the
@@ -74,9 +82,14 @@ sub-agent model becomes the default entry).
   `2978-3019`).
 - `model`, `plan_model`, `act_model` and `default_model` name an entry,
   or, with no `models`, a model id of the top-level provider as today:
-  the top-level `provider`/`model`/`subagent_model` are the one-entry
-  shorthand, so every existing config keeps working. `subagent_model`
-  is read as `default_model` and logged as renamed.
+  the top-level `provider`/`model` are the one-entry shorthand, and a
+  config with no `models` keeps `subagent_model` as today, so every
+  existing config keeps working. Beside `models`, `subagent_model` is
+  refused: "subagent_model: name an entry in default_model".
+- **No `default_model`: no sub-agents.** `task` is not offered and a
+  created peer cannot be established (`peer_create` is not offered;
+  configured peers stay). `fork` stays: it runs the main model, as
+  the parent.
 - **Ids unique per connection.** Two entries may share a provider and
   an id only with the same connection (an entry per effort, say);
   the same id on two connections is refused. The router (section 3),
@@ -179,6 +192,42 @@ Costs of a switch, to say in `/model`'s reply: no cache on the new
 provider; Gemini 3 drops earlier reasoning; claude-cli loses
 non-inline images and files.
 
+### 5. Several claude-cli entries (found out 2026-12-11)
+
+- **One instance serves them all.** A claude-cli instance takes the
+  model per request (`--model`, or `set_model` on a live process,
+  `claude-cli-openresponses-provider/settings.go:192-217`), effort and
+  thinking too, and keeps one conversation per host session id
+  (`claudecli.go:516`), so the main model and children already run side
+  by side on one instance (`provider.go:395-397`). dax gives claude-cli
+  no connection settings (`claudecliCheck` refuses key, URL, headers;
+  cache TTL refused), so every claude-cli entry has the same connection
+  and the router sends them all to the one instance dax builds today.
+- **A second instance** would only be needed for another binary or
+  another login (`CLAUDE_CONFIG_DIR`, `ANTHROPIC_*`). Another login is
+  out: the provider's terms rules say "No account switching, pooling or
+  use on another person's behalf" (`AGENTS.md:27`, `README.md:73`).
+  dax refuses a claude-cli entry with connection settings, so there is
+  one claude-cli connection per process.
+- **If that ever changes**, each connection gets its own directory
+  (`~/.dax/claude-cli/<connection>`, `dax/internal/provider/claudecli.go:43`).
+  Two instances over one directory are safe across different sessions
+  (run directories are UUIDs, state is per CLI session, Close is
+  scoped), but not when one session spans both: `resumable` reads every
+  state file (`claudecli.go:744-750`) while `running` sees only its own
+  conversations (`:914-921`), so the second can `--resume` a CLI session
+  the first has live.
+- **The same gap exists today across processes**: `dax --resume X` in
+  two processes at once can resume one CLI session twice. Fix in the
+  provider, apart from this proposal: an exclusive lock per CLI session
+  (`state/<sid>.lock`, taken in `launch`, released in `close`/`relaunch`,
+  skipped by `resumable`) and a per-writer temp name for the state file.
+  Offline test with the fake CLI: one key across two instances, the
+  second does not resume the first's live session (fails today).
+- Live check for the user to approve (Haiku): two `dax -p --provider
+  claude-cli --model haiku` at once; then one session whose `task`
+  names `haiku`.
+
 ## Stages
 
 1. open-responses: `claudecli.` among the other-provider slugs in every
@@ -193,16 +242,14 @@ non-inline images and files.
 
 ## Open questions
 
-1. `use` required on every entry, or optional with no line in the
-   description?
-2. `subagent_model` read as `default_model` with a log line, or
-   refused with a message naming the new field?
-3. `/model subagent <name>` and the recorded `dax:subagent_model`:
+Answered 2026-12-11: `use` required; `subagent_model` refused beside
+`models`; no `default_model` means no sub-agents; several claude-cli
+connections found out: one instance serves every claude-cli entry, and
+a second login is ruled out by the provider's terms (section 5).
+
+1. `/model subagent <name>` and the recorded `dax:subagent_model`:
    become `/model default <entry>` and a recorded default entry?
-4. With no `default_model` and `models` given: the entry `model`
-   names (the main), or refuse at start?
-5. Two claude-cli connections in one process share
-   `~/.dax/claude-cli`: untested; allow one claude-cli connection
-   until it is?
-6. An A2A caller's conversation after `/model`: which entry it runs on
+2. No `default_model`: is `peer_create` withdrawn with `task` (as
+   written), or kept, its `model` then required?
+3. An A2A caller's conversation after `/model`: which entry it runs on
    (not checked).
