@@ -110,8 +110,7 @@ A new repository, `github.com/ChristopherDavenport/workspace-toolbundle`:
 - **`tools`**: `read`, `write`, `edit`, `glob`, `grep`, `ls`, `bash`,
   `background`, with their facts claims and bash's analyzer stamp, the
   safe-bash list, the environment scrubbing (`DefaultEnv`, `ChildEnv`),
-  `Files`, and the tests that guard them, including the exploit tests
-  for the safe list.
+  `Files`, and their tool-level tests.
 - **`offer`**: the server, built from a `Workspace`, the standard set,
   any extra tool sets the program adds, and the context sources. It
   serves MCP:
@@ -190,8 +189,9 @@ The harness admits them; the place does not decide:
 ### The harness's own access
 
 `connect` gives the harness a view: the read-only files (built), plus
-`Exec` composed over `process.start` (agentworkspace RFC 0001 §6 allows
-a workspace to compose it).
+`Exec` composed over `process.start`. That is `mcpworkspace.Exec`
+(`exec.go:52`), which exists and which agentworkspace RFC 0001 §6
+allows.
 - Only the harness uses it: for the checkout it records, snapshots, git
   status and nested instructions.
 - Its commands are fixed in the harness's code. They are never the
@@ -208,14 +208,23 @@ untrusted.
 
 **Facts are the exception, and they are stated as one.** The facts
 decide which calls run unasked, and bash's analyzer runs in the place.
-They are trusted for the reason execution-boundary.md gives: a place
-that lies about what a call does can only affect itself, and the
-facts never widen what the place can reach.
-- Claims are trusted only from an offering whose tool set version the
-  harness accepts. An older binary would decide with an older safe
-  list.
-- From any other offering, claims are hints: shown to the person, never
-  used to skip a question.
+- **Why trusting them is sound.** For a sandbox, the reason is the one
+  execution-boundary.md gives: a place that lies about what a call does
+  can only affect itself. For a place that is not a sandbox, the place
+  runs the calls anyway, so trusting its account of them gives it
+  nothing new.
+- **Trust comes from the person's config, never from the offering.** It
+  covers the in-process offering, boxes this session made, and
+  executors the person configured. A tool set's identity and version
+  are the offering's own word: checking them catches a stale but honest
+  binary, and proves nothing more.
+- **From any other offering, claims are hints.** They may still deny or
+  ask: a deny on `.env` must stop `cat .env` there too. They never
+  allow. dax-coding's allow rules are not bound to such an offering,
+  since a bare allow needs no claim.
+- **RFC 0001 §13** ("MUST NOT relax its policy on a workspace's own
+  word") is clarified in stage 2 to cover isolation statements, not
+  tool facts the person chose to trust.
 
 Confinement statements such as `box.confine` come only from the party
 that built the place, out of what it built it with.
@@ -237,14 +246,20 @@ For a box, the maker is dax, through agentworkspace's `container`
 - `tool`'s tool implementations, `Files`, the safe-bash list, the shell
   analysis glue, the environment scrubbing and the git readers the
   tools use;
-- their tests and the exploit tests. dax's AGENTS.md rule, that
-  widening the safe list needs those tests, moves with them;
+- their tool-level tests, plus analyzer-level copies of the exploit
+  strings, so the library refuses a safe-list change that lets one
+  through by its own tests;
 - `internal/executor`'s server, client, `Set` and in-process form.
 
 **Stays in dax:**
 - `toolrender`;
 - `ext/coding`'s policy defaults, `grantRule`, guide text and binding;
-- the policy-level tests;
+- the policy-level tests, the exploit tests among them. They build
+  dax's policy, `factspolicy` and dax-coding's matchers
+  (`ext/coding/policy_test.go:32-109`). A library release that changes
+  the safe list reaches dax only through a bump PR, and dax's
+  `make check` runs these tests against it there. dax's AGENTS.md rule
+  on widening the safe list stays and names both repositories;
 - the harness's own git and checkout code, now over the harness view;
 - `taskguide`'s wording, passed to `background` as a parameter.
 
@@ -277,11 +292,24 @@ The refusal names both versions.
 
 ## Stages
 
-0. **Fixes that need nothing else**, each a small dax PR:
+0. **Fixes ahead of the move**, each a small PR:
    - main's box gateway (container-workspace.md, stage 0);
-   - background tasks over the executor wire: the server serves agenttool
-     tasks, the client takes them, the remote executor resumes. This
-     fixes the live bug in boxes and under `--executor`.
+   - background tasks over the executor wire. The pinned agenttool
+     already has the hooks: `mcpserver.AddTasks`, and `mcpclient`'s
+     `WithTasks` and `ResumeTask`.
+     - `WithTasks` goes after `WithClientOptions`, which replaces the
+       options (`mcpclient/mcp.go:400-402`). The HTTP path also needs
+       `mcpclient.TaskHeaders`.
+     - This brings start, list, cancel, the end's delivery and resume to
+       boxes and `--executor`.
+     - A task's output does not cross MCP (agenttool RFC 0002 line 387).
+       So until the agenttool change below, `task_output` over the wire
+       shows the task's message, and `background`'s description says
+       so there.
+   - **agenttool: a task output channel over MCP**, in RFC 0002,
+     `mcpserver` and `mcpclient`, then a release. dax bumps to it, and
+     `task_output` works the same wherever you work. The library builds
+     on it, so no private method is inherited.
 1. **`workspace-toolbundle` v0.0.1.**
    - The tools, `offer`, `connect` and its in-process form, tool-set
      identity, prefixed extended tools, and the capability without
@@ -299,9 +327,13 @@ The refusal names both versions.
 3. **The container.** container-workspace.md stages 1 and 2: the
    agentworkspace `container` lifecycle with `ExecArgv`, and dax's
    process boxes on it. The daemon and the local relay go.
-4. **The rest of the box host.** Kept boxes, units, the remote host.
-   Then the full primitive container workspace, for programs that want
-   it.
+4. **The rest of the box host.**
+   - Kept boxes.
+   - Units: each unit's server is run as stdio MCP through `ExecArgv`,
+     so it needs no `ServerProvider`.
+   - The remote host.
+   - Then the full primitive container workspace, for programs that
+     want it.
 
 Cleanups found on the way, done in stage 1:
 - execution-boundary.md lines 386 and 241-245 are stale: `WithClaims` is

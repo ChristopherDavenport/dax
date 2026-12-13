@@ -59,7 +59,7 @@ Three things are tangled in today's box. They separate:
    stays in dax, beside the container, as the checkout layer.
 3. **The tools.** These are the place's offering
    (workspace-offering.md): the standard workspace tools, served in the
-   place and started through the container's `Start`, the way local
+   place and started through the container's `ExecArgv`, the way local
    work is served in process. The session never acts on a container
    through the primitive interface.
 
@@ -114,7 +114,10 @@ in the root module.
   init is PID 1 and reaps orphans.
 - `ExecArgv(argv []string) []string` returns the `docker exec -i`
   command line for running a program in it, with the user, work
-  directory and environment of the `Config`.
+  directory and environment of the `Config`. `docker exec` cannot
+  remove the image's `ENV`, so such a program sees the image's
+  environment with `Config.Env` over it. The exactness rule below holds
+  for the full workspace only.
 - `Descriptor`, `Close`, `Run` and the rest of this section follow.
 
 ### The full workspace (after dax's boxes move)
@@ -192,8 +195,10 @@ in the root module.
 - `Close` on a container this value made:
   1. Once the full workspace exists, ends the in-box processes through
      the server: INT, then TERM, then KILL. In stage 1 there is no
-     server, so `docker stop` gives TERM and then KILL to the whole
-     container.
+     server. The caller first closes the offering's stdin and waits for
+     it to exit, which ends its processes properly, because `docker stop`
+     signals only PID 1, and `docker exec` processes are killed when the
+     PID namespace ends.
   2. Removes the container, its sidecar, its network, and any volume
      `New` made.
   3. Releases the lock.
@@ -236,7 +241,6 @@ in the root module.
 - Stage 1 is tested by unit tests against the fake runner, plus a
   build-tagged test that makes, runs in, and ends a container on each
   runtime.
-- Unit tests run against a fake docker runner otherwise.
 
 The estimate is 3,500 to 4,500 non-test lines. Most of it is moved from
 `internal/box`: the run arguments and lifecycle, `proxy.go`, the network
@@ -262,7 +266,8 @@ the locks and `Sweep`, and the `Connect` path.
 - **The checkout layer.** It makes the clones and hands their
   directories and its overlay volumes to `Config.Mounts`. Finishing
   keeps today's order (`finish.go:97-145`):
-  1. Commit worktrees under `/tmp` or home with `Exec` in the live box.
+  1. Commit worktrees under `/tmp` or home with a command run through
+     `ExecArgv` in the live box.
   2. `Close`. The agent's processes are now gone, so refs cannot move.
   3. Bring the branches back with `branch-back` in a `container.Run`
      over the volumes it owns. Git never runs on the host over a clone.
@@ -303,9 +308,9 @@ confirm.
 | kept boxes (`lifetime: kept`) | keep: `Keep`, `Open`, `Remove` |
 | `dax box status`, `dax box down` | keep: thin commands over `container.List` and `Remove` |
 | `dax box pull` (bundle the box host checkout's HEAD into your repository, `box.go:1343-1400`) | keep, by open question 3's answer: `branch-back` in a `container.Run` on that host, fetched to you |
-| MCP units in containers | move: a unit is a `Keep` or per-session container offering its server through `ServerProvider`. Secrets go in `EnvFile`. Redaction of what a unit returns, and the admin unit rules, stay dax's. |
+| MCP units in containers | move: a unit is a `Keep` or per-session container, and its server runs as stdio MCP through `ExecArgv`, with no `ServerProvider`. Secrets go in `EnvFile`. Redaction of what a unit returns, and the admin unit rules, stay dax's. |
 | admin limits on boxes (CPU, memory, images), `box.tighten`, host profiles | keep: dax checks them before `New` |
-| one-project forced commands on the box host | change: the far side's workspace server is pinned to one project by its own config |
+| one-project forced commands on the box host | keep: with `dax box host` over ssh (open question 3), the ssh forced command pins it to one project, as today |
 | box host over ssh, no listener on the far side | open question 3 |
 
 The estimate for dax's box code after the move:
