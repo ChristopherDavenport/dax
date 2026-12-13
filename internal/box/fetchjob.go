@@ -46,15 +46,17 @@ type FetchRequest struct {
 
 // FetchPrepared is what the person is asked about.
 type FetchPrepared struct {
-	ID        string         `json:"id"`
-	Ecosystem string         `json:"ecosystem"`
-	Repo      string         `json:"repo"` // RepoClone.Path holding Dir
-	Dir       string         `json:"dir"`  // Dir relative to Repo, slash separated, "." for the root
-	Add       []string       `json:"add,omitempty"`
-	Commands  [][]string     `json:"commands"`
-	Hosts     []string       `json:"hosts"`
-	Diffs     []ManifestDiff `json:"diffs"`
-	Text      string         `json:"text"` // the question, ready to show
+	ID        string     `json:"id"`
+	Ecosystem string     `json:"ecosystem"`
+	Repo      string     `json:"repo"` // RepoClone.Path holding Dir
+	Dir       string     `json:"dir"`  // Dir relative to Repo, slash separated, "." for the root
+	Add       []string   `json:"add,omitempty"`
+	Commands  [][]string `json:"commands"`
+	Hosts     []string   `json:"hosts"`
+	// Diffs is not sent: Text already shows each difference, and the answer
+	// line to dax would carry them twice. Nothing on the dax side reads it.
+	Diffs []ManifestDiff `json:"-"`
+	Text  string         `json:"text"` // the question, ready to show
 }
 
 // FetchOutcome is what a prepared fetch did: how its download ended, the
@@ -462,7 +464,11 @@ func fetchQuestion(p FetchPrepared) string {
 				fmt.Fprintf(&b, "--- %s (same as HEAD)\n", showWord(d.Path))
 			case d.Truncated:
 				fmt.Fprintf(&b, "--- %s (cut; whole difference in %s)\n", showWord(d.Path), showWord(d.Full))
-				b.WriteString(strings.TrimSuffix(d.Text, "\n") + "\n")
+				// A difference past the fetch's inline budget has no Text, and
+				// then its header line is all it shows.
+				if d.Text != "" {
+					b.WriteString(strings.TrimSuffix(d.Text, "\n") + "\n")
+				}
 			default:
 				fmt.Fprintf(&b, "--- %s (%d lines)\n", showWord(d.Path), d.Lines)
 				b.WriteString(strings.TrimSuffix(d.Text, "\n") + "\n")

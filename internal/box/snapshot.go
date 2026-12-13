@@ -354,12 +354,20 @@ func (w *snapWalk) refuse() error {
 // ManifestDiff is one copied manifest's difference from its version at HEAD.
 type ManifestDiff struct {
 	Path      string // relative to the repository root
-	Text      string // the difference, control bytes shown as escapes, at most 100 lines and 8 KiB; empty when unchanged
+	Text      string // the difference, control bytes shown as escapes, at most 100 lines and 8 KiB; empty when unchanged or when the fetch's inline budget is spent
 	Lines     int    // the whole difference's line count
 	Bytes     int    // the whole difference's size
 	Truncated bool
 	Full      string // when Truncated, the file the whole difference was written to
 }
+
+// diffInlineBudget is the most Text, in bytes, that the differences of one
+// fetch carry in all. The question shows each Text, and the answer line to dax
+// carries the question, so a fetch with a few hundred changed manifests would
+// otherwise send several megabytes past the answer line's limit. A difference
+// past the budget is written whole to its Full file, as a cut one is, and its
+// question line says where.
+const diffInlineBudget = 256 << 10
 
 const (
 	maxDiffLines = 100
@@ -377,7 +385,10 @@ const (
 // longer than 100 lines or 8 KiB is cut to that and written whole to outDir,
 // as NN-<path>.diff, where NN is the difference's index in the result and the
 // path has / replaced by _. The index keeps two paths that differ only in
-// their separators apart.
+// their separators apart. The Text of all the differences together is kept
+// within diffInlineBudget: a difference whose Text would take the total past
+// it has no Text, is Truncated, and is written whole the same way. The
+// differences before it keep theirs.
 func ManifestDiffs(ctx context.Context, hostRepo string, snap Snap, scratch, outDir string) ([]ManifestDiff, error) {
 	s, err := os.OpenRoot(scratch)
 	if err != nil {
@@ -390,6 +401,7 @@ func ManifestDiffs(ctx context.Context, hostRepo string, snap Snap, scratch, out
 	}
 	defer os.RemoveAll(work)
 	var out []ManifestDiff
+	inline := 0 // the Text bytes of the differences so far
 	for _, p := range sortedNames(snap.Files) {
 		head, err := manifestAtHead(ctx, hostRepo, p)
 		if err != nil {
@@ -412,7 +424,11 @@ func ManifestDiffs(ctx context.Context, hostRepo string, snap Snap, scratch, out
 		all := showControl([]byte(relabel(raw, showWord(p))))
 		d := ManifestDiff{Path: p, Lines: countLines(all), Bytes: len(all)}
 		text, cut := clipDiff(all)
+		if inline+len(text) > diffInlineBudget {
+			text, cut = "", true
+		}
 		d.Text = text
+		inline += len(text)
 		if cut {
 			if outDir == "" {
 				return nil, fmt.Errorf("the difference of %s is too long to show, and no directory was given for the whole of it", p)
