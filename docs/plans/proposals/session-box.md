@@ -277,9 +277,10 @@ cache: it can hold work), for each repository:
    target. Finish computes the end tree the same way, in the
    throwaway container. Verified: an untouched repository's two trees
    match.
-6. The repository is pinned: `refs/dax/<box>/start` and
-   `refs/dax/<box>/stash` hold what the clone borrows, so no `gc`
-   prunes it. Finish removes them.
+6. The repository is pinned: `refs/dax/<box>/<n>/start` and
+   `refs/dax/<box>/<n>/stash` (n the clone's number, since worktrees of
+   one repository share its refs) hold what the clone borrows, so no
+   `gc` prunes it. Finish removes them.
 
 The manifest (`manifest.json` in the box's state directory) holds each
 repository's path, clone, start tree, start refs, the image, and the

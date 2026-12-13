@@ -214,14 +214,14 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 	}
 	c.phase("remove-overlays", start)
 
-	// The pins are dropped in parallel. As before, the first failure in the
-	// order of the repositories is the one returned.
+	// The pins are dropped one repository at a time: worktrees of one
+	// repository share its refs, and two deletions of the same ref at once
+	// collide on its lock. It takes milliseconds.
 	start = time.Now()
-	unpins := forEach(len(m.Repos), poolSize(), true, func(i int) error {
-		return Unpin(ctx, m.Repos[i].Path, name)
-	})
-	if err := firstError(unpins); err != nil {
-		return fin, afterRemove(err)
+	for _, rc := range m.Repos {
+		if err := Unpin(ctx, rc.Path, name); err != nil {
+			return fin, afterRemove(err)
+		}
 	}
 	c.phase("unpin", start)
 

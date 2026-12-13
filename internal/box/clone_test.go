@@ -221,7 +221,7 @@ func TestMakeCloneOfADirtyRepo(t *testing.T) {
 	}
 
 	pins := gitRun(t, repo, "for-each-ref", "--format=%(refname)", "refs/dax/box-a/")
-	if want := "refs/dax/box-a/start\nrefs/dax/box-a/stash"; pins != want {
+	if want := "refs/dax/box-a/app/start\nrefs/dax/box-a/app/stash"; pins != want {
 		t.Errorf("pins = %q, want %q", pins, want)
 	}
 	if err := Unpin(ctx, repo, "box-a"); err != nil {
@@ -274,8 +274,49 @@ func TestMakeCloneOfADetachedHead(t *testing.T) {
 	if got, err := TreeOf(ctx, repo); err != nil || got != rc.StartTree {
 		t.Errorf("TreeOf(repository) = %q, %v; want the start tree %q", got, err, rc.StartTree)
 	}
-	if pins := gitRun(t, repo, "for-each-ref", "--format=%(refname)", "refs/dax/box-d/"); pins != "refs/dax/box-d/start" {
+	if pins := gitRun(t, repo, "for-each-ref", "--format=%(refname)", "refs/dax/box-d/"); pins != "refs/dax/box-d/clone/start" {
 		t.Errorf("pins = %q, want only the start pin", pins)
+	}
+}
+
+// TestWorktreesOfOneRepositoryKeepTheirOwnPins clones a repository and its
+// linked worktree, both dirty, into one box: each clone's start and stash
+// stay pinned, since the two share the repository's refs.
+func TestWorktreesOfOneRepositoryKeepTheirOwnPins(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	gitRun(t, root, "init", "--quiet", "-b", "main", main)
+	commit(t, main, "a.txt", "one")
+	wt := filepath.Join(root, "wt")
+	gitRun(t, main, "worktree", "add", "--quiet", "-b", "feat", wt)
+	writeFile(t, main, "a.txt", "dirty main")
+	writeFile(t, wt, "a.txt", "dirty wt")
+
+	slots := &ObjectSlots{}
+	var stashes []string
+	for i, repo := range []string{main, wt} {
+		rc, err := MakeClone(ctx, "box-p", repo, filepath.Join(root, "clones", strconv.Itoa(i)), slots, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stashes = append(stashes, rc.Stash)
+	}
+	got := gitRun(t, main, "for-each-ref", "--format=%(refname) %(objectname)", "refs/dax/box-p/")
+	for i, stash := range stashes {
+		if stash == "" {
+			t.Fatalf("clone %d has no stash; the test needs both dirty", i)
+		}
+		if want := "refs/dax/box-p/" + strconv.Itoa(i) + "/stash " + stash; !strings.Contains(got, want) {
+			t.Errorf("pins = %q, want a line %q", got, want)
+		}
+	}
+	if err := Unpin(ctx, main, "box-p"); err != nil {
+		t.Fatal(err)
+	}
+	if left := gitRun(t, wt, "for-each-ref", "refs/dax/box-p/"); left != "" {
+		t.Errorf("pins after Unpin = %q, want none", left)
 	}
 }
 
@@ -353,7 +394,7 @@ func TestMakeCloneFromABranch(t *testing.T) {
 	if got, err := TreeOf(ctx, cloneDir); err != nil || got != rc.StartTree {
 		t.Errorf("TreeOf(clone) = %q, %v; want the start tree %q", got, err, rc.StartTree)
 	}
-	if pins := gitRun(t, repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/dax/box-b/"); pins != "refs/dax/box-b/start "+tip {
+	if pins := gitRun(t, repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/dax/box-b/"); pins != "refs/dax/box-b/clone/start "+tip {
 		t.Errorf("pins = %q, want only the start pin at the branch tip %s", pins, tip)
 	}
 	if got := statusLines(t, repo); !reflect.DeepEqual(got, beforeStatus) {

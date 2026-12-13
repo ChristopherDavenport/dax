@@ -208,8 +208,12 @@ func MakeClone(ctx context.Context, box, repo, cloneDir string, slots *ObjectSlo
 	defer func() {
 		if err != nil {
 			os.RemoveAll(cloneDir)
-			if uerr := Unpin(context.WithoutCancel(ctx), top, box); uerr != nil {
-				err = errors.Join(err, uerr)
+			// Only this clone's pins: another worktree's clone of the same
+			// repository may be made at the same time.
+			for _, p := range pinRefs(box, cloneDir) {
+				if _, uerr := git(context.WithoutCancel(ctx), top, "update-ref", "-d", p); uerr != nil {
+					err = errors.Join(err, uerr)
+				}
 			}
 		}
 	}()
@@ -361,12 +365,17 @@ func MakeClone(ctx context.Context, box, repo, cloneDir string, slots *ObjectSlo
 	}
 
 	// Step 7: the pins in the repository, so no gc prunes what the clone
-	// borrows.
-	if _, err := git(ctx, top, "update-ref", "refs/dax/"+box+"/start", rc.HeadOID); err != nil {
-		return rc, err
-	}
-	if stash != "" {
-		if _, err := git(ctx, top, "update-ref", "refs/dax/"+box+"/stash", stash); err != nil {
+	// borrows. Worktrees of one repository share its refs, so each clone's
+	// pins are under its own directory's name.
+	for _, p := range pinRefs(box, cloneDir) {
+		target := rc.HeadOID
+		if strings.HasSuffix(p, "/stash") {
+			if stash == "" {
+				continue
+			}
+			target = stash
+		}
+		if _, err := git(ctx, top, "update-ref", p, target); err != nil {
 			return rc, err
 		}
 	}
@@ -629,8 +638,16 @@ func TreeOf(ctx context.Context, dir string) (string, error) {
 	return gitWith(ctx, dir, env, "write-tree")
 }
 
+// pinRefs are the start and stash pins of the clone in cloneDir:
+// refs/dax/<box>/<clone directory's name>/, unique within the box.
+func pinRefs(box, cloneDir string) [2]string {
+	prefix := "refs/dax/" + box + "/" + filepath.Base(cloneDir) + "/"
+	return [2]string{prefix + "start", prefix + "stash"}
+}
+
 // Unpin deletes the refs/dax/<box>/ pins in repo, which keep what a box's
-// clones borrow from being pruned.
+// clones borrow from being pruned. Worktrees of one repository share these
+// refs, so it must not run for two of them at once.
 func Unpin(ctx context.Context, repo, box string) error {
 	refs, err := git(ctx, repo, "for-each-ref", "--format=%(refname)", "refs/dax/"+box+"/")
 	if err != nil {
