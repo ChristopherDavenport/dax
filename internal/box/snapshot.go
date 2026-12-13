@@ -51,13 +51,19 @@ var (
 	snapManifestLimit       = maxSnapManifests
 )
 
-// snapIgnoredDirs are the directory names the walk never enters, at any depth.
-// Package managers and builds put other projects' manifests in them (a
-// node_modules holds every installed package's package.json), so their
-// manifests are never the project's own.
+// snapNeverDirs are the directory names the walk never enters, at any depth,
+// even when HEAD tracks something under them: a node_modules holds every
+// installed package's package.json, which is never the project's own.
+var snapNeverDirs = []string{".git", "node_modules"}
+
+// snapIgnoredDirs are the directory names the walk enters only when the user's
+// HEAD tracks a file under them. Package managers and builds put other
+// projects' manifests in them, but a project may keep its own in a directory
+// with one of these names (packages/build, or a local path dependency under
+// vendor/).
 var snapIgnoredDirs = []string{
-	"node_modules", ".git", "target", ".venv", "venv", "__pycache__", ".tox",
-	".pnpm-store", "vendor", "dist", "build", ".next", ".cache",
+	"target", ".venv", "venv", "__pycache__", ".tox", ".pnpm-store", "vendor",
+	"dist", "build", ".next", ".cache",
 }
 
 // Snapshot copies the manifests of a fetch out of the clone at root into
@@ -66,9 +72,12 @@ var snapIgnoredDirs = []string{
 // directory there. The walk always starts at the root, since manifests are
 // named relative to it. skip holds slash-separated paths, relative to the
 // root, which the walk does not enter: the box's overlay mount points and its
-// ignored directories. scratch must exist and be empty. On any error the
-// scratch is left as it is, and the caller removes it.
-func Snapshot(root, dir string, f Fetch, scratch string, skip []string) (Snap, error) {
+// ignored directories. tracked is the set of directories the user's HEAD
+// tracks a file under (see trackedDirs), relative to the root; nil means none.
+// It decides which directories named in snapIgnoredDirs the walk enters. scratch
+// must exist and be empty. On any error the scratch is left as it is, and the
+// caller removes it.
+func Snapshot(root, dir string, f Fetch, scratch string, skip []string, tracked map[string]bool) (Snap, error) {
 	clean, err := snapDir(dir)
 	if err != nil {
 		return Snap{}, err
@@ -98,12 +107,13 @@ func Snapshot(root, dir string, f Fetch, scratch string, skip []string) (Snap, e
 		return Snap{}, fmt.Errorf("the scratch directory %s is not empty", scratch)
 	}
 	w := &snapWalk{
-		fsys: r.FS(),
-		r:    r,
-		s:    s,
-		f:    f,
-		skip: make(map[string]bool, len(skip)),
-		snap: Snap{Root: root, Dir: clean, Files: map[string]string{}},
+		fsys:    r.FS(),
+		r:       r,
+		s:       s,
+		f:       f,
+		skip:    make(map[string]bool, len(skip)),
+		tracked: tracked,
+		snap:    Snap{Root: root, Dir: clean, Files: map[string]string{}},
 	}
 	for _, p := range skip {
 		w.skip[path.Clean(p)] = true
@@ -143,14 +153,44 @@ type snapWalk struct {
 	r, s    *os.Root
 	f       Fetch
 	skip    map[string]bool
+	tracked map[string]bool // the directories HEAD tracks a file under, relative to the root
 	visited int
 	seen    []string // the path of every regular file the walk met, copied or not
 	snap    Snap
 }
 
+// snapSkipsDir reports whether the walk does not enter the directory name at
+// rel, which is slash-separated and relative to the root. The names in
+// snapNeverDirs are never entered; those in snapIgnoredDirs are entered only
+// when tracked holds rel.
+func snapSkipsDir(name, rel string, tracked map[string]bool) bool {
+	if slices.Contains(snapNeverDirs, name) {
+		return true
+	}
+	return slices.Contains(snapIgnoredDirs, name) && !tracked[rel]
+}
+
+// snapSkipped is the first directory on the way from the root to rel, rel
+// itself included, that the walk does not enter, or "" when it enters all of
+// them. A fetch whose directory is at or under one could not copy anything
+// the user's HEAD tracks there, so PrepareFetch refuses it.
+func snapSkipped(rel string, tracked map[string]bool) string {
+	if rel == "." {
+		return ""
+	}
+	parts := strings.Split(rel, "/")
+	for i, name := range parts {
+		d := strings.Join(parts[:i+1], "/")
+		if snapSkipsDir(name, d, tracked) {
+			return d
+		}
+	}
+	return ""
+}
+
 // walk visits the entries of the directory dir, slash-separated and relative
 // to the root, whose entries are at depth. A directory is entered only while
-// its own entries stay within maxSnapDepth, and never when snapIgnoredDirs
+// its own entries stay within maxSnapDepth, and never when snapSkipsDir
 // names it. A directory other than the root that holds a .git entry is a
 // nested repository, which is not entered.
 func (w *snapWalk) walk(dir string, depth int) error {
@@ -174,7 +214,7 @@ func (w *snapWalk) walk(dir string, depth int) error {
 		case t&fs.ModeSymlink != 0:
 			// A link is never followed: it is neither a manifest nor a directory.
 		case e.IsDir():
-			if depth < maxSnapDepth && !slices.Contains(snapIgnoredDirs, e.Name()) {
+			if depth < maxSnapDepth && !snapSkipsDir(e.Name(), rel, w.tracked) {
 				if err := w.walk(rel, depth+1); err != nil {
 					return err
 				}
@@ -367,7 +407,9 @@ func ManifestDiffs(ctx context.Context, hostRepo string, snap Snap, scratch, out
 		if err != nil {
 			return nil, fmt.Errorf("the difference of %s: %w", p, err)
 		}
-		all := showControl([]byte(relabel(raw, p)))
+		// The path is shown as a word, so that a newline in a directory's name
+		// cannot start a line of its own in the header.
+		all := showControl([]byte(relabel(raw, showWord(p))))
 		d := ManifestDiff{Path: p, Lines: countLines(all), Bytes: len(all)}
 		text, cut := clipDiff(all)
 		d.Text = text
@@ -398,6 +440,53 @@ func manifestAtHead(ctx context.Context, hostRepo, p string) ([]byte, error) {
 		return nil, nil
 	}
 	return nil, err
+}
+
+// trackedDirs is the set of directories the user's HEAD in repo tracks a file
+// under: each directory on the way to a tracked file, slash-separated and
+// relative to the root. An unborn HEAD tracks no file, so the set is empty and
+// the answer is not an error. git runs as the difference does: in the
+// repository, with no configuration of the user's read and a home directory
+// of its own.
+func trackedDirs(ctx context.Context, repo string) (map[string]bool, error) {
+	home, err := os.MkdirTemp("", "box-git-home-")
+	if err != nil {
+		return nil, fmt.Errorf("a directory for git's home: %w", err)
+	}
+	defer os.RemoveAll(home)
+	out, err := gitIsolated(ctx, repo, home, "ls-tree", "-r", "-z", "--full-tree", "--name-only", "HEAD")
+	if err != nil {
+		if _, herr := gitIsolated(ctx, repo, home, "rev-parse", "--verify", "--quiet", "HEAD"); herr != nil {
+			return map[string]bool{}, nil
+		}
+		return nil, fmt.Errorf("the files HEAD tracks in %s: %w", repo, err)
+	}
+	tracked := map[string]bool{}
+	for _, p := range strings.Split(string(out), "\x00") {
+		for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
+			tracked[d] = true
+		}
+	}
+	return tracked, nil
+}
+
+// gitIsolated runs git in dir with gitIsolatedEnv and home as its HOME, and
+// returns its standard output. A failure names git's own message.
+func gitIsolated(ctx context.Context, dir, home string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(gitIsolatedEnv(home), "HOME="+home)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, fmt.Errorf("git %s: %s", args[0], msg)
+	}
+	return out, nil
 }
 
 // noIndexDiff returns git's difference of the two contents. They are written to

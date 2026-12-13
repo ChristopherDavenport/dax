@@ -143,7 +143,7 @@ func runBringCase(t *testing.T, tc bringCase) {
 	t.Helper()
 	root := writeTree(t, tc.clone)
 	scratch := t.TempDir()
-	snap, err := Snapshot(root, ".", tc.fetch, scratch, nil)
+	snap, err := Snapshot(root, ".", tc.fetch, scratch, nil, nil)
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}

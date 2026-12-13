@@ -29,7 +29,7 @@ func snapOf(t *testing.T, files map[string]string, dir string, f Fetch, skip ...
 	t.Helper()
 	root := writeTree(t, files)
 	scratch := t.TempDir()
-	snap, err := Snapshot(root, dir, f, scratch, skip)
+	snap, err := Snapshot(root, dir, f, scratch, skip, nil)
 	return snap, scratch, err
 }
 
@@ -209,7 +209,7 @@ func TestSnapshotNeverFollowsLinks(t *testing.T) {
 		}
 	}
 	scratch := t.TempDir()
-	snap, err := Snapshot(root, ".", Fetch{Manifests: []string{"**/go.mod"}}, scratch, nil)
+	snap, err := Snapshot(root, ".", Fetch{Manifests: []string{"**/go.mod"}}, scratch, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestSnapshotDoesNotBlockOnAFIFO(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		snap, err := Snapshot(root, ".", Fetch{Manifests: []string{"go.mod"}, Stubs: []string{"**/*.mod"}}, scratch, nil)
+		snap, err := Snapshot(root, ".", Fetch{Manifests: []string{"go.mod"}, Stubs: []string{"**/*.mod"}}, scratch, nil, nil)
 		done <- result{snap, err}
 	}()
 	select {
@@ -437,7 +437,7 @@ func TestSnapshotDir(t *testing.T) {
 			t.Skipf("no symlinks: %v", err)
 		}
 		scratch := t.TempDir()
-		snap, err := Snapshot(root, tc.dir, Fetch{Manifests: []string{"**/go.mod"}}, scratch, nil)
+		snap, err := Snapshot(root, tc.dir, Fetch{Manifests: []string{"**/go.mod"}}, scratch, nil, nil)
 		if tc.wantErr != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Errorf("%s: err = %v, want one naming %q", tc.name, err, tc.wantErr)
@@ -483,7 +483,7 @@ func TestSnapshotScratch(t *testing.T) {
 		},
 	} {
 		root := writeTree(t, map[string]string{"go.mod": "module a\n"})
-		_, err := Snapshot(root, ".", Fetch{Manifests: []string{"go.mod"}}, tc.scratch(t), nil)
+		_, err := Snapshot(root, ".", Fetch{Manifests: []string{"go.mod"}}, tc.scratch(t), nil, nil)
 		switch {
 		case tc.wantErr == "" && err != nil:
 			t.Errorf("%s: %v", tc.name, err)

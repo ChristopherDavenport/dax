@@ -99,6 +99,16 @@ func (c *Client) PrepareFetch(ctx context.Context, stateDir string, ecos map[str
 	if err != nil {
 		return FetchPrepared{}, fmt.Errorf("box %s: %w", m.Box, err)
 	}
+	tracked, err := trackedDirs(ctx, rc.Path)
+	if err != nil {
+		return FetchPrepared{}, fmt.Errorf("box %s: %w", m.Box, err)
+	}
+	if s := snapSkipped(rel, tracked); s != "" {
+		if s == rel {
+			return FetchPrepared{}, fmt.Errorf("box %s: dir %s is skipped by the snapshot (no file there is tracked); fetch from the project's own directory", m.Box, rel)
+		}
+		return FetchPrepared{}, fmt.Errorf("box %s: dir %s is inside %s, which the snapshot skips (no file there is tracked); fetch from the project's own directory", m.Box, rel, s)
+	}
 	// The add entries are shown and run as they are escaped here, so the
 	// question and the download agree.
 	var add []string
@@ -133,7 +143,7 @@ func (c *Client) PrepareFetch(ctx context.Context, stateDir string, ecos map[str
 		}
 	}
 
-	snap, err := Snapshot(rc.Clone, rel, *e.Fetch, scratch, fetchSkips(m, rc))
+	snap, err := Snapshot(rc.Clone, rel, *e.Fetch, scratch, fetchSkips(m, rc), tracked)
 	if err != nil {
 		return FetchPrepared{}, fmt.Errorf("box %s: %w", m.Box, err)
 	}
