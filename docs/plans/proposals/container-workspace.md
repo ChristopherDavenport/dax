@@ -386,7 +386,12 @@ into stages 0 to 2.
    - Or keep today's box host for that case alone, on the daemon and
      relay, until a user asks for it.
 
-   Either way a remote box gets no `box.confine`.
+   Under workspace-offering.md's trust rule, only the harness's own
+   made statement relaxes policy, so a remote box gets no `box.confine`.
+   The exception would be `dax box host` sending its made statement on
+   its own handshake, outside the box, over the ssh channel the person
+   configured, before it pipes the offering. That keeps today's
+   behaviour. Whether to build it is part of this question.
 4. **Kept boxes**: build `Keep`/`Open` with the RFC amendment, or drop
    kept boxes and units' long-lived containers.
 5. **`box_fetch`.**

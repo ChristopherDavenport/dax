@@ -137,7 +137,12 @@ A new repository (the user's decision),
   its generated skill, for hosts that give a model a shell but no MCP.
   - `background` is left out of that form, because toolbundle runs one
     process per call (its README 232-256).
-  - Facts still work there through toolbundle's `facts` command.
+  - The CLI form is guarded by the host's permissions alone.
+    toolbundle's `facts` command answers, but no host consults it unless
+    built to. A bash stamp from the `facts` process would be refused by
+    the next process anyway. Pre-approval runs a command by name,
+    whatever it touches (toolbundle README 247-253), so none of these
+    tools is pre-approved.
 
 It depends on agenttool (tools, facts, tasks, mcpserver and mcpclient),
 agentworkspace and mcpworkspace, agentpolicy (bash's shell analysis),
@@ -172,17 +177,22 @@ The harness admits them; the place does not decide:
   `task` or `memory_save`, and such a tool is asked about unless a rule
   allows it.
 - **An offered server** is admitted by the harness's config when the
-  harness made the place, as box units are today. It is admitted by
-  trust when it did not, as `--trust-mcp` admits a project's servers
-  (`agent/mcptrust.go`).
+  harness made the place, as box units are today. When it did not, the
+  server is admitted by trust, recorded the way `--trust-mcp` records a
+  project's servers (`agent/mcptrust.go`).
+  - This is **new behaviour**. Today every offered server is connected
+    with no trust check (`agent/agent.go:1249`; mcp-placement.md lines
+    32-34). `--trust-mcp` covers only servers named in project config.
 
 **Context**, for the model:
 - **Instructions and skills.** The harness reads the project's files
   through the offering (built). A skill that a tool set or bundle
   generates is offered as files the same way.
-- **The place, described** (new): the place statement, below. The
-  offering renders it into its MCP instructions, so every harness tells
-  the model the same thing.
+- **The place, described** (new): the place statement, below.
+  `connect` returns it, and the harness renders it into its prompt with
+  the library's one renderer, so every harness tells the model the same
+  thing. The offering also sets it as its MCP instructions, for MCP
+  hosts that read them.
 - **Per-call facts**: `execution/facts` (built).
 
 ### The harness's own access
@@ -192,7 +202,8 @@ The harness admits them; the place does not decide:
 (`exec.go:52`), which exists and which agentworkspace RFC 0001 §6
 allows.
 - Only the harness uses it: for the checkout it records, snapshots, git
-  status and nested instructions.
+  status and nested instructions. It also starts the MCP servers the
+  person configured `in: workspace`, through `process.start`, as today.
 - Its commands are fixed in the harness's code. They are never the
   model's, and never subject to the model's policy.
 - Writes stay with the tools.
@@ -222,8 +233,8 @@ decide which calls run unasked, and bash's analyzer runs in the place.
   allow. dax-coding's allow rules are not bound to such an offering,
   since a bare allow needs no claim.
 - **RFC 0001 §13** ("MUST NOT relax its policy on a workspace's own
-  word") is clarified in stage 2 to cover isolation statements, not
-  tool facts the person chose to trust.
+  word") is clarified in stage 2, in one text with the place statement's
+  rule below.
 
 Confinement statements such as `box.confine` come only from the party
 that built the place, out of what it built it with.
@@ -248,10 +259,11 @@ Very little:
   - the `dax:box` header member.
 
 Neither agentworkspace's `Descriptor` nor remote's `/v1/info` has an
-image, runtime, network or mount field. RFC 0001 §13 leaves exactly
-this open: "#9 will define what a host says about an offered server's
-isolation (files, network, secrets, runtime); it waits for a second
-product". This proposal is the second product.
+image, runtime, network or mount field. RFC 0001 §13 leaves a narrower
+version open: "#9 will define what a host says about an offered
+server's isolation (files, network, secrets, runtime); it waits for a
+second product". This proposal takes #9 up and widens it from an
+offered server to the whole place.
 
 #### Where each fact comes from
 
@@ -269,20 +281,27 @@ The harness composes the statement:
   `container.Config` and the ecosystems config, for a box.
 - For local work, the made part is short: kind local, runtime none,
   network and reach the user's own.
-- For a box host that the person configured, the made part is the far
-  side's maker's, as today's envelope is.
 - The harness hands the made part to the offering at start, so the
-  offering can render it. The harness keeps its own copy for policy.
+  offering can include it. The harness keeps its own copy for policy.
 - The offering adds **observed** and **declared** members.
 
 Trust follows the source:
-- Only a **made** statement that the harness holds from its own build,
-  or from a host the person configured, may relax policy. This is
-  `box.confine`, and it is the isolation statement RFC 0001 §13 asks
-  for.
-- **observed** and **declared** members only inform the model. A made
-  member that arrives over the wire from any other offering is treated
-  the same way.
+- **Only the harness's own made statement may relax policy:** the one it
+  wrote from a place it built itself. This is `box.confine`, and it is
+  the isolation statement RFC 0001 §13 asks for.
+- **Everything else only informs the model.** That covers observed and
+  declared members, and any made member that arrives over the wire.
+  The capability is written inside the place, so its source labels are
+  the place's own word.
+- **A box on a remote host therefore gets no `box.confine`.** Today a box
+  host's envelope does relax policy, through the relay. A remote box
+  could keep that only through a channel outside the box, such as the
+  far-side maker's own handshake over ssh. That is part of
+  container-workspace.md's open question 3.
+
+The two §13 changes, this rule and the facts rule above, go into RFC
+0001 as one clarification: §13's MUST covers statements about the place;
+tool facts the person chose to trust are a separate rule.
 
 #### Members (first version)
 
@@ -310,8 +329,10 @@ Trust follows the source:
   `Place`, with one type per member and a `Source` on each.
   `container.Config` gains a method that returns its made part.
 - **The wire:** the offering's capability carries the statement.
-  `workspace-toolbundle` renders it into the instructions with one
-  fixed renderer, so the same place reads the same to every model.
+  `workspace-toolbundle` has one fixed renderer. `connect` returns the
+  statement for the harness to render, and the offering sets the same
+  text as its MCP instructions, so the same place reads the same to
+  every model.
 - **The record:** agentsession's env entry gains an optional `place`
   member beside `workspace`, not inside it. Every member of `workspace`
   is compared for resume substitution (agentsession RFC 2013-2017), and
@@ -375,13 +396,35 @@ The refusal names both versions.
   - over stdio for a container, through its `ExecArgv`
     (container-workspace.md);
   - over ssh stdio for a remote host;
-  - **at a URL** for an offering served over HTTP, as `dax execute
-    --listen` is today (the user's decision: a URL offering is kept).
-    `--workspace URL` names such an offering.
+  - **at a URL** for an offering served over HTTP (the user's decision:
+    a URL offering is kept). `--workspace URL` names such an offering.
+    - Today's `dax execute --listen` authenticates nobody
+      (`execute.go:86-90`), and its client sends no credential
+      (`agent/executor.go:130-134`). `dax workspace`, which
+      `--workspace` reaches today, always requires a bearer token and
+      has grants and TLS.
+    - So the URL offering gets `dax workspace`'s token, grants and TLS
+      first (stage 1). Until then, `--workspace URL` keeps the plain
+      path.
   - `--executor` stops being a mode.
-  - dax no longer acts through the plain `remote` interface.
-    agentworkspace's `remote` stays, for programs that want the plain
-    interface.
+  - Once the URL offering has authentication, dax no longer acts
+    through the plain `remote` interface. agentworkspace's `remote`
+    stays, for programs that want the plain interface.
+- **What serves the URL offering:**
+  - `dax workspace` becomes the URL offering's server: the offering,
+    behind its existing token, grants and TLS.
+  - `workspace.hub` and `--connect` (the tunnel, for a workspace that
+    cannot be dialled) carry the offering instead of the `remote` wire.
+    The tunnel carries HTTP, and the offering is MCP over HTTP.
+  - A servers-only workspace, holding secret-holding servers under
+    scopes, becomes an offering with no standard tools and only offered
+    servers. RFC 0001 §11's rule still applies: a secret-holding server
+    goes only to a client that can neither run commands nor write.
+- **The place statement reaches the model through dax.** `connect`
+  returns the statement, and dax renders it into the system prompt with
+  the library's renderer. The executor client reads no server
+  instructions today, and agentkit's instructions path covers only its
+  own MCP servers.
 - **`dax execute`** becomes `workspace-toolbundle`'s server plus dax's
   extra tool sets, under dax's binary.
 - **The box config** supplies the place description: ecosystems,
@@ -399,11 +442,11 @@ means the mechanism survives as it is; "moves" means it changes owner;
 
 | Proposal | What it introduced | In this model |
 |---|---|---|
-| execution-boundary.md | `Executor` (Tools, Facts, Call, Descriptor), facts as a per-call claim, `execution/facts`, `dax execute`, `-executor <url>` | **The basis.** The executor is the offering: `connect` is its client, `offer` its server, the in-process form local work. Facts are the context part. `-executor <url>` is the URL offering. Its open questions are answered: facts are a method; instructions and skills reach the harness as file resources; the plain cut is replaced by the harness view. |
+| execution-boundary.md | `Executor` (Tools, Facts, Call, Descriptor), facts as a per-call claim, `execution/facts`, `dax execute`, `-executor <url>` | **The basis.** The executor is the offering: `connect` is its client, `offer` its server, the in-process form local work. Facts are the context part. `-executor <url>` is the URL offering. Three of its open questions are answered: facts are a method; instructions and skills reach the harness as file resources; the plain cut is replaced by the harness view. Whether facts may depend on the batch stays open. |
 | agentworkspace-module.md | the `Workspace` interface, `Local`, `remote`, `Descriptor` | **Kept, one level down.** It is what the standard tools are written against inside an offering, and the vocabulary of places. dax stops acting through `remote` directly. The doc is stale: it still says the module does not exist. |
-| mcp-placement.md | `in: workspace` / `in: host` / `url`, `ServerProvider` with `servers.list`/`servers.start`, `--trust-mcp` | **Kept, renamed.** A server the place offers is an extended tool; `in: host` and `url` servers are harness tools; `--trust-mcp` is the admission rule for extended tools from a place the harness did not make. A server the person configures `in: workspace` is a workspace tool admitted by the person's config. |
-| instruction-sources-fs.md | agentsmd reading through an `fs.FS`, skills through `agentskill.Source` | **Kept.** It is how the context part's instructions are read, through `connect`'s view. Still planned: the agentsmd option and the removal of `agent/trust.go`'s local exception. |
-| box-host.md | `dax box serve` relay, `box-host.json`, profiles and units, `box.confine`, `dax/box.{status,down,pull}`, checkouts, `dax:box` | **Split.** The host config is the maker's config, and the source of the made statement. Units are extended tools. `box.confine` becomes the harness's policy over its own made statement. The status/down/pull commands are the maker's. Checkouts belong to the maker (container-workspace.md, open question 3). The relay **goes**: the offering runs in the container and is reached over ssh stdio. `dax:box` becomes the recorded place statement. |
+| mcp-placement.md | `in: workspace` / `in: host` / `url`, `ServerProvider` with `servers.list`/`servers.start`, `--trust-mcp` | **Kept, renamed, one change.** A server the place offers is an extended tool. `in: host` and `url` servers are harness tools. A server the person configures `in: workspace` is a workspace tool, admitted by the person's config and started through the harness view. The change: offered servers from a place the harness did not make need trust, which today they do not (`agent/agent.go:1249`). |
+| instruction-sources-fs.md | agentsmd reading through an `fs.FS`, skills through `agentskill.Source` | **Kept, built.** It is how the context part's instructions are read, through `connect`'s view. agentsmd's `Options.FS` is in v0.0.6, which dax pins and sets (`agent/trust.go:149`). |
+| box-host.md | `dax box serve` relay, `box-host.json`, profiles and units, `box.confine`, `dax/box.{status,down,pull}`, checkouts, `dax:box` | **Split.** The host config is the maker's config, and the source of the made statement. Units are extended tools. `box.confine` becomes the harness's policy over its own made statement, so a remote box loses it unless open question 3 of container-workspace.md keeps a channel outside the box. The status/down/pull commands are the maker's. Checkouts belong to the maker (container-workspace.md, open question 3). The relay **goes**: the offering runs in the container and is reached over ssh stdio. `dax:box` becomes the recorded place statement. |
 | session-box.md (#283) | process lifetime, daemon, finish and branch-back, clones, overlays, manifest, `--network none`, ecosystems config, `box_fetch`, read roots | **Mostly moves to the maker.** Lifetime, finish, clones, overlays and the manifest become the checkout layer and `container`. The daemon **goes**. Network, mounts, caches and ecosystems become the made statement, and also the container's `Config`. Read roots become `files` members and the offering's read roots. `box_fetch` stays a harness tool that changes the place from outside, if kept. |
 
 ### dax's packages
@@ -416,7 +459,8 @@ means the mechanism survives as it is; "moves" means it changes owner;
 | `agent/confine.go` | stays: policy over the made statement, no longer read from the relay |
 | `internal/box` (main and #283) | splits: agentworkspace `container` (lifecycle, networks, sidecar, one-shot runs); dax's checkout layer (clones, overlays, branch-back, manifest, sweep); dax's maker config (host config, ecosystems, profiles, admin limits). Goes: `daemon.go`, `relay.go` |
 | `ext/boxfetch` | stays a harness tool, if kept |
-| `internal/prompt` | stays; the place's description comes from the offering's instructions, not from here |
+| `internal/prompt` | stays, and gains the place statement, which `connect` returns and the library's renderer turns into text |
+| `dax workspace` (with `workspace.hub`, `--connect`) | becomes the URL offering's server, behind its existing token, grants and TLS. The tunnel carries the offering instead of the `remote` wire. A servers-only workspace becomes an offering with only offered servers. |
 
 ### What has no home yet
 
@@ -452,6 +496,10 @@ means the mechanism survives as it is; "moves" means it changes owner;
      `place`, all moved from dax with their tests.
    - dax switches over. The executor tests and both of box-eval's arms,
      local and box, must pass unchanged.
+   - The URL offering gets `dax workspace`'s bearer token, grants and
+     TLS. `dax workspace` serves the offering, and the tunnel carries
+     it. Only then does `--workspace URL` move from the plain path to
+     the offering.
    - Releases: the new repository, then dax.
 2. **Context and the harness view.**
    - agentworkspace: the place statement section in RFC 0001 with a draft
