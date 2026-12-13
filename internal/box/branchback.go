@@ -350,7 +350,7 @@ func FetchBack(ctx context.Context, repo, id, bundle string, refs []BackRef) (li
 	if _, err := git(ctx, repo, "bundle", "verify", "-q", bundle); err != nil {
 		return nil, fmt.Errorf("branch-back: the bundle does not verify: %w", err)
 	}
-	incoming := "refs/dax-box/incoming/" + id + "/"
+	incoming := "refs/dax-box/back/" + id + "/"
 	if err := dropRefs(ctx, repo, incoming); err != nil {
 		return nil, err
 	}
