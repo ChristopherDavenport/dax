@@ -43,7 +43,7 @@ func TestRunFetchPlanRunsInOrderInDir(t *testing.T) {
 // winning, and nothing else inherited.
 func TestRunFetchPlanEnvironment(t *testing.T) {
 	t.Setenv("HOME", "/fetch-home")
-	t.Setenv("DAX_FETCH_INHERIT", "leaked")
+	t.Setenv("DAX_FETCH_INHERIT", "from-the-image")
 	t.Setenv("HTTPS_PROXY", "http://172.31.0.2:3128")
 	cases := []struct {
 		name string
@@ -52,13 +52,12 @@ func TestRunFetchPlanEnvironment(t *testing.T) {
 		want string
 	}{
 		{"home from the process", nil, `echo $HOME`, "/fetch-home"},
-		{"an inherited variable is not seen", nil, `echo ${DAX_FETCH_INHERIT:-unset}`, "unset"},
+		{"the container's own variable reaches the command", nil, `echo ${DAX_FETCH_INHERIT:-unset}`, "from-the-image"},
 		{"the plan's variable reaches the command", []string{"X=one"}, `echo $X`, "one"},
 		{"a later entry overrides an earlier one", []string{"X=first", "X=second"}, `echo $X`, "second"},
 		{"the plan's HOME overrides the process's", []string{"HOME=/elsewhere"}, `echo $HOME`, "/elsewhere"},
 		{"PATH is set", nil, `echo ${PATH:+set}`, "set"},
 		{"the sidecar's proxy reaches the command", nil, `echo $HTTPS_PROXY`, "http://172.31.0.2:3128"},
-		{"a proxy variable the process lacks stays unset", nil, `echo ${http_proxy:-unset}`, "unset"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

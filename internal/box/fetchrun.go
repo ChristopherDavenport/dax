@@ -33,16 +33,13 @@ type FetchRunResult struct {
 	Exit   int    `json:"exit,omitempty"`
 }
 
-// fetchProxyVars are the variables of the download container that name its
-// egress sidecar, which a fetch's commands must see to reach the entry's
-// hosts at all: the container has no other way out, and no DNS.
-var fetchProxyVars = []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"}
-
-// RunFetchPlan runs p's commands in order, each in p.Dir with the environment
-// the plan gives: PATH, HOME and the proxy variables (fetchProxyVars) from
-// this process, then p.Env, where a later entry for a name wins over an
-// earlier one. Nothing else is inherited. The
-// commands' output goes to stdout and stderr. It stops at the first command
+// RunFetchPlan runs p's commands in order, each in p.Dir with this process's
+// environment and then p.Env, where a later entry for a name wins over an
+// earlier one. This process is the download container's, whose environment
+// is the image's and the one the daemon gave it (the sidecar's proxy), and
+// holds nothing of the box host's: the commands need all of it, the image's
+// toolchain settings (RUSTUP_HOME, where uv keeps its Pythons) as much as
+// the proxy, which is the container's only way out. The commands' output goes to stdout and stderr. It stops at the first command
 // that exits non-zero or cannot start, which is a failure in the result with
 // exit status 127 for one that cannot start. An error means the plan could
 // not run at all: no commands, an empty command, a Dir that is not an
@@ -64,13 +61,7 @@ func RunFetchPlan(ctx context.Context, p FetchPlan, stdout, stderr io.Writer) (F
 	}
 	// exec.Cmd takes the last value of a name that appears twice, which is
 	// the later-entry-wins rule the plan states.
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
-	for _, k := range fetchProxyVars {
-		if v, ok := os.LookupEnv(k); ok {
-			env = append(env, k+"="+v)
-		}
-	}
-	env = append(env, p.Env...)
+	env := append(os.Environ(), p.Env...)
 
 	var res FetchRunResult
 	for _, argv := range p.Commands {
