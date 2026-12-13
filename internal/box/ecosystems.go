@@ -239,7 +239,7 @@ func checkCacheSpec(entry string, c Cache) error {
 	}
 	for _, r := range c.Replace {
 		if !relativePattern(r) {
-			return fmt.Errorf("%s replace %q: want a relative pattern with no ..", field, r)
+			return fmt.Errorf("%s replace %q: want a relative pattern with no .. element", field, r)
 		}
 	}
 	return nil
