@@ -205,7 +205,8 @@ func (f Fetch) check() error {
 }
 
 // checkHost refuses a host that is not a DNS name with an optional port: a
-// wildcard, an IP address or a malformed label or port.
+// wildcard, an IP address, a malformed label or port, or a port other than 80
+// and 443, the only ones the fetch sidecar's proxy reaches.
 func checkHost(h string) error {
 	name := h
 	if strings.Contains(h, ":") {
@@ -215,6 +216,9 @@ func checkHost(h string) error {
 		}
 		if v, err := strconv.ParseUint(p, 10, 16); err != nil || v == 0 {
 			return fmt.Errorf("hosts %q: the port is 1 to 65535", h)
+		}
+		if p != "80" && p != "443" {
+			return fmt.Errorf("hosts %q: port %s: the fetch sidecar reaches ports 80 and 443 only", h, p)
 		}
 		name = n
 	}

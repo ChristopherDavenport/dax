@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Snap is what a fetch's snapshot copied out of a clone.
@@ -35,17 +37,28 @@ type Snap struct {
 }
 
 const (
-	maxSnapDepth = 6
-	maxSnapFile  = 64 << 20
-	maxSnapWalk  = 200000 // directory entries the walk may visit before it refuses
+	maxSnapDepth     = 6
+	maxSnapFile      = 64 << 20
+	maxSnapWalk      = 200000 // directory entries the walk may visit before it refuses
+	maxSnapManifests = 1000   // manifests a snapshot copies before it refuses
 )
 
 // The limits a snapshot checks. They are variables so that a test can lower
 // them; nothing else changes them.
 var (
-	snapFileLimit int64 = maxSnapFile
-	snapWalkLimit       = maxSnapWalk
+	snapFileLimit     int64 = maxSnapFile
+	snapWalkLimit           = maxSnapWalk
+	snapManifestLimit       = maxSnapManifests
 )
+
+// snapIgnoredDirs are the directory names the walk never enters, at any depth.
+// Package managers and builds put other projects' manifests in them (a
+// node_modules holds every installed package's package.json), so their
+// manifests are never the project's own.
+var snapIgnoredDirs = []string{
+	"node_modules", ".git", "target", ".venv", "venv", "__pycache__", ".tox",
+	".pnpm-store", "vendor", "dist", "build", ".next", ".cache",
+}
 
 // Snapshot copies the manifests of a fetch out of the clone at root into
 // scratch, makes the stubs, and checks the fetch's refusals on the copy. dir
@@ -137,8 +150,9 @@ type snapWalk struct {
 
 // walk visits the entries of the directory dir, slash-separated and relative
 // to the root, whose entries are at depth. A directory is entered only while
-// its own entries stay within maxSnapDepth. A directory other than the root
-// that holds a .git entry is a nested repository, which is not entered.
+// its own entries stay within maxSnapDepth, and never when snapIgnoredDirs
+// names it. A directory other than the root that holds a .git entry is a
+// nested repository, which is not entered.
 func (w *snapWalk) walk(dir string, depth int) error {
 	ents, err := fs.ReadDir(w.fsys, dir)
 	if err != nil {
@@ -160,7 +174,7 @@ func (w *snapWalk) walk(dir string, depth int) error {
 		case t&fs.ModeSymlink != 0:
 			// A link is never followed: it is neither a manifest nor a directory.
 		case e.IsDir():
-			if depth < maxSnapDepth {
+			if depth < maxSnapDepth && !slices.Contains(snapIgnoredDirs, e.Name()) {
 				if err := w.walk(rel, depth+1); err != nil {
 					return err
 				}
@@ -181,6 +195,9 @@ func (w *snapWalk) walk(dir string, depth int) error {
 func (w *snapWalk) file(rel string) error {
 	w.seen = append(w.seen, rel)
 	if slices.ContainsFunc(w.f.Manifests, func(p string) bool { return MatchManifest(p, rel) }) {
+		if len(w.snap.Files) >= snapManifestLimit {
+			return fmt.Errorf("more than %d manifests under %s; a snapshot copies no more than that", snapManifestLimit, w.snap.Dir)
+		}
 		sum, err := w.copyManifest(rel)
 		if err != nil {
 			return err
@@ -297,7 +314,7 @@ func (w *snapWalk) refuse() error {
 // ManifestDiff is one copied manifest's difference from its version at HEAD.
 type ManifestDiff struct {
 	Path      string // relative to the repository root
-	Text      string // the difference, control sequences removed, at most 100 lines and 8 KiB; empty when unchanged
+	Text      string // the difference, control bytes shown as escapes, at most 100 lines and 8 KiB; empty when unchanged
 	Lines     int    // the whole difference's line count
 	Bytes     int    // the whole difference's size
 	Truncated bool
@@ -318,7 +335,9 @@ const (
 // order. A manifest HEAD does not hold is compared with an empty file. The
 // difference is of the scratch copy, which is what would run. A difference
 // longer than 100 lines or 8 KiB is cut to that and written whole to outDir,
-// as the path with / replaced by _ and .diff added.
+// as NN-<path>.diff, where NN is the difference's index in the result and the
+// path has / replaced by _. The index keeps two paths that differ only in
+// their separators apart.
 func ManifestDiffs(ctx context.Context, hostRepo string, snap Snap, scratch, outDir string) ([]ManifestDiff, error) {
 	s, err := os.OpenRoot(scratch)
 	if err != nil {
@@ -348,7 +367,7 @@ func ManifestDiffs(ctx context.Context, hostRepo string, snap Snap, scratch, out
 		if err != nil {
 			return nil, fmt.Errorf("the difference of %s: %w", p, err)
 		}
-		all := stripControl([]byte(relabel(raw, p)))
+		all := showControl([]byte(relabel(raw, p)))
 		d := ManifestDiff{Path: p, Lines: countLines(all), Bytes: len(all)}
 		text, cut := clipDiff(all)
 		d.Text = text
@@ -357,8 +376,8 @@ func ManifestDiffs(ctx context.Context, hostRepo string, snap Snap, scratch, out
 				return nil, fmt.Errorf("the difference of %s is too long to show, and no directory was given for the whole of it", p)
 			}
 			d.Truncated = true
-			d.Full = filepath.Join(outDir, strings.ReplaceAll(p, "/", "_")+".diff")
-			if err := os.WriteFile(d.Full, all, 0o600); err != nil {
+			d.Full = filepath.Join(outDir, fmt.Sprintf("%02d-%s.diff", len(out), strings.ReplaceAll(p, "/", "_")))
+			if err := writeNewFile(d.Full, all); err != nil {
 				return nil, fmt.Errorf("the whole difference of %s: %w", p, err)
 			}
 		}
@@ -392,7 +411,9 @@ func noIndexDiff(ctx context.Context, work string, head, cur []byte) (string, er
 	if err := os.WriteFile(filepath.Join(work, diffNew), cur, 0o600); err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, "git", "diff", "--no-index", "--no-color", "--", diffHead, diffNew)
+	// --text diffs a file with a NUL as text: without it git prints only
+	// "Binary files ... differ" and the manifest's changes would not be shown.
+	cmd := exec.CommandContext(ctx, "git", "diff", "--no-index", "--no-color", "--text", "--", diffHead, diffNew)
 	cmd.Dir = work
 	cmd.Env = gitIsolatedEnv(work)
 	var stderr bytes.Buffer
@@ -453,39 +474,60 @@ func relabel(diff, p string) string {
 	return strings.Join(lines, "")
 }
 
-// stripControl removes the terminal control sequences from b: an escape
-// sequence (ESC [, its parameter and intermediate bytes, and a final byte, or
-// else ESC and the one byte after it), and every other control byte except
-// newline and tab, and DEL.
-func stripControl(b []byte) []byte {
+// showControl returns b with its control bytes shown as escapes rather than
+// removed, so that the question shows what the box wrote. A newline and a tab
+// stay. Every other control byte, DEL, the C1 controls, the format and
+// line-separator characters (which can hide or reorder text on a screen) and
+// each byte of invalid UTF-8 become \xNN, or \u{NNNN} above 0xFF. An escape
+// sequence therefore shows its ESC as \x1b, with the rest as text.
+func showControl(b []byte) []byte {
 	out := make([]byte, 0, len(b))
 	for i := 0; i < len(b); {
 		c := b[i]
-		switch {
-		case c == 0x1b:
-			i++
-			if i < len(b) && b[i] == '[' {
-				i++
-				for i < len(b) && b[i] >= 0x20 && b[i] <= 0x3f {
-					i++
-				}
-				if i < len(b) && b[i] >= 0x40 && b[i] <= 0x7e {
-					i++
-				}
-			} else if i < len(b) && b[i] != '\n' {
-				i++
+		if c < utf8.RuneSelf {
+			if c == '\n' || c == '\t' || (c >= 0x20 && c != 0x7f) {
+				out = append(out, c)
+			} else {
+				out = appendEscape(out, rune(c))
 			}
-		case c == '\n' || c == '\t':
-			out = append(out, c)
 			i++
-		case c < 0x20 || c == 0x7f:
-			i++
-		default:
-			out = append(out, c)
-			i++
+			continue
 		}
+		r, size := utf8.DecodeRune(b[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			out = appendEscape(out, rune(c))
+		case unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp):
+			out = appendEscape(out, r)
+		default:
+			out = append(out, b[i:i+size]...)
+		}
+		i += size
 	}
 	return out
+}
+
+// appendEscape appends r as \xNN when it is at most 0xFF, and as \u{NNNN}
+// otherwise.
+func appendEscape(out []byte, r rune) []byte {
+	if r <= 0xFF {
+		return fmt.Appendf(out, `\x%02x`, r)
+	}
+	return fmt.Appendf(out, `\u{%04x}`, r)
+}
+
+// writeNewFile writes b to the new file name, mode 0600. It fails when name
+// exists, so that one difference never overwrites another.
+func writeNewFile(name string, b []byte) error {
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(b)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
 }
 
 // clipDiff returns the first 100 lines of b, and at most 8 KiB of them, cut

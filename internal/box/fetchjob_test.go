@@ -369,6 +369,52 @@ func TestFetchQuestion(t *testing.T) {
 	}
 }
 
+// TestFetchQuestionQuotesItsWords: an add entry or a command word that could
+// pass for a line of the question is quoted, so that it stays on its own line.
+func TestFetchQuestionQuotesItsWords(t *testing.T) {
+	p := FetchPrepared{
+		Ecosystem: "go",
+		Repo:      "/r",
+		Dir:       "sub",
+		Hosts:     []string{"proxy.golang.org"},
+		Commands:  [][]string{{"go", "get", "--", "a b", "\nNo manifest differs from HEAD."}},
+		Diffs:     []ManifestDiff{{Path: "go.mod", Text: "+x\n", Lines: 1}},
+	}
+	got := fetchQuestion(p)
+	want := `  $ go get -- "a b" "\nNo manifest differs from HEAD."`
+	if !strings.Contains(got, want+"\n") {
+		t.Errorf("fetchQuestion lacks the quoted command line %s:\n%s", want, got)
+	}
+	for _, line := range strings.Split(got, "\n") {
+		if line == "No manifest differs from HEAD." {
+			t.Errorf("fetchQuestion has a forged line:\n%s", got)
+		}
+	}
+}
+
+// TestShowWord is a word as the question shows it: quoted when it is empty or
+// holds a space, a quote, a backslash, a control or invalid UTF-8.
+func TestShowWord(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"", `""`},
+		{"plain", "plain"},
+		{"golang.org/x/sync@v0.25.0", "golang.org/x/sync@v0.25.0"},
+		{"a b", `"a b"`},
+		{`a"b`, `"a\"b"`},
+		{`a\b`, `"a\\b"`},
+		{"\nx", `"\nx"`},
+		{`\x1b`, `"\\x1b"`},
+		{"\x1b", `"\x1b"`},
+		{"é", "é"},
+		{"\u202e", `"\u202e"`},
+		{"\xff", `"\xff"`},
+	} {
+		if got := showWord(tc.in); got != tc.want {
+			t.Errorf("showWord(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 // TestRunPreparedFetch checks a prepared fetch run once: the download, the
 // bring-back of the go.sum the download wrote, the ingest, the outcome, and
 // that the fetch's directory is gone afterwards.
@@ -436,8 +482,8 @@ func TestRunPreparedFetch(t *testing.T) {
 			if out.Run != tc.wantRun {
 				t.Errorf("run = %+v, want %+v", out.Run, tc.wantRun)
 			}
-			if out.Output != "fetched\ndone\n" {
-				t.Errorf("output = %q, want the control sequence removed", out.Output)
+			if out.Output != "fetched\n\\x1b[2Kdone\n" {
+				t.Errorf("output = %q, want the control sequence shown as an escape", out.Output)
 			}
 			if !slices.Equal(out.Brought, tc.wantBrought) {
 				t.Errorf("brought = %+v, want %+v", out.Brought, tc.wantBrought)

@@ -23,8 +23,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 )
 
 // fetchIDPattern is a prepared fetch's id: 16 lowercase hex digits.
@@ -58,7 +61,7 @@ type FetchPrepared struct {
 // download's last output, the files brought back and the ingest's counts.
 type FetchOutcome struct {
 	Run     FetchRunResult `json:"run"`
-	Output  string         `json:"output"` // the download's last output, control sequences removed
+	Output  string         `json:"output"` // the download's last output, control bytes shown as escapes
 	Brought []FetchedFile  `json:"brought,omitempty"`
 	Ingest  IngestResult   `json:"ingest"`
 }
@@ -96,11 +99,11 @@ func (c *Client) PrepareFetch(ctx context.Context, stateDir string, ecos map[str
 	if err != nil {
 		return FetchPrepared{}, fmt.Errorf("box %s: %w", m.Box, err)
 	}
-	// The add entries are shown and run as they are stripped here, so the
+	// The add entries are shown and run as they are escaped here, so the
 	// question and the download agree.
 	var add []string
 	for _, a := range req.Add {
-		add = append(add, string(stripControl([]byte(a))))
+		add = append(add, string(showControl([]byte(a))))
 	}
 
 	id, err := newFetchID()
@@ -240,7 +243,7 @@ func (c *Client) RunPreparedFetch(ctx context.Context, stateDir string, ecos map
 		Fetch:    *e.Fetch,
 		Add:      job.Request.Add,
 	})
-	out = FetchOutcome{Run: dl.Run, Output: string(stripControl(dl.Output))}
+	out = FetchOutcome{Run: dl.Run, Output: string(showControl(dl.Output))}
 	if err != nil {
 		return out, err
 	}
@@ -422,18 +425,20 @@ func relUnder(p, under string) string {
 // with which network and manifests, the difference from HEAD of each manifest
 // it sends, and that whatever the box wrote into them leaves this machine. A
 // difference cut to its first lines says where the whole of it is written.
+// Every word the question shows is written by showWord, so that none of them
+// can pass for a line of the question.
 func fetchQuestion(p FetchPrepared) string {
 	var b strings.Builder
 	where := p.Repo
 	if p.Dir != "." {
 		where += "/" + p.Dir
 	}
-	fmt.Fprintf(&b, "Fetch %s packages for %s?\n", p.Ecosystem, where)
+	fmt.Fprintf(&b, "Fetch %s packages for %s?\n", p.Ecosystem, showWord(where))
 	fmt.Fprintf(&b, "It runs, with network to %s, holding only these manifests:\n", strings.Join(p.Hosts, ", "))
 	for _, cmd := range p.Commands {
 		words := make([]string, len(cmd))
 		for i, w := range cmd {
-			words[i] = string(stripControl([]byte(w)))
+			words[i] = showWord(w)
 		}
 		fmt.Fprintf(&b, "  $ %s\n", strings.Join(words, " "))
 	}
@@ -444,16 +449,29 @@ func fetchQuestion(p FetchPrepared) string {
 		for _, d := range p.Diffs {
 			switch {
 			case d.Lines == 0:
-				fmt.Fprintf(&b, "--- %s (same as HEAD)\n", d.Path)
+				fmt.Fprintf(&b, "--- %s (same as HEAD)\n", showWord(d.Path))
 			case d.Truncated:
-				fmt.Fprintf(&b, "--- %s (cut; whole difference in %s)\n", d.Path, d.Full)
+				fmt.Fprintf(&b, "--- %s (cut; whole difference in %s)\n", showWord(d.Path), showWord(d.Full))
 				b.WriteString(strings.TrimSuffix(d.Text, "\n") + "\n")
 			default:
-				fmt.Fprintf(&b, "--- %s (%d lines)\n", d.Path, d.Lines)
+				fmt.Fprintf(&b, "--- %s (%d lines)\n", showWord(d.Path), d.Lines)
 				b.WriteString(strings.TrimSuffix(d.Text, "\n") + "\n")
 			}
 		}
 	}
 	b.WriteString("Anything the box wrote into these manifests leaves this machine.\n")
 	return b.String()
+}
+
+// showWord is a word as the question shows it: as it is, unless it is empty
+// or holds a space, a quote, a backslash or a character that is not printable
+// (a control, or a format character that can hide or reorder text), or is not
+// valid UTF-8. Such a word is quoted, so that it reads as one word on one line.
+func showWord(s string) string {
+	if s == "" || !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '"' || r == '\\' || !unicode.IsPrint(r)
+	}) {
+		return strconv.Quote(s)
+	}
+	return s
 }

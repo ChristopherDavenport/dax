@@ -493,13 +493,20 @@ to add as the package manager spells them (`golang.org/x/sync@v0.25.0`,
   The tool's facts claim prepares the fetch on the box host before the
   policy decides: the box host copies the project's manifests and diffs
   each against its HEAD, and the question shows the commands it would
-  run, the hosts it may reach and each manifest's changes. Whatever the
-  box wrote into them leaves this machine, so read them, and an allow
-  rule for `box_fetch` is not advised.
-- A yes runs the fetch. A no, a cancel, or no one to answer (`-p` with
-  no standard input, ACP, a peer) runs nothing. The prepared fetch stays
-  on the box host until the box finishes, or until more than 16 are held
-  and the oldest is dropped.
+  run, the hosts it may reach and each manifest's changes, with control
+  bytes shown as escapes such as `\x1b`. Whatever the box wrote into them
+  leaves this machine, so read them, and an allow rule for `box_fetch` is
+  not advised.
+- The copy never enters a directory named `node_modules`, `.git`,
+  `target`, `.venv`, `venv`, `__pycache__`, `.tox`, `.pnpm-store`,
+  `vendor`, `dist`, `build`, `.next` or `.cache`, which hold other
+  projects' manifests. A snapshot that would copy more than 1000 manifests
+  is refused.
+- A yes runs the fetch; a no or a cancel runs nothing. The question goes
+  wherever the front asks: the TUI, `-p`'s prompt, or the ACP client's
+  permission request. A call nobody can answer is refused, as any tool's
+  is. The prepared fetch stays on the box host until the box finishes, or
+  until more than 16 are held and the oldest is dropped.
 - The download runs in a container that holds only those manifests and
   reaches only the ecosystem's registries, with no other network. When
   every command exits 0, the manifests and lockfile it changed come back

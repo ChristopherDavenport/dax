@@ -116,6 +116,9 @@ func TestFetchCheck(t *testing.T) {
 		{name: "a port past 65535", mutate: func(f *Fetch) { f.Hosts = []string{"example.com:65536"} }, err: `"example.com:65536"`},
 		{name: "a port that is not a number", mutate: func(f *Fetch) { f.Hosts = []string{"example.com:https"} }, err: `"example.com:https"`},
 		{name: "an empty port", mutate: func(f *Fetch) { f.Hosts = []string{"example.com:"} }, err: `"example.com:"`},
+		{name: "port 80", mutate: func(f *Fetch) { f.Hosts = []string{"example.com:80"} }},
+		{name: "port 8443", mutate: func(f *Fetch) { f.Hosts = []string{"example.com:8443"} }, err: "ports 80 and 443 only"},
+		{name: "port 8080 beside 443", mutate: func(f *Fetch) { f.Hosts = []string{"example.com:443", "x.io:8080"} }, err: `"x.io:8080"`},
 
 		{name: "manifests with a sub-directory pattern", mutate: func(f *Fetch) { f.Manifests = []string{"go.mod", "**/go.mod", ".python-version"} }},
 		{name: "no manifests", mutate: func(f *Fetch) { f.Manifests = nil }, err: "manifests"},

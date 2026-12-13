@@ -139,22 +139,22 @@ func TestSnapshotDepth(t *testing.T) {
 
 func TestSnapshotSkips(t *testing.T) {
 	files := map[string]string{
-		"go.mod":                "a",
-		"keep/go.mod":           "b",
-		"vendor/go.mod":         "c",
-		"node_modules/x/go.mod": "d",
-		".git/go.mod":           "e",
+		"go.mod":          "a",
+		"keep/go.mod":     "b",
+		"gen/go.mod":      "c",
+		"gen/deep/go.mod": "d",
+		".git/go.mod":     "e",
 	}
 	for _, tc := range []struct {
 		name string
 		skip []string
 		want []string
 	}{
-		{"nothing skipped", nil, []string{"go.mod", "keep/go.mod", "node_modules/x/go.mod", "vendor/go.mod"}},
-		{"a directory skipped", []string{"vendor"}, []string{"go.mod", "keep/go.mod", "node_modules/x/go.mod"}},
-		{"two directories skipped", []string{"vendor", "node_modules"}, []string{"go.mod", "keep/go.mod"}},
-		{"a skip path cleaned", []string{"./vendor/"}, []string{"go.mod", "keep/go.mod", "node_modules/x/go.mod"}},
-		{"a nested path skipped", []string{"node_modules/x"}, []string{"go.mod", "keep/go.mod", "vendor/go.mod"}},
+		{"nothing skipped", nil, []string{"gen/deep/go.mod", "gen/go.mod", "go.mod", "keep/go.mod"}},
+		{"a directory skipped", []string{"gen"}, []string{"go.mod", "keep/go.mod"}},
+		{"two directories skipped", []string{"gen", "keep"}, []string{"go.mod"}},
+		{"a skip path cleaned", []string{"./gen/"}, []string{"go.mod", "keep/go.mod"}},
+		{"a nested path skipped", []string{"gen/deep"}, []string{"gen/go.mod", "go.mod", "keep/go.mod"}},
 	} {
 		snap, _, err := snapOf(t, files, ".", Fetch{Manifests: []string{"**/go.mod"}}, tc.skip...)
 		if err != nil {
@@ -553,11 +553,18 @@ func TestManifestDiffs(t *testing.T) {
 			absent:   []string{"a/head"},
 		},
 		{
-			name:     "an escape sequence is stripped",
+			name:     "an escape sequence is shown",
 			file:     "go.mod",
 			content:  "module \x1b[31mred\x1b[0m\x07\n",
-			contains: []string{"+module red\n"},
+			contains: []string{`+module \x1b[31mred\x1b[0m\x07` + "\n"},
 			absent:   []string{"\x1b", "\x07"},
+		},
+		{
+			name:     "a NUL is shown and the changed lines are not binary",
+			file:     "go.mod",
+			content:  "module b\x00\x1b[31mred\n",
+			contains: []string{"-module a\n", `+module b\x00\x1b[31mred` + "\n"},
+			absent:   []string{"Binary files", "\x00", "\x1b"},
 		},
 	} {
 		d, _ := diffOf(t, repo, tc.file, tc.content)
@@ -599,7 +606,7 @@ func TestManifestDiffsTruncatesALongDifference(t *testing.T) {
 	if d.Lines <= 300 {
 		t.Errorf("Lines = %d, want the whole difference's count", d.Lines)
 	}
-	wantFull := filepath.Join(out, "big.txt.diff")
+	wantFull := filepath.Join(out, "00-big.txt.diff")
 	if d.Full != wantFull {
 		t.Fatalf("Full = %q, want %q", d.Full, wantFull)
 	}
@@ -625,20 +632,118 @@ func TestManifestDiffsTruncatesALongDifference(t *testing.T) {
 	}
 }
 
-// TestStripControl is the control stripping on its own, with each sequence
-// kind and the bytes that must stay.
-func TestStripControl(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"\x1b[31mred\x1b[0m", "red"},
-		{"\x1b[1;2Hx", "x"},
-		{"\x1bcreset", "reset"},
-		{"a\x07b\x08c\x7fd", "abcd"},
-		{"tab\tand\nnewline\n", "tab\tand\nnewline\n"},
-		{"esc at end\x1b", "esc at end"},
-		{"\x1b[\nkept", "\nkept"},
+// TestShowControl is the escaping on its own: each kind of byte that is shown
+// as an escape, and the bytes that stay as they are.
+func TestShowControl(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"an SGR sequence", "\x1b[31mred\x1b[0m", `\x1b[31mred\x1b[0m`},
+		{"a cursor sequence", "\x1b[1;2Hx", `\x1b[1;2Hx`},
+		{"ESC and one byte", "\x1bcreset", `\x1bcreset`},
+		{"bell, backspace and DEL", "a\x07b\x08c\x7fd", `a\x07b\x08c\x7fd`},
+		{"tab and newline stay", "tab\tand\nnewline\n", "tab\tand\nnewline\n"},
+		{"ESC at the end", "esc at end\x1b", `esc at end\x1b`},
+		{"a NUL", "nul\x00here", `nul\x00here`},
+		{"a carriage return", "cr\r\n", `cr\x0d` + "\n"},
+		{"C1 controls", "c1 \u0085 and \u009f", `c1 \x85 and \x9f`},
+		{"invalid UTF-8", "bad \xff byte", `bad \xff byte`},
+		{"valid UTF-8 stays", "valid é and 世", "valid é and 世"},
+		{"a bidi override above 0xFF", "bidi \u202e x", `bidi \u{202e} x`},
+		{"a line separator above 0xFF", "line \u2028 sep", `line \u{2028} sep`},
 	} {
-		if got := string(stripControl([]byte(tc.in))); got != tc.want {
-			t.Errorf("stripControl(%q) = %q, want %q", tc.in, got, tc.want)
+		if got := string(showControl([]byte(tc.in))); got != tc.want {
+			t.Errorf("%s: showControl(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestManifestDiffsNamesWholeDifferencesApart: two paths that differ only
+// in a separator get two whole-difference files, each with its own content.
+func TestManifestDiffsNamesWholeDifferencesApart(t *testing.T) {
+	repo := hostRepo(t)
+	scratch := t.TempDir()
+	first, second := strings.Repeat("first\n", 300), strings.Repeat("second\n", 300)
+	writeFiles(t, scratch, map[string]string{"a/b/package.json": first, "a_b/package.json": second})
+	out := t.TempDir()
+	snap := Snap{Files: map[string]string{"a/b/package.json": "", "a_b/package.json": ""}}
+	diffs, err := ManifestDiffs(context.Background(), repo, snap, scratch, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diffs) != 2 {
+		t.Fatalf("ManifestDiffs = %d diffs, want 2", len(diffs))
+	}
+	if diffs[0].Full == diffs[1].Full {
+		t.Fatalf("both differences are written to %s", diffs[0].Full)
+	}
+	for _, c := range []struct{ path, own, other string }{
+		{"a/b/package.json", "+first\n", "+second\n"},
+		{"a_b/package.json", "+second\n", "+first\n"},
+	} {
+		d := diffs[slices.IndexFunc(diffs, func(d ManifestDiff) bool { return d.Path == c.path })]
+		if !d.Truncated {
+			t.Fatalf("%s: a 300-line file was not truncated", d.Path)
+		}
+		b, err := os.ReadFile(d.Full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), c.own) || strings.Contains(string(b), c.other) {
+			t.Errorf("%s: %s does not hold its own difference alone", d.Path, d.Full)
+		}
+	}
+	entries, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Errorf("the output directory holds %d files, want 2", len(entries))
+	}
+}
+
+// TestSnapshotIgnoredDirectories: a manifest under one of the ignored
+// directories is never copied, at any depth.
+func TestSnapshotIgnoredDirectories(t *testing.T) {
+	files := map[string]string{
+		"package.json":                    "project",
+		"app/package.json":                "project app",
+		"node_modules/x/package.json":     "installed",
+		"app/node_modules/y/package.json": "installed deeper",
+		"target/debug/package.json":       "build output",
+		"build/package.json":              "build output",
+		"__pycache__/x/package.json":      "cache",
+		".next/package.json":              "cache",
+	}
+	snap, _, err := snapOf(t, files, ".", Fetch{Manifests: []string{"**/package.json"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"app/package.json", "package.json"}
+	if got := slices.Sorted(maps.Keys(snap.Files)); !slices.Equal(got, want) {
+		t.Errorf("copied %v, want %v", got, want)
+	}
+}
+
+// TestSnapshotManifestLimit: a snapshot copies no more manifests than the
+// limit, and past it refuses rather than cutting the list short.
+func TestSnapshotManifestLimit(t *testing.T) {
+	saved := snapManifestLimit
+	t.Cleanup(func() { snapManifestLimit = saved })
+	files := map[string]string{"go.mod": "a", "a/go.mod": "b", "b/go.mod": "c"}
+	for _, tc := range []struct {
+		name    string
+		limit   int
+		wantErr string
+	}{
+		{"as many manifests as the limit", 3, ""},
+		{"one manifest over the limit", 2, "more than 2 manifests under ."},
+	} {
+		snapManifestLimit = tc.limit
+		_, _, err := snapOf(t, files, ".", Fetch{Manifests: []string{"**/go.mod"}})
+		switch {
+		case tc.wantErr == "" && err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+			t.Errorf("%s: err = %v, want one naming %q", tc.name, err, tc.wantErr)
 		}
 	}
 }
