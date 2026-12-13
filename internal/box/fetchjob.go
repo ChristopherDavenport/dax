@@ -216,6 +216,10 @@ func (c *Client) RunPreparedFetch(ctx context.Context, stateDir string, ecos map
 		return FetchOutcome{}, fmt.Errorf("box %s: a fetch of this box is already running", m.Box)
 	}
 	defer mu.Unlock()
+	// A call that read the job while another ran it finds it gone now.
+	if _, err := os.Stat(filepath.Join(dir, "out", "job.json")); err != nil {
+		return FetchOutcome{}, fmt.Errorf("box: no prepared fetch %s (it ran, was dropped, or the box was finished)", id)
+	}
 	// Registered after the unlock, so it runs before it: a second call cannot
 	// find the job still there once the lock is free.
 	defer func() {
@@ -274,7 +278,7 @@ func DropFetch(stateDir, id string) error {
 	if !fetchIDPattern.MatchString(id) {
 		return fmt.Errorf("box: fetch id %q: want 16 lowercase hex digits", id)
 	}
-	if err := os.RemoveAll(fetchDir(stateDir, id)); err != nil {
+	if err := removeAllWritable(fetchDir(stateDir, id)); err != nil {
 		return fmt.Errorf("box: fetch %s: %w", id, err)
 	}
 	return nil
@@ -282,10 +286,29 @@ func DropFetch(stateDir, id string) error {
 
 // DropFetches removes every prepared fetch of the state directory stateDir.
 func DropFetches(stateDir string) error {
-	if err := os.RemoveAll(filepath.Join(stateDir, "fetch")); err != nil {
+	if err := removeAllWritable(filepath.Join(stateDir, "fetch")); err != nil {
 		return fmt.Errorf("box: fetches: %w", err)
 	}
 	return nil
+}
+
+// removeAllWritable removes dir and everything under it, as os.RemoveAll
+// does, after giving its owner full access to every directory under it. A
+// package manager may leave read-only directories in a staging cache (Go's
+// module cache is one), whose entries os.RemoveAll alone cannot remove. Links
+// are not followed, and a directory that cannot be made writable is left for
+// os.RemoveAll to report.
+func removeAllWritable(dir string) error {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil && fi.Mode().Perm()&0o700 != 0o700 {
+			_ = os.Chmod(p, fi.Mode().Perm()|0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
 }
 
 // fetchDir is the directory of the prepared fetch id in stateDir.

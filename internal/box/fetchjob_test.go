@@ -580,3 +580,29 @@ func TestDropFetch(t *testing.T) {
 		t.Errorf("DropFetches again: %v", err)
 	}
 }
+
+// TestDropFetchRemovesReadOnlyDirectories checks a fetch whose staging cache
+// holds read-only directories, as Go's module cache does, is removed whole.
+func TestDropFetchRemovesReadOnlyDirectories(t *testing.T) {
+	state := t.TempDir()
+	const id = "0123456789abcdef"
+	mod := filepath.Join(fetchDir(state, id), "staging", "mod", "golang.org", "x", "sync@v0.25.0")
+	if err := os.MkdirAll(mod, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module golang.org/x/sync\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	for d := mod; d != filepath.Join(fetchDir(state, id), "staging"); d = filepath.Dir(d) {
+		if err := os.Chmod(d, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _ = removeAllWritable(state) })
+	if err := DropFetch(state, id); err != nil {
+		t.Fatalf("DropFetch: %v", err)
+	}
+	if _, err := os.Stat(fetchDir(state, id)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("fetch %s is left behind: %v", id, err)
+	}
+}
