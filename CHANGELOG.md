@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: the box host prepares a fetch (copies the manifests, checks the entry's refusals, diffs them against HEAD and writes the question) and runs it once (download, bring back, ingest), one fetch of a box at a time; finishing a box drops fetches it prepared (#283).
 - Added: the box host runs a fetch's download container on its own network and egress sidecar, allowing only the ecosystem's hosts, and its ingest container with no network over the box's cache volumes (#283).
 - Added: each ecosystem's `fetch` section describes how `box_fetch` will
   fetch a package in containers (its hosts, the manifests it is given, its

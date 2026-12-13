@@ -241,6 +241,9 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 	if err := os.RemoveAll(filepath.Join(stateDir, "clones")); err != nil {
 		left = append(left, err)
 	}
+	if err := DropFetches(stateDir); err != nil {
+		left = append(left, err)
+	}
 	if len(left) == 0 {
 		c.phase("remove-clones", start)
 	}

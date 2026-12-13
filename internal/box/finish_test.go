@@ -193,6 +193,9 @@ func TestFinishClonesBringsTheWorkBack(t *testing.T) {
 	b := newCloneBox(t)
 	agentWork(t, b.m.Repos[0])
 	b.c.runBack = b.backInProcess(t, finishBoxName, false)
+	if err := os.MkdirAll(filepath.Join(b.stateDir, "fetch", "0123456789abcdef", "out"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	fin, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
 	if err != nil {
 		t.Fatalf("FinishClones: %v", err)
@@ -213,6 +216,7 @@ func TestFinishClonesBringsTheWorkBack(t *testing.T) {
 		filepath.Join(b.stateDir, "manifest.json"),
 		filepath.Join(b.stateDir, "overlays"),
 		filepath.Join(b.stateDir, "back"),
+		filepath.Join(b.stateDir, "fetch"),
 	} {
 		if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s is left behind: %v", p, err)
