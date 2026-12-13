@@ -464,6 +464,18 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		dialed []abandoner
 	)
 	if settings.Box != nil {
+		// A resumed session asks its box host to start each clone from the
+		// branch its last box brought back, so the new box's work goes to
+		// the same branch.
+		if s.resume != "" && settings.Box.Files != box.FilesRW {
+			brought, err := agent.BoxBroughtBack(ctx, s.sessions, s.resume)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "%s: box: the branches session %s brought back cannot be read (%v); its clones start from HEAD\n", p.name, s.resume, err)
+			}
+			for _, b := range brought {
+				settings.Box.Request.Resume = append(settings.Box.Request.Resume, box.ResumeBranch{Repo: b.Repo, Branch: b.Branch})
+			}
+		}
 		// The box host, here or over ssh, makes the box when the session
 		// connects, and relays the session to the executor in it: from
 		// here it is an executor like any other.
@@ -503,6 +515,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			}
 			if err := checkBoxFiles(settings.Box.Files, ex.Box()); err != nil {
 				return err
+			}
+			for _, n := range boxNotes(ex.Box()) {
+				fmt.Fprintf(os.Stderr, "%s: box: %s\n", p.name, n)
 			}
 		}
 		if settings, err = executorSettings(ex.Workspace(), user, flags); err != nil {

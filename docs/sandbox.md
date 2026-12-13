@@ -79,7 +79,7 @@ and may only narrow the rest. Your config's `box`:
 | `profile` | one of the box host's profiles; empty is its default |
 | `tighten` | `memory`, `cpus`, `pids`, `internet` (`off` < `allow` < `on`), `allow` (hosts within the profile's): each only narrows; the box host refuses a widening and says why |
 | `mcp` | which of the profile's MCP units this session gets; empty is all of them, and one the profile does not have is refused (see [Units](#units)) |
-| `files` | `clone` or `rw`: how the session asks for the project. `clone` works on a clone of the project's repository; `rw` edits the project in place. The session refuses an answer with another. Empty takes the box host's default, which is `clone` unless its workspace unit says `rw` (see [Units](#units)) |
+| `files` | `clone` or `rw`: how the session asks for the project. `clone` works on a clone of the project's repository; `rw` edits the project in place. With `clone`, `dax --resume` asks the box host to start each clone from the branch the resumed session's last box brought back, and the box host's notes are printed at the start. The session refuses an answer with another. Empty takes the box host's default, which is `clone` unless its workspace unit says `rw` (see [Units](#units)) |
 | `lifetime` | `process` or `kept`: the lifetime the session asks its box host for, and refuses an answer with another (see [Units](#units)). Empty takes the box host's default, which is `process` unless its workspace unit says `kept` |
 | `host_config` | with `local`: the box host config the local box host reads in place of `~/.config/dax/box-host.json` (an absolute path) |
 | `project`, `remote_dax`, `ssh` | with an ssh host: see below |

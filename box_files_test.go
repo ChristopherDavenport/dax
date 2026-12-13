@@ -2,6 +2,7 @@ package dax
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -41,6 +42,26 @@ func TestABoxHostsWorkspaceUnitMustHaveTheFilesModeTheSessionAsks(t *testing.T) 
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.err) {
 				t.Fatalf("checkBoxFiles(%q) = %v, want an error with %q", tc.want, err, tc.err)
+			}
+		})
+	}
+}
+
+// The box host's notes are read from its answer; an answer with none, or
+// one that is not JSON, gives none.
+func TestBoxNotesAreReadFromTheAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{"notes", `{"profile":"default","units":[],"notes":["/src/a: starts from dax/aaaaaaaa/main","node_modules/big: left out"]}`, []string{"/src/a: starts from dax/aaaaaaaa/main", "node_modules/big: left out"}},
+		{"none", `{"profile":"default","units":[]}`, nil},
+		{"not JSON", `{`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := boxNotes(json.RawMessage(tc.raw)); !slices.Equal(got, tc.want) {
+				t.Errorf("boxNotes = %q, want %q", got, tc.want)
 			}
 		})
 	}

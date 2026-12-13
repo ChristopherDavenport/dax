@@ -117,6 +117,19 @@ func projectMode(files string) string {
 	return ""
 }
 
+// boxNotes are the notes in the box host's answer (BoxInfo.Notes): what
+// a clone left out, and where it starts. An answer with none, or one that
+// does not parse, gives none.
+func boxNotes(boxRaw json.RawMessage) []string {
+	var info struct {
+		Notes []string `json:"notes"`
+	}
+	if json.Unmarshal(boxRaw, &info) != nil {
+		return nil
+	}
+	return info.Notes
+}
+
 // finishBox finishes ex's process box at the session's exit, before the
 // session closes, and records the box host's result in the session's
 // record (dax.box) and says it on standard error. Whatever the box host

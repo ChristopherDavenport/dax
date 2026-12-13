@@ -7,6 +7,11 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: `dax --resume` with a clone box asks the box host to start each
+  clone from the branch the resumed session's last box brought back (its
+  `dax.box` entries), so the new box's work fast-forwards the same
+  branch; the box host's notes (what a clone left out, where it starts)
+  are printed when the session starts.
 - Added: an MCP unit of a clone box mounts the box's clones and overlays,
   read-only for `files.project` `"ro"`, so the unit and the workspace see
   one tree.
