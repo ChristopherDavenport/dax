@@ -1,8 +1,10 @@
 # A container is a workspace: the box moves into agentworkspace
 
 Repositories:
-- agentworkspace: a package `container`, a container as a `Workspace`
-  and `Starter`, made by its constructor and ended by `Close`.
+- agentworkspace: a package `container`. First, a container's lifecycle
+  (made by its constructor, ended by `Close`), its networks, one-shot
+  runs, and the argv that runs a program in it. Later, the container as
+  a full `Workspace` and `Starter`.
 - dax: its box rebuilt on that package; the process box's daemon and
   the box host's relay retired.
 
@@ -64,12 +66,20 @@ Three things are tangled in today's box. They separate:
 So "a box" stops being a thing apart in dax. A session connects to a
 workspace's offering, and the workspace may be a container dax made.
 
-For dax, the container therefore needs a lifecycle, `Start`, `Exec` and
-`Run`. The full primitive `Workspace` described below (`Serve`, the
-`remote` wire, `Connect`, offered servers through `Offer`) is for
-programs that want the plain interface. It can come after dax's boxes
-move. The conformance tables still hold the container to the whole
-contract once it is built.
+For dax, the container therefore needs its lifecycle, `Run`, and
+`ExecArgv(argv)`: the `docker exec -i` command line that runs a program
+in it. dax's existing executor client runs that argv and speaks MCP over
+its pipes (`agent/executor.go:111-118`), as the box does today
+(`box.go:238`).
+- The offering is never signalled. Its stdin closes, then the container
+  is removed.
+- So stage 1 needs no `Starter`, and no signal helper in the box.
+
+The full primitive `Workspace`, described below as "The full workspace"
+(`Serve`, the `remote` wire, `Connect`, offered servers through
+`Offer`), is for programs that want the plain interface. It is built
+after dax's boxes move, and the conformance tables hold it to the whole
+contract.
 
 ## agentworkspace: package `container`
 
@@ -97,12 +107,20 @@ in the root module.
   dependency, is a nested module". Its rule is the dependency one, and
   the comment is updated to match.
 
-### The workspace
+### The container (stage 1)
 
 - `New(ctx, Config) (*Container, error)` runs the container with
   `docker run -d --init <image> sleep infinity`, as today, so docker's
-  init is PID 1 and reaps orphans. It then starts the server with
-  `docker exec -i` and returns once the server answers.
+  init is PID 1 and reaps orphans.
+- `ExecArgv(argv []string) []string` returns the `docker exec -i`
+  command line for running a program in it, with the user, work
+  directory and environment of the `Config`.
+- `Descriptor`, `Close`, `Run` and the rest of this section follow.
+
+### The full workspace (after dax's boxes move)
+
+- With `Config.Server` set, `New` also starts the workspace server with
+  `docker exec -i` and returns once it answers.
 - The server is `Local` rooted at `Config.WorkDir`, serving the `remote`
   wire over the exec's stdin and stdout. Its binary is `Config.Server`,
   mounted read-only.
@@ -172,8 +190,10 @@ in the root module.
 - `New` takes the container's lock, an exclusive flock in `State`, and
   holds it until `Close`.
 - `Close` on a container this value made:
-  1. Ends the in-box processes, INT, then TERM, then KILL, through the
-     server.
+  1. Once the full workspace exists, ends the in-box processes through
+     the server: INT, then TERM, then KILL. In stage 1 there is no
+     server, so `docker stop` gives TERM and then KILL to the whole
+     container.
   2. Removes the container, its sidecar, its network, and any volume
      `New` made.
   3. Releases the lock.
@@ -211,8 +231,11 @@ in the root module.
 - For the tables, the test's temporary directory is mounted at the same
   path, and the test image carries `sh`, `setsid` and `stty`.
 - FIFOs under gVisor and Kata are unverified. Running the tables there
-  is the first step of stage 1. A runtime that fails a case is
-  documented as failing it.
+  is the first step of the full workspace stage. A runtime that fails a
+  case is documented as failing it.
+- Stage 1 is tested by unit tests against the fake runner, plus a
+  build-tagged test that makes, runs in, and ends a container on each
+  runtime.
 - Unit tests run against a fake docker runner otherwise.
 
 The estimate is 3,500 to 4,500 non-test lines. Most of it is moved from
@@ -233,9 +256,9 @@ the locks and `Sweep`, and the `Connect` path.
   - It is rebuilt on the `container.Config` dax passed to `New`. That
     is dax's own statement about its own `docker run`, and it no longer
     depends on the relay.
-  - A container on another host, reached through a workspace server
-    there, gets no `box.confine`: RFC §13 forbids relaxing policy on a
-    workspace's own word.
+  - A container made on another host gets no `box.confine`. RFC §13
+    forbids relaxing policy on a workspace's own word, and this session
+    did not make it.
 - **The checkout layer.** It makes the clones and hands their
   directories and its overlay volumes to `Config.Mounts`. Finishing
   keeps today's order (`finish.go:97-145`):
@@ -260,8 +283,8 @@ the locks and `Sweep`, and the `Connect` path.
   make a toolchain offline, are turned into `Mounts`, `Tmpfs` and
   `Env`, with `ImageEnv` underneath. Their notes go into the offering's
   place description (workspace-offering.md).
-- **Starting the offering** in the container through `Start`, with the
-  dax binary mounted read-only.
+- **Starting the offering** in the container through `ExecArgv`, with
+  the dax binary mounted read-only.
 - **`box_fetch`**, as an extension over `container.Run` with `Network:
   allow`, if it is kept (open question 5).
 
@@ -310,17 +333,17 @@ agentworkspace can use it.
    - What dax needs: `New`, `Close`, `Mounts`, `Tmpfs`, `Env`/`ImageEnv`,
      `Limits`, both networks with the sidecar and `ServeProxy`, the
      locks, `Sweep` and `Run`.
-   - `Start` and `Exec` over `docker exec -i`, as the box starts its
-     executor today. Signals go through a small helper in the box,
-     because `docker exec` cannot deliver them.
+   - `ExecArgv`, which dax's executor client runs to start the offering
+     and to commit worktrees at finish. There is no `Starter` and no
+     signal helper.
    - The full primitive `Workspace` (the link code into `internal/`,
      `Serve` and its supervisor, `Connect`, `Servers`, and the tables on
      runc, runsc and Kata) comes after stage 2. It is not on dax's path.
    - `Keep` and `Open` may wait for stage 3.
 2. **dax process boxes on it.**
-   - A session with a box makes a `container.Container`, starts the
-     workspace offering in it through `Start`, and finishes through the
-     checkout layer.
+   - A session with a box makes a `container.Container`, runs the
+     workspace offering in it through `ExecArgv`, and finishes through
+     the checkout layer.
    - `box.confine` is rebuilt on the `Config`.
    - `box_fetch` is moved onto `container.Run` or dropped, decided
      before this stage.
@@ -349,13 +372,16 @@ into stages 0 to 2.
 2. **Where the checkout layer lives**: dax (this draft), a package in
    agentworkspace, or a module of its own. Today it is docker-specific,
    which argues for keeping it with its one user.
-3. **The remote docker host.** Choices:
-   - a workspace server on the far side over `tunnel`. That needs a
-     listener or an ssh-forwarded socket, and `dax workspace` serving a
-     container is new work.
-   - Or keep today's ssh-stdio box host for that case alone, on the
-     daemon and relay.
-   - In both cases a remote box gets no `box.confine`.
+3. **The remote docker host.** The session reaches the offering the same
+   way there, over ssh stdio with no listener. What is open is who makes
+   the container on that host and keeps its checkouts.
+   - A small far-side command, `dax box host`, built on `container`. It
+     makes the container, runs the offering in it, and pipes the stdio
+     back. It is today's relay without the tools.
+   - Or keep today's box host for that case alone, on the daemon and
+     relay, until a user asks for it.
+
+   Either way a remote box gets no `box.confine`.
 4. **Kept boxes**: build `Keep`/`Open` with the RFC amendment, or drop
    kept boxes and units' long-lived containers.
 5. **`box_fetch`.**
