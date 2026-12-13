@@ -329,14 +329,21 @@ func boxHostCommand(s config.BoxSettings, dir, dash string) ([]string, error) {
 	return argv, nil
 }
 
+// boxHostRun runs a command on this machine for a clone box's caches and
+// their versions: box.RunOnHost in production. It is the tests' seam, which
+// a test replaces with a fake and restores when it ends.
+var boxHostRun box.HostRun = box.RunOnHost
+
 // ensureBox makes or starts, through c, the box of the project in dir
 // as r's workspace unit says, mounting this dax, and gives it running.
 // What it does beyond that, a first start or making it again, is said
-// through say. A clone's notes (what the clone left out, and where it
-// starts) are said too, and returned for the session's answer. A process
-// box is named with id, which its daemon gives (newBoxID, made by box
-// serve); a kept box takes no id.
-func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, id string, say func(string)) (box.Box, []string, error) {
+// through say. A clone's notes (what the clone left out, where it
+// starts, the ecosystems whose caches it mounts) are said too, and
+// returned for the session's answer. ecos are the ecosystems a clone box
+// takes caches from; nil takes none. A process box is named with id,
+// which its daemon gives (newBoxID, made by box serve); a kept box takes
+// no id.
+func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, ecos map[string]box.Ecosystem, id string, say func(string)) (box.Box, []string, error) {
 	b, err := projectBox(dir)
 	if err != nil {
 		return b, nil, err
@@ -363,6 +370,12 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, i
 		spec.ID = id
 		spec.Name = b.Name + "-" + id
 	}
+	// set is the caches of a clone box's ecosystems, and repos the paths of
+	// its repositories, for the version check after the box is made.
+	var (
+		set   box.CacheSet
+		repos []string
+	)
 	if w.Files.Project == box.FilesClone {
 		// A clone is for a process box alone: a kept box edits in place.
 		if id == "" {
@@ -377,8 +390,20 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, i
 			return b, nil, err
 		}
 		spec.Mounts, spec.Workdir = prep.Mounts, prep.Workdir
+		if len(ecos) > 0 {
+			set, err = makeCaches(ctx, c, b.Dir, spec, prep, stateDir, ecos)
+			if err != nil {
+				return b, nil, err
+			}
+			spec.Mounts = append(spec.Mounts, set.Mounts...)
+			spec.Env, spec.Tmpfs = set.Env, set.Tmpfs
+		}
+		for _, tr := range prep.Tree.Repos {
+			repos = append(repos, tr.Path)
+		}
 		// The manifest records how the box runs, so a finish runs branch-back
 		// the same way. spec.Image is the tag a built unit runs, already set.
+		// Its mounts include the caches' overlays, as the box was given them.
 		if err := box.UpdateManifest(stateDir, func(m *box.Manifest) {
 			m.Image, m.Runtime, m.UID, m.GID, m.Binary, m.Mounts = spec.Image, spec.Runtime, spec.UID, spec.GID, spec.Binary, spec.Mounts
 		}); err != nil {
@@ -388,9 +413,63 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, i
 			say("box " + spec.Name + ": " + note)
 		}
 		notes = prep.Notes
+		var cacheNotes []string
+		if len(set.Applied) > 0 {
+			cacheNotes = append([]string{"ecosystems: " + strings.Join(set.Applied, ", ")}, set.Notes...)
+		}
+		for _, note := range cacheNotes {
+			say("box " + spec.Name + ": " + note)
+		}
+		notes = append(notes, cacheNotes...)
 	}
 	made, err := c.Ensure(ctx, spec)
+	if err == nil && len(set.Applied) > 0 {
+		// A version note is said and returned, and never fails the start.
+		for _, note := range c.CheckVersions(ctx, made.Name, ecos, set, repos) {
+			say("box " + spec.Name + ": " + note)
+			notes = append(notes, note)
+		}
+	}
 	return made, notes, err
+}
+
+// makeCaches makes the caches of ecos for the clone box spec, whose clone
+// prep made in stateDir for the project in project: each cache is an overlay
+// of its host directory, numbered after prep's overlays. Neither the project
+// nor a repository's git directory may be a cache, so the caches never hold
+// the box's own repositories. On an error the clone is removed with the
+// overlays made so far, so that a later start is not blocked by them.
+func makeCaches(ctx context.Context, c *box.Client, project string, spec box.Spec, prep box.Prepared, stateDir string, ecos map[string]box.Ecosystem) (box.CacheSet, error) {
+	forbidden := []string{project}
+	for _, rc := range prep.Manifest.Repos {
+		for _, dir := range rc.Objects {
+			// An object directory is <git dir>/objects, so its parent is the git directory.
+			forbidden = append(forbidden, filepath.Dir(dir))
+		}
+	}
+	slices.Sort(forbidden)
+	forbidden = slices.Compact(forbidden)
+	home, _ := os.UserHomeDir()
+	set, _, err := c.PrepareCaches(ctx, ecos, box.CacheInput{
+		Box: spec.Name, StateDir: stateDir, Next: prep.NextOverlay, Tree: prep.Tree,
+		Forbidden: forbidden, HostHome: home, Lookup: os.LookupEnv, Run: boxHostRun,
+	})
+	if err != nil {
+		return box.CacheSet{}, errors.Join(err, undoClone(context.WithoutCancel(ctx), c, spec.Name, spec.Image, stateDir, prep))
+	}
+	return set, nil
+}
+
+// undoClone removes what PrepareClone made for the box name in stateDir, as
+// PrepareClone does for its own errors: the overlays, by the box's label, the
+// clones, and the pins each repository holds for the box. Each step's error is
+// collected.
+func undoClone(ctx context.Context, c *box.Client, name, image, stateDir string, prep box.Prepared) error {
+	errs := []error{c.RemoveOverlays(ctx, name, image, filepath.Join(stateDir, "overlays")), os.RemoveAll(filepath.Join(stateDir, "clones"))}
+	for _, rc := range prep.Manifest.Repos {
+		errs = append(errs, box.Unpin(ctx, rc.Path, name))
+	}
+	return errors.Join(errs...)
 }
 
 // newBoxID is a process box's id: eight hex digits from crypto/rand.
@@ -739,15 +818,20 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 // boxStart is a box host's start of a session: the box the session asks for,
 // made by the first start (named with id, a process box's, which its daemon
 // gives; empty for a kept box), and the executor in it, started for each
-// session. refused, when set, is every start's answer.
+// session. refused, when set, is every start's answer. The host config's
+// ecosystems are checked once: one that does not check refuses every start.
 func boxStart(c *box.Client, h box.HostConfig, proj boxProject, refused error, id string, say func(string), start func(context.Context, []string) (box.Child, error)) box.Start {
 	var mu sync.Mutex // one start at a time: the box is made once
 	var made box.Box
 	var notes []string // the clone's notes, in every answer on this box
 	var have bool
+	ecos, ecosErr := box.Ecosystems(h)
 	return func(ctx context.Context, req box.Request) (box.Hosted, error) {
 		if refused != nil {
 			return box.Hosted{}, refused
+		}
+		if ecosErr != nil {
+			return box.Hosted{}, ecosErr
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -767,7 +851,7 @@ func boxStart(c *box.Client, h box.HostConfig, proj boxProject, refused error, i
 			co = &box.CheckoutInfo{URL: box.Redact(proj.url), Ref: proj.ref, Head: st.Head}
 		}
 		if !have {
-			b, n, err := ensureBox(ctx, c, proj.dir, r, id, say)
+			b, n, err := ensureBox(ctx, c, proj.dir, r, ecos, id, say)
 			if err != nil {
 				return box.Hosted{}, err
 			}
@@ -1366,7 +1450,7 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 				}
 				return err
 			}
-			b, _, err := ensureBox(cmd.Context(), d.client, dir, r, "", func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) })
+			b, _, err := ensureBox(cmd.Context(), d.client, dir, r, nil, "", func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) })
 			if err != nil {
 				return err
 			}

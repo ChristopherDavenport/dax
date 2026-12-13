@@ -14,6 +14,9 @@ versions may break flags and the config file.
 - Added: the box host config's `ecosystems` describes each language's
   caches, offline variables, version and pins as data, with go, npm, pnpm,
   cargo and uv shipped.
+- Added: a clone box mounts the caches of the ecosystems its project
+  detects as overlays, with their offline variables, and checks the box's
+  toolchain versions against this machine's.
 - Added: `dax --resume` with a clone box asks the box host to start each
   clone from the branch the resumed session's last box brought back (its
   `dax.box` entries), so the new box's work fast-forwards the same

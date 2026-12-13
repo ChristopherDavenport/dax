@@ -175,6 +175,15 @@ rule says otherwise.
 | `exfiltration` | `"accepted"`: see rule 2 |
 | `description` | MCP units only: what the server is for, which the session lists with the unit's name (`/mcp`); one line of at most 1024 bytes, no control characters |
 
+A clone box also mounts the caches of each ecosystem it detects (`go`,
+`npm`, `pnpm`, `cargo`, `uv`, and the box host config's `ecosystems`) as
+overlays at their paths, and sets their offline variables (`GOPROXY=off`,
+`npm_config_offline`, `UV_OFFLINE` and the like). An ecosystem applies when
+one of its files is in the project or in one of its repositories. The box's
+toolchain is checked against this machine's, and a note says when the
+versions differ, since the build cache may miss. The box writes only its
+overlay's upper directory, and your caches stay as they were.
+
 Each MCP unit is a container of its own beside the box,
 `<box>-<unit>`, made with the box when a session connects (its image
 built first, once), so a unit that cannot be made, a secret that is
