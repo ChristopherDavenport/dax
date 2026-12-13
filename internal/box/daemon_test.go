@@ -464,6 +464,114 @@ func TestReattachWithoutDaemon(t *testing.T) {
 	}
 }
 
+// FinishDaemon asks a live daemon to finish its box: the daemon's answer is
+// its result, the box is removed and the daemon ends. A token that is not
+// the box's is refused, and the daemon goes on until the box's own token
+// asks.
+func TestFinishDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		token string // the token the state directory holds when asked; "" is the box's own
+		err   string // what the refusal names, "" for none
+	}{
+		{name: "a live daemon finishes its box"},
+		{name: "another token is refused", token: "00", err: "the token is not the box's"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dt := newDaemonTest(t, time.Hour)
+			name := dt.spec.Name
+			own := dt.token()
+			p := dt.dial()
+			p.send(handshakeLine("1", map[string]any{"maxReadBytes": 1024}))
+			p.answer()
+			p.hangUp()
+			tokenFile := filepath.Join(dt.root, name, tokenName)
+			if tc.token != "" {
+				if err := os.WriteFile(tokenFile, []byte(tc.token), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			res, live, err := dt.c.FinishDaemon(ctx, name)
+			if !live {
+				t.Fatalf("FinishDaemon: no live daemon, but one holds the box's socket (err %v)", err)
+			}
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("FinishDaemon error = %v, want one naming %q", err, tc.err)
+				}
+				if err := os.WriteFile(tokenFile, []byte(own), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				res, live, err = dt.c.FinishDaemon(ctx, name)
+				if !live || err != nil {
+					t.Fatalf("FinishDaemon with the box's token = live %t, %v; want live and no error", live, err)
+				}
+			} else if err != nil {
+				t.Fatalf("FinishDaemon: %v", err)
+			}
+			if !res.Removed || res.Box != name || res.Finished == "" {
+				t.Errorf("FinishDaemon's result = %+v, want the box removed and its finish time", res)
+			}
+			if err := dt.wait(); err != nil {
+				t.Fatalf("the daemon: %v", err)
+			}
+			if got := dt.result(); got.Finished != res.Finished || got.Removed != res.Removed || got.Box != res.Box {
+				t.Errorf("the result file is %+v, want the answer %+v", got, res)
+			}
+		})
+	}
+}
+
+// With no daemon for the box there is nothing to ask: no state directory, a
+// token and no socket, a socket that nobody accepts on, or an empty token.
+// Each is live false and no error. A name that is no box's is an error.
+func TestFinishDaemonNoDaemon(t *testing.T) {
+	const name = "dax-app-12345678-1a2b3c4d"
+	writeToken := func(dir, body string) error {
+		return os.WriteFile(filepath.Join(dir, tokenName), []byte(body), 0o600)
+	}
+	for _, tc := range []struct {
+		name  string
+		box   string                 // the box asked for, when not name
+		setup func(dir string) error // the state directory as the case has it; nil for none
+		err   bool                   // an error, rather than no daemon
+	}{
+		{name: "no state directory"},
+		{name: "a token and no socket", setup: func(dir string) error { return writeToken(dir, "ab") }},
+		{name: "a socket nobody accepts on", setup: func(dir string) error {
+			if err := writeToken(dir, "ab"); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dir, sockName), nil, 0o600)
+		}},
+		{name: "an empty token", setup: func(dir string) error { return writeToken(dir, "\n") }},
+		{name: "a name that is no box's", box: "../x", err: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Client{StateRoot: t.TempDir()}
+			if tc.setup != nil {
+				dir := filepath.Join(c.StateRoot, name)
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := tc.setup(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			box := name
+			if tc.box != "" {
+				box = tc.box
+			}
+			res, live, err := c.FinishDaemon(context.Background(), box)
+			if live || (err != nil) != tc.err {
+				t.Fatalf("FinishDaemon = %+v, live %t, %v; want live false, an error %t", res, live, err, tc.err)
+			}
+		})
+	}
+}
+
 // ParseFirst reads a session's first message: the attachment and the box
 // request beside each other, a finish, and what it refuses to read.
 func TestParseFirst(t *testing.T) {

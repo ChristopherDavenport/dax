@@ -117,9 +117,9 @@ func TestHostConfigResolve(t *testing.T) {
 		Runtime:        "runsc",
 		DefaultProfile: "go",
 		Units: map[string]Unit{
-			"go":   {Image: "golang:1.26-bookworm", Allow: []string{"proxy.golang.org", "*.githubusercontent.com"}, Exfiltration: ExfiltrationAccepted},
-			"open": {Internet: InternetOn, Memory: "8g", CPUs: 4, Exfiltration: ExfiltrationAccepted},
-			"vm":   {Runtime: "io.containerd.kata.v2"},
+			"go":   {Image: "golang:1.26-bookworm", Allow: []string{"proxy.golang.org", "*.githubusercontent.com"}, Exfiltration: ExfiltrationAccepted, Lifetime: LifetimeKept},
+			"open": {Internet: InternetOn, Memory: "8g", CPUs: 4, Exfiltration: ExfiltrationAccepted, Lifetime: LifetimeKept},
+			"vm":   {Runtime: "io.containerd.kata.v2", Lifetime: LifetimeKept},
 			"rag":  {Build: &Build{Base: "python:3.12-slim", Run: []string{"pip install rag==1"}}, Command: []string{"rag"}, Files: &Files{Project: FilesRO, State: FilesRW}},
 			"gh":   {Image: "node:24", Command: []string{"gh-mcp"}, Allow: []string{"api.github.com"}, Secrets: map[string]string{"GITHUB_TOKEN": "env:GH"}},
 		},
@@ -198,12 +198,13 @@ func TestHostConfigResolve(t *testing.T) {
 			}
 		})
 	}
-	// With no config, the built-in workspace unit alone: #98's defaults.
+	// With no config, the built-in workspace unit alone: #98's defaults,
+	// and process, a workspace unit's default lifetime.
 	got, err := (HostConfig{}).Resolve(Request{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Settings{Profile: DefaultProfile, Unit: DefaultUnit, Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Files: Files{Project: FilesRW}, Lifetime: LifetimeKept, Rules: Rules{Internet: InternetOff}}); !reflect.DeepEqual(brief(got.Workspace), want) || len(got.Units) != 0 {
+	if want := (Settings{Profile: DefaultProfile, Unit: DefaultUnit, Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Files: Files{Project: FilesRW}, Lifetime: LifetimeProcess, Rules: Rules{Internet: InternetOff}}); !reflect.DeepEqual(brief(got.Workspace), want) || len(got.Units) != 0 {
 		t.Fatalf("built-in = %+v, want %+v and no units", got, want)
 	}
 }
@@ -301,7 +302,7 @@ func TestBoxInfo(t *testing.T) {
 	}
 	info := r.BoxInfo()
 	want := BoxInfo{Profile: "default", Units: []Envelope{
-		{Name: "workspace", Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Files: "project rw", Lifetime: LifetimeKept, Internet: InternetOff},
+		{Name: "workspace", Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Files: "project rw", Lifetime: LifetimeProcess, Internet: InternetOff},
 		{Name: "gh", Kind: KindMCP, Image: "node:24", Runtime: DefaultRuntime, Files: "none", Internet: InternetAllow, Allow: []string{"api.github.com"}, Secrets: []string{"GITHUB_TOKEN"}},
 	}}
 	if !reflect.DeepEqual(info, want) {

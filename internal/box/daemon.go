@@ -379,6 +379,84 @@ func finishedAt(res []byte) string {
 	return r.Finished
 }
 
+// maxAnswerLine bounds the one answer a finish request is read back with.
+const maxAnswerLine = 1 << 20
+
+// FinishDaemon asks box name's process daemon to finish the box: its
+// daemon removes the box and writes its result, rather than the box being
+// pulled from under a daemon that is alive. `dax box down` uses it for a
+// process box. live is false when there is no daemon to ask (no state
+// directory, no token, or a socket nobody accepts on), and then err is nil
+// and the caller removes the box itself. Once a daemon is asked, live is
+// true, and err is its refusal or a failure of the exchange. ctx's deadline
+// bounds the exchange.
+func (c *Client) FinishDaemon(ctx context.Context, name string) (res Result, live bool, err error) {
+	dir, err := c.boxDir(name)
+	if err != nil {
+		return Result{}, false, err
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, tokenName))
+	if errors.Is(err, os.ErrNotExist) {
+		return Result{}, false, nil
+	}
+	if err != nil {
+		return Result{}, false, fmt.Errorf("box %s: its token: %w", name, err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return Result{}, false, nil
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", filepath.Join(dir, sockName))
+	if err != nil {
+		if ctx.Err() != nil {
+			return Result{}, false, ctx.Err()
+		}
+		return Result{}, false, nil
+	}
+	defer conn.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(dl)
+	}
+	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Now()) })
+	defer stop()
+	req, err := json.Marshal(struct {
+		JSONRPC string     `json:"jsonrpc"`
+		ID      int        `json:"id"`
+		Method  string     `json:"method"`
+		Params  Attachment `json:"params"`
+	}{"2.0", 1, MethodFinish, Attachment{Box: name, Token: token}})
+	if err != nil {
+		return Result{}, true, fmt.Errorf("box %s: %w", name, err)
+	}
+	if _, err := conn.Write(append(req, '\n')); err != nil {
+		return Result{}, true, fmt.Errorf("box %s: its daemon: %w", name, err)
+	}
+	line, err := readLine(bufio.NewReader(conn), maxAnswerLine)
+	if err != nil {
+		return Result{}, true, fmt.Errorf("box %s: its daemon's answer: %w", name, err)
+	}
+	var ans struct {
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(line, &ans); err != nil {
+		return Result{}, true, fmt.Errorf("box %s: its daemon's answer: %w", name, err)
+	}
+	if ans.Error != nil {
+		return Result{}, true, fmt.Errorf("box %s: its daemon refused the finish: %s", name, ans.Error.Message)
+	}
+	if len(ans.Result) == 0 || string(ans.Result) == "null" {
+		return Result{}, true, fmt.Errorf("box %s: its daemon's answer has no result", name)
+	}
+	if err := json.Unmarshal(ans.Result, &res); err != nil {
+		return Result{}, true, fmt.Errorf("box %s: its daemon's result: %w", name, err)
+	}
+	return res, true, nil
+}
+
 // Daemon is what RunDaemon owns: the process box Name, the capability key
 // sessions name it under, the grace a daemon waits with no session before
 // it finishes the box, Start, which makes the box on the first session's

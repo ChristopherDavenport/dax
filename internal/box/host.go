@@ -66,10 +66,11 @@ const (
 // may send the one to the other (rule 2).
 const ExfiltrationAccepted = "accepted"
 
-// The lifetimes of a workspace unit's box: kept, made once and kept
-// until `dax box down` (the default, and today's), or process, made for
-// the sessions of one box daemon, under a name of its own, and finished
-// by that daemon (a finish request, or the grace after its last session).
+// The lifetimes of a box: kept, made once and kept until `dax box down`,
+// or process, made for the sessions of one box daemon, under a name of its
+// own, and finished by that daemon (a finish request, or the grace after
+// its last session). A workspace unit's box is process by default; an MCP
+// unit's box is always kept.
 const (
 	LifetimeKept    = "kept"
 	LifetimeProcess = "process"
@@ -151,10 +152,13 @@ type Unit struct {
 	// project and its own state (a workspace unit's default, and need:
 	// the project read-write).
 	Files *Files `json:"files,omitempty"`
-	// Lifetime is LifetimeKept (the default) or LifetimeProcess, which only
-	// a workspace unit may say: its box is made for one box daemon, under a
-	// name with a random id, and finished by that daemon, not by the end of
-	// a connection.
+	// Lifetime is LifetimeProcess, which is a workspace unit's default: its
+	// box is made for one box daemon, under a name with a random id, and
+	// finished by that daemon, not by the end of a connection. LifetimeKept
+	// makes the box once and keeps it. A workspace unit that says process
+	// allows a session only process; one that says kept, or nothing, lets
+	// the session ask for either. An MCP unit's box is always kept, and
+	// only a kept or empty Lifetime may name one.
 	Lifetime string `json:"lifetime,omitempty"`
 	// Internet and Allow are the unit's own, through its own sidecar.
 	Internet string   `json:"internet,omitempty"`
@@ -260,12 +264,17 @@ type Profile struct {
 }
 
 // Request is what a session asks of the box host, under the
-// executor's capability: a profile, which of its MCP units, and
-// tightenings of its workspace unit.
+// executor's capability: a profile, which of its MCP units, tightenings
+// of its workspace unit, and the lifetime its workspace box is to have.
 type Request struct {
 	Profile string   `json:"profile,omitempty"`
 	MCP     []string `json:"mcp,omitempty"`
 	Tighten Tighten  `json:"tighten,omitzero"`
+	// Lifetime is the workspace box's lifetime the session asks for:
+	// LifetimeKept or LifetimeProcess. Empty takes the unit's default.
+	// Process is always granted; kept is refused for a unit that says
+	// process only (see Resolve).
+	Lifetime string `json:"lifetime,omitempty"`
 	// Guard asks for the workspace's git guard (box.confine
 	// "workspace"): the repository's .git read-only in the box. The
 	// answer's workspace envelope says whether it is in place.
@@ -456,12 +465,14 @@ func (u Unit) kind() string {
 	return KindWorkspace
 }
 
-// lifetime is u's lifetime, kept when it says none.
+// lifetime is u's default lifetime: process for a workspace unit that says
+// nothing or process, kept for one that says kept, and always kept for an
+// MCP unit.
 func (u Unit) lifetime() string {
-	if u.Lifetime == LifetimeProcess {
-		return LifetimeProcess
+	if u.kind() == KindMCP || u.Lifetime == LifetimeKept {
+		return LifetimeKept
 	}
-	return LifetimeKept
+	return LifetimeProcess
 }
 
 // filled is unit name as the box host makes it, the defaults for its
@@ -823,6 +834,10 @@ func (h HostConfig) withinLimits(field string, s Settings) error {
 // it asks for, all of the profile's when it names none. A profile the
 // config does not have, a unit the profile does not, and a tightening
 // that widens are refused with the reason.
+//
+// The workspace box's lifetime is r's when it names one, else the unit's
+// default. Process is always granted. Kept is granted unless the unit
+// says process only, and then it is refused. MCP units stay kept.
 func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	name := r.Profile
 	if name == "" {
@@ -864,6 +879,18 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 		return Resolved{}, err
 	}
 	s.Rules = rules
+	switch r.Lifetime {
+	case "":
+	case LifetimeProcess:
+		s.Lifetime = LifetimeProcess
+	case LifetimeKept:
+		if us[p.Workspace].Lifetime == LifetimeProcess {
+			return Resolved{}, fmt.Errorf("lifetime %q: profile %s's workspace unit %s is process only", LifetimeKept, name, p.Workspace)
+		}
+		s.Lifetime = LifetimeKept
+	default:
+		return Resolved{}, fmt.Errorf("lifetime %q: want %s or %s", r.Lifetime, LifetimeKept, LifetimeProcess)
+	}
 	out := Resolved{Profile: name, Workspace: s, Guard: r.Guard}
 	want := p.MCP
 	if len(r.MCP) > 0 {

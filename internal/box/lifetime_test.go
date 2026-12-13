@@ -29,7 +29,7 @@ func TestCheckUnitLifetime(t *testing.T) {
 		unit Unit
 		err  string // what the refusal names, "" for none
 	}{
-		{name: "a workspace unit with no lifetime is kept", unit: Unit{}},
+		{name: "a workspace unit with no lifetime", unit: Unit{}},
 		{name: "kept", unit: Unit{Lifetime: LifetimeKept}},
 		{name: "process", unit: Unit{Lifetime: LifetimeProcess}},
 		{name: "forever", unit: Unit{Lifetime: "forever"}, err: `units.ws.lifetime "forever": want kept or process`},
@@ -50,6 +50,61 @@ func TestCheckUnitLifetime(t *testing.T) {
 			}
 			if tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
 				t.Fatalf("Check error = %v, want one naming %q", err, tc.err)
+			}
+		})
+	}
+}
+
+// A session's lifetime ask for its workspace box: process is always
+// granted, kept is refused for a unit that says process only, an empty ask
+// takes the unit's default, and an MCP unit beside it stays kept.
+func TestResolveLifetime(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		declared string // the workspace unit's lifetime
+		asked    string // the session's lifetime
+		mcp      bool   // an MCP unit is in the profile beside it
+		want     string // the workspace box's lifetime, when granted
+		err      string // what the refusal names, "" for none
+	}{
+		{name: "no ask on a unit that says nothing", want: LifetimeProcess},
+		{name: "kept on a unit that says nothing", asked: LifetimeKept, want: LifetimeKept},
+		{name: "process on a unit that says nothing", asked: LifetimeProcess, want: LifetimeProcess},
+		{name: "no ask on a kept unit", declared: LifetimeKept, want: LifetimeKept},
+		{name: "kept on a kept unit", declared: LifetimeKept, asked: LifetimeKept, want: LifetimeKept},
+		{name: "process on a kept unit", declared: LifetimeKept, asked: LifetimeProcess, want: LifetimeProcess},
+		{name: "no ask on a process unit", declared: LifetimeProcess, want: LifetimeProcess},
+		{name: "kept on a process unit", declared: LifetimeProcess, asked: LifetimeKept, err: `lifetime "kept": profile default's workspace unit ws is process only`},
+		{name: "process on a process unit", declared: LifetimeProcess, asked: LifetimeProcess, want: LifetimeProcess},
+		{name: "a lifetime that is neither", asked: "forever", err: `lifetime "forever": want kept or process`},
+		{name: "a lifetime that is neither on a process unit", declared: LifetimeProcess, asked: "forever", err: `lifetime "forever": want kept or process`},
+		{name: "an MCP unit beside a process ask stays kept", mcp: true, asked: LifetimeProcess, want: LifetimeProcess},
+		{name: "an MCP unit beside a kept ask on a kept unit stays kept", mcp: true, declared: LifetimeKept, asked: LifetimeKept, want: LifetimeKept},
+		{name: "an MCP unit beside a kept ask on a process unit is refused", mcp: true, declared: LifetimeProcess, asked: LifetimeKept, err: `lifetime "kept": profile default's workspace unit ws is process only`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := HostConfig{Units: map[string]Unit{"ws": {Lifetime: tc.declared}}, Profiles: map[string]Profile{"default": {Workspace: "ws"}}}
+			if tc.mcp {
+				h.Units["gh"] = Unit{Image: "node:24", Command: []string{"gh"}}
+				h.Profiles["default"] = Profile{Workspace: "ws", MCP: []string{"gh"}}
+			}
+			got, err := h.Resolve(Request{Lifetime: tc.asked})
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("Resolve error = %v, want one naming %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if got.Workspace.Lifetime != tc.want {
+				t.Errorf("the workspace box is %s, want %s", got.Workspace.Lifetime, tc.want)
+			}
+			for _, u := range got.Units {
+				if u.Lifetime != LifetimeKept {
+					t.Errorf("the MCP unit %s is %s, want kept", u.Unit, u.Lifetime)
+				}
 			}
 		})
 	}
