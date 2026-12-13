@@ -620,15 +620,30 @@ func copyFile(src, dst string, perm fs.FileMode) error {
 }
 
 // TreeOf writes the tree of dir's working tree as a commit would record
-// it, through a temporary index (GIT_INDEX_FILE): read-tree HEAD, add -A,
-// write-tree. It leaves dir's own index untouched.
+// it, through a temporary index (GIT_INDEX_FILE): add -A, write-tree. It
+// leaves dir's own index untouched. The temporary index starts as a copy of
+// dir's own, whose stat data lets add -A skip the files that did not change;
+// one read from HEAD has none, and add -A would hash every file in the tree.
+// Where the copy cannot serve (no index yet, or a split index whose shared
+// part lives beside the original), it starts from HEAD.
 func TreeOf(ctx context.Context, dir string) (string, error) {
 	tmp, err := os.MkdirTemp("", "dax-index-")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	env := []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, "index")}
+	index := filepath.Join(tmp, "index")
+	env := []string{"GIT_INDEX_FILE=" + index}
+	if own, err := git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "index"); err == nil {
+		if copyFile(own, index, 0o600) == nil {
+			if !flagged(ctx, dir, env) {
+				if _, err := gitWith(ctx, dir, env, "add", "-A"); err == nil {
+					return gitWith(ctx, dir, env, "write-tree")
+				}
+			}
+			os.Remove(index)
+		}
+	}
 	if _, err := gitWith(ctx, dir, env, "read-tree", "HEAD"); err != nil {
 		return "", err
 	}
@@ -636,6 +651,26 @@ func TreeOf(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	return gitWith(ctx, dir, env, "write-tree")
+}
+
+// flagged reports whether the index env names marks an entry
+// assume-unchanged or skip-worktree, which add -A would honour and so leave
+// that file's changes out of the tree; an index it cannot list counts as
+// flagged.
+func flagged(ctx context.Context, dir string, env []string) bool {
+	listed, err := gitWith(ctx, dir, env, "ls-files", "-v")
+	if err != nil {
+		return true
+	}
+	for _, line := range strings.Split(listed, "\n") {
+		if line == "" {
+			continue
+		}
+		if tag := line[0]; tag == 'S' || (tag >= 'a' && tag <= 'z') {
+			return true
+		}
+	}
+	return false
 }
 
 // pinRefs are the start and stash pins of the clone in cloneDir:

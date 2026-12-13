@@ -634,3 +634,55 @@ func TestMakeCloneStatChecks(t *testing.T) {
 		})
 	}
 }
+
+// TestTreeOf compares TreeOf with what git add -A and write-tree give on
+// the repository's own index, for a worktree with a change, a deletion, an
+// untracked file, and a file marked assume-unchanged or skip-worktree that
+// changed all the same: the mark must not hide the change.
+func TestTreeOf(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		mark string // update-index flag set on b.txt before it changes
+	}{
+		{name: "plain"},
+		{name: "assume unchanged", mark: "--assume-unchanged"},
+		{name: "skip worktree", mark: "--skip-worktree"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := filepath.Join(t.TempDir(), "r")
+			gitRun(t, filepath.Dir(repo), "init", "--quiet", "-b", "main", repo)
+			commit(t, repo, "a.txt", "one")
+			commit(t, repo, "b.txt", "two")
+			commit(t, repo, "c.txt", "three")
+			if tc.mark != "" {
+				gitRun(t, repo, "update-index", tc.mark, "b.txt")
+			}
+			writeFile(t, repo, "a.txt", "changed")
+			writeFile(t, repo, "b.txt", "changed too")
+			if err := os.Remove(filepath.Join(repo, "c.txt")); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, repo, "d.txt", "new")
+			before := gitRun(t, repo, "ls-files", "-v", "-s")
+
+			got, err := TreeOf(ctx, repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after := gitRun(t, repo, "ls-files", "-v", "-s"); after != before {
+				t.Errorf("TreeOf changed the repository's own index:\n%s\nwant\n%s", after, before)
+			}
+			for file, want := range map[string]string{"a.txt": "changed", "b.txt": "changed too", "d.txt": "new"} {
+				if blob := gitRun(t, repo, "cat-file", "-p", got+":"+file); blob != want {
+					t.Errorf("%s in the tree = %q, want %q", file, blob, want)
+				}
+			}
+			if names := gitRun(t, repo, "ls-tree", "--name-only", got); names != "a.txt\nb.txt\nd.txt" {
+				t.Errorf("tree names = %q, want a.txt, b.txt and d.txt", names)
+			}
+		})
+	}
+}
