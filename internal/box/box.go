@@ -910,7 +910,7 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 			"-e", "http_proxy="+proxy, "-e", "https_proxy="+proxy,
 			"-e", "NO_PROXY=localhost,127.0.0.1", "-e", "no_proxy=localhost,127.0.0.1")
 	}
-	args = append(args, "--memory", spec.Memory, "--memory-swap", spec.Memory)
+	args = append(args, memArgs(spec.Runtime, spec.Memory)...)
 	args = append(args, cpuArgs(spec.Runtime, spec.CPUs)...)
 	args = append(args, "--pids-limit", strconv.FormatInt(spec.Pids, 10))
 	if spec.offline() {
@@ -1061,8 +1061,8 @@ func UnitRunArgs(spec Spec, proxyIP, stateDir string) []string {
 		"-e", "NO_PROXY=localhost,127.0.0.1", "-e", "no_proxy=localhost,127.0.0.1",
 		// Node's own fetch reads the proxy variables only when told to.
 		"-e", "NODE_USE_ENV_PROXY=1",
-		"--memory", spec.Memory, "--memory-swap", spec.Memory,
 	}
+	args = append(args, memArgs(spec.Runtime, spec.Memory)...)
 	args = append(args, cpuArgs(spec.Runtime, spec.CPUs)...)
 	args = append(args, "--pids-limit", strconv.FormatInt(spec.Pids, 10), "--network", NetworkName(spec.Name))
 	if len(spec.Mounts) > 0 && spec.Files.Project != "" {
@@ -1124,6 +1124,26 @@ func cpuArgs(rt string, cpus float64) []string {
 		n = int(math.Ceil(cpus))
 	}
 	return []string{"--annotation", "io.katacontainers.config.hypervisor.default_vcpus=" + strconv.Itoa(max(1, n))}
+}
+
+// memArgs are docker's arguments for a container's memory bound under the
+// runtime rt, memory being the spec's (as docker takes it, "4g"). Under a
+// runtime that is not Kata it is --memory, with as much --memory-swap, so
+// there is no swap beyond it. Under Kata the bound is the VM's memory, given
+// by Kata's default_memory annotation in MiB: with --memory, Kata sizes the
+// VM by hotplug, which here also drops the vCPUs default_vcpus gave back to
+// one (measured under WSL2). A memory that does not parse keeps --memory, so
+// docker reports it.
+func memArgs(rt, memory string) []string {
+	flags := []string{"--memory", memory, "--memory-swap", memory}
+	if !isKata(rt) {
+		return flags
+	}
+	n, err := parseSize(memory)
+	if err != nil || n <= 0 {
+		return flags
+	}
+	return []string{"--annotation", "io.katacontainers.config.hypervisor.default_memory=" + strconv.FormatInt(max(1, n>>20), 10)}
 }
 
 // SidecarArgs are docker's arguments that make box spec's sidecar: the

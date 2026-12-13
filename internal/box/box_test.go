@@ -237,6 +237,43 @@ func TestCPUArgs(t *testing.T) {
 	}
 }
 
+func TestMemArgs(t *testing.T) {
+	const mem = "io.katacontainers.config.hypervisor.default_memory="
+	for _, tc := range []struct {
+		name, runtime, memory string
+		want                  []string
+	}{
+		{"runsc keeps --memory", "runsc", "4g", []string{"--memory", "4g", "--memory-swap", "4g"}},
+		{"kata in MiB", "kata", "4g", []string{"--annotation", mem + "4096"}},
+		{"kata from megabytes", "io.containerd.kata.v2", "512m", []string{"--annotation", mem + "512"}},
+		{"kata under a MiB is one", "kata", "1000k", []string{"--annotation", mem + "1"}},
+		{"kata keeps a size that does not parse", "kata", "lots", []string{"--memory", "lots", "--memory-swap", "lots"}},
+	} {
+		if got := memArgs(tc.runtime, tc.memory); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: memArgs(%q, %q) = %q, want %q", tc.name, tc.runtime, tc.memory, got, tc.want)
+		}
+	}
+}
+
+// TestRunArgsKataHasNoMemoryFlag: a Kata box and its units are sized by
+// annotation alone, since --memory makes Kata hotplug and lose the vCPUs.
+func TestRunArgsKataHasNoMemoryFlag(t *testing.T) {
+	spec := testSpec(t)
+	spec.Runtime, spec.Memory = "kata", "4g"
+	for kind, args := range map[string][]string{
+		"box":  RunArgs(spec, "bin-label", "172.30.0.2", "/state/dax-app"),
+		"unit": UnitRunArgs(spec, "172.30.0.2", "/state/dax-app"),
+	} {
+		joined := strings.Join(args, " ")
+		if slices.Contains(args, "--memory") || slices.Contains(args, "--memory-swap") {
+			t.Errorf("%s: a Kata container passes --memory:\n%s", kind, joined)
+		}
+		if !strings.Contains(joined, "--annotation io.katacontainers.config.hypervisor.default_memory=4096") {
+			t.Errorf("%s: no default_memory annotation:\n%s", kind, joined)
+		}
+	}
+}
+
 // TestRunArgsCPUs: a Kata box and its MCP units get their CPUs as the VM's
 // vCPUs by annotation, with no --cpus; under gVisor they keep --cpus.
 func TestRunArgsCPUs(t *testing.T) {
