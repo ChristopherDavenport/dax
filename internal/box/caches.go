@@ -16,10 +16,20 @@ import (
 	"strings"
 )
 
+// BoxCache is a cache a box was given: the ecosystem it belongs to, its name
+// in that entry, where the box sees it and the volume that holds it.
+type BoxCache struct {
+	Eco    string `json:"eco"`
+	Name   string `json:"name"`
+	At     string `json:"at"`
+	Volume string `json:"volume"`
+}
+
 // CacheSet is what the ecosystems give a box.
 type CacheSet struct {
 	Applied   []string          // ecosystem names that apply, sorted
 	Mounts    []Mount           // one overlay mount per cache, Target = the cache's At
+	Caches    []BoxCache        // one per mounted cache, in the order mounted
 	Overlays  []Overlay         // the overlays made, in the same order
 	Env       []string          // "NAME=value", sorted by name, no duplicate names
 	Tmpfs     []string          // directories strictly between Home and an At under Home, sorted, no duplicates
@@ -119,6 +129,7 @@ func (c *Client) PrepareCaches(ctx context.Context, ecos map[string]Ecosystem, i
 			mounted[rc.At] = true
 			set.Overlays = append(set.Overlays, ov)
 			set.Mounts = append(set.Mounts, Mount{Volume: true, Source: ov.Volume, Target: rc.At})
+			set.Caches = append(set.Caches, BoxCache{Eco: eco, Name: rc.Name, At: rc.At, Volume: ov.Volume})
 			if rc.Env != "" {
 				setEnv(eco, rc.Env, rc.At)
 			}

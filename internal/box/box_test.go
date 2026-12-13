@@ -42,7 +42,13 @@ func verb(args []string) string {
 	unit := slices.ContainsFunc(args, func(a string) bool {
 		return strings.HasPrefix(a, labelOf+"=") || a == "label="+labelOf
 	})
+	// A fetch's listings are told apart, so a box's own answers are not used up.
+	fetch := slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "label="+labelFetch+"=") })
 	switch {
+	case args[0] == "ps" && fetch:
+		return "ps fetch"
+	case args[0] == "network" && args[1] == "ls" && fetch:
+		return "network ls fetch"
 	case args[0] == "ps" && unit:
 		return "ps unit"
 	case args[0] == "run" && unit:
@@ -919,7 +925,7 @@ func TestRemove(t *testing.T) {
 	if err := c.Remove(context.Background(), "dax-a-1", false); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"ps", "ps unit", "rm", "ps proxy", "rm proxy", "network ls", "network rm"}; !slices.Equal(f.verbs(), want) {
+	if want := []string{"ps", "ps unit", "rm", "ps fetch", "network ls fetch", "ps proxy", "rm proxy", "network ls", "network rm"}; !slices.Equal(f.verbs(), want) {
 		t.Errorf("docker calls = %q, want %q", f.verbs(), want)
 	}
 	if got := f.call("network rm"); got[len(got)-1] != "dax-a-1-net" {
@@ -940,7 +946,7 @@ func TestRemove(t *testing.T) {
 	if err := c.Remove(context.Background(), "dax-a-1", false); err != nil {
 		t.Fatalf("Remove of what a box left: %v", err)
 	}
-	if want := []string{"ps", "ps unit", "ps proxy", "rm proxy", "network ls", "network rm"}; !slices.Equal(f.verbs(), want) {
+	if want := []string{"ps", "ps unit", "ps fetch", "network ls fetch", "ps proxy", "rm proxy", "network ls", "network rm"}; !slices.Equal(f.verbs(), want) {
 		t.Errorf("docker calls = %q, want %q", f.verbs(), want)
 	}
 }

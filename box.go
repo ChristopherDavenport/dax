@@ -415,6 +415,7 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, e
 		// Its mounts include the caches' overlays, as the box was given them.
 		if err := box.UpdateManifest(stateDir, func(m *box.Manifest) {
 			m.Image, m.Runtime, m.UID, m.GID, m.Binary, m.Mounts = spec.Image, spec.Runtime, spec.UID, spec.GID, spec.Binary, spec.Mounts
+			m.Caches = set.Caches
 		}); err != nil {
 			return b, nil, err
 		}

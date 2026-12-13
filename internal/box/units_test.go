@@ -441,7 +441,7 @@ func TestRemoveWithUnits(t *testing.T) {
 		if err := c.Remove(context.Background(), "dax-a-1", state); err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"ps", "ps unit", "rm", "ps proxy", "rm proxy", "network ls", "network rm", "rm", "ps proxy", "rm proxy", "network ls", "network rm"}
+		want := []string{"ps", "ps unit", "rm", "ps fetch", "network ls fetch", "ps proxy", "rm proxy", "network ls", "network rm", "rm", "ps fetch", "network ls fetch", "ps proxy", "rm proxy", "network ls", "network rm"}
 		if !slices.Equal(f.verbs(), want) {
 			t.Errorf("state %v: docker calls = %q, want %q", state, f.verbs(), want)
 		}

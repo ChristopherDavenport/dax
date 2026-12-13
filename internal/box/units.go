@@ -275,6 +275,14 @@ func (c *Client) removeContainer(ctx context.Context, name string, there bool) (
 		}
 	}
 	left := there
+	// A fetch left behind by a crash goes with its box.
+	removed, err := c.downFetch(ctx, name)
+	if err != nil {
+		return true, err
+	}
+	if removed {
+		left = true
+	}
 	if state, _, err := c.sidecar(ctx, name); err == nil && state != "" {
 		left = true
 		if _, err := c.Runner.Docker(ctx, "rm", "-f", ProxyName(name)); err != nil {

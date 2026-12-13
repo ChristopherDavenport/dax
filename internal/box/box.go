@@ -73,6 +73,10 @@ const (
 	labelLifetime = "dax.box.lifetime"
 	labelID       = "dax.box.id"
 	labelProject  = "dax.box.project"
+	// labelFetch names the box a fetch's containers and networks are for:
+	// a fetch has its own network and sidecar, made for it and removed
+	// after it.
+	labelFetch = "dax.box.fetch"
 )
 
 // Binary is where the box's dax is mounted.
@@ -392,6 +396,9 @@ type Client struct {
 	// runBack, when set, runs a clone box's throwaway branch-back container
 	// in place of docker run with argv; tests set it.
 	runBack func(ctx context.Context, argv []string) error
+	// runFetch, when set, runs a fetch's download or ingest container with
+	// argv and returns its stdout in place of docker run; tests set it.
+	runFetch func(ctx context.Context, argv []string) ([]byte, error)
 }
 
 // Info is a box or a unit's container as List finds it: Unit is its
@@ -1221,27 +1228,36 @@ func (c *Client) egressNetwork(ctx context.Context) error {
 }
 
 // boxNetwork makes box name's internal network, unless it is there, and
-// gives the address its sidecar has on it. docker gives a fixed address
-// only on a network made with a subnet, so the network is made once to
-// learn a subnet docker has free, and again with it.
+// gives the address its sidecar has on it.
 func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
 	if ip, err := c.proxyIP(ctx, name); err == nil {
 		return ip, nil
 	}
-	nw := NetworkName(name)
 	labels := []string{"--label", Label + "=1", "--label", labelOwner + "=" + name}
-	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal"}, labels...), nw)...); err != nil {
+	ip, err := c.internalNetwork(ctx, NetworkName(name), labels)
+	if err != nil {
 		return "", fmt.Errorf("box %s: network: %w", name, err)
+	}
+	return ip, nil
+}
+
+// internalNetwork makes the internal network nw with labels and gives the
+// address a sidecar has on it. docker gives a fixed address only on a
+// network made with a subnet, so the network is made once to learn a
+// subnet docker has free, and again with it.
+func (c *Client) internalNetwork(ctx context.Context, nw string, labels []string) (string, error) {
+	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal"}, labels...), nw)...); err != nil {
+		return "", err
 	}
 	subnet, err := c.subnet(ctx, nw)
 	if _, rmErr := c.Runner.Docker(ctx, "network", "rm", nw); rmErr != nil && err == nil {
 		err = rmErr
 	}
 	if err != nil {
-		return "", fmt.Errorf("box %s: network: %w", name, err)
+		return "", err
 	}
 	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "--subnet", subnet.String()}, labels...), nw)...); err != nil {
-		return "", fmt.Errorf("box %s: network: %w", name, err)
+		return "", err
 	}
 	return sidecarIP(subnet)
 }

@@ -116,7 +116,7 @@ func TestPrepareCaches(t *testing.T) {
 				return ecos, nil, nil
 			},
 			check: func(t *testing.T, fx cacheFixture, got CacheSet, next int) {
-				if len(got.Applied) != 0 || len(got.Mounts) != 0 || len(got.Overlays) != 0 || len(got.Env) != 0 || len(got.Notes) != 0 {
+				if len(got.Applied) != 0 || len(got.Mounts) != 0 || len(got.Caches) != 0 || len(got.Overlays) != 0 || len(got.Env) != 0 || len(got.Notes) != 0 {
 					t.Errorf("set = %+v, want nothing", got)
 				}
 				if next != 3 {
@@ -147,6 +147,13 @@ func TestPrepareCaches(t *testing.T) {
 				}
 				if !reflect.DeepEqual(got.Mounts, wantMounts) {
 					t.Errorf("mounts = %+v, want %+v", got.Mounts, wantMounts)
+				}
+				wantCaches := []BoxCache{
+					{Eco: "go", Name: "mod", At: mod, Volume: "dax-app-ov-3"},
+					{Eco: "go", Name: "build", At: build, Volume: "dax-app-ov-4"},
+				}
+				if !reflect.DeepEqual(got.Caches, wantCaches) {
+					t.Errorf("caches = %+v, want %+v", got.Caches, wantCaches)
 				}
 				if next != 5 {
 					t.Errorf("next = %d, want 5", next)

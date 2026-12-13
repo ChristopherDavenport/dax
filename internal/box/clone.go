@@ -100,6 +100,9 @@ type Manifest struct {
 	GID          int      `json:"gid"`
 	Binary       string   `json:"binary,omitempty"` // the host path of the dax binary the box mounts
 	Mounts       []Mount  `json:"mounts,omitempty"` // the box's mounts, in order
+	// Caches are the ecosystem caches the box was given, in the order they
+	// were mounted; a fetch's ingest finds each cache's volume here.
+	Caches []BoxCache `json:"caches,omitempty"`
 }
 
 // WriteManifest writes m to dir/manifest.json, atomically, with mode 0600.
