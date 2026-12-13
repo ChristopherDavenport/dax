@@ -7,17 +7,22 @@ package dax
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -129,8 +134,10 @@ func boxHostCommand(s config.BoxSettings, dir, dash string) ([]string, error) {
 // ensureBox makes or starts, through c, the box of the project in dir
 // as r's workspace unit says, mounting this dax, and gives it running.
 // What it does beyond that, a first start or making it again, is said
-// through say.
-func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, say func(string)) (box.Box, error) {
+// through say. A process box is named with a new id, and made tells
+// its name before it is made, so the run can remove it whatever fails
+// after.
+func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, say, made func(string)) (box.Box, error) {
 	b, err := projectBox(dir)
 	if err != nil {
 		return b, err
@@ -141,14 +148,49 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, s
 	}
 	c.Warn, c.Starting, c.Notice = say, say, say
 	w := r.Workspace
-	return c.Ensure(ctx, box.Spec{
-		Name: b.Name, Dir: b.Dir, Unit: w.Unit,
+	spec := box.Spec{
+		Name: b.Name, Project: b.Name, Dir: b.Dir, Unit: w.Unit, Lifetime: w.Lifetime,
 		Image: w.Image, Build: w.Build, Runtime: w.Runtime, Memory: w.Memory, CPUs: w.CPUs, Pids: w.Pids,
 		Files:  w.Files,
 		Binary: bin, UID: os.Getuid(), GID: os.Getgid(),
 		Rules: w.Rules,
 		Guard: r.Guard,
-	})
+	}
+	if w.Lifetime == box.LifetimeProcess {
+		id, err := newBoxID()
+		if err != nil {
+			return b, fmt.Errorf("box: %w", err)
+		}
+		spec.ID = id
+		spec.Name = b.Name + "-" + id
+		if made != nil {
+			made(spec.Name)
+		}
+	}
+	return c.Ensure(ctx, spec)
+}
+
+// newBoxID is a process box's id: eight hex digits from crypto/rand.
+func newBoxID() (string, error) {
+	var id [4]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(id[:]), nil
+}
+
+// removeProcessBox removes the process box name, with its units,
+// sidecars and networks, as `dax box down` does. It has a deadline of
+// its own, since the relay's context may be done by now, and says what
+// it did, or why it could not.
+func removeProcessBox(c *box.Client, name string, say func(string)) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if err := c.Remove(ctx, name, false); err != nil {
+		say(fmt.Sprintf("box %s not removed: %v", name, err))
+		return
+	}
+	say(fmt.Sprintf("box %s removed", name))
 }
 
 // commandOf is r's MCP unit name's command.
@@ -168,8 +210,14 @@ func unitSpec(b box.Box, r box.Resolved, u box.Settings) (box.Spec, error) {
 	if err != nil {
 		return box.Spec{}, fmt.Errorf("box: this dax: %w", err)
 	}
+	// The unit's state is the project's, not the box's: a process box's
+	// units keep it across runs.
+	project := b.Project
+	if project == "" {
+		project = b.Name
+	}
 	return box.Spec{
-		Name: box.UnitName(b.Name, u.Unit), Of: b.Name, Unit: u.Unit, Dir: b.Dir,
+		Name: box.UnitName(b.Name, u.Unit), Of: b.Name, Unit: u.Unit, Dir: b.Dir, StateKey: box.UnitName(project, u.Unit),
 		Image: u.Image, Build: u.Build, Runtime: u.Runtime, Memory: u.Memory, CPUs: u.CPUs, Pids: u.Pids,
 		Files: u.Files, Secrets: u.Secrets, Decl: u.Decl,
 		Binary: bin, UID: os.Getuid(), GID: os.Getgid(),
@@ -397,7 +445,10 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 		}
 		return boxAdmin(ctx, c, proj, method, params)
 	}
-	return box.Relay(ctx, in, out, executor.CapabilityKey, func(ctx context.Context, req box.Request) (box.Hosted, error) {
+	// The process box this run makes, if its workspace says process: it is
+	// removed when the relay returns, whatever the relay returned.
+	var processBox string
+	relayed := box.Relay(ctx, in, out, executor.CapabilityKey, func(ctx context.Context, req box.Request) (box.Hosted, error) {
 		if refused != nil {
 			return box.Hosted{}, refused
 		}
@@ -416,7 +467,13 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 			say(fmt.Sprintf("checkout %s at %s: %s; head %s", box.Redact(proj.url), proj.dir, st.Note, short(st.Head)))
 			co = &box.CheckoutInfo{URL: box.Redact(proj.url), Ref: proj.ref, Head: st.Head}
 		}
-		b, err := ensureBox(ctx, c, proj.dir, r, say)
+		b, err := ensureBox(ctx, c, proj.dir, r, say, func(name string) {
+			// Until it is removed, a process box lasts this run, so a signal
+			// that would end the run (Ctrl-C to the group, the kill ladder)
+			// does not cut its removal short; the run ends when stdin closes.
+			processBox = name
+			signal.Ignore(os.Interrupt, syscall.SIGTERM)
+		})
 		if err != nil {
 			return box.Hosted{}, err
 		}
@@ -488,6 +545,10 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 		}
 		return hosted, nil
 	}, box.WithAdmin(admin))
+	if processBox != "" {
+		removeProcessBox(c, processBox, say)
+	}
+	return relayed
 }
 
 // boxProject is a box host's one project: a directory, and for a
@@ -566,12 +627,16 @@ func boxAdmin(ctx context.Context, c *box.Client, proj boxProject, method string
 			return nil, err
 		}
 		st.Box = b.Name
+		boxes, err := c.Boxes(ctx, b.Name)
+		if err != nil {
+			return nil, err
+		}
 		all, err := c.List(ctx)
 		if err != nil {
 			return nil, err
 		}
 		for _, i := range all {
-			if i.Name == b.Name || i.Of == b.Name {
+			if slices.Contains(boxes, i.Name) || slices.Contains(boxes, i.Of) {
 				st.Units = append(st.Units, boxStatusUnit{Name: i.Name, Unit: i.Unit, State: i.State, Runtime: i.Runtime, Files: i.Files, Internet: i.Internet, Image: i.Image})
 			}
 		}
@@ -597,10 +662,21 @@ func boxAdmin(ctx context.Context, c *box.Client, proj boxProject, method string
 			}
 			name = b.Name
 		}
-		if err := c.Remove(ctx, name, p.State); err != nil {
+		// The project's kept box and its process boxes, each removed; with
+		// none, Remove says there is no box.
+		names, err := c.Boxes(ctx, name)
+		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"removed": name, "state": p.State}, nil
+		if len(names) == 0 {
+			names = []string{name}
+		}
+		for _, n := range names {
+			if err := c.Remove(ctx, n, p.State); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"removed": strings.Join(names, ", "), "state": p.State}, nil
 	case box.MethodPull:
 		if missing {
 			return nil, fmt.Errorf("pull: %s is not there yet: no session has started in it", proj.dir)
@@ -809,7 +885,12 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			b, err := ensureBox(cmd.Context(), d.client, dir, r, func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) })
+			if r.Workspace.Lifetime == box.LifetimeProcess {
+				// A process box is removed when a serve run ends; `up` ends
+				// with its command printed, so it would leave one behind.
+				return errors.New("dax box up makes kept boxes only: this box host's workspace unit is process, which a session's run makes and removes; a kept box needs the unit's lifetime kept")
+			}
+			b, err := ensureBox(cmd.Context(), d.client, dir, r, func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) }, nil)
 			if err != nil {
 				return err
 			}

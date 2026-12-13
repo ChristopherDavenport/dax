@@ -5,6 +5,18 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: the box host unit's `lifetime`: `"process"` makes a workspace
+  unit's box for each `dax box serve` run, under a name with a random
+  id, removed when the run ends, and with internet off it has no network
+  at all; `"kept"` is the default and is unchanged.
+- Changed: a unit's state directories are keyed by the project's name,
+  not the container's, so a process box's units keep their state across
+  runs.
+- Changed: `dax box down` and `dax box status` include a project's
+  process boxes as well as its kept box.
+
 ## v0.0.74 - 2026-12-12
 
 - Fixed: `/model <entry>` and the served `model` command sent the

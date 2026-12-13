@@ -163,6 +163,7 @@ rule says otherwise.
 | `image`, `build` | the image, or `{"base": IMAGE, "run": [LINE, …]}`: built once (`FROM base` and a `RUN` per line) as `dax-unit/<unit>:<12 hex digits of the declaration's hash>`, and built again only when the declaration changes |
 | `runtime`, `memory`, `cpus`, `pids` | as the workspace's, within `limits`; an MCP unit's default is 1g, 1 CPU, 256 processes |
 | `files` | `"none"` (an MCP unit's default), or `{"project": "ro"\|"rw", "state": "rw"}`. The project is mounted at its own path; `state` is a directory the box host keeps for the unit, mounted at `/state` (`DAX_UNIT_STATE`), which outlives the container. The workspace has the project `rw` |
+| `lifetime` | `"kept"` (the default), or `"process"`, which a workspace unit only may say. A process box is made for each `dax box serve` run, named `<box>-<8 hex>`, and removed when the session's connection ends; with internet off it gets `--network none` (no network, no sidecar, no proxy). Its unit state is kept per project, so a unit's state outlives the run |
 | `internet`, `allow` | the unit's own, through a sidecar of its own on an internal network of its own |
 | `secrets` | MCP units only: `{"NAME": "env:VAR" \| "command:LINE" \| "file:/abs/path"}`, resolved on the box host when the unit's container is made |
 | `command` | MCP units only: the server's argv in its container |
