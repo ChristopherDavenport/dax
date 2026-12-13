@@ -44,8 +44,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -401,11 +399,6 @@ type Client struct {
 	// runFetch, when set, runs a fetch's download or ingest container with
 	// argv and returns its stdout in place of docker run; tests set it.
 	runFetch func(ctx context.Context, argv []string) ([]byte, error)
-	// dockerOK is set once checkDockerVersion found the docker server new
-	// enough, so each Client asks once; a refusal is asked again. It is a
-	// pointer, which a copy of the Client shares, and it is made by
-	// dockerFlag; a nil one is not yet made.
-	dockerOK *atomic.Bool
 }
 
 // Info is a box or a unit's container as List finds it: Unit is its
@@ -1250,29 +1243,11 @@ const isolatedGateway = "com.docker.network.bridge.gateway_mode_ipv4=isolated"
 // machine.
 const minGatewayDocker = 28
 
-// dockerFlagMu guards making a Client's dockerOK, once, under concurrent
-// checks.
-var dockerFlagMu sync.Mutex
-
-// dockerFlag is the Client's dockerOK, made on first use.
-func (c *Client) dockerFlag() *atomic.Bool {
-	dockerFlagMu.Lock()
-	defer dockerFlagMu.Unlock()
-	if c.dockerOK == nil {
-		c.dockerOK = new(atomic.Bool)
-	}
-	return c.dockerOK
-}
-
 // checkDockerVersion is an error unless the docker server is
-// minGatewayDocker or newer. A success is kept on the Client, so each
-// Client asks docker once; a refusal is asked again. A Client copied after
-// a success shares the answer, since the copy talks to the same docker.
+// minGatewayDocker or newer. It asks docker each time a network is made:
+// one call beside the network's own, and nothing kept on a Client that the
+// daemon copies while its fetches run.
 func (c *Client) checkDockerVersion(ctx context.Context) error {
-	ok := c.dockerFlag()
-	if ok.Load() {
-		return nil
-	}
 	out, err := c.Runner.Docker(ctx, "version", "-f", "{{.Server.Version}}")
 	if err != nil {
 		return fmt.Errorf("box: docker version: %w", err)
@@ -1283,7 +1258,6 @@ func (c *Client) checkDockerVersion(ctx context.Context) error {
 	if err != nil || n < minGatewayDocker {
 		return fmt.Errorf("box: docker server %q: Docker 28 or newer is needed, since an older one ignores gateway_mode_ipv4=isolated and a box's network would reach this machine's services", ver)
 	}
-	ok.Store(true)
 	return nil
 }
 

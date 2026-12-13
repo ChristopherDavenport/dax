@@ -223,10 +223,8 @@ func (w *snapWalk) walk(dir string, depth int) error {
 				}
 			} else if depth < maxSnapDepth && !slices.Contains(snapNeverDirs, e.Name()) {
 				// An ignored directory HEAD tracks nothing under: not entered, but
-				// named when a manifest lies directly in it.
-				if err := w.untracked(rel); err != nil {
-					return err
-				}
+				// named when a manifest lies in it or one level below.
+				w.untracked(rel)
 			}
 		case t.IsRegular():
 			if err := w.file(rel); err != nil {
@@ -239,39 +237,56 @@ func (w *snapWalk) walk(dir string, depth int) error {
 }
 
 // untracked checks a directory the walk does not enter because it is an
-// ignored name HEAD tracks nothing under. Only its direct entries are read:
-// each regular file among them, Lstat-ed, that a manifest pattern names and
-// the walk would have copied, puts rel in the snapshot's SkippedManifests (or
-// counts it in SkippedMore past maxSkippedManifests). Nothing is copied, no
-// link is followed and no directory below rel is entered.
-func (w *snapWalk) untracked(rel string) error {
-	ents, err := fs.ReadDir(w.fsys, rel)
-	if err != nil {
-		return fmt.Errorf("the clone's %s: %w", rel, err)
-	}
-	for _, e := range ents {
-		if !e.Type().IsRegular() {
-			continue
-		}
-		child := path.Join(rel, e.Name())
-		if w.skip[child] || !slices.ContainsFunc(w.f.Manifests, func(p string) bool { return MatchManifest(p, child) }) {
-			continue
-		}
-		fi, err := w.r.Lstat(child)
-		if err != nil {
-			return fmt.Errorf("%s: %w", child, err)
-		}
-		if !fi.Mode().IsRegular() {
-			continue
-		}
+// ignored name HEAD tracks nothing under, and names it in the snapshot's
+// SkippedManifests (or counts it in SkippedMore past maxSkippedManifests)
+// when a regular file that a manifest pattern names lies in it or in one of
+// its direct subdirectories (vendor/newpkg/package.json, say). Nothing is
+// copied, no link is followed and nothing deeper is entered. It only makes a
+// notice, so what it cannot read (a directory a build is writing) is passed
+// over rather than failing the snapshot.
+func (w *snapWalk) untracked(rel string) {
+	if w.holdsManifest(rel, 1) {
 		if len(w.snap.SkippedManifests) < maxSkippedManifests {
 			w.snap.SkippedManifests = append(w.snap.SkippedManifests, rel)
 		} else {
 			w.snap.SkippedMore++
 		}
-		return nil
 	}
-	return nil
+}
+
+// untrackedSubdirs bounds how many subdirectories of a skipped directory
+// untracked looks in, so a build directory of thousands costs little.
+const untrackedSubdirs = 256
+
+// holdsManifest reports whether a regular file a manifest pattern names lies
+// in dir, or, with depth 1, in one of dir's direct subdirectories (at most
+// untrackedSubdirs of them). Entries that cannot be read are passed over.
+func (w *snapWalk) holdsManifest(dir string, depth int) bool {
+	ents, err := fs.ReadDir(w.fsys, dir)
+	if err != nil {
+		return false
+	}
+	var subdirs []string
+	for _, e := range ents {
+		child := path.Join(dir, e.Name())
+		switch {
+		case e.IsDir() && depth > 0 && len(subdirs) < untrackedSubdirs:
+			subdirs = append(subdirs, child)
+		case e.Type().IsRegular():
+			if w.skip[child] || !slices.ContainsFunc(w.f.Manifests, func(p string) bool { return MatchManifest(p, child) }) {
+				continue
+			}
+			if fi, err := w.r.Lstat(child); err == nil && fi.Mode().IsRegular() {
+				return true
+			}
+		}
+	}
+	for _, d := range subdirs {
+		if w.holdsManifest(d, depth-1) {
+			return true
+		}
+	}
+	return false
 }
 
 // file takes one regular file the walk met. A manifest is copied into the

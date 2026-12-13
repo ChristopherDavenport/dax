@@ -86,9 +86,9 @@ func TestInternalNetworkChecksTheDockerVersion(t *testing.T) {
 	}
 }
 
-// TestCheckDockerVersionRunsOncePerClient: a Client that has seen a docker of
-// 28 or newer asks for its version once, however many networks it makes.
-func TestCheckDockerVersionRunsOncePerClient(t *testing.T) {
+// TestCheckDockerVersionRunsPerNetwork: each network made asks docker for its
+// version first; nothing is kept on the Client.
+func TestCheckDockerVersionRunsPerNetwork(t *testing.T) {
 	f := &fake{answers: map[string][]answer{"network inspect": {{out: "172.30.0.0/16 \n"}}}}
 	c := &Client{Runner: f}
 	for range 2 {
@@ -96,8 +96,8 @@ func TestCheckDockerVersionRunsOncePerClient(t *testing.T) {
 			t.Fatalf("internalNetwork: %v", err)
 		}
 	}
-	if got := filterVerb(f.calls, "version"); len(got) != 1 {
-		t.Errorf("version calls = %q, want one", got)
+	if got := filterVerb(f.calls, "version"); len(got) != 2 {
+		t.Errorf("version calls = %q, want one per network", got)
 	}
 	if got := filterVerb(f.calls, "network create"); len(got) != 4 {
 		t.Errorf("network creates = %d, want two per network", len(got))

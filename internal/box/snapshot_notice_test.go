@@ -49,9 +49,10 @@ func TestSnapshotSkippedManifests(t *testing.T) {
 			f:     npmManifests,
 		},
 		{
-			name:  "a manifest only deeper in an untracked directory is not named",
-			files: map[string]string{"build/sub/package.json": "{}\n"},
+			name:  "a manifest one level below an untracked directory names it",
+			files: map[string]string{"vendor/newpkg/package.json": "{}\n"},
 			f:     npmManifests,
+			want:  []string{"vendor"},
 		},
 		{
 			name:  "node_modules is never named, even with a manifest in it",
@@ -82,8 +83,8 @@ func TestSnapshotSkippedManifests(t *testing.T) {
 			want:  []string{"app/vendor"},
 		},
 		{
-			name:  "a manifest two levels down in an untracked directory is not named",
-			files: map[string]string{"app/vendor/lib/package.json": "{}\n"},
+			name:  "a manifest three levels down in an untracked directory is not named",
+			files: map[string]string{"app/vendor/lib/x/package.json": "{}\n"},
 			f:     npmManifests,
 		},
 	} {
@@ -116,6 +117,29 @@ func TestSnapshotSkippedManifestsBound(t *testing.T) {
 	}
 	if !slices.Equal(snap.SkippedManifests, want) || snap.SkippedMore != 5 {
 		t.Errorf("SkippedManifests = %v, SkippedMore = %d; want the first %d and 5 more", snap.SkippedManifests, snap.SkippedMore, maxSkippedManifests)
+	}
+}
+
+// TestSnapshotSkippedUnreadable: a skipped directory that cannot be read only
+// goes unnamed; the notice never fails the snapshot.
+func TestSnapshotSkippedUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory of mode 000")
+	}
+	root := writeTree(t, map[string]string{"build/package.json": "{}\n", "package.json": "{}\n"})
+	if err := os.Chmod(filepath.Join(root, "build"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "build"), 0o755) })
+	snap, err := Snapshot(root, ".", npmManifests, t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if len(snap.SkippedManifests) != 0 {
+		t.Errorf("SkippedManifests = %v, want none for an unreadable directory", snap.SkippedManifests)
+	}
+	if _, ok := snap.Files["package.json"]; !ok {
+		t.Errorf("copied %v, want package.json", snap.Files)
 	}
 }
 
