@@ -466,7 +466,7 @@ func TestRunOnHost(t *testing.T) {
 	}
 }
 
-func TestWithin(t *testing.T) {
+func TestAtOrWithin(t *testing.T) {
 	for _, tc := range []struct {
 		parent, p string
 		want      bool
@@ -479,8 +479,8 @@ func TestWithin(t *testing.T) {
 		{"/a/b", "/a", false},
 		{"/a/b", "/a/b/../c", false},
 	} {
-		if got := within(tc.parent, tc.p); got != tc.want {
-			t.Errorf("within(%q, %q) = %v, want %v", tc.parent, tc.p, got, tc.want)
+		if got := atOrWithin(tc.parent, tc.p); got != tc.want {
+			t.Errorf("atOrWithin(%q, %q) = %v, want %v", tc.parent, tc.p, got, tc.want)
 		}
 	}
 }

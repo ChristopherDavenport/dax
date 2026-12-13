@@ -419,14 +419,14 @@ func CheckCache(c ResolvedCache, home string, forbidden []string) error {
 		}
 		path := filepath.Clean(p.path)
 		where := fmt.Sprintf("cache %q %s %q", c.Name, p.field, path)
-		if within(path, home) {
+		if atOrWithin(path, home) {
 			return fmt.Errorf("%s: it is the home directory or one of its ancestors", where)
 		}
 		for _, f := range forbidden {
 			if f == "" {
 				continue
 			}
-			if within(f, path) || within(path, f) {
+			if atOrWithin(f, path) || atOrWithin(path, f) {
 				return fmt.Errorf("%s: it is, holds or lies in %q, the project or a repository's git directory", where, f)
 			}
 		}
@@ -446,9 +446,9 @@ func CheckCache(c ResolvedCache, home string, forbidden []string) error {
 	return nil
 }
 
-// within reports whether p is parent or lies inside it, comparing whole path
+// atOrWithin reports whether p is parent or lies inside it, comparing whole path
 // elements: /a/bc is not within /a/b.
-func within(parent, p string) bool {
+func atOrWithin(parent, p string) bool {
 	rel, err := filepath.Rel(parent, p)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
