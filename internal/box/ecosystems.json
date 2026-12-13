@@ -1,0 +1,76 @@
+{
+  "ecosystems": {
+    "go": {
+      "detect": ["go.mod", "go.work"],
+      "caches": [
+        { "name": "mod", "dir": ["go", "env", "GOMODCACHE"], "env": "GOMODCACHE", "read_root": true },
+        { "name": "build", "dir": ["go", "env", "GOCACHE"], "env": "GOCACHE" }
+      ],
+      "env": { "GOPROXY": "off", "GOSUMDB": "off", "GOTOOLCHAIN": "local" },
+      "version": ["go", "env", "GOVERSION"],
+      "pins": [{ "file": "go.mod", "match": "(?m)^toolchain\\s+go(\\S+)" }]
+    },
+    "npm": {
+      "detect": ["package.json"],
+      "caches": [
+        { "name": "cache", "dir": ["npm", "config", "get", "cache"], "env": "npm_config_cache" }
+      ],
+      "env": { "npm_config_offline": "true", "npm_config_update_notifier": "false" },
+      "version": ["node", "--version"],
+      "pins": [
+        { "file": ".nvmrc", "match": "^\\s*v?(\\S+)" },
+        { "file": ".node-version", "match": "^\\s*v?(\\S+)" }
+      ]
+    },
+    "pnpm": {
+      "detect": ["pnpm-lock.yaml", "pnpm-workspace.yaml"],
+      "caches": [
+        { "name": "store", "dir": ["pnpm", "store", "path"], "env": "npm_config_store_dir" }
+      ],
+      "env": { "npm_config_offline": "true" },
+      "version": ["pnpm", "--version"],
+      "pins": [
+        { "file": "package.json", "match": "\"packageManager\"\\s*:\\s*\"pnpm@([^\"+]+)" }
+      ]
+    },
+    "cargo": {
+      "detect": ["Cargo.toml"],
+      "caches": [
+        {
+          "name": "registry",
+          "dir": ["sh", "-c", "echo \"${CARGO_HOME:-$HOME/.cargo}/registry\""],
+          "at": "/home/dax/.cargo/registry",
+          "replace": ["index/**"],
+          "read_root": true
+        },
+        {
+          "name": "git",
+          "dir": ["sh", "-c", "echo \"${CARGO_HOME:-$HOME/.cargo}/git\""],
+          "at": "/home/dax/.cargo/git"
+        }
+      ],
+      "env": { "CARGO_HOME": "/home/dax/.cargo", "CARGO_NET_OFFLINE": "true" },
+      "version": ["rustc", "--version"],
+      "pins": [
+        { "file": "rust-toolchain.toml", "match": "channel\\s*=\\s*\"([^\"]+)\"" },
+        { "file": "rust-toolchain", "match": "^\\s*(\\S+)" }
+      ]
+    },
+    "uv": {
+      "detect": ["pyproject.toml", "uv.lock"],
+      "caches": [
+        { "name": "cache", "dir": ["uv", "cache", "dir"], "env": "UV_CACHE_DIR", "replace": ["simple-v*/**"] },
+        { "name": "python", "dir": ["uv", "python", "dir"], "env": "UV_PYTHON_INSTALL_DIR" }
+      ],
+      "env": { "UV_OFFLINE": "1", "UV_PYTHON_DOWNLOADS": "never", "UV_LINK_MODE": "copy" },
+      "version": ["uv", "--version"],
+      "pins": [
+        {
+          "file": ".python-version",
+          "match": "^\\s*(\\S+)",
+          "version": ["uv", "python", "list", "--only-installed"]
+        }
+      ]
+    }
+  }
+}
