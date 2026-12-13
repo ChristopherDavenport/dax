@@ -4,9 +4,10 @@ package box
 // memory are committed in the live box; the box is removed; branch-back runs
 // in a throwaway container with no network, the box's image, runtime and
 // mounts; and each bundle it made is fetched into its repository on the
-// host. Only when every fetch worked are the overlays, the pins, the clones
-// and the manifest removed. Any other failure keeps all of it, so a later
-// sweep runs the same path again: that is the recovery.
+// host. What the box wrote outside every repository is listed, as discarded.
+// Only when every fetch worked are the overlays, the pins, the clones and the
+// manifest removed. Any other failure keeps all of it, so a later sweep runs
+// the same path again: that is the recovery.
 
 import (
 	"context"
@@ -26,6 +27,10 @@ import (
 // maxGitdir is the most a gitdir file is read for: a worktree's gitdir holds
 // one path and a newline.
 const maxGitdir = 4 << 10
+
+// MaxDiscarded is the most discarded paths a finish lists. A finish that
+// discards more says how many in DiscardedTotal.
+const MaxDiscarded = 200
 
 // memoryPrefixes are the paths a box keeps in its memory: its /tmp and its
 // home. A worktree there ends with the box unless it is committed first.
@@ -50,36 +55,51 @@ func afterRemove(err error) error {
 	return afterRemoveError{err}
 }
 
+// Finished is what FinishClones did for a clone box. Brought holds each
+// branch each fetched bundle gave, and Branches holds those and the lines
+// that go with them, each as "<repo> → <line>": a brought branch, a "lost: "
+// entry for a worktree that was in the box's memory and is lost, and a
+// "discarded: could not list: " entry when the outside paths could not be
+// listed. Discarded is the paths the box wrote outside every repository,
+// which the finish discarded, the first MaxDiscarded of them, and
+// DiscardedTotal counts all of them.
+type Finished struct {
+	Brought        []Brought
+	Branches       []string
+	Discarded      []string
+	DiscardedTotal int
+}
+
 // FinishClones finishes the clone box name, whose state directory is stateDir,
 // as the package comment describes. With no manifest there it is no clone box,
 // and this is Remove. live says the box is running, so its memory worktrees
-// are committed; when it is not, they are lost, and branches says so with a
-// "lost: " entry. brought holds each branch each fetched bundle gave, and
-// branches holds those and the "lost: " entries, each as "<repo> → <line>"
-// (the line of a brought branch, or the lost worktree). The box's removal
-// failing is returned as it is; a failure after the removal is an
-// afterRemoveError, so the caller knows the box is gone.
-func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live bool) (brought []Brought, branches []string, err error) {
+// are committed; when it is not, they are lost, and Branches says so with a
+// "lost: " entry. The box's removal failing is returned as it is; a failure
+// after the removal is an afterRemoveError, so the caller knows the box is
+// gone. A listing of the discarded paths that fails is not a failure: it is a
+// line in Branches.
+func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live bool) (fin Finished, err error) {
 	m, err := ReadManifest(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, c.Remove(ctx, name, false)
+		return Finished{}, c.Remove(ctx, name, false)
 	}
 	if err != nil {
-		return nil, nil, err
+		return Finished{}, err
 	}
 	id := name[strings.LastIndex(name, "-")+1:]
 	if !processID.MatchString(id) {
-		return nil, nil, fmt.Errorf("box %s: its id is not eight hex digits", name)
+		return Finished{}, fmt.Errorf("box %s: its id is not eight hex digits", name)
 	}
 	if m.Runtime == "" || m.Binary == "" || m.Image == "" {
-		return nil, nil, fmt.Errorf("box %s: its manifest does not say how the box ran", name)
+		return Finished{}, fmt.Errorf("box %s: its manifest does not say how the box ran", name)
 	}
 
 	// The worktrees in the box's memory, committed while it runs.
+	var branches []string
 	for _, rc := range m.Repos {
 		wts, err := memoryWorktrees(rc.Clone)
 		if err != nil {
-			return nil, nil, fmt.Errorf("box %s: %w", name, err)
+			return Finished{}, fmt.Errorf("box %s: %w", name, err)
 		}
 		for _, wt := range wts {
 			if !inMemory(wt) {
@@ -90,44 +110,47 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 				continue
 			}
 			if err := c.commitMemory(ctx, name, m.UID, m.GID, wt); err != nil {
-				return nil, nil, err
+				return Finished{}, err
 			}
 		}
 	}
 
 	if err := c.Remove(ctx, name, false); err != nil && !errors.Is(err, ErrNoBox) {
-		return nil, branches, err
+		return Finished{Branches: branches}, err
 	}
 
 	// Branch-back in a throwaway container, with the manifest it reads copied
 	// beside the bundles it writes.
 	out := filepath.Join(stateDir, "back")
 	if err := os.RemoveAll(out); err != nil {
-		return nil, branches, afterRemove(err)
+		return Finished{Branches: branches}, afterRemove(err)
 	}
 	if err := os.MkdirAll(out, 0o700); err != nil {
-		return nil, branches, afterRemove(err)
+		return Finished{Branches: branches}, afterRemove(err)
 	}
 	if err := copyFile(filepath.Join(stateDir, "manifest.json"), filepath.Join(out, "manifest.json"), 0o600); err != nil {
-		return nil, branches, afterRemove(err)
+		return Finished{Branches: branches}, afterRemove(err)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, backTimeout)
 	err = c.backContainer(runCtx, backArgv(name, m, out))
 	cancel()
 	if err != nil {
-		return nil, branches, afterRemove(fmt.Errorf("box %s: branch-back: %w", name, err))
+		return Finished{Branches: branches}, afterRemove(fmt.Errorf("box %s: branch-back: %w", name, err))
 	}
 	results, err := readBackResults(out)
 	if err != nil {
-		return nil, branches, afterRemove(fmt.Errorf("box %s: branch-back: %w", name, err))
+		return Finished{Branches: branches}, afterRemove(fmt.Errorf("box %s: branch-back: %w", name, err))
 	}
 	if len(results) != len(m.Repos) {
-		return nil, branches, afterRemove(fmt.Errorf("box %s: branch-back gave %d results for %d repositories", name, len(results), len(m.Repos)))
+		return Finished{Branches: branches}, afterRemove(fmt.Errorf("box %s: branch-back gave %d results for %d repositories", name, len(results), len(m.Repos)))
 	}
 
 	// Each bundle is fetched into its repository; a failure keeps everything,
 	// and the fetches that worked are branches already.
-	var errs []error
+	var (
+		brought []Brought
+		errs    []error
+	)
 	for i, res := range results {
 		if res.Bundle == "" {
 			continue
@@ -148,21 +171,34 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 		}
 	}
 	if len(errs) > 0 {
-		return brought, branches, afterRemove(errors.Join(errs...))
+		return Finished{Brought: brought, Branches: branches}, afterRemove(errors.Join(errs...))
+	}
+	fin = Finished{Brought: brought, Branches: branches}
+
+	// What the box wrote outside every repository is in the outside overlay's
+	// upper directory, and goes with the overlay: it is listed before that
+	// goes. A listing that fails is said in the branches, and not listed.
+	if m.OutsideUpper != "" {
+		paths, total, err := Discarded(m.OutsideUpper, m.Project, MaxDiscarded)
+		if err != nil {
+			fin.Branches = append(fin.Branches, "discarded: could not list: "+err.Error())
+		} else {
+			fin.Discarded, fin.DiscardedTotal = paths, total
+		}
 	}
 
 	// Everything fetched: the overlays and pins go first, then the manifest,
 	// so a failure before it leaves the sweep its retry, and the clones after.
 	if err := c.RemoveOverlays(ctx, name, m.Image, filepath.Join(stateDir, "overlays")); err != nil {
-		return brought, branches, afterRemove(err)
+		return fin, afterRemove(err)
 	}
 	for _, rc := range m.Repos {
 		if err := Unpin(ctx, rc.Path, name); err != nil {
-			return brought, branches, afterRemove(err)
+			return fin, afterRemove(err)
 		}
 	}
 	if err := os.Remove(filepath.Join(stateDir, "manifest.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return brought, branches, afterRemove(err)
+		return fin, afterRemove(err)
 	}
 	var left []error
 	if err := os.RemoveAll(out); err != nil {
@@ -176,7 +212,7 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 	if err := os.RemoveAll(filepath.Join(stateDir, "clones")); err != nil {
 		left = append(left, err)
 	}
-	return brought, branches, afterRemove(errors.Join(left...))
+	return fin, afterRemove(errors.Join(left...))
 }
 
 // backContainer runs argv as the throwaway container: through the test's

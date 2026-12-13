@@ -146,9 +146,11 @@ func finishBox(ex *agent.Executor, sess *agent.Session, name string) {
 	}
 	sess.RecordBox(ctx, res)
 	var r struct {
-		Box      string   `json:"box"`
-		Branches []string `json:"branches"`
-		Error    string   `json:"error"`
+		Box            string   `json:"box"`
+		Branches       []string `json:"branches"`
+		Error          string   `json:"error"`
+		Discarded      []string `json:"discarded"`
+		DiscardedTotal int      `json:"discarded_total"`
 	}
 	if err := json.Unmarshal(res, &r); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: box: finishing: the result: %v\n", name, err)
@@ -164,6 +166,31 @@ func finishBox(ex *agent.Executor, sess *agent.Session, name string) {
 	for _, b := range r.Branches {
 		fmt.Fprintln(os.Stderr, name+": box: "+strings.TrimPrefix(b, "lost: "))
 	}
+	if r.DiscardedTotal > 0 {
+		fmt.Fprintln(os.Stderr, name+": box: "+discardedLine(r.Discarded, r.DiscardedTotal))
+	}
+}
+
+// discardedLine says what a finish discarded, for the session's last lines:
+// the count of paths the box wrote outside every repository, then the first
+// five of paths, comma separated, and how many more there are. total is the
+// count of all of them, which may be more than paths holds. It is "" when
+// total is 0.
+func discardedLine(paths []string, total int) string {
+	if total == 0 {
+		return ""
+	}
+	const shown = 5
+	list := paths[:min(shown, len(paths))]
+	noun, verb := "paths", "were"
+	if total == 1 {
+		noun, verb = "path", "was"
+	}
+	line := fmt.Sprintf("%d %s outside any repository %s discarded: %s", total, noun, verb, strings.Join(list, ", "))
+	if more := total - len(list); more > 0 {
+		line += fmt.Sprintf(", and %d more", more)
+	}
+	return line
 }
 
 // finishBoxQuietly finishes ex's process box when nothing has: a way out

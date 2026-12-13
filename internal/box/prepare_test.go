@@ -255,6 +255,17 @@ func TestPrepareCloneTree(t *testing.T) {
 					{Source: filepath.Join(root, "b", ".git", "objects"), Target: ObjectsMount + "/1", ReadOnly: true},
 				}
 			},
+			// The outside overlay's upper directory and the project are in the
+			// manifest, for finish to list what the box wrote outside.
+			check: func(t *testing.T, root, state string) {
+				m, err := ReadManifest(state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := filepath.Join(state, "overlays", "0", "upper"); m.OutsideUpper != want || m.Project != root {
+					t.Errorf("manifest outside upper %q, project %q; want %q and %q", m.OutsideUpper, m.Project, want, root)
+				}
+			},
 		},
 		{
 			name: "a linked worktree inside the project shares its object directory",

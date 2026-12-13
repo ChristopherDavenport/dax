@@ -185,7 +185,12 @@ type Result struct {
 	// Brought is the branches the finish brought back, as structured
 	// values; Branches says the same as lines, with the lost worktrees.
 	Brought []Brought `json:"brought,omitempty"`
-	Error   string    `json:"error,omitempty"`
+	// Discarded is the paths the box wrote outside every repository, which
+	// the finish discarded (the first MaxDiscarded); DiscardedTotal counts
+	// them all.
+	Discarded      []string `json:"discarded,omitempty"`
+	DiscardedTotal int      `json:"discarded_total,omitempty"`
+	Error          string   `json:"error,omitempty"`
 }
 
 // stateRoot is where process boxes' state directories are kept: StateRoot
@@ -743,8 +748,9 @@ func (o *owner) finish(req *finishReq) {
 	o.ln.Close()
 	os.Remove(filepath.Join(o.dir, sockName))
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	brought, branches, err := o.c.FinishClones(ctx, o.d.Name, o.dir, true)
+	fin, err := o.c.FinishClones(ctx, o.d.Name, o.dir, true)
 	cancel()
+	branches := fin.Branches
 	if branches == nil {
 		branches = []string{}
 	}
@@ -752,7 +758,8 @@ func (o *owner) finish(req *finishReq) {
 	// clean-up) leaves the box removed: the error says what is kept.
 	var after afterRemoveError
 	removed := err == nil || errors.Is(err, ErrNoBox) || errors.As(err, &after)
-	res := Result{Box: o.d.Name, Finished: time.Now().UTC().Format(time.RFC3339), Removed: removed, Branches: branches, Brought: brought}
+	res := Result{Box: o.d.Name, Finished: time.Now().UTC().Format(time.RFC3339), Removed: removed, Branches: branches,
+		Brought: fin.Brought, Discarded: fin.Discarded, DiscardedTotal: fin.DiscardedTotal}
 	if err != nil && !errors.Is(err, ErrNoBox) {
 		res.Error = err.Error()
 	}
@@ -818,9 +825,9 @@ func (o *owner) sweepOne(dir string) {
 	// The directory stays when the finish fails, so the next sweep runs it
 	// again; the clones and the manifest are in it until the finish succeeds.
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	_, branches, err := o.c.FinishClones(ctx, name, dir, false)
+	fin, err := o.c.FinishClones(ctx, name, dir, false)
 	cancel()
-	for _, b := range branches {
+	for _, b := range fin.Branches {
 		o.log("sweep %s: %s", name, b)
 	}
 	if err != nil && !errors.Is(err, ErrNoBox) {

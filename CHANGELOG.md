@@ -7,6 +7,10 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: a clone box's finish lists the files it wrote outside every
+  repository (in a project that is not a repository itself), which are
+  discarded with the overlay: the session's last lines say how many and
+  name the first five.
 - Added: the box host config's `ecosystems` describes each language's
   caches, offline variables, version and pins as data, with go, npm, pnpm,
   cargo and uv shipped.

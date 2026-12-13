@@ -78,15 +78,22 @@ type Manifest struct {
 	Image   string      `json:"image,omitempty"`
 	Repos   []RepoClone `json:"repos"` // every clone, in clone order
 	Volumes []string    `json:"volumes,omitempty"`
+	// Project is the directory the box was made for, on the host: the outside
+	// overlay's lower directory, and the directory finish lists what the box
+	// wrote outside every repository against.
+	Project string `json:"project,omitempty"`
 	// Outside is the outside overlay's volume, "" when the project is a
-	// repository itself; ReadOnly is the read-only binds, by path.
-	Outside  string   `json:"outside,omitempty"`
-	ReadOnly []string `json:"read_only,omitempty"`
-	Runtime  string   `json:"runtime,omitempty"` // the OCI runtime the box runs with
-	UID      int      `json:"uid"`               // the user the box's processes run as
-	GID      int      `json:"gid"`
-	Binary   string   `json:"binary,omitempty"` // the host path of the dax binary the box mounts
-	Mounts   []Mount  `json:"mounts,omitempty"` // the box's mounts, in order
+	// repository itself; OutsideUpper is that overlay's upper directory on the
+	// host, where what the box wrote outside every repository is kept until
+	// finish discards it. ReadOnly is the read-only binds, by path.
+	Outside      string   `json:"outside,omitempty"`
+	OutsideUpper string   `json:"outside_upper,omitempty"`
+	ReadOnly     []string `json:"read_only,omitempty"`
+	Runtime      string   `json:"runtime,omitempty"` // the OCI runtime the box runs with
+	UID          int      `json:"uid"`               // the user the box's processes run as
+	GID          int      `json:"gid"`
+	Binary       string   `json:"binary,omitempty"` // the host path of the dax binary the box mounts
+	Mounts       []Mount  `json:"mounts,omitempty"` // the box's mounts, in order
 }
 
 // WriteManifest writes m to dir/manifest.json, atomically, with mode 0600.

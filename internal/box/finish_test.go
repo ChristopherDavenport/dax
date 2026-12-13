@@ -32,13 +32,21 @@ type cloneBox struct {
 func newCloneBox(t *testing.T) cloneBox {
 	t.Helper()
 	top, sub := cloneProject(t)
+	return prepareCloneBox(t, top, sub)
+}
+
+// prepareCloneBox makes the clone box of the project started at dir, whose
+// repository top is top: PrepareClone, then the manifest's runtime and the
+// rest, as newCloneBox describes.
+func prepareCloneBox(t *testing.T, top, dir string) cloneBox {
+	t.Helper()
 	stateDir := filepath.Join(t.TempDir(), "state")
 	f := &fake{answers: map[string][]answer{
 		"info":      {{out: rootful}},
 		"volume ls": {{out: finishBoxName + "-ov-0\n"}},
 	}}
 	c := &Client{Runner: f}
-	p, err := c.PrepareClone(context.Background(), finishBoxName, sub, stateDir, "golang:1.26-bookworm", nil)
+	p, err := c.PrepareClone(context.Background(), finishBoxName, dir, stateDir, "golang:1.26-bookworm", nil)
 	if err != nil {
 		t.Fatalf("PrepareClone: %v", err)
 	}
@@ -163,15 +171,15 @@ func TestFinishClonesWithoutAManifest(t *testing.T) {
 			want := &fake{answers: tc.answers()}
 			wantErr := (&Client{Runner: want}).Remove(ctx, name, false)
 			f := &fake{answers: tc.answers()}
-			_, branches, err := (&Client{Runner: f}).FinishClones(ctx, name, t.TempDir(), true)
+			fin, err := (&Client{Runner: f}).FinishClones(ctx, name, t.TempDir(), true)
 			if (err == nil) != (wantErr == nil) || (err != nil && err.Error() != wantErr.Error()) {
 				t.Errorf("FinishClones error = %v, want Remove's %v", err, wantErr)
 			}
 			if !slices.Equal(f.verbs(), want.verbs()) {
 				t.Errorf("docker calls = %q, want Remove's %q", f.verbs(), want.verbs())
 			}
-			if branches != nil {
-				t.Errorf("branches = %q, want none", branches)
+			if fin.Branches != nil || fin.Brought != nil || fin.Discarded != nil || fin.DiscardedTotal != 0 {
+				t.Errorf("finished %+v, want nothing", fin)
 			}
 		})
 	}
@@ -183,17 +191,17 @@ func TestFinishClonesBringsTheWorkBack(t *testing.T) {
 	b := newCloneBox(t)
 	agentWork(t, b.m.Repos[0])
 	b.c.runBack = b.backInProcess(t, finishBoxName, false)
-	brought, branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
+	fin, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
 	if err != nil {
 		t.Fatalf("FinishClones: %v", err)
 	}
 	want := []string{b.top + " → dax/1a2b3c4d/main (2 commits)"}
-	if !slices.Equal(branches, want) {
-		t.Errorf("branches = %q, want %q", branches, want)
+	if !slices.Equal(fin.Branches, want) {
+		t.Errorf("branches = %q, want %q", fin.Branches, want)
 	}
 	wantBrought := []Brought{{Repo: b.top, Branch: "dax/1a2b3c4d/main", Commits: 2}}
-	if !slices.Equal(brought, wantBrought) {
-		t.Errorf("brought = %+v, want %+v", brought, wantBrought)
+	if !slices.Equal(fin.Brought, wantBrought) {
+		t.Errorf("brought = %+v, want %+v", fin.Brought, wantBrought)
 	}
 	if _, ok := backBranches(t, b.top)["dax/1a2b3c4d/main"]; !ok {
 		t.Errorf("the repository has no dax/1a2b3c4d/main: %v", backBranches(t, b.top))
@@ -242,7 +250,7 @@ func TestFinishClonesKeepsEverythingOnAFailure(t *testing.T) {
 				}
 				return b.backInProcess(t, finishBoxName, tc.corrupt)(ctx, argv)
 			}
-			_, branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
+			fin, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
 			if err == nil {
 				t.Fatal("FinishClones: no error")
 			}
@@ -250,8 +258,8 @@ func TestFinishClonesKeepsEverythingOnAFailure(t *testing.T) {
 			if !errors.As(err, &after) {
 				t.Errorf("the error %v does not say the box was removed", err)
 			}
-			if len(branches) != 0 {
-				t.Errorf("branches = %q, want none", branches)
+			if len(fin.Branches) != 0 {
+				t.Errorf("branches = %q, want none", fin.Branches)
 			}
 			for _, p := range []string{filepath.Join(b.stateDir, "clones", "0"), filepath.Join(b.stateDir, "manifest.json"), filepath.Join(b.stateDir, "overlays")} {
 				if _, err := os.Stat(p); err != nil {
@@ -306,12 +314,12 @@ func TestFinishClonesMemoryWorktrees(t *testing.T) {
 				t.Fatal(err)
 			}
 			b.c.runBack = nothingBack(t, b.top, filepath.Join(b.stateDir, "back"))
-			_, branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, tc.live)
+			fin, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, tc.live)
 			if err != nil {
 				t.Fatalf("FinishClones: %v", err)
 			}
-			if !slices.Equal(branches, tc.want) {
-				t.Errorf("branches = %q, want %q", branches, tc.want)
+			if !slices.Equal(fin.Branches, tc.want) {
+				t.Errorf("branches = %q, want %q", fin.Branches, tc.want)
 			}
 			// Each committed worktree gets an add and a commit, in that order.
 			var got []string
@@ -333,6 +341,79 @@ func TestFinishClonesMemoryWorktrees(t *testing.T) {
 			}
 			if adds := b.f.call("exec"); len(tc.execs) > 0 && (adds == nil || adds[len(adds)-2] != "add") {
 				t.Errorf("the first exec call is %q, want git add", adds)
+			}
+		})
+	}
+}
+
+// TestFinishClonesListsWhatTheBoxWroteOutside is what a box wrote outside
+// every repository. A folder that is not a repository has an outside overlay,
+// whose upper directory finish lists before it goes; a repository has none.
+// An upper directory that cannot be listed is a line in the branches, not a
+// failure.
+func TestFinishClonesListsWhatTheBoxWroteOutside(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		folder bool                             // the project is a folder over a repository
+		write  func(t *testing.T, upper string) // what the box wrote outside, nil for none
+		want   []string                         // the discarded paths
+		total  int
+		line   string // a prefix of a line the branches hold, when there is one
+	}{
+		{
+			name:   "a folder: a new file and a new directory are listed",
+			folder: true,
+			write: func(t *testing.T, upper string) {
+				writeFile(t, upper, "scratch.txt", "x")
+				writeFile(t, upper, "newdir/x.txt", "x")
+				writeFile(t, upper, "newdir/y.txt", "x")
+			},
+			want:  []string{"newdir/", "scratch.txt"},
+			total: 2,
+		},
+		{
+			name:   "a folder whose upper cannot be listed says so, and is not a failure",
+			folder: true,
+			write: func(t *testing.T, upper string) {
+				if err := os.RemoveAll(upper); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Dir(upper), filepath.Base(upper), "not a directory")
+			},
+			line: "discarded: could not list: ",
+		},
+		{name: "a repository has no outside overlay, so nothing is listed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b cloneBox
+			if tc.folder {
+				gitEnv(t)
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				newRepo(t, filepath.Join(root, "a"))
+				writeFile(t, root, "notes.txt", "x")
+				b = prepareCloneBox(t, root, root)
+			} else {
+				b = newCloneBox(t)
+			}
+			if tc.write != nil {
+				tc.write(t, b.m.OutsideUpper)
+			}
+			b.c.runBack = nothingBack(t, b.top, filepath.Join(b.stateDir, "back"))
+			fin, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
+			if err != nil {
+				t.Fatalf("FinishClones: %v", err)
+			}
+			if !slices.Equal(fin.Discarded, tc.want) || fin.DiscardedTotal != tc.total {
+				t.Errorf("Discarded = %q, %d; want %q, %d", fin.Discarded, fin.DiscardedTotal, tc.want, tc.total)
+			}
+			if tc.line != "" && !slices.ContainsFunc(fin.Branches, func(s string) bool { return strings.HasPrefix(s, tc.line) }) {
+				t.Errorf("branches = %q, want a line starting %q", fin.Branches, tc.line)
+			}
+			if tc.line == "" && len(fin.Branches) != 0 {
+				t.Errorf("branches = %q, want none", fin.Branches)
 			}
 		})
 	}

@@ -94,6 +94,7 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 		cloned   []string    // the path of each clone's repository, parallel to clones
 		volumes  []string    // the overlay volumes, the outside one first
 		outside  string      // the outside overlay's volume, "" when there is none
+		upper    string      // the outside overlay's upper directory on the host, "" when there is none
 		first    []Mount     // the outside overlay, mounted before everything else
 		binds    []Mount     // the clone, read-only and overlay mounts, sorted below
 		readOnly []string    // the repositories bind-mounted read-only, by path
@@ -120,6 +121,7 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 		}
 		made++
 		outside = o.Volume
+		upper = o.Upper
 		volumes = append(volumes, o.Volume)
 		first = []Mount{{Volume: true, Source: o.Volume, Target: tree.Project}}
 	}
@@ -269,7 +271,7 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 		}
 	}
 
-	m := Manifest{Box: box, Image: image, Repos: clones, Volumes: volumes, Outside: outside, ReadOnly: readOnly}
+	m := Manifest{Box: box, Image: image, Repos: clones, Volumes: volumes, Project: tree.Project, Outside: outside, OutsideUpper: upper, ReadOnly: readOnly}
 	if err := WriteManifest(stateDir, m); err != nil {
 		return Prepared{}, err
 	}
