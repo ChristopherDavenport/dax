@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: `extension.WithDecidingCall` and `extension.DecidingCall`: the session marks every reading it makes while deciding a call with that call, so a facts claim that does work of its own answers each reading alike; box_fetch keys its prepared fetch on it (#283).
 - Fixed: box_fetch's question shows control bytes and a manifest with a NUL as escapes instead of hiding them, quotes words that could pass for lines, names each whole-difference file apart, and the snapshot skips node_modules and the like and refuses more than 1000 manifests; a fetch host's port other than 80 or 443 is refused at load (#283).
 - Fixed: a box's, an MCP unit's and a fetch's internal network has no gateway address on the box host's machine (`gateway_mode_ipv4=isolated`, Docker 28 or newer), so nothing on it reaches a service the machine listens on at all its addresses; before, one could. dax checks the option on the network it made and on a box's network each time a session takes the box, and refuses one without it (a docker that ignores the option, or a box made before: `dax box down` it); a box remade because dax changed gets a new network (#283).
 - Fixed: a fetch's download runs detached with no log and the box's memory bound, its result and output are read through os.Root with size caps and no links, and a cancelled fetch stops its containers and writes nothing more (#283).

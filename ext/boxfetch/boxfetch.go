@@ -40,13 +40,16 @@ const outputTail = 8 << 10
 const maxClaims = 16
 
 // reuseWithin is how long a prepared fetch, or a prepare that failed, is
-// taken again for a claim on the same arguments. The session reads a call's
-// claim more than once while it decides it (the hook whose Rewrite runs,
-// then the policy whose question shows the Text), within milliseconds of
-// each other and before the person is asked. Each reading must name the
-// same prepared fetch or the same failure, or the person would be asked
-// about one snapshot and another would run. The window is short, so a call
-// after a denial prepares afresh.
+// taken again for a claim on the same arguments when the reading names no
+// call (extension.DecidingCall). The session reads a call's claim more than
+// once while it decides it (the hook whose Rewrite runs, and the policy
+// whose question shows the Text), and each reading must name the same
+// prepared fetch or the same failure, or the person would be asked about
+// one snapshot and another would run. The session marks each reading with
+// the call it decides, and a marked reading takes the claim made for that
+// call however long ago, so a slow hook between readings changes nothing;
+// the window is only for a reading the session did not mark. A later call
+// is another call, so a call after a denial prepares afresh.
 const reuseWithin = 5 * time.Second
 
 // description is box_fetch's, as the model reads it.
@@ -113,6 +116,9 @@ type claimed struct {
 	err      error
 	seq      uint64
 	at       time.Time
+	// call is the call it was prepared while deciding
+	// (extension.DecidingCall), empty for a reading that named none.
+	call string
 }
 
 // fetches is the set the claim makes, guarded by mu: the prepared fetches by
@@ -200,14 +206,15 @@ func facts(f extension.BoxFetcher, root string, set *fetches) func(context.Conte
 		if err != nil {
 			return agenttool.Facts{}, err
 		}
-		c, ok := set.recent(a, time.Now())
+		call, _ := extension.DecidingCall(ctx)
+		c, ok := set.recent(a, call, time.Now())
 		if !ok {
 			p, perr := f.PrepareFetch(ctx, prepareOf(root, a))
 			if perr != nil {
-				set.addFailure(a, perr, time.Now())
+				set.addFailure(a, call, perr, time.Now())
 				return cannotBePrepared(own, perr), nil
 			}
-			c = claimed{prepared: p, args: a, at: time.Now()}
+			c = claimed{prepared: p, args: a, at: time.Now(), call: call}
 			set.add(ctx, f, c)
 		}
 		if c.err != nil {
@@ -262,30 +269,34 @@ func (s *fetches) add(ctx context.Context, f extension.BoxFetcher, c claimed) {
 	}
 }
 
-// addFailure remembers that the prepare for a failed with err at time at, so
-// the claims on a's arguments within reuseWithin report the same failure.
+// addFailure remembers that the prepare for a, read while deciding call,
+// failed with err at time at, so the claims on a's arguments for that call,
+// or within reuseWithin when call is empty, report the same failure.
 // Past maxClaims, the oldest failure is forgotten; nothing is on the box
 // host to drop for it.
-func (s *fetches) addFailure(a args, err error, at time.Time) {
+func (s *fetches) addFailure(a args, call string, err error, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.seq++
-	s.failed = append(s.failed, claimed{args: a, err: err, seq: s.seq, at: at})
+	s.failed = append(s.failed, claimed{args: a, err: err, seq: s.seq, at: at, call: call})
 	if len(s.failed) > maxClaims {
 		s.failed = s.failed[len(s.failed)-maxClaims:]
 	}
 }
 
 // recent is the newest claim still in the set, a prepared fetch or a failed
-// prepare, for the arguments a less than reuseWithin before now, so every
-// reading of one call's claim names the same fetch or the same failure.
-func (s *fetches) recent(a args, now time.Time) (claimed, bool) {
+// prepare, for the arguments a, so every reading of one call's claim names
+// the same fetch or the same failure. A reading that names the call it
+// decides (call not empty) takes only a claim made for that call, however
+// old; one that names none takes one made less than reuseWithin before now
+// by another reading that named none.
+func (s *fetches) recent(a args, call string, now time.Time) (claimed, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var best claimed
 	found := false
 	consider := func(c claimed) {
-		if !sameArgs(c.args, a) || now.Sub(c.at) >= reuseWithin {
+		if !sameArgs(c.args, a) || c.call != call || call == "" && now.Sub(c.at) >= reuseWithin {
 			return
 		}
 		if !found || c.seq > best.seq {
@@ -299,6 +310,22 @@ func (s *fetches) recent(a args, now time.Time) (claimed, bool) {
 		consider(c)
 	}
 	return best, found
+}
+
+// lastFailure is the error of the newest failed prepare the set remembers
+// for the arguments a, whichever call it was read for, nil for none: what
+// a call that arrives with no fetch_id is told. The run does not know the
+// decision's call, and the newest failure on the same arguments is the
+// one its claim most likely met; the call is refused either way.
+func (s *fetches) lastFailure(a args) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.failed) - 1; i >= 0; i-- {
+		if sameArgs(s.failed[i].args, a) {
+			return s.failed[i].err
+		}
+	}
+	return nil
 }
 
 // sameArgs reports whether a and b ask for the same fetch.
@@ -341,8 +368,8 @@ func perform(ctx context.Context, f extension.BoxFetcher, set *fetches, a args) 
 		}
 		return report(p, out), nil
 	}
-	if c, ok := set.recent(a, time.Now()); ok && c.err != nil {
-		return "", fmt.Errorf("box_fetch: the fetch could not be prepared, so nothing ran: %w", c.err)
+	if err := set.lastFailure(a); err != nil {
+		return "", fmt.Errorf("box_fetch: the fetch could not be prepared, so nothing ran: %w", err)
 	}
 	return "", errors.New("box_fetch: no fetch was prepared for this call, so nothing ran; call box_fetch again")
 }

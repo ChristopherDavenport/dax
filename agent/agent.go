@@ -808,11 +808,23 @@ func (s *Session) withPinnedFacts(cfg agentturn.Config) agentturn.Config {
 	}
 	set := s.set
 	cfg.BeforeToolCall = func(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
-		ctx, done := set.PinBatch(ctx, info)
+		ctx, done := set.PinBatch(decidingCall(ctx, info), info)
 		defer done()
 		return inner(ctx, info)
 	}
 	return cfg
+}
+
+// decidingCall is ctx marked with the call info decides
+// (extension.WithDecidingCall), so a claim read more than once while
+// the call is decided, by the policy and by the hooks in whatever order
+// and however slowly, answers each reading alike: box_fetch shows the
+// person the fetch it prepared for this call and runs that one.
+func decidingCall(ctx context.Context, info agentturn.ToolCallInfo) context.Context {
+	if info.Call == nil {
+		return ctx
+	}
+	return extension.WithDecidingCall(ctx, info.RunID, info.Call.CallID)
 }
 
 // withModeTurn is cfg with the session's skillsTurn and modeTurn after
@@ -2968,7 +2980,7 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 		s.ownGrantsHeld(ctx)
 		// A sub-agent's call is decided without box.confine's own claim
 		// (confine.go): only what the policy allows anyway runs unasked.
-		ctx = childDecision(ctx, name)
+		ctx = decidingCall(childDecision(ctx, name), info)
 		bctx, done := set.PinBatch(ctx, info)
 		defer done() // a no-op after the done below, which comes before the question
 		v, err := e.Would(bctx, info)

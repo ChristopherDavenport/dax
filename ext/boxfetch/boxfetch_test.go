@@ -626,11 +626,11 @@ func TestBoxFetchRecentIsBoundedInTime(t *testing.T) {
 	a := args{Ecosystem: "go", Dir: "/work"}
 	now := time.Now()
 	s.ids["old"] = claimed{prepared: extension.BoxFetchPrepared{ID: "old"}, args: a, seq: 1, at: now.Add(-reuseWithin)}
-	if _, ok := s.recent(a, now); ok {
+	if _, ok := s.recent(a, "", now); ok {
 		t.Errorf("a fetch prepared reuseWithin ago was taken again")
 	}
 	s.ids["new"] = claimed{prepared: extension.BoxFetchPrepared{ID: "new"}, args: a, seq: 2, at: now.Add(-time.Second)}
-	if c, ok := s.recent(a, now); !ok || c.prepared.ID != "new" {
+	if c, ok := s.recent(a, "", now); !ok || c.prepared.ID != "new" {
 		t.Errorf("recent = %q, %t; want the fetch prepared a second ago", c.prepared.ID, ok)
 	}
 }
@@ -642,12 +642,71 @@ func TestBoxFetchRememberedFailureIsBoundedInTime(t *testing.T) {
 	s := &fetches{ids: map[string]claimed{}}
 	a := args{Ecosystem: "go", Dir: "/work"}
 	now := time.Now()
-	s.addFailure(a, errors.New("old"), now.Add(-reuseWithin))
-	if _, ok := s.recent(a, now); ok {
+	s.addFailure(a, "", errors.New("old"), now.Add(-reuseWithin))
+	if _, ok := s.recent(a, "", now); ok {
 		t.Errorf("a failure from reuseWithin ago was taken again")
 	}
-	s.addFailure(a, errors.New("new"), now.Add(-time.Second))
-	if c, ok := s.recent(a, now); !ok || c.err == nil || c.err.Error() != "new" {
+	s.addFailure(a, "", errors.New("new"), now.Add(-time.Second))
+	if c, ok := s.recent(a, "", now); !ok || c.err == nil || c.err.Error() != "new" {
 		t.Errorf("recent = %+v, %t; want the failure of a second ago", c, ok)
+	}
+}
+
+// A reading marked with the call the session decides takes the claim made
+// for that call however long ago, so a slow hook between the policy's
+// reading and the rewrite's cannot show the person one fetch and run
+// another; a reading for another call, or one that names no call, does not
+// take it.
+func TestBoxFetchRecentIsTheDecidedCalls(t *testing.T) {
+	s := &fetches{ids: map[string]claimed{}}
+	a := args{Ecosystem: "go", Dir: "/work"}
+	now := time.Now()
+	s.ids["mine"] = claimed{prepared: extension.BoxFetchPrepared{ID: "mine"}, args: a, seq: 1, at: now.Add(-time.Hour), call: "run\x00c1"}
+	tests := []struct {
+		name string
+		call string
+		want string
+	}{
+		{"the same call an hour later", "run\x00c1", "mine"},
+		{"another call", "run\x00c2", ""},
+		{"no call", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, ok := s.recent(a, tt.call, now)
+			if got := c.prepared.ID; ok != (tt.want != "") || got != tt.want {
+				t.Errorf("recent = %q, %t; want %q", got, ok, tt.want)
+			}
+		})
+	}
+}
+
+// Two readings of one decided call name one prepared fetch; a reading for
+// the next call, and one that names no call, prepare afresh.
+func TestBoxFetchClaimFollowsTheDecidedCall(t *testing.T) {
+	f := &fakeFetcher{}
+	tl := tool(f, "/work")
+	call := `{"ecosystem":"go","add":["golang.org/x/sync@v0.25.0"]}`
+	read := func(ctx context.Context) string {
+		t.Helper()
+		got, _, err := agenttool.FactsOf(ctx, tl, json.RawMessage(call))
+		if err != nil {
+			t.Fatalf("the claim: %v", err)
+		}
+		return string(got.Rewrite)
+	}
+	c1 := extension.WithDecidingCall(context.Background(), "run", "c1")
+	policy, hook := read(c1), read(c1)
+	if policy != hook || len(f.prepares) != 1 {
+		t.Fatalf("one call's readings rewrite to %s and %s after %d prepares, want one fetch", policy, hook, len(f.prepares))
+	}
+	if next := read(extension.WithDecidingCall(context.Background(), "run", "c2")); next == policy {
+		t.Errorf("the next call took the fetch prepared for c1: %s", next)
+	}
+	if unmarked := read(context.Background()); unmarked == policy {
+		t.Errorf("a reading that names no call took the fetch prepared for c1: %s", unmarked)
+	}
+	if len(f.prepares) != 3 {
+		t.Errorf("prepares %d, want 3", len(f.prepares))
 	}
 }
