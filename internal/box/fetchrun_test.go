@@ -44,6 +44,7 @@ func TestRunFetchPlanRunsInOrderInDir(t *testing.T) {
 func TestRunFetchPlanEnvironment(t *testing.T) {
 	t.Setenv("HOME", "/fetch-home")
 	t.Setenv("DAX_FETCH_INHERIT", "leaked")
+	t.Setenv("HTTPS_PROXY", "http://172.31.0.2:3128")
 	cases := []struct {
 		name string
 		env  []string
@@ -56,6 +57,8 @@ func TestRunFetchPlanEnvironment(t *testing.T) {
 		{"a later entry overrides an earlier one", []string{"X=first", "X=second"}, `echo $X`, "second"},
 		{"the plan's HOME overrides the process's", []string{"HOME=/elsewhere"}, `echo $HOME`, "/elsewhere"},
 		{"PATH is set", nil, `echo ${PATH:+set}`, "set"},
+		{"the sidecar's proxy reaches the command", nil, `echo $HTTPS_PROXY`, "http://172.31.0.2:3128"},
+		{"a proxy variable the process lacks stays unset", nil, `echo ${http_proxy:-unset}`, "unset"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

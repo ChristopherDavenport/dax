@@ -33,9 +33,15 @@ type FetchRunResult struct {
 	Exit   int    `json:"exit,omitempty"`
 }
 
+// fetchProxyVars are the variables of the download container that name its
+// egress sidecar, which a fetch's commands must see to reach the entry's
+// hosts at all: the container has no other way out, and no DNS.
+var fetchProxyVars = []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"}
+
 // RunFetchPlan runs p's commands in order, each in p.Dir with the environment
-// the plan gives: PATH and HOME from this process, then p.Env, where a later
-// entry for a name wins over an earlier one. Nothing else is inherited. The
+// the plan gives: PATH, HOME and the proxy variables (fetchProxyVars) from
+// this process, then p.Env, where a later entry for a name wins over an
+// earlier one. Nothing else is inherited. The
 // commands' output goes to stdout and stderr. It stops at the first command
 // that exits non-zero or cannot start, which is a failure in the result with
 // exit status 127 for one that cannot start. An error means the plan could
@@ -58,7 +64,13 @@ func RunFetchPlan(ctx context.Context, p FetchPlan, stdout, stderr io.Writer) (F
 	}
 	// exec.Cmd takes the last value of a name that appears twice, which is
 	// the later-entry-wins rule the plan states.
-	env := append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}, p.Env...)
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+	for _, k := range fetchProxyVars {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	env = append(env, p.Env...)
 
 	var res FetchRunResult
 	for _, argv := range p.Commands {
