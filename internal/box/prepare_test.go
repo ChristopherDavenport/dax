@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -46,6 +47,7 @@ func cloneProject(t *testing.T) (top, sub string) {
 	if err := os.Truncate(filepath.Join(top, "big.bin"), 1<<20+1); err != nil {
 		t.Fatal(err)
 	}
+	// An ignored repository with no commit: it is bind-mounted read-only.
 	write("vendored/README", "a repository of its own\n")
 	gitRun(t, filepath.Join(top, "vendored"), "init", "--quiet")
 	top, err := filepath.EvalSymlinks(top)
@@ -56,8 +58,9 @@ func cloneProject(t *testing.T) (top, sub string) {
 }
 
 // TestPrepareClone is the clone of a project started in a subdirectory: its
-// mounts in order, the overlay of the ignored directory, the copied small
-// file, the nested repository and the big file left out, and the manifest.
+// mounts in order, the overlay of the ignored directory, the read-only
+// repository below an ignored directory, the copied small file, the big file
+// left out, and the manifest.
 func TestPrepareClone(t *testing.T) {
 	top, sub := cloneProject(t)
 	const box = "dax-app-12345678"
@@ -75,8 +78,9 @@ func TestPrepareClone(t *testing.T) {
 	}
 	want := []Mount{
 		{Source: clone, Target: top},
-		{Source: filepath.Join(top, ".git", "objects"), Target: ObjectsMount + "/0", ReadOnly: true},
 		{Volume: true, Source: box + "-ov-0", Target: filepath.Join(top, "node_modules")},
+		{Source: filepath.Join(top, "vendored"), Target: filepath.Join(top, "vendored"), ReadOnly: true},
+		{Source: filepath.Join(top, ".git", "objects"), Target: ObjectsMount + "/0", ReadOnly: true},
 	}
 	if !reflect.DeepEqual(p.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", p.Mounts, want)
@@ -93,13 +97,12 @@ func TestPrepareClone(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(clone, ".env")); err != nil || string(got) != "TOKEN=x\n" {
 		t.Errorf("the small ignored file is not copied in: %q, %v", got, err)
 	}
-	for _, rel := range []string{"big.bin", "vendored"} {
-		if _, err := os.Stat(filepath.Join(clone, rel)); !os.IsNotExist(err) {
-			t.Errorf("%s is in the clone: %v", rel, err)
-		}
+	if _, err := os.Stat(filepath.Join(clone, "big.bin")); !os.IsNotExist(err) {
+		t.Errorf("big.bin is in the clone: %v", err)
 	}
+	mountPointIn(t, clone, "vendored")
 	notes := strings.Join(p.Notes, "\n")
-	for _, w := range []string{"vendored is a repository of its own", "big.bin is not copied"} {
+	for _, w := range []string{"vendored: unborn HEAD: make the first commit; read-only from your machine, its .git included", "big.bin is not copied"} {
 		if !strings.Contains(notes, w) {
 			t.Errorf("notes lack %q:\n%s", w, notes)
 		}
@@ -114,6 +117,9 @@ func TestPrepareClone(t *testing.T) {
 	}
 	if len(m.Repos) != 1 || m.Repos[0].Path != top || m.Repos[0].Clone != clone {
 		t.Errorf("manifest repos = %+v, want the clone of %s at %s", m.Repos, top, clone)
+	}
+	if want := []string{filepath.Join(top, "vendored")}; !reflect.DeepEqual(m.ReadOnly, want) || m.Outside != "" {
+		t.Errorf("manifest read-only %q, outside %q; want %q and none", m.ReadOnly, m.Outside, want)
 	}
 	if !reflect.DeepEqual(p.Manifest, m) {
 		t.Errorf("Prepared.Manifest = %+v, want the one written %+v", p.Manifest, m)
@@ -159,11 +165,233 @@ func TestPrepareCloneCapsOverlays(t *testing.T) {
 	if len(p.Mounts) != 2+maxOverlays {
 		t.Errorf("%d mounts, want the clone, the object directory and %d overlays", len(p.Mounts), maxOverlays)
 	}
-	if last := p.Mounts[len(p.Mounts)-1]; last.Target != filepath.Join(top, "d63") {
+	// The object directory is mounted after the overlays.
+	if last := p.Mounts[len(p.Mounts)-2]; last.Target != filepath.Join(top, "d63") {
 		t.Errorf("the last overlay is %s, want d63 in path order", last.Target)
 	}
 	if notes := strings.Join(p.Notes, "\n"); !strings.Contains(notes, "d64 is not in the box") {
 		t.Errorf("notes lack the overlay left out:\n%s", notes)
+	}
+}
+
+// TestPrepareCloneCapsAcrossRepos is the overlays' limit over a whole tree:
+// 64 ignored directories in all, counted across two repositories in walk
+// order, with the rest noted. The outside overlay is not counted.
+func TestPrepareCloneCapsAcrossRepos(t *testing.T) {
+	gitEnv(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b"} {
+		repo := filepath.Join(root, name)
+		newRepo(t, repo)
+		commit(t, repo, ".gitignore", "d*/\n")
+		for i := range 40 {
+			writeFile(t, repo, fmt.Sprintf("d%02d/f", i), "x")
+		}
+	}
+	stateDir := filepath.Join(t.TempDir(), "state")
+	f := &fake{answers: map[string][]answer{"info": {{out: rootful}}}}
+	p, err := (&Client{Runner: f}).PrepareClone(context.Background(), "dax-app-12345678", root, stateDir, "img", nil)
+	if err != nil {
+		t.Fatalf("PrepareClone: %v", err)
+	}
+	// The outside overlay, then the 64 ignored directories: a's 40 and b's
+	// first 24.
+	var volumes []string
+	for _, m := range p.Mounts {
+		if m.Volume {
+			volumes = append(volumes, m.Target)
+		}
+	}
+	if len(volumes) != maxOverlays+1 {
+		t.Fatalf("%d overlay mounts, want the outside one and %d", len(volumes), maxOverlays)
+	}
+	if volumes[0] != root {
+		t.Errorf("the first overlay is %s, want the outside overlay of %s", volumes[0], root)
+	}
+	if last := volumes[len(volumes)-1]; last != filepath.Join(root, "b", "d23") {
+		t.Errorf("the last overlay is %s, want b/d23 after a's 40", last)
+	}
+	notes := strings.Join(p.Notes, "\n")
+	if !strings.Contains(notes, "b/d24 is not in the box: a project has at most 64 overlays") {
+		t.Errorf("notes lack the overlay left out of b:\n%s", notes)
+	}
+	if strings.Contains(notes, "a/d") {
+		t.Errorf("a's overlays are noted as left out:\n%s", notes)
+	}
+}
+
+// TestPrepareCloneTree is the box of a project holding several repositories:
+// the mounts in order, the notes, the manifest and what each clone holds, for
+// each layout.
+func TestPrepareCloneTree(t *testing.T) {
+	const box = "dax-app-12345678"
+	for _, tc := range []struct {
+		name  string
+		build func(t *testing.T, root string)
+		// want is the mounts in order, given the project's root and the state
+		// directory.
+		want func(root, state string) []Mount
+		// notes are substrings the notes must hold.
+		notes []string
+		// check is an extra check of the clones, when the layout needs one.
+		check func(t *testing.T, root, state string)
+	}{
+		{
+			name: "a parent folder of repositories",
+			build: func(t *testing.T, root string) {
+				newRepo(t, filepath.Join(root, "a"))
+				newRepo(t, filepath.Join(root, "b"))
+				writeFile(t, root, "notes.txt", "x")
+			},
+			want: func(root, state string) []Mount {
+				return []Mount{
+					{Volume: true, Source: box + "-ov-0", Target: root},
+					{Source: cloneIn(state, 0), Target: filepath.Join(root, "a")},
+					{Source: cloneIn(state, 1), Target: filepath.Join(root, "b")},
+					{Source: filepath.Join(root, "a", ".git", "objects"), Target: ObjectsMount + "/0", ReadOnly: true},
+					{Source: filepath.Join(root, "b", ".git", "objects"), Target: ObjectsMount + "/1", ReadOnly: true},
+				}
+			},
+		},
+		{
+			name: "a linked worktree inside the project shares its object directory",
+			build: func(t *testing.T, root string) {
+				newRepo(t, root)
+				commit(t, root, ".gitignore", ".worktrees/\n")
+				gitRun(t, root, "worktree", "add", "--quiet", "-b", "wt", filepath.Join(root, ".worktrees", "x"))
+			},
+			want: func(root, state string) []Mount {
+				return []Mount{
+					{Source: cloneIn(state, 0), Target: root},
+					{Volume: true, Source: box + "-ov-0", Target: filepath.Join(root, ".worktrees")},
+					{Source: cloneIn(state, 1), Target: filepath.Join(root, ".worktrees", "x")},
+					{Source: filepath.Join(root, ".git", "objects"), Target: ObjectsMount + "/0", ReadOnly: true},
+				}
+			},
+		},
+		{
+			name: "an untracked repository inside the project is excluded from its parent clone",
+			build: func(t *testing.T, root string) {
+				newRepo(t, root)
+				newRepo(t, filepath.Join(root, "vendor", "x"))
+			},
+			want: func(root, state string) []Mount {
+				return []Mount{
+					{Source: cloneIn(state, 0), Target: root},
+					{Source: cloneIn(state, 1), Target: filepath.Join(root, "vendor", "x")},
+					{Source: filepath.Join(root, ".git", "objects"), Target: ObjectsMount + "/0", ReadOnly: true},
+					{Source: filepath.Join(root, "vendor", "x", ".git", "objects"), Target: ObjectsMount + "/1", ReadOnly: true},
+				}
+			},
+			check: func(t *testing.T, root, state string) {
+				excl, err := os.ReadFile(filepath.Join(cloneIn(state, 0), ".git", "info", "exclude"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(excl), "\n/vendor/x/\n") {
+					t.Errorf("the parent clone's info/exclude lacks /vendor/x/:\n%s", excl)
+				}
+				mountPointIn(t, cloneIn(state, 0), filepath.Join("vendor", "x"))
+			},
+		},
+		{
+			name: "an ignored directory holding a cloneable repository is overlaid, and the repository mounted over it",
+			build: func(t *testing.T, root string) {
+				newRepo(t, root)
+				commit(t, root, ".gitignore", "node_modules/\n")
+				newRepo(t, filepath.Join(root, "node_modules", "dep"))
+			},
+			want: func(root, state string) []Mount {
+				return []Mount{
+					{Source: cloneIn(state, 0), Target: root},
+					{Volume: true, Source: box + "-ov-0", Target: filepath.Join(root, "node_modules")},
+					{Source: cloneIn(state, 1), Target: filepath.Join(root, "node_modules", "dep")},
+					{Source: filepath.Join(root, ".git", "objects"), Target: ObjectsMount + "/0", ReadOnly: true},
+					{Source: filepath.Join(root, "node_modules", "dep", ".git", "objects"), Target: ObjectsMount + "/1", ReadOnly: true},
+				}
+			},
+			check: func(t *testing.T, root, state string) {
+				mountPointIn(t, cloneIn(state, 0), filepath.Join("node_modules", "dep"))
+			},
+		},
+		{
+			name: "an ignored unborn repository is bind-mounted read-only, and noted",
+			build: func(t *testing.T, root string) {
+				newRepo(t, root)
+				commit(t, root, ".gitignore", "node_modules/\n")
+				newUnborn(t, filepath.Join(root, "node_modules", "dep"))
+			},
+			want: func(root, state string) []Mount {
+				dep := filepath.Join(root, "node_modules", "dep")
+				return []Mount{
+					{Source: cloneIn(state, 0), Target: root},
+					{Volume: true, Source: box + "-ov-0", Target: filepath.Join(root, "node_modules")},
+					{Source: dep, Target: dep, ReadOnly: true},
+					{Source: filepath.Join(root, ".git", "objects"), Target: ObjectsMount + "/0", ReadOnly: true},
+				}
+			},
+			notes: []string{"node_modules/dep: unborn HEAD: make the first commit; read-only from your machine, its .git included"},
+			check: func(t *testing.T, root, state string) {
+				mountPointIn(t, cloneIn(state, 0), filepath.Join("node_modules", "dep"))
+			},
+		},
+		{
+			// aa is at depth 1 and a/b/r at depth 3, though a/b/r sorts first by
+			// path: the mounts sort by depth, so the parent of each is first.
+			name: "mounts sorted by depth then path",
+			build: func(t *testing.T, root string) {
+				newRepo(t, root)
+				commit(t, root, ".gitignore", "aa/\n")
+				writeFile(t, root, "aa/f", "x")
+				newRepo(t, filepath.Join(root, "a", "b", "r"))
+			},
+			want: func(root, state string) []Mount {
+				return []Mount{
+					{Source: cloneIn(state, 0), Target: root},
+					{Volume: true, Source: box + "-ov-0", Target: filepath.Join(root, "aa")},
+					{Source: cloneIn(state, 1), Target: filepath.Join(root, "a", "b", "r")},
+					{Source: filepath.Join(root, ".git", "objects"), Target: ObjectsMount + "/0", ReadOnly: true},
+					{Source: filepath.Join(root, "a", "b", "r", ".git", "objects"), Target: ObjectsMount + "/1", ReadOnly: true},
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gitEnv(t)
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.build(t, root)
+			state := filepath.Join(t.TempDir(), "state")
+			f := &fake{answers: map[string][]answer{"info": {{out: rootful}}}}
+			p, err := (&Client{Runner: f}).PrepareClone(context.Background(), box, root, state, "img", nil)
+			if err != nil {
+				t.Fatalf("PrepareClone: %v", err)
+			}
+			if want := tc.want(root, state); !reflect.DeepEqual(p.Mounts, want) {
+				t.Errorf("Mounts = %+v\nwant %+v", p.Mounts, want)
+			}
+			if p.Workdir != root {
+				t.Errorf("Workdir = %s, want %s", p.Workdir, root)
+			}
+			notes := strings.Join(p.Notes, "\n")
+			for _, w := range tc.notes {
+				if !strings.Contains(notes, w) {
+					t.Errorf("notes lack %q:\n%s", w, notes)
+				}
+			}
+			m, err := ReadManifest(state)
+			if err != nil || !reflect.DeepEqual(m, p.Manifest) {
+				t.Errorf("the manifest is %+v (%v), want %+v", m, err, p.Manifest)
+			}
+			if tc.check != nil {
+				tc.check(t, root, state)
+			}
+		})
 	}
 }
 
@@ -304,6 +532,45 @@ func TestPrepareCloneStartsFromAResumedBranch(t *testing.T) {
 	}
 	if notes := strings.Join(p.Notes, "\n"); !strings.Contains(notes, top+": starts from dax/aaaaaaaa/main") {
 		t.Errorf("notes lack the start:\n%s", notes)
+	}
+}
+
+// TestObjectSlots is the numbering of object directories: a directory taken
+// again keeps its slot, and Dirs lists them in slot order.
+func TestObjectSlots(t *testing.T) {
+	s := &ObjectSlots{}
+	for _, tc := range []struct {
+		dir  string
+		want int
+	}{
+		{"/home/me/a/.git/objects", 0},
+		{"/home/me/b/.git/objects", 1},
+		{"/home/me/a/.git/objects", 0},
+		{"/home/me/alt", 2},
+		{"/home/me/b/.git/objects", 1},
+	} {
+		if got := s.Slot(tc.dir); got != tc.want {
+			t.Errorf("Slot(%s) = %d, want %d", tc.dir, got, tc.want)
+		}
+	}
+	want := []string{"/home/me/a/.git/objects", "/home/me/b/.git/objects", "/home/me/alt"}
+	if got := s.Dirs(); !reflect.DeepEqual(got, want) {
+		t.Errorf("Dirs = %q, want %q", got, want)
+	}
+}
+
+// cloneIn is the clone of the repository numbered i under the state directory.
+func cloneIn(state string, i int) string {
+	return filepath.Join(state, "clones", strconv.Itoa(i))
+}
+
+// mountPointIn checks that rel is an empty directory in the clone at clone:
+// the mount point docker needs, with nothing of the clone's in it.
+func mountPointIn(t *testing.T, clone, rel string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(clone, rel))
+	if err != nil || len(entries) != 0 {
+		t.Errorf("%s is not an empty mount point in the clone: %v, %d entries", rel, err, len(entries))
 	}
 }
 

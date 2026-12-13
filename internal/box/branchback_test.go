@@ -46,7 +46,7 @@ func newBackFixtureFrom(t *testing.T, host func(t *testing.T, repo string), from
 	}
 	start := gitRun(t, repo, "rev-parse", "main")
 	status := statusLines(t, repo)
-	rc, err := MakeClone(context.Background(), backBox, repo, filepath.Join(root, "clone"), 0, from)
+	rc, err := MakeClone(context.Background(), backBox, repo, filepath.Join(root, "clone"), &ObjectSlots{}, from)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -51,6 +51,10 @@ type Tree struct {
 	Deep, Bare, Unreadable int
 }
 
+// errNoRepository is the refusal of a walk that finds no repository, which
+// PrepareClone words for its own callers.
+var errNoRepository = errors.New("holds no git repository")
+
 // maxTreeDepth is how many path components below the project the walk
 // reads on the file system; a directory deeper than that is not read.
 const maxTreeDepth = 8
@@ -87,7 +91,7 @@ func WalkTree(ctx context.Context, dir string) (Tree, error) {
 		return Tree{}, walkErr
 	}
 	if len(w.repos) == 0 {
-		return Tree{}, fmt.Errorf("%s holds no git repository: git init it, or ask files rw (box.files)", resolved)
+		return Tree{}, fmt.Errorf("%s %w: git init it, or ask files rw (box.files)", resolved, errNoRepository)
 	}
 	// The first refused repository is the first by path.
 	byPath := slices.Clone(w.repos)

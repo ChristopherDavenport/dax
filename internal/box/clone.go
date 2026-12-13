@@ -16,19 +16,51 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// ObjectsMount is where a clone's borrowed object directories are mounted
+// ObjectsMount is where a box's borrowed object directories are mounted
 // read-only in the box, one per directory: ObjectsMount/0, /1, ...
 const ObjectsMount = "/dax/objects"
+
+// ObjectSlots numbers the host object directories a box's clones borrow: each
+// directory is mounted once, at ObjectsMount/<its slot>. Worktrees of one
+// repository share its object directory, and repositories may borrow the same
+// alternate, so a directory taken again keeps its slot. The zero value is
+// ready to use.
+type ObjectSlots struct {
+	dirs  []string
+	index map[string]int
+}
+
+// Slot is the slot of the host object directory dir: the one it already has,
+// or the next free one.
+func (s *ObjectSlots) Slot(dir string) int {
+	if i, ok := s.index[dir]; ok {
+		return i
+	}
+	if s.index == nil {
+		s.index = map[string]int{}
+	}
+	i := len(s.dirs)
+	s.dirs = append(s.dirs, dir)
+	s.index[dir] = i
+	return i
+}
+
+// Dirs is the host object directories in slot order: Dirs()[i] is mounted at
+// ObjectsMount/i.
+func (s *ObjectSlots) Dirs() []string {
+	return slices.Clone(s.dirs)
+}
 
 // RepoClone is one repository's clone, as the manifest records it.
 type RepoClone struct {
 	Path      string            `json:"path"`            // the repository's working tree on the host, and in the box
 	Clone     string            `json:"clone"`           // the clone's directory on the host
-	Objects   []string          `json:"objects"`         // host object directories the clone borrows; Objects[i] is mounted at ObjectsMount/i
+	Objects   []string          `json:"objects"`         // host object directories the clone borrows; each is mounted at the ObjectsMount slot its alternates name
 	Head      string            `json:"head"`            // the branch HEAD names (refs/heads/x), "" when detached
 	HeadOID   string            `json:"head_oid"`        // the commit HEAD names
 	Stash     string            `json:"stash,omitempty"` // git stash create's commit, "" on a clean tree
@@ -44,13 +76,17 @@ type RepoClone struct {
 type Manifest struct {
 	Box     string      `json:"box"`
 	Image   string      `json:"image,omitempty"`
-	Repos   []RepoClone `json:"repos"`
+	Repos   []RepoClone `json:"repos"` // every clone, in clone order
 	Volumes []string    `json:"volumes,omitempty"`
-	Runtime string      `json:"runtime,omitempty"` // the OCI runtime the box runs with
-	UID     int         `json:"uid"`               // the user the box's processes run as
-	GID     int         `json:"gid"`
-	Binary  string      `json:"binary,omitempty"` // the host path of the dax binary the box mounts
-	Mounts  []Mount     `json:"mounts,omitempty"` // the box's mounts, in order
+	// Outside is the outside overlay's volume, "" when the project is a
+	// repository itself; ReadOnly is the read-only binds, by path.
+	Outside  string   `json:"outside,omitempty"`
+	ReadOnly []string `json:"read_only,omitempty"`
+	Runtime  string   `json:"runtime,omitempty"` // the OCI runtime the box runs with
+	UID      int      `json:"uid"`               // the user the box's processes run as
+	GID      int      `json:"gid"`
+	Binary   string   `json:"binary,omitempty"` // the host path of the dax binary the box mounts
+	Mounts   []Mount  `json:"mounts,omitempty"` // the box's mounts, in order
 }
 
 // WriteManifest writes m to dir/manifest.json, atomically, with mode 0600.
@@ -92,9 +128,9 @@ func ReadManifestFile(file string) (Manifest, error) {
 
 // MakeClone makes the clone of the repository at repo in cloneDir (which
 // must not exist yet) for box, borrowing objects from the host by
-// alternates, and records its start state. objBase is the index of the
-// first ObjectsMount slot this repository's object directories take, so
-// several repositories can share the numbering.
+// alternates, and records its start state. Each of the repository's object
+// directories takes the ObjectsMount slot slots gives it, so repositories that
+// share a directory mount it once.
 //
 // from is a branch to start from. When the repository has refs/heads/<from>,
 // the clone's HEAD is that branch and its working tree is the branch's tip:
@@ -103,7 +139,7 @@ func ReadManifestFile(file string) (Manifest, error) {
 // from "", the clone starts from the repository's HEAD as it is, with what its
 // working tree holds. On any error cloneDir is removed and the repository
 // unpinned.
-func MakeClone(ctx context.Context, box, repo, cloneDir string, objBase int, from string) (rc RepoClone, err error) {
+func MakeClone(ctx context.Context, box, repo, cloneDir string, slots *ObjectSlots, from string) (rc RepoClone, err error) {
 	defer func() {
 		if err != nil {
 			rc = RepoClone{}
@@ -309,8 +345,8 @@ func MakeClone(ctx context.Context, box, repo, cloneDir string, objBase int, fro
 	// Step 8: the alternates at the box's paths. Host git does not run in
 	// the clone after this.
 	boxDirs := make([]string, len(dirs))
-	for i := range dirs {
-		boxDirs[i] = ObjectsMount + "/" + strconv.Itoa(objBase+i)
+	for i, dir := range dirs {
+		boxDirs[i] = ObjectsMount + "/" + strconv.Itoa(slots.Slot(dir))
 	}
 	if err := os.WriteFile(alt, []byte(strings.Join(boxDirs, "\n")+"\n"), 0o600); err != nil {
 		return rc, err

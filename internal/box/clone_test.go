@@ -73,6 +73,16 @@ func relPath(t *testing.T, from, to string) string {
 	return rel
 }
 
+// slotsAt is object slots whose first n slots are other directories, so the
+// next directory taken is slot n.
+func slotsAt(n int) *ObjectSlots {
+	s := &ObjectSlots{}
+	for i := range n {
+		s.Slot(filepath.Join("/elsewhere", strconv.Itoa(i)))
+	}
+	return s
+}
+
 func TestMakeCloneOfADirtyRepo(t *testing.T) {
 	gitEnv(t)
 	ctx := context.Background()
@@ -124,7 +134,7 @@ func TestMakeCloneOfADirtyRepo(t *testing.T) {
 	beforeIndex := gitRun(t, repo, "ls-files", "-s")
 
 	cloneDir := filepath.Join(root, "clones", "box-a", "app")
-	rc, err := MakeClone(ctx, "box-a", repo, cloneDir, 2, "")
+	rc, err := MakeClone(ctx, "box-a", repo, cloneDir, slotsAt(2), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +256,7 @@ func TestMakeCloneOfADetachedHead(t *testing.T) {
 	gitRun(t, repo, "checkout", "--quiet", "--detach", first)
 
 	cloneDir := filepath.Join(root, "clone")
-	rc, err := MakeClone(ctx, "box-d", repo, cloneDir, 0, "")
+	rc, err := MakeClone(ctx, "box-d", repo, cloneDir, &ObjectSlots{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +291,7 @@ func TestMakeCloneOfALinkedWorktree(t *testing.T) {
 	writeFile(t, wt, "a.txt", "dirty")
 
 	cloneDir := filepath.Join(root, "clone")
-	rc, err := MakeClone(ctx, "box-w", wt, cloneDir, 0, "")
+	rc, err := MakeClone(ctx, "box-w", wt, cloneDir, &ObjectSlots{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +330,7 @@ func TestMakeCloneFromABranch(t *testing.T) {
 	beforeStatus := statusLines(t, repo)
 
 	cloneDir := filepath.Join(root, "clone")
-	rc, err := MakeClone(ctx, "box-b", repo, cloneDir, 0, "feat")
+	rc, err := MakeClone(ctx, "box-b", repo, cloneDir, &ObjectSlots{}, "feat")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +413,7 @@ func TestMakeCloneRefuses(t *testing.T) {
 			root := t.TempDir()
 			repo := tc.repo(t, root)
 			cloneDir := filepath.Join(root, "clones", "box-r", "app")
-			_, err := MakeClone(ctx, "box-r", repo, cloneDir, 0, "")
+			_, err := MakeClone(ctx, "box-r", repo, cloneDir, &ObjectSlots{}, "")
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), repo) {
 				t.Fatalf("MakeClone(%s) = %v; want an error naming %s and %q", repo, err, repo, tc.want)
 			}
@@ -430,7 +440,7 @@ func TestMakeCloneRemovesItsCloneOnFailure(t *testing.T) {
 	}
 
 	cloneDir := filepath.Join(root, "clones", "box-f")
-	if _, err := MakeClone(ctx, "box-f", repo, cloneDir, 0, ""); err == nil {
+	if _, err := MakeClone(ctx, "box-f", repo, cloneDir, &ObjectSlots{}, ""); err == nil {
 		t.Fatal("MakeClone took a repository with a branch whose commit is missing")
 	}
 	if _, err := os.Lstat(cloneDir); !errors.Is(err, fs.ErrNotExist) {
@@ -496,7 +506,7 @@ func TestMakeCloneBorrowsEveryAlternate(t *testing.T) {
 			}
 
 			cloneDir := filepath.Join(root, "clone")
-			rc, err := MakeClone(ctx, "box-b", repo, cloneDir, 0, "")
+			rc, err := MakeClone(ctx, "box-b", repo, cloneDir, &ObjectSlots{}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
