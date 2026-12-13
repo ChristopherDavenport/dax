@@ -217,6 +217,48 @@ func TestBoxBranchBackIsHidden(t *testing.T) {
 	}
 }
 
+// TestBoxFetchRunAndIngestAreHidden checks that fetch-run and ingest, the
+// programs a fetch's containers run, are the daemon's own: hidden from the
+// help, and taking the flags the daemon passes them.
+func TestBoxFetchRunAndIngestAreHidden(t *testing.T) {
+	cases := []struct {
+		name  string
+		flags []string
+	}{
+		{"fetch-run", []string{"plan", "result"}},
+		{"ingest", []string{"plan"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd, _, err := newBoxCmd(program{}, boxDeps{}).Find([]string{tc.name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cmd.Name() != tc.name || !cmd.Hidden {
+				t.Errorf("%s is %q, hidden %v; want a hidden %s", tc.name, cmd.Name(), cmd.Hidden, tc.name)
+			}
+			for _, flag := range tc.flags {
+				if cmd.Flags().Lookup(flag) == nil {
+					t.Errorf("%s has no --%s flag", tc.name, flag)
+				}
+			}
+		})
+	}
+	var help bytes.Buffer
+	root := newBoxCmd(program{}, boxDeps{})
+	root.SetOut(&help)
+	root.SetErr(&help)
+	root.SetArgs([]string{"--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"fetch-run", "ingest", "branch-back"} {
+		if strings.Contains(help.String(), "\n  "+name+" ") {
+			t.Errorf("dax box --help lists the hidden %s:\n%s", name, help.String())
+		}
+	}
+}
+
 // runBoxWith is `dax box args...` over c, which the tests give a fake
 // docker, with ask for the box host's requests; what it prints goes to
 // stdout.

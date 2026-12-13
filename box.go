@@ -605,7 +605,7 @@ func newBoxCmd(p program, d boxDeps) *cobra.Command {
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(newBoxServeCmd(p, d), newBoxDaemonCmd(p, d), newBoxStatusCmd(d), newBoxDownCmd(d), newBoxPullCmd(d),
-		newBoxUpCmd(p, d), newBoxLsCmd(d), newBoxProxyCmd(p), newBoxBranchBackCmd())
+		newBoxUpCmd(p, d), newBoxLsCmd(d), newBoxProxyCmd(p), newBoxBranchBackCmd(), newBoxFetchRunCmd(), newBoxIngestCmd())
 	return cmd
 }
 
@@ -1429,6 +1429,92 @@ func newBoxBranchBackCmd() *cobra.Command {
 		flagOf(&manifest, "manifest", "", "the box's manifest.json"),
 		flagOf(&out, "out", "", "the directory the bundles and result.json go in"),
 		flagOf(&name, "box", "", "the box's name, as its manifest and pins name it"),
+	})
+	return cmd
+}
+
+// newBoxFetchRunCmd is dax box fetch-run: internal, run by the daemon in a
+// fetch's download container. It runs the commands of the plan in --plan, in
+// order, in the scratch copy, and writes how they ended as JSON to --result.
+// A command that fails is a result, so the exit status is 0 then; only a plan
+// that cannot run, or a result that cannot be written, is an error.
+func newBoxFetchRunCmd() *cobra.Command {
+	var plan, result string
+	cmd := &cobra.Command{
+		Use:    "fetch-run",
+		Short:  "internal: run a fetch's commands in order from --plan, and write how they ended to --result",
+		Hidden: true,
+		Args:   argsAtMost(0),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if plan == "" || result == "" {
+				return errors.New("box fetch-run: --plan and --result name the plan and the file the result goes in")
+			}
+			b, err := os.ReadFile(plan)
+			if err != nil {
+				return fmt.Errorf("box fetch-run: %w", err)
+			}
+			var p box.FetchPlan
+			if err := json.Unmarshal(b, &p); err != nil {
+				return fmt.Errorf("box fetch-run: the plan: %w", err)
+			}
+			res, err := box.RunFetchPlan(cmd.Context(), p, os.Stdout, os.Stderr)
+			if err != nil {
+				return fmt.Errorf("box fetch-run: %w", err)
+			}
+			out, err := json.Marshal(res)
+			if err != nil {
+				return fmt.Errorf("box fetch-run: %w", err)
+			}
+			if err := os.WriteFile(result, append(out, '\n'), 0o644); err != nil {
+				return fmt.Errorf("box fetch-run: %w", err)
+			}
+			return nil
+		},
+	}
+	defineFlags(cmd.Flags(), []flagDef{
+		flagOf(&plan, "plan", "", "the fetch's plan.json"),
+		flagOf(&result, "result", "", "the file the result goes in, as JSON"),
+	})
+	return cmd
+}
+
+// newBoxIngestCmd is dax box ingest: internal, run by the daemon in a box's
+// ingest container, without network. It copies each staging cache in --plan
+// into the box's cache of the same name, and prints the counts as JSON on
+// stdout.
+func newBoxIngestCmd() *cobra.Command {
+	var plan string
+	cmd := &cobra.Command{
+		Use:    "ingest",
+		Short:  "internal: copy the staging caches in --plan into the box's caches, and print the counts as JSON",
+		Hidden: true,
+		Args:   argsAtMost(0),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if plan == "" {
+				return errors.New("box ingest: --plan names the plan of caches to copy")
+			}
+			b, err := os.ReadFile(plan)
+			if err != nil {
+				return fmt.Errorf("box ingest: %w", err)
+			}
+			var p box.IngestPlan
+			if err := json.Unmarshal(b, &p); err != nil {
+				return fmt.Errorf("box ingest: the plan: %w", err)
+			}
+			res, err := box.Ingest(p.Caches)
+			if err != nil {
+				return fmt.Errorf("box ingest: %w", err)
+			}
+			out, err := json.Marshal(res)
+			if err != nil {
+				return fmt.Errorf("box ingest: %w", err)
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), string(out))
+			return err
+		},
+	}
+	defineFlags(cmd.Flags(), []flagDef{
+		flagOf(&plan, "plan", "", "the JSON plan, {\"caches\": [...]}, naming each cache's staging directory, path and replace patterns"),
 	})
 	return cmd
 }
