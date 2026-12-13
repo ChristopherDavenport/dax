@@ -427,7 +427,10 @@ entry and, where it needs a toolchain, an image fragment (below).
   `.docker`, `.aws`, a `credentials.toml`, an `.npmrc`) is refused,
   which is why Cargo mounts `registry` and `git`, never `~/.cargo`; so
   is one that contains, or lies inside, the project or any
-  repository's git directory, as `dir` or as `at`. The `name` keys the
+  repository's git directory, as `dir` or as `at`. A cache whose host
+  directory does not exist (an unused tool) gets an empty lower
+  directory in the box's state, so it still mounts and an ingest has
+  somewhere to write. The `name` keys the
   cache within the entry, for `fetch`; `replace` lists paths within it
   that an ingest overwrites rather than keeps (Cargo's index: a crate
   already cached would otherwise keep its old index file, and a newer
@@ -465,7 +468,7 @@ The shipped entries, in short:
 | `npm` | `npm config get cache` | `npm_config_offline=true` | `registry.npmjs.org` | `npm install --package-lock-only --ignore-scripts -- {add?}`, `npm ci --ignore-scripts` | `**/package-lock.json` whole; `**/package.json` dependency fields |
 | `pnpm` | `pnpm store path` | `npm_config_offline=true` | `registry.npmjs.org` | `pnpm install --lockfile-only --ignore-scripts --ignore-pnpmfile` or `pnpm add … -- {add}`, then `pnpm fetch --ignore-pnpmfile` | `**/pnpm-lock.yaml` whole; `**/package.json` dependency fields |
 | `cargo` | `~/.cargo/registry` (index replaced on ingest), `~/.cargo/git` | `CARGO_NET_OFFLINE=true` (`RUSTUP_TOOLCHAIN` from the image) | `index.crates.io`, `static.crates.io` | `cargo add -- {add}`, `cargo fetch`, with every `.rs` file stubbed empty | `**/Cargo.lock`, `**/Cargo.toml` whole |
-| `uv` | `uv cache dir` (`simple-v*` index replaced on ingest), `uv python dir` (same paths, so existing `.venv`s find their interpreter) | `UV_OFFLINE=1`, `UV_PYTHON_DOWNLOADS=never`, `UV_LINK_MODE=copy` | `pypi.org`, `files.pythonhosted.org` | `uv add -- {add}` or `uv lock`, then `uv sync --frozen --no-install-workspace` (Python from the image, `UV_PYTHON_DOWNLOADS=never`) | `**/pyproject.toml`, `**/uv.lock` whole |
+| `uv` | `uv cache dir` (`simple-v*` index replaced on ingest), `uv python dir` (same paths, so existing `.venv`s find their interpreter) | `UV_OFFLINE=1`, `UV_PYTHON_DOWNLOADS=never`, `UV_LINK_MODE=copy` | `pypi.org`, `files.pythonhosted.org` | `uv add --no-sync -- {add}` or `uv lock`, then `uv sync --frozen --no-install-workspace --all-packages --all-extras --all-groups` (else without `--all-extras`, where extras conflict), Python from the image; manifests include `**/.python-version` | `**/pyproject.toml`, `**/uv.lock` whole |
 
 `GOSUMDB=off` because the box cannot reach `sum.golang.org`: what it
 reads was verified against it when fetched, on the host into your
@@ -661,6 +664,10 @@ Each part is a PR: `make check`, tests against the fake docker
 - **ssh box hosts** run the daemon on their machine, with their caches
   and clones of their repositories; `dax box pull` gains a ref argument
   to fetch a `dax/<box>/<name>` branch.
+- **Computed metadata.** A Python project whose version or metadata
+  is computed from its sources (`dynamic = ["version"]`) may not lock
+  from manifests alone; part 5's live run checks it, and the entry's
+  `stubs` (or a refusal) is the answer if it does not.
 - **Other ecosystems** (pip, Poetry, Maven) are entries of the same shape;
   whether every one ingests by copying its cache is checked per entry,
   and `fetch.ingest` is the way out for one that does not.
