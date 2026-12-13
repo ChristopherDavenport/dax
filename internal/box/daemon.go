@@ -59,6 +59,14 @@ const (
 // config's process_grace says otherwise.
 const DefaultProcessGrace = 30 * time.Minute
 
+// fetchPrepareLimit and fetchRunLimit bound a fetch's prepare and run, so a
+// fetch that hangs cannot hold the box's finish, which waits for it, for
+// ever. A run that reaches the limit is cancelled and its containers removed.
+const (
+	fetchPrepareLimit = 2 * time.Minute
+	fetchRunLimit     = 30 * time.Minute
+)
+
 // firstWait is how long a connection may take to send its first message.
 const firstWait = 30 * time.Second
 
@@ -822,7 +830,9 @@ func (o *owner) runFetch(first First) (any, error) {
 	p := first.Fetch
 	switch first.Method {
 	case MethodFetchPrepare:
-		pr, err := o.c.PrepareFetch(o.ctx, o.dir, o.d.Ecosystems, *p.Request)
+		ctx, cancel := context.WithTimeout(o.ctx, fetchPrepareLimit)
+		defer cancel()
+		pr, err := o.c.PrepareFetch(ctx, o.dir, o.d.Ecosystems, *p.Request)
 		if err != nil {
 			o.log("box %s: fetch %s failed: %v", o.d.Name, p.Request.Ecosystem, err)
 			return nil, err
@@ -831,7 +841,9 @@ func (o *owner) runFetch(first First) (any, error) {
 		return pr, nil
 	case MethodFetchRun:
 		start := time.Now()
-		out, err := o.c.RunPreparedFetch(o.ctx, o.dir, o.d.Ecosystems, p.ID)
+		ctx, cancel := context.WithTimeout(o.ctx, fetchRunLimit)
+		defer cancel()
+		out, err := o.c.RunPreparedFetch(ctx, o.dir, o.d.Ecosystems, p.ID)
 		if err != nil {
 			o.log("box %s: fetch %s failed: %v", o.d.Name, p.ID, err)
 			return nil, err
