@@ -47,6 +47,11 @@ func verb(args []string) string {
 		return "run unit"
 	case args[0] == "image":
 		return "image " + args[1]
+	case args[0] == "volume":
+		return "volume " + args[1]
+	case args[0] == "run" && has("--rm"):
+		// An overlay directory's wipe, the only run that removes itself.
+		return "run wipe"
 	case args[0] == "network" && has(EgressNetwork):
 		return "network " + args[1] + " egress"
 	case args[0] == "network":
