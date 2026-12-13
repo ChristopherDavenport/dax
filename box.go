@@ -5,6 +5,7 @@ package dax
 // executor; and the box host itself.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -134,10 +135,9 @@ func boxHostCommand(s config.BoxSettings, dir, dash string) ([]string, error) {
 // ensureBox makes or starts, through c, the box of the project in dir
 // as r's workspace unit says, mounting this dax, and gives it running.
 // What it does beyond that, a first start or making it again, is said
-// through say. A process box is named with a new id, and made tells
-// its name before it is made, so the run can remove it whatever fails
-// after.
-func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, say, made func(string)) (box.Box, error) {
+// through say. A process box is named with id, which its daemon gives
+// (newBoxID, made by box serve); a kept box takes no id.
+func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, id string, say func(string)) (box.Box, error) {
 	b, err := projectBox(dir)
 	if err != nil {
 		return b, err
@@ -157,15 +157,11 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, s
 		Guard: r.Guard,
 	}
 	if w.Lifetime == box.LifetimeProcess {
-		id, err := newBoxID()
-		if err != nil {
-			return b, fmt.Errorf("box: %w", err)
+		if id == "" {
+			return b, errors.New("box: a process box is made by its box daemon, which names it")
 		}
 		spec.ID = id
 		spec.Name = b.Name + "-" + id
-		if made != nil {
-			made(spec.Name)
-		}
 	}
 	return c.Ensure(ctx, spec)
 }
@@ -177,20 +173,6 @@ func newBoxID() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(id[:]), nil
-}
-
-// removeProcessBox removes the process box name, with its units,
-// sidecars and networks, as `dax box down` does. It has a deadline of
-// its own, since the relay's context may be done by now, and says what
-// it did, or why it could not.
-func removeProcessBox(c *box.Client, name string, say func(string)) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	if err := c.Remove(ctx, name, false); err != nil {
-		say(fmt.Sprintf("box %s not removed: %v", name, err))
-		return
-	}
-	say(fmt.Sprintf("box %s removed", name))
 }
 
 // commandOf is r's MCP unit name's command.
@@ -245,6 +227,32 @@ type boxDeps struct {
 	client *box.Client
 	ask    askFunc
 	start  func(context.Context, []string) (box.Child, error)
+	// spawn starts a process box's daemon: argv, with its output appended to
+	// the log at logPath, in a session of its own: startDaemon in dax. Nil
+	// refuses process boxes, so a test that forgets a fake never forks its
+	// own binary as a daemon (which runs every test again, recursively).
+	spawn spawnFunc
+}
+
+// spawnFunc starts the daemon argv names; see boxDeps.spawn.
+type spawnFunc func(argv []string, logPath string) error
+
+// startDaemon is boxDeps' default spawn: this dax as `box daemon`, in its
+// own session, its standard input empty and its output in logPath, and
+// the box host's environment.
+func startDaemon(argv []string, logPath string) error {
+	log, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Stdout, cmd.Stderr = log, log
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
 }
 
 // boxSkew is what a -flag means to a command dax runs in a box for
@@ -262,7 +270,7 @@ func newBoxCmd(p program, d boxDeps) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(newBoxServeCmd(p, d), newBoxStatusCmd(d), newBoxDownCmd(d), newBoxPullCmd(d),
+	cmd.AddCommand(newBoxServeCmd(p, d), newBoxDaemonCmd(p, d), newBoxStatusCmd(d), newBoxDownCmd(d), newBoxPullCmd(d),
 		newBoxUpCmd(p, d), newBoxLsCmd(d), newBoxProxyCmd(p))
 	return cmd
 }
@@ -401,7 +409,7 @@ func newBoxServeCmd(p program, d boxDeps) *cobra.Command {
 		Args:    argsAtMost(0),
 		PreRunE: boxServeRelations.preRun,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return serveBoxHost(cmd.Context(), f, p, cmd.InOrStdin(), cmd.OutOrStdout(), d.client, d.start)
+			return serveBoxHost(cmd.Context(), f, p, cmd.InOrStdin(), cmd.OutOrStdout(), d)
 		},
 		Annotations: map[string]string{olderCaller: "the dax that started this box host, by --box here or over ssh, is older than this one: run one dax version on both machines"},
 	}
@@ -409,57 +417,105 @@ func newBoxServeCmd(p program, d boxDeps) *cobra.Command {
 	return cmd
 }
 
-// serveBoxHost is `dax box serve`, the box host: over in and out, the
-// session's executor protocol, relayed to the executor in the box the
-// session's first message asks for, which it makes through c from its
-// config; or, as the first message, one of the box host's own requests
-// about its project (status, down, pull), answered before it exits. It
-// is a session's executor command, here or over ssh, and writes nothing
-// to out but the protocol. Its one project is --project, or --checkout's
-// checkout, and no request reaches another.
-func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader, out io.Writer, c *box.Client, start func(context.Context, []string) (box.Child, error)) error {
+// boxServeSetup is what box serve and box daemon read from their flags: the
+// box host config, and the project. refused is the answer to whatever a
+// session asks when the project is a checkout the config does not take, so
+// the session reads why.
+func boxServeSetup(f *boxServeFlags) (h box.HostConfig, proj boxProject, refused, err error) {
 	if f.ref != "" {
 		if err := box.CheckRef("--ref", f.ref); err != nil {
-			return err
+			return h, proj, nil, err
 		}
 	}
-	h, err := loadHostConfig(f.config)
+	h, err = loadHostConfig(f.config)
+	if err != nil {
+		return h, proj, nil, err
+	}
+	if f.checkout != "" {
+		proj, refused = checkoutProject(h, f.checkout, f.ref)
+		return h, proj, refused, nil
+	}
+	proj.dir = f.project
+	if proj.dir == "" {
+		if proj.dir, err = os.Getwd(); err != nil {
+			return h, proj, nil, err
+		}
+	}
+	return h, proj, nil, nil
+}
+
+// serveBoxHost is `dax box serve`, the box host, over in and out, the
+// session's executor protocol. Its first message decides what the run is:
+// a reattach to a process box, or its finish, is piped to the box's daemon,
+// which this run does not own; a process box's first start starts its
+// daemon and pipes to it; anything else is relayed in-process, as a kept box
+// always was, to the executor in the box the message asks for, or answered
+// as one of the box host's own requests (status, down, pull). It writes
+// nothing to out but the protocol. Its one project is --project, or
+// --checkout's checkout, and no request reaches another.
+func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader, out io.Writer, d boxDeps) error {
+	h, proj, refused, err := boxServeSetup(f)
 	if err != nil {
 		return err
 	}
 	say := func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) }
-	proj := boxProject{dir: f.project}
-	// A checkout the config does not take is the answer to whatever the
-	// session asks, as a refused box is, so it reads why.
-	var refused error
-	if f.checkout != "" {
-		proj, refused = checkoutProject(h, f.checkout, f.ref)
-	} else if proj.dir == "" {
-		if proj.dir, err = os.Getwd(); err != nil {
-			return err
+	br := bufio.NewReaderSize(in, 64<<10)
+	line, err := box.ReadFirstLine(br)
+	if err != nil {
+		return fmt.Errorf("box host: the session's first message: %w", err)
+	}
+	first, err := box.ParseFirst(line, executor.CapabilityKey)
+	if err != nil {
+		box.Refuse(out, first.ID, err)
+		return err
+	}
+	if first.Attach != nil || first.Finish != nil {
+		// The box is its daemon's, and outlives this run: a signal that would
+		// end the run does not end the box.
+		signal.Ignore(os.Interrupt, syscall.SIGTERM)
+		return d.client.Reattach(first, line, br, out)
+	}
+	if refused == nil && first.BoxErr == nil && (first.Method == "initialize" || first.Method == "server/discover") {
+		req := box.Request{}
+		if first.Box != nil {
+			req = *first.Box
+		}
+		if r, err := h.Resolve(req); err == nil && r.Workspace.Lifetime == box.LifetimeProcess {
+			return serveProcess(ctx, f, p, d, proj, first, line, br, out, say)
 		}
 	}
 	admin := func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		if refused != nil {
 			return nil, refused
 		}
-		return boxAdmin(ctx, c, proj, method, params)
+		return boxAdmin(ctx, d.client, proj, method, params)
 	}
-	// The process box this run makes, if its workspace says process: it is
-	// removed when the relay returns, whatever the relay returned.
-	var processBox string
-	relayed := box.Relay(ctx, in, out, executor.CapabilityKey, func(ctx context.Context, req box.Request) (box.Hosted, error) {
+	return box.Relay(ctx, io.MultiReader(bytes.NewReader(line), br), out, executor.CapabilityKey,
+		boxStart(d.client, h, proj, refused, "", say, d.start), box.WithAdmin(admin))
+}
+
+// boxStart is a box host's start of a session: the box the session asks for,
+// made by the first start (named with id, a process box's, which its daemon
+// gives; empty for a kept box), and the executor in it, started for each
+// session. refused, when set, is every start's answer.
+func boxStart(c *box.Client, h box.HostConfig, proj boxProject, refused error, id string, say func(string), start func(context.Context, []string) (box.Child, error)) box.Start {
+	var mu sync.Mutex // one start at a time: the box is made once
+	var made box.Box
+	var have bool
+	return func(ctx context.Context, req box.Request) (box.Hosted, error) {
 		if refused != nil {
 			return box.Hosted{}, refused
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		r, err := h.Resolve(req)
 		if err != nil {
 			return box.Hosted{}, err
 		}
 		var co *box.CheckoutInfo
 		if proj.url != "" {
-			// Cloned, or fetched and moved on only where nothing of a
-			// session's is lost; what was done, or why not, is said.
+			// Cloned, or fetched and moved on only where nothing of a session's
+			// is lost; what was done, or why not, is said.
 			st, err := box.SyncCheckout(ctx, proj.dir, proj.url, proj.ref)
 			if err != nil {
 				return box.Hosted{}, err
@@ -467,20 +523,18 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 			say(fmt.Sprintf("checkout %s at %s: %s; head %s", box.Redact(proj.url), proj.dir, st.Note, short(st.Head)))
 			co = &box.CheckoutInfo{URL: box.Redact(proj.url), Ref: proj.ref, Head: st.Head}
 		}
-		b, err := ensureBox(ctx, c, proj.dir, r, say, func(name string) {
-			// Until it is removed, a process box lasts this run, so a signal
-			// that would end the run (Ctrl-C to the group, the kill ladder)
-			// does not cut its removal short; the run ends when stdin closes.
-			processBox = name
-			signal.Ignore(os.Interrupt, syscall.SIGTERM)
-		})
-		if err != nil {
-			return box.Hosted{}, err
+		if !have {
+			b, err := ensureBox(ctx, c, proj.dir, r, id, say)
+			if err != nil {
+				return box.Hosted{}, err
+			}
+			made, have = b, true
 		}
-		// The units are made with the box, before the session is answered:
-		// a build is not held to a process start's timeout, and a unit that
-		// cannot be made (a secret that is not set) refuses the session
-		// with the reason.
+		b := made
+		// The units are made with the box, before the session is answered: a
+		// build is not held to a process start's timeout, and a unit that
+		// cannot be made (a secret that is not set) refuses the session with
+		// the reason.
 		units := map[string]box.Spec{}
 		var names []string
 		descriptions := map[string]string{}
@@ -498,8 +552,8 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 				descriptions[u.Unit] = u.Description
 			}
 		}
-		// The session records the image the box runs, its container and
-		// this machine, with the box's name as the project.
+		// The session records the image the box runs, its container and this
+		// machine, with the box's name as the project.
 		host, _ := os.Hostname()
 		argv, err := b.HostedCommand(host)
 		if err != nil {
@@ -513,17 +567,17 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 		info.Checkout = co
 		for i := range info.Units {
 			if info.Units[i].Kind == box.KindWorkspace {
-				// What the box was made with, which the session's claim
-				// over the workspace waits for.
+				// What the box was made with, which the session's claim over the
+				// workspace waits for.
 				info.Units[i].Guard = b.Guard
 			}
 		}
 		hosted := box.Hosted{Child: child, Info: info, Units: names, Descriptions: descriptions}
 		if len(units) > 0 {
-			// A unit's server runs in its container, over this connection;
-			// the container is started again first if it stopped since.
-			// What it writes is redacted of the secrets its container
-			// holds, and the session is told once per unit and secret.
+			// A unit's server runs in its container, over this connection; the
+			// container is started again first if it stopped since. What it
+			// writes is redacted of the secrets its container holds, and the
+			// session is told once per unit and secret.
 			var mu sync.Mutex
 			told := map[[2]string]bool{}
 			hosted.StartUnit = func(ctx context.Context, name string, stderr bool) (box.Proc, error) {
@@ -544,11 +598,154 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 			}
 		}
 		return hosted, nil
-	}, box.WithAdmin(admin))
-	if processBox != "" {
-		removeProcessBox(c, processBox, say)
 	}
-	return relayed
+}
+
+// daemonWait is how long a box serve waits for a new daemon's socket.
+const daemonWait = 30 * time.Second
+
+// serveProcess is a process box's first run: it starts the box's daemon,
+// which makes the box, and connects the run to it, so the run's session is
+// the box's first. The daemon outlives the run; the run ends with its
+// connection, and so does not end the box.
+func serveProcess(ctx context.Context, f *boxServeFlags, p program, d boxDeps, proj boxProject, first box.First, line []byte, br *bufio.Reader, out io.Writer, say func(string)) error {
+	c := d.client
+	// A signal that would end the run does not end the box, which the run
+	// reaches and does not own.
+	signal.Ignore(os.Interrupt, syscall.SIGTERM)
+	refuse := func(err error) error {
+		box.Refuse(out, first.ID, err)
+		return err
+	}
+	if proj.url != "" {
+		// A checkout is cloned before its box can be named. The daemon syncs it
+		// again at its session's start, where nothing of a session's is lost.
+		st, err := box.SyncCheckout(ctx, proj.dir, proj.url, proj.ref)
+		if err != nil {
+			return refuse(err)
+		}
+		say(fmt.Sprintf("checkout %s at %s: %s; head %s", box.Redact(proj.url), proj.dir, st.Note, short(st.Head)))
+	}
+	b, err := projectBox(proj.dir)
+	if err != nil {
+		return refuse(err)
+	}
+	id, err := newBoxID()
+	if err != nil {
+		return refuse(fmt.Errorf("box: %w", err))
+	}
+	name := b.Name + "-" + id
+	if err := c.PrepareDaemon(name); err != nil {
+		return refuse(err)
+	}
+	logPath, err := c.DaemonLog(name)
+	if err != nil {
+		return refuse(err)
+	}
+	argv, err := daemonArgv(f, proj, name, id)
+	if err != nil {
+		return refuse(err)
+	}
+	if d.spawn == nil {
+		return refuse(fmt.Errorf("box %s: no daemon can be started here", name))
+	}
+	if err := d.spawn(argv, logPath); err != nil {
+		return refuse(fmt.Errorf("box %s: its daemon: %w", name, err))
+	}
+	if err := c.WaitDaemon(ctx, name, daemonWait); err != nil {
+		for _, l := range c.DaemonLogTail(name, 8) {
+			say(l)
+		}
+		return refuse(fmt.Errorf("box %s: its daemon did not start: %w", name, err))
+	}
+	return c.Connect(name, line, br, out)
+}
+
+// daemonArgv is the command that starts box name's daemon: this dax as
+// `box daemon`, with the flags that name the project this run was given.
+func daemonArgv(f *boxServeFlags, proj boxProject, name, id string) ([]string, error) {
+	self, err := box.Self()
+	if err != nil {
+		return nil, fmt.Errorf("box: this dax: %w", err)
+	}
+	argv := []string{self, "box", "daemon"}
+	if f.config != "" {
+		argv = append(argv, "--config", f.config)
+	}
+	if f.checkout != "" {
+		argv = append(argv, "--checkout", f.checkout)
+		if f.ref != "" {
+			argv = append(argv, "--ref", f.ref)
+		}
+	} else {
+		argv = append(argv, "--project", proj.dir)
+	}
+	return append(argv, "--box", name, "--id", id), nil
+}
+
+// boxDaemonFlags are dax box daemon's: box serve's, and the process box the
+// daemon owns, by its name and its id.
+type boxDaemonFlags struct {
+	boxServeFlags
+	boxName, boxID string
+}
+
+func (f *boxDaemonFlags) defs() []flagDef {
+	return append(f.boxServeFlags.defs(),
+		flagOf(&f.boxName, "box", "", "the process box the daemon owns, by its name"),
+		flagOf(&f.boxID, "id", "", "the process box's id, the last part of its name"))
+}
+
+// newBoxDaemonCmd is dax box daemon: the daemon of a process box, which a
+// box serve starts, and which owns the box until it is finished. It is
+// hidden: a person does not run it.
+func newBoxDaemonCmd(p program, d boxDeps) *cobra.Command {
+	f := &boxDaemonFlags{}
+	cmd := &cobra.Command{
+		Use:     "daemon",
+		Short:   "internal: the daemon of a process box, which a box serve starts and which keeps the box until it is finished",
+		Hidden:  true,
+		Args:    argsAtMost(0),
+		PreRunE: boxServeRelations.preRun,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			// The daemon is not the run that started it: the signals that end
+			// a run do not end the daemon.
+			signal.Ignore(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+			return runBoxDaemon(cmd.Context(), f, p, d)
+		},
+	}
+	defineFlags(cmd.Flags(), f.defs())
+	return cmd
+}
+
+// runBoxDaemon is box daemon: the daemon of the process box --box names. It
+// makes the box on its first session and keeps it until it is finished.
+func runBoxDaemon(ctx context.Context, f *boxDaemonFlags, p program, d boxDeps) error {
+	if f.boxName == "" || f.boxID == "" {
+		return errors.New("box daemon: --box and --id name the process box it owns")
+	}
+	h, proj, refused, err := boxServeSetup(&f.boxServeFlags)
+	if err != nil {
+		return err
+	}
+	if refused != nil {
+		return refused
+	}
+	b, err := projectBox(proj.dir)
+	if err != nil {
+		return err
+	}
+	if b.Name+"-"+f.boxID != f.boxName {
+		return fmt.Errorf("box daemon: %s is not this project's box, %s-%s", f.boxName, b.Name, f.boxID)
+	}
+	say := func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) }
+	return d.client.RunDaemon(ctx, box.Daemon{
+		Name:  f.boxName,
+		Key:   executor.CapabilityKey,
+		Grace: h.Grace(),
+		Start: boxStart(d.client, h, proj, nil, f.boxID, say, d.start),
+		Log:   say,
+	})
 }
 
 // boxProject is a box host's one project: a directory, and for a
@@ -890,7 +1087,7 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 				// with its command printed, so it would leave one behind.
 				return errors.New("dax box up makes kept boxes only: this box host's workspace unit is process, which a session's run makes and removes; a kept box needs the unit's lifetime kept")
 			}
-			b, err := ensureBox(cmd.Context(), d.client, dir, r, func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) }, nil)
+			b, err := ensureBox(cmd.Context(), d.client, dir, r, "", func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) })
 			if err != nil {
 				return err
 			}

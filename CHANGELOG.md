@@ -9,8 +9,13 @@ versions may break flags and the config file.
 
 - Added: the box host unit's `lifetime`: `"process"` makes a workspace
   unit's box for each `dax box serve` run, under a name with a random
-  id, removed when the run ends, and with internet off it has no network
+  id, removed when it is finished, and with internet off it has no network
   at all; `"kept"` is the default and is unchanged.
+- Added: a process box is owned by a daemon its `dax box serve` run
+  starts, which outlives the run: a session that dropped may reattach
+  with the box's token, and the box is removed on a finish request or
+  after the box host config's `process_grace` (default 30m) with no
+  session connected. A daemon removes the boxes dead ones left.
 - Changed: a unit's state directories are keyed by the project's name,
   not the container's, so a process box's units keep their state across
   runs.

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,11 +30,15 @@ import (
 // the last for ever, and records the calls. A network has a subnet
 // unless the test says otherwise.
 type boxDocker struct {
+	// mu guards every field: a box daemon's calls come from its goroutine.
+	mu      sync.Mutex
 	answers map[string][]string
 	calls   [][]string
 }
 
 func (d *boxDocker) Docker(_ context.Context, args ...string) ([]byte, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.calls = append(d.calls, args)
 	if args[0] == "ps" && slices.Contains(args, "label=dax.box.of") {
 		// A unit's container: none until the box host made one, then

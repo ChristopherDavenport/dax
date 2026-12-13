@@ -100,7 +100,7 @@ func newRootCmd(p program) *cobra.Command {
 	}
 	defineFlags(root.Flags(), defs)
 	root.AddCommand(newServeCmd(p), newSessionsCmd(p), newExecuteCmd(p), newAttachCmd(p), newWorkspaceCmd(p),
-		newBoxCmd(p, boxDeps{client: &box.Client{Runner: box.CLI{}}, ask: askBoxHost, start: startExecutor}))
+		newBoxCmd(p, boxDeps{client: &box.Client{Runner: box.CLI{}}, ask: askBoxHost, start: startExecutor, spawn: startDaemon}))
 	return root
 }
 
