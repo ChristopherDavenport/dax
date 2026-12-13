@@ -272,9 +272,26 @@ type CheckoutState struct {
 // git runs git in dir with the box host's environment, never asking
 // for a password (there is no terminal to ask on).
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitWith(ctx, dir, nil, args...)
+}
+
+// gitWith is git with env added to its environment, for the commands that
+// need one (TreeOf's temporary index). Its output is trimmed.
+func gitWith(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	out, err := gitRaw(ctx, dir, env, args...)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// gitRaw runs git as gitWith does and returns its output as git wrote it,
+// for a list that must keep its own spaces (ls-files -z).
+func gitRaw(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
+	cmd.Env = append(cmd.Env, env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -283,9 +300,32 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", fmt.Errorf("git %s: %s", args[0], tail(msg, 1000))
+		code := -1
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			code = exit.ExitCode()
+		}
+		return nil, &gitError{verb: args[0], msg: tail(msg, 1000), code: code}
 	}
-	return strings.TrimSpace(string(out)), nil
+	return out, nil
+}
+
+// gitError is a git command that failed: its subcommand, what it said, and
+// its exit status.
+type gitError struct {
+	verb, msg string
+	code      int
+}
+
+func (e *gitError) Error() string {
+	return fmt.Sprintf("git %s: %s", e.verb, e.msg)
+}
+
+// gitMissing reports whether err is git's answer "no" (exit status 1): an
+// unset config key, or a ref or path that is not there.
+func gitMissing(err error) bool {
+	var ge *gitError
+	return errors.As(err, &ge) && ge.code == 1
 }
 
 // SyncCheckout gives the checkout of norm at dir, current where nothing
