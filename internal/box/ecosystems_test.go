@@ -105,9 +105,12 @@ func TestShippedEcosystems(t *testing.T) {
 		if !slices.Equal(e.Version, tc.version) {
 			t.Errorf("%s version is %v, want %v", tc.name, e.Version, tc.version)
 		}
-		if e.Fetch != nil {
-			t.Errorf("%s has a fetch section; the shipped data has none", tc.name)
+		if e.Fetch == nil {
+			t.Errorf("%s has no fetch section; every shipped entry has one", tc.name)
 		}
+	}
+	if pnpm := got["pnpm"]; !slices.Equal(pnpm.Caches[0].Dir.Command, []string{"sh", "-c", `dirname "$(pnpm store path)"`}) {
+		t.Errorf("pnpm store dir is %v, want the parent of pnpm store path", pnpm.Caches[0].Dir.Command)
 	}
 	if goE := got["go"]; len(goE.Caches) != 2 || !goE.Caches[0].ReadRoot || goE.Caches[0].Name != "mod" {
 		t.Errorf("go caches are %+v, want mod (a read root) and build", goE.Caches)
@@ -233,6 +236,15 @@ func TestEcosystemsValidation(t *testing.T) {
 		{name: "a pin match with no group", mutate: func(e *Ecosystem) { e.Pins[0].Match = "abc" }, err: "group"},
 		{name: "a pin version that is empty", mutate: func(e *Ecosystem) { e.Pins[0].Version = []string{} }, err: "version"},
 		{name: "a pin version with an empty program", mutate: func(e *Ecosystem) { e.Pins[0].Version = []string{""} }, err: "version"},
+		{name: "a valid fetch section", mutate: func(e *Ecosystem) {
+			f := validFetch()
+			e.Fetch = &f
+		}},
+		{name: "a fetch section with no hosts", mutate: func(e *Ecosystem) {
+			f := validFetch()
+			f.Hosts = nil
+			e.Fetch = &f
+		}, err: `ecosystems "x" fetch: hosts`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := validEcosystem()

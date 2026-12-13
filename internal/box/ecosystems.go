@@ -48,8 +48,8 @@ type Ecosystem struct {
 	Version []string `json:"version"`
 	// Pins are the files in a repository that ask for a toolchain.
 	Pins []Pin `json:"pins"`
-	// Fetch is the entry's fetch section, kept raw: a later part defines it.
-	Fetch json.RawMessage `json:"fetch,omitempty"`
+	// Fetch is the entry's fetch section (fetch.go), nil when it has none.
+	Fetch *Fetch `json:"fetch,omitempty"`
 }
 
 // Cache is one host directory an entry overlays into the box.
@@ -187,6 +187,11 @@ func checkEcosystem(name string, e Ecosystem) error {
 	if e.Version != nil {
 		if err := checkArgv(field+" version", e.Version); err != nil {
 			return err
+		}
+	}
+	if e.Fetch != nil {
+		if err := e.Fetch.check(); err != nil {
+			return fmt.Errorf("%s fetch: %w", field, err)
 		}
 	}
 	for _, p := range e.Pins {

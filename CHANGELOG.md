@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: each ecosystem's `fetch` section describes how `box_fetch` will fetch a package in containers (its hosts, the manifests it is given, its commands, and what comes back), shipped for the five entries, not yet used.
 - Added: the workspace images take their toolchains as fragments under
   `images/toolchains/` (go, node with pnpm, rust and uv), stacked by
   `make -C images toolchains TOOLCHAINS=...`; each version comes from the
