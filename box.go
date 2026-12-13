@@ -804,7 +804,7 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 		box.Refuse(out, first.ID, err)
 		return err
 	}
-	if first.Attach != nil || first.Finish != nil {
+	if first.Attach != nil || first.Finish != nil || first.Fetch != nil {
 		// The box is its daemon's, and outlives this run: a signal that would
 		// end the run does not end the box.
 		signal.Ignore(os.Interrupt, syscall.SIGTERM)
@@ -1081,12 +1081,19 @@ func runBoxDaemon(ctx context.Context, f *boxDaemonFlags, p program, d boxDeps) 
 		return fmt.Errorf("box daemon: %s is not this project's box, %s-%s", f.boxName, b.Name, f.boxID)
 	}
 	say := func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) }
+	// The ecosystems a fetch runs from. When they do not load, boxStart refuses
+	// every start with the error, and the daemon refuses every fetch: they stay nil.
+	var ecos map[string]box.Ecosystem
+	if e, err := box.Ecosystems(h); err == nil {
+		ecos = e
+	}
 	return d.client.RunDaemon(ctx, box.Daemon{
-		Name:  f.boxName,
-		Key:   executor.CapabilityKey,
-		Grace: h.Grace(),
-		Start: boxStart(d.client, h, proj, nil, f.boxID, say, d.start),
-		Log:   say,
+		Name:       f.boxName,
+		Key:        executor.CapabilityKey,
+		Grace:      h.Grace(),
+		Start:      boxStart(d.client, h, proj, nil, f.boxID, say, d.start),
+		Log:        say,
+		Ecosystems: ecos,
 	})
 }
 

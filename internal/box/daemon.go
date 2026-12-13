@@ -44,6 +44,16 @@ const (
 // write its result and end. The daemon answers it; it is not relayed.
 const MethodFinish = AdminPrefix + "finish"
 
+// The fetch methods a process box's daemon answers for box_fetch's host:
+// prepare a fetch and answer what the person is asked, run a prepared fetch
+// once, and drop one. Like the finish, the daemon answers them and they are
+// not relayed.
+const (
+	MethodFetchPrepare = AdminPrefix + "fetch.prepare"
+	MethodFetchRun     = AdminPrefix + "fetch.run"
+	MethodFetchDrop    = AdminPrefix + "fetch.drop"
+)
+
 // DefaultProcessGrace is how long a process box's daemon waits with no
 // session connected before it finishes the box, unless the box host
 // config's process_grace says otherwise.
@@ -69,10 +79,24 @@ type Attachment struct {
 	Token string `json:"token"`
 }
 
+// FetchParams is a fetch request's params: the box and its token, the
+// request a prepare makes (Request), and the prepared fetch a run or a drop
+// names (ID).
+type FetchParams struct {
+	Box     string        `json:"box"`
+	Token   string        `json:"token"`
+	Request *FetchRequest `json:"request,omitempty"`
+	ID      string        `json:"id,omitempty"`
+}
+
+// Attachment is the box and token a fetch request names.
+func (p FetchParams) Attachment() Attachment { return Attachment{Box: p.Box, Token: p.Token} }
+
 // First is a session's first message as the box host reads it: its id and
 // method, the box request its handshake makes (nil for none), and the
-// attachment it names, or a finish request's. BoxErr is set when the box
-// request is not one: the relay refuses that, as it always has.
+// attachment it names, or a finish request's, or a fetch request's. BoxErr is
+// set when the box request is not one: the relay refuses that, as it always
+// has.
 type First struct {
 	ID     json.RawMessage
 	Method string
@@ -80,12 +104,13 @@ type First struct {
 	BoxErr error
 	Attach *Attachment
 	Finish *Attachment
+	Fetch  *FetchParams
 }
 
 // ParseFirst reads line, a session's first message, under the capability
-// key. It errors when the line is not JSON-RPC, or its attachment or finish
-// is not one; the returned First still has its id, so the error can be
-// answered.
+// key. It errors when the line is not JSON-RPC, or its attachment, finish or
+// fetch request is not one; the returned First still has its id, so the
+// error can be answered.
 func ParseFirst(line []byte, key string) (First, error) {
 	var m struct {
 		ID     json.RawMessage `json:"id"`
@@ -103,6 +128,19 @@ func ParseFirst(line []byte, key string) (First, error) {
 			return f, fmt.Errorf("box host: %s: %w", m.Method, err)
 		}
 		f.Finish = &p
+		return f, nil
+	case MethodFetchPrepare, MethodFetchRun, MethodFetchDrop:
+		var p FetchParams
+		if err := json.Unmarshal(m.Params, &p); err != nil {
+			return f, fmt.Errorf("box host: %s: %w", m.Method, err)
+		}
+		if m.Method == MethodFetchPrepare && p.Request == nil {
+			return f, fmt.Errorf("box host: %s: the request is missing", m.Method)
+		}
+		if m.Method != MethodFetchPrepare && p.ID == "" {
+			return f, fmt.Errorf("box host: %s: the fetch's id is missing", m.Method)
+		}
+		f.Fetch = &p
 		return f, nil
 	case "initialize", "server/discover":
 	default:
@@ -351,14 +389,22 @@ func pipe(conn net.Conn, line []byte, in io.Reader, out io.Writer) error {
 }
 
 // Reattach answers a first message that names a process box's daemon: an
-// attachment, or a finish request. With the daemon there, the message goes
-// to it. With none, a finish is answered with the box's result when one was
-// written, and anything else is refused, saying the box was finished (and
-// when) or is gone.
+// attachment, a finish request or a fetch request. With the daemon there, the
+// message goes to it. With none, a finish is answered with the box's result
+// when one was written, and anything else is refused, saying the box was
+// finished (and when) or is gone. A fetch is never answered with the result:
+// the box is finished, and the fetch is refused as any other request would be.
 func (c *Client) Reattach(first First, line []byte, in *bufio.Reader, out io.Writer) error {
-	a, finish := first.Attach, false
-	if first.Finish != nil {
+	var a *Attachment
+	finish := false
+	switch {
+	case first.Finish != nil:
 		a, finish = first.Finish, true
+	case first.Fetch != nil:
+		fa := first.Fetch.Attachment()
+		a = &fa
+	default:
+		a = first.Attach
 	}
 	if a == nil {
 		return errors.New("box host: the session names no box")
@@ -474,14 +520,17 @@ func (c *Client) FinishDaemon(ctx context.Context, name string) (res Result, liv
 // Daemon is what RunDaemon owns: the process box Name, the capability key
 // sessions name it under, the grace a daemon waits with no session before
 // it finishes the box, Start, which makes the box on the first session's
-// start and starts each session's executor, and Log, where the daemon says
-// what it does.
+// start and starts each session's executor, Log, where the daemon says what
+// it does, and Ecosystems, which a fetch runs from.
 type Daemon struct {
 	Name  string
 	Key   string
 	Grace time.Duration
 	Start Start
 	Log   func(string)
+	// Ecosystems are the box host config's merged ecosystems, which a fetch
+	// runs from. Nil when they did not load, and then every fetch is refused.
+	Ecosystems map[string]Ecosystem
 }
 
 // RunDaemon is the daemon of process box d.Name. It takes the box's lock,
@@ -581,17 +630,19 @@ type owner struct {
 	token  string
 	ln     net.Listener
 
-	mu        sync.Mutex
-	conns     map[net.Conn]bool
-	gen       int  // bumped by every connection and grace; an expiry of an older one is stale
-	accepted  bool // a first message has come: the box serve that started the daemon
-	swept     bool // the sweep has started, once the box is made
-	finishing bool
+	mu          sync.Mutex
+	conns       map[net.Conn]bool
+	gen         int  // bumped by every connection and grace; an expiry of an older one is stale
+	accepted    bool // a first message has come: the box serve that started the daemon
+	swept       bool // the sweep has started, once the box is made
+	finishing   bool
+	fetchesLive int // the fetch requests running, which finish says it waits for
 
 	expired  chan int       // a grace period's generation, when it expires
 	finishes chan finishReq // a finish request
 	stopped  chan struct{}  // closed when the box is finished
 	sweeps   sync.WaitGroup // the sweep, which finish waits for
+	fetching sync.WaitGroup // the fetch requests running, which finish waits for
 }
 
 // log says a line of the daemon's log.
@@ -661,6 +712,10 @@ func (o *owner) serve(conn net.Conn) {
 		o.finishRequest(conn, first)
 		return
 	}
+	if first.Fetch != nil {
+		o.fetchRequest(conn, first)
+		return
+	}
 	if !o.admit(first) {
 		Refuse(conn, first.ID, fmt.Errorf("box host: box %s: the token is not the box's", o.d.Name))
 		return
@@ -717,6 +772,80 @@ func (o *owner) finishRequest(conn net.Conn, first First) {
 	}
 }
 
+// fetchRequest takes a fetch request on conn, prepare, run or drop, and
+// answers it. Its token must be the box's, and a box being finished takes no
+// fetch; a fetch that runs is one the finish waits for. A run whose download
+// or ingest fails after the download is answered with its error, and its
+// outcome is lost: the person is told the fetch failed, which is what it did
+// to the box's caches.
+func (o *owner) fetchRequest(conn net.Conn, first First) {
+	a := first.Fetch.Attachment()
+	if !o.tokenOK(&a) {
+		Refuse(conn, first.ID, fmt.Errorf("box host: box %s: the token is not the box's", o.d.Name))
+		return
+	}
+	o.mu.Lock()
+	if o.finishing {
+		o.mu.Unlock()
+		Refuse(conn, first.ID, fmt.Errorf("box host: box %s is being finished", o.d.Name))
+		return
+	}
+	o.fetching.Add(1)
+	o.fetchesLive++
+	o.mu.Unlock()
+	defer func() {
+		o.mu.Lock()
+		o.fetchesLive--
+		o.mu.Unlock()
+		o.fetching.Done()
+	}()
+	if o.d.Ecosystems == nil {
+		Refuse(conn, first.ID, fmt.Errorf("box host: box %s: the box host's ecosystems did not load", o.d.Name))
+		return
+	}
+	res, err := o.runFetch(first)
+	if err != nil {
+		Refuse(conn, first.ID, err)
+		return
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		Refuse(conn, first.ID, err)
+		return
+	}
+	writeResult(conn, first.ID, b)
+}
+
+// runFetch does the fetch request first names, and returns its answer: the
+// prepared fetch, the outcome of a run, or an empty object for a drop.
+func (o *owner) runFetch(first First) (any, error) {
+	p := first.Fetch
+	switch first.Method {
+	case MethodFetchPrepare:
+		pr, err := o.c.PrepareFetch(o.ctx, o.dir, o.d.Ecosystems, *p.Request)
+		if err != nil {
+			o.log("box %s: fetch %s failed: %v", o.d.Name, p.Request.Ecosystem, err)
+			return nil, err
+		}
+		o.log("box %s: fetch %s prepared %s", o.d.Name, pr.Ecosystem, pr.ID)
+		return pr, nil
+	case MethodFetchRun:
+		start := time.Now()
+		out, err := o.c.RunPreparedFetch(o.ctx, o.dir, o.d.Ecosystems, p.ID)
+		if err != nil {
+			o.log("box %s: fetch %s failed: %v", o.d.Name, p.ID, err)
+			return nil, err
+		}
+		o.log("box %s: fetch %s ran in %s", o.d.Name, p.ID, time.Since(start).Round(time.Millisecond))
+		return out, nil
+	default:
+		if err := DropFetch(o.dir, p.ID); err != nil {
+			return nil, err
+		}
+		return struct{}{}, nil
+	}
+}
+
 // relay runs the session on conn through the box until the session ends.
 // The box's start attaches the box's attachment to the handshake's answer,
 // and starts the sweep once the box is made.
@@ -758,6 +887,15 @@ func (o *owner) finish(req *finishReq) {
 	}
 	o.ln.Close()
 	os.Remove(filepath.Join(o.dir, sockName))
+	// A fetch that runs ends before the box is removed: it works in the box's
+	// clones and containers, which FinishClones takes away.
+	o.mu.Lock()
+	waiting := o.fetchesLive > 0
+	o.mu.Unlock()
+	if waiting {
+		o.log("box %s: waiting for a fetch to end", o.d.Name)
+	}
+	o.fetching.Wait()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	fin, err := o.timed().FinishClones(ctx, o.d.Name, o.dir, true)
 	cancel()

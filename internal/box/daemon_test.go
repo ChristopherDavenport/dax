@@ -87,8 +87,12 @@ func newDaemonTest(t *testing.T, grace time.Duration) *daemonTest {
 	if err := dt.c.PrepareDaemon(spec.Name); err != nil {
 		t.Fatal(err)
 	}
+	ecos, err := Ecosystems(HostConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	go func() {
-		dt.done <- dt.c.RunDaemon(context.Background(), Daemon{Name: spec.Name, Key: testKey, Grace: grace, Start: dt.start})
+		dt.done <- dt.c.RunDaemon(context.Background(), Daemon{Name: spec.Name, Key: testKey, Grace: grace, Start: dt.start, Ecosystems: ecos})
 	}()
 	if err := dt.c.WaitDaemon(context.Background(), spec.Name, 10*time.Second); err != nil {
 		t.Fatal(err)
@@ -196,6 +200,12 @@ func handshakeLine(id string, members map[string]any) string {
 // finishLine is a finish request, its params the attachment.
 func finishLine(id string, a Attachment) string {
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": MethodFinish, "params": a})
+	return string(b) + "\n"
+}
+
+// fetchLine is a fetch request of method with the params p.
+func fetchLine(id, method string, p FetchParams) string {
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": method, "params": p})
 	return string(b) + "\n"
 }
 
@@ -403,7 +413,8 @@ func TestDaemonSweep(t *testing.T) {
 
 // A box serve that reattaches to a box with no daemon is told the box is
 // gone, or that it was finished and when; a finish with the result is
-// answered with it. A name that is no box's is refused.
+// answered with it, and a fetch is refused, never answered with the result.
+// A name that is no box's is refused.
 func TestReattachWithoutDaemon(t *testing.T) {
 	const name = "dax-app-12345678-1a2b3c4d"
 	const result = `{"box":"` + name + `","finished":"2026-12-12T01:02:03Z","removed":true,"branches":[]}`
@@ -412,6 +423,7 @@ func TestReattachWithoutDaemon(t *testing.T) {
 		box     string
 		result  string // the box's result.json, when it has one
 		finish  bool
+		fetch   string // the fetch method, when the message is a fetch
 		want    string // in the refusal, or in the answer
 		refused bool
 	}{
@@ -419,6 +431,9 @@ func TestReattachWithoutDaemon(t *testing.T) {
 		{name: "a box whose result is there was finished", box: name, result: result, want: "was finished (2026-12-12T01:02:03Z)", refused: true},
 		{name: "a finish with the result is answered with it", box: name, result: result, finish: true, want: `"removed":true`},
 		{name: "a finish with no box is gone", box: name, finish: true, want: "is gone", refused: true},
+		{name: "a fetch run with no box is gone", box: name, fetch: MethodFetchRun, want: "is gone", refused: true},
+		{name: "a fetch run of a finished box is refused, not answered with the result", box: name, result: result, fetch: MethodFetchRun, want: "was finished (2026-12-12T01:02:03Z)", refused: true},
+		{name: "a fetch drop of a finished box is refused", box: name, result: result, fetch: MethodFetchDrop, want: "was finished", refused: true},
 		{name: "a name with a slash is refused", box: "dax-app/../x", want: "is not a box's name", refused: true},
 		{name: "a name with dots is refused", box: "dax-app-..x", want: "is not a box's name", refused: true},
 		{name: "a name that is no box is refused", box: "../x", want: "is not a box's name", refused: true},
@@ -438,6 +453,9 @@ func TestReattachWithoutDaemon(t *testing.T) {
 			line := handshakeLine("7", map[string]any{"attach": att})
 			if tc.finish {
 				line = finishLine("7", att)
+			}
+			if tc.fetch != "" {
+				line = fetchLine("7", tc.fetch, FetchParams{Box: tc.box, Token: "00", ID: "0123456789abcdef"})
 			}
 			first, err := ParseFirst([]byte(line), testKey)
 			if err != nil {
@@ -575,20 +593,125 @@ func TestFinishDaemonNoDaemon(t *testing.T) {
 	}
 }
 
+// A box daemon answers box_fetch's requests with the box's token: another
+// token is refused, a drop with the box's answers an empty object, and a
+// prepare of an ecosystem that is no entry answers an error naming it. The
+// finish that follows still removes the box.
+func TestDaemonFetch(t *testing.T) {
+	dt := newDaemonTest(t, time.Hour)
+	name := dt.spec.Name
+	att := Attachment{Box: name, Token: dt.token()}
+	first := dt.dial()
+	first.send(handshakeLine("1", map[string]any{"maxReadBytes": 1024}))
+	first.answer()
+	first.hangUp()
+	// A prepare reads the box's manifest first; the first session's start does
+	// not write one into this state root, so the test writes the box's own.
+	if err := WriteManifest(filepath.Join(dt.root, name), Manifest{Box: name}); err != nil {
+		t.Fatal(err)
+	}
+
+	const id = "0123456789abcdef"
+	for _, tc := range []struct {
+		name string
+		line string
+		want string // in the answer
+		err  bool   // the answer is an error
+	}{
+		{name: "another token is refused", line: fetchLine("2", MethodFetchDrop, FetchParams{Box: name, Token: "nope", ID: id}), want: "the token is not the box's", err: true},
+		{name: "a drop with the box's token answers an empty object", line: fetchLine("3", MethodFetchDrop, FetchParams{Box: name, Token: att.Token, ID: id}), want: `"result":{}`},
+		{name: "a prepare of no ecosystem answers an error naming it", line: fetchLine("4", MethodFetchPrepare, FetchParams{Box: name, Token: att.Token, Request: &FetchRequest{Ecosystem: "nope", Dir: "/work"}}), want: `\"nope\"`, err: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := dt.dial()
+			p.send(tc.line)
+			got := p.answer()
+			if !strings.Contains(got, tc.want) || strings.Contains(got, `"error"`) != tc.err {
+				t.Errorf("the answer is %s, want one with %s (an error %t)", got, tc.want, tc.err)
+			}
+		})
+	}
+
+	fin := dt.dial()
+	fin.send(finishLine("5", att))
+	// The written manifest does not say how the box ran, so the finish's
+	// result says what it could not do; the test checks only that it answers.
+	if line := fin.answer(); !strings.Contains(line, `"result"`) || !strings.Contains(line, name) {
+		t.Errorf("finish is answered %s, want its result", line)
+	}
+	if err := dt.wait(); err != nil {
+		t.Fatalf("the daemon: %v", err)
+	}
+}
+
+// A finish waits for a fetch that runs before it removes the box: the box's
+// clones and containers are the fetch's, and the result is written once the
+// fetch has ended.
+func TestFinishWaitsForAFetch(t *testing.T) {
+	const name = "dax-app-12345678-1a2b3c4d"
+	root := t.TempDir()
+	dir := filepath.Join(root, name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", filepath.Join(dir, sockName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	o := &owner{
+		c:   &Client{Runner: &fake{}, StateRoot: root, StateDir: t.TempDir(), DataDir: t.TempDir()},
+		d:   Daemon{Name: name, Key: testKey, Grace: time.Hour, Log: func(string) {}},
+		ctx: ctx, cancel: cancel, dir: dir, token: "00", ln: ln,
+		conns: map[net.Conn]bool{}, expired: make(chan int), finishes: make(chan finishReq, 1), stopped: make(chan struct{}),
+	}
+	o.fetching.Add(1) // a fetch in flight
+	done := make(chan struct{})
+	go func() {
+		o.finish(nil)
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("finish returned while a fetch was in flight")
+	case <-time.After(200 * time.Millisecond):
+	}
+	o.fetching.Done()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("finish did not return once the fetch ended")
+	}
+	if _, err := os.Stat(filepath.Join(dir, resultName)); err != nil {
+		t.Errorf("the result is not written: %v", err)
+	}
+}
+
 // ParseFirst reads a session's first message: the attachment and the box
-// request beside each other, a finish, and what it refuses to read.
+// request beside each other, a finish, a fetch request, and what it refuses
+// to read.
 func TestParseFirst(t *testing.T) {
 	const att = `{"box":"dax-app-12345678-1a2b3c4d","token":"ab"}`
 	const k = testKey
+	const fid = `"0123456789abcdef"`
 	for _, tc := range []struct {
 		name   string
 		line   string
 		attach bool
 		finish bool
+		fetch  bool
 		box    string // the profile of the box request, when there is one
 		boxErr bool
 		err    bool
 	}{
+		{name: "a fetch prepare", line: `{"jsonrpc":"2.0","id":3,"method":"` + MethodFetchPrepare + `","params":{"box":"dax-app-12345678-1a2b3c4d","token":"ab","request":{"ecosystem":"go","dir":"/work"}}}`, fetch: true},
+		{name: "a fetch prepare with no request", line: `{"jsonrpc":"2.0","id":3,"method":"` + MethodFetchPrepare + `","params":` + att + `}`, err: true},
+		{name: "a fetch run", line: `{"jsonrpc":"2.0","id":4,"method":"` + MethodFetchRun + `","params":{"box":"dax-app-12345678-1a2b3c4d","token":"ab","id":` + fid + `}}`, fetch: true},
+		{name: "a fetch run with no id", line: `{"jsonrpc":"2.0","id":4,"method":"` + MethodFetchRun + `","params":` + att + `}`, err: true},
+		{name: "a fetch drop", line: `{"jsonrpc":"2.0","id":5,"method":"` + MethodFetchDrop + `","params":{"box":"dax-app-12345678-1a2b3c4d","token":"ab","id":` + fid + `}}`, fetch: true},
+		{name: "a fetch drop with no id", line: `{"jsonrpc":"2.0","id":5,"method":"` + MethodFetchDrop + `","params":` + att + `}`, err: true},
+		{name: "a fetch drop whose params are no object", line: `{"jsonrpc":"2.0","id":5,"method":"` + MethodFetchDrop + `","params":"x"}`, err: true},
 		{name: "an initialize's attachment", line: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + k + `":{"attach":` + att + `}}}}}`, attach: true},
 		{name: "a discover's attachment, in its _meta", line: `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/clientCapabilities":{"experimental":{"` + k + `":{"attach":` + att + `}}}}}}`, attach: true},
 		{name: "a finish", line: `{"jsonrpc":"2.0","id":2,"method":"dax/box.finish","params":` + att + `}`, finish: true},
@@ -607,8 +730,8 @@ func TestParseFirst(t *testing.T) {
 			if tc.err {
 				return
 			}
-			if (f.Attach != nil) != tc.attach || (f.Finish != nil) != tc.finish {
-				t.Errorf("attach %v, finish %v; want attach %t, finish %t", f.Attach, f.Finish, tc.attach, tc.finish)
+			if (f.Attach != nil) != tc.attach || (f.Finish != nil) != tc.finish || (f.Fetch != nil) != tc.fetch {
+				t.Errorf("attach %v, finish %v, fetch %v; want attach %t, finish %t, fetch %t", f.Attach, f.Finish, f.Fetch, tc.attach, tc.finish, tc.fetch)
 			}
 			if tc.attach && f.Attach.Token != "ab" {
 				t.Errorf("the attachment is %+v, want its token", f.Attach)
