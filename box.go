@@ -1458,7 +1458,9 @@ func newBoxFetchRunCmd() *cobra.Command {
 			if err := json.Unmarshal(b, &p); err != nil {
 				return fmt.Errorf("box fetch-run: the plan: %w", err)
 			}
-			res, err := box.RunFetchPlan(cmd.Context(), p, os.Stdout, os.Stderr)
+			// The commands' stderr goes where their stdout does: the daemon reads
+			// all of a download's output from docker's stdout.
+			res, err := box.RunFetchPlan(cmd.Context(), p, cmd.OutOrStdout(), cmd.OutOrStdout())
 			if err != nil {
 				return fmt.Errorf("box fetch-run: %w", err)
 			}

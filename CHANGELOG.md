@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: the box host runs a fetch's download container on its own network and egress sidecar, allowing only the ecosystem's hosts, and its ingest container with no network over the box's cache volumes (#283).
 - Added: each ecosystem's `fetch` section describes how `box_fetch` will
   fetch a package in containers (its hosts, the manifests it is given, its
   commands, and what comes back), shipped for the five entries, not yet
