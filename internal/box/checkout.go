@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -288,10 +289,17 @@ func gitWith(ctx context.Context, dir string, env []string, args ...string) (str
 // gitRaw runs git as gitWith does and returns its output as git wrote it,
 // for a list that must keep its own spaces (ls-files -z).
 func gitRaw(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+	return gitRawIn(ctx, dir, env, nil, args...)
+}
+
+// gitRawIn is gitRaw with stdin as the command's standard input, for the
+// commands that read their arguments from it (--stdin); nil gives none.
+func gitRawIn(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
 	cmd.Env = append(cmd.Env, env...)
+	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

@@ -200,6 +200,23 @@ func TestBoxCommand(t *testing.T) {
 	}
 }
 
+// TestBoxBranchBackIsHidden checks that branch-back is the daemon's own,
+// hidden from the help, and takes the flags the daemon passes it.
+func TestBoxBranchBackIsHidden(t *testing.T) {
+	cmd, _, err := newBoxCmd(program{}, boxDeps{}).Find([]string{"branch-back"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Name() != "branch-back" || !cmd.Hidden {
+		t.Errorf("branch-back is %q, hidden %v; want a hidden branch-back", cmd.Name(), cmd.Hidden)
+	}
+	for _, flag := range []string{"manifest", "out", "box"} {
+		if cmd.Flags().Lookup(flag) == nil {
+			t.Errorf("branch-back has no --%s flag", flag)
+		}
+	}
+}
+
 // runBoxWith is `dax box args...` over c, which the tests give a fake
 // docker, with ask for the box host's requests; what it prints goes to
 // stdout.

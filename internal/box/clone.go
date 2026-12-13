@@ -56,13 +56,18 @@ func WriteManifest(dir string, m Manifest) error {
 
 // ReadManifest reads dir/manifest.json.
 func ReadManifest(dir string) (Manifest, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	return ReadManifestFile(filepath.Join(dir, "manifest.json"))
+}
+
+// ReadManifestFile reads the manifest at file.
+func ReadManifestFile(file string) (Manifest, error) {
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return Manifest{}, err
 	}
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
-		return Manifest{}, fmt.Errorf("manifest in %s: %w", dir, err)
+		return Manifest{}, fmt.Errorf("manifest in %s: %w", file, err)
 	}
 	return m, nil
 }

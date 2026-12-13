@@ -444,7 +444,7 @@ func newBoxCmd(p program, d boxDeps) *cobra.Command {
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(newBoxServeCmd(p, d), newBoxDaemonCmd(p, d), newBoxStatusCmd(d), newBoxDownCmd(d), newBoxPullCmd(d),
-		newBoxUpCmd(p, d), newBoxLsCmd(d), newBoxProxyCmd(p))
+		newBoxUpCmd(p, d), newBoxLsCmd(d), newBoxProxyCmd(p), newBoxBranchBackCmd())
 	return cmd
 }
 
@@ -1228,6 +1228,39 @@ func newBoxPullCmd(d boxDeps) *cobra.Command {
 		boxUserConfig(&userCfg, "your config, whose box names the box host; default ~/.config/dax/config.json"),
 		flagOf(&branch, "branch", "", "the branch to fetch into; default dax-box/<the repository's name>"),
 		flagOf(&force, "force", false, "replace the branch even when it has commits the box's head does not"),
+	})
+	return cmd
+}
+
+// newBoxBranchBackCmd is dax box branch-back: internal, run by the daemon in
+// a box's throwaway container. It commits the work the box left in the
+// clones its manifest names and writes the bundles of what moved into --out.
+// It prints nothing on success.
+func newBoxBranchBackCmd() *cobra.Command {
+	var manifest, out, name string
+	cmd := &cobra.Command{
+		Use:    "branch-back",
+		Short:  "internal: commit the work a box left in its clones and bundle the branches that moved, into --out",
+		Hidden: true,
+		Args:   argsAtMost(0),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if manifest == "" || out == "" || name == "" {
+				return errors.New("box branch-back: --manifest, --out and --box name the box's manifest, the directory for its bundles and the box")
+			}
+			m, err := box.ReadManifestFile(manifest)
+			if err != nil {
+				return fmt.Errorf("box branch-back: %w", err)
+			}
+			if _, err := box.BranchBack(cmd.Context(), name, m, out); err != nil {
+				return fmt.Errorf("box branch-back: %w", err)
+			}
+			return nil
+		},
+	}
+	defineFlags(cmd.Flags(), []flagDef{
+		flagOf(&manifest, "manifest", "", "the box's manifest.json"),
+		flagOf(&out, "out", "", "the directory the bundles and result.json go in"),
+		flagOf(&name, "box", "", "the box's name, as its manifest and pins name it"),
 	})
 	return cmd
 }
