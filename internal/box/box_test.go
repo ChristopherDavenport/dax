@@ -96,11 +96,15 @@ func (f *fake) Docker(_ context.Context, args ...string) ([]byte, error) {
 	return []byte(a.out), a.err
 }
 
-// Unless a test answers it, a network's gateway option is isolated, as a
-// docker 28 reports it for a network the box made.
+// Unless a test answers them, a network's gateway option is isolated, as a
+// docker 28 reports it for a network the box made, and the docker server is
+// 29, which honours the option.
 func (f *fake) defaultAnswer(v string) []byte {
-	if v == "network inspect gateway" {
+	switch v {
+	case "network inspect gateway":
 		return []byte("isolated\n")
+	case "version":
+		return []byte("29.0.0\n")
 	}
 	return nil
 }
@@ -117,13 +121,15 @@ func (f *fake) DockerCall(ctx context.Context, c Call) ([]byte, error) {
 	return f.Docker(ctx, c.Args...)
 }
 
-// verbs is each call's verb, except the gateway check of a network, which
-// the tests that need it look for in calls: it follows every network the
-// box reuses or makes, so the lists of the other paths leave it out.
+// verbs is each call's verb, except the gateway check of a network and the
+// docker server's version, which the tests that need them look for in calls:
+// the gateway check follows every network the box reuses or makes, and the
+// version check comes before every one a Client makes, so the lists of the
+// other paths leave them out.
 func (f *fake) verbs() []string {
 	var v []string
 	for _, c := range f.calls {
-		if verb(c) == "network inspect gateway" {
+		if verb(c) == "network inspect gateway" || verb(c) == "version" {
 			continue
 		}
 		v = append(v, verb(c))

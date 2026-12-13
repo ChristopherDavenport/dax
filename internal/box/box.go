@@ -44,6 +44,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -399,6 +401,11 @@ type Client struct {
 	// runFetch, when set, runs a fetch's download or ingest container with
 	// argv and returns its stdout in place of docker run; tests set it.
 	runFetch func(ctx context.Context, argv []string) ([]byte, error)
+	// dockerOK is set once checkDockerVersion found the docker server new
+	// enough, so each Client asks once; a refusal is asked again. It is a
+	// pointer, which a copy of the Client shares, and it is made by
+	// dockerFlag; a nil one is not yet made.
+	dockerOK *atomic.Bool
 }
 
 // Info is a box or a unit's container as List finds it: Unit is its
@@ -1237,6 +1244,49 @@ func (c *Client) create(ctx context.Context, spec Spec, bin string) error {
 // or newer.
 const isolatedGateway = "com.docker.network.bridge.gateway_mode_ipv4=isolated"
 
+// minGatewayDocker is the Docker server major version that honours
+// isolatedGateway. Docker 28 added gateway_mode_ipv4=isolated; an older
+// daemon ignores the option and leaves the network a gateway on this
+// machine.
+const minGatewayDocker = 28
+
+// dockerFlagMu guards making a Client's dockerOK, once, under concurrent
+// checks.
+var dockerFlagMu sync.Mutex
+
+// dockerFlag is the Client's dockerOK, made on first use.
+func (c *Client) dockerFlag() *atomic.Bool {
+	dockerFlagMu.Lock()
+	defer dockerFlagMu.Unlock()
+	if c.dockerOK == nil {
+		c.dockerOK = new(atomic.Bool)
+	}
+	return c.dockerOK
+}
+
+// checkDockerVersion is an error unless the docker server is
+// minGatewayDocker or newer. A success is kept on the Client, so each
+// Client asks docker once; a refusal is asked again. A Client copied after
+// a success shares the answer, since the copy talks to the same docker.
+func (c *Client) checkDockerVersion(ctx context.Context) error {
+	ok := c.dockerFlag()
+	if ok.Load() {
+		return nil
+	}
+	out, err := c.Runner.Docker(ctx, "version", "-f", "{{.Server.Version}}")
+	if err != nil {
+		return fmt.Errorf("box: docker version: %w", err)
+	}
+	ver := strings.TrimSpace(string(out))
+	major, _, _ := strings.Cut(strings.TrimPrefix(ver, "v"), ".")
+	n, err := strconv.Atoi(major)
+	if err != nil || n < minGatewayDocker {
+		return fmt.Errorf("box: docker server %q: Docker 28 or newer is needed, since an older one ignores gateway_mode_ipv4=isolated and a box's network would reach this machine's services", ver)
+	}
+	ok.Store(true)
+	return nil
+}
+
 // egressNetwork makes the network sidecars reach the internet through,
 // unless it is there.
 func (c *Client) egressNetwork(ctx context.Context) error {
@@ -1272,10 +1322,14 @@ func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
 // services; its containers reach each other, and the sidecar the internet
 // through the egress network. docker gives a fixed address only on a
 // network made with a subnet, so the network is made once to learn a
-// subnet docker has free, and again with it. The made network's gateway
-// option is then checked: a docker that ignores the option gives the network
-// a gateway, and the network is removed rather than used.
+// subnet docker has free, and again with it. The docker server is checked
+// first (checkDockerVersion), so no network is made by one too old to
+// honour the option. The made network's gateway option is then checked too:
+// a network without it gets a gateway, and is removed rather than used.
 func (c *Client) internalNetwork(ctx context.Context, nw string, labels []string) (string, error) {
+	if err := c.checkDockerVersion(ctx); err != nil {
+		return "", err
+	}
 	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "-o", isolatedGateway}, labels...), nw)...); err != nil {
 		return "", err
 	}

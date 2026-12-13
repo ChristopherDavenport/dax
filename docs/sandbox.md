@@ -545,12 +545,13 @@ How it holds. The box sits alone on an internal network of its own,
 on the box host's machine (Docker's `gateway_mode_ipv4=isolated`, Docker
 28 or newer): an internal network otherwise keeps one, and through it a
 container reaches every service the machine listens on at all its
-addresses. dax reads the option back from the network it made, and from
-a box's network each time a session takes the box, and refuses a network
-without it: a docker that ignores the option, or a box made before dax
-checked it, is not used (`dax box down <box>` and start again; a box dax
-remakes because dax changed gets a new network). The only other container on it is
-the box's sidecar, `<box>-proxy`, which is also on `dax-box-egress`, an
+addresses. dax requires a Docker server of 28 or newer, since an older one
+ignores the option, and refuses to make a box's network on one. It reads the
+option back from the network it made, and from a box's network each time a
+session takes the box, and refuses a network without it, since a box made
+before dax checked it has none (`dax box down <box>` and start again; a box
+dax remakes because dax changed gets a new network). The only other container on
+it is the box's sidecar, `<box>-proxy`, which is also on `dax-box-egress`, an
 ordinary docker network all boxes' sidecars share. The sidecar runs
 `dax box proxy`: the box host's dax, mounted read-only as in the box,
 serving HTTPS through `CONNECT` and plain HTTP to the hosts its rules

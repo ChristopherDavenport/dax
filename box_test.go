@@ -60,6 +60,10 @@ func (d *boxDocker) Docker(_ context.Context, args ...string) ([]byte, error) {
 		// newer makes it.
 		return []byte("isolated\n"), nil
 	}
+	if args[0] == "version" {
+		// The docker server's version: 29, which honours the gateway option.
+		return []byte("29.0.0\n"), nil
+	}
 	q, ok := d.answers[args[0]]
 	if !ok && args[0] == "network" {
 		q = []string{"172.30.0.0/16 \n"}

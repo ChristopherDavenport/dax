@@ -43,6 +43,67 @@ func TestInternalNetworkChecksTheGateway(t *testing.T) {
 	}
 }
 
+// TestInternalNetworkChecksTheDockerVersion: a docker server older than 28, or
+// one whose version is not a number, is refused before any network is made;
+// 28 and newer, with or without a leading v, are let through.
+func TestInternalNetworkChecksTheDockerVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		err       error
+		want      string // the error's text, or empty for a network made
+	}{
+		{name: "29.9.2", out: "29.9.2\n"},
+		{name: "28.0.0", out: "28.0.0\n"},
+		{name: "v28.1.1", out: "v28.1.1\n"},
+		{name: "27.5.1", out: "27.5.1\n", want: "Docker 28 or newer is needed"},
+		{name: "an empty answer", out: "", want: "Docker 28 or newer is needed"},
+		{name: "garbage", out: "garbage\n", want: "Docker 28 or newer is needed"},
+		{name: "no docker server", err: errors.New("Cannot connect to the Docker daemon"), want: "Cannot connect to the Docker daemon"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fake{answers: map[string][]answer{
+				"version":         {{out: tc.out, err: tc.err}},
+				"network inspect": {{out: "172.30.0.0/16 \n"}},
+			}}
+			c := &Client{Runner: f}
+			_, err := c.internalNetwork(context.Background(), NetworkName("dax-app-12345678"), []string{"--label", Label + "=1"})
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("internalNetwork: %v", err)
+				}
+				if got := filterVerb(f.calls, "network create"); len(got) != 2 {
+					t.Errorf("network creates = %q, want the network made", got)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("internalNetwork = %v, want an error with %q", err, tc.want)
+			}
+			if got := filterVerb(f.calls, "network create"); len(got) != 0 {
+				t.Errorf("a network was made: %q", got)
+			}
+		})
+	}
+}
+
+// TestCheckDockerVersionRunsOncePerClient: a Client that has seen a docker of
+// 28 or newer asks for its version once, however many networks it makes.
+func TestCheckDockerVersionRunsOncePerClient(t *testing.T) {
+	f := &fake{answers: map[string][]answer{"network inspect": {{out: "172.30.0.0/16 \n"}}}}
+	c := &Client{Runner: f}
+	for range 2 {
+		if _, err := c.internalNetwork(context.Background(), NetworkName("dax-app-12345678"), []string{"--label", Label + "=1"}); err != nil {
+			t.Fatalf("internalNetwork: %v", err)
+		}
+	}
+	if got := filterVerb(f.calls, "version"); len(got) != 1 {
+		t.Errorf("version calls = %q, want one", got)
+	}
+	if got := filterVerb(f.calls, "network create"); len(got) != 4 {
+		t.Errorf("network creates = %d, want two per network", len(got))
+	}
+}
+
 // TestBoxNetworkRemovesANetworkWithoutTheGateway: a docker that answers no
 // isolated gateway for the network it made fails the box's network, and the
 // network is removed.
