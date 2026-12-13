@@ -39,12 +39,15 @@ const outputTail = 8 << 10
 // policy has not yet run. Past it, the oldest is dropped on the box host.
 const maxClaims = 16
 
-// reuseWithin is how long a prepared fetch is taken again for a claim on the
-// same arguments. The session reads a call's claim more than once while it
-// decides it (the hook whose Rewrite runs, then the policy whose question
-// shows the Text), and each reading must name the same prepared fetch, or
-// the person would be asked about one snapshot and another would run.
-const reuseWithin = 30 * time.Second
+// reuseWithin is how long a prepared fetch, or a prepare that failed, is
+// taken again for a claim on the same arguments. The session reads a call's
+// claim more than once while it decides it (the hook whose Rewrite runs,
+// then the policy whose question shows the Text), within milliseconds of
+// each other and before the person is asked. Each reading must name the
+// same prepared fetch or the same failure, or the person would be asked
+// about one snapshot and another would run. The window is short, so a call
+// after a denial prepares afresh.
+const reuseWithin = 5 * time.Second
 
 // description is box_fetch's, as the model reads it.
 const description = "The box has no network, so packages it needs must be fetched here, on the box host. " +
@@ -100,23 +103,27 @@ type args struct {
 // argKeys are the keys box_fetch takes, exactly as written.
 var argKeys = []string{"ecosystem", "dir", "add", "fetch_id"}
 
-// claimed is a fetch the facts claim prepared and the tool has not yet run:
-// what the person was asked about, the arguments it was prepared for, and
-// the order it was prepared in.
+// claimed is a fetch the facts claim prepared and the tool has not yet run,
+// or a prepare that failed: what the person was asked about, the arguments
+// it was prepared for, and the order it was prepared in. A failed prepare
+// has err set and no prepared fetch.
 type claimed struct {
 	prepared extension.BoxFetchPrepared
 	args     args
+	err      error
 	seq      uint64
 	at       time.Time
 }
 
-// fetches is the set of prepared fetches the claim made, by id, guarded by
-// mu. A call the policy allows runs only an id in it, taken out as it
-// runs.
+// fetches is the set the claim makes, guarded by mu: the prepared fetches by
+// id, which a call the policy allows runs only an id in, taken out as it
+// runs, and the prepares that failed, newest last. Both are remembered for
+// reuseWithin so every reading of one call's claim agrees.
 type fetches struct {
-	mu  sync.Mutex
-	seq uint64
-	ids map[string]claimed
+	mu     sync.Mutex
+	seq    uint64
+	ids    map[string]claimed
+	failed []claimed
 }
 
 // tool is box_fetch over f, a fetch for the box whose working directory
@@ -129,7 +136,7 @@ func tool(f extension.BoxFetcher, root string) agenttool.Tool {
 			if err != nil {
 				return agenttool.Result{}, err
 			}
-			text, err := perform(ctx, f, root, set, a)
+			text, err := perform(ctx, f, set, a)
 			if err != nil {
 				return agenttool.Result{}, err
 			}
@@ -171,10 +178,13 @@ func decode(raw json.RawMessage) (args, error) {
 // allowed call runs the fetch the question was about; a fetch_id the model
 // wrote is replaced.
 //
-// The claim reads the box's clone on the box host, the workspace's own
-// host, never this machine's files. A prepared fetch the policy refuses is
-// left in set until the box finishes (DropFetches) or the bound drops it,
-// since nothing runs it.
+// A prepare that fails is remembered too, for the same arguments, so every
+// reading of the claim reports the same failure and nothing runs it: the
+// claim's Text says it cannot be prepared and it has no Rewrite. The claim
+// reads the box's clone on the box host, the workspace's own host, never
+// this machine's files. A prepared fetch the policy refuses is left in set
+// until the box finishes (DropFetches) or the bound drops it, since nothing
+// runs it.
 func facts(f extension.BoxFetcher, root string, set *fetches) func(context.Context, json.RawMessage) (agenttool.Facts, error) {
 	return func(ctx context.Context, raw json.RawMessage) (agenttool.Facts, error) {
 		a, err := decode(raw)
@@ -190,21 +200,32 @@ func facts(f extension.BoxFetcher, root string, set *fetches) func(context.Conte
 		if err != nil {
 			return agenttool.Facts{}, err
 		}
-		p, ok := set.recent(a, time.Now())
+		c, ok := set.recent(a, time.Now())
 		if !ok {
-			p, err = f.PrepareFetch(ctx, prepareOf(root, a))
-			if err != nil {
-				return agenttool.Facts{Calls: []agenttool.FactCall{{Args: own, Text: "box_fetch cannot be prepared: " + err.Error()}}}, nil
+			p, perr := f.PrepareFetch(ctx, prepareOf(root, a))
+			if perr != nil {
+				set.addFailure(a, perr, time.Now())
+				return cannotBePrepared(own, perr), nil
 			}
-			set.add(ctx, f, claimed{prepared: p, args: a, at: time.Now()})
+			c = claimed{prepared: p, args: a, at: time.Now()}
+			set.add(ctx, f, c)
 		}
-		a.FetchID = p.ID
+		if c.err != nil {
+			return cannotBePrepared(own, c.err), nil
+		}
+		a.FetchID = c.prepared.ID
 		rewrite, err := json.Marshal(a)
 		if err != nil {
 			return agenttool.Facts{}, err
 		}
-		return agenttool.Facts{Calls: []agenttool.FactCall{{Args: own, Text: p.Question}}, Rewrite: rewrite}, nil
+		return agenttool.Facts{Calls: []agenttool.FactCall{{Args: own, Text: c.prepared.Question}}, Rewrite: rewrite}, nil
 	}
+}
+
+// cannotBePrepared is the claim of a call whose fetch could not be prepared:
+// its question says so, and it has no rewrite, so nothing can run.
+func cannotBePrepared(own json.RawMessage, err error) agenttool.Facts {
+	return agenttool.Facts{Calls: []agenttool.FactCall{{Args: own, Text: "box_fetch cannot be prepared: " + err.Error()}}}
 }
 
 // errEcosystem is the refusal of a call that names no ecosystem.
@@ -241,23 +262,43 @@ func (s *fetches) add(ctx context.Context, f extension.BoxFetcher, c claimed) {
 	}
 }
 
-// recent is the newest fetch still in the set that was prepared for the
-// arguments a less than reuseWithin before now, so every reading of one
-// call's claim names the same fetch.
-func (s *fetches) recent(a args, now time.Time) (extension.BoxFetchPrepared, bool) {
+// addFailure remembers that the prepare for a failed with err at time at, so
+// the claims on a's arguments within reuseWithin report the same failure.
+// Past maxClaims, the oldest failure is forgotten; nothing is on the box
+// host to drop for it.
+func (s *fetches) addFailure(a args, err error, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seq++
+	s.failed = append(s.failed, claimed{args: a, err: err, seq: s.seq, at: at})
+	if len(s.failed) > maxClaims {
+		s.failed = s.failed[len(s.failed)-maxClaims:]
+	}
+}
+
+// recent is the newest claim still in the set, a prepared fetch or a failed
+// prepare, for the arguments a less than reuseWithin before now, so every
+// reading of one call's claim names the same fetch or the same failure.
+func (s *fetches) recent(a args, now time.Time) (claimed, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var best claimed
 	found := false
-	for _, c := range s.ids {
+	consider := func(c claimed) {
 		if !sameArgs(c.args, a) || now.Sub(c.at) >= reuseWithin {
-			continue
+			return
 		}
 		if !found || c.seq > best.seq {
 			best, found = c, true
 		}
 	}
-	return best.prepared, found
+	for _, c := range s.ids {
+		consider(c)
+	}
+	for _, c := range s.failed {
+		consider(c)
+	}
+	return best, found
 }
 
 // sameArgs reports whether a and b ask for the same fetch.
@@ -284,10 +325,11 @@ func (s *fetches) take(id string, a args) (extension.BoxFetchPrepared, error) {
 }
 
 // perform is one box_fetch call that the policy allowed. A call with a
-// fetch_id runs the fetch its facts claim prepared; a call without one was
-// not claimed, so it prepares the fetch and runs it. A run's failure is an
-// error.
-func perform(ctx context.Context, f extension.BoxFetcher, root string, set *fetches, a args) (string, error) {
+// fetch_id runs the fetch its facts claim prepared. A call without one was
+// not claimed with a fetch, so it never prepares one and runs nothing: it is
+// refused, naming the failed prepare its claim remembered, if there is one.
+// A run's failure is an error.
+func perform(ctx context.Context, f extension.BoxFetcher, set *fetches, a args) (string, error) {
 	if a.FetchID != "" {
 		p, err := set.take(a.FetchID, a)
 		if err != nil {
@@ -299,18 +341,10 @@ func perform(ctx context.Context, f extension.BoxFetcher, root string, set *fetc
 		}
 		return report(p, out), nil
 	}
-	if strings.TrimSpace(a.Ecosystem) == "" {
-		return "", errEcosystem
+	if c, ok := set.recent(a, time.Now()); ok && c.err != nil {
+		return "", fmt.Errorf("box_fetch: the fetch could not be prepared, so nothing ran: %w", c.err)
 	}
-	p, err := f.PrepareFetch(ctx, prepareOf(root, a))
-	if err != nil {
-		return "", err
-	}
-	out, err := f.RunFetch(ctx, p.ID)
-	if err != nil {
-		return "", err
-	}
-	return report(p, out), nil
+	return "", errors.New("box_fetch: no fetch was prepared for this call, so nothing ran; call box_fetch again")
 }
 
 // report is the result of a run the person allowed: whether the download

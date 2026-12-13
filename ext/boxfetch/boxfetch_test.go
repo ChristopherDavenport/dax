@@ -30,6 +30,10 @@ var prepared = extension.BoxFetchPrepared{
 	Ecosystem: "go", Repo: "/work", Dir: "app",
 }
 
+// noRepo is the box host's refusal of a directory it cloned no repository
+// for: the prepare error the failing fakes give.
+const noRepo = "box dax-app: dir /elsewhere is in no repository the box cloned"
+
 // fakeFetcher is a BoxFetcher that answers what it is given and records
 // each call it gets.
 type fakeFetcher struct {
@@ -62,10 +66,19 @@ func (f *fakeFetcher) DropFetch(_ context.Context, id string) error {
 	return f.dropErr
 }
 
-// run calls box_fetch with args over f, in a box whose working directory
-// is root, on a fresh tool: a call the policy allowed, with no claim.
-func run(ctx context.Context, f extension.BoxFetcher, root, args string) (string, error) {
-	return execute(ctx, tool(f, root), json.RawMessage(args))
+// runClaimed runs args over f in a box whose working directory is root the
+// way the session runs a call the policy allowed: the claim first, then the
+// call with the claim's rewrite. A claim with no rewrite, one whose prepare
+// failed, leaves the call as the model wrote it.
+func runClaimed(t *testing.T, f extension.BoxFetcher, root, args string) (string, error) {
+	t.Helper()
+	tl := tool(f, root)
+	got := claimOf(t, tl, args)
+	raw := json.RawMessage(args)
+	if got.Rewrite != nil {
+		raw = got.Rewrite
+	}
+	return execute(context.Background(), tl, raw)
 }
 
 // execute runs tl with args on ctx, as the policy allowed the call.
@@ -114,9 +127,9 @@ func TestBoxFetchFactsClaim(t *testing.T) {
 		{
 			name:         "a prepare error is the question, and nothing is rewritten",
 			args:         `{"ecosystem":"go","dir":"/elsewhere"}`,
-			prepErr:      errors.New("box dax-app: dir /elsewhere is in no repository the box cloned"),
+			prepErr:      errors.New(noRepo),
 			wantArgs:     `{"ecosystem":"go","dir":"/elsewhere"}`,
-			wantText:     "box_fetch cannot be prepared: box dax-app: dir /elsewhere is in no repository the box cloned",
+			wantText:     "box_fetch cannot be prepared: " + noRepo,
 			wantPrepares: 1,
 		},
 		{name: "no ecosystem is refused before anything is prepared", args: `{"dir":"/work"}`, wantErr: true},
@@ -249,37 +262,93 @@ func fetchIDOf(t *testing.T, got agenttool.Facts) string {
 	return r.FetchID
 }
 
-// A call the policy allowed with no claim behind it prepares its fetch and
-// runs it at once.
-func TestBoxFetchRunsAnUnclaimedCallDirectly(t *testing.T) {
-	f := &fakeFetcher{outcome: extension.BoxFetchOutcome{Ran: 1, Kept: 4}}
-	text, err := run(context.Background(), f, "/work", `{"ecosystem":"go","dir":"/work/app","add":["lodash@4"]}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(f.prepares) != 1 || f.prepares[0].Ecosystem != "go" || f.prepares[0].Dir != "/work/app" || !slices.Equal(f.prepares[0].Add, []string{"lodash@4"}) {
-		t.Errorf("prepared %+v, want go in /work/app with lodash@4", f.prepares)
-	}
-	if !slices.Equal(f.ran, []string{"fetch-01"}) {
-		t.Errorf("run calls %v, want the prepared fetch", f.ran)
-	}
-	for _, want := range []string{"Fetched go for /work/app: 1 command(s) ran.", "No manifest changed."} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the result is %q, want it to contain %q", text, want)
-		}
+// A call the policy allowed with no fetch_id prepares nothing and runs
+// nothing. It is refused, and names the failed prepare its claim remembered
+// when there is one; a claim that prepared, or no claim, names no failure.
+func TestBoxFetchRefusesAnUnclaimedCall(t *testing.T) {
+	const call = `{"ecosystem":"go","dir":"/work/app"}`
+	const noFetch = "box_fetch: no fetch was prepared for this call, so nothing ran; call box_fetch again"
+	for _, tc := range []struct {
+		name         string
+		claim        string // the args a claim is made for first; "" makes none
+		prepErr      error
+		wantErr      string
+		wantPrepares int
+	}{
+		{name: "no claim at all", wantErr: noFetch},
+		{name: "a claim that prepared, then the call without its id", claim: call, wantErr: noFetch, wantPrepares: 1},
+		{name: "a claim that failed for other arguments", claim: `{"ecosystem":"go","dir":"/elsewhere"}`, prepErr: errors.New(noRepo), wantErr: noFetch, wantPrepares: 1},
+		{name: "a claim that failed for the same arguments", claim: call, prepErr: errors.New(noRepo), wantErr: "box_fetch: the fetch could not be prepared, so nothing ran: " + noRepo, wantPrepares: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := &fakeFetcher{prepErr: tc.prepErr}
+			tl := tool(f, "/work")
+			if tc.claim != "" {
+				claimOf(t, tl, tc.claim)
+			}
+			_, err := execute(ctx, tl, json.RawMessage(call))
+			if err == nil || err.Error() != tc.wantErr {
+				t.Errorf("error %v, want %q", err, tc.wantErr)
+			}
+			if len(f.prepares) != tc.wantPrepares {
+				t.Errorf("prepared %d times, want %d: the call without its id prepares nothing", len(f.prepares), tc.wantPrepares)
+			}
+			if len(f.ran) != 0 || len(f.dropped) != 0 {
+				t.Errorf("ran %v, dropped %v; want nothing", f.ran, f.dropped)
+			}
+		})
 	}
 }
 
 // A prepare that fails is a tool error with the box host's words, and
 // nothing runs.
 func TestBoxFetchPrepareErrorIsAToolError(t *testing.T) {
-	f := &fakeFetcher{prepErr: errors.New("box dax-app: dir /elsewhere is in no repository the box cloned")}
-	_, err := run(context.Background(), f, "/work", `{"ecosystem":"go","dir":"/elsewhere"}`)
-	if err == nil || !strings.Contains(err.Error(), "no repository the box cloned") {
-		t.Errorf("the error is %v, want the box host's", err)
+	ctx := context.Background()
+	f := &fakeFetcher{prepErr: errors.New(noRepo)}
+	tl := tool(f, "/work")
+	const call = `{"ecosystem":"go","dir":"/elsewhere"}`
+	if got := claimOf(t, tl, call); got.Rewrite != nil {
+		t.Errorf("the failed claim rewrites to %s, want none", got.Rewrite)
 	}
-	if len(f.ran) != 0 || len(f.dropped) != 0 {
-		t.Errorf("ran %v, dropped %v; want nothing", f.ran, f.dropped)
+	_, err := execute(ctx, tl, json.RawMessage(call))
+	if want := "box_fetch: the fetch could not be prepared, so nothing ran: " + noRepo; err == nil || err.Error() != want {
+		t.Errorf("the error is %v, want %q", err, want)
+	}
+	if len(f.prepares) != 1 || len(f.ran) != 0 || len(f.dropped) != 0 {
+		t.Errorf("prepared %d, ran %v, dropped %v; want the claim's one prepare and nothing run or dropped", len(f.prepares), f.ran, f.dropped)
+	}
+}
+
+// A prepare that fails once is remembered: every reading of its claim within
+// the window says so, with no rewrite, and the call runs nothing, even though
+// the box would prepare now.
+func TestBoxFetchFailedPrepareIsRememberedAndNeverRuns(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeFetcher{prepErr: errors.New(noRepo)}
+	tl := tool(f, "/work")
+	const call = `{"ecosystem":"go","dir":"/elsewhere"}`
+
+	first := claimOf(t, tl, call)
+	f.prepErr = nil // the box would prepare now, but the failure is remembered
+	second := claimOf(t, tl, call)
+	for i, got := range []agenttool.Facts{first, second} {
+		if got.Rewrite != nil {
+			t.Errorf("reading %d rewrites to %s, want none", i+1, got.Rewrite)
+		}
+		if len(got.Calls) != 1 || got.Calls[0].Text != "box_fetch cannot be prepared: "+noRepo {
+			t.Errorf("reading %d's calls are %+v, want the cannot-be-prepared text", i+1, got.Calls)
+		}
+	}
+	if len(f.prepares) != 1 {
+		t.Errorf("prepared %d times, want 1: the second reading reuses the failure", len(f.prepares))
+	}
+
+	if _, err := execute(ctx, tl, json.RawMessage(call)); err == nil || err.Error() != "box_fetch: the fetch could not be prepared, so nothing ran: "+noRepo {
+		t.Errorf("the call: error %v, want the could-not-be-prepared error", err)
+	}
+	if len(f.prepares) != 1 || len(f.ran) != 0 {
+		t.Errorf("prepared %d, ran %v after the call; want 1 prepare and nothing run", len(f.prepares), f.ran)
 	}
 }
 
@@ -329,9 +398,10 @@ func TestBoxFetchResolvesTheDirectory(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeFetcher{}
-			_, err := run(context.Background(), f, tc.root, tc.args)
+			tl := tool(f, tc.root)
+			_, _, err := agenttool.FactsOf(context.Background(), tl, json.RawMessage(tc.args))
 			if (err != nil) != tc.err {
-				t.Fatalf("box_fetch error %v, want an error %t", err, tc.err)
+				t.Fatalf("the claim's error %v, want an error %t", err, tc.err)
 			}
 			if tc.err {
 				if len(f.prepares) != 0 {
@@ -369,9 +439,19 @@ func TestBoxFetchRefusesWhatTheSchemaDoesNot(t *testing.T) {
 		{name: "every key", args: `{"ecosystem":"go","dir":"/work","add":["lodash@4"]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := run(context.Background(), &fakeFetcher{}, "/work", tc.args)
-			if (err != nil) != tc.err {
-				t.Errorf("box_fetch %s: error %v, want an error %t", tc.args, err, tc.err)
+			ctx := context.Background()
+			f := &fakeFetcher{}
+			tl := tool(f, "/work")
+			if tc.err {
+				// The call as the model wrote it is refused before anything runs.
+				if _, err := execute(ctx, tl, json.RawMessage(tc.args)); err == nil {
+					t.Errorf("box_fetch %s: no error, want one", tc.args)
+				}
+				return
+			}
+			got := claimOf(t, tl, tc.args)
+			if _, err := execute(ctx, tl, got.Rewrite); err != nil {
+				t.Errorf("box_fetch %s: error %v, want none", tc.args, err)
 			}
 		})
 	}
@@ -398,7 +478,7 @@ func TestBoxFetchClipsTheOutputToItsEnd(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeFetcher{outcome: extension.BoxFetchOutcome{Failed: "npm install", Exit: 1, Output: tc.output}}
-			text, err := run(context.Background(), f, "/work", `{"ecosystem":"go"}`)
+			text, err := runClaimed(t, f, "/work", `{"ecosystem":"go"}`)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -550,7 +630,24 @@ func TestBoxFetchRecentIsBoundedInTime(t *testing.T) {
 		t.Errorf("a fetch prepared reuseWithin ago was taken again")
 	}
 	s.ids["new"] = claimed{prepared: extension.BoxFetchPrepared{ID: "new"}, args: a, seq: 2, at: now.Add(-time.Second)}
-	if p, ok := s.recent(a, now); !ok || p.ID != "new" {
-		t.Errorf("recent = %q, %t; want the fetch prepared a second ago", p.ID, ok)
+	if c, ok := s.recent(a, now); !ok || c.prepared.ID != "new" {
+		t.Errorf("recent = %q, %t; want the fetch prepared a second ago", c.prepared.ID, ok)
+	}
+}
+
+// A failed prepare is remembered for the window like a fetch: one from
+// reuseWithin ago is not taken again, and one from a second ago is, with its
+// error.
+func TestBoxFetchRememberedFailureIsBoundedInTime(t *testing.T) {
+	s := &fetches{ids: map[string]claimed{}}
+	a := args{Ecosystem: "go", Dir: "/work"}
+	now := time.Now()
+	s.addFailure(a, errors.New("old"), now.Add(-reuseWithin))
+	if _, ok := s.recent(a, now); ok {
+		t.Errorf("a failure from reuseWithin ago was taken again")
+	}
+	s.addFailure(a, errors.New("new"), now.Add(-time.Second))
+	if c, ok := s.recent(a, now); !ok || c.err == nil || c.err.Error() != "new" {
+		t.Errorf("recent = %+v, %t; want the failure of a second ago", c, ok)
 	}
 }
