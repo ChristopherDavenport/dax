@@ -6,7 +6,9 @@ Repositories:
 - dax: its box rebuilt on that package; the process box's daemon and
   the box host's relay retired.
 
-Status: draft for discussion; nothing is built.
+Status: draft for discussion; nothing is built. This is stage 3 of
+[workspace-offering.md](workspace-offering.md), which settles where the
+tools run: always in the place, as its offering.
 
 ## Why
 
@@ -53,22 +55,21 @@ Three things are tangled in today's box. They separate:
    is tied to a docker host: overlays are volumes dockerd mounts, and
    your objects are bind-mounted read-only (`overlay.go:25-115`). It
    stays in dax, beside the container, as the checkout layer.
-3. **Where dax runs its tools.**
-   - In the session, acting through `Workspace` (the primitive cut).
-   - Or in `dax execute`, started in the place and sent tool calls (the
-     tool-call cut, execution-boundary.md).
+3. **The tools.** These are the place's offering
+   (workspace-offering.md): the standard workspace tools, served in the
+   place and started through the container's `Start`, the way local
+   work is served in process. The session never acts on a container
+   through the primitive interface.
 
-   Either works on a container through its `Start`. Today
-   `--executor` and `--workspace` exclude each other
-   (`config.go:1809-1812`). After the move, `executor: in-workspace` is
-   a dax setting for any workspace that can start a matching dax
-   binary. A container is given one by a read-only mount; elsewhere the
-   user installs it.
+So "a box" stops being a thing apart in dax. A session connects to a
+workspace's offering, and the workspace may be a container dax made.
 
-So "a box" stops being a thing apart in dax. A session runs in a
-workspace. The workspace may be a container dax made, and dax may put
-its executor there. Which cut is the default for boxes is open question
-1, settled by measurement.
+For dax, the container therefore needs a lifecycle, `Start`, `Exec` and
+`Run`. The full primitive `Workspace` described below (`Serve`, the
+`remote` wire, `Connect`, offered servers through `Offer`) is for
+programs that want the plain interface. It can come after dax's boxes
+move. The conformance tables still hold the container to the whole
+contract once it is built.
 
 ## agentworkspace: package `container`
 
@@ -230,8 +231,8 @@ the locks and `Sweep`, and the `Connect` path.
     and `confineBox` returns nothing without an executor
     (`confine.go:341`).
   - It is rebuilt on the `container.Config` dax passed to `New`. That
-    is dax's own statement about its own `docker run`, so it holds
-    under either cut.
+    is dax's own statement about its own `docker run`, and it no longer
+    depends on the relay.
   - A container on another host, reached through a workspace server
     there, gets no `box.confine`: RFC §13 forbids relaxing policy on a
     workspace's own word.
@@ -257,9 +258,10 @@ the locks and `Sweep`, and the `Connect` path.
   for it runs steps 1 and 2.
 - **Ecosystems as config.** Which caches to mount, and which variables
   make a toolchain offline, are turned into `Mounts`, `Tmpfs` and
-  `Env`, with `ImageEnv` underneath.
-- **The executor option**, for any workspace that can start a dax
-  binary.
+  `Env`, with `ImageEnv` underneath. Their notes go into the offering's
+  place description (workspace-offering.md).
+- **Starting the offering** in the container through `Start`, with the
+  dax binary mounted read-only.
 - **`box_fetch`**, as an extension over `container.Run` with `Network:
   allow`, if it is kept (open question 5).
 
@@ -305,17 +307,20 @@ agentworkspace can use it.
      existing kept boxes must be removed with `dax box down` and made
      again.
 1. **agentworkspace `container`, and a release.**
-   - First, the link code into `internal/`, and the tables on runsc and
-     Kata (FIFOs).
-   - Then `New`, `Close`, `Mounts`, `Tmpfs`, `Env`/`ImageEnv`, `Limits`,
-     both networks with the sidecar, the server and its supervisor,
-     `Serve`/`ServeProxy`, the locks, `Sweep`, `Run`, and the tables
-     under the build tag.
+   - What dax needs: `New`, `Close`, `Mounts`, `Tmpfs`, `Env`/`ImageEnv`,
+     `Limits`, both networks with the sidecar and `ServeProxy`, the
+     locks, `Sweep` and `Run`.
+   - `Start` and `Exec` over `docker exec -i`, as the box starts its
+     executor today. Signals go through a small helper in the box,
+     because `docker exec` cannot deliver them.
+   - The full primitive `Workspace` (the link code into `internal/`,
+     `Serve` and its supervisor, `Connect`, `Servers`, and the tables on
+     runc, runsc and Kata) comes after stage 2. It is not on dax's path.
    - `Keep` and `Open` may wait for stage 3.
 2. **dax process boxes on it.**
-   - A session with a box makes a `container.Container`, acts through
-     it or starts its executor in it, and finishes through the checkout
-     layer.
+   - A session with a box makes a `container.Container`, starts the
+     workspace offering in it through `Start`, and finishes through the
+     checkout layer.
    - `box.confine` is rebuilt on the `Config`.
    - `box_fetch` is moved onto `container.Run` or dropped, decided
      before this stage.
@@ -338,19 +343,9 @@ into stages 0 to 2.
 
 ## Open questions
 
-1. **The default cut for boxes.**
-   - The executor in the container keeps the inspections (grep, the bash
-     analyzer, the facts) inside the sandbox, as execution-boundary.md
-     argued. Each call costs a facts request plus the call itself.
-   - The primitive cut puts no dax *executor* in the box; the
-     workspace server still goes in, and so does `branch-back`, in its
-     own one-shot container.
-   - execution-boundary.md's other objection was that a sandbox could
-     feed the inspections whatever it chooses to serve. For a container
-     dax made, holding only the project, a lying box can mislead them
-     only about itself.
-   - Measure it with a third box-eval arm, the primitive cut on the
-     container, once stage 1 exists. Then set the default.
+1. **The cut for boxes** is settled by workspace-offering.md: the
+   offering runs in the place, so the inspections (grep, the bash
+   analyzer, the facts) stay in the sandbox.
 2. **Where the checkout layer lives**: dax (this draft), a package in
    agentworkspace, or a module of its own. Today it is docker-specific,
    which argues for keeping it with its one user.
