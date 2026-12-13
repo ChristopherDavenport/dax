@@ -1,0 +1,364 @@
+package box
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// finishBoxName is a clone box's name; its last segment is the id branch-back
+// names its branches by.
+const finishBoxName = "dax-app-12345678-1a2b3c4d"
+
+// cloneBox is a clone box of cloneProject's project, made as ensureBox makes
+// it: PrepareClone, then the manifest's runtime, user, binary and mounts. Its
+// fake docker lists one overlay volume.
+type cloneBox struct {
+	f        *fake
+	c        *Client
+	top      string
+	stateDir string
+	m        Manifest
+}
+
+// newCloneBox makes a cloneBox, its clone's alternates at the box's paths.
+func newCloneBox(t *testing.T) cloneBox {
+	t.Helper()
+	top, sub := cloneProject(t)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	f := &fake{answers: map[string][]answer{
+		"info":      {{out: rootful}},
+		"volume ls": {{out: finishBoxName + "-ov-0\n"}},
+	}}
+	c := &Client{Runner: f}
+	p, err := c.PrepareClone(context.Background(), finishBoxName, sub, stateDir, "golang:1.26-bookworm")
+	if err != nil {
+		t.Fatalf("PrepareClone: %v", err)
+	}
+	if err := UpdateManifest(stateDir, func(m *Manifest) {
+		m.Runtime, m.UID, m.GID, m.Binary, m.Mounts = "runsc", 1000, 1000, "/usr/local/bin/dax-host", p.Mounts
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := ReadManifest(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxAlternates(t, m.Repos[0])
+	return cloneBox{f: f, c: c, top: top, stateDir: stateDir, m: m}
+}
+
+// boxAlternates writes rc's alternates at the box's object mounts, as
+// MakeClone leaves them.
+func boxAlternates(t *testing.T, rc RepoClone) {
+	t.Helper()
+	var lines []string
+	for i := range rc.Objects {
+		lines = append(lines, ObjectsMount+"/"+strconv.Itoa(i))
+	}
+	alt := filepath.Join(rc.Clone, ".git", "objects", "info", "alternates")
+	if err := os.WriteFile(alt, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// agentWork is the work the agent left in the clone: a commit, and a change
+// not yet committed. The clone's alternates are the host's while it is made,
+// and the box's again after.
+func agentWork(t *testing.T, rc RepoClone) {
+	t.Helper()
+	hostAlternates(t, rc)
+	writeFile(t, rc.Clone, "main.go", "package main // second\n")
+	gitRun(t, rc.Clone, "commit", "--quiet", "-am", "second")
+	writeFile(t, rc.Clone, "sub/inner.go", "package sub // left\n")
+	boxAlternates(t, rc)
+}
+
+// backInProcess is a runBack that checks the argv a throwaway container would
+// get, then runs branch-back in this process on the box's manifest, each clone
+// at the repository's path, and writes the results with the repository's path.
+// corrupt replaces the bundle after it is written.
+func (b cloneBox) backInProcess(t *testing.T, name string, corrupt bool) func(context.Context, []string) error {
+	return func(ctx context.Context, argv []string) error {
+		out := filepath.Join(b.stateDir, "back")
+		line := strings.Join(argv, " ")
+		for _, want := range []string{
+			"run --rm --network none --runtime runsc --user 1000:1000",
+			"--label dax.box.owner=" + name,
+			"-v " + b.m.Repos[0].Clone + ":" + b.top,
+			"--mount type=volume,src=" + name + "-ov-0,dst=" + filepath.Join(b.top, "node_modules"),
+			"-v " + out + ":/dax/out",
+			"-v /usr/local/bin/dax-host:/usr/local/bin/dax:ro",
+			"golang:1.26-bookworm dax box branch-back --manifest /dax/out/manifest.json --out /dax/out --box " + name,
+		} {
+			if !strings.Contains(line, want) {
+				t.Errorf("the throwaway container's argv lacks %q:\n%s", want, line)
+				return errors.New("bad argv")
+			}
+		}
+		m, err := ReadManifest(out)
+		if err != nil {
+			return err
+		}
+		paths := make([]string, len(m.Repos))
+		for i := range m.Repos {
+			paths[i] = m.Repos[i].Path
+			m.Repos[i].Path = m.Repos[i].Clone
+			hostAlternates(t, m.Repos[i])
+		}
+		res, err := BranchBack(ctx, name, m, out)
+		if err != nil {
+			return err
+		}
+		for i := range res {
+			res[i].Path = paths[i]
+		}
+		data, err := json.MarshalIndent(res, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(out, "result.json"), data, 0o600); err != nil {
+			return err
+		}
+		if corrupt {
+			return os.WriteFile(filepath.Join(out, "0.bundle"), []byte("junk"), 0o600)
+		}
+		return nil
+	}
+}
+
+// nothingBack is a runBack that says the clone has nothing to bring back.
+func nothingBack(t *testing.T, top, out string) func(context.Context, []string) error {
+	return func(context.Context, []string) error {
+		data, err := json.Marshal([]BackResult{{Path: top, Refs: []BackRef{}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return os.WriteFile(filepath.Join(out, "result.json"), data, 0o600)
+	}
+}
+
+// TestFinishClonesWithoutAManifest is a box with no clones to finish: it is
+// removed as Remove removes it, with the same docker calls and the same error.
+func TestFinishClonesWithoutAManifest(t *testing.T) {
+	const name = "dax-app-12345678-1a2b3c4d"
+	for _, tc := range []struct {
+		name    string
+		answers func() map[string][]answer
+	}{
+		{name: "no box", answers: func() map[string][]answer { return nil }},
+		{name: "docker fails", answers: func() map[string][]answer {
+			return map[string][]answer{"ps": {{err: errors.New("boom")}}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			want := &fake{answers: tc.answers()}
+			wantErr := (&Client{Runner: want}).Remove(ctx, name, false)
+			f := &fake{answers: tc.answers()}
+			branches, err := (&Client{Runner: f}).FinishClones(ctx, name, t.TempDir(), true)
+			if (err == nil) != (wantErr == nil) || (err != nil && err.Error() != wantErr.Error()) {
+				t.Errorf("FinishClones error = %v, want Remove's %v", err, wantErr)
+			}
+			if !slices.Equal(f.verbs(), want.verbs()) {
+				t.Errorf("docker calls = %q, want Remove's %q", f.verbs(), want.verbs())
+			}
+			if branches != nil {
+				t.Errorf("branches = %q, want none", branches)
+			}
+		})
+	}
+}
+
+// TestFinishClonesBringsTheWorkBack is a clone box finished: its branch comes
+// back to the repository, and the clones, overlays, pins and manifest are gone.
+func TestFinishClonesBringsTheWorkBack(t *testing.T) {
+	b := newCloneBox(t)
+	agentWork(t, b.m.Repos[0])
+	b.c.runBack = b.backInProcess(t, finishBoxName, false)
+	branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
+	if err != nil {
+		t.Fatalf("FinishClones: %v", err)
+	}
+	want := []string{b.top + " → dax/1a2b3c4d/main (2 commits)"}
+	if !slices.Equal(branches, want) {
+		t.Errorf("branches = %q, want %q", branches, want)
+	}
+	if _, ok := backBranches(t, b.top)["dax/1a2b3c4d/main"]; !ok {
+		t.Errorf("the repository has no dax/1a2b3c4d/main: %v", backBranches(t, b.top))
+	}
+	for _, p := range []string{
+		filepath.Join(b.stateDir, "clones"),
+		filepath.Join(b.stateDir, "manifest.json"),
+		filepath.Join(b.stateDir, "overlays"),
+		filepath.Join(b.stateDir, "back"),
+	} {
+		if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s is left behind: %v", p, err)
+		}
+	}
+	if refs := gitRun(t, b.top, "for-each-ref", "refs/dax/"+finishBoxName+"/"); refs != "" {
+		t.Errorf("the pins are left behind: %s", refs)
+	}
+	for _, v := range []string{"volume ls", "volume rm", "run wipe"} {
+		if !slices.Contains(b.f.verbs(), v) {
+			t.Errorf("docker was not asked to %q: %q", v, b.f.verbs())
+		}
+	}
+	if call := b.f.call("volume rm"); call == nil || call[len(call)-1] != finishBoxName+"-ov-0" {
+		t.Errorf("volume rm = %q, want the box's overlay", call)
+	}
+}
+
+// TestFinishClonesKeepsEverythingOnAFailure is a finish whose branch-back or
+// fetch fails: the box is removed, but the clones, the manifest, the pins and
+// the overlays are kept for the next sweep, and the error says the box is gone.
+func TestFinishClonesKeepsEverythingOnAFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		corrupt bool  // the bundle written does not verify
+		fail    error // what the throwaway container fails with
+	}{
+		{name: "a bundle that does not verify", corrupt: true},
+		{name: "a throwaway container that fails", fail: errors.New("the container died")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newCloneBox(t)
+			agentWork(t, b.m.Repos[0])
+			b.c.runBack = func(ctx context.Context, argv []string) error {
+				if tc.fail != nil {
+					return tc.fail
+				}
+				return b.backInProcess(t, finishBoxName, tc.corrupt)(ctx, argv)
+			}
+			branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
+			if err == nil {
+				t.Fatal("FinishClones: no error")
+			}
+			var after afterRemoveError
+			if !errors.As(err, &after) {
+				t.Errorf("the error %v does not say the box was removed", err)
+			}
+			if len(branches) != 0 {
+				t.Errorf("branches = %q, want none", branches)
+			}
+			for _, p := range []string{filepath.Join(b.stateDir, "clones", "0"), filepath.Join(b.stateDir, "manifest.json"), filepath.Join(b.stateDir, "overlays")} {
+				if _, err := os.Stat(p); err != nil {
+					t.Errorf("%s is not kept: %v", p, err)
+				}
+			}
+			if refs := gitRun(t, b.top, "for-each-ref", "refs/dax/"+finishBoxName+"/"); refs == "" {
+				t.Error("the pins are not kept")
+			}
+			if slices.Contains(b.f.verbs(), "volume rm") {
+				t.Errorf("the overlays were removed: %q", b.f.verbs())
+			}
+		})
+	}
+}
+
+// TestFinishClonesMemoryWorktrees is the worktrees a box holds in its memory:
+// committed in the live box, lost (and said so) when the box is not live, and
+// never found through a link or outside the memory.
+func TestFinishClonesMemoryWorktrees(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		live   bool
+		gitdir string   // the worktree's gitdir file, unless link
+		link   bool     // the gitdir is a symbolic link
+		execs  []string // the worktrees committed in the live box, in order
+		want   []string // the branches
+	}{
+		{name: "a worktree in /tmp is committed in the live box", live: true, gitdir: "/tmp/wt/.git\n", execs: []string{"/tmp/wt"}},
+		{name: "a worktree in the home is committed in the live box", live: true, gitdir: Home + "/wt/.git\n", execs: []string{Home + "/wt"}},
+		{name: "a gitdir link is not followed", live: true, link: true},
+		{name: "a worktree outside the box's memory is left alone", live: true, gitdir: "/home/me/src/wt/.git\n"},
+		{name: "a worktree in memory is lost when the box is not live", live: false, gitdir: "/tmp/wt/.git\n",
+			want: []string{"lost: worktree /tmp/wt was in the box's memory and is lost"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newCloneBox(t)
+			wt := filepath.Join(b.m.Repos[0].Clone, ".git", "worktrees", "wt1")
+			if err := os.MkdirAll(wt, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			gitdir := filepath.Join(wt, "gitdir")
+			if tc.link {
+				target := filepath.Join(t.TempDir(), "target")
+				if err := os.WriteFile(target, []byte("/tmp/linked/.git\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, gitdir); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(gitdir, []byte(tc.gitdir), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b.c.runBack = nothingBack(t, b.top, filepath.Join(b.stateDir, "back"))
+			branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, tc.live)
+			if err != nil {
+				t.Fatalf("FinishClones: %v", err)
+			}
+			if !slices.Equal(branches, tc.want) {
+				t.Errorf("branches = %q, want %q", branches, tc.want)
+			}
+			// Each committed worktree gets an add and a commit, in that order.
+			var got []string
+			for _, c := range b.f.allCalls() {
+				if len(c) == 0 || c[0] != "exec" {
+					continue
+				}
+				if c[1] != "-u" || c[2] != "1000:1000" || c[3] != finishBoxName || c[4] != "git" || c[5] != "-C" {
+					t.Errorf("exec call %q, want as uid 1000:1000 in the box", c)
+				}
+				got = append(got, c[6])
+			}
+			var want2 []string
+			for _, p := range tc.execs {
+				want2 = append(want2, p, p)
+			}
+			if !slices.Equal(got, want2) {
+				t.Errorf("worktrees git ran in = %q, want %q", got, want2)
+			}
+			if adds := b.f.call("exec"); len(tc.execs) > 0 && (adds == nil || adds[len(adds)-2] != "add") {
+				t.Errorf("the first exec call is %q, want git add", adds)
+			}
+		})
+	}
+}
+
+// TestReadGitdir is what readGitdir takes: a regular file's worktree path, and
+// nothing for a file that is no gitdir, is too big, or is missing.
+func TestReadGitdir(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name, text string
+		ok         bool
+		wt         string
+	}{
+		{name: "a worktree", text: "/tmp/wt/.git\n", ok: true, wt: "/tmp/wt"},
+		{name: "not a gitdir", text: "/tmp/wt\n"},
+		{name: "too big", text: strings.Repeat("a", maxGitdir+1) + "/.git\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "-"))
+			if err := os.WriteFile(p, []byte(tc.text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			wt, ok, err := readGitdir(p)
+			if err != nil || ok != tc.ok || wt != tc.wt {
+				t.Errorf("readGitdir = %q, %t, %v; want %q, %t", wt, ok, err, tc.wt, tc.ok)
+			}
+		})
+	}
+	if _, ok, err := readGitdir(filepath.Join(dir, "missing")); ok || err != nil {
+		t.Errorf("a missing gitdir = %t, %v; want no worktree and no error", ok, err)
+	}
+}

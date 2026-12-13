@@ -366,6 +366,9 @@ type Client struct {
 	// DockerPath is the docker program StartProc runs a unit's server
 	// with; empty is docker on PATH.
 	DockerPath string
+	// runBack, when set, runs a clone box's throwaway branch-back container
+	// in place of docker run with argv; tests set it.
+	runBack func(ctx context.Context, argv []string) error
 }
 
 // Info is a box or a unit's container as List finds it: Unit is its

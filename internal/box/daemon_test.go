@@ -514,6 +514,9 @@ func TestFinishDaemon(t *testing.T) {
 			if !res.Removed || res.Box != name || res.Finished == "" {
 				t.Errorf("FinishDaemon's result = %+v, want the box removed and its finish time", res)
 			}
+			if res.Branches == nil {
+				t.Errorf("FinishDaemon's result has no branches list; want an empty one")
+			}
 			if err := dt.wait(); err != nil {
 				t.Fatalf("the daemon: %v", err)
 			}

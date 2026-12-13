@@ -739,10 +739,17 @@ func (o *owner) finish(req *finishReq) {
 	}
 	o.ln.Close()
 	os.Remove(filepath.Join(o.dir, sockName))
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	err := o.c.Remove(ctx, o.d.Name, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	branches, err := o.c.FinishClones(ctx, o.d.Name, o.dir, true)
 	cancel()
-	res := Result{Box: o.d.Name, Finished: time.Now().UTC().Format(time.RFC3339), Removed: err == nil || errors.Is(err, ErrNoBox), Branches: []string{}}
+	if branches == nil {
+		branches = []string{}
+	}
+	// A failure after the box's removal (branch-back, its fetches, the
+	// clean-up) leaves the box removed: the error says what is kept.
+	var after afterRemoveError
+	removed := err == nil || errors.Is(err, ErrNoBox) || errors.As(err, &after)
+	res := Result{Box: o.d.Name, Finished: time.Now().UTC().Format(time.RFC3339), Removed: removed, Branches: branches}
 	if err != nil && !errors.Is(err, ErrNoBox) {
 		res.Error = err.Error()
 	}
@@ -805,11 +812,16 @@ func (o *owner) sweepOne(dir string) {
 	if !lockNow(lock) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	err = o.c.Remove(ctx, name, false)
+	// The directory stays when the finish fails, so the next sweep runs it
+	// again; the clones and the manifest are in it until the finish succeeds.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	branches, err := o.c.FinishClones(ctx, name, dir, false)
 	cancel()
+	for _, b := range branches {
+		o.log("sweep %s: %s", name, b)
+	}
 	if err != nil && !errors.Is(err, ErrNoBox) {
-		o.log("sweep %s: its box is not removed, so its directory stays: %v", name, err)
+		o.log("sweep %s: its finish failed, so its directory stays for the next sweep: %v", name, err)
 		return
 	}
 	if _, err := os.Stat(filepath.Join(dir, resultName)); err == nil {

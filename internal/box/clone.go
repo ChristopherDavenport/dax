@@ -37,12 +37,20 @@ type RepoClone struct {
 }
 
 // Manifest is a process box's record of what it was made from, in its state
-// directory; the box cannot write it.
+// directory; the box cannot write it. Runtime, UID, GID, Binary and Mounts
+// are what the box was run with, so a finish can run branch-back in a
+// container made the same way; PrepareClone leaves them empty and the
+// caller fills them in with UpdateManifest.
 type Manifest struct {
 	Box     string      `json:"box"`
 	Image   string      `json:"image,omitempty"`
 	Repos   []RepoClone `json:"repos"`
 	Volumes []string    `json:"volumes,omitempty"`
+	Runtime string      `json:"runtime,omitempty"` // the OCI runtime the box runs with
+	UID     int         `json:"uid"`               // the user the box's processes run as
+	GID     int         `json:"gid"`
+	Binary  string      `json:"binary,omitempty"` // the host path of the dax binary the box mounts
+	Mounts  []Mount     `json:"mounts,omitempty"` // the box's mounts, in order
 }
 
 // WriteManifest writes m to dir/manifest.json, atomically, with mode 0600.
@@ -52,6 +60,16 @@ func WriteManifest(dir string, m Manifest) error {
 		return err
 	}
 	return writeFileAtomic(filepath.Join(dir, "manifest.json"), append(data, '\n'))
+}
+
+// UpdateManifest reads dir's manifest, applies f to it and writes it back.
+func UpdateManifest(dir string, f func(*Manifest)) error {
+	m, err := ReadManifest(dir)
+	if err != nil {
+		return err
+	}
+	f(&m)
+	return WriteManifest(dir, m)
 }
 
 // ReadManifest reads dir/manifest.json.
