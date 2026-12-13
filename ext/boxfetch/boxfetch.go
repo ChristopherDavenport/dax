@@ -58,10 +58,14 @@ const schema = `{"type":"object","properties":{` +
 // a process box (Env.BoxFetcher is nil) the extension offers nothing.
 func New() extension.Extension {
 	return extension.Extension{
-		Name:    Name,
-		Owns:    []string{Tool},
-		Policy:  policy.Rules{Allow: []string{Tool}},
-		Origins: extension.Harness(Tool),
+		Name: Name,
+		Owns: []string{Tool},
+		// An A2A caller cannot use it: its question would go to the caller,
+		// another agent, and the fetch sends what the box wrote off this
+		// machine, which only the person may agree to.
+		PersonOnly: []string{Tool},
+		Policy:     policy.Rules{Allow: []string{Tool}},
+		Origins:    extension.Harness(Tool),
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			f := env.BoxFetcher()
 			if f == nil {
