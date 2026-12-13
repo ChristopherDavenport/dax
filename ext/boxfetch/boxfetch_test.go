@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -15,13 +17,15 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/facts/factspolicy"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
 // prepared is the fetch every fake prepares: go packages for the project
-// at /work/app, with the question the box host would write.
+// at /work/app, with the question the box host would write. The fake gives
+// each prepare its own id, fetch-01, fetch-02 and so on.
 var prepared = extension.BoxFetchPrepared{
-	ID: "0123456789abcdef", Question: "Fetch go packages for /work/app?",
+	Question:  "Fetch go packages for /work/app?",
 	Ecosystem: "go", Repo: "/work", Dir: "app",
 }
 
@@ -42,7 +46,9 @@ func (f *fakeFetcher) PrepareFetch(_ context.Context, b extension.BoxFetch) (ext
 	if f.prepErr != nil {
 		return extension.BoxFetchPrepared{}, f.prepErr
 	}
-	return prepared, nil
+	p := prepared
+	p.ID = fmt.Sprintf("fetch-%02d", len(f.prepares))
+	return p, nil
 }
 
 func (f *fakeFetcher) RunFetch(_ context.Context, id string) (extension.BoxFetchOutcome, error) {
@@ -55,168 +61,249 @@ func (f *fakeFetcher) DropFetch(_ context.Context, id string) error {
 	return f.dropErr
 }
 
-// fakeAsk is the elicitor on a call's context: it answers ans, or fails
-// with err, and records each question put to it.
-type fakeAsk struct {
-	ans   agenttool.Answer
-	err   error
-	asked []agenttool.Elicitation
-}
-
-func (a *fakeAsk) elicit(_ context.Context, q agenttool.Elicitation) (agenttool.Answer, error) {
-	a.asked = append(a.asked, q)
-	return a.ans, a.err
-}
-
 // run calls box_fetch with args over f, in a box whose working directory
-// is root, on ctx.
+// is root, on a fresh tool: a call the policy allowed, with no claim.
 func run(ctx context.Context, f extension.BoxFetcher, root, args string) (string, error) {
-	res, err := tool(f, root).Execute(ctx, agenttool.Call{Args: json.RawMessage(args)})
+	return execute(ctx, tool(f, root), json.RawMessage(args))
+}
+
+// execute runs tl with args on ctx, as the policy allowed the call.
+func execute(ctx context.Context, tl agenttool.Tool, args json.RawMessage) (string, error) {
+	res, err := tl.Execute(ctx, agenttool.Call{Args: args})
 	return res.Output.String(), err
 }
 
-// The person's answer decides the fetch: a yes runs it and brings back
-// what it wrote; a no, a cancel and a question nobody could answer drop
-// it and run nothing; a run that fails is an error.
-func TestBoxFetchAnswers(t *testing.T) {
-	const args = `{"ecosystem":"go","dir":"/work/app","add":["golang.org/x/sync@v0.25.0"]}`
+// claimOf is the facts claim of tl for args, which the policy reads before
+// the call runs.
+func claimOf(t *testing.T, tl agenttool.Tool, args string) agenttool.Facts {
+	t.Helper()
+	got, _, err := agenttool.FactsOf(context.Background(), tl, json.RawMessage(args))
+	if err != nil {
+		t.Fatalf("the claim of %s: %v", args, err)
+	}
+	return got
+}
+
+// The claim prepares the fetch the call would run: its question is what the
+// person is asked, its Rewrite carries the prepared fetch's id, and the
+// args a rule is asked about are the call's own, without the id.
+func TestBoxFetchFactsClaim(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		ans       *agenttool.Answer // nil: no elicitor on the context
-		elicitErr error
-		fetch     fakeFetcher
-		wantRun   bool
-		wantDrop  bool
-		wantAsked bool
-		wantErr   bool
-		want      []string // in the result
+		name         string
+		args         string
+		prepErr      error
+		wantErr      bool
+		wantArgs     string
+		wantText     string
+		wantRewrite  bool
+		wantPrepares int
 	}{
 		{
-			name: "a yes runs the fetch and reports what came back",
-			ans:  &agenttool.Answer{Action: agenttool.ActionAccept},
-			fetch: fakeFetcher{outcome: extension.BoxFetchOutcome{
-				Ran: 2, Brought: []extension.BoxFetchedFile{{Path: "go.mod", How: "fields require"}, {Path: "go.sum", How: "new"}},
-				Copied: 3, Kept: 1, Replaced: 0,
-			}},
-			wantRun: true, wantAsked: true,
-			want: []string{
-				"Fetched go for /work/app: 2 command(s) ran.",
-				"Brought back: go.mod (fields require), go.sum (new).",
-				"Caches: 3 new, 1 kept, 0 replaced.",
-				"Now run the offline step in the box.",
-			},
+			name:     "the question and the call's own arguments, with the id in the rewrite",
+			args:     `{"ecosystem":"go","dir":"/work/app","add":["golang.org/x/sync@v0.25.0"]}`,
+			wantArgs: `{"ecosystem":"go","dir":"/work/app","add":["golang.org/x/sync@v0.25.0"]}`,
+			wantText: prepared.Question, wantRewrite: true, wantPrepares: 1,
 		},
 		{
-			name:      "a yes that brings nothing back says so",
-			ans:       &agenttool.Answer{Action: agenttool.ActionAccept},
-			fetch:     fakeFetcher{outcome: extension.BoxFetchOutcome{Ran: 1, Kept: 4}},
-			wantRun:   true,
-			wantAsked: true,
-			want:      []string{"No manifest changed.", "Caches: 0 new, 4 kept, 0 replaced."},
+			name:     "a fetch_id the model wrote is replaced, and not asked about",
+			args:     `{"ecosystem":"go","fetch_id":"forged"}`,
+			wantArgs: `{"ecosystem":"go"}`,
+			wantText: prepared.Question, wantRewrite: true, wantPrepares: 1,
 		},
 		{
-			name: "a failed command brings nothing back and shows the end of its output",
-			ans:  &agenttool.Answer{Action: agenttool.ActionAccept},
-			fetch: fakeFetcher{outcome: extension.BoxFetchOutcome{
-				Failed: "npm install", Exit: 1, Output: "npm ERR! 404 lodash",
-			}},
-			wantRun: true, wantAsked: true,
-			want: []string{
-				"npm install exited 1; nothing came back and the caches are unchanged.",
-				"Output (last part):\nnpm ERR! 404 lodash",
-			},
+			name:         "a prepare error is the question, and nothing is rewritten",
+			args:         `{"ecosystem":"go","dir":"/elsewhere"}`,
+			prepErr:      errors.New("box dax-app: dir /elsewhere is in no repository the box cloned"),
+			wantArgs:     `{"ecosystem":"go","dir":"/elsewhere"}`,
+			wantText:     "box_fetch cannot be prepared: box dax-app: dir /elsewhere is in no repository the box cloned",
+			wantPrepares: 1,
 		},
-		{
-			name:      "a no drops the fetch and runs nothing",
-			ans:       &agenttool.Answer{Action: agenttool.ActionDecline, Note: "not that version"},
-			wantDrop:  true,
-			wantAsked: true,
-			want:      []string{"The person refused the fetch, so nothing ran.", `The person said: "not that version".`},
-		},
-		{
-			name:      "a no whose drop fails still says so, and runs nothing",
-			ans:       &agenttool.Answer{Action: agenttool.ActionDecline},
-			fetch:     fakeFetcher{dropErr: errors.New("box: fetch 0123456789abcdef: busy")},
-			wantDrop:  true,
-			wantAsked: true,
-			want:      []string{"The person refused the fetch, so nothing ran.", "could not be dropped: box: fetch 0123456789abcdef: busy"},
-		},
-		{
-			name:      "a cancel is nobody answering, and runs nothing",
-			ans:       &agenttool.Answer{Action: agenttool.ActionCancel},
-			wantDrop:  true,
-			wantAsked: true,
-			want:      []string{"Nobody could answer the question, so nothing ran."},
-		},
-		{
-			name:      "a question that failed is nobody answering",
-			ans:       &agenttool.Answer{Action: agenttool.ActionAccept},
-			elicitErr: errors.New("no front"),
-			wantDrop:  true,
-			wantAsked: true,
-			want:      []string{"Nobody could answer the question, so nothing ran."},
-		},
-		{
-			name:     "no elicitor is nobody answering",
-			wantDrop: true,
-			want:     []string{"Nobody could answer the question, so nothing ran."},
-		},
-		{
-			name:    "a run the box host cannot finish is an error",
-			ans:     &agenttool.Answer{Action: agenttool.ActionAccept},
-			fetch:   fakeFetcher{runErr: errors.New("box: the box host closed without answering the fetch.run request")},
-			wantRun: true, wantAsked: true, wantErr: true,
-		},
+		{name: "no ecosystem is refused before anything is prepared", args: `{"dir":"/work"}`, wantErr: true},
+		{name: "a key in another case is refused before anything is prepared", args: `{"ecosystem":"go","DIR":"/work"}`, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := tc.fetch
-			ctx := context.Background()
-			var ask *fakeAsk
-			if tc.ans != nil {
-				ask = &fakeAsk{ans: *tc.ans, err: tc.elicitErr}
-				ctx = agenttool.ContextWithElicitor(ctx, ask.elicit)
-			}
-			text, err := run(ctx, &f, "/work", args)
+			f := &fakeFetcher{prepErr: tc.prepErr}
+			got, _, err := agenttool.FactsOf(context.Background(), tool(f, "/work"), json.RawMessage(tc.args))
 			if (err != nil) != tc.wantErr {
-				t.Fatalf("box_fetch error %v, want an error %t", err, tc.wantErr)
+				t.Fatalf("the claim's error %v, want an error %t", err, tc.wantErr)
 			}
-			if got := len(f.ran) == 1; got != tc.wantRun || (tc.wantRun && f.ran[0] != prepared.ID) {
-				t.Errorf("run calls %v, want run %t of %s", f.ran, tc.wantRun, prepared.ID)
-			}
-			if got := len(f.dropped) == 1; got != tc.wantDrop || (tc.wantDrop && f.dropped[0] != prepared.ID) {
-				t.Errorf("drop calls %v, want drop %t of %s", f.dropped, tc.wantDrop, prepared.ID)
-			}
-			if ask != nil && len(ask.asked) != 1 || ask == nil && tc.wantAsked {
-				t.Fatalf("asked %d times, want one question with an elicitor", len(ask.asked))
-			}
-			if ask != nil {
-				if q := ask.asked[0]; q.Message != prepared.Question || q.Schema != nil || q.URL != "" {
-					t.Errorf("the question is %+v, want the prepared question with no form", q)
-				}
+			if len(f.prepares) != tc.wantPrepares {
+				t.Errorf("prepared %d times, want %d", len(f.prepares), tc.wantPrepares)
 			}
 			if tc.wantErr {
 				return
 			}
-			for _, w := range tc.want {
-				if !strings.Contains(text, w) {
-					t.Errorf("the result is %q, want it to contain %q", text, w)
+			if len(got.Calls) != 1 || got.Calls[0].Tool != "" || string(got.Calls[0].Args) != tc.wantArgs || got.Calls[0].Text != tc.wantText {
+				t.Errorf("the claim's calls are %+v, want one of the claimed tool with args %s and text %q", got.Calls, tc.wantArgs, tc.wantText)
+			}
+			if (got.Rewrite != nil) != tc.wantRewrite {
+				t.Fatalf("the rewrite is %s, want one %t", got.Rewrite, tc.wantRewrite)
+			}
+			if tc.wantRewrite {
+				r, err := decode(got.Rewrite)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r.FetchID != "fetch-01" {
+					t.Errorf("the rewrite's fetch_id is %q, want the prepared fetch fetch-01", r.FetchID)
 				}
 			}
 		})
 	}
 }
 
-// A call that cannot be prepared is a tool error with the box host's
-// words, and nothing is asked or run.
+// A claimed call runs the fetch its claim prepared, and only once: the
+// same id again is refused. The run does not prepare a fetch of its own.
+func TestBoxFetchRunsTheFetchItsClaimPrepared(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeFetcher{outcome: extension.BoxFetchOutcome{Ran: 2, Kept: 1}}
+	tl := tool(f, "/work")
+	got := claimOf(t, tl, `{"ecosystem":"go","dir":"/work/app"}`)
+
+	text, err := execute(ctx, tl, got.Rewrite)
+	if err != nil {
+		t.Fatalf("the claimed call: %v", err)
+	}
+	if want := "Fetched go for /work/app: 2 command(s) ran."; !strings.Contains(text, want) {
+		t.Errorf("the result is %q, want it to contain %q", text, want)
+	}
+	if want := []string{"fetch-01"}; !slices.Equal(f.ran, want) {
+		t.Errorf("run calls %v, want %v", f.ran, want)
+	}
+	if len(f.prepares) != 1 {
+		t.Errorf("prepared %d times, want the claim's one", len(f.prepares))
+	}
+
+	if _, err := execute(ctx, tl, got.Rewrite); err == nil || !strings.Contains(err.Error(), "fetch_id is the tool's own") {
+		t.Errorf("the same claimed call again: error %v, want the id refused as the tool's own", err)
+	}
+	if len(f.ran) != 1 {
+		t.Errorf("run calls %v after a refused repeat, want the one run", f.ran)
+	}
+}
+
+// A fetch_id the claim did not make, or one for other arguments than it was
+// prepared for, is refused and runs nothing; the prepared fetch stays for
+// the call it was made for.
+func TestBoxFetchRefusesAForgedFetchID(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		claim   string // the args the claim is made for; "" makes none
+		run     string // "<id>" is the claimed fetch's id
+		wantRun bool
+		wantErr string
+	}{
+		{
+			name: "an id the claim never made",
+			run:  `{"ecosystem":"go","fetch_id":"0123456789abcdef"}`, wantErr: "fetch_id is the tool's own; leave it out",
+		},
+		{
+			name:  "an id with other arguments",
+			claim: `{"ecosystem":"go","dir":"/work/app"}`,
+			run:   `{"ecosystem":"npm","dir":"/work/app","fetch_id":"<id>"}`, wantErr: "the arguments are not the ones fetch_id was prepared for",
+		},
+		{
+			name:  "an id with the arguments it was prepared for runs",
+			claim: `{"ecosystem":"go","dir":"/work/app"}`,
+			run:   `{"ecosystem":"go","dir":"/work/app","fetch_id":"<id>"}`, wantRun: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := &fakeFetcher{}
+			tl := tool(f, "/work")
+			id := "fetch-01"
+			var claimed json.RawMessage
+			if tc.claim != "" {
+				got := claimOf(t, tl, tc.claim)
+				id, claimed = fetchIDOf(t, got), got.Rewrite
+			}
+			_, err := execute(ctx, tl, json.RawMessage(strings.ReplaceAll(tc.run, "<id>", id)))
+			switch {
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Errorf("error %v, want %q", err, tc.wantErr)
+			case tc.wantErr == "" && err != nil:
+				t.Errorf("error %v, want none", err)
+			}
+			if got := len(f.ran) == 1; got != tc.wantRun {
+				t.Errorf("run calls %v, want run %t", f.ran, tc.wantRun)
+			}
+			if tc.claim != "" && !tc.wantRun {
+				// The refusal leaves the prepared fetch held for its own call.
+				if _, err := execute(ctx, tl, claimed); err != nil || !slices.Equal(f.ran, []string{"fetch-01"}) {
+					t.Errorf("the claim's own call after the refusal: run calls %v, error %v", f.ran, err)
+				}
+			}
+		})
+	}
+}
+
+// fetchIDOf is the id of the fetch a claim's rewrite carries.
+func fetchIDOf(t *testing.T, got agenttool.Facts) string {
+	t.Helper()
+	r, err := decode(got.Rewrite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.FetchID
+}
+
+// A call the policy allowed with no claim behind it prepares its fetch and
+// runs it at once.
+func TestBoxFetchRunsAnUnclaimedCallDirectly(t *testing.T) {
+	f := &fakeFetcher{outcome: extension.BoxFetchOutcome{Ran: 1, Kept: 4}}
+	text, err := run(context.Background(), f, "/work", `{"ecosystem":"go","dir":"/work/app","add":["lodash@4"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.prepares) != 1 || f.prepares[0].Ecosystem != "go" || f.prepares[0].Dir != "/work/app" || !slices.Equal(f.prepares[0].Add, []string{"lodash@4"}) {
+		t.Errorf("prepared %+v, want go in /work/app with lodash@4", f.prepares)
+	}
+	if !slices.Equal(f.ran, []string{"fetch-01"}) {
+		t.Errorf("run calls %v, want the prepared fetch", f.ran)
+	}
+	for _, want := range []string{"Fetched go for /work/app: 1 command(s) ran.", "No manifest changed."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the result is %q, want it to contain %q", text, want)
+		}
+	}
+}
+
+// A prepare that fails is a tool error with the box host's words, and
+// nothing runs.
 func TestBoxFetchPrepareErrorIsAToolError(t *testing.T) {
 	f := &fakeFetcher{prepErr: errors.New("box dax-app: dir /elsewhere is in no repository the box cloned")}
-	ask := &fakeAsk{ans: agenttool.Answer{Action: agenttool.ActionAccept}}
-	_, err := run(agenttool.ContextWithElicitor(context.Background(), ask.elicit), f, "/work", `{"ecosystem":"go","dir":"/elsewhere"}`)
+	_, err := run(context.Background(), f, "/work", `{"ecosystem":"go","dir":"/elsewhere"}`)
 	if err == nil || !strings.Contains(err.Error(), "no repository the box cloned") {
 		t.Errorf("the error is %v, want the box host's", err)
 	}
-	if len(ask.asked) != 0 || len(f.ran) != 0 || len(f.dropped) != 0 {
-		t.Errorf("asked %d, ran %v, dropped %v; want nothing", len(ask.asked), f.ran, f.dropped)
+	if len(f.ran) != 0 || len(f.dropped) != 0 {
+		t.Errorf("ran %v, dropped %v; want nothing", f.ran, f.dropped)
+	}
+}
+
+// The claims held past maxClaims are bounded: the one past the bound drops
+// the oldest prepared fetch on the box host, and that fetch can no longer
+// run, while the newest still can.
+func TestBoxFetchDropsTheOldestPreparedFetch(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeFetcher{}
+	tl := tool(f, "/work")
+	var rewrites []json.RawMessage
+	for i := 1; i <= maxClaims+1; i++ {
+		rewrites = append(rewrites, claimOf(t, tl, fmt.Sprintf(`{"ecosystem":"go","dir":"/work/d%02d"}`, i)).Rewrite)
+	}
+	if want := []string{"fetch-01"}; !slices.Equal(f.dropped, want) {
+		t.Errorf("drop calls %v, want %v", f.dropped, want)
+	}
+	if _, err := execute(ctx, tl, rewrites[0]); err == nil || !strings.Contains(err.Error(), "fetch_id is the tool's own") {
+		t.Errorf("the dropped fetch's call: error %v, want the id refused", err)
+	}
+	if _, err := execute(ctx, tl, rewrites[maxClaims]); err != nil {
+		t.Errorf("the newest fetch's call: %v", err)
+	}
+	if want := []string{"fetch-17"}; !slices.Equal(f.ran, want) {
+		t.Errorf("run calls %v, want %v", f.ran, want)
 	}
 }
 
@@ -263,7 +350,8 @@ func TestBoxFetchResolvesTheDirectory(t *testing.T) {
 }
 
 // Arguments the schema does not name are refused, whatever their case,
-// and so are the wrong types; the schema says so to the model too.
+// and so are the wrong types; the schema says so to the model too. A
+// fetch_id is refused as the tool's own when no claim made it.
 func TestBoxFetchRefusesWhatTheSchemaDoesNot(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -272,6 +360,7 @@ func TestBoxFetchRefusesWhatTheSchemaDoesNot(t *testing.T) {
 	}{
 		{name: "a key the schema does not name", args: `{"ecosystem":"go","version":"1.26"}`, err: true},
 		{name: "a key in another case", args: `{"ecosystem":"go","DIR":"/work"}`, err: true},
+		{name: "a fetch_id no claim made", args: `{"ecosystem":"go","fetch_id":"0123456789abcdef"}`, err: true},
 		{name: "packages as one string", args: `{"ecosystem":"go","add":"lodash"}`, err: true},
 		{name: "an empty object", args: `{}`, err: true},
 		{name: "no arguments at all", args: ``, err: true},
@@ -308,8 +397,7 @@ func TestBoxFetchClipsTheOutputToItsEnd(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeFetcher{outcome: extension.BoxFetchOutcome{Failed: "npm install", Exit: 1, Output: tc.output}}
-			ask := &fakeAsk{ans: agenttool.Answer{Action: agenttool.ActionAccept}}
-			text, err := run(agenttool.ContextWithElicitor(context.Background(), ask.elicit), f, "/work", `{"ecosystem":"go"}`)
+			text, err := run(context.Background(), f, "/work", `{"ecosystem":"go"}`)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -328,9 +416,9 @@ func TestBoxFetchClipsTheOutputToItsEnd(t *testing.T) {
 }
 
 // The tool is offered only where the session has a BoxFetcher: in a
-// process box, the one tool; otherwise none. Its shipped rule allows it
-// and nothing else, a user's deny turns it off, and "builtin": false
-// drops the allow, so the person is asked.
+// process box, the one tool; otherwise none. It has no rule of its own, so
+// the policy asks as it does for any extension's tool; a user's allow rule
+// lets it run unasked, and a user's deny turns it off.
 func TestBoxFetchKitAndPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -352,19 +440,21 @@ func TestBoxFetchKitAndPolicy(t *testing.T) {
 	}
 
 	e := New()
-	shipped := policy.Shipped{Name: e.Name, Rules: e.Policy, Owns: e.Owns}
+	if len(e.Policy.Allow)+len(e.Policy.Ask)+len(e.Policy.Deny) != 0 {
+		t.Errorf("the extension ships rules %+v, want none", e.Policy)
+	}
 	for _, tc := range []struct {
 		name string
 		edit func(*policy.Settings)
 		want agentturn.ToolAction
 	}{
-		{"shipped", nil, agentturn.Allow},
-		{"builtin off", func(s *policy.Settings) { s.Builtin = false }, agentturn.Defer},
-		{"the user's deny", func(s *policy.Settings) { s.User.Deny = []string{Tool} }, agentturn.Block},
+		{"no rules: the person is asked", nil, agentturn.Defer},
+		{"the user's allow lets it run unasked", func(s *policy.Settings) { s.User.Allow = []string{Tool} }, agentturn.Allow},
+		{"the user's deny turns it off", func(s *policy.Settings) { s.User.Deny = []string{Tool} }, agentturn.Block},
 		{"the project's ask", func(s *policy.Settings) { s.Project.Ask = []string{Tool} }, agentturn.Defer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := policy.Settings{Builtin: true, Fallback: "ask", Shipped: []policy.Shipped{shipped}}
+			s := policy.Settings{Builtin: true, Fallback: "ask"}
 			if tc.edit != nil {
 				tc.edit(&s)
 			}
@@ -372,7 +462,12 @@ func TestBoxFetchKitAndPolicy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			eng, err := agentpolicy.Build(p, nil)
+			tl := tool(&fakeFetcher{}, "/work")
+			ms, err := factspolicy.Matchers([]agenttool.Tool{tl}, []string{Tool}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eng, err := agentpolicy.Build(p, ms)
 			if err != nil {
 				t.Fatal(err)
 			}

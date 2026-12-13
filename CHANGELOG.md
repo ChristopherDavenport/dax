@@ -8,7 +8,7 @@ versions may break flags and the config file.
 ## Unreleased
 
 - Changed: `extension.Env` gains `BoxFetcher`, so an Env built outside dax needs the method (#283).
-- Added: the `box_fetch` tool (extension dax-box): in a box made for one dax run, it fetches an ecosystem's packages on the box host after asking with the manifests' changes, brings the manifests back and fills the box's caches (#283).
+- Added: the `box_fetch` tool (extension dax-box): in a box made for one dax run, it fetches an ecosystem's packages on the box host, asked for as any tool is (unless an allow rule says otherwise) with the commands, hosts and manifests' changes, brings the manifests back and fills the box's caches (#283).
 - Added: a process box's daemon answers fetch requests (prepare, run once, drop) from the dax run that owns the box, with the box's token, and finishes the box only after a running fetch ends (#283).
 - Added: the box host prepares a fetch (copies the manifests, checks the entry's refusals, diffs them against HEAD and writes the question) and runs it once (download, bring back, ingest), one fetch of a box at a time; finishing a box drops fetches it prepared (#283).
 - Added: the box host runs a fetch's download container on its own network and egress sidecar, allowing only the ecosystem's hosts, and its ingest container with no network over the box's cache volumes (#283).

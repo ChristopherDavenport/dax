@@ -13,15 +13,14 @@ import (
 	"fmt"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/policy"
 )
 
 // Name is the extension's name, and so its rules' source:
@@ -35,27 +34,33 @@ const Tool = "box_fetch"
 // end of it, where the failure is.
 const outputTail = 8 << 10
 
+// maxClaims is how many prepared fetches the tool keeps for calls the
+// policy has not yet run. Past it, the oldest is dropped on the box host.
+const maxClaims = 16
+
 // description is box_fetch's, as the model reads it.
 const description = "The box has no network, so packages it needs must be fetched here, on the box host. " +
 	"This fetches them for the project in dir, in a container that holds only the project's manifests and reaches only the ecosystem's registries. " +
 	"It then writes the updated manifests and lockfile back into the box and fills the box's caches, so the offline step works in the box: " +
 	"go mod tidy, npm ci, pnpm install --offline, cargo build --offline or uv sync --offline. " +
 	"Use it when an install or build fails for a missing package, before you try to install anything yourself. " +
-	"The person is asked every time and sees the manifests' changes, since whatever the box wrote into them leaves this machine. " +
-	"If the person declines, or nobody can answer, nothing runs. Make one call per ecosystem and project."
+	"The person is asked as for any tool, unless their rules allow box_fetch. The question shows the commands, the hosts and the manifests' changes, since whatever the box wrote into the manifests leaves this machine, so an allow rule for it is not advised. " +
+	"If the person declines, nothing runs. Make one call per ecosystem and project."
 
 // schema is box_fetch's arguments: an object with no key but these, the
-// ecosystem required.
+// ecosystem required. fetch_id is not in it: only the tool's facts claim
+// writes that.
 const schema = `{"type":"object","properties":{` +
 	`"ecosystem":{"type":"string","description":"The box host's name for the ecosystem, such as go, npm, pnpm, cargo or uv."},` +
 	`"dir":{"type":"string","description":"The directory in the box whose project needs the packages: absolute, or relative to the working directory. Default: the working directory."},` +
 	`"add":{"type":"array","items":{"type":"string"},"description":"Packages to add, as the package manager spells them, for example golang.org/x/sync@v0.25.0 or lodash@4. Leave it empty to resolve manifests you edited by hand."}` +
 	`},"required":["ecosystem"],"additionalProperties":false}`
 
-// New is dax-box. box_fetch is allowed: what it does is decided by the
-// person, who is asked about the manifests' changes on every call, so
-// the rule asks no more. A user's deny of it turns the tool off. Without
-// a process box (Env.BoxFetcher is nil) the extension offers nothing.
+// New is dax-box. box_fetch is asked for as any tool is, and its facts
+// claim prepares the question the person sees, with the commands, hosts
+// and manifests' changes. A user's allow rule lets it run unasked, and a
+// user's deny turns it off. Without a process box (Env.BoxFetcher is nil)
+// the extension offers nothing.
 func New() extension.Extension {
 	return extension.Extension{
 		Name: Name,
@@ -64,7 +69,6 @@ func New() extension.Extension {
 		// another agent, and the fetch sends what the box wrote off this
 		// machine, which only the person may agree to.
 		PersonOnly: []string{Tool},
-		Policy:     policy.Rules{Allow: []string{Tool}},
 		Origins:    extension.Harness(Tool),
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			f := env.BoxFetcher()
@@ -76,32 +80,54 @@ func New() extension.Extension {
 	}
 }
 
-// args are box_fetch's arguments as the model wrote them.
+// args are box_fetch's arguments as the model wrote them, and FetchID, the
+// id of a fetch the facts claim prepared for this call.
 type args struct {
 	Ecosystem string   `json:"ecosystem"`
 	Dir       string   `json:"dir,omitempty"`
 	Add       []string `json:"add,omitempty"`
+	FetchID   string   `json:"fetch_id,omitempty"`
 }
 
 // argKeys are the keys box_fetch takes, exactly as written.
-var argKeys = []string{"ecosystem", "dir", "add"}
+var argKeys = []string{"ecosystem", "dir", "add", "fetch_id"}
+
+// claimed is a fetch the facts claim prepared and the tool has not yet run:
+// what the person was asked about, the arguments it was prepared for, and
+// the order it was prepared in.
+type claimed struct {
+	prepared extension.BoxFetchPrepared
+	args     args
+	seq      uint64
+}
+
+// fetches is the set of prepared fetches the claim made, by id, guarded by
+// mu. A call the policy allows runs only an id in it, taken out as it
+// runs.
+type fetches struct {
+	mu  sync.Mutex
+	seq uint64
+	ids map[string]claimed
+}
 
 // tool is box_fetch over f, a fetch for the box whose working directory
 // is root.
 func tool(f extension.BoxFetcher, root string) agenttool.Tool {
+	set := &fetches{ids: map[string]claimed{}}
 	return agenttool.NewFunc(Tool, description, json.RawMessage(schema),
 		func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
 			a, err := decode(call.Args)
 			if err != nil {
 				return agenttool.Result{}, err
 			}
-			text, err := fetch(ctx, f, root, a)
+			text, err := perform(ctx, f, root, set, a)
 			if err != nil {
 				return agenttool.Result{}, err
 			}
 			return agenttool.Text(text), nil
 		},
-		agenttool.WithAnnotations(agenttool.Annotations{Title: "Fetch packages for the box", OpenWorld: true}))
+		agenttool.WithAnnotations(agenttool.Annotations{Title: "Fetch packages for the box", OpenWorld: true}),
+		agenttool.WithFacts(facts(f, root, set)))
 }
 
 // decode reads box_fetch's arguments. The schema is not checked by the
@@ -128,72 +154,127 @@ func decode(raw json.RawMessage) (args, error) {
 	return a, nil
 }
 
-// fetch is one box_fetch call: prepare the fetch, ask the person, then run
-// it or drop it. Only a yes runs anything. A person who declines, and a
-// question nobody could answer, are results, not errors, and the prepared
-// fetch is dropped in both.
-func fetch(ctx context.Context, f extension.BoxFetcher, root string, a args) (string, error) {
-	eco := strings.TrimSpace(a.Ecosystem)
-	if eco == "" {
-		return "", errors.New("ecosystem is empty: name the box host's ecosystem, such as go, npm, pnpm, cargo or uv")
+// facts is box_fetch's facts claim over f, for the box whose working
+// directory is root. It prepares the fetch the call would run, so the
+// question the person is asked shows that fetch's commands, hosts and the
+// manifests' changes, and it remembers the prepared fetch in set for the
+// run to take. Its Rewrite is the arguments with that fetch's id, so an
+// allowed call runs the fetch the question was about; a fetch_id the model
+// wrote is replaced.
+//
+// The claim reads the box's clone on the box host, the workspace's own
+// host, never this machine's files. A prepared fetch the policy refuses is
+// left in set until the box finishes (DropFetches) or the bound drops it,
+// since nothing runs it.
+func facts(f extension.BoxFetcher, root string, set *fetches) func(context.Context, json.RawMessage) (agenttool.Facts, error) {
+	return func(ctx context.Context, raw json.RawMessage) (agenttool.Facts, error) {
+		a, err := decode(raw)
+		if err != nil {
+			return agenttool.Facts{}, err
+		}
+		// The claim writes fetch_id, so the model's is not the call's.
+		a.FetchID = ""
+		if strings.TrimSpace(a.Ecosystem) == "" {
+			return agenttool.Facts{}, errEcosystem
+		}
+		own, err := json.Marshal(a)
+		if err != nil {
+			return agenttool.Facts{}, err
+		}
+		p, err := f.PrepareFetch(ctx, prepareOf(root, a))
+		if err != nil {
+			return agenttool.Facts{Calls: []agenttool.FactCall{{Args: own, Text: "box_fetch cannot be prepared: " + err.Error()}}}, nil
+		}
+		set.add(ctx, f, claimed{prepared: p, args: a})
+		a.FetchID = p.ID
+		rewrite, err := json.Marshal(a)
+		if err != nil {
+			return agenttool.Facts{}, err
+		}
+		return agenttool.Facts{Calls: []agenttool.FactCall{{Args: own, Text: p.Question}}, Rewrite: rewrite}, nil
 	}
-	p, err := f.PrepareFetch(ctx, extension.BoxFetch{Ecosystem: eco, Dir: resolveDir(root, a.Dir), Add: a.Add})
+}
+
+// errEcosystem is the refusal of a call that names no ecosystem.
+var errEcosystem = errors.New("ecosystem is empty: name the box host's ecosystem, such as go, npm, pnpm, cargo or uv")
+
+// prepareOf is the fetch a call prepares: its ecosystem trimmed, and its
+// directory resolved against root.
+func prepareOf(root string, a args) extension.BoxFetch {
+	return extension.BoxFetch{Ecosystem: strings.TrimSpace(a.Ecosystem), Dir: resolveDir(root, a.Dir), Add: a.Add}
+}
+
+// add remembers the fetch c prepared, and drops the oldest fetch past
+// maxClaims on the box host. A drop that fails is not the call's: the
+// fetch was never run, and the box's finish drops it too.
+func (s *fetches) add(ctx context.Context, f extension.BoxFetcher, c claimed) {
+	var dropped []string
+	s.mu.Lock()
+	s.seq++
+	c.seq = s.seq
+	s.ids[c.prepared.ID] = c
+	for len(s.ids) > maxClaims {
+		oldest, found := "", false
+		for id, e := range s.ids {
+			if !found || e.seq < s.ids[oldest].seq {
+				oldest, found = id, true
+			}
+		}
+		delete(s.ids, oldest)
+		dropped = append(dropped, oldest)
+	}
+	s.mu.Unlock()
+	for _, id := range dropped {
+		_ = f.DropFetch(context.WithoutCancel(ctx), id)
+	}
+}
+
+// take takes the prepared fetch id out of the set, for the call a, and
+// returns it. An id the set does not hold is the model's forgery or one
+// already run; arguments other than the ones it was prepared for are
+// refused, and the fetch stays.
+func (s *fetches) take(id string, a args) (extension.BoxFetchPrepared, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.ids[id]
+	if !ok {
+		return extension.BoxFetchPrepared{}, errors.New("box_fetch: fetch_id is the tool's own; leave it out")
+	}
+	if c.args.Ecosystem != a.Ecosystem || c.args.Dir != a.Dir || !slices.Equal(c.args.Add, a.Add) {
+		return extension.BoxFetchPrepared{}, errors.New("box_fetch: the arguments are not the ones fetch_id was prepared for; leave fetch_id out")
+	}
+	delete(s.ids, id)
+	return c.prepared, nil
+}
+
+// perform is one box_fetch call that the policy allowed. A call with a
+// fetch_id runs the fetch its facts claim prepared; a call without one was
+// not claimed, so it prepares the fetch and runs it. A run's failure is an
+// error.
+func perform(ctx context.Context, f extension.BoxFetcher, root string, set *fetches, a args) (string, error) {
+	if a.FetchID != "" {
+		p, err := set.take(a.FetchID, a)
+		if err != nil {
+			return "", err
+		}
+		out, err := f.RunFetch(ctx, p.ID)
+		if err != nil {
+			return "", err
+		}
+		return report(p, out), nil
+	}
+	if strings.TrimSpace(a.Ecosystem) == "" {
+		return "", errEcosystem
+	}
+	p, err := f.PrepareFetch(ctx, prepareOf(root, a))
 	if err != nil {
 		return "", err
-	}
-	ans, ok := answer(ctx, p.Question)
-	switch {
-	case !ok:
-		return dropped(ctx, f, p.ID, nobodyText), nil
-	case ans.Action == agenttool.ActionAccept:
-		// Run below.
-	case ans.Action == agenttool.ActionDecline:
-		return dropped(ctx, f, p.ID, refusedText(ans.Note)), nil
-	default:
-		return dropped(ctx, f, p.ID, nobodyText), nil
 	}
 	out, err := f.RunFetch(ctx, p.ID)
 	if err != nil {
 		return "", err
 	}
 	return report(p, out), nil
-}
-
-// nobodyText is the result when no one could answer the question.
-const nobodyText = "Nobody could answer the question, so nothing ran."
-
-// refusedText is the result when the person declined, with what they said.
-func refusedText(note string) string {
-	text := "The person refused the fetch, so nothing ran."
-	if n := strings.TrimSpace(note); n != "" {
-		text += " The person said: " + strconv.Quote(n) + "."
-	}
-	return text
-}
-
-// answer puts the question q to the person through the call's elicitor. ok
-// is false when there is none, or the question was not answered at all.
-func answer(ctx context.Context, q string) (agenttool.Answer, bool) {
-	elicit, ok := agenttool.ElicitorFrom(ctx)
-	if !ok {
-		return agenttool.Answer{}, false
-	}
-	ans, err := elicit(ctx, agenttool.Elicitation{Message: q})
-	if err != nil {
-		return agenttool.Answer{}, false
-	}
-	return ans, true
-}
-
-// dropped drops the prepared fetch id and returns text as the result. The
-// drop runs even when the call's context has ended, since that is when a
-// fetch nobody answered is left behind; a drop that fails is noted in the
-// result, not fatal.
-func dropped(ctx context.Context, f extension.BoxFetcher, id, text string) string {
-	if err := f.DropFetch(context.WithoutCancel(ctx), id); err != nil {
-		text += fmt.Sprintf("\nThe prepared fetch could not be dropped: %v", err)
-	}
-	return text
 }
 
 // report is the result of a run the person allowed: whether the download

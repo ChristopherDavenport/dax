@@ -510,8 +510,11 @@ an npm `--git=` option smuggled into a package spec, each ran a
 box-written script under `--ignore-scripts`). The steps are the same
 for every entry; only the entry's data differs.
 
-The tool is `box_fetch` (`{ecosystem, dir, add}`), which asks every
-time by default.
+The tool is `box_fetch` (`{ecosystem, dir, add}`), which follows the
+normal ask rules: it is asked unless an allow rule says otherwise. Its
+facts claim prepares the fetch on the box host before the policy
+decides, so the question shows the commands, the hosts and each
+manifest's changes; an allowed call runs the fetch the claim prepared.
 
 1. **Snapshot.** Before the prompt, the daemon copies the entry's
    `manifests` out of the clone through `os.Root`: paths relative to
@@ -607,9 +610,9 @@ anything it can read into them, and the download container sends them
 to the entry's hosts, where box-written code may also run; so
 `box_fetch` is a way out for anything the box can read, as is the Go
 proxy, which fetches from whatever host a module path names. That is
-why it asks every time and shows exactly what runs; the tool's
-description says so, and the README advises against an allow rule for
-it.
+why it follows the normal ask rules and its question shows exactly what
+runs, prepared by the facts claim; the tool's description says so, and
+docs/sandbox.md advises against an allow rule for it.
 
 What stays code, whatever the config says: the overlays, the mounts
 and their refusals (home, credentials, the project and its git

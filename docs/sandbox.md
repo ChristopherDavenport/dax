@@ -489,13 +489,17 @@ box. The model gives an ecosystem (the box host's name for it, such as
 to add as the package manager spells them (`golang.org/x/sync@v0.25.0`,
 `lodash@4`), or none to resolve manifests it edited by hand.
 
-- You are asked every time. The box host copies the project's manifests
-  and diffs each against its HEAD, and the question shows the commands
-  it would run, the hosts it may reach and each manifest's changes.
-  Whatever the box wrote into them leaves this machine, so read them.
+- You are asked as for any tool, unless your rules allow `box_fetch`.
+  The tool's facts claim prepares the fetch on the box host before the
+  policy decides: the box host copies the project's manifests and diffs
+  each against its HEAD, and the question shows the commands it would
+  run, the hosts it may reach and each manifest's changes. Whatever the
+  box wrote into them leaves this machine, so read them, and an allow
+  rule for `box_fetch` is not advised.
 - A yes runs the fetch. A no, a cancel, or no one to answer (`-p` with
-  no standard input, ACP, a peer) runs nothing and drops the prepared
-  fetch; the result says which.
+  no standard input, ACP, a peer) runs nothing. The prepared fetch stays
+  on the box host until the box finishes, or until more than 16 are held
+  and the oldest is dropped.
 - The download runs in a container that holds only those manifests and
   reaches only the ecosystem's registries, with no other network. When
   every command exits 0, the manifests and lockfile it changed come back
