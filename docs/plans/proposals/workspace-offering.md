@@ -105,11 +105,12 @@ What is missing or broken:
 
 ### On the wire: MCP, plus facts and the place
 
-An offering is an MCP server over a place. Almost everything it carries
-is standard MCP; two things are added, and one optional extension stays.
-This was checked against the MCP specification (2025-11-25 and the
-2026-07-28 draft) and against the Go SDK that agenttool and dax pin
-(go-sdk v1.8.0).
+An offering is an MCP server over a place. Most of what it carries is
+standard MCP. Three things are added (facts, the place statement and a
+small handshake), task output fills a gap in MCP, and one optional
+extension stays. This was checked against the MCP specification
+(2025-11-25 and the 2026-07-28 draft) and against the Go SDK that
+agenttool and dax pin (go-sdk v1.8.0).
 
 | Need | Carried by | Status |
 |---|---|---|
@@ -117,27 +118,32 @@ This was checked against the MCP specification (2025-11-25 and the
 | background tasks | MCP tasks: experimental core in 2025-11-25, the `io.modelcontextprotocol/tasks` extension in the 2026-07-28 draft (`tasks/get`, `tasks/update`, `tasks/cancel`) | standard. go-sdk v1.8.0 has none; agenttool implements the draft extension itself (`mcpserver/tasks.go:25-38`) |
 | reading the project's files | MCP resources, with a resource template (RFC 6570); today `agentworkspace:///{op}{?path}` | standard |
 | instructions | MCP server instructions | standard |
-| tool-set identity | `serverInfo` name and version, plus a per-tool `_meta` key naming the set | standard fields |
-| **per-call facts** | `execution/facts`, declared as an MCP extension `io.github.christopherdavenport.agenttool/facts`: under `capabilities.extensions` in 2025-11-25, per-request `_meta` in 2026-07-28 | **added**, and built. MCP's tool annotations (`readOnlyHint`, `destructiveHint`) are fixed per tool; facts depend on the call's arguments |
+| **the handshake** | a capability `io.github.christopherdavenport.workspace/offering`, carrying: the placement descriptor (kind, ref, host, instance, root) for the env entry; the project, for session lists, memory, trust and grants; the tools in order, each with its set, `readOnly` and `strict` (MCP lists tools by name, and their order changes the request prefix, `serve.go:23-30`); the read limit the client asks for and the server grants; and, until the relay goes, the `box` member | **added**. It is dax's executor capability (`serve.go:71-104`) without the extension names. The reconnect check (`remote.go:345-380`) keeps comparing it, so a session never reconnects to another place unnoticed |
+| **per-call facts** | `execution/facts`, declared today under `capabilities.experimental` as `io.github.christopherdavenport.agenttool/facts` (`mcpserver/facts.go:224`) | **added**, and built. MCP's tool annotations (`readOnlyHint`, `destructiveHint`) are fixed per tool; facts depend on the call's arguments. Moving the declaration to `capabilities.extensions`, MCP's place for it, is an agenttool wire change and release (stage 1) |
 | **the place statement** | an MCP resource at a fixed URI, `workspace:///place`, whose JSON follows a schema, also rendered into the instructions | **added**, as a schema, not a method. No MCP SEP describes an environment; SEP-2577 deprecates roots and points such context at resources |
-| a running task's output | a resource per task, `workspace:///tasks/{id}/output{?offset}`, with the task's `statusMessage` holding the last line | **gap in MCP**: no streaming of a task's output, and the draft forbids progress and log notifications on tasks. SEP-2998 (partial results) was closed; issue #2932 is open. A resource keeps this within standard MCP until MCP has a channel |
+| a running task's output | a resource per task under an agenttool URI template the server advertises, read as a blob from an offset, with the next offset in `_meta`; the task's `statusMessage` holds the last line. The server says which tasks keep output, and the client offers `TaskOutput` only for those | **gap in MCP**: no streaming of a task's output, and the draft forbids progress and log notifications on tasks. SEP-2998 (partial results) was closed; issue #2932 is open. A resource keeps this within standard MCP until MCP has a channel |
 | byte streams the harness needs: MCP servers it runs in the place, `/port` forwarding | mcpworkspace's `process.*` and `servers.*` methods, as an **optional** extension | built. MCP has no byte-stream channel |
 
-What goes away from today's executor wire:
-- dax's handshake capability (`io.github.christopherdavenport.dax/executor`).
-  Identity moves to `serverInfo` and `_meta`, and bounds move to the
-  place statement.
-- `process.*` as a requirement. It stays as an optional extension, used
-  by the harness only.
+What changes from today's executor wire:
+- dax's capability is renamed and loses the extension names. Tool-set
+  identity takes their place.
+- `process.*` stops being required. It stays as an optional extension,
+  used by the harness only. Start bounds come from `process.info`.
 
-**A plain MCP server over a directory is a workspace too**, a degraded
-one. With no facts, every call is asked. With no place statement, the
-model is told nothing about the place. With no process extension, there
-is no `/port`, no `in: workspace` servers and no harness git. The
-reference filesystem server works this way, as one would expect.
+**What about a plain MCP server over a directory?** It could serve as a
+degraded workspace, but not in v1:
+- it lacks the file resources, so there is no AGENTS.md, no skills and
+  no project config;
+- it has no root for the env entry, and none of its tools are standard;
+- what it would give is what `mcp_servers` already gives.
 
-The other way round, any MCP host can use an offering. It sees the tools
-and the instructions and ignores the rest.
+So `connect` requires the handshake. A server without it is refused as
+today, and so is an old executor, recognised by its old capability key.
+
+The other way round, any MCP host can use an offering, seeing the tools
+and the instructions. A host that does not declare tasks is not offered
+`background`, whose description promises a task it could not read or
+stop.
 
 ### `workspace-toolbundle`: the offering as a library
 
@@ -161,9 +167,8 @@ A new repository (the user's decision),
 - **`connect`**: the client.
   - It binds the tools as agenttool tools, with tasks, resume and
     output.
-  - It reads the place resource, and uses the facts extension when the
-    server declares it.
-  - It treats a server that declares neither as a degraded workspace.
+  - It requires the handshake, reads the place resource once it exists,
+    and uses the facts extension.
   - It gives the harness its access (below), and lists the offered
     servers.
   - Its in-process form binds the same tools over a local `Workspace`,
@@ -544,19 +549,33 @@ means the mechanism survives as it is; "moves" means it changes owner;
      `mcpworkspace.Exec`, so snapshots, git status and checkout
      following work in boxes and under `--executor`.
    - **agenttool: a task's output as an MCP resource.** This goes in RFC
-     0002, `mcpserver` (which keeps the output, `KeepOutput`, and serves
-     it at `workspace:///tasks/{id}/output{?offset}`) and `mcpclient`
-     (which reads it as the handle's `TaskOutput`), then a release.
+     0002, `mcpserver` and `mcpclient`, then a release.
+     - `TasksOptions` gains the `KeepOutput` setting.
+     - The server serves the output as a blob from an offset, under a
+       URI template it advertises, and marks which tasks keep output.
+     - `mcpclient` reads it as the handle's `TaskOutput`.
      - It stays within standard MCP: a resource, not a new method.
      - If MCP gains a streaming channel (issue #2932), agenttool moves
        to it.
      - dax bumps to it, and `task_output` works the same wherever you
        work.
 1. **`workspace-toolbundle` v0.0.1.**
-   - The tools, `offer`, `connect` and its in-process form, tool-set
-     identity in `_meta`, prefixed extended tools, the degraded mode,
-     and the process extension as optional, all moved from dax with
-     their tests. The place resource is not in this stage.
+   - The tools, `offer`, `connect` and its in-process form, the renamed
+     handshake with tool-set identity, prefixed extended tools, and the
+     process extension made optional, all moved from dax with their
+     tests. The place resource is not in this stage.
+   - agenttool: the facts declaration moves to `capabilities.extensions`,
+     still accepted under `experimental` for one release. A release.
+   - agentworkspace, for the URL offering:
+     - `tunnel.Serve` takes any HTTP handler, not only
+       `remote.NewHandler` (`tunnel/serve.go:196-251`);
+     - `mcpworkspace` registers the process and server methods
+       separately, so a servers-only grant can be expressed, and
+       secret-holding servers never sit beside `process.start`.
+
+     A release.
+   - The offering enforces `dax workspace`'s grants itself, since today
+     `remote`'s routes enforce them.
    - dax switches over. The executor tests and both of box-eval's arms,
      local and box, must pass unchanged.
    - The URL offering gets `dax workspace`'s bearer token, grants and
