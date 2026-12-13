@@ -63,7 +63,7 @@ func TestHostConfigCheck(t *testing.T) {
 		{name: "a workspace with a command", h: withWorkspace(Unit{Kind: KindWorkspace, Command: []string{"x"}}), err: "workspace unit runs dax's own tools"},
 		{name: "a workspace with secrets", h: withWorkspace(Unit{Secrets: map[string]string{"T": "env:T"}}), err: "workspace unit holds no secrets"},
 		{name: "a workspace read-only", h: withWorkspace(Unit{Files: project(FilesRO)}), err: "a workspace unit has the project rw"},
-		{name: "a workspace with no files", h: withWorkspace(Unit{Files: &Files{}}), err: "a workspace unit has the project rw"},
+		{name: "a workspace with no project is a clone", h: withWorkspace(Unit{Files: &Files{}})},
 		{name: "a workspace with state", h: withWorkspace(Unit{Files: &Files{Project: FilesRW, State: FilesRW}})},
 		{name: "bad files", h: withUnit("x", Unit{Image: "node:24", Command: []string{"x"}, Files: project("all")}), err: "units.x.files.project"},
 		{name: "bad state", h: withUnit("x", Unit{Image: "node:24", Command: []string{"x"}, Files: &Files{State: "ro"}}), err: "units.x.files.state"},
@@ -81,7 +81,8 @@ func TestHostConfigCheck(t *testing.T) {
 		{name: "the project read-only and an allowlist", h: withUnit("x", Unit{Image: "node:24", Command: []string{"x"}, Files: project(FilesRO), Allow: []string{"a.test"}}), err: "(rule 2)"},
 		{name: "the project and internet on", h: withUnit("x", Unit{Image: "node:24", Command: []string{"x"}, Files: project(FilesRW), Internet: InternetOn}), err: "(rule 2)"},
 		{name: "the project and the internet, accepted", h: withUnit("x", Unit{Image: "node:24", Command: []string{"x"}, Files: project(FilesRO), Allow: []string{"a.test"}, Exfiltration: ExfiltrationAccepted})},
-		{name: "the workspace and the internet", h: withWorkspace(Unit{Allow: []string{"proxy.golang.org"}}), err: "units.workspace: the project (rw) and internet allow"},
+		{name: "the workspace and the internet", h: withWorkspace(Unit{Allow: []string{"proxy.golang.org"}, Files: project(FilesRW)}), err: "units.workspace: the project (rw) and internet allow"},
+		{name: "the workspace clone and the internet", h: withWorkspace(Unit{Allow: []string{"proxy.golang.org"}}), err: "units.workspace: the project (clone) and internet allow"},
 		{name: "the workspace and the internet, accepted", h: withWorkspace(Unit{Allow: []string{"proxy.golang.org"}, Exfiltration: ExfiltrationAccepted})},
 		{name: "state alone and the internet", h: withUnit("x", Unit{Image: "node:24", Command: []string{"x"}, Files: &Files{State: FilesRW}, Allow: []string{"a.test"}})},
 		{name: "a bad exfiltration", h: withUnit("x", Unit{Image: "node:24", Command: []string{"x"}, Exfiltration: "yes"}), err: "units.x.exfiltration"},
@@ -204,7 +205,7 @@ func TestHostConfigResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Settings{Profile: DefaultProfile, Unit: DefaultUnit, Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Files: Files{Project: FilesRW}, Lifetime: LifetimeProcess, Rules: Rules{Internet: InternetOff}}); !reflect.DeepEqual(brief(got.Workspace), want) || len(got.Units) != 0 {
+	if want := (Settings{Profile: DefaultProfile, Unit: DefaultUnit, Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Files: Files{Project: FilesClone}, Lifetime: LifetimeProcess, Rules: Rules{Internet: InternetOff}}); !reflect.DeepEqual(brief(got.Workspace), want) || len(got.Units) != 0 {
 		t.Fatalf("built-in = %+v, want %+v and no units", got, want)
 	}
 }
@@ -296,7 +297,8 @@ func TestBoxInfo(t *testing.T) {
 		},
 		Profiles: map[string]Profile{"default": {Workspace: "workspace", MCP: []string{"gh"}}},
 	}
-	r, err := h.Resolve(Request{})
+	// The session asks rw: this test is about the envelope, not the clone.
+	r, err := h.Resolve(Request{Files: FilesRW})
 	if err != nil {
 		t.Fatal(err)
 	}

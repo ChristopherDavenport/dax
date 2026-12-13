@@ -124,8 +124,13 @@ type Spec struct {
 	// for the box itself.
 	Of string
 	// Files is what the container mounts: Dir at its own path, ro or rw
-	// (the box: rw), and its state directory at StatePath.
+	// (the box: rw), and its state directory at StatePath. A clone box
+	// (Files.Project clone) mounts Mounts instead, and Dir not at all.
 	Files Files
+	// Mounts are a clone box's mounts, in order (see Prepared); Workdir is
+	// where the box starts, Dir when empty.
+	Mounts  []Mount
+	Workdir string
 	// Secrets are an MCP unit's variables, by name, as references
 	// (env:, command:, file:), resolved when the container is made and
 	// given to it through docker's own environment, never its arguments.
@@ -164,8 +169,17 @@ type Spec struct {
 	StateKey string
 }
 
+// Mount is a mount of a clone-mode box, in order: a bind of a host
+// directory or a named volume.
+type Mount struct {
+	Volume   bool   `json:"volume,omitempty"` // Source is a docker volume's name
+	Source   string `json:"source"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"ro,omitempty"`
+}
+
 // Box is a running box. Guard is its git guard's state when one was
-// asked for (GuardOn, GuardNotRepo), "" otherwise.
+// asked for (GuardOn, GuardNotRepo, GuardClones), "" otherwise.
 type Box struct {
 	Name, Dir string
 	// Project is the name --project gives the box, as Spec.Project; empty
@@ -437,14 +451,20 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
 		return b, err
 	}
 	if spec.Guard {
-		// On this machine, where the user's git runs: what it trusts
-		// in the project is held read-only in the box.
-		mounts, state, err := GuardMounts(ctx, spec.Dir)
-		if err != nil {
-			return b, fmt.Errorf("box %s: %w", spec.Name, err)
+		if spec.Files.Project == FilesClone {
+			// The clones are the guard: the host's .git is not in the box
+			// at all, so there is nothing to mount read-only.
+			spec.GuardState = GuardClones
+		} else {
+			// On this machine, where the user's git runs: what it trusts
+			// in the project is held read-only in the box.
+			mounts, state, err := GuardMounts(ctx, spec.Dir)
+			if err != nil {
+				return b, fmt.Errorf("box %s: %w", spec.Name, err)
+			}
+			spec.GuardMounts, spec.GuardState = mounts, state
 		}
-		spec.GuardMounts, spec.GuardState = mounts, state
-		b.Guard = state
+		b.Guard = spec.GuardState
 	}
 	if err := c.ensure(ctx, spec, bin, true); err != nil {
 		return b, err
@@ -843,7 +863,7 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 		"--label", labelSpec + "=" + specLabel(spec),
 		"--label", labelBinary + "=" + bin,
 		"--label", labelUnit + "=" + spec.unit(),
-		"--label", labelFiles + "=" + Files{Project: FilesRW, State: spec.Files.State}.String(),
+		"--label", labelFiles + "=" + Files{Project: projectLabel(spec), State: spec.Files.State}.String(),
 		"--label", labelGuard + "=" + guardTag(spec),
 		"--label", labelLifetime + "=" + spec.lifetime(),
 		"--runtime", spec.Runtime,
@@ -872,7 +892,12 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 	} else {
 		args = append(args, "--network", NetworkName(spec.Name))
 	}
-	args = append(args, "-v", spec.Dir+":"+spec.Dir, "-w", spec.Dir, "-v", spec.Binary+":"+Binary+":ro")
+	if spec.Files.Project == FilesClone {
+		args = append(args, mountArgs(spec.Mounts)...)
+	} else {
+		args = append(args, "-v", spec.Dir+":"+spec.Dir)
+	}
+	args = append(args, "-w", spec.workdir(), "-v", spec.Binary+":"+Binary+":ro")
 	for _, m := range spec.GuardMounts {
 		// Over the read-write project, after it: what git on this
 		// machine trusts and runs, which nothing in the box may change.
@@ -891,6 +916,45 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 		args = append(args, "--ulimit", "nproc="+pids+":"+pids)
 	}
 	return append(args, spec.Image, "sleep", "infinity")
+}
+
+// projectLabel is the project's mode as a box's files label names it: clone
+// for a clone box, and rw otherwise, which is how every other box mounts it.
+func projectLabel(s Spec) string {
+	if s.Files.Project == FilesClone {
+		return FilesClone
+	}
+	return FilesRW
+}
+
+// workdir is where the box starts: its Workdir, else Dir.
+func (s Spec) workdir() string {
+	if s.Workdir == "" {
+		return s.Dir
+	}
+	return s.Workdir
+}
+
+// mountArgs are docker's arguments for mounts, in order: a bind as -v,
+// read-only with ":ro"; a volume as --mount, read-only with ",readonly".
+func mountArgs(mounts []Mount) []string {
+	var args []string
+	for _, m := range mounts {
+		if m.Volume {
+			arg := "type=volume,src=" + m.Source + ",dst=" + m.Target
+			if m.ReadOnly {
+				arg += ",readonly"
+			}
+			args = append(args, "--mount", arg)
+			continue
+		}
+		arg := m.Source + ":" + m.Target
+		if m.ReadOnly {
+			arg += ":ro"
+		}
+		args = append(args, "-v", arg)
+	}
+	return args
 }
 
 // offline reports whether the box is a process box with no internet: it
@@ -1256,6 +1320,14 @@ func specLabel(s Spec) string {
 		// Only when it keeps one, so a box made before state was is the
 		// same box.
 		words = append(words, "state")
+	}
+	if len(s.Mounts) > 0 {
+		// Likewise only with mounts: a clone box is another box for each
+		// mount it has, so a clone of another repository is refused.
+		words = append(words, "mounts")
+		for _, m := range s.Mounts {
+			words = append(words, strconv.FormatBool(m.Volume), m.Source, m.Target, strconv.FormatBool(m.ReadOnly))
+		}
 	}
 	if g := guardLabel(s); g != "" {
 		// Likewise only with a guard: the state and every mount, so a

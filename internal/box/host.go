@@ -59,6 +59,10 @@ const (
 const (
 	FilesRO = "ro"
 	FilesRW = "rw"
+	// FilesClone is a workspace unit's project as a clone: the box edits a
+	// copy of each repository it works in, and its changes come back only
+	// as a branch (session-box.md section 2). A process box only.
+	FilesClone = "clone"
 )
 
 // ExfiltrationAccepted is the one value of Unit.Exfiltration: the
@@ -149,8 +153,8 @@ type Unit struct {
 	CPUs    float64 `json:"cpus,omitempty"`
 	Pids    int64   `json:"pids,omitempty"`
 	// Files is what the unit mounts: none (an MCP unit's default), or the
-	// project and its own state (a workspace unit's default, and need:
-	// the project read-write).
+	// project and its own state. A workspace unit's project is clone by
+	// default, or rw, or clone; a session may narrow rw to clone (Resolve).
 	Files *Files `json:"files,omitempty"`
 	// Lifetime is LifetimeProcess, which is a workspace unit's default: its
 	// box is made for one box daemon, under a name with a random id, and
@@ -275,6 +279,10 @@ type Request struct {
 	// Process is always granted; kept is refused for a unit that says
 	// process only (see Resolve).
 	Lifetime string `json:"lifetime,omitempty"`
+	// Files is the workspace's project mode the session asks for: "" (the
+	// unit's default), clone or rw. Resolve grants it under the unit's
+	// declaration (grantProject).
+	Files string `json:"files,omitempty"`
 	// Guard asks for the workspace's git guard (box.confine
 	// "workspace"): the repository's .git read-only in the box. The
 	// answer's workspace envelope says whether it is in place.
@@ -483,7 +491,7 @@ func (h HostConfig) filled(name string, u Unit) Settings {
 	if kind == KindMCP {
 		s.Image, s.Memory, s.CPUs, s.Pids = "", DefaultUnitMemory, DefaultUnitCPUs, DefaultUnitPids
 	} else {
-		s.Files = Files{Project: FilesRW}
+		s.Files = Files{Project: FilesClone}
 	}
 	if u.Image != "" {
 		s.Image = u.Image
@@ -507,6 +515,9 @@ func (h HostConfig) filled(name string, u Unit) Settings {
 	}
 	if u.Files != nil {
 		s.Files = *u.Files
+		if kind == KindWorkspace && s.Files.Project == "" {
+			s.Files.Project = FilesClone
+		}
 	}
 	switch {
 	case u.Internet != "":
@@ -739,8 +750,12 @@ func (h HostConfig) checkUnit(name string, u Unit) error {
 	if f := u.Files; f != nil {
 		switch f.Project {
 		case "", FilesRO, FilesRW:
+		case FilesClone:
+			if kind != KindWorkspace {
+				return fmt.Errorf("%s.files.project %q: an MCP unit's project is ro or rw", field, f.Project)
+			}
 		default:
-			return fmt.Errorf("%s.files.project %q: want ro or rw", field, f.Project)
+			return fmt.Errorf("%s.files.project %q: want ro, rw or clone", field, f.Project)
 		}
 		switch f.State {
 		case "", FilesRW:
@@ -748,8 +763,8 @@ func (h HostConfig) checkUnit(name string, u Unit) error {
 			return fmt.Errorf("%s.files.state %q: want rw", field, f.State)
 		}
 	}
-	if kind == KindWorkspace && s.Files.Project != FilesRW {
-		return fmt.Errorf("%s.files: a workspace unit has the project rw, where dax's tools act", field)
+	if kind == KindWorkspace && s.Files.Project != FilesRW && s.Files.Project != FilesClone {
+		return fmt.Errorf("%s.files: a workspace unit has the project rw or clone, where dax's tools act", field)
 	}
 	if err := CheckInternet(field, u.Internet, u.Allow); err != nil {
 		return err
@@ -891,6 +906,15 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	default:
 		return Resolved{}, fmt.Errorf("lifetime %q: want %s or %s", r.Lifetime, LifetimeKept, LifetimeProcess)
 	}
+	declared := ""
+	if f := us[p.Workspace].Files; f != nil {
+		declared = f.Project
+	}
+	granted, err := grantProject(name, p.Workspace, declared, r.Files, s.Lifetime)
+	if err != nil {
+		return Resolved{}, err
+	}
+	s.Files.Project = granted
 	out := Resolved{Profile: name, Workspace: s, Guard: r.Guard}
 	want := p.MCP
 	if len(r.MCP) > 0 {
@@ -911,6 +935,50 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 		out.Units = append(out.Units, u)
 	}
 	return out, nil
+}
+
+// grantProject is the project mode a workspace box is granted for the
+// session's ask, under the unit's declaration. declared is the unit's
+// files.project, "" when it names none; asked is the session's Request.Files;
+// lifetime is the box's, already decided. A unit that declares rw lets the
+// session narrow it to clone; one that declares clone lets it ask nothing
+// else; one that declares no project defaults to clone and lets the session
+// ask either. A clone is for a process box alone, since a kept box edits the
+// project in place; the one exception is a clone that came only from the
+// default, which a kept box gets as rw.
+func grantProject(profile, unit, declared, asked, lifetime string) (string, error) {
+	switch asked {
+	case "", FilesClone, FilesRW:
+	default:
+		return "", fmt.Errorf("files %q: want clone or rw", asked)
+	}
+	var granted string
+	switch declared {
+	case "":
+		granted = FilesClone
+		if asked == FilesRW {
+			granted = FilesRW
+		}
+	case FilesRW:
+		granted = FilesRW
+		if asked == FilesClone {
+			granted = FilesClone
+		}
+	case FilesClone:
+		if asked == FilesRW {
+			return "", fmt.Errorf("files %q: profile %s's workspace unit %s edits clones only", asked, profile, unit)
+		}
+		granted = FilesClone
+	default:
+		return "", fmt.Errorf("profile %s's workspace unit %s has the project %s; a workspace unit has rw or clone", profile, unit, declared)
+	}
+	if granted == FilesClone && lifetime == LifetimeKept {
+		if declared == "" && asked == "" {
+			return FilesRW, nil
+		}
+		return "", fmt.Errorf("files %q: a kept box edits the project in place; clones need lifetime %s", FilesClone, LifetimeProcess)
+	}
+	return granted, nil
 }
 
 // rank orders the modes from less internet to more.

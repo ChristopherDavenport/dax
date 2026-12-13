@@ -213,6 +213,12 @@ func (c *Client) boxDir(name string) (string, error) {
 	return filepath.Join(root, name), nil
 }
 
+// BoxDir is box name's state directory on the box host, for the root
+// package to keep a process box's clones and overlays in.
+func (c *Client) BoxDir(name string) (string, error) {
+	return c.boxDir(name)
+}
+
 // sockPath is box name's socket.
 func (c *Client) sockPath(name string) (string, error) {
 	dir, err := c.boxDir(name)

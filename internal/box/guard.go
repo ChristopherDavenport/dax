@@ -32,6 +32,10 @@ const (
 	// git repository: nothing to mount, and a `git init` in the box would
 	// make a repository the user's git trusts, so nothing is claimed.
 	GuardNotRepo = "none: not a git repository"
+	// GuardClones is a guarded clone box: the clones are the guard, since
+	// the host's .git is not in the box at all, so nothing is mounted
+	// read-only.
+	GuardClones = "on: clones"
 )
 
 // GuardMounts are the paths of dir's repository a guarded box mounts

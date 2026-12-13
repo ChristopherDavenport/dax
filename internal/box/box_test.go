@@ -580,6 +580,89 @@ func TestSpecLabelCoversTheSettings(t *testing.T) {
 	}
 }
 
+// A clone box mounts its mounts in order where the project's own mount
+// was, not the project, and starts in its workdir.
+func TestRunArgsClone(t *testing.T) {
+	spec := testSpec(t)
+	spec.Files = Files{Project: FilesClone}
+	spec.Workdir = "/home/me/src/app/sub"
+	spec.Mounts = []Mount{
+		{Source: "/state/box/clones/0", Target: "/home/me/src/app"},
+		{Source: "/home/me/src/app/.git/objects", Target: ObjectsMount + "/0", ReadOnly: true},
+		{Volume: true, Source: "dax-app-12345678-ov-0", Target: "/home/me/src/app/node_modules"},
+		{Volume: true, Source: "dax-app-12345678-ov-1", Target: "/home/me/src/app/cache", ReadOnly: true},
+	}
+	joined := strings.Join(RunArgs(spec, "bin-label", "172.30.0.2", "/state/dax-app"), " ")
+	for _, want := range []string{
+		"--label dax.box.files=project clone",
+		"-v /state/box/clones/0:/home/me/src/app" +
+			" -v /home/me/src/app/.git/objects:/dax/objects/0:ro" +
+			" --mount type=volume,src=dax-app-12345678-ov-0,dst=/home/me/src/app/node_modules" +
+			" --mount type=volume,src=dax-app-12345678-ov-1,dst=/home/me/src/app/cache,readonly" +
+			" -w /home/me/src/app/sub -v " + spec.Binary + ":/usr/local/bin/dax:ro",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("run args lack %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "-v /home/me/src/app:/home/me/src/app") {
+		t.Errorf("a clone box mounts the project itself:\n%s", joined)
+	}
+}
+
+// The files label names the project as the box mounts it: clone for a
+// clone box, rw for every other, with the state beside it.
+func TestFilesLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files Files
+		want  string
+	}{
+		{name: "no files", want: "project rw"},
+		{name: "rw", files: Files{Project: FilesRW}, want: "project rw"},
+		{name: "rw and state", files: Files{Project: FilesRW, State: FilesRW}, want: "project rw, state rw"},
+		{name: "clone", files: Files{Project: FilesClone}, want: "project clone"},
+		{name: "clone and state", files: Files{Project: FilesClone, State: FilesRW}, want: "project clone, state rw"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := testSpec(t)
+			spec.Files = tc.files
+			if joined := strings.Join(RunArgs(spec, "b", "172.30.0.2", "/state/dax-app"), " "); !strings.Contains(joined, labelFiles+"="+tc.want+" ") {
+				t.Errorf("the files label is not %q:\n%s", tc.want, joined)
+			}
+		})
+	}
+}
+
+// The spec label covers the mounts of a clone box, and a spec without any
+// keeps the label it had before mounts: the label of testSpec, as it was.
+func TestSpecLabelMounts(t *testing.T) {
+	base := testSpec(t)
+	if got := specLabel(base); got != "af4724e110c13e98" {
+		t.Errorf("specLabel(testSpec) = %s, want the label a box made before mounts has", got)
+	}
+	mount := Mount{Source: "/s/clones/0", Target: base.Dir}
+	with := func(m ...Mount) Spec {
+		s := base
+		s.Mounts = m
+		return s
+	}
+	for name, s := range map[string]Spec{
+		"a source":  with(Mount{Source: "/s/clones/1", Target: base.Dir}),
+		"a target":  with(Mount{Source: "/s/clones/0", Target: "/elsewhere"}),
+		"read-only": with(Mount{Source: "/s/clones/0", Target: base.Dir, ReadOnly: true}),
+		"a volume":  with(Mount{Volume: true, Source: "/s/clones/0", Target: base.Dir}),
+		"one more":  with(mount, Mount{Volume: true, Source: "dax-app-12345678-ov-0", Target: base.Dir + "/node_modules"}),
+	} {
+		if specLabel(s) == specLabel(with(mount)) {
+			t.Errorf("a change of %s keeps the label", name)
+		}
+	}
+	if specLabel(with(mount)) == specLabel(base) {
+		t.Error("a clone box's label is the label of a box with no mounts")
+	}
+}
+
 func TestSidecarIP(t *testing.T) {
 	for _, tc := range []struct{ subnet, ip, err string }{
 		{"172.30.0.0/16", "172.30.0.2", ""},
