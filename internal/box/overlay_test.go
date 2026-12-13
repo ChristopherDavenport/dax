@@ -272,7 +272,7 @@ func TestRemoveOverlays(t *testing.T) {
 				}
 			}
 			if tc.dir == "ov" && slices.Contains(tc.want, "run wipe") {
-				wantWipe := []string{"run", "--rm", "--network", "none", "-v", dir + ":/s", image, "sh", "-c", "rm -rf /s/* /s/.[!.]*"}
+				wantWipe := []string{"run", "--rm", "--user", "0:0", "--network", "none", "-v", dir + ":/s", image, "sh", "-c", "rm -rf /s/* /s/.[!.]*"}
 				if got := f.call("run wipe"); !slices.Equal(got, wantWipe) {
 					t.Errorf("wipe = %q,\n want %q", got, wantWipe)
 				}

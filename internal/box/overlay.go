@@ -158,7 +158,7 @@ func wipeOverlayDir(ctx context.Context, r Runner, image, dir string) error {
 	if err != nil {
 		return fmt.Errorf("box: overlay directory %s: %w", dir, err)
 	}
-	if _, err := r.Docker(ctx, "run", "--rm", "--network", "none", "-v", dir+":/s", image, "sh", "-c", "rm -rf /s/* /s/.[!.]*"); err != nil {
+	if _, err := r.Docker(ctx, "run", "--rm", "--user", "0:0", "--network", "none", "-v", dir+":/s", image, "sh", "-c", "rm -rf /s/* /s/.[!.]*"); err != nil {
 		return fmt.Errorf("box: empty overlay directory %s: %w", dir, err)
 	}
 	if err := os.RemoveAll(dir); err != nil {
