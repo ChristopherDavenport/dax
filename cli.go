@@ -495,9 +495,13 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// when the session got that far (finishBox).
 		defer finishBoxQuietly(ex, p.name)
 		if settings.Box != nil {
-			// The box host's workspace unit must be the lifetime the
-			// session asks for, or the session is not run in that box.
+			// The box host's workspace unit must be the lifetime and the
+			// files mode the session asks for, or the session is not run in
+			// that box.
 			if err := checkBoxLifetime(settings.Box.Lifetime, ex.Box()); err != nil {
+				return err
+			}
+			if err := checkBoxFiles(settings.Box.Files, ex.Box()); err != nil {
 				return err
 			}
 		}

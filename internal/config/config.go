@@ -552,7 +552,19 @@ type Box struct {
 	// has another lifetime refuses the session. Empty takes the box host's
 	// default, which is process unless its workspace unit says kept.
 	Lifetime string `json:"lifetime,omitempty"`
+	// Files is the project's mode the session asks the box host for, "clone"
+	// or "rw", and requires of its answer: a box host whose workspace unit
+	// has another files mode refuses the session. Empty takes the box host's
+	// default, which is clone unless its unit says rw. A kept box edits in
+	// place, so it needs rw (the box host refuses clone for one).
+	Files string `json:"files,omitempty"`
 }
+
+// The values of Box.Files.
+const (
+	FilesClone = box.FilesClone
+	FilesRW    = box.FilesRW
+)
 
 // The values of Box.Confine.
 const (
@@ -602,6 +614,10 @@ type BoxSettings struct {
 	// the box host (Request.Lifetime) and checked in its answer, or "" when
 	// the box host's default says.
 	Lifetime string
+	// Files is Box's: FilesClone or FilesRW, asked of the box host
+	// (Request.Files) and checked in its answer, or "" when the box host's
+	// default says.
+	Files string
 }
 
 // SSHTarget is an ssh box host.
@@ -2031,9 +2047,10 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 	if s.SSH != nil {
 		s.Host = b.Host
 	}
-	s.Request = box.Request{Profile: b.Profile, MCP: b.MCP, Lifetime: b.Lifetime}
+	s.Request = box.Request{Profile: b.Profile, MCP: b.MCP, Lifetime: b.Lifetime, Files: b.Files}
 	s.Confine = b.Confine
 	s.Lifetime = b.Lifetime
+	s.Files = b.Files
 	if s.Confine == "" {
 		s.Confine = ConfineOff
 	}
@@ -2075,6 +2092,11 @@ func (b Box) check(field string) error {
 	case "", box.LifetimeKept, box.LifetimeProcess:
 	default:
 		return fmt.Errorf("%s.lifetime %q: want %s or %s", field, b.Lifetime, box.LifetimeProcess, box.LifetimeKept)
+	}
+	switch b.Files {
+	case "", FilesClone, FilesRW:
+	default:
+		return fmt.Errorf("%s.files %q: want %s or %s", field, b.Files, FilesClone, FilesRW)
 	}
 	local := t == nil
 	switch {

@@ -144,8 +144,10 @@ func newConfiner(mode string, raw json.RawMessage, set *executor.Set, project []
 				break
 			}
 			// Only behind the git guard: a program a confined call runs
-			// could otherwise write a hook or config the user's git runs.
-			if e.Guard != box.GuardOn {
+			// could otherwise write a hook or config the user's git runs. A
+			// clone box is guarded by its clones: the host's .git is not in
+			// the box at all.
+			if e.Guard != box.GuardOn && e.Guard != box.GuardClones {
 				why := e.Guard
 				if why == "" {
 					why = "the box host did not say it holds the repository's .git read-only (an older dax there?)"

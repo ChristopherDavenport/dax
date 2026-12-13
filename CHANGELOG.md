@@ -33,6 +33,19 @@ versions may break flags and the config file.
   removed as before.
 - Added: `dax box up` asks the box host for a kept box, which stays after
   `up` ends.
+- Added: clone mode: a box host workspace unit's `files.project` may be
+  `"clone"`, its default under a process box. The box gets a clone of
+  the project's repository at the repository's path, with your
+  uncommitted and untracked changes, your objects borrowed read-only and
+  your `.git` out of reach; ignored directories are overlays whose writes
+  are discarded. It needs rootful dockerd on the box host's machine.
+- Added: `box.files`, `"clone"` or `"rw"`: how the session asks its box
+  host for the project, checked in its answer.
+- Changed: a workspace unit that says nothing of its project is a clone
+  box under a process box; a box host config that wants the project
+  edited in place sets `"files": {"project": "rw"}`. A kept box edits in
+  place as before. Under `box.confine`, a clone box's guard is
+  `on: clones`.
 - Changed: a unit's state directories are keyed by the project's name,
   not the container's, so a process box's units keep their state across
   runs.

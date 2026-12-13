@@ -1249,6 +1249,8 @@ func TestBoxPrecedence(t *testing.T) {
 	flagConfineOff := BoxSettings{Host: BoxLocal, Confine: ConfineOff}
 	lifetime := parse(t, `{"box":{"lifetime":"process"}}`, false)
 	fromLifetime := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Lifetime: "process", Request: box.Request{Lifetime: "process"}}
+	files := parse(t, `{"box":{"files":"rw"}}`, false)
+	fromFiles := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Files: "rw", Request: box.Request{Files: "rw"}}
 	for _, tc := range []struct {
 		name  string
 		user  Layer
@@ -1261,6 +1263,7 @@ func TestBoxPrecedence(t *testing.T) {
 		{"--box-confine replaces the file's", confined, Flags{BoxConfine: ptr("workspace")}, &flagConfine, ""},
 		{"--box-confine off", confined, Flags{BoxConfine: ptr("off")}, &flagConfineOff, ""},
 		{"the file's lifetime", lifetime, Flags{}, &fromLifetime, ""},
+		{"the file's files", files, Flags{}, &fromFiles, ""},
 		{"a bad --box-confine", Layer{}, Flags{Box: ptr(true), BoxConfine: ptr("everything")}, nil, "want off, units or workspace"},
 		{"--box-confine without a box", Layer{}, Flags{BoxConfine: ptr("workspace")}, nil, "--box-confine goes with --box"},
 		{"the flag alone is a local box host's default profile", Layer{}, Flags{Box: ptr(true)}, &local, ""},
@@ -1334,6 +1337,9 @@ func TestBoxValidation(t *testing.T) {
 		{`{"box":{"lifetime":"forever"}}`, "box.lifetime"},
 		{`{"box":{"lifetime":"Process"}}`, "box.lifetime"},
 		{`{"box":{"host":"ssh://build","lifetime":"kept "}}`, "box.lifetime"},
+		{`{"box":{"files":"ro"}}`, "box.files"},
+		{`{"box":{"files":"RW"}}`, "box.files"},
+		{`{"box":{"files":"none"}}`, "box.files"},
 		{`{"box":{"mcp":["git hub"]}}`, "box.mcp"},
 		{`{"box":{"tighten":{"memory":"lots"}}}`, "box.tighten.memory"},
 		{`{"box":{"tighten":{"cpus":-1}}}`, "box.tighten.cpus"},
@@ -1370,6 +1376,8 @@ func TestBoxValidation(t *testing.T) {
 		`{"box":{"host":"ssh://build","checkout":{"url":"git@github.com:me/app.git","ref":"release/1.2"}}}`,
 		`{"box":{"lifetime":"process"}}`,
 		`{"box":{"lifetime":"kept"}}`,
+		`{"box":{"files":"clone"}}`,
+		`{"box":{"files":"rw"}}`,
 	} {
 		if _, err := Parse([]byte(ok), "/u/config.json", false); err != nil {
 			t.Errorf("%s: %v", ok, err)

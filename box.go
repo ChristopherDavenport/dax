@@ -76,6 +76,47 @@ func checkBoxLifetime(want string, boxRaw json.RawMessage) error {
 	return fmt.Errorf("box: the box host's answer names no workspace unit; this session's box.lifetime asks for %q", want)
 }
 
+// checkBoxFiles refuses a box host whose workspace unit's project is not the
+// files mode the session's box.files asks for; "" asks for none. boxRaw is as
+// checkBoxLifetime's: the envelopes' files are the granted ones, which
+// box.Files.String writes, so the project's mode is read out of them.
+func checkBoxFiles(want string, boxRaw json.RawMessage) error {
+	if want == "" {
+		return nil
+	}
+	var info struct {
+		Units []struct {
+			Kind  string `json:"kind"`
+			Files string `json:"files"`
+		} `json:"units"`
+	}
+	if err := json.Unmarshal(boxRaw, &info); err != nil {
+		return fmt.Errorf("box: the box host's answer: %w", err)
+	}
+	for _, u := range info.Units {
+		if u.Kind != "workspace" {
+			continue
+		}
+		if got := projectMode(u.Files); got != want {
+			return fmt.Errorf("box: the box host's workspace unit has files %q; this session's box.files asks for %q", u.Files, want)
+		}
+		return nil
+	}
+	return fmt.Errorf("box: the box host's answer names no workspace unit; this session's box.files asks for %q", want)
+}
+
+// projectMode is the project's mode in an envelope's files: the part
+// "project <mode>" of "project clone, state rw" or the like; "" when there
+// is none, as for "none".
+func projectMode(files string) string {
+	for _, part := range strings.Split(files, ", ") {
+		if mode, ok := strings.CutPrefix(part, "project "); ok {
+			return mode
+		}
+	}
+	return ""
+}
+
 // finishBox finishes ex's process box at the session's exit, before the
 // session closes, and records the box host's result in the session's
 // record (dax.box) and says it on standard error. Whatever the box host
@@ -276,6 +317,24 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, i
 		}
 		spec.ID = id
 		spec.Name = b.Name + "-" + id
+	}
+	if w.Files.Project == box.FilesClone {
+		// A clone is for a process box alone: a kept box edits in place.
+		if id == "" {
+			return b, errors.New("box: clones need a process box")
+		}
+		stateDir, err := c.BoxDir(spec.Name)
+		if err != nil {
+			return b, err
+		}
+		prep, err := c.PrepareClone(ctx, spec.Name, b.Dir, stateDir, w.Image)
+		if err != nil {
+			return b, err
+		}
+		spec.Mounts, spec.Workdir = prep.Mounts, prep.Workdir
+		for _, note := range prep.Notes {
+			say("box " + spec.Name + ": " + note)
+		}
 	}
 	return c.Ensure(ctx, spec)
 }

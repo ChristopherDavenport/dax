@@ -66,8 +66,10 @@ func TestBoxServeProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The project is no repository, so it is rw here: a clone needs one, and
+	// the clone is not what this test is about.
 	hostCfg := filepath.Join(t.TempDir(), "box-host.json")
-	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{"lifetime":"process"}},"process_grace":"200ms"}`), 0o600); err != nil {
+	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{"lifetime":"process","files":{"project":"rw"}}},"process_grace":"200ms"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// The run and its daemon ignore the interrupt and terminate signals; the
@@ -175,8 +177,9 @@ func TestBoxServeProcess(t *testing.T) {
 func TestBoxServeReattach(t *testing.T) {
 	home(t)
 	dir := t.TempDir()
+	// The project is no repository, so it is rw here, as in TestBoxServeProcess.
 	hostCfg := filepath.Join(t.TempDir(), "box-host.json")
-	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{"lifetime":"process"}},"process_grace":"1h"}`), 0o600); err != nil {
+	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{"lifetime":"process","files":{"project":"rw"}}},"process_grace":"1h"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { signal.Reset(os.Interrupt, syscall.SIGTERM) })

@@ -238,6 +238,12 @@ func TestBoxConfineDecisions(t *testing.T) {
 		{name: "workspace", box: confineBoxJSON, mode: config.ConfineWorkspace, want: with(map[string]agentturn.ToolAction{
 			"go test": allow, "rm -rf src": allow, "write src/a.go": allow, "unit files": allow,
 		})},
+		// A clone box is guarded by its clones, which the host's .git is not
+		// in: the workspace is claimed as behind the read-only .git.
+		{name: "workspace, a clone box guarded by its clones", box: strings.Replace(confineBoxJSON, `"guard":"on: .git read-only"`, `"guard":"on: clones"`, 1), mode: config.ConfineWorkspace,
+			want: with(map[string]agentturn.ToolAction{
+				"go test": allow, "rm -rf src": allow, "write src/a.go": allow, "unit files": allow,
+			})},
 		// The workspace is claimed only behind its git guard: a box host
 		// that does not say it holds the repository's .git read-only (an
 		// older dax), or says there is no repository, gets
