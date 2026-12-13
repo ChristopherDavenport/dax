@@ -105,7 +105,8 @@ What is missing or broken:
 
 ### `workspace-toolbundle`: the offering as a library
 
-A new repository, `github.com/ChristopherDavenport/workspace-toolbundle`:
+A new repository (the user's decision),
+`github.com/ChristopherDavenport/workspace-toolbundle`:
 
 - **`tools`**: `read`, `write`, `edit`, `glob`, `grep`, `ls`, `bash`,
   `background`, with their facts claims and bash's analyzer stamp, the
@@ -131,10 +132,12 @@ A new repository, `github.com/ChristopherDavenport/workspace-toolbundle`:
     with no wire. This is dax's `inProcess` and `Set`, moved.
 - **`cmd/workspace-toolbundle`**: a binary that serves a directory's
   offering over stdio, for programs other than dax.
-- The standard set is also declared as a `toolbundle.Bundle`, so it can
-  ship as toolbundle's CLI and skill for hosts without MCP. `background`
-  is left out of that form, because toolbundle runs one process per call
-  (its README 232-256).
+- **The CLI form** (the user's decision: yes). The standard set is also
+  declared as a `toolbundle.Bundle`, so it ships as toolbundle's CLI and
+  its generated skill, for hosts that give a model a shell but no MCP.
+  - `background` is left out of that form, because toolbundle runs one
+    process per call (its README 232-256).
+  - Facts still work there through toolbundle's `facts` command.
 
 It depends on agenttool (tools, facts, tasks, mcpserver and mcpclient),
 agentworkspace and mcpworkspace, agentpolicy (bash's shell analysis),
@@ -177,13 +180,9 @@ The harness admits them; the place does not decide:
 - **Instructions and skills.** The harness reads the project's files
   through the offering (built). A skill that a tool set or bundle
   generates is offered as files the same way.
-- **The place, described** (new): a `place` member in the capability.
-  - It holds kind, network (`none` or the hosts allowed), the caches
-    given and whether they are warm, limits, read roots, and notes such
-    as "after a fetch, run `npm install --offline`".
-  - The offering also renders it into its MCP instructions.
-  - The box's ecosystem notes move here, written by whoever builds the
-    place.
+- **The place, described** (new): the place statement, below. The
+  offering renders it into its MCP instructions, so every harness tells
+  the model the same thing.
 - **Per-call facts**: `execution/facts` (built).
 
 ### The harness's own access
@@ -228,6 +227,100 @@ decide which calls run unasked, and bash's analyzer runs in the place.
 
 Confinement statements such as `box.confine` come only from the party
 that built the place, out of what it built it with.
+
+### The place statement
+
+#### What the model is told today
+
+Very little:
+- The system prompt names the working directory and nothing else about
+  the place (`internal/prompt/prompt.go:18-31`).
+- In a box, `box_fetch`'s description says the box has no network
+  (`ext/boxfetch/boxfetch.go:56-62`).
+- The box's runtime, network, mounts, caches and ecosystem variables
+  are set in the container, but never described.
+- They exist in four places that do not agree:
+  - the box host config (`internal/box/host.go:95-189`);
+  - `ecosystems.json`, whose entries have no notes field
+    (`ecosystems.go:38-71`);
+  - the `box.confine` envelope (`agent/confine.go:44-54`: name, kind,
+    runtime, files, internet, secrets, guard);
+  - the `dax:box` header member.
+
+Neither agentworkspace's `Descriptor` nor remote's `/v1/info` has an
+image, runtime, network or mount field. RFC 0001 §13 leaves exactly
+this open: "#9 will define what a host says about an offered server's
+isolation (files, network, secrets, runtime); it waits for a second
+product". This proposal is the second product.
+
+#### Where each fact comes from
+
+Every member of the statement has one of three sources. The source is
+written with the member, because it decides who may rely on it.
+
+| Source | Who knows it | Examples | Today |
+|---|---|---|---|
+| **made** | whoever built the place, from what it built it with | runtime, image digest, network mode and allowed hosts, mounts and their access, caches given, secret names, limits, ecosystem variables | box host config, `ecosystems.json`, the confine envelope |
+| **observed** | the offering, by looking from inside at start | toolchains on `PATH` and their versions, whether each cache is warm, OS and architecture, the user | nothing |
+| **declared** | the project | ecosystems detected from manifests (`go.mod`, `package.json`, `Cargo.toml`, `pyproject.toml`), notes in its config | ecosystems' `detect` |
+
+The harness composes the statement:
+- It writes the **made** part itself when it built the place: from
+  `container.Config` and the ecosystems config, for a box.
+- For local work, the made part is short: kind local, runtime none,
+  network and reach the user's own.
+- For a box host that the person configured, the made part is the far
+  side's maker's, as today's envelope is.
+- The harness hands the made part to the offering at start, so the
+  offering can render it. The harness keeps its own copy for policy.
+- The offering adds **observed** and **declared** members.
+
+Trust follows the source:
+- Only a **made** statement that the harness holds from its own build,
+  or from a host the person configured, may relax policy. This is
+  `box.confine`, and it is the isolation statement RFC 0001 §13 asks
+  for.
+- **observed** and **declared** members only inform the model. A made
+  member that arrives over the wire from any other offering is treated
+  the same way.
+
+#### Members (first version)
+
+| Member | Source | Holds |
+|---|---|---|
+| `isolation` | made | runtime (`runsc`, `kata`, `runc`, `none`), user, reach |
+| `network` | made | `none`, `allow` with hosts, or `host` (the user's own) |
+| `files` | made | each mount: path, access (`rw`, `ro`, `overlay`), and role (`project`, `cache`, `state`, `tmp`) |
+| `secrets` | made | names only, never values |
+| `limits` | made | CPUs, memory, PIDs |
+| `ecosystems` | made + observed + declared | name; how detected; caches with path, access and whether warm; the variable names set; whether offline; the step to take after a fetch (`npm install --offline`) |
+| `toolchains` | observed | name and version |
+| `notes` | made or declared | short text from the maker's or the project's config |
+
+#### Making it canonical
+
+- **The vocabulary goes in agentworkspace RFC 0001**, as the "place
+  statement" section that §13's open #9 promised, with a draft bump.
+  - The section defines the members, the three sources, and the rule
+    that only a made statement from the party that built the place may
+    relax policy. That rule clarifies §13's MUST.
+  - It adds a rule the RFC does not have yet: unknown members are
+    ignored, so members can be added in later drafts.
+- **The Go types go in agentworkspace's root**, standard library only:
+  `Place`, with one type per member and a `Source` on each.
+  `container.Config` gains a method that returns its made part.
+- **The wire:** the offering's capability carries the statement.
+  `workspace-toolbundle` renders it into the instructions with one
+  fixed renderer, so the same place reads the same to every model.
+- **The record:** agentsession's env entry gains an optional `place`
+  member beside `workspace`, not inside it. Every member of `workspace`
+  is compared for resume substitution (agentsession RFC 2013-2017), and
+  the place must not take part in that comparison. This is an
+  agentsession minor; unknown members are already kept (454-460).
+  dax's `dax:box` header member is replaced by it.
+- **The source of truth for ecosystems** stays config, as #283 made it.
+  Each entry gains `notes` and `after_fetch`, and turns into made
+  members.
 
 ### What stays outside the offering
 
@@ -277,18 +370,61 @@ The refusal names both versions.
 
 ### dax after it
 
-- **Every session connects to an offering.** In process for a local
-  directory. Over stdio for a container, through its `ExecArgv`
-  (container-workspace.md). Over ssh stdio, or `--listen`, for a remote
-  host.
+- **Every session connects to an offering**:
+  - in process for a local directory;
+  - over stdio for a container, through its `ExecArgv`
+    (container-workspace.md);
+  - over ssh stdio for a remote host;
+  - **at a URL** for an offering served over HTTP, as `dax execute
+    --listen` is today (the user's decision: a URL offering is kept).
+    `--workspace URL` names such an offering.
   - `--executor` stops being a mode.
-  - Today's plain `--workspace URL` path is open question 3.
+  - dax no longer acts through the plain `remote` interface.
+    agentworkspace's `remote` stays, for programs that want the plain
+    interface.
 - **`dax execute`** becomes `workspace-toolbundle`'s server plus dax's
   extra tool sets, under dax's binary.
 - **The box config** supplies the place description: ecosystems,
   caches and network.
 - **`box_fetch`, if kept, stays a harness tool.** It changes the place's
   caches from outside, which is the maker's business.
+
+## How what exists translates
+
+Each earlier design and each part of the box, placed in the model. "Kept"
+means the mechanism survives as it is; "moves" means it changes owner;
+"goes" means the model makes it unnecessary.
+
+### Earlier proposals
+
+| Proposal | What it introduced | In this model |
+|---|---|---|
+| execution-boundary.md | `Executor` (Tools, Facts, Call, Descriptor), facts as a per-call claim, `execution/facts`, `dax execute`, `-executor <url>` | **The basis.** The executor is the offering: `connect` is its client, `offer` its server, the in-process form local work. Facts are the context part. `-executor <url>` is the URL offering. Its open questions are answered: facts are a method; instructions and skills reach the harness as file resources; the plain cut is replaced by the harness view. |
+| agentworkspace-module.md | the `Workspace` interface, `Local`, `remote`, `Descriptor` | **Kept, one level down.** It is what the standard tools are written against inside an offering, and the vocabulary of places. dax stops acting through `remote` directly. The doc is stale: it still says the module does not exist. |
+| mcp-placement.md | `in: workspace` / `in: host` / `url`, `ServerProvider` with `servers.list`/`servers.start`, `--trust-mcp` | **Kept, renamed.** A server the place offers is an extended tool; `in: host` and `url` servers are harness tools; `--trust-mcp` is the admission rule for extended tools from a place the harness did not make. A server the person configures `in: workspace` is a workspace tool admitted by the person's config. |
+| instruction-sources-fs.md | agentsmd reading through an `fs.FS`, skills through `agentskill.Source` | **Kept.** It is how the context part's instructions are read, through `connect`'s view. Still planned: the agentsmd option and the removal of `agent/trust.go`'s local exception. |
+| box-host.md | `dax box serve` relay, `box-host.json`, profiles and units, `box.confine`, `dax/box.{status,down,pull}`, checkouts, `dax:box` | **Split.** The host config is the maker's config, and the source of the made statement. Units are extended tools. `box.confine` becomes the harness's policy over its own made statement. The status/down/pull commands are the maker's. Checkouts belong to the maker (container-workspace.md, open question 3). The relay **goes**: the offering runs in the container and is reached over ssh stdio. `dax:box` becomes the recorded place statement. |
+| session-box.md (#283) | process lifetime, daemon, finish and branch-back, clones, overlays, manifest, `--network none`, ecosystems config, `box_fetch`, read roots | **Mostly moves to the maker.** Lifetime, finish, clones, overlays and the manifest become the checkout layer and `container`. The daemon **goes**. Network, mounts, caches and ecosystems become the made statement, and also the container's `Config`. Read roots become `files` members and the offering's read roots. `box_fetch` stays a harness tool that changes the place from outside, if kept. |
+
+### dax's packages
+
+| Package | In this model |
+|---|---|
+| `tool` | moves to `workspace-toolbundle/tools`; `tool.Files` stays as an alias |
+| `internal/executor` | moves to `offer` and `connect` |
+| `ext/coding` | stays: the binding to the standard set, its policy, renderers and guide |
+| `agent/confine.go` | stays: policy over the made statement, no longer read from the relay |
+| `internal/box` (main and #283) | splits: agentworkspace `container` (lifecycle, networks, sidecar, one-shot runs); dax's checkout layer (clones, overlays, branch-back, manifest, sweep); dax's maker config (host config, ecosystems, profiles, admin limits). Goes: `daemon.go`, `relay.go` |
+| `ext/boxfetch` | stays a harness tool, if kept |
+| `internal/prompt` | stays; the place's description comes from the offering's instructions, not from here |
+
+### What has no home yet
+
+- The place statement, which is new (stage 2).
+- `task_output` over the wire, which needs agenttool's output channel
+  (stage 0).
+- The harness's git queries in a remote place, which need the harness
+  view (stage 2).
 
 ## Stages
 
@@ -318,12 +454,16 @@ The refusal names both versions.
      local and box, must pass unchanged.
    - Releases: the new repository, then dax.
 2. **Context and the harness view.**
-   - `place` in the capability and the instructions; the box's ecosystem
-     notes move to it; offered skills.
-   - The harness view's `Exec`, with snapshots and the checkout record
+   - agentworkspace: the place statement section in RFC 0001 with a draft
+     bump, the §13 clarification, and the `Place` types. A release.
+   - agentsession: the optional `place` member of the env entry. A minor
+     release.
+   - `workspace-toolbundle`: the statement in the capability, the fixed
+     renderer, the observed members, offered skills.
+   - dax: the made part from its box config and ecosystems (with `notes`
+     and `after_fetch`), `box.confine` over it, `dax:box` replaced, and
+     the harness view's `Exec` with snapshots and the checkout record
      over it.
-   - agentworkspace RFC §13's isolation statements are drafted beside
-     it, as the advisory description and not as a confinement claim.
 3. **The container.** container-workspace.md stages 1 and 2: the
    agentworkspace `container` lifecycle with `ExecArgv`, and dax's
    process boxes on it. The daemon and the local relay go.
@@ -343,19 +483,19 @@ Cleanups found on the way, done in stage 1:
 
 ## Open questions
 
-1. **The home.** Options:
-   - a new repository `workspace-toolbundle` (this draft);
-   - a nested module of toolbundle;
-   - `tools/` in agentworkspace, which its AGENTS.md (195-197) leaves to
-     products, and whose release already pushes the three tags GitHub
-     allows.
-2. **The CLI form.** Should the standard set also ship as a toolbundle
-   CLI and skill, without `background`?
-3. **The plain path.** Today a session can act on a remote `Workspace`
-   through the primitive interface (`--workspace URL`). Keep it as a
-   fallback for places that cannot run an offering, or drop it?
-4. **The place description's fields.** Settle them beside agentworkspace
-   RFC §13's isolation statements, or define them in
-   `workspace-toolbundle` first?
-5. Carried from container-workspace.md: where the checkout layer lives,
+Decided by the user: a new repository; the CLI form ships; a URL
+offering is kept.
+
+1. **The URL offering.** This draft reads "keep a url offering" as
+   `--workspace URL` naming an offering served over HTTP, with dax no
+   longer acting through the plain `remote` interface. If the plain
+   interface should also stay as a fallback in dax, the harness view and
+   the tool binding need a second path.
+2. **The place statement's first members.** The table above is a first
+   version. Is `ecosystems` one member with three sources, or should the
+   made, observed and declared parts be separate members?
+3. **Where the statement is recorded.** This draft uses an optional
+   `place` member of agentsession's env entry. The other choice is a
+   namespaced entry type until a second product records one.
+4. Carried from container-workspace.md: where the checkout layer lives,
    the remote docker host, kept boxes, and `box_fetch`.
