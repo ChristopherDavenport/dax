@@ -14,7 +14,7 @@ versions may break flags and the config file.
   measures only the lines on screen (at 800 turns a key went from
   267 ms to 0.06 ms, a spinner tick or a streamed delta from 267 ms to
   13 ms). The input grows with what is typed to a third of the screen,
-  5 to 15 rows, where it stopped at 5.
+  5 to 15 rows, where it stopped at 5 (#284).
 
 ## v0.0.74 - 2026-12-12
 
