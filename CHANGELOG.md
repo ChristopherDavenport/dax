@@ -7,89 +7,92 @@ versions may break flags and the config file.
 
 ## Unreleased
 
-- Added: each ecosystem's `fetch` section describes how `box_fetch` will fetch a package in containers (its hosts, the manifests it is given, its commands, and what comes back), shipped for the five entries, not yet used.
+- Added: each ecosystem's `fetch` section describes how `box_fetch` will
+  fetch a package in containers (its hosts, the manifests it is given, its
+  commands, and what comes back), shipped for the five entries, not yet
+  used (#283).
 - Added: the workspace images take their toolchains as fragments under
   `images/toolchains/` (go, node with pnpm, rust and uv), stacked by
   `make -C images toolchains TOOLCHAINS=...`; each version comes from the
   host and each archive is checked against its release's sums, and the
-  base gains gcc and libc6-dev for cgo.
+  base gains gcc and libc6-dev for cgo (#283).
 - Added: a clone box's finish lists the files it wrote outside every
   repository (in a project that is not a repository itself), which are
   discarded with the overlay: the session's last lines say how many and
-  name the first five.
+  name the first five (#283).
 - Added: the box host config's `ecosystems` describes each language's
   caches, offline variables, version and pins as data, with go, npm, pnpm,
-  cargo and uv shipped.
+  cargo and uv shipped (#283).
 - Added: a clone box mounts the caches of the ecosystems its project
   detects as overlays, with their offline variables, and checks the box's
-  toolchain versions against this machine's.
+  toolchain versions against this machine's (#283).
 - Added: `dax --resume` with a clone box asks the box host to start each
   clone from the branch the resumed session's last box brought back (its
   `dax.box` entries), so the new box's work fast-forwards the same
   branch; the box host's notes (what a clone left out, where it starts)
-  are printed when the session starts.
+  are printed when the session starts (#283).
 - Added: an MCP unit of a clone box mounts the box's clones and overlays,
   read-only for `files.project` `"ro"`, so the unit and the workspace see
-  one tree.
+  one tree (#283).
 - Added: a clone box's notes (overlays left out, files not copied, the
-  branch a resume starts from) are in the box host's answer.
+  branch a resume starts from) are in the box host's answer (#283).
 - Added: a box host resumes a clone from a box branch the session names
   with `resume`; a branch since deleted or merged starts from HEAD, with a
-  note in the answer.
+  note in the answer (#283).
 - Added: a clone box's finish brings its work back: uncommitted work is
   committed, and each new or moved branch comes back to your repository as
   `dax/<id>/<branch>`, fetched from a bundle a throwaway container with no
-  network made; a failed finish keeps the clone for the next sweep.
+  network made; a failed finish keeps the clone for the next sweep (#283).
 - Added: the box host unit's `lifetime`: `"process"` makes a workspace
   unit's box for each `dax box serve` run, under a name with a random
   id, removed when it is finished, and with internet off it has no network
-  at all; `"kept"` makes the box once and keeps it.
+  at all; `"kept"` makes the box once and keeps it (#283).
 - Changed: a box host's workspace unit is a process box by default: made
   for each `dax box serve` run and finished when dax exits. A box host
   config that wants the old behaviour sets `"lifetime": "kept"` on the
   unit; a session may ask for either with `box.lifetime` where the unit
-  allows it.
+  allows it (#283).
 - Added: a process box is owned by a daemon its `dax box serve` run
   starts, which outlives the run: a session that dropped may reattach
   with the box's token, and the box is removed on a finish request or
   after the box host config's `process_grace` (default 30m) with no
-  session connected. A daemon removes the boxes dead ones left.
+  session connected. A daemon removes the boxes dead ones left (#283).
 - Added: a session behind a box host pings it every 15 seconds; when its
   connection drops it dials again and reattaches to its process box with
   the box's token, and at its exit dax finishes a process box and records
-  the result as a `dax.box` entry in the session.
+  the result as a `dax.box` entry in the session (#283).
 - Added: `box.lifetime`, `"process"` or `"kept"`: the lifetime the session
   asks its box host for, and requires of its answer; a box host whose
-  workspace unit has another lifetime refuses the session.
+  workspace unit has another lifetime refuses the session (#283).
 - Added: `dax box down` finishes a live process box through its daemon,
   which removes it and writes its result; with no live daemon the box is
-  removed as before.
+  removed as before (#283).
 - Added: `dax box up` asks the box host for a kept box, which stays after
-  `up` ends.
+  `up` ends (#283).
 - Added: clone mode: a box host workspace unit's `files.project` may be
   `"clone"`, its default under a process box. The box gets a clone of
   the project's repository at the repository's path, with your
   uncommitted and untracked changes, your objects borrowed read-only and
   your `.git` out of reach; ignored directories are overlays whose writes
-  are discarded. It needs rootful dockerd on the box host's machine.
+  are discarded. It needs rootful dockerd on the box host's machine (#283).
 - Added: `box.files`, `"clone"` or `"rw"`: how the session asks its box
-  host for the project, checked in its answer.
+  host for the project, checked in its answer (#283).
 - Changed: a workspace unit that says nothing of its project is a clone
   box under a process box; a box host config that wants the project
   edited in place sets `"files": {"project": "rw"}`. A kept box edits in
   place as before. Under `box.confine`, a clone box's guard is
-  `on: clones`.
+  `on: clones` (#283).
 - Changed: a unit's state directories are keyed by the project's name,
   not the container's, so a process box's units keep their state across
-  runs.
+  runs (#283).
 - Changed: `dax box down` and `dax box status` include a project's
-  process boxes as well as its kept box.
+  process boxes as well as its kept box (#283).
 - Fixed: a Kata box and its MCP units get their CPUs as the VM's vCPUs,
   through the `default_vcpus` annotation, not `--cpus`, which fails under
   nested virtualization such as WSL2; the branch-back container under Kata
   gets every CPU, so its repositories are brought back in parallel. Their
   memory is the VM's too (`default_memory`), since `--memory` made Kata
-  hotplug and drop the vCPUs back to one.
+  hotplug and drop the vCPUs back to one (#283).
 
 ## v0.0.74 - 2026-12-12
 
