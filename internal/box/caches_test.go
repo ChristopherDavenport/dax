@@ -2,6 +2,7 @@ package box
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -93,12 +94,14 @@ func goOuts(t *testing.T, ecos map[string]Ecosystem, mod, build string) map[stri
 
 // cacheCase is one PrepareCaches scenario: setup writes the tree's files,
 // makes the host directories and returns the entries, the repositories and
-// the host commands' output; check looks at what came back.
+// the host commands' output; answers are the fake docker's answers, by verb;
+// check looks at what came back.
 type cacheCase struct {
-	name  string
-	setup func(t *testing.T, fx cacheFixture) (ecos map[string]Ecosystem, repos []string, outs map[string]string)
-	err   bool
-	check func(t *testing.T, fx cacheFixture, got CacheSet, next int)
+	name    string
+	setup   func(t *testing.T, fx cacheFixture) (ecos map[string]Ecosystem, repos []string, outs map[string]string)
+	answers map[string][]answer
+	err     bool
+	check   func(t *testing.T, fx cacheFixture, got CacheSet, next int)
 }
 
 func TestPrepareCaches(t *testing.T) {
@@ -402,7 +405,7 @@ func TestPrepareCaches(t *testing.T) {
 			},
 		},
 		{
-			name: "an overlay that cannot be made is an error",
+			name: "an overlay whose path cannot be named is a note and not mounted",
 			setup: func(t *testing.T, fx cacheFixture) (map[string]Ecosystem, []string, map[string]string) {
 				writeFiles(t, fx.project, map[string]string{"x.lock": ""})
 				// A host directory with a comma in its name cannot be an overlay's lower.
@@ -413,7 +416,24 @@ func TestPrepareCaches(t *testing.T) {
 				ecos := map[string]Ecosystem{"x": {Detect: []string{"x.lock"}, Caches: []Cache{{Name: "c", Dir: CacheDir{Path: comma}}}}}
 				return ecos, nil, nil
 			},
-			err: true,
+			check: func(t *testing.T, fx cacheFixture, got CacheSet, next int) {
+				if len(got.Mounts) != 0 || len(got.Overlays) != 0 || next != 3 {
+					t.Errorf("mounts = %+v, next = %d; want no overlay and the first number given, 3", got.Mounts, next)
+				}
+				if len(got.Notes) != 1 || !strings.HasPrefix(got.Notes[0], "x cache c: not mounted: ") || !strings.Contains(got.Notes[0], "holds ':' or ','") {
+					t.Errorf("notes = %q, want one naming the path", got.Notes)
+				}
+			},
+		},
+		{
+			name: "a docker failure making an overlay is an error",
+			setup: func(t *testing.T, fx cacheFixture) (map[string]Ecosystem, []string, map[string]string) {
+				writeFiles(t, fx.project, map[string]string{"x.lock": ""})
+				ecos := map[string]Ecosystem{"x": {Detect: []string{"x.lock"}, Caches: []Cache{{Name: "c", Dir: CacheDir{Path: fx.hostDir(t, "c")}}}}}
+				return ecos, nil, nil
+			},
+			answers: map[string][]answer{"volume create": {{err: errors.New("no space left on device")}}},
+			err:     true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -423,7 +443,7 @@ func TestPrepareCaches(t *testing.T) {
 			for _, r := range repos {
 				tree.Repos = append(tree.Repos, TreeRepo{Path: r, Depth: 1})
 			}
-			fk := &fake{}
+			fk := &fake{answers: tc.answers}
 			c := &Client{Runner: fk}
 			got, next, err := c.PrepareCaches(t.Context(), ecos, CacheInput{
 				Box:       "dax-app",
@@ -448,6 +468,81 @@ func TestPrepareCaches(t *testing.T) {
 				t.Errorf("volume create %d times for %d overlays", n, len(got.Overlays))
 			}
 			tc.check(t, fx, got, next)
+		})
+	}
+}
+
+// TestCheckVersions is the box's versions checked against this machine's and
+// a repository's pins: one docker exec of each applied entry's version
+// command in the box, and the notes the session is told.
+func TestCheckVersions(t *testing.T) {
+	const cargoLine = "rustc 1.95.0 (abc 2026-01-01)"
+	for _, tc := range []struct {
+		name    string
+		ecos    map[string]Ecosystem // nil: the shipped entries
+		applied []string
+		host    map[string]string // the machine's versions, CacheSet.Versions
+		files   map[string]string // written to the repository
+		exec    []answer          // the box's answers to docker exec, in order
+		want    []string
+	}{
+		{
+			name:    "the same version gives no note",
+			applied: []string{"cargo"},
+			host:    map[string]string{"cargo": "rustc 1.90.0"},
+			exec:    []answer{{out: "rustc 1.90.0\n"}},
+		},
+		{
+			name:    "a different version gives the note",
+			applied: []string{"cargo"},
+			host:    map[string]string{"cargo": "rustc 1.90.0"},
+			exec:    []answer{{out: cargoLine + "\n"}},
+			want:    []string{"cargo: this machine has rustc 1.90.0, the box has " + cargoLine + "; the build cache may miss"},
+		},
+		{
+			name:    "an exec that fails gives the note",
+			applied: []string{"cargo"},
+			host:    map[string]string{"cargo": "rustc 1.90.0"},
+			exec:    []answer{{err: errors.New("no such container: dax-app-12345678")}},
+			want:    []string{"cargo: rustc --version failed in the box: no such container: dax-app-12345678"},
+		},
+		{
+			name:    "a pin the box does not have is a warning",
+			applied: []string{"cargo"},
+			host:    map[string]string{"cargo": cargoLine},
+			files:   map[string]string{"rust-toolchain.toml": "[toolchain]\nchannel = \"1.80.0\"\n"},
+			exec:    []answer{{out: cargoLine + "\n"}},
+			want:    []string{"rust-toolchain.toml asks for cargo 1.80.0, the box has " + cargoLine},
+		},
+		{
+			name:    "an entry with no version is skipped",
+			ecos:    map[string]Ecosystem{"x": {Detect: []string{"x.lock"}}},
+			applied: []string{"x"},
+			files:   map[string]string{"rust-toolchain.toml": "[toolchain]\nchannel = \"1.80.0\"\n"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ecos := tc.ecos
+			if ecos == nil {
+				var err error
+				if ecos, err = Ecosystems(HostConfig{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			repo := filepath.Join(t.TempDir(), "repo")
+			if err := os.MkdirAll(repo, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFiles(t, repo, tc.files)
+			fk := &fake{answers: map[string][]answer{"exec": tc.exec}}
+			c := &Client{Runner: fk}
+			got := c.CheckVersions(t.Context(), "dax-app-12345678", ecos, CacheSet{Applied: tc.applied, Versions: tc.host}, []string{repo})
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("notes = %q, want %q", got, tc.want)
+			}
+			if n := len(filterVerb(fk.allCalls(), "exec")); n != len(tc.exec) {
+				t.Errorf("docker exec %d times, want %d", n, len(tc.exec))
+			}
 		})
 	}
 }

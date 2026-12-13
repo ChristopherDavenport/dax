@@ -25,6 +25,10 @@ type Prepared struct {
 	Mounts   []Mount
 	Workdir  string   // where the session starts: the directory walked
 	Notes    []string // what the session should be told (overlays left out, files not copied)
+	Tree     Tree     // the walked tree the box was made from
+	// NextOverlay is the first overlay number PrepareClone left unused, so
+	// the caches that follow number their overlays after it.
+	NextOverlay int
 }
 
 // The limits of a clone's ignored entries: at most maxOverlays directories
@@ -275,7 +279,7 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 	if err := WriteManifest(stateDir, m); err != nil {
 		return Prepared{}, err
 	}
-	return Prepared{Manifest: m, Mounts: mounts, Workdir: tree.Workdir, Notes: notes}, nil
+	return Prepared{Manifest: m, Mounts: mounts, Workdir: tree.Workdir, Notes: notes, Tree: tree, NextOverlay: made}, nil
 }
 
 // resumeFrom is the branch the clone of the repository top starts from: the

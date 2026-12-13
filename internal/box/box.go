@@ -131,6 +131,13 @@ type Spec struct {
 	// where the box starts, Dir when empty.
 	Mounts  []Mount
 	Workdir string
+	// Env are variables the box sets, "NAME=value": the ecosystems' offline
+	// settings (CacheSet.Env). A clone box gets them, after the default
+	// variables, so these win (docker takes the last value of a name).
+	Env []string
+	// Tmpfs are directories a clone box makes tmpfs, each owned by the box's
+	// user (CacheSet.Tmpfs), where its caches' parents are.
+	Tmpfs []string
 	// Secrets are an MCP unit's variables, by name, as references
 	// (env:, command:, file:), resolved when the container is made and
 	// given to it through docker's own environment, never its arguments.
@@ -190,7 +197,11 @@ type Box struct {
 	// same (see UnitRunArgs).
 	Mounts  []Mount
 	Workdir string
-	Guard   string
+	// Env and Tmpfs are the box's, as its Spec: the variables it sets and
+	// the directories it makes tmpfs.
+	Env   []string
+	Tmpfs []string
+	Guard string
 	// Image is the digest of the image the box's container runs
 	// (sha256:...), and ID the container's ID, as docker reports them
 	// once the box is up; empty when docker did not say.
@@ -440,7 +451,7 @@ func (c *Client) stateDir(name string) (string, error) {
 // binary and an executor of another version may not speak this
 // session's protocol.
 func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
-	b := Box{Name: spec.Name, Dir: spec.Dir, Project: spec.Project, Mounts: spec.Mounts, Workdir: spec.Workdir}
+	b := Box{Name: spec.Name, Dir: spec.Dir, Project: spec.Project, Mounts: spec.Mounts, Workdir: spec.Workdir, Env: spec.Env, Tmpfs: spec.Tmpfs}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return b, fmt.Errorf("box: %w", err)
@@ -902,6 +913,13 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 	}
 	if spec.Files.Project == FilesClone {
 		args = append(args, mountArgs(spec.Mounts)...)
+		for _, d := range spec.Tmpfs {
+			args = append(args, "--tmpfs", d+":exec,uid="+strconv.Itoa(spec.UID)+",gid="+strconv.Itoa(spec.GID)+",mode=0755")
+		}
+		// After the default variables above: docker takes the last value of a name.
+		for _, e := range spec.Env {
+			args = append(args, "-e", e)
+		}
 	} else {
 		args = append(args, "-v", spec.Dir+":"+spec.Dir)
 	}
@@ -1345,6 +1363,17 @@ func specLabel(s Spec) string {
 		for _, m := range s.Mounts {
 			words = append(words, strconv.FormatBool(m.Volume), m.Source, m.Target, strconv.FormatBool(m.ReadOnly))
 		}
+	}
+	if len(s.Env) > 0 {
+		// Likewise only with variables: a box whose caches set others is
+		// another box.
+		words = append(words, "env")
+		words = append(words, s.Env...)
+	}
+	if len(s.Tmpfs) > 0 {
+		// Likewise only with tmpfs directories.
+		words = append(words, "tmpfs")
+		words = append(words, s.Tmpfs...)
 	}
 	if g := guardLabel(s); g != "" {
 		// Likewise only with a guard: the state and every mount, so a

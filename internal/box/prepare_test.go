@@ -76,6 +76,9 @@ func TestPrepareClone(t *testing.T) {
 	if p.Workdir != sub {
 		t.Errorf("Workdir = %s, want %s", p.Workdir, sub)
 	}
+	if p.Tree.Project != top || p.NextOverlay != 1 {
+		t.Errorf("Tree.Project = %s, NextOverlay = %d; want %s and 1, the node_modules overlay being the first", p.Tree.Project, p.NextOverlay, top)
+	}
 	want := []Mount{
 		{Source: clone, Target: top},
 		{Volume: true, Source: box + "-ov-0", Target: filepath.Join(top, "node_modules")},

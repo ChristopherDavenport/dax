@@ -54,8 +54,9 @@ type envValue struct {
 // entries are taken in name order. On an error from MakeOverlay the error is
 // returned with an empty set: the overlays made so far are not returned, so
 // the caller removes them by the box's label with RemoveOverlays, as it does
-// for PrepareClone's. A cache that cannot be resolved, or is refused, is a
-// note and is not mounted; the entry's own variables and version still apply.
+// for PrepareClone's. A cache that cannot be resolved, is refused, or has a
+// path an overlay cannot name is a note and is not mounted; the entry's own
+// variables and version still apply.
 func (c *Client) PrepareCaches(ctx context.Context, ecos map[string]Ecosystem, in CacheInput) (CacheSet, int, error) {
 	set := CacheSet{Versions: map[string]string{}}
 	n := in.Next
@@ -100,6 +101,12 @@ func (c *Client) PrepareCaches(ctx context.Context, ecos map[string]Ecosystem, i
 			lower := rc.Host
 			if rc.Missing {
 				lower = filepath.Join(in.StateDir, "cache-lower", eco+"-"+rc.Name)
+			}
+			if err := checkOverlayPaths(lower, rc.At); err != nil {
+				set.Notes = append(set.Notes, fmt.Sprintf("%s cache %s: not mounted: %v", eco, rc.Name, err))
+				continue
+			}
+			if rc.Missing {
 				if err := os.MkdirAll(lower, 0o700); err != nil {
 					return CacheSet{}, in.Next, fmt.Errorf("box: cache %s of %s: %w", rc.Name, eco, err)
 				}
@@ -139,6 +146,50 @@ func (c *Client) PrepareCaches(ctx context.Context, ecos map[string]Ecosystem, i
 	set.Tmpfs = slices.Sorted(maps.Keys(tmpfs))
 	slices.Sort(set.ReadRoots)
 	return set, n, nil
+}
+
+// checkOverlayPaths is CheckOverlayPath for each of paths, the first error
+// returned.
+func checkOverlayPaths(paths ...string) error {
+	for _, p := range paths {
+		if err := CheckOverlayPath(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckVersions checks each applied ecosystem's toolchain in the box named
+// name against this machine's, and each repository's pins against the box's
+// version. The box's version is the first line of the entry's version command
+// run by docker exec in the box. A version command that fails in the box is a
+// note, and the entry's pins are not checked, since there is no box version to
+// compare them with. The notes are returned for the session.
+func (c *Client) CheckVersions(ctx context.Context, name string, ecos map[string]Ecosystem, set CacheSet, repos []string) []string {
+	inBox := func(ctx context.Context, _ string, _ []string, argv []string) (string, error) {
+		out, err := c.Runner.Docker(ctx, append([]string{"exec", name}, argv...)...)
+		return string(out), err
+	}
+	var notes []string
+	for _, eco := range set.Applied {
+		e, ok := ecos[eco]
+		if !ok || e.Version == nil {
+			continue
+		}
+		out, err := inBox(ctx, "", nil, e.Version)
+		if err != nil {
+			notes = append(notes, fmt.Sprintf("%s: %s failed in the box: %v", eco, strings.Join(e.Version, " "), err))
+			continue
+		}
+		boxVersion := firstLine(out)
+		if host := set.Versions[eco]; host != "" && host != boxVersion {
+			notes = append(notes, fmt.Sprintf("%s: this machine has %s, the box has %s; the build cache may miss", eco, host, boxVersion))
+		}
+		for _, dir := range repos {
+			notes = append(notes, PinWarnings(ctx, eco, inBox, dir, e, boxVersion, nil)...)
+		}
+	}
+	return notes
 }
 
 // appliesTo reports whether e's files are in the project's directory or in

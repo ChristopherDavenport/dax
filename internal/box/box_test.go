@@ -610,6 +610,54 @@ func TestRunArgsClone(t *testing.T) {
 	}
 }
 
+// A clone box makes its tmpfs directories and sets its variables after its
+// mounts and the default variables, so the caches' values win; a box that is
+// not a clone is given neither.
+func TestRunArgsCacheSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		files  Files
+		want   string   // a substring of the run arguments
+		absent []string // substrings the run arguments do not have
+	}{
+		{
+			name:  "clone",
+			files: Files{Project: FilesClone},
+			want: "-v /state/box/clones/0:/home/me/src/app" +
+				" --tmpfs /home/dax/.cargo:exec,uid=1000,gid=1000,mode=0755" +
+				" -e CARGO_HOME=/home/dax/.cargo -e CARGO_NET_OFFLINE=true" +
+				" -w /home/me/src/app/sub",
+		},
+		{
+			name:   "not a clone",
+			want:   "-v /home/me/src/app:/home/me/src/app -w /home/me/src/app/sub",
+			absent: []string{"--tmpfs /home/dax/.cargo", "CARGO_HOME="},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := testSpec(t)
+			spec.Files = tc.files
+			spec.Workdir = "/home/me/src/app/sub"
+			spec.Mounts = []Mount{{Source: "/state/box/clones/0", Target: "/home/me/src/app"}}
+			spec.Tmpfs = []string{"/home/dax/.cargo"}
+			spec.Env = []string{"CARGO_HOME=/home/dax/.cargo", "CARGO_NET_OFFLINE=true"}
+			args := RunArgs(spec, "bin-label", "172.30.0.2", "/state/dax-app")
+			joined := strings.Join(args, " ")
+			if !strings.Contains(joined, tc.want) {
+				t.Errorf("run args lack %q:\n%s", tc.want, joined)
+			}
+			for _, a := range tc.absent {
+				if strings.Contains(joined, a) {
+					t.Errorf("run args have %q:\n%s", a, joined)
+				}
+			}
+			if i, j := slices.Index(args, "GOPATH=/home/dax/go"), slices.Index(args, "CARGO_HOME=/home/dax/.cargo"); j >= 0 && j < i {
+				t.Errorf("CARGO_HOME comes before the default GOPATH, so docker would not take it:\n%s", joined)
+			}
+		})
+	}
+}
+
 // The files label names the project as the box mounts it: clone for a
 // clone box, rw for every other, with the state beside it.
 func TestFilesLabel(t *testing.T) {
@@ -660,6 +708,36 @@ func TestSpecLabelMounts(t *testing.T) {
 	}
 	if specLabel(with(mount)) == specLabel(base) {
 		t.Error("a clone box's label is the label of a box with no mounts")
+	}
+}
+
+// The spec label keeps its value with no variables and no tmpfs directories,
+// as a box made before them has, and each variable or directory makes
+// another box.
+func TestSpecLabelEnvAndTmpfs(t *testing.T) {
+	base := testSpec(t)
+	want := specLabel(base)
+	empty := base
+	empty.Env, empty.Tmpfs = []string{}, []string{}
+	if got := specLabel(empty); got != want {
+		t.Errorf("empty variables and directories change the label: %s, want %s", got, want)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*Spec)
+	}{
+		{"a variable", func(s *Spec) { s.Env = []string{"GOPROXY=off"} }},
+		{"another variable's value", func(s *Spec) { s.Env = []string{"GOPROXY=direct"} }},
+		{"a tmpfs directory", func(s *Spec) { s.Tmpfs = []string{"/home/dax/.cargo"} }},
+		{"another tmpfs directory", func(s *Spec) { s.Tmpfs = []string{"/home/dax/.npm"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := base
+			tc.change(&s)
+			if specLabel(s) == want {
+				t.Errorf("a change of %s keeps the label", tc.name)
+			}
+		})
 	}
 }
 
