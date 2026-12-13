@@ -305,3 +305,29 @@ func TestWalkTreeInsideARepository(t *testing.T) {
 		t.Errorf("repos = %+v, want the top alone", tree.Repos)
 	}
 }
+
+// A directory this user cannot list is skipped and counted, so a
+// root-owned leftover in a parent folder does not refuse the box.
+func TestWalkTreeSkipsAnUnreadableDirectory(t *testing.T) {
+	gitEnv(t)
+	if os.Getuid() == 0 {
+		t.Skip("root lists every directory")
+	}
+	dir := t.TempDir()
+	newRepo(t, filepath.Join(dir, "a"))
+	locked := filepath.Join(dir, "locked")
+	if err := os.MkdirAll(filepath.Join(locked, "inside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	tr, err := WalkTree(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.Repos) != 1 || tr.Unreadable != 1 {
+		t.Errorf("found %d repositories and %d unreadable directories, want 1 and 1", len(tr.Repos), tr.Unreadable)
+	}
+}

@@ -8,7 +8,9 @@ package box
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,8 +46,9 @@ type Tree struct {
 	Repos []TreeRepo
 	// Deep counts the directories the walk did not descend for being past
 	// maxTreeDepth, and Bare the bare repositories it found. Both are
-	// readable through the outside overlay only.
-	Deep, Bare int
+	// readable through the outside overlay only. Unreadable counts the
+	// directories the walk could not list (no permission), which it skips.
+	Deep, Bare, Unreadable int
 }
 
 // maxTreeDepth is how many path components below the project the walk
@@ -100,7 +103,7 @@ func WalkTree(ctx context.Context, dir string) (Tree, error) {
 		}
 		return strings.Compare(a.Path, b.Path)
 	})
-	return Tree{Project: w.project, Workdir: resolved, Repos: w.repos, Deep: w.deep, Bare: w.bare}, nil
+	return Tree{Project: w.project, Workdir: resolved, Repos: w.repos, Deep: w.deep, Bare: w.bare, Unreadable: w.unreadable}, nil
 }
 
 // treeWalk is one walk: the project, what it has found, and the paths it
@@ -112,6 +115,8 @@ type treeWalk struct {
 	repos   []TreeRepo
 	deep    int
 	bare    int
+	// unreadable counts the directories os.ReadDir was refused.
+	unreadable int
 }
 
 // addRepo records the repository at p, unless the walk has recorded it
@@ -205,6 +210,12 @@ func (w *treeWalk) visit(dir string, ignored bool) error {
 // and a loop of them cannot hang the walk.
 func (w *treeWalk) descend(dir string, ignored bool) error {
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrPermission) {
+		// A directory this user cannot list (a root-owned leftover) holds
+		// nothing the walk could clone: skipped and counted.
+		w.unreadable++
+		return nil
+	}
 	if err != nil {
 		return err
 	}
