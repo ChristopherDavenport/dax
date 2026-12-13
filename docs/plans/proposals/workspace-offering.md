@@ -103,7 +103,7 @@ What is missing or broken:
 
 ## The proposal
 
-### On the wire: MCP, plus facts and the place
+### On the wire: MCP, plus facts, the place and a handshake
 
 An offering is an MCP server over a place. Most of what it carries is
 standard MCP. Three things are added (facts, the place statement and a
