@@ -117,6 +117,11 @@ type HostConfig struct {
 	// DefaultProcessGrace when none. A session that dropped can reattach
 	// within it.
 	ProcessGrace string `json:"process_grace,omitempty"`
+	// Ecosystems add entries to the shipped ones (ecosystems.json) and
+	// replace a shipped one by name; a null entry removes a shipped one. What
+	// each language needs: its caches, its offline variables, its version and
+	// its pins (Ecosystems).
+	Ecosystems map[string]*Ecosystem `json:"ecosystems,omitempty"`
 }
 
 // Grace is how long a process box's daemon waits with no session connected
@@ -640,6 +645,9 @@ func (h HostConfig) Check() error {
 		if d <= 0 {
 			return fmt.Errorf("process_grace %q: want a duration above zero", h.ProcessGrace)
 		}
+	}
+	if _, err := Ecosystems(h); err != nil {
+		return err
 	}
 	if h.DefaultProfile != "" {
 		if _, ok := ps[h.DefaultProfile]; !ok {

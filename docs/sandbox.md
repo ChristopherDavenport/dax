@@ -145,6 +145,7 @@ when dax exits (see [Units](#units)). A file says more:
 | `profiles` | what a session asks for: `workspace`, the one unit dax's own tools run in, and `mcp`, the MCP units beside it |
 | `checkouts` | `{"allow": [...], "dir": "/abs/path"}`: the repositories a session may name for this box host to clone and keep (see [A checkout the box host keeps](#a-checkout-the-box-host-keeps)); none is no checkouts |
 | `process_grace` | how long a process box (`lifetime: "process"`) waits with no session connected before it is finished, a Go duration above zero; default `30m` |
+| `ecosystems` | each language's caches, offline variables, version command and toolchain pins, by name; adds entries and replaces shipped ones (`go`, `npm`, `pnpm`, `cargo`, `uv`), and `"go": null` removes one (see `docs/plans/proposals/session-box.md` section 4) |
 
 A field it does not know, a value docker would misread, a unit past
 the limits or outside the images, an internet that says two things,
