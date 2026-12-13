@@ -342,6 +342,7 @@ func TestFetchQuestion(t *testing.T) {
 			diffs: []ManifestDiff{{Path: "go.sum", Text: "+x\n", Lines: 300, Bytes: 9000, Truncated: true, Full: "/tmp/go.sum.diff"}},
 			want: append(slices.Clone(head),
 				"Changes from HEAD the fetch sends:",
+				"1 of 1 differences are cut or not shown inline; their whole differences are in the files named below.",
 				"--- go.sum (cut; whole difference in /tmp/go.sum.diff)",
 				"+x",
 				tail),

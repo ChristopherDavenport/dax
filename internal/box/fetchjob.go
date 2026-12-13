@@ -479,6 +479,21 @@ func fetchQuestion(p FetchPrepared) string {
 		b.WriteString("No manifest differs from HEAD.\n")
 	} else {
 		b.WriteString("Changes from HEAD the fetch sends:\n")
+		// A difference past the fetch's inline budget, or cut to its own size, is
+		// Truncated: the line counts those among the differences, and a manifest
+		// that is unchanged is no difference.
+		var changed, cut int
+		for _, d := range p.Diffs {
+			if d.Lines > 0 {
+				changed++
+			}
+			if d.Truncated {
+				cut++
+			}
+		}
+		if cut > 0 {
+			fmt.Fprintf(&b, "%d of %d differences are cut or not shown inline; their whole differences are in the files named below.\n", cut, changed)
+		}
 		for _, d := range p.Diffs {
 			switch {
 			case d.Lines == 0:

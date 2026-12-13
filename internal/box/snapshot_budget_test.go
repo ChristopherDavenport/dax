@@ -156,6 +156,95 @@ func TestFetchQuestionCutWithoutText(t *testing.T) {
 	}
 }
 
+// budgetNote is the rest of the line that counts the differences cut or not
+// shown inline, after its numbers.
+const budgetNote = " differences are cut or not shown inline; their whole differences are in the files named below.\n"
+
+// TestFetchQuestionBudgetLine: the differences section says, before its first
+// difference, how many of its differences are cut or not shown inline, out of
+// the differences that changed; it says nothing when every difference is whole.
+func TestFetchQuestionBudgetLine(t *testing.T) {
+	cut := func(path string, lines int) ManifestDiff {
+		return ManifestDiff{Path: path, Lines: lines, Bytes: 9000, Truncated: true, Full: "/tmp/" + path + ".diff"}
+	}
+	for _, tc := range []struct {
+		name  string
+		diffs []ManifestDiff
+		want  string // the count line, "" for none
+	}{
+		{
+			name:  "every difference whole",
+			diffs: []ManifestDiff{{Path: "go.mod", Text: "+x\n", Lines: 1}, {Path: "go.sum"}},
+		},
+		{
+			name:  "a difference past the budget has no text",
+			diffs: []ManifestDiff{{Path: "go.mod", Text: "+x\n", Lines: 1}, cut("go.sum", 300)},
+			want:  "1 of 2" + budgetNote,
+		},
+		{
+			name:  "a difference cut to its own size keeps its text",
+			diffs: []ManifestDiff{{Path: "go.sum", Text: "+x\n", Lines: 300, Bytes: 9000, Truncated: true, Full: "/tmp/go.sum.diff"}},
+			want:  "1 of 1" + budgetNote,
+		},
+		{
+			name:  "an unchanged manifest is not a difference",
+			diffs: []ManifestDiff{{Path: "a.mod"}, cut("b.mod", 300), {Path: "c.mod"}, {Path: "d.mod", Text: "+x\n", Lines: 1}},
+			want:  "1 of 2" + budgetNote,
+		},
+		{
+			name: "cut and whole differences together",
+			diffs: []ManifestDiff{
+				{Path: "a.mod", Text: "+a\n", Lines: 3},
+				cut("b.mod", 300),
+				{Path: "c.mod"},
+				cut("d.mod", 200),
+				{Path: "e.mod", Text: "+e\n", Lines: 4},
+			},
+			want: "2 of 4" + budgetNote,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := fetchQuestion(FetchPrepared{Ecosystem: "go", Repo: "/r", Dir: ".", Hosts: []string{"proxy.golang.org"}, Commands: [][]string{{"go", "mod", "download"}}, Diffs: tc.diffs})
+			if tc.want == "" {
+				if strings.Contains(q, "not shown inline") {
+					t.Errorf("the question counts cut differences it does not have:\n%s", q)
+				}
+				return
+			}
+			if !strings.Contains(q, "Changes from HEAD the fetch sends:\n"+tc.want) {
+				t.Errorf("the question lacks the count line %q before its first difference:\n%s", tc.want, q)
+			}
+		})
+	}
+}
+
+// TestFetchQuestionBudgetLineOfABudget: a fetch whose differences all pass the
+// inline budget says so with their number, and a fetch of small ones says nothing.
+func TestFetchQuestionBudgetLineOfABudget(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		files, lines int
+		want         string
+	}{
+		{name: "every difference past the budget", files: 60, lines: 100, want: "60 of 60" + budgetNote},
+		{name: "every difference within the budget", files: 5, lines: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			diffs := budgetDiffs(t, tc.files, tc.lines)
+			q := fetchQuestion(FetchPrepared{Ecosystem: "go", Repo: "/r", Dir: ".", Hosts: []string{"proxy.golang.org"}, Commands: [][]string{{"go", "mod", "download"}}, Diffs: diffs})
+			if tc.want == "" {
+				if strings.Contains(q, "not shown inline") {
+					t.Errorf("the question counts cut differences it does not have:\n%.300s", q)
+				}
+				return
+			}
+			if !strings.Contains(q, "Changes from HEAD the fetch sends:\n"+tc.want) {
+				t.Errorf("the question lacks the count line %q:\n%.300s", tc.want, q)
+			}
+		})
+	}
+}
+
 // TestFetchPreparedDiffsNotSent: the answer to dax carries the question, not
 // the differences a second time, so a prepared fetch's JSON has no diffs key.
 func TestFetchPreparedDiffsNotSent(t *testing.T) {
