@@ -103,6 +103,42 @@ What is missing or broken:
 
 ## The proposal
 
+### On the wire: MCP, plus facts and the place
+
+An offering is an MCP server over a place. Almost everything it carries
+is standard MCP; two things are added, and one optional extension stays.
+This was checked against the MCP specification (2025-11-25 and the
+2026-07-28 draft) and against the Go SDK that agenttool and dax pin
+(go-sdk v1.8.0).
+
+| Need | Carried by | Status |
+|---|---|---|
+| tools | MCP `tools/list`, `tools/call` | standard |
+| background tasks | MCP tasks: experimental core in 2025-11-25, the `io.modelcontextprotocol/tasks` extension in the 2026-07-28 draft (`tasks/get`, `tasks/update`, `tasks/cancel`) | standard. go-sdk v1.8.0 has none; agenttool implements the draft extension itself (`mcpserver/tasks.go:25-38`) |
+| reading the project's files | MCP resources, with a resource template (RFC 6570); today `agentworkspace:///{op}{?path}` | standard |
+| instructions | MCP server instructions | standard |
+| tool-set identity | `serverInfo` name and version, plus a per-tool `_meta` key naming the set | standard fields |
+| **per-call facts** | `execution/facts`, declared as an MCP extension `io.github.christopherdavenport.agenttool/facts`: under `capabilities.extensions` in 2025-11-25, per-request `_meta` in 2026-07-28 | **added**, and built. MCP's tool annotations (`readOnlyHint`, `destructiveHint`) are fixed per tool; facts depend on the call's arguments |
+| **the place statement** | an MCP resource at a fixed URI, `workspace:///place`, whose JSON follows a schema, also rendered into the instructions | **added**, as a schema, not a method. No MCP SEP describes an environment; SEP-2577 deprecates roots and points such context at resources |
+| a running task's output | a resource per task, `workspace:///tasks/{id}/output{?offset}`, with the task's `statusMessage` holding the last line | **gap in MCP**: no streaming of a task's output, and the draft forbids progress and log notifications on tasks. SEP-2998 (partial results) was closed; issue #2932 is open. A resource keeps this within standard MCP until MCP has a channel |
+| byte streams the harness needs: MCP servers it runs in the place, `/port` forwarding | mcpworkspace's `process.*` and `servers.*` methods, as an **optional** extension | built. MCP has no byte-stream channel |
+
+What goes away from today's executor wire:
+- dax's handshake capability (`io.github.christopherdavenport.dax/executor`).
+  Identity moves to `serverInfo` and `_meta`, and bounds move to the
+  place statement.
+- `process.*` as a requirement. It stays as an optional extension, used
+  by the harness only.
+
+**A plain MCP server over a directory is a workspace too**, a degraded
+one. With no facts, every call is asked. With no place statement, the
+model is told nothing about the place. With no process extension, there
+is no `/port`, no `in: workspace` servers and no harness git. The
+reference filesystem server works this way, as one would expect.
+
+The other way round, any MCP host can use an offering. It sees the tools
+and the instructions and ignores the rest.
+
 ### `workspace-toolbundle`: the offering as a library
 
 A new repository (the user's decision),
@@ -114,18 +150,20 @@ A new repository (the user's decision),
   `Files`, and their tool-level tests.
 - **`offer`**: the server, built from a `Workspace`, the standard set,
   any extra tool sets the program adds, and the context sources. It
-  serves MCP:
-  - the tools;
-  - `execution/facts`;
-  - agenttool tasks for `background` (and any tool that runs as a
-    task), with late results and resume;
-  - the file resources;
-  - mcpworkspace's `process.*` and `servers.*`;
+  serves what the table above lists:
+  - the tools, with their set in `_meta`;
+  - MCP tasks for `background` (and any tool that runs as a task), with
+    late results, resume, and each task's output as a resource;
+  - the facts extension;
+  - the file resources and the `workspace:///place` resource;
   - the instructions;
-  - the capability `io.github.christopherdavenport.workspace/offering`.
+  - and, when the program enables it, the process extension.
 - **`connect`**: the client.
-  - It checks the capability and binds the tools, as agenttool tools,
-    with tasks and resume.
+  - It binds the tools as agenttool tools, with tasks, resume and
+    output.
+  - It reads the place resource, and uses the facts extension when the
+    server declares it.
+  - It treats a server that declares neither as a degraded workspace.
   - It gives the harness its access (below), and lists the offered
     servers.
   - Its in-process form binds the same tools over a local `Workspace`,
@@ -152,9 +190,9 @@ agentturn (if `Set`'s binding uses it), toolbundle and openresponses.
 
 **Standard tools.** The set above, the same wherever you work, tasks
 included.
-- The capability names the set and its version as a tool set:
-  `{"set": "workspace-toolbundle/standard", "version": …}`. This takes
-  the place of dax's extension names.
+- Each tool's `_meta` names its set and the set's version, such as
+  `workspace-toolbundle/standard` at a version. This takes the place of
+  dax's extension names.
 - dax's coding extension binds to that identity for its rules,
   matchers, renderers and read-only list.
 - A claim may name tools of its own set only, as `bash` names `read`
@@ -197,13 +235,28 @@ The harness admits them; the place does not decide:
 
 ### The harness's own access
 
-`connect` gives the harness a view: the read-only files (built), plus
-`Exec` composed over `process.start`. That is `mcpworkspace.Exec`
-(`exec.go:52`), which exists and which agentworkspace RFC 0001 §6
-allows.
-- Only the harness uses it: for the checkout it records, snapshots, git
-  status and nested instructions. It also starts the MCP servers the
-  person configured `in: workspace`, through `process.start`, as today.
+`connect` gives the harness a view:
+- **Files:** the read-only file resources (built).
+- **`Exec`, when the offering enables the process extension:**
+  `mcpworkspace.Exec` composed over `process.start` (`exec.go:52`), as
+  agentworkspace RFC 0001 §6 allows.
+  - The harness uses it for the checkout it records, snapshots, git
+    status and nested instructions.
+  - Today the view's `Exec` always refuses (`agent/executor.go:283-285`).
+    So in boxes and under `--executor`, the snapshot fails and is
+    recorded, git status stays stale, and checkouts are not followed
+    (`agent/snapshot.go:93-125`, `agent/checkouts.go:93-182`,
+    `status.go:147-151`). box-eval's box runs log exactly this. Using
+    `mcpworkspace.Exec` there is a stage 0 fix.
+- **`Start`, `Connect` and the offered servers**, over the same extension:
+  - the MCP servers the person configured `in: workspace`, which the
+    harness runs with a full MCP session of its own (prompts,
+    elicitation, instructions). A proxy in the offering would have to
+    carry all of that;
+  - the place's offered servers;
+  - `/port` forwarding (`commands.go:317-331`).
+- **With no process extension**, those features are off, and the
+  session says so.
 - Its commands are fixed in the harness's code. They are never the
   model's, and never subject to the model's policy.
 - Writes stay with the tools.
@@ -291,7 +344,7 @@ Trust follows the source:
   the isolation statement RFC 0001 §13 asks for.
 - **Everything else only informs the model.** That covers observed and
   declared members, and any made member that arrives over the wire.
-  The capability is written inside the place, so its source labels are
+  The place resource is written inside the place, so its source labels are
   the place's own word.
 - **A box on a remote host therefore gets no `box.confine`.** Today a box
   host's envelope does relax policy, through the relay. A remote box
@@ -328,11 +381,11 @@ tool facts the person chose to trust are a separate rule.
 - **The Go types go in agentworkspace's root**, standard library only:
   `Place`, with one type per member and a `Source` on each.
   `container.Config` gains a method that returns its made part.
-- **The wire:** the offering's capability carries the statement.
-  `workspace-toolbundle` has one fixed renderer. `connect` returns the
-  statement for the harness to render, and the offering sets the same
-  text as its MCP instructions, so the same place reads the same to
-  every model.
+- **The wire:** the statement is the MCP resource `workspace:///place`,
+  whose JSON follows the RFC's schema. `workspace-toolbundle` has one
+  fixed renderer. `connect` returns the statement for the harness to
+  render, and the offering sets the same text as its MCP instructions,
+  so the same place reads the same to every model.
 - **The record:** agentsession's env entry gains an optional `place`
   member beside `workspace`, not inside it. Every member of `workspace`
   is compared for resume substitution (agentsession RFC 2013-2017), and
@@ -384,10 +437,11 @@ type, so extension authors are not broken. The change is listed as
 
 ### Compatibility
 
-The capability is renamed, so a session of the new dax cannot use an old
-`dax execute`, and the reverse. A box always mounts the session's own
-binary, so the two match. A remote executor must be upgraded with dax.
-The refusal names both versions.
+dax's executor capability goes, so a session of the new dax cannot use
+an old `dax execute`, and the reverse. A box always mounts the session's
+own binary, so the two match. A remote executor must be upgraded with
+dax. The refusal names both versions. An old executor would otherwise
+look like a degraded workspace, which hides the mistake.
 
 ### dax after it
 
@@ -467,8 +521,8 @@ means the mechanism survives as it is; "moves" means it changes owner;
 - The place statement, which is new (stage 2).
 - `task_output` over the wire, which needs agenttool's output channel
   (stage 0).
-- The harness's git queries in a remote place, which need the harness
-  view (stage 2).
+- The harness's git queries in a box or a remote place, which need the
+  harness view's `Exec` over the process extension (stage 0).
 
 ## Stages
 
@@ -486,14 +540,23 @@ means the mechanism survives as it is; "moves" means it changes owner;
        So until the agenttool change below, `task_output` over the wire
        shows the task's message, and `background`'s description says
        so there.
-   - **agenttool: a task output channel over MCP**, in RFC 0002,
-     `mcpserver` and `mcpclient`, then a release. dax bumps to it, and
-     `task_output` works the same wherever you work. The library builds
-     on it, so no private method is inherited.
+   - the harness's `Exec` over the executor wire, through
+     `mcpworkspace.Exec`, so snapshots, git status and checkout
+     following work in boxes and under `--executor`.
+   - **agenttool: a task's output as an MCP resource.** This goes in RFC
+     0002, `mcpserver` (which keeps the output, `KeepOutput`, and serves
+     it at `workspace:///tasks/{id}/output{?offset}`) and `mcpclient`
+     (which reads it as the handle's `TaskOutput`), then a release.
+     - It stays within standard MCP: a resource, not a new method.
+     - If MCP gains a streaming channel (issue #2932), agenttool moves
+       to it.
+     - dax bumps to it, and `task_output` works the same wherever you
+       work.
 1. **`workspace-toolbundle` v0.0.1.**
    - The tools, `offer`, `connect` and its in-process form, tool-set
-     identity, prefixed extended tools, and the capability without
-     `place`, all moved from dax with their tests.
+     identity in `_meta`, prefixed extended tools, the degraded mode,
+     and the process extension as optional, all moved from dax with
+     their tests. The place resource is not in this stage.
    - dax switches over. The executor tests and both of box-eval's arms,
      local and box, must pass unchanged.
    - The URL offering gets `dax workspace`'s bearer token, grants and
@@ -501,17 +564,15 @@ means the mechanism survives as it is; "moves" means it changes owner;
      it. Only then does `--workspace URL` move from the plain path to
      the offering.
    - Releases: the new repository, then dax.
-2. **Context and the harness view.**
+2. **Context.**
    - agentworkspace: the place statement section in RFC 0001 with a draft
      bump, the §13 clarification, and the `Place` types. A release.
    - agentsession: the optional `place` member of the env entry. A minor
      release.
-   - `workspace-toolbundle`: the statement in the capability, the fixed
-     renderer, the observed members, offered skills.
+   - `workspace-toolbundle`: the `workspace:///place` resource, the
+     fixed renderer, the observed members, offered skills.
    - dax: the made part from its box config and ecosystems (with `notes`
-     and `after_fetch`), `box.confine` over it, `dax:box` replaced, and
-     the harness view's `Exec` with snapshots and the checkout record
-     over it.
+     and `after_fetch`), `box.confine` over it, and `dax:box` replaced.
 3. **The container.** container-workspace.md stages 1 and 2: the
    agentworkspace `container` lifecycle with `ExecArgv`, and dax's
    process boxes on it. The daemon and the local relay go.
