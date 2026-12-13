@@ -12,11 +12,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Prepared is what PrepareClone made for a clone-mode process box.
@@ -40,6 +42,17 @@ const (
 	maxCopyTotal = 64 << 20
 )
 
+// repoWork is what one repository's clone leaves for PrepareClone's sequential
+// steps.
+type repoWork struct {
+	dir     string        // the clone's directory: stateDir/clones/<n>, n counting the clonable repositories in walk order
+	ok      bool          // whether the clone was made, so a failure later cleans it up
+	clone   RepoClone     // the clone, once made
+	note    string        // what the session is told of where the clone starts, "" for nothing
+	entries []string      // the ignored entries in path order; a directory ends in "/"
+	infos   []fs.FileInfo // each entry's Lstat, parallel to entries
+}
+
 // PrepareClone makes what a clone-mode process box of the project at dir
 // starts with, in stateDir. The repositories are the ones WalkTree finds for
 // dir: each that can be cloned gets a clone at stateDir/clones/<i>, in walk
@@ -56,6 +69,10 @@ const (
 // it names starts from its branch, when the repository still has it (see
 // resumeFrom). The returned mounts are the box's, in order. On any error what
 // was made is removed and each repository cloned so far unpinned.
+//
+// The clones are made in parallel, on a pool of poolSize workers. The object
+// slots, the overlays and their cap, the copies and the mounts are numbered and
+// made in repository order, one at a time, as they always were.
 func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image string, resume []ResumeBranch) (p Prepared, err error) {
 	if err := c.CheckOverlayHost(ctx); err != nil {
 		return Prepared{}, err
@@ -74,6 +91,7 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 	if err := CheckOverlayPath(stateDir); err != nil {
 		return Prepared{}, err
 	}
+	start := time.Now()
 	tree, err := WalkTree(ctx, dir)
 	if errors.Is(err, errNoRepository) {
 		return Prepared{}, fmt.Errorf("%s is not in a git repository: git init it, or ask files rw (box.files)", dir)
@@ -81,6 +99,7 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 	if err != nil {
 		return Prepared{}, err
 	}
+	c.phase("prepare-walk", start)
 	if err := CheckOverlayPath(tree.Project); err != nil {
 		return Prepared{}, err
 	}
@@ -95,7 +114,7 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 
 	var (
 		clones   []RepoClone // the clones, in clone order
-		cloned   []string    // the path of each clone's repository, parallel to clones
+		cloned   []string    // the path of each clone's repository, in clone order
 		volumes  []string    // the overlay volumes, the outside one first
 		outside  string      // the outside overlay's volume, "" when there is none
 		upper    string      // the outside overlay's upper directory on the host, "" when there is none
@@ -118,6 +137,81 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 		}
 	}()
 
+	// The object slots: each clonable repository's directories take their
+	// numbers in repository order, before any clone is made, so the mounts
+	// number them as a sequential run does. Finding the directories is git work
+	// per repository, so it runs on the pool.
+	start = time.Now()
+	borrowed := make([][]string, len(tree.Repos))
+	if err := firstError(forEach(len(tree.Repos), poolSize(), true, func(i int) error {
+		r := tree.Repos[i]
+		if r.Unclonable != "" {
+			return nil
+		}
+		dirs, err := borrowedDirs(ctx, r.Path)
+		if err != nil {
+			return fmt.Errorf("clone of %s: %w", r.Path, err)
+		}
+		borrowed[i] = dirs
+		return nil
+	})); err != nil {
+		return Prepared{}, err
+	}
+	for _, dirs := range borrowed {
+		for _, d := range dirs {
+			slots.Slot(d)
+		}
+	}
+
+	// The clones, on the pool. Each repository's clone touches its own
+	// repository and clone only, so they are made side by side; the results are
+	// kept by index.
+	work := make([]repoWork, len(tree.Repos))
+	next := 0
+	for i, r := range tree.Repos {
+		if r.Unclonable == "" {
+			work[i].dir = filepath.Join(stateDir, "clones", strconv.Itoa(next))
+			next++
+		}
+	}
+	errs := forEach(len(tree.Repos), poolSize(), true, func(i int) error {
+		if tree.Repos[i].Unclonable != "" {
+			return nil
+		}
+		return cloneRepo(ctx, box, tree.Repos, i, slots, resume, &work[i])
+	})
+	// Every clone that was made is kept for the cleanup, whichever worker made
+	// it and whether or not a later step failed.
+	for i, w := range work {
+		if w.ok {
+			clones = append(clones, w.clone)
+			cloned = append(cloned, tree.Repos[i].Path)
+		}
+	}
+	if err := firstError(errs); err != nil {
+		return Prepared{}, err
+	}
+
+	// The repositories in walk order: one that cannot be cloned is bind-mounted
+	// read-only from the host, and each clone is mounted over its repository.
+	for i, r := range tree.Repos {
+		if r.Unclonable != "" {
+			readOnly = append(readOnly, r.Path)
+			binds = append(binds, Mount{Source: r.Path, Target: r.Path, ReadOnly: true})
+			notes = append(notes, fmt.Sprintf("%s: %s; read-only from your machine, its .git included", relTo(tree.Project, r.Path), r.Unclonable))
+			continue
+		}
+		if work[i].note != "" {
+			notes = append(notes, work[i].note)
+		}
+		binds = append(binds, Mount{Source: work[i].clone.Clone, Target: r.Path})
+	}
+	c.phase("prepare-clones", start)
+
+	// The outside overlay, then each clone's ignored entries, in path order:
+	// the overlays are numbered and capped across the tree, and the copies are
+	// counted against their total, so this runs one repository at a time.
+	start = time.Now()
 	if hasOutside {
 		o, err := c.MakeOverlay(ctx, box, tree.Project, overlaysDir, made)
 		if err != nil {
@@ -129,74 +223,16 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 		volumes = append(volumes, o.Volume)
 		first = []Mount{{Volume: true, Source: o.Volume, Target: tree.Project}}
 	}
-
-	// The repositories in walk order: each that can be cloned is cloned, and
-	// one that cannot is bind-mounted read-only from the host.
-	for _, r := range tree.Repos {
+	for i, r := range tree.Repos {
 		if r.Unclonable != "" {
-			readOnly = append(readOnly, r.Path)
-			binds = append(binds, Mount{Source: r.Path, Target: r.Path, ReadOnly: true})
-			notes = append(notes, fmt.Sprintf("%s: %s; read-only from your machine, its .git included", relTo(tree.Project, r.Path), r.Unclonable))
 			continue
 		}
-		from, resumeNote, err := resumeFrom(ctx, r.Path, resume)
-		if err != nil {
-			return Prepared{}, err
-		}
-		if resumeNote != "" {
-			notes = append(notes, resumeNote)
-		}
-		clone := filepath.Join(stateDir, "clones", strconv.Itoa(len(clones)))
-		rc, err := MakeClone(ctx, box, r.Path, clone, slots, from)
-		if err != nil {
-			return Prepared{}, err
-		}
-		clones = append(clones, rc)
-		cloned = append(cloned, r.Path)
-		binds = append(binds, Mount{Source: rc.Clone, Target: r.Path})
-	}
-
-	// Each clone: the repositories inside it are excluded from its git status,
-	// and their mount points made in it; then its ignored entries, in path
-	// order.
-	for i, rc := range clones {
-		top := cloned[i]
-		for _, r := range tree.Repos {
-			if !within(top, r.Path) {
-				continue
-			}
-			rel, err := filepath.Rel(top, r.Path)
-			if err != nil {
-				return Prepared{}, err
-			}
-			if err := appendLines(filepath.Join(rc.Clone, ".git", "info", "exclude"), "/"+filepath.ToSlash(rel)+"/"); err != nil {
-				return Prepared{}, err
-			}
-			if err := os.MkdirAll(filepath.Join(rc.Clone, rel), 0o755); err != nil {
-				return Prepared{}, err
-			}
-		}
-
-		listed, err := gitRaw(ctx, top, nil, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
-		if err != nil {
-			return Prepared{}, err
-		}
-		var entries []string
-		for _, e := range strings.Split(string(listed), "\x00") {
-			if e != "" {
-				entries = append(entries, e)
-			}
-		}
-		slices.SortFunc(entries, func(a, b string) int {
-			return strings.Compare(strings.TrimSuffix(a, "/"), strings.TrimSuffix(b, "/"))
-		})
-		for _, e := range entries {
+		top := r.Path
+		w := &work[i]
+		for j, e := range w.entries {
 			rel := strings.TrimSuffix(e, "/")
 			src := filepath.Join(top, rel)
-			fi, err := os.Lstat(src)
-			if err != nil {
-				return Prepared{}, err
-			}
+			fi := w.infos[j]
 			switch {
 			case strings.HasSuffix(e, "/") && fi.IsDir():
 				// A repository is mounted at its own path, not overlaid. One
@@ -209,7 +245,7 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 					continue
 				}
 				// The mount point is made in the clone, so docker makes none as root.
-				if err := realDirs(rc.Clone, rel, true); err != nil {
+				if err := realDirs(w.clone.Clone, rel, true); err != nil {
 					return Prepared{}, err
 				}
 				o, err := c.MakeOverlay(ctx, box, src, overlaysDir, made)
@@ -229,10 +265,10 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 				if err := realDirs(top, filepath.Dir(rel), false); err != nil {
 					return Prepared{}, err
 				}
-				if err := realDirs(rc.Clone, filepath.Dir(rel), true); err != nil {
+				if err := realDirs(w.clone.Clone, filepath.Dir(rel), true); err != nil {
 					return Prepared{}, err
 				}
-				if err := copyFile(src, filepath.Join(rc.Clone, rel), fi.Mode().Perm()); err != nil {
+				if err := copyFile(src, filepath.Join(w.clone.Clone, rel), fi.Mode().Perm()); err != nil {
 					return Prepared{}, err
 				}
 				copied += size
@@ -241,10 +277,12 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 			}
 		}
 	}
+	c.phase("prepare-ignored", start)
 
 	// The mounts, in order: the outside overlay, then each clone, read-only
 	// repository and overlay sorted by depth then path, so a parent is mounted
 	// before what lies inside it; then each object directory read-only.
+	start = time.Now()
 	slices.SortStableFunc(binds, func(a, b Mount) int {
 		if n := cmp.Compare(strings.Count(a.Target, "/"), strings.Count(b.Target, "/")); n != 0 {
 			return n
@@ -279,7 +317,66 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 	if err := WriteManifest(stateDir, m); err != nil {
 		return Prepared{}, err
 	}
+	c.phase("prepare-mounts", start)
 	return Prepared{Manifest: m, Mounts: mounts, Workdir: tree.Workdir, Notes: notes, Tree: tree, NextOverlay: made}, nil
+}
+
+// cloneRepo makes the clone of all[i] in w.dir, and gathers what PrepareClone's
+// sequential steps need of it: the note on where it starts, and its ignored
+// entries in path order with their Lstat. It writes only to its own clone and
+// to w, so the repositories are worked on side by side. The object slots must
+// already be numbered, so MakeClone only reads them.
+func cloneRepo(ctx context.Context, box string, all []TreeRepo, i int, slots *ObjectSlots, resume []ResumeBranch, w *repoWork) error {
+	top := all[i].Path
+	from, note, err := resumeFrom(ctx, top, resume)
+	if err != nil {
+		return err
+	}
+	w.note = note
+	rc, err := MakeClone(ctx, box, top, w.dir, slots, from)
+	if err != nil {
+		return err
+	}
+	w.clone, w.ok = rc, true
+
+	// The repositories inside this one are excluded from its git status, and
+	// their mount points made in it.
+	for _, r := range all {
+		if !within(top, r.Path) {
+			continue
+		}
+		rel, err := filepath.Rel(top, r.Path)
+		if err != nil {
+			return err
+		}
+		if err := appendLines(filepath.Join(rc.Clone, ".git", "info", "exclude"), "/"+filepath.ToSlash(rel)+"/"); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Join(rc.Clone, rel), 0o755); err != nil {
+			return err
+		}
+	}
+
+	listed, err := gitRaw(ctx, top, nil, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil {
+		return err
+	}
+	for _, e := range strings.Split(string(listed), "\x00") {
+		if e != "" {
+			w.entries = append(w.entries, e)
+		}
+	}
+	slices.SortFunc(w.entries, func(a, b string) int {
+		return strings.Compare(strings.TrimSuffix(a, "/"), strings.TrimSuffix(b, "/"))
+	})
+	for _, e := range w.entries {
+		fi, err := os.Lstat(filepath.Join(top, strings.TrimSuffix(e, "/")))
+		if err != nil {
+			return err
+		}
+		w.infos = append(w.infos, fi)
+	}
+	return nil
 }
 
 // resumeFrom is the branch the clone of the repository top starts from: the

@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ObjectsMount is where a box's borrowed object directories are mounted
@@ -29,8 +30,9 @@ const ObjectsMount = "/dax/objects"
 // directory is mounted once, at ObjectsMount/<its slot>. Worktrees of one
 // repository share its object directory, and repositories may borrow the same
 // alternate, so a directory taken again keeps its slot. The zero value is
-// ready to use.
+// ready to use, and its methods are safe for concurrent use.
 type ObjectSlots struct {
+	mu    sync.Mutex // guards dirs and index
 	dirs  []string
 	index map[string]int
 }
@@ -38,6 +40,8 @@ type ObjectSlots struct {
 // Slot is the slot of the host object directory dir: the one it already has,
 // or the next free one.
 func (s *ObjectSlots) Slot(dir string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if i, ok := s.index[dir]; ok {
 		return i
 	}
@@ -53,6 +57,8 @@ func (s *ObjectSlots) Slot(dir string) int {
 // Dirs is the host object directories in slot order: Dirs()[i] is mounted at
 // ObjectsMount/i.
 func (s *ObjectSlots) Dirs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return slices.Clone(s.dirs)
 }
 
@@ -291,6 +297,22 @@ func MakeClone(ctx context.Context, box, repo, cloneDir string, slots *ObjectSlo
 		}
 	}
 
+	// Step 4a: the stat checks. The clone is checked out here, so its index
+	// records this host's inode, device and ctime. Inside the box those differ
+	// (under gVisor, or Kata's shared file system), so git would rehash every
+	// file on the box's first status or add. With minimal checks git compares
+	// only the whole-second mtime and size, which the bind mount keeps. The
+	// refresh gives the index fresh stat data while the host's git can run.
+	// Exit status 1 means some files differ, which is no failure.
+	for _, kv := range [][2]string{{"core.checkStat", "minimal"}, {"core.trustctime", "false"}} {
+		if _, err := git(ctx, cloneDir, "config", kv[0], kv[1]); err != nil {
+			return rc, err
+		}
+	}
+	if _, err := git(ctx, cloneDir, "update-index", "--refresh", "-q"); err != nil && !gitMissing(err) {
+		return rc, err
+	}
+
 	// Step 5: the identity, hooks off, and the excludes the repository and
 	// the user's global file name.
 	for _, key := range []string{"user.name", "user.email"} {
@@ -468,6 +490,16 @@ func configGet(ctx context.Context, dir, key string, opts ...string) (value stri
 		return "", false, err
 	}
 	return value, true, nil
+}
+
+// borrowedDirs is the object directories the repository at top borrows, in
+// the order objectDirs lists them, as MakeClone records them.
+func borrowedDirs(ctx context.Context, top string) ([]string, error) {
+	common, err := git(ctx, top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return nil, err
+	}
+	return objectDirs(common)
 }
 
 // appendExcludes appends the patterns of each of srcs to the exclude file

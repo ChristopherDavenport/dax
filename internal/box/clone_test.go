@@ -562,3 +562,34 @@ func TestManifestRoundTrip(t *testing.T) {
 		t.Error("ReadManifest of a missing directory took it")
 	}
 }
+
+// TestMakeCloneStatChecks is the clone's own config for the box: git compares
+// only the whole-second mtime and size and does not trust ctime, so the box's
+// first status does not rehash every file. The repository's config is left as
+// it was.
+func TestMakeCloneStatChecks(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	repo := filepath.Join(root, "app")
+	newRepo(t, repo)
+	cloneDir := filepath.Join(root, "clone")
+	if _, err := MakeClone(ctx, "box-s", repo, cloneDir, &ObjectSlots{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		key, want string
+	}{
+		{key: "core.checkStat", want: "minimal"},
+		{key: "core.trustctime", want: "false"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			if got := gitRun(t, cloneDir, "config", "--get", tc.key); got != tc.want {
+				t.Errorf("clone %s = %q, want %q", tc.key, got, tc.want)
+			}
+			if _, err := git(ctx, repo, "config", "--get", tc.key); err == nil {
+				t.Errorf("the repository's own config has %s", tc.key)
+			}
+		})
+	}
+}

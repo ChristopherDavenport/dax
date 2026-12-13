@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // rootful is docker info of a root docker on a Linux machine.
@@ -593,4 +595,177 @@ func (f *fake) allCalls() [][]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([][]string(nil), f.calls...)
+}
+
+// TestPrepareCloneManyRepos is a project of five repositories, c borrowing
+// a's objects: the mounts, the clones in order and the object slots are those
+// a sequential run gives. The clones are made on the pool, so the project is
+// prepared five times, to catch an ordering bug under -race.
+func TestPrepareCloneManyRepos(t *testing.T) {
+	const box = "dax-app-12345678"
+	names := []string{"a", "b", "c", "d", "e"}
+	for run := range 5 {
+		t.Run(strconv.Itoa(run+1), func(t *testing.T) {
+			gitEnv(t)
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				newRepo(t, filepath.Join(root, name))
+			}
+			// c's own directory is the third to take a slot, and a's is already
+			// the first, so c's alternates name slots 2 and 0.
+			writeAlternates(t, filepath.Join(root, "c", ".git", "objects"), filepath.Join(root, "a", ".git", "objects"))
+			state := filepath.Join(t.TempDir(), "state")
+			f := &fake{answers: map[string][]answer{"info": {{out: rootful}}}}
+			p, err := (&Client{Runner: f}).PrepareClone(context.Background(), box, root, state, "img", nil)
+			if err != nil {
+				t.Fatalf("PrepareClone: %v", err)
+			}
+
+			want := []Mount{{Volume: true, Source: box + "-ov-0", Target: root}}
+			for i, name := range names {
+				want = append(want, Mount{Source: cloneIn(state, i), Target: filepath.Join(root, name)})
+			}
+			for i, name := range names {
+				want = append(want, Mount{Source: filepath.Join(root, name, ".git", "objects"), Target: ObjectsMount + "/" + strconv.Itoa(i), ReadOnly: true})
+			}
+			if !reflect.DeepEqual(p.Mounts, want) {
+				t.Errorf("Mounts = %+v\nwant %+v", p.Mounts, want)
+			}
+
+			if len(p.Manifest.Repos) != len(names) {
+				t.Fatalf("%d clones in the manifest, want %d", len(p.Manifest.Repos), len(names))
+			}
+			for i, name := range names {
+				rc := p.Manifest.Repos[i]
+				if rc.Path != filepath.Join(root, name) || rc.Clone != cloneIn(state, i) {
+					t.Errorf("clone %d is %s at %s, want %s at %s", i, rc.Path, rc.Clone, filepath.Join(root, name), cloneIn(state, i))
+				}
+			}
+			wantObjects := []string{filepath.Join(root, "c", ".git", "objects"), filepath.Join(root, "a", ".git", "objects")}
+			if got := p.Manifest.Repos[2].Objects; !reflect.DeepEqual(got, wantObjects) {
+				t.Errorf("c's objects = %q, want %q", got, wantObjects)
+			}
+			alt, err := os.ReadFile(filepath.Join(cloneIn(state, 2), ".git", "objects", "info", "alternates"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := string(alt), ObjectsMount+"/2\n"+ObjectsMount+"/0\n"; got != want {
+				t.Errorf("c's alternates = %q, want %q", got, want)
+			}
+			if m, err := ReadManifest(state); err != nil || !reflect.DeepEqual(m, p.Manifest) {
+				t.Errorf("the manifest is %+v (%v), want %+v", m, err, p.Manifest)
+			}
+		})
+	}
+}
+
+// TestPrepareCloneCleansUpMadeClones is a failure in one repository's clone,
+// after others were made, some of them by other workers: every clone made is
+// removed, and each repository is unpinned. The failing clone copies an
+// untracked file that cannot be read, so MakeClone fails after its clone
+// directory exists. Root reads a file whatever its mode, so it is skipped as
+// root.
+func TestPrepareCloneCleansUpMadeClones(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file whatever its mode")
+	}
+	const box = "dax-app-12345678"
+	names := []string{"a", "b", "c", "d", "e"}
+	for _, tc := range []struct {
+		name string
+		bad  int // the index in names of the repository whose clone fails
+	}{
+		{name: "the last repository fails", bad: 4},
+		{name: "a middle repository fails", bad: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gitEnv(t)
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var repos []string
+			for _, name := range names {
+				repo := filepath.Join(root, name)
+				newRepo(t, repo)
+				repos = append(repos, repo)
+			}
+			unreadable := filepath.Join(repos[tc.bad], "untracked.txt")
+			writeFile(t, repos[tc.bad], "untracked.txt", "x")
+			if err := os.Chmod(unreadable, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(unreadable, 0o644) })
+
+			state := filepath.Join(t.TempDir(), "state")
+			f := &fake{answers: map[string][]answer{"info": {{out: rootful}}}}
+			_, err = (&Client{Runner: f}).PrepareClone(context.Background(), box, root, state, "img", nil)
+			if err == nil || !strings.Contains(err.Error(), "clone of "+repos[tc.bad]+":") {
+				t.Fatalf("PrepareClone error = %v, want the clone of %s", err, repos[tc.bad])
+			}
+			if _, err := os.Stat(filepath.Join(state, "clones")); !os.IsNotExist(err) {
+				t.Errorf("the clones are left behind: %v", err)
+			}
+			for _, repo := range repos {
+				if refs := gitRun(t, repo, "for-each-ref", "refs/dax/"+box+"/"); refs != "" {
+					t.Errorf("%s is left pinned: %s", repo, refs)
+				}
+			}
+		})
+	}
+}
+
+// TestPrepareCloneTimesEachPhase is a prepare with Timing set: each phase is
+// told once, in the order the prepare runs them, for a project that is a
+// repository and for a folder of them.
+func TestPrepareCloneTimesEachPhase(t *testing.T) {
+	want := []string{"prepare-walk", "prepare-clones", "prepare-ignored", "prepare-mounts"}
+	for _, tc := range []struct {
+		name  string
+		build func(t *testing.T) string // makes the project and returns its directory
+	}{
+		{
+			name: "a project that is a repository",
+			build: func(t *testing.T) string {
+				top, _ := cloneProject(t)
+				return top
+			},
+		},
+		{
+			name: "a parent folder of repositories",
+			build: func(t *testing.T) string {
+				gitEnv(t)
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				newRepo(t, filepath.Join(root, "a"))
+				newRepo(t, filepath.Join(root, "b"))
+				return root
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tc.build(t)
+			f := &fake{answers: map[string][]answer{"info": {{out: rootful}}}}
+			c := &Client{Runner: f}
+			var phases []string
+			c.Timing = func(phase string, d time.Duration) {
+				if d < 0 {
+					t.Errorf("phase %s took %v, want no negative time", phase, d)
+				}
+				phases = append(phases, phase)
+			}
+			state := filepath.Join(t.TempDir(), "state")
+			if _, err := c.PrepareClone(context.Background(), "dax-app-12345678", dir, state, "img", nil); err != nil {
+				t.Fatalf("PrepareClone: %v", err)
+			}
+			if !slices.Equal(phases, want) {
+				t.Errorf("phases = %q, want %q", phases, want)
+			}
+		})
+	}
 }
