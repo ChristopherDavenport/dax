@@ -81,6 +81,104 @@ func TestUnitRunArgs(t *testing.T) {
 	}
 }
 
+// A unit with a clone box's mounts mounts them as the box does, and starts
+// in the box's workdir: ro as the caller made them (read-only), rw as they
+// are. A unit with no project mounts nothing, even with mounts given.
+func TestUnitRunArgsClone(t *testing.T) {
+	rw := []Mount{
+		{Source: "/state/box/clones/0", Target: "/home/me/src/app"},
+		{Source: "/home/me/src/app/.git/objects", Target: ObjectsMount + "/0", ReadOnly: true},
+		{Volume: true, Source: "dax-app-12345678-ov-0", Target: "/home/me/src/app/node_modules"},
+	}
+	ro := []Mount{
+		{Source: "/state/box/clones/0", Target: "/home/me/src/app", ReadOnly: true},
+		{Source: "/home/me/src/app/.git/objects", Target: ObjectsMount + "/0", ReadOnly: true},
+		{Volume: true, Source: "dax-app-12345678-ov-0", Target: "/home/me/src/app/node_modules", ReadOnly: true},
+	}
+	for _, tc := range []struct {
+		name    string
+		files   Files
+		mounts  []Mount
+		workdir string
+		want    []string
+		not     []string
+	}{
+		{
+			name: "ro: every bind :ro, every volume readonly, no project bind", files: Files{Project: FilesRO}, mounts: ro, workdir: "/home/me/src/app/sub",
+			want: []string{"-v /state/box/clones/0:/home/me/src/app:ro -v /home/me/src/app/.git/objects:/dax/objects/0:ro --mount type=volume,src=dax-app-12345678-ov-0,dst=/home/me/src/app/node_modules,readonly -w /home/me/src/app/sub"},
+			not:  []string{"-v /home/me/src/app:/home/me/src/app", "/state/box/clones/0:/home/me/src/app -"},
+		},
+		{
+			name: "rw: the mounts as given", files: Files{Project: FilesRW}, mounts: rw, workdir: "/home/me/src/app/sub",
+			want: []string{"-v /state/box/clones/0:/home/me/src/app -v /home/me/src/app/.git/objects:/dax/objects/0:ro --mount type=volume,src=dax-app-12345678-ov-0,dst=/home/me/src/app/node_modules -w /home/me/src/app/sub"},
+			not:  []string{"-v /home/me/src/app:/home/me/src/app", "node_modules,readonly"},
+		},
+		{
+			name: "rw with no workdir: the project's directory", files: Files{Project: FilesRW}, mounts: rw,
+			want: []string{"-w /home/me/src/app"},
+			not:  []string{"-w /home/me/src/app/sub"},
+		},
+		{
+			name: "no project: nothing mounted, no workdir", mounts: rw, workdir: "/home/me/src/app/sub",
+			not: []string{"/state/box/clones/0", "dax-app-12345678-ov-0", "-w /home/me/src/app", "-v /home/me/src/app:"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := testUnitSpec(t)
+			spec.Files, spec.Mounts, spec.Workdir = tc.files, tc.mounts, tc.workdir
+			joined := strings.Join(UnitRunArgs(spec, "172.31.0.2", ""), " ")
+			for _, want := range tc.want {
+				if !strings.Contains(joined, want) {
+					t.Errorf("unit args lack %q:\n%s", want, joined)
+				}
+			}
+			for _, not := range tc.not {
+				if strings.Contains(joined, not) {
+					t.Errorf("unit args hold %q:\n%s", not, joined)
+				}
+			}
+		})
+	}
+}
+
+// A unit's label covers its mounts and workdir only when it has mounts:
+// a unit made without them keeps the label it had (pinned here as it was
+// before mounts), and each change of a mount or the workdir is another
+// container.
+func TestUnitSpecLabelMounts(t *testing.T) {
+	base := testUnitSpec(t)
+	if got := unitSpecLabel(base); got != "19f570456cd9af4a" {
+		t.Errorf("unitSpecLabel(testUnitSpec) = %s, want the label a unit made before mounts has", got)
+	}
+	empty := base
+	empty.Mounts = []Mount{}
+	if unitSpecLabel(empty) != unitSpecLabel(base) {
+		t.Error("an empty mount list changed the unit's label")
+	}
+	mount := Mount{Source: "/s/clones/0", Target: base.Dir}
+	with := func(m ...Mount) Spec {
+		s := base
+		s.Mounts = m
+		return s
+	}
+	for name, s := range map[string]Spec{
+		"a mount":   with(mount),
+		"a source":  with(Mount{Source: "/s/clones/1", Target: base.Dir}),
+		"a target":  with(Mount{Source: "/s/clones/0", Target: "/elsewhere"}),
+		"read-only": with(Mount{Source: "/s/clones/0", Target: base.Dir, ReadOnly: true}),
+		"a volume":  with(Mount{Volume: true, Source: "/s/clones/0", Target: base.Dir}),
+	} {
+		if unitSpecLabel(s) == unitSpecLabel(base) {
+			t.Errorf("%s did not change the unit's label", name)
+		}
+	}
+	workdir := with(mount)
+	workdir.Workdir = base.Dir + "/sub"
+	if unitSpecLabel(workdir) == unitSpecLabel(with(mount)) {
+		t.Error("the workdir did not change the unit's label")
+	}
+}
+
 func TestRunArgsState(t *testing.T) {
 	spec := testSpec(t)
 	if j := strings.Join(RunArgs(spec, "b", "172.30.0.2", "/data/box"), " "); strings.Contains(j, StatePath) {

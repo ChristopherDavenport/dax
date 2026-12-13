@@ -7,6 +7,14 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: an MCP unit of a clone box mounts the box's clones and overlays,
+  read-only for `files.project` `"ro"`, so the unit and the workspace see
+  one tree.
+- Added: a clone box's notes (overlays left out, files not copied, the
+  branch a resume starts from) are in the box host's answer.
+- Added: a box host resumes a clone from a box branch the session names
+  with `resume`; a branch since deleted or merged starts from HEAD, with a
+  note in the answer.
 - Added: a clone box's finish brings its work back: uncommitted work is
   committed, and each new or moved branch comes back to your repository as
   `dax/<id>/<branch>`, fetched from a bundle a throwaway container with no

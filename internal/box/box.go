@@ -185,6 +185,11 @@ type Box struct {
 	// Project is the name --project gives the box, as Spec.Project; empty
 	// is Name.
 	Project string
+	// Mounts and Workdir are the box's, as its Spec: a clone box's clones
+	// and overlays, and where it starts. An MCP unit of the box mounts the
+	// same (see UnitRunArgs).
+	Mounts  []Mount
+	Workdir string
 	Guard   string
 	// Image is the digest of the image the box's container runs
 	// (sha256:...), and ID the container's ID, as docker reports them
@@ -435,7 +440,7 @@ func (c *Client) stateDir(name string) (string, error) {
 // binary and an executor of another version may not speak this
 // session's protocol.
 func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
-	b := Box{Name: spec.Name, Dir: spec.Dir, Project: spec.Project}
+	b := Box{Name: spec.Name, Dir: spec.Dir, Project: spec.Project, Mounts: spec.Mounts, Workdir: spec.Workdir}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return b, fmt.Errorf("box: %w", err)
@@ -1001,7 +1006,8 @@ func stateArgs(spec Spec, stateDir string) []string {
 
 // UnitRunArgs are docker's arguments that make an MCP unit's
 // container: hardened as the box is, its own image, the project at its
-// own path only when the unit has it (ro or rw), its state directory,
+// own path only when the unit has it (ro or rw), or for a unit of a clone
+// box the box's mounts instead (see unitSpec), its state directory,
 // its secrets named and valued in docker's own environment alone, its
 // own internal network with its sidecar at proxyIP, and no dax. Its
 // process does nothing but keep it up; the unit's server runs in it by
@@ -1035,11 +1041,19 @@ func UnitRunArgs(spec Spec, proxyIP, stateDir string) []string {
 		"--pids-limit", strconv.FormatInt(spec.Pids, 10),
 		"--network", NetworkName(spec.Name),
 	}
-	switch spec.Files.Project {
-	case FilesRO:
-		args = append(args, "-v", spec.Dir+":"+spec.Dir+":ro", "-w", spec.Dir)
-	case FilesRW:
-		args = append(args, "-v", spec.Dir+":"+spec.Dir, "-w", spec.Dir)
+	if len(spec.Mounts) > 0 && spec.Files.Project != "" {
+		// A clone box's unit mounts what the box mounts (its clones and
+		// overlays, read-only when the unit is ro), so the unit and the box
+		// see one tree; it starts where the box does.
+		args = append(args, mountArgs(spec.Mounts)...)
+		args = append(args, "-w", spec.workdir())
+	} else {
+		switch spec.Files.Project {
+		case FilesRO:
+			args = append(args, "-v", spec.Dir+":"+spec.Dir+":ro", "-w", spec.Dir)
+		case FilesRW:
+			args = append(args, "-v", spec.Dir+":"+spec.Dir, "-w", spec.Dir)
+		}
 	}
 	args = append(args, stateArgs(spec, stateDir)...)
 	for _, name := range sortedNames(spec.Secrets) {
@@ -1347,10 +1361,21 @@ func specLabel(s Spec) string {
 
 // unitSpecLabel is a hash of what an MCP unit's container was made
 // from: its declaration (its secrets by reference, never by value), the
-// project it mounts and its user.
+// project it mounts, its user and, for a unit of a clone box, the mounts
+// and workdir it has.
 func unitSpecLabel(s Spec) string {
 	h := sha256.New()
-	for _, v := range []string{s.Of, s.Unit, s.Decl, s.Dir, s.Image, strconv.Itoa(s.UID), strconv.Itoa(s.GID)} {
+	words := []string{s.Of, s.Unit, s.Decl, s.Dir, s.Image, strconv.Itoa(s.UID), strconv.Itoa(s.GID)}
+	if len(s.Mounts) > 0 {
+		// Likewise only with mounts, as specLabel's: a unit of a clone box
+		// is another container for each mount and its workdir, and a unit
+		// made without them keeps its label.
+		words = append(words, "mounts", s.workdir())
+		for _, m := range s.Mounts {
+			words = append(words, strconv.FormatBool(m.Volume), m.Source, m.Target, strconv.FormatBool(m.ReadOnly))
+		}
+	}
+	for _, v := range words {
 		h.Write([]byte(v))
 		h.Write([]byte{0})
 	}

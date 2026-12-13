@@ -374,6 +374,9 @@ func commandOf(r box.Resolved, name string) []string {
 
 // unitSpec is the container of r's MCP unit u, of box b: its sidecar
 // runs this dax in the workspace's image, which has the glibc it needs.
+// A unit whose project is ro or rw mounts what b mounts (a clone box's
+// clones and overlays), read-only when the unit is ro; one with none
+// mounts nothing.
 func unitSpec(b box.Box, r box.Resolved, u box.Settings) (box.Spec, error) {
 	bin, err := box.Self()
 	if err != nil {
@@ -385,13 +388,25 @@ func unitSpec(b box.Box, r box.Resolved, u box.Settings) (box.Spec, error) {
 	if project == "" {
 		project = b.Name
 	}
-	return box.Spec{
+	s := box.Spec{
 		Name: box.UnitName(b.Name, u.Unit), Of: b.Name, Unit: u.Unit, Dir: b.Dir, StateKey: box.UnitName(project, u.Unit),
 		Image: u.Image, Build: u.Build, Runtime: u.Runtime, Memory: u.Memory, CPUs: u.CPUs, Pids: u.Pids,
 		Files: u.Files, Secrets: u.Secrets, Decl: u.Decl,
 		Binary: bin, UID: os.Getuid(), GID: os.Getgid(),
 		Rules: u.Rules, SidecarImage: r.Workspace.Image,
-	}, nil
+	}
+	if len(b.Mounts) > 0 && (u.Files.Project == box.FilesRO || u.Files.Project == box.FilesRW) {
+		s.Mounts, s.Workdir = b.Mounts, b.Workdir
+		if u.Files.Project == box.FilesRO {
+			// A copy, so the box's own mounts are not changed.
+			s.Mounts = make([]box.Mount, len(b.Mounts))
+			for i, m := range b.Mounts {
+				m.ReadOnly = true
+				s.Mounts[i] = m
+			}
+		}
+	}
+	return s, nil
 }
 
 // loadHostConfig is the box host config at path, or at its default
