@@ -36,8 +36,11 @@ const boxKeepAlive = 15 * time.Second
 // boxNS is the record namespace a box's finish result is annotated under.
 const boxNS = "dax.box"
 
-// maxBoxLine is the most bytes a box host's answer to a finish may take.
-const maxBoxLine = 1 << 20
+// maxBoxLine is the most bytes a box host's answer may take. A prepared
+// fetch answers with each manifest's diff (up to 100 lines of 8 KiB), and a
+// run answers with the download's output (up to 64 KiB) and the files brought
+// back, so a MiB is too little for one answer.
+const maxBoxLine = 4 << 20
 
 // Executor is `dax execute` running elsewhere, connected: the
 // extensions' tools served from a container or another host, where
@@ -305,20 +308,30 @@ func (e *Executor) finishBox(ctx context.Context) (json.RawMessage, error) {
 // answer that is an error, a stream that closed with no answer and a
 // line over maxBoxLine are errors.
 func finishOver(w io.WriteCloser, r io.Reader, attach json.RawMessage) (json.RawMessage, error) {
+	return requestOver(w, r, box.MethodFinish, attach)
+}
+
+// requestOver writes a box host's request method, with params, to w, reads
+// its one answer line from r, and closes w, which ends the box host. It
+// returns the answer's result as JSON; an answer that is an error, a
+// stream that closed with no answer and a line over maxBoxLine are errors,
+// which name the request (a finish is "finish", any other its method).
+func requestOver(w io.WriteCloser, r io.Reader, method string, params json.RawMessage) (json.RawMessage, error) {
 	defer w.Close()
+	name := requestName(method)
 	req, err := json.Marshal(struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      int             `json:"id"`
 		Method  string          `json:"method"`
 		Params  json.RawMessage `json:"params"`
-	}{"2.0", 1, box.MethodFinish, attach})
+	}{"2.0", 1, method, params})
 	if err != nil {
 		return nil, err
 	}
 	if _, err := w.Write(append(req, '\n')); err != nil {
-		return nil, fmt.Errorf("box: sending the finish request: %w", err)
+		return nil, fmt.Errorf("box: sending the %s request: %w", name, err)
 	}
-	line, err := readBoxLine(bufio.NewReader(r))
+	line, err := readBoxLine(bufio.NewReader(r), name)
 	if err != nil {
 		return nil, err
 	}
@@ -329,27 +342,36 @@ func finishOver(w io.WriteCloser, r io.Reader, attach json.RawMessage) (json.Raw
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(line, &a); err != nil {
-		return nil, fmt.Errorf("box: the box host's answer to finishing is not JSON-RPC: %w", err)
+		return nil, fmt.Errorf("box: the box host's answer to the %s request is not JSON-RPC: %w", name, err)
 	}
 	if a.Error != nil {
-		return nil, fmt.Errorf("box: finishing the box: %s", a.Error.Message)
+		return nil, fmt.Errorf("box: the %s request failed: %s", name, a.Error.Message)
 	}
 	if len(a.Result) == 0 {
-		return nil, errors.New("box: the box host's answer to finishing has no result")
+		return nil, fmt.Errorf("box: the box host's answer to the %s request has no result", name)
 	}
 	return a.Result, nil
 }
 
+// requestName is a box host request's method in its error texts: a finish
+// is "finish", and any other request is named by its method.
+func requestName(method string) string {
+	if method == box.MethodFinish {
+		return "finish"
+	}
+	return method
+}
+
 // readBoxLine reads one line from br, without its newline, of at most
 // maxBoxLine bytes. A stream that ends with no line is an answer that
-// never came.
-func readBoxLine(br *bufio.Reader) ([]byte, error) {
+// never came; name says which request it was, for the errors.
+func readBoxLine(br *bufio.Reader, name string) ([]byte, error) {
 	var line []byte
 	for {
 		part, err := br.ReadSlice('\n')
 		line = append(line, part...)
 		if len(line) > maxBoxLine {
-			return nil, fmt.Errorf("box: the box host's answer to finishing is over %d bytes", maxBoxLine)
+			return nil, fmt.Errorf("box: the box host's answer to the %s request is over %d bytes", name, maxBoxLine)
 		}
 		switch {
 		case err == nil:
@@ -357,13 +379,129 @@ func readBoxLine(br *bufio.Reader) ([]byte, error) {
 		case errors.Is(err, bufio.ErrBufferFull):
 		case errors.Is(err, io.EOF):
 			if len(bytes.TrimSpace(line)) == 0 {
-				return nil, errors.New("box: the box host closed without answering the finish request")
+				return nil, fmt.Errorf("box: the box host closed without answering the %s request", name)
 			}
 			return bytes.TrimSpace(line), nil
 		default:
-			return nil, fmt.Errorf("box: reading the box host's answer to finishing: %w", err)
+			return nil, fmt.Errorf("box: reading the box host's answer to the %s request: %w", name, err)
 		}
 	}
+}
+
+// fetchReady is the error a box request needs cleared before the box host is
+// started: the executor's attachment, which exists only for a process box made
+// for this dax run, and the box host's command, which a URL executor lacks.
+func fetchReady(attach json.RawMessage, argv []string) error {
+	if attach == nil {
+		return errors.New("box: box_fetch needs a box made for this dax run (a process box)")
+	}
+	if len(argv) == 0 {
+		return errors.New("box: box_fetch needs the box host's command, which a URL executor does not have")
+	}
+	return nil
+}
+
+// boxRequest sends the box host a request method with params for the process
+// box the executor is in, and returns the answer's result. Unlike the finish
+// it is not once, and it does not stop the redial: a run has many fetches, and
+// the executor stays usable after each.
+func (e *Executor) boxRequest(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if err := fetchReady(e.r.Attach(), e.argv); err != nil {
+		return nil, err
+	}
+	p, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, e.argv[0], e.argv[1:]...)
+	cmd.Env = e.env
+	cmd.Stderr = render.CleanWriter(warnings{})
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("box: %w", err)
+	}
+	res, err := requestOver(stdin, stdout, method, p)
+	if werr := cmd.Wait(); werr != nil && err == nil {
+		return res, fmt.Errorf("box: the box host: %w", werr)
+	}
+	return res, err
+}
+
+// boxFetchParams is the box and token of the executor's process box, as a
+// fetch request's params carry them.
+func (e *Executor) boxFetchParams() (box.FetchParams, error) {
+	raw := e.r.Attach()
+	if err := fetchReady(raw, e.argv); err != nil {
+		return box.FetchParams{}, err
+	}
+	var a box.Attachment
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return box.FetchParams{}, fmt.Errorf("box: the box's attachment: %w", err)
+	}
+	return box.FetchParams{Box: a.Box, Token: a.Token}, nil
+}
+
+// CanFetch reports whether box_fetch can reach the box the executor is in: a
+// process box made for this dax run, with the box host's command.
+func (e *Executor) CanFetch() bool { return fetchReady(e.r.Attach(), e.argv) == nil }
+
+// FetchPrepare asks the box host to prepare req for the process box the
+// executor is in: it copies the manifests and diffs them, and returns the
+// question the person is asked, under the id a run or a drop names.
+func (e *Executor) FetchPrepare(ctx context.Context, req box.FetchRequest) (box.FetchPrepared, error) {
+	p, err := e.boxFetchParams()
+	if err != nil {
+		return box.FetchPrepared{}, err
+	}
+	p.Request = &req
+	res, err := e.boxRequest(ctx, box.MethodFetchPrepare, p)
+	if err != nil {
+		return box.FetchPrepared{}, err
+	}
+	var out box.FetchPrepared
+	if err := json.Unmarshal(res, &out); err != nil {
+		return box.FetchPrepared{}, fmt.Errorf("box: the box host's prepared fetch: %w", err)
+	}
+	return out, nil
+}
+
+// FetchRun asks the box host to run the prepared fetch id once: the download,
+// then the bring-back and the ingest when every command ran. Its outcome is
+// returned whether or not the download failed.
+func (e *Executor) FetchRun(ctx context.Context, id string) (box.FetchOutcome, error) {
+	p, err := e.boxFetchParams()
+	if err != nil {
+		return box.FetchOutcome{}, err
+	}
+	p.ID = id
+	res, err := e.boxRequest(ctx, box.MethodFetchRun, p)
+	if err != nil {
+		return box.FetchOutcome{}, err
+	}
+	var out box.FetchOutcome
+	if err := json.Unmarshal(res, &out); err != nil {
+		return box.FetchOutcome{}, fmt.Errorf("box: the box host's fetch outcome: %w", err)
+	}
+	return out, nil
+}
+
+// FetchDrop asks the box host to drop the prepared fetch id, which a run that
+// did not happen leaves prepared. A fetch that is gone is no error.
+func (e *Executor) FetchDrop(ctx context.Context, id string) error {
+	p, err := e.boxFetchParams()
+	if err != nil {
+		return err
+	}
+	p.ID = id
+	_, err = e.boxRequest(ctx, box.MethodFetchDrop, p)
+	return err
 }
 
 // RecordBox annotates the session's record with a process box's finish

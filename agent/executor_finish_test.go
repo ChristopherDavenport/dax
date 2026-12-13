@@ -32,7 +32,7 @@ func TestAFinishGetsTheBoxHostsAnswerOrItsError(t *testing.T) {
 		{"an error answer is an error with its message", `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"box dax-app-1f2e is not a process box"}}` + "\n", false, "", "is not a process box"},
 		{"an answer with no result is an error", `{"jsonrpc":"2.0","id":1}` + "\n", false, "", "has no result"},
 		{"a stream closed with no answer is an error", "", true, "", "closed without answering"},
-		{"a line over a MiB is an error", strings.Repeat("x", maxBoxLine+1) + "\n", false, "", "is over"},
+		{"a line over maxBoxLine is an error", strings.Repeat("x", maxBoxLine+1) + "\n", false, "", "is over"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reqR, reqW := io.Pipe()
