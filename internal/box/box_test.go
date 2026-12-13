@@ -67,6 +67,9 @@ func verb(args []string) string {
 		return "run wipe"
 	case args[0] == "network" && has(EgressNetwork):
 		return "network " + args[1] + " egress"
+	case args[0] == "network" && args[1] == "inspect" && slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "gateway_mode_ipv4") }):
+		// A network's gateway option, told apart from its subnet.
+		return "network inspect gateway"
 	case args[0] == "network":
 		return "network " + args[1]
 	case args[0] == "exec" && has("--check"):
@@ -84,13 +87,22 @@ func (f *fake) Docker(_ context.Context, args ...string) ([]byte, error) {
 	v := verb(args)
 	q := f.answers[v]
 	if len(q) == 0 {
-		return nil, nil
+		return f.defaultAnswer(v), nil
 	}
 	a := q[0]
 	if len(q) > 1 {
 		f.answers[v] = q[1:]
 	}
 	return []byte(a.out), a.err
+}
+
+// Unless a test answers it, a network's gateway option is isolated, as a
+// docker 28 reports it for a network the box made.
+func (f *fake) defaultAnswer(v string) []byte {
+	if v == "network inspect gateway" {
+		return []byte("isolated\n")
+	}
+	return nil
 }
 
 // DockerCall is Docker, with the call's environment and input kept.
@@ -105,10 +117,15 @@ func (f *fake) DockerCall(ctx context.Context, c Call) ([]byte, error) {
 	return f.Docker(ctx, c.Args...)
 }
 
-// verbs is each call's verb.
+// verbs is each call's verb, except the gateway check of a network, which
+// the tests that need it look for in calls: it follows every network the
+// box reuses or makes, so the lists of the other paths leave it out.
 func (f *fake) verbs() []string {
 	var v []string
 	for _, c := range f.calls {
+		if verb(c) == "network inspect gateway" {
+			continue
+		}
 		v = append(v, verb(c))
 	}
 	return v
@@ -454,7 +471,7 @@ func TestEnsure(t *testing.T) {
 		{
 			name:    "dax changed: box and sidecar made again with a warning",
 			answers: map[string][]answer{"ps": {row("running", same, "old"), row("running", same, bin)}, "network inspect": {subnet}},
-			verbs:   append([]string{"ps", "rm", "rm proxy", "network inspect"}, made...),
+			verbs:   append([]string{"ps", "rm", "rm proxy", "network rm", "network inspect"}, made...),
 			warned:  true,
 			ip:      "172.30.0.2",
 		},

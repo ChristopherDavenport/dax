@@ -623,12 +623,20 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 				return err
 			}
 		}
+		// The network goes too: a box made before the gateway was checked keeps
+		// its gateway on the network it was made with, and create would reuse it.
+		if err := c.removeNetwork(ctx, NetworkName(spec.Name)); err != nil {
+			return err
+		}
 		return c.create(ctx, spec, bin)
 	case have.state != "running":
 		var ip string
 		if !spec.offline() {
 			var err error
 			if ip, err = c.proxyIP(ctx, spec.Name); err != nil {
+				return err
+			}
+			if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Name); err != nil {
 				return err
 			}
 			if err := c.upSidecar(ctx, spec, bin, ip); err != nil {
@@ -644,7 +652,12 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 		// No sidecar to have stopped: its box is as it was made.
 		return nil
 	}
-	// Running: its sidecar may have stopped, or been removed, on its own.
+	// Running, on a network that must be isolated as a new box's is: one made
+	// before dax checked the gateway reaches this machine's services.
+	if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Name); err != nil {
+		return err
+	}
+	// Its sidecar may have stopped, or been removed, on its own.
 	state, sbin, err := c.sidecar(ctx, spec.Name)
 	if err != nil {
 		return err
@@ -1240,6 +1253,9 @@ func (c *Client) egressNetwork(ctx context.Context) error {
 // gives the address its sidecar has on it.
 func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
 	if ip, err := c.proxyIP(ctx, name); err == nil {
+		if err := c.checkIsolated(ctx, NetworkName(name), name); err != nil {
+			return "", err
+		}
 		return ip, nil
 	}
 	labels := []string{"--label", Label + "=1", "--label", labelOwner + "=" + name}
@@ -1256,7 +1272,9 @@ func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
 // services; its containers reach each other, and the sidecar the internet
 // through the egress network. docker gives a fixed address only on a
 // network made with a subnet, so the network is made once to learn a
-// subnet docker has free, and again with it.
+// subnet docker has free, and again with it. The made network's gateway
+// option is then checked: a docker that ignores the option gives the network
+// a gateway, and the network is removed rather than used.
 func (c *Client) internalNetwork(ctx context.Context, nw string, labels []string) (string, error) {
 	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "-o", isolatedGateway}, labels...), nw)...); err != nil {
 		return "", err
@@ -1271,7 +1289,53 @@ func (c *Client) internalNetwork(ctx context.Context, nw string, labels []string
 	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "-o", isolatedGateway, "--subnet", subnet.String()}, labels...), nw)...); err != nil {
 		return "", err
 	}
+	ok, err := c.isolatedNetwork(ctx, nw)
+	if err == nil && !ok {
+		err = fmt.Errorf("box: network %s: this docker did not isolate its gateway (Docker 28 or newer is needed); a box's network would reach this machine's services", nw)
+	}
+	if err != nil {
+		if _, rmErr := c.Runner.Docker(ctx, "network", "rm", nw); rmErr != nil {
+			err = errors.Join(err, rmErr)
+		}
+		return "", err
+	}
 	return sidecarIP(subnet)
+}
+
+// isolatedNetwork reports whether network nw has the gateway option the box
+// needs (isolatedGateway's value): an answer of any other value, empty
+// included, is not isolated.
+func (c *Client) isolatedNetwork(ctx context.Context, nw string) (bool, error) {
+	out, err := c.Runner.Docker(ctx, "network", "inspect", "-f", `{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}}`, nw)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == "isolated", nil
+}
+
+// checkIsolated is an error unless network nw, the box's, is isolated. A
+// network made before the option was checked, or by a docker that ignores
+// it, keeps a gateway on this machine, and a box whose network is there
+// cannot have it swapped under it: the person removes the box and starts
+// again.
+func (c *Client) checkIsolated(ctx context.Context, nw, box string) error {
+	ok, err := c.isolatedNetwork(ctx, nw)
+	if err != nil {
+		return fmt.Errorf("box %s: network %s: %w", box, nw, err)
+	}
+	if !ok {
+		return fmt.Errorf("box %s: network %s does not isolate its gateway (it was made before dax checked that, or by a docker that ignores the option), so a box on it would reach this machine's services; run `dax box down %s` and start again", box, nw, box)
+	}
+	return nil
+}
+
+// removeNetwork removes network nw when it is there: one that is gone is no
+// error.
+func (c *Client) removeNetwork(ctx context.Context, nw string) error {
+	if _, err := c.Runner.Docker(ctx, "network", "rm", nw); err != nil && !strings.Contains(err.Error(), "not found") && !strings.Contains(err.Error(), "No such network") {
+		return err
+	}
+	return nil
 }
 
 // proxyIP is the address box name's sidecar has on the box's network,
