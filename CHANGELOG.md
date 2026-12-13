@@ -5,6 +5,17 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Dependencies: agentconsole v0.0.39. A long session no longer slows
+  typing, the spinner of a running tool or scrolling: a key no longer
+  lays the conversation out again, settled rows keep their drawn blocks
+  between layouts, and the conversation is paged by a viewport that
+  measures only the lines on screen (at 800 turns a key went from
+  267 ms to 0.06 ms, a spinner tick or a streamed delta from 267 ms to
+  13 ms). The input grows with what is typed to a third of the screen,
+  5 to 15 rows, where it stopped at 5 (#284).
+
 ## v0.0.74 - 2026-12-12
 
 - Fixed: `/model <entry>` and the served `model` command sent the
