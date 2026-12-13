@@ -64,6 +64,12 @@ const (
 	// labelGuard is a hash of the box's git guard, "none" without one,
 	// so a refusal can say the guard is what differs.
 	labelGuard = "dax.box.guard"
+	// labelLifetime is the box's lifetime, kept or process; labelID and
+	// labelProject are a process box's per-run id and its project's name,
+	// which `dax box down` and `status` find its project's boxes by.
+	labelLifetime = "dax.box.lifetime"
+	labelID       = "dax.box.id"
+	labelProject  = "dax.box.project"
 )
 
 // Binary is where the box's dax is mounted.
@@ -140,13 +146,32 @@ type Spec struct {
 	Guard       bool
 	GuardState  string
 	GuardMounts []string
+	// Project is the project's name, NameFor(Dir), which is the box's name
+	// for a kept box and not for a process box, whose name has the ID. It
+	// is what HostedCommand names the project by (--project), and what
+	// `dax box down` and `status` find a project's boxes by.
+	Project string
+	// Lifetime is LifetimeKept or LifetimeProcess; "" is kept. A process
+	// box is made for one `dax box serve` run, and with no internet it has
+	// no network at all (offline).
+	Lifetime string
+	// ID is a process box's per-run id, eight hex digits, in its name and
+	// its labels; empty for a kept box.
+	ID string
+	// StateKey, when set, is the name a unit's state directory is kept
+	// under in place of Name, so a process box's units keep their state
+	// across runs: the project's, not the container's.
+	StateKey string
 }
 
 // Box is a running box. Guard is its git guard's state when one was
 // asked for (GuardOn, GuardNotRepo), "" otherwise.
 type Box struct {
 	Name, Dir string
-	Guard     string
+	// Project is the name --project gives the box, as Spec.Project; empty
+	// is Name.
+	Project string
+	Guard   string
 	// Image is the digest of the image the box's container runs
 	// (sha256:...), and ID the container's ID, as docker reports them
 	// once the box is up; empty when docker did not say.
@@ -159,7 +184,8 @@ type Box struct {
 // container): the workspace's kind container, its ref the digest of
 // the image the box runs, its instance the container's ID, its host
 // host, the box host's machine, its root the project's directory, and
-// the box's name as the project's identity (--project), which dax
+// the project's name as the project's identity (--project, Project, or
+// the box's name when it has none), which dax
 // sessions list and memory go by and a rebuild does not change. A box
 // whose image digest and container docker did not report has none: dax
 // execute refuses a container named by anything but its image's
@@ -168,7 +194,11 @@ func (b Box) HostedCommand(host string) ([]string, error) {
 	if b.Image == "" || b.ID == "" {
 		return nil, fmt.Errorf("docker did not report box %s's image digest and container ID, which its executor names (agentworkspace RFC 0001 §12); see docker container inspect %s", b.Name, b.Name)
 	}
-	argv := []string{"docker", "exec", "-i", b.Name, Binary, "execute", "--root", b.Dir, "--kind", "container", "--ref", b.Image, "--instance", b.ID, "--project", b.Name}
+	project := b.Project
+	if project == "" {
+		project = b.Name
+	}
+	argv := []string{"docker", "exec", "-i", b.Name, Binary, "execute", "--root", b.Dir, "--kind", "container", "--ref", b.Image, "--instance", b.ID, "--project", project}
 	if host != "" {
 		argv = append(argv, "--host", host)
 	}
@@ -354,6 +384,15 @@ func (c *Client) dataDir(name string) (string, error) {
 	return filepath.Join(root, name), nil
 }
 
+// stateKey is the name the spec's state directory is kept under: its
+// StateKey, else its container's name.
+func (s Spec) stateKey() string {
+	if s.StateKey != "" {
+		return s.StateKey
+	}
+	return s.Name
+}
+
 // stateDir is the directory that holds box name's rules file.
 func (c *Client) stateDir(name string) (string, error) {
 	root := c.StateDir
@@ -375,7 +414,7 @@ func (c *Client) stateDir(name string) (string, error) {
 // binary and an executor of another version may not speak this
 // session's protocol.
 func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
-	b := Box{Name: spec.Name, Dir: spec.Dir}
+	b := Box{Name: spec.Name, Dir: spec.Dir, Project: spec.Project}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return b, fmt.Errorf("box: %w", err)
@@ -457,7 +496,7 @@ func (c *Client) prepare(ctx context.Context, spec *Spec) error {
 		}
 	}
 	if spec.Files.State != "" {
-		dir, err := c.dataDir(spec.Name)
+		dir, err := c.dataDir(spec.stateKey())
 		if err != nil {
 			return err
 		}
@@ -529,17 +568,24 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 		}
 		return c.create(ctx, spec, bin)
 	case have.state != "running":
-		ip, err := c.proxyIP(ctx, spec.Name)
-		if err != nil {
-			return err
-		}
-		if err := c.upSidecar(ctx, spec, bin, ip); err != nil {
-			return err
+		var ip string
+		if !spec.offline() {
+			var err error
+			if ip, err = c.proxyIP(ctx, spec.Name); err != nil {
+				return err
+			}
+			if err := c.upSidecar(ctx, spec, bin, ip); err != nil {
+				return err
+			}
 		}
 		if _, err := c.Runner.Docker(ctx, "start", spec.Name); err != nil {
 			return err
 		}
 		return c.check(ctx, spec, ip)
+	}
+	if spec.offline() {
+		// No sidecar to have stopped: its box is as it was made.
+		return nil
 	}
 	// Running: its sidecar may have stopped, or been removed, on its own.
 	state, sbin, err := c.sidecar(ctx, spec.Name)
@@ -637,13 +683,30 @@ func (c *Client) List(ctx context.Context) ([]Info, error) {
 	return all, nil
 }
 
+// Boxes are the names of project's boxes: its kept box, named for the
+// project, when it is there, and then each process box that carries the
+// project's name (labelProject).
+func (c *Client) Boxes(ctx context.Context, project string) ([]string, error) {
+	var names []string
+	if _, found, err := c.find(ctx, project); err != nil {
+		return nil, err
+	} else if found {
+		names = append(names, project)
+	}
+	out, err := c.Runner.Docker(ctx, "ps", "-a", "--filter", "label="+labelProject+"="+project, "--format", "{{.Names}}")
+	if err != nil {
+		return nil, err
+	}
+	return append(names, lines(out)...), nil
+}
+
 // Remove stops and removes the box name, its MCP units, and each one's
 // sidecar, network and rules; a container that is not a box is refused.
 // What a box left behind without itself (a sidecar, a network, a unit)
 // is removed too. The units' state directories (and the box's) are kept
 // unless state, since a unit's state, an index, outlives its container.
 func (c *Client) Remove(ctx context.Context, name string, state bool) error {
-	_, found, err := c.find(ctx, name)
+	have, found, err := c.find(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -652,11 +715,13 @@ func (c *Client) Remove(ctx context.Context, name string, state bool) error {
 		return err
 	}
 	left := false
+	var keys []string
 	for _, u := range units {
 		if u.Of != name {
 			continue
 		}
 		left = true
+		keys = append(keys, unitStateKey(have.project, u))
 		if _, err := c.removeContainer(ctx, u.Name, true); err != nil {
 			return err
 		}
@@ -666,14 +731,20 @@ func (c *Client) Remove(ctx context.Context, name string, state bool) error {
 		return err
 	}
 	if state {
-		// The box's and its units' state directories, those of units
-		// removed before too: each is named for its container, the box's
-		// name or that and a unit's.
-		dirs, err := c.dataDirs(name)
+		// The box's and its units' state directories: each named exactly,
+		// by the box's name and the units' keys, and those of units whose
+		// containers are gone too (orphanDirs).
+		dirs, err := c.dataDirs(append([]string{name}, keys...)...)
 		if err != nil {
 			return err
 		}
-		for _, d := range dirs {
+		orphans, err := c.orphanDirs(name)
+		if err != nil {
+			return err
+		}
+		all := append(dirs, orphans...)
+		slices.Sort(all)
+		for _, d := range slices.Compact(all) {
 			left = true
 			if err := os.RemoveAll(d); err != nil {
 				return fmt.Errorf("box: state of %s: %w", filepath.Base(d), err)
@@ -686,9 +757,41 @@ func (c *Client) Remove(ctx context.Context, name string, state bool) error {
 	return nil
 }
 
-// dataDirs are the state directories there are of box name: its own,
-// and its units', named for their containers (UnitName).
-func (c *Client) dataDirs(name string) ([]string, error) {
+// unitStateKey is the name unit u's state directory is kept under, for a
+// box of project (the project's, for a process box, whose container
+// name has its id; the container's name otherwise).
+func unitStateKey(project string, u Info) string {
+	if project != "" {
+		return UnitName(project, u.Unit)
+	}
+	return u.Name
+}
+
+// dataDirs are the state directories there are among names: each name
+// exactly, never by a prefix, so box dax-a-1 takes no dax-a-10's.
+func (c *Client) dataDirs(names ...string) ([]string, error) {
+	var dirs []string
+	for _, n := range names {
+		d, err := c.dataDir(n)
+		if err != nil {
+			return nil, err
+		}
+		switch _, err := os.Stat(d); {
+		case err == nil:
+			dirs = append(dirs, d)
+		case !os.IsNotExist(err):
+			return nil, fmt.Errorf("box: state: %w", err)
+		}
+	}
+	return dirs, nil
+}
+
+// orphanDirs are the state directories of box name's units whose
+// containers are gone (a box removed without its state, then --state):
+// named name-UNIT, the UNIT a unit name. A process box's id is eight
+// hex digits, which a unit's name may also be; such a directory is
+// never taken, so a live process box's own state is kept.
+func (c *Client) orphanDirs(name string) ([]string, error) {
 	own, err := c.dataDir(name)
 	if err != nil {
 		return nil, err
@@ -702,12 +805,17 @@ func (c *Client) dataDirs(name string) ([]string, error) {
 	}
 	var dirs []string
 	for _, e := range entries {
-		if n := e.Name(); e.IsDir() && (n == name || strings.HasPrefix(n, name+"-")) {
-			dirs = append(dirs, filepath.Join(filepath.Dir(own), n))
+		unit, ok := strings.CutPrefix(e.Name(), name+"-")
+		if !ok || !e.IsDir() || !unitName.MatchString(unit) || processID.MatchString(unit) {
+			continue
 		}
+		dirs = append(dirs, filepath.Join(filepath.Dir(own), e.Name()))
 	}
 	return dirs, nil
 }
+
+// processID is a process box's id as it is in a name.
+var processID = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
 // RunArgs are docker's arguments that make the box: no capabilities
 // and no way to gain any, a read-only root file system with memory for
@@ -730,6 +838,7 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 		"--label", labelUnit + "=" + spec.unit(),
 		"--label", labelFiles + "=" + Files{Project: FilesRW, State: spec.Files.State}.String(),
 		"--label", labelGuard + "=" + guardTag(spec),
+		"--label", labelLifetime + "=" + spec.lifetime(),
 		"--runtime", spec.Runtime,
 		"--user", strconv.Itoa(spec.UID) + ":" + strconv.Itoa(spec.GID),
 		"--cap-drop", "ALL",
@@ -741,21 +850,29 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 		// The Go image's GOPATH, /go, is on the read-only root: its
 		// module cache goes in the home with the build cache.
 		"-e", "GOPATH=" + Home + "/go",
-		"-e", "HTTP_PROXY=" + proxy, "-e", "HTTPS_PROXY=" + proxy,
-		"-e", "http_proxy=" + proxy, "-e", "https_proxy=" + proxy,
-		"-e", "NO_PROXY=localhost,127.0.0.1", "-e", "no_proxy=localhost,127.0.0.1",
-		"--memory", spec.Memory, "--memory-swap", spec.Memory,
-		"--cpus", strconv.FormatFloat(spec.CPUs, 'f', -1, 64),
-		"--pids-limit", strconv.FormatInt(spec.Pids, 10),
-		"--network", NetworkName(spec.Name),
-		"-v", spec.Dir + ":" + spec.Dir,
-		"-w", spec.Dir,
-		"-v", spec.Binary + ":" + Binary + ":ro",
 	}
+	if !spec.offline() {
+		// A box with no network has no sidecar to be told of: no proxy.
+		args = append(args, "-e", "HTTP_PROXY="+proxy, "-e", "HTTPS_PROXY="+proxy,
+			"-e", "http_proxy="+proxy, "-e", "https_proxy="+proxy,
+			"-e", "NO_PROXY=localhost,127.0.0.1", "-e", "no_proxy=localhost,127.0.0.1")
+	}
+	args = append(args, "--memory", spec.Memory, "--memory-swap", spec.Memory,
+		"--cpus", strconv.FormatFloat(spec.CPUs, 'f', -1, 64),
+		"--pids-limit", strconv.FormatInt(spec.Pids, 10))
+	if spec.offline() {
+		args = append(args, "--network", "none")
+	} else {
+		args = append(args, "--network", NetworkName(spec.Name))
+	}
+	args = append(args, "-v", spec.Dir+":"+spec.Dir, "-w", spec.Dir, "-v", spec.Binary+":"+Binary+":ro")
 	for _, m := range spec.GuardMounts {
 		// Over the read-write project, after it: what git on this
 		// machine trusts and runs, which nothing in the box may change.
 		args = append(args, "-v", m+":"+m+":ro")
+	}
+	if spec.Lifetime == LifetimeProcess {
+		args = append(args, "--label", labelID+"="+spec.ID, "--label", labelProject+"="+spec.projectName())
 	}
 	args = append(args, stateArgs(spec, stateDir)...)
 	if !hostKernel(spec.Runtime) {
@@ -767,6 +884,29 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 		args = append(args, "--ulimit", "nproc="+pids+":"+pids)
 	}
 	return append(args, spec.Image, "sleep", "infinity")
+}
+
+// offline reports whether the box is a process box with no internet: it
+// is made with no network at all, so no sidecar, no proxy and no
+// internal network, and nothing talks to a sidecar about it.
+func (s Spec) offline() bool {
+	return s.Lifetime == LifetimeProcess && s.Rules.Internet == InternetOff
+}
+
+// lifetime is the spec's lifetime, kept when it names none.
+func (s Spec) lifetime() string {
+	if s.Lifetime == LifetimeProcess {
+		return LifetimeProcess
+	}
+	return LifetimeKept
+}
+
+// projectName is the spec's project's name, its name when it has none.
+func (s Spec) projectName() string {
+	if s.Project != "" {
+		return s.Project
+	}
+	return s.Name
 }
 
 // unit is the spec's unit's name: DefaultUnit for a box made with none.
@@ -883,14 +1023,17 @@ func (c *Client) create(ctx context.Context, spec Spec, bin string) error {
 	if c.Starting != nil {
 		c.Starting(fmt.Sprintf("starting box %s (%s under %s); a first start pulls the image", spec.Name, spec.Image, spec.Runtime))
 	}
-	ip, err := c.boxNetwork(ctx, spec.Name)
-	if err != nil {
-		return err
+	var ip string
+	if !spec.offline() {
+		var err error
+		if ip, err = c.boxNetwork(ctx, spec.Name); err != nil {
+			return err
+		}
+		if err := c.upSidecar(ctx, spec, bin, ip); err != nil {
+			return err
+		}
 	}
-	if err := c.upSidecar(ctx, spec, bin, ip); err != nil {
-		return err
-	}
-	data, err := c.dataDir(spec.Name)
+	data, err := c.dataDir(spec.stateKey())
 	if err != nil {
 		return err
 	}
@@ -1044,6 +1187,10 @@ func (c *Client) check(ctx context.Context, spec Spec, ip string) error {
 	if _, err := c.Runner.Docker(ctx, "exec", spec.Name, Binary, "execute", "--help"); err != nil {
 		return fmt.Errorf("box %s cannot run dax (%w): its image needs bash, sh, git and a glibc at least as new as the one dax was built against; an image without glibc (alpine) needs a dax built with CGO_ENABLED=0", spec.Name, err)
 	}
+	if spec.offline() {
+		// Its sidecar is none: there is nothing to ask.
+		return nil
+	}
 	return c.checkProxy(ctx, spec, ip)
 }
 
@@ -1056,12 +1203,12 @@ func (c *Client) checkProxy(ctx context.Context, spec Spec, ip string) error {
 	return nil
 }
 
-type found struct{ state, spec, bin, guard string }
+type found struct{ state, spec, bin, guard, project string }
 
 // find is the box name's state and labels; false when there is none.
 func (c *Client) find(ctx context.Context, name string) (found, bool, error) {
 	out, err := c.Runner.Docker(ctx, "ps", "-a", "--filter", "label="+Label+"=1", "--filter", "name=^"+name+"$", "--format",
-		`{{.State}}\t{{.Label "`+labelSpec+`"}}\t{{.Label "`+labelBinary+`"}}\t{{.Label "`+labelGuard+`"}}`)
+		`{{.State}}\t{{.Label "`+labelSpec+`"}}\t{{.Label "`+labelBinary+`"}}\t{{.Label "`+labelGuard+`"}}\t{{.Label "`+labelProject+`"}}`)
 	if err != nil {
 		return found{}, false, err
 	}
@@ -1070,14 +1217,14 @@ func (c *Client) find(ctx context.Context, name string) (found, bool, error) {
 		return found{}, false, nil
 	}
 	f := strings.Split(ls[0], "\t")
-	for len(f) < 4 {
+	for len(f) < 5 {
 		f = append(f, "")
 	}
 	guard := f[3]
 	if guard == "" {
 		guard = "none" // a box made before the guard was
 	}
-	return found{state: f[0], spec: f[1], bin: f[2], guard: guard}, true, nil
+	return found{state: f[0], spec: f[1], bin: f[2], guard: guard, project: f[4]}, true, nil
 }
 
 func (c *Client) warn(msg string) {

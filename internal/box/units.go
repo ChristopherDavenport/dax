@@ -115,7 +115,7 @@ func (c *Client) createUnit(ctx context.Context, spec Spec, bin string) error {
 	if err := c.upSidecar(ctx, spec, bin, ip); err != nil {
 		return err
 	}
-	data, err := c.dataDir(spec.Name)
+	data, err := c.dataDir(spec.stateKey())
 	if err != nil {
 		return err
 	}

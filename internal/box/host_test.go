@@ -130,20 +130,20 @@ func TestHostConfigResolve(t *testing.T) {
 		},
 	}
 	project := Files{Project: FilesRW}
-	goAllow := Settings{Profile: "go", Unit: "go", Kind: KindWorkspace, Image: "golang:1.26-bookworm", Runtime: "runsc", Memory: "4g", CPUs: 2, Pids: 512, Files: project, Rules: Rules{Internet: InternetAllow, Allow: []string{"proxy.golang.org", "*.githubusercontent.com"}}}
+	goAllow := Settings{Profile: "go", Unit: "go", Kind: KindWorkspace, Image: "golang:1.26-bookworm", Runtime: "runsc", Memory: "4g", CPUs: 2, Pids: 512, Files: project, Lifetime: LifetimeKept, Rules: Rules{Internet: InternetAllow, Allow: []string{"proxy.golang.org", "*.githubusercontent.com"}}}
 	narrowed := goAllow
 	narrowed.Rules.Allow = []string{"raw.githubusercontent.com"}
 	off := goAllow
 	off.Rules = Rules{Internet: InternetOff}
-	open := Settings{Profile: "open", Unit: "open", Kind: KindWorkspace, Image: DefaultImage, Runtime: "runsc", Memory: "8g", CPUs: 4, Pids: 512, Files: project, Rules: Rules{Internet: InternetOn}}
+	open := Settings{Profile: "open", Unit: "open", Kind: KindWorkspace, Image: DefaultImage, Runtime: "runsc", Memory: "8g", CPUs: 4, Pids: 512, Files: project, Lifetime: LifetimeKept, Rules: Rules{Internet: InternetOn}}
 	small := open
 	small.Memory, small.CPUs, small.Pids = "512m", 1, 64
 	openAllow := open
 	openAllow.Rules = Rules{Internet: InternetAllow, Allow: []string{"example.com"}}
-	vm := Settings{Profile: "vm", Unit: "vm", Kind: KindWorkspace, Image: DefaultImage, Runtime: "io.containerd.kata.v2", Memory: "4g", CPUs: 2, Pids: 512, Files: project, Rules: Rules{Internet: InternetOff}}
+	vm := Settings{Profile: "vm", Unit: "vm", Kind: KindWorkspace, Image: DefaultImage, Runtime: "io.containerd.kata.v2", Memory: "4g", CPUs: 2, Pids: 512, Files: project, Lifetime: LifetimeKept, Rules: Rules{Internet: InternetOff}}
 	ragBuild := Build{Base: "python:3.12-slim", Run: []string{"pip install rag==1"}}
-	rag := Settings{Profile: "go", Unit: "rag", Kind: KindMCP, Image: ragBuild.Tag("rag"), Build: &ragBuild, Runtime: "runsc", Memory: DefaultUnitMemory, CPUs: DefaultUnitCPUs, Pids: DefaultUnitPids, Files: Files{Project: FilesRO, State: FilesRW}, Rules: Rules{Internet: InternetOff}, Command: []string{"rag"}}
-	gh := Settings{Profile: "go", Unit: "gh", Kind: KindMCP, Image: "node:24", Runtime: "runsc", Memory: DefaultUnitMemory, CPUs: DefaultUnitCPUs, Pids: DefaultUnitPids, Rules: Rules{Internet: InternetAllow, Allow: []string{"api.github.com"}}, Secrets: map[string]string{"GITHUB_TOKEN": "env:GH"}, Command: []string{"gh-mcp"}}
+	rag := Settings{Profile: "go", Unit: "rag", Kind: KindMCP, Image: ragBuild.Tag("rag"), Build: &ragBuild, Runtime: "runsc", Memory: DefaultUnitMemory, CPUs: DefaultUnitCPUs, Pids: DefaultUnitPids, Files: Files{Project: FilesRO, State: FilesRW}, Lifetime: LifetimeKept, Rules: Rules{Internet: InternetOff}, Command: []string{"rag"}}
+	gh := Settings{Profile: "go", Unit: "gh", Kind: KindMCP, Image: "node:24", Runtime: "runsc", Memory: DefaultUnitMemory, CPUs: DefaultUnitCPUs, Pids: DefaultUnitPids, Lifetime: LifetimeKept, Rules: Rules{Internet: InternetAllow, Allow: []string{"api.github.com"}}, Secrets: map[string]string{"GITHUB_TOKEN": "env:GH"}, Command: []string{"gh-mcp"}}
 	for _, tc := range []struct {
 		name  string
 		r     Request
@@ -203,7 +203,7 @@ func TestHostConfigResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Settings{Profile: DefaultProfile, Unit: DefaultUnit, Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Files: Files{Project: FilesRW}, Rules: Rules{Internet: InternetOff}}); !reflect.DeepEqual(brief(got.Workspace), want) || len(got.Units) != 0 {
+	if want := (Settings{Profile: DefaultProfile, Unit: DefaultUnit, Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Files: Files{Project: FilesRW}, Lifetime: LifetimeKept, Rules: Rules{Internet: InternetOff}}); !reflect.DeepEqual(brief(got.Workspace), want) || len(got.Units) != 0 {
 		t.Fatalf("built-in = %+v, want %+v and no units", got, want)
 	}
 }
@@ -301,7 +301,7 @@ func TestBoxInfo(t *testing.T) {
 	}
 	info := r.BoxInfo()
 	want := BoxInfo{Profile: "default", Units: []Envelope{
-		{Name: "workspace", Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Files: "project rw", Internet: InternetOff},
+		{Name: "workspace", Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Files: "project rw", Lifetime: LifetimeKept, Internet: InternetOff},
 		{Name: "gh", Kind: KindMCP, Image: "node:24", Runtime: DefaultRuntime, Files: "none", Internet: InternetAllow, Allow: []string{"api.github.com"}, Secrets: []string{"GITHUB_TOKEN"}},
 	}}
 	if !reflect.DeepEqual(info, want) {

@@ -65,6 +65,15 @@ const (
 // may send the one to the other (rule 2).
 const ExfiltrationAccepted = "accepted"
 
+// The lifetimes of a workspace unit's box: kept, made once and kept
+// until `dax box down` (the default, and today's), or process, made for
+// each `dax box serve` run under a name of its own and removed when the
+// run's relay returns.
+const (
+	LifetimeKept    = "kept"
+	LifetimeProcess = "process"
+)
+
 // HostConfigPath is the box host config's default place: box-host.json
 // in dax's config directory on the box host's machine.
 func HostConfigPath() (string, error) {
@@ -126,6 +135,10 @@ type Unit struct {
 	// project and its own state (a workspace unit's default, and need:
 	// the project read-write).
 	Files *Files `json:"files,omitempty"`
+	// Lifetime is LifetimeKept (the default) or LifetimeProcess, which only
+	// a workspace unit may say: its box is made for each `dax box serve`
+	// run, under a name with a random id, and removed when the run ends.
+	Lifetime string `json:"lifetime,omitempty"`
 	// Internet and Allow are the unit's own, through its own sidecar.
 	Internet string   `json:"internet,omitempty"`
 	Allow    []string `json:"allow,omitempty"`
@@ -265,9 +278,11 @@ type Settings struct {
 	CPUs            float64
 	Pids            int64
 	Files           Files
-	Rules           Rules
-	Secrets         map[string]string
-	Command         []string
+	// Lifetime is the box's: LifetimeKept or LifetimeProcess, never empty.
+	Lifetime string
+	Rules    Rules
+	Secrets  map[string]string
+	Command  []string
 	// Description is the unit's, for the session's listing; not part
 	// of the declaration, since the container does not depend on it.
 	Description string
@@ -296,6 +311,7 @@ type Envelope struct {
 	Image    string   `json:"image"`
 	Runtime  string   `json:"runtime"`
 	Files    string   `json:"files"`
+	Lifetime string   `json:"lifetime,omitempty"`
 	Internet string   `json:"internet"`
 	Allow    []string `json:"allow,omitempty"`
 	Secrets  []string `json:"secrets,omitempty"`
@@ -328,7 +344,13 @@ type CheckoutInfo struct {
 func (r Resolved) BoxInfo() BoxInfo {
 	info := BoxInfo{Profile: r.Profile}
 	for _, s := range append([]Settings{r.Workspace}, r.Units...) {
-		info.Units = append(info.Units, s.Envelope())
+		e := s.Envelope()
+		if s.Kind == KindWorkspace {
+			// The lifetime is the workspace's: the session refuses a box of
+			// another lifetime than it asked for.
+			e.Lifetime = s.Lifetime
+		}
+		info.Units = append(info.Units, e)
 	}
 	return info
 }
@@ -417,11 +439,19 @@ func (u Unit) kind() string {
 	return KindWorkspace
 }
 
+// lifetime is u's lifetime, kept when it says none.
+func (u Unit) lifetime() string {
+	if u.Lifetime == LifetimeProcess {
+		return LifetimeProcess
+	}
+	return LifetimeKept
+}
+
 // filled is unit name as the box host makes it, the defaults for its
 // kind in.
 func (h HostConfig) filled(name string, u Unit) Settings {
 	kind := u.kind()
-	s := Settings{Unit: name, Kind: kind, Image: DefaultImage, Runtime: h.runtime(), Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Rules: Rules{Internet: InternetOff}}
+	s := Settings{Unit: name, Kind: kind, Image: DefaultImage, Runtime: h.runtime(), Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Lifetime: u.lifetime(), Rules: Rules{Internet: InternetOff}}
 	if kind == KindMCP {
 		s.Image, s.Memory, s.CPUs, s.Pids = "", DefaultUnitMemory, DefaultUnitCPUs, DefaultUnitPids
 	} else {
@@ -600,6 +630,15 @@ func (h HostConfig) checkUnit(name string, u Unit) error {
 	case KindWorkspace, KindMCP:
 	default:
 		return fmt.Errorf("%s.kind %q: want workspace or mcp", field, u.Kind)
+	}
+	switch u.Lifetime {
+	case "", LifetimeKept:
+	case LifetimeProcess:
+		if kind != KindWorkspace {
+			return fmt.Errorf("%s.lifetime %q: a workspace unit's; an MCP unit's box is kept", field, u.Lifetime)
+		}
+	default:
+		return fmt.Errorf("%s.lifetime %q: want %s or %s", field, u.Lifetime, LifetimeKept, LifetimeProcess)
 	}
 	switch {
 	case u.Image != "" && u.Build != nil:
