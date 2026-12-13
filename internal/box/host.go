@@ -375,12 +375,14 @@ type Envelope struct {
 
 // BoxInfo is what the box host tells the session it resolved, in its
 // answer to the handshake, under the executor's capability as "box":
-// the profile, each unit's envelope, and the checkout the project is,
-// when it is one.
+// the profile, each unit's envelope, the checkout the project is, when
+// it is one, and the notes the box's making says (a clone's: what it left
+// out, and where it starts).
 type BoxInfo struct {
 	Profile  string        `json:"profile"`
 	Units    []Envelope    `json:"units"`
 	Checkout *CheckoutInfo `json:"checkout,omitempty"`
+	Notes    []string      `json:"notes,omitempty"`
 }
 
 // CheckoutInfo is a checkout as the session and its record see it: the

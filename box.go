@@ -292,17 +292,20 @@ func boxHostCommand(s config.BoxSettings, dir, dash string) ([]string, error) {
 // ensureBox makes or starts, through c, the box of the project in dir
 // as r's workspace unit says, mounting this dax, and gives it running.
 // What it does beyond that, a first start or making it again, is said
-// through say. A process box is named with id, which its daemon gives
-// (newBoxID, made by box serve); a kept box takes no id.
-func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, id string, say func(string)) (box.Box, error) {
+// through say. A clone's notes (what the clone left out, and where it
+// starts) are said too, and returned for the session's answer. A process
+// box is named with id, which its daemon gives (newBoxID, made by box
+// serve); a kept box takes no id.
+func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, id string, say func(string)) (box.Box, []string, error) {
 	b, err := projectBox(dir)
 	if err != nil {
-		return b, err
+		return b, nil, err
 	}
 	bin, err := box.Self()
 	if err != nil {
-		return b, fmt.Errorf("box: this dax: %w", err)
+		return b, nil, fmt.Errorf("box: this dax: %w", err)
 	}
+	var notes []string
 	c.Warn, c.Starting, c.Notice = say, say, say
 	w := r.Workspace
 	spec := box.Spec{
@@ -315,7 +318,7 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, i
 	}
 	if w.Lifetime == box.LifetimeProcess {
 		if id == "" {
-			return b, errors.New("box: a process box is made by its box daemon, which names it")
+			return b, nil, errors.New("box: a process box is made by its box daemon, which names it")
 		}
 		spec.ID = id
 		spec.Name = b.Name + "-" + id
@@ -323,15 +326,15 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, i
 	if w.Files.Project == box.FilesClone {
 		// A clone is for a process box alone: a kept box edits in place.
 		if id == "" {
-			return b, errors.New("box: clones need a process box")
+			return b, nil, errors.New("box: clones need a process box")
 		}
 		stateDir, err := c.BoxDir(spec.Name)
 		if err != nil {
-			return b, err
+			return b, nil, err
 		}
 		prep, err := c.PrepareClone(ctx, spec.Name, b.Dir, stateDir, w.Image, r.Resume)
 		if err != nil {
-			return b, err
+			return b, nil, err
 		}
 		spec.Mounts, spec.Workdir = prep.Mounts, prep.Workdir
 		// The manifest records how the box runs, so a finish runs branch-back
@@ -339,13 +342,15 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, i
 		if err := box.UpdateManifest(stateDir, func(m *box.Manifest) {
 			m.Image, m.Runtime, m.UID, m.GID, m.Binary, m.Mounts = spec.Image, spec.Runtime, spec.UID, spec.GID, spec.Binary, spec.Mounts
 		}); err != nil {
-			return b, err
+			return b, nil, err
 		}
 		for _, note := range prep.Notes {
 			say("box " + spec.Name + ": " + note)
 		}
+		notes = prep.Notes
 	}
-	return c.Ensure(ctx, spec)
+	made, err := c.Ensure(ctx, spec)
+	return made, notes, err
 }
 
 // newBoxID is a process box's id: eight hex digits from crypto/rand.
@@ -683,6 +688,7 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 func boxStart(c *box.Client, h box.HostConfig, proj boxProject, refused error, id string, say func(string), start func(context.Context, []string) (box.Child, error)) box.Start {
 	var mu sync.Mutex // one start at a time: the box is made once
 	var made box.Box
+	var notes []string // the clone's notes, in every answer on this box
 	var have bool
 	return func(ctx context.Context, req box.Request) (box.Hosted, error) {
 		if refused != nil {
@@ -706,11 +712,11 @@ func boxStart(c *box.Client, h box.HostConfig, proj boxProject, refused error, i
 			co = &box.CheckoutInfo{URL: box.Redact(proj.url), Ref: proj.ref, Head: st.Head}
 		}
 		if !have {
-			b, err := ensureBox(ctx, c, proj.dir, r, id, say)
+			b, n, err := ensureBox(ctx, c, proj.dir, r, id, say)
 			if err != nil {
 				return box.Hosted{}, err
 			}
-			made, have = b, true
+			made, notes, have = b, n, true
 		}
 		b := made
 		// The units are made with the box, before the session is answered: a
@@ -747,6 +753,7 @@ func boxStart(c *box.Client, h box.HostConfig, proj boxProject, refused error, i
 		}
 		info := r.BoxInfo()
 		info.Checkout = co
+		info.Notes = notes
 		for i := range info.Units {
 			if info.Units[i].Kind == box.KindWorkspace {
 				// What the box was made with, which the session's claim over the
@@ -1304,7 +1311,7 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 				}
 				return err
 			}
-			b, err := ensureBox(cmd.Context(), d.client, dir, r, "", func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) })
+			b, _, err := ensureBox(cmd.Context(), d.client, dir, r, "", func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) })
 			if err != nil {
 				return err
 			}

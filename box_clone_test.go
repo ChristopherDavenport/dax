@@ -82,7 +82,7 @@ func TestAProcessBoxStartsOnAClone(t *testing.T) {
 				Image: box.DefaultImage, Runtime: box.DefaultRuntime, Memory: box.DefaultMemory, CPUs: box.DefaultCPUs, Pids: box.DefaultPids,
 				Files: box.Files{Project: box.FilesClone}, Lifetime: tc.lifetime, Rules: box.Rules{Internet: box.InternetOff},
 			}}
-			b, err := ensureBox(context.Background(), c, dir, r, tc.id, func(string) {})
+			b, _, err := ensureBox(context.Background(), c, dir, r, tc.id, func(string) {})
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) {
 					t.Fatalf("ensureBox = %v, want an error with %q", err, tc.err)
