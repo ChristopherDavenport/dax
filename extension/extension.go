@@ -593,6 +593,12 @@ type Env interface {
 	Omit(o agentkit.Omission)
 	// Log is a note for the user, as the front shows them.
 	Log(format string, args ...any)
+	// BoxFetcher is what box_fetch fetches packages through: the session's
+	// box on the box host, when the session runs in a process box made for
+	// this dax run (a box made for one run has no network, so it is the
+	// only way its packages come). Nil otherwise, and the tool is not
+	// offered. dax-box builds box_fetch from it.
+	BoxFetcher() BoxFetcher
 	// Rules are the rules the session was started with that are not an
 	// extension's: the user's, the project's and the allows the user
 	// kept, in that order, each layer's allows, asks and denies as

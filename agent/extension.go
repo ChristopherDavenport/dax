@@ -523,6 +523,10 @@ func (e *sessionEnv) Priced(model string) error { return e.s.priced(model) }
 // SubagentLive implements extension.Env.
 func (e *sessionEnv) SubagentLive() string { return e.s.SubagentModel() }
 
+// BoxFetcher implements extension.Env (boxfetch.go): the box the session's
+// executor is in, when it is a process box made for this run.
+func (e *sessionEnv) BoxFetcher() extension.BoxFetcher { return boxFetcherOf(e.s.opts.Executor) }
+
 // SubagentDepth implements extension.Env.
 func (e *sessionEnv) SubagentDepth() int {
 	if d := e.s.opts.MaxSubagentDepth; d != nil {
