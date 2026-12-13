@@ -293,6 +293,86 @@ func TestBoxUpRefusesAProcessBox(t *testing.T) {
 	}
 }
 
+// dax box up makes a kept box whatever a workspace unit says but process: a
+// unit that says nothing, and one that says kept, give the box the kept label.
+func TestBoxUpMakesAKeptBox(t *testing.T) {
+	home(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, tc := range []struct {
+		name string
+		unit string // the workspace unit's JSON in the box host config
+	}{
+		{name: "a unit that says nothing", unit: `{}`},
+		{name: "a unit that says kept", unit: `{"lifetime":"kept"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hostCfg := filepath.Join(t.TempDir(), "box-host.json")
+			if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":`+tc.unit+`}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			d := &boxDocker{answers: map[string][]string{"ps": {"", "", "running\t\t\n"}, "container": {testImage + " " + testInstance + "\n"}}}
+			c := &box.Client{Runner: d, StateDir: t.TempDir(), StateRoot: t.TempDir()}
+			if err := runBoxCmd(context.Background(), []string{"box", "up", "--config", hostCfg}, program{name: "dax", version: "test"}, boxDeps{client: c}, nil, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(d.calls, func(c []string) bool { return c[0] == "run" && slices.Contains(c, box.Label+"=1") })
+			if i < 0 {
+				t.Fatalf("up made no box: %q", d.calls)
+			}
+			if !containsRun(d.calls[i], []string{"--label", "dax.box.lifetime=" + box.LifetimeKept}) {
+				t.Errorf("up made the box with %q, want the kept lifetime", d.calls[i])
+			}
+		})
+	}
+}
+
+// dax box down with no live daemon removes the box as it always did: a
+// process box whose state directory is missing, or whose token is there with
+// no daemon listening on its socket, is removed by the box host itself.
+func TestBoxDownWithNoDaemonRemoves(t *testing.T) {
+	home(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	b, err := projectBox(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := b.Name + "-1a2b3c4d"
+	p := program{name: "dax", version: "test"}
+	for _, tc := range []struct {
+		name  string
+		token bool // the box's state directory holds a token and no socket
+	}{
+		{name: "no state directory"},
+		{name: "a token and no daemon listening", token: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.token {
+				if err := os.MkdirAll(filepath.Join(root, name), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, name, "token"), []byte("00"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d := &boxDocker{answers: map[string][]string{"ps": {"", name + "\n", "running\n", ""}}}
+			c := &box.Client{Runner: d, StateDir: t.TempDir(), StateRoot: root}
+			var out bytes.Buffer
+			if err := runBoxCmd(context.Background(), []string{"box", "down"}, p, boxDeps{client: c, ask: askInProcess(p, c), start: startExecutor}, nil, &out); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), "removed "+name) {
+				t.Errorf("down printed %q, want the process box removed", out.String())
+			}
+			if !slices.ContainsFunc(d.calls, func(c []string) bool { return len(c) == 3 && c[0] == "rm" && c[2] == name }) {
+				t.Errorf("the process box was not removed: %q", d.calls)
+			}
+		})
+	}
+}
+
 // dax box status and down name every box of the project: its process
 // boxes, which carry the project's name in a label, as well as its kept
 // box.

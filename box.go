@@ -125,6 +125,37 @@ func finishBoxQuietly(ex *agent.Executor, name string) {
 	}
 }
 
+// downBox removes box n for `dax box down`. A process box whose daemon is
+// alive is finished by that daemon, which removes it and writes its result;
+// a refusal, or a result that says the box was not removed, is an error.
+// After that, state is removed when asked, and a box that is gone is no
+// error there. A box with no live daemon is removed here, as it always was.
+func downBox(ctx context.Context, c *box.Client, n string, state bool) error {
+	fctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	res, live, err := c.FinishDaemon(fctx, n)
+	if err != nil {
+		return err
+	}
+	if !live {
+		return c.Remove(ctx, n, state)
+	}
+	if !res.Removed {
+		why := res.Error
+		if why == "" {
+			why = "its daemon did not remove it"
+		}
+		return fmt.Errorf("box %s: %s", n, why)
+	}
+	if !state {
+		return nil
+	}
+	if err := c.Remove(ctx, n, true); err != nil && !errors.Is(err, box.ErrNoBox) {
+		return err
+	}
+	return nil
+}
+
 // projectBox is the box of the project in dir, by name and directory
 // alone, without running docker.
 func projectBox(dir string) (box.Box, error) {
@@ -952,7 +983,7 @@ func boxAdmin(ctx context.Context, c *box.Client, proj boxProject, method string
 			names = []string{name}
 		}
 		for _, n := range names {
-			if err := c.Remove(ctx, n, p.State); err != nil {
+			if err := downBox(ctx, c, n, p.State); err != nil {
 				return nil, err
 			}
 		}
@@ -1160,15 +1191,17 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			req := box.Request{Profile: profile, Tighten: box.Tighten{Internet: internet}, Guard: guard}
+			// A process box is removed when a serve run ends; `up` ends with
+			// its command printed, so it asks for a kept box, which stays.
+			req := box.Request{Profile: profile, Tighten: box.Tighten{Internet: internet}, Guard: guard, Lifetime: box.LifetimeKept}
 			r, err := h.Resolve(req)
 			if err != nil {
+				// Resolve's only lifetime refusal is the one for this request's
+				// kept, of a unit that says process only.
+				if strings.HasPrefix(err.Error(), "lifetime ") {
+					return fmt.Errorf("dax box up makes kept boxes only: %w", err)
+				}
 				return err
-			}
-			if r.Workspace.Lifetime == box.LifetimeProcess {
-				// A process box is removed when a serve run ends; `up` ends
-				// with its command printed, so it would leave one behind.
-				return errors.New("dax box up makes kept boxes only: this box host's workspace unit is process, which a session's run makes and removes; a kept box needs the unit's lifetime kept")
 			}
 			b, err := ensureBox(cmd.Context(), d.client, dir, r, "", func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) })
 			if err != nil {

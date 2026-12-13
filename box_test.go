@@ -103,9 +103,11 @@ func TestBoxCommand(t *testing.T) {
 			out:     "NAME UNIT STATE RUNTIME FILES INTERNET DIR dax-a-1 workspace running runsc project rw ? /src/a",
 		},
 		{
+			// The project's kept box is found; no process box carries its
+			// label; then the box's own lookups find it again.
 			name:    "down takes this directory's box, its sidecar and its network",
 			args:    []string{"down"},
-			answers: map[string][]string{"ps": {"running\tx\ty\n"}, "network": {here.Name + "-net\n"}},
+			answers: map[string][]string{"ps": {"running\tx\ty\n", "", "running\tx\ty\n"}, "network": {here.Name + "-net\n"}},
 			out:     "removed " + here.Name,
 			calls:   [][]string{{"rm", "-f", here.Name}, {"rm", "-f", here.Name + "-proxy"}, {"network", "rm", here.Name + "-net"}},
 		},
@@ -169,7 +171,7 @@ func TestBoxCommand(t *testing.T) {
 			d := &boxDocker{answers: tc.answers}
 			var out bytes.Buffer
 			state := t.TempDir()
-			c := &box.Client{Runner: d, StateDir: state}
+			c := &box.Client{Runner: d, StateDir: state, StateRoot: t.TempDir()}
 			err := runBoxWith(context.Background(), tc.args, p, &out, c, askInProcess(p, c))
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) {
@@ -654,8 +656,10 @@ func TestBoxServe(t *testing.T) {
 	if err := os.WriteFile(hostCfg, []byte(`{"default_profile":"go","units":{"go":{"image":"golang:1.26-bookworm","allow":["proxy.golang.org"],"exfiltration":"accepted"},"vm":{"runtime":"io.containerd.kata.v2"}},"profiles":{"go":{"workspace":"go"},"vm":{"workspace":"vm"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	init := func(box string) string {
-		return `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + executor.CapabilityKey + `":{"maxReadBytes":1024` + box + `}}}}}` + "\n"
+	// init is a session's initialize, which asks for a kept box (a workspace
+	// unit's default is process), with the box member's other fields.
+	init := func(fields string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + executor.CapabilityKey + `":{"maxReadBytes":1024,"box":{"lifetime":"kept"` + fields + `}}}}}}` + "\n"
 	}
 	p := program{name: "dax", version: "test"}
 	for _, tc := range []struct {
@@ -668,10 +672,10 @@ func TestBoxServe(t *testing.T) {
 		noDigest bool     // docker reports no image digest
 	}{
 		{name: "the default profile", args: []string{"--config", hostCfg, "--project", dir}, first: init(""), rules: "allow proxy.golang.org", runWith: []string{"--runtime", "runsc"}},
-		{name: "a profile by name", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"profile":"vm"}`), rules: "off", runWith: []string{"--runtime", "io.containerd.kata.v2"}},
-		{name: "a tightening", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"tighten":{"internet":"off","memory":"1g"}}`), rules: "off", runWith: []string{"--memory", "1g"}},
-		{name: "a widening", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"tighten":{"internet":"on"}}`), err: "more than profile go's allow"},
-		{name: "an MCP server", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"mcp":["github"]}`), err: "not one of profile go's MCP units (none)"},
+		{name: "a profile by name", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"profile":"vm"`), rules: "off", runWith: []string{"--runtime", "io.containerd.kata.v2"}},
+		{name: "a tightening", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"tighten":{"internet":"off","memory":"1g"}`), rules: "off", runWith: []string{"--memory", "1g"}},
+		{name: "a widening", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"tighten":{"internet":"on"}`), err: "more than profile go's allow"},
+		{name: "an MCP server", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"mcp":["github"]`), err: "not one of profile go's MCP units (none)"},
 		{name: "no box host config: the built-in", args: []string{"--project", dir}, first: init(""), rules: "off", runWith: []string{"golang:1.26-bookworm", "sleep", "infinity"}},
 		{name: "a box host config that is not there", args: []string{"--config", "/nonexistent.json", "--project", dir}, first: init(""), err: "box host config"},
 		{name: "a project that is not there", args: []string{"--project", "/nonexistent/project"}, first: init(""), err: "nonexistent"},
@@ -772,8 +776,8 @@ func TestBoxServeRelaysARealSession(t *testing.T) {
 		box  json.RawMessage
 		err  string
 	}{
-		{name: "the default profile", box: json.RawMessage(`{}`)},
-		{name: "a refused profile", box: json.RawMessage(`{"profile":"big"}`), err: `profile \"big\"`},
+		{name: "the default profile", box: json.RawMessage(`{"lifetime":"kept"}`)},
+		{name: "a refused profile", box: json.RawMessage(`{"profile":"big","lifetime":"kept"}`), err: `profile \"big\"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -899,7 +903,7 @@ func TestBoxServeUnit(t *testing.T) {
 	}
 	// The unit's container is made on its first start (boxDocker answers
 	// its ps from the run the box host gave).
-	io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"`+executor.CapabilityKey+`":{"box":{}}}}}}`+"\n")
+	io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"`+executor.CapabilityKey+`":{"box":{"lifetime":"kept"}}}}}}`+"\n")
 	// The fake executor answers the initialize when its input ends; the
 	// box host's own answers come first.
 	io.WriteString(inW, `{"jsonrpc":"2.0","id":5,"method":"agentworkspace/servers.list","params":{}}`+"\n")
@@ -1045,7 +1049,7 @@ func TestBoxServeCheckout(t *testing.T) {
 		started = argv
 		return newFakeChild(), nil
 	}
-	first := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}` + "\n"
+	first := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + executor.CapabilityKey + `":{"box":{"lifetime":"kept"}}}}}}` + "\n"
 	var out bytes.Buffer
 	if err := runBoxServe(ctx, []string{"--checkout", url}, p, strings.NewReader(first), &out, sc, start); err != nil {
 		t.Fatal(err)

@@ -547,9 +547,10 @@ type Box struct {
 	// its internet is off). See docs/sandbox.md, "Fewer questions in a
 	// box".
 	Confine string `json:"confine,omitempty"`
-	// Lifetime is the lifetime the session requires of its box's workspace
-	// unit, "process" or "kept"; empty takes the box host's. A box host
-	// that answers otherwise refuses the session.
+	// Lifetime is the lifetime the session asks the box host for, "process"
+	// or "kept", and requires of its answer: a box host whose workspace unit
+	// has another lifetime refuses the session. Empty takes the box host's
+	// default, which is process unless its workspace unit says kept.
 	Lifetime string `json:"lifetime,omitempty"`
 }
 
@@ -597,8 +598,9 @@ type BoxSettings struct {
 	Checkout *BoxCheckout
 	// Confine is Box's, ConfineOff when it says nothing.
 	Confine string
-	// Lifetime is Box's: box.LifetimeProcess or box.LifetimeKept, or ""
-	// when the box host's says.
+	// Lifetime is Box's: box.LifetimeProcess or box.LifetimeKept, asked of
+	// the box host (Request.Lifetime) and checked in its answer, or "" when
+	// the box host's default says.
 	Lifetime string
 }
 
@@ -2029,7 +2031,7 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 	if s.SSH != nil {
 		s.Host = b.Host
 	}
-	s.Request = box.Request{Profile: b.Profile, MCP: b.MCP}
+	s.Request = box.Request{Profile: b.Profile, MCP: b.MCP, Lifetime: b.Lifetime}
 	s.Confine = b.Confine
 	s.Lifetime = b.Lifetime
 	if s.Confine == "" {

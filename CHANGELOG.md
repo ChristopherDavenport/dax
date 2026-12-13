@@ -10,7 +10,12 @@ versions may break flags and the config file.
 - Added: the box host unit's `lifetime`: `"process"` makes a workspace
   unit's box for each `dax box serve` run, under a name with a random
   id, removed when it is finished, and with internet off it has no network
-  at all; `"kept"` is the default and is unchanged.
+  at all; `"kept"` makes the box once and keeps it.
+- Changed: a box host's workspace unit is a process box by default: made
+  for each `dax box serve` run and finished when dax exits. A box host
+  config that wants the old behaviour sets `"lifetime": "kept"` on the
+  unit; a session may ask for either with `box.lifetime` where the unit
+  allows it.
 - Added: a process box is owned by a daemon its `dax box serve` run
   starts, which outlives the run: a session that dropped may reattach
   with the box's token, and the box is removed on a finish request or
@@ -21,8 +26,13 @@ versions may break flags and the config file.
   the box's token, and at its exit dax finishes a process box and records
   the result as a `dax.box` entry in the session.
 - Added: `box.lifetime`, `"process"` or `"kept"`: the lifetime the session
-  requires of its box's workspace unit; a box host that answers otherwise
-  refuses the session.
+  asks its box host for, and requires of its answer; a box host whose
+  workspace unit has another lifetime refuses the session.
+- Added: `dax box down` finishes a live process box through its daemon,
+  which removes it and writes its result; with no live daemon the box is
+  removed as before.
+- Added: `dax box up` asks the box host for a kept box, which stays after
+  `up` ends.
 - Changed: a unit's state directories are keyed by the project's name,
   not the container's, so a process box's units keep their state across
   runs.

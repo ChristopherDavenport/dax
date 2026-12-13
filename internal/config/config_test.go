@@ -1248,7 +1248,7 @@ func TestBoxPrecedence(t *testing.T) {
 	flagConfine := BoxSettings{Host: BoxLocal, Confine: ConfineWorkspace, Request: box.Request{Guard: true}}
 	flagConfineOff := BoxSettings{Host: BoxLocal, Confine: ConfineOff}
 	lifetime := parse(t, `{"box":{"lifetime":"process"}}`, false)
-	fromLifetime := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Lifetime: "process"}
+	fromLifetime := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Lifetime: "process", Request: box.Request{Lifetime: "process"}}
 	for _, tc := range []struct {
 		name  string
 		user  Layer
