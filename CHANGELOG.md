@@ -7,6 +7,11 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: the workspace images take their toolchains as fragments under
+  `images/toolchains/` (go, node with pnpm, rust and uv), stacked by
+  `make -C images toolchains TOOLCHAINS=...`; each version comes from the
+  host and each archive is checked against its release's sums, and the
+  base gains gcc and libc6-dev for cgo.
 - Added: a clone box's finish lists the files it wrote outside every
   repository (in a project that is not a repository itself), which are
   discarded with the overlay: the session's last lines say how many and

@@ -7,6 +7,9 @@
 # ubuntu:24.04
 FROM ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
+# gcc and libc6-dev are the C compiler and the glibc headers: cgo needs
+# them, so `go test -race` builds, and Rust's linker runs cc. They are in
+# the base so every toolchain fragment on top has them.
 RUN DEBIAN_FRONTEND=noninteractive apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       bash \
@@ -27,6 +30,8 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update \
       xz-utils \
       unzip \
       tzdata \
+      gcc \
+      libc6-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # The box runs as the host's uid, with HOME on a tmpfs, so no user is made
