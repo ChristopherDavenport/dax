@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Fixed: a box's, an MCP unit's and a fetch's internal network has no gateway address on the box host's machine (`gateway_mode_ipv4=isolated`, Docker 28 or newer), so nothing on it reaches a service the machine listens on at all its addresses; before, one could (#283).
 - Fixed: a fetch's download runs detached with no log and the box's memory bound, its result and output are read through os.Root with size caps and no links, and a cancelled fetch stops its containers and writes nothing more (#283).
 - Changed: `extension.Env` gains `BoxFetcher`, so an Env built outside dax needs the method (#283).
 - Added: the `box_fetch` tool (extension dax-box): in a box made for one dax run, it fetches an ecosystem's packages on the box host, asked for as any tool is (unless an allow rule says otherwise) with the commands, hosts and manifests' changes, brings the manifests back and fills the box's caches (#283).
