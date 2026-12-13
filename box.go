@@ -142,13 +142,15 @@ func finishBox(ex *agent.Executor, sess *agent.Session, name string) {
 		return
 	}
 	line := name + ": box " + r.Box + " finished"
-	if len(r.Branches) > 0 {
-		line += "; branches: " + strings.Join(r.Branches, ", ")
-	}
 	if r.Error != "" {
 		line += "; " + r.Error
 	}
 	fmt.Fprintln(os.Stderr, line)
+	// One line a branch, each as the box host named it; a "lost: " entry is a
+	// worktree that was in the box's memory and is lost, said the same way.
+	for _, b := range r.Branches {
+		fmt.Fprintln(os.Stderr, name+": box: "+strings.TrimPrefix(b, "lost: "))
+	}
 }
 
 // finishBoxQuietly finishes ex's process box when nothing has: a way out
@@ -332,6 +334,13 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, i
 			return b, err
 		}
 		spec.Mounts, spec.Workdir = prep.Mounts, prep.Workdir
+		// The manifest records how the box runs, so a finish runs branch-back
+		// the same way. spec.Image is the tag a built unit runs, already set.
+		if err := box.UpdateManifest(stateDir, func(m *box.Manifest) {
+			m.Image, m.Runtime, m.UID, m.GID, m.Binary, m.Mounts = spec.Image, spec.Runtime, spec.UID, spec.GID, spec.Binary, spec.Mounts
+		}); err != nil {
+			return b, err
+		}
 		for _, note := range prep.Notes {
 			say("box " + spec.Name + ": " + note)
 		}

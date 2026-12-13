@@ -123,6 +123,37 @@ func TestAProcessBoxStartsOnAClone(t *testing.T) {
 			if err != nil || len(m.Repos) != 1 || m.Repos[0].Path != top || m.Repos[0].Clone != clone {
 				t.Errorf("the manifest is %+v (%v), want the clone of %s at %s", m, err, top, clone)
 			}
+			self, err := box.Self()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.Runtime != box.DefaultRuntime || m.UID != os.Getuid() || m.GID != os.Getgid() || m.Binary != self {
+				t.Errorf("the manifest runs the box with runtime %q as %d:%d from %q, want %q as %d:%d from %q",
+					m.Runtime, m.UID, m.GID, m.Binary, box.DefaultRuntime, os.Getuid(), os.Getgid(), self)
+			}
+			// The manifest's mounts are the ones docker was given, the clone first.
+			if len(m.Mounts) == 0 || m.Mounts[0] != (box.Mount{Source: clone, Target: top}) {
+				t.Errorf("the manifest's mounts are %+v, want the clone over %s first", m.Mounts, top)
+			}
+			for _, mt := range m.Mounts {
+				if mt.Volume {
+					want := "type=volume,src=" + mt.Source + ",dst=" + mt.Target
+					if mt.ReadOnly {
+						want += ",readonly"
+					}
+					if !containsRun(run, []string{"--mount", want}) {
+						t.Errorf("the box is not given the mount %s: %q", want, run)
+					}
+					continue
+				}
+				want := mt.Source + ":" + mt.Target
+				if mt.ReadOnly {
+					want += ":ro"
+				}
+				if !containsRun(run, []string{"-v", want}) {
+					t.Errorf("the box is not given the mount %s: %q", want, run)
+				}
+			}
 		})
 	}
 }

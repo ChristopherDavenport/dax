@@ -7,6 +7,10 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: a clone box's finish brings its work back: uncommitted work is
+  committed, and each new or moved branch comes back to your repository as
+  `dax/<id>/<branch>`, fetched from a bundle a throwaway container with no
+  network made; a failed finish keeps the clone for the next sweep.
 - Added: the box host unit's `lifetime`: `"process"` makes a workspace
   unit's box for each `dax box serve` run, under a name with a random
   id, removed when it is finished, and with internet off it has no network
