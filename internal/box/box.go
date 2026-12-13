@@ -152,8 +152,8 @@ type Spec struct {
 	// `dax box down` and `status` find a project's boxes by.
 	Project string
 	// Lifetime is LifetimeKept or LifetimeProcess; "" is kept. A process
-	// box is made for one `dax box serve` run, and with no internet it has
-	// no network at all (offline).
+	// box is made by its box daemon, and with no internet it has no
+	// network at all (offline).
 	Lifetime string
 	// ID is a process box's per-run id, eight hex digits, in its name and
 	// its labels; empty for a kept box.
@@ -342,6 +342,10 @@ type Client struct {
 	// dax/box-state under the user's cache directory. It outlives the
 	// container: `dax box down --state` removes it.
 	DataDir string
+	// StateRoot is where each process box's state directory is kept: its
+	// lock, socket, token, daemon log and result. Empty is dax/box under
+	// $XDG_STATE_HOME, else under ~/.local/state.
+	StateRoot string
 	// LookupEnv resolves an env: secret; nil is os.LookupEnv, the box
 	// host's own environment.
 	LookupEnv func(string) (string, bool)
@@ -752,10 +756,13 @@ func (c *Client) Remove(ctx context.Context, name string, state bool) error {
 		}
 	}
 	if !there && !left {
-		return fmt.Errorf("no box %s", name)
+		return fmt.Errorf("%w %s", ErrNoBox, name)
 	}
 	return nil
 }
+
+// ErrNoBox is Remove's answer for a name that is no box of this machine's.
+var ErrNoBox = errors.New("no box")
 
 // unitStateKey is the name unit u's state directory is kept under, for a
 // box of project (the project's, for a process box, whose container

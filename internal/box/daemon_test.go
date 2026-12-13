@@ -1,0 +1,661 @@
+package box
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// handshakeChild stands in for the executor: it answers each request on
+// its input at once, the handshake's with the capability key set, and ends
+// when its input does.
+type handshakeChild struct {
+	inW  *io.PipeWriter
+	outR *io.PipeReader
+	done chan struct{}
+}
+
+func newHandshakeChild() *handshakeChild {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	c := &handshakeChild{inW: inW, outR: outR, done: make(chan struct{})}
+	go func() {
+		defer close(c.done)
+		defer outW.Close()
+		br := bufio.NewReader(inR)
+		for {
+			line, err := br.ReadBytes('\n')
+			var m struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			if json.Unmarshal(line, &m) == nil && len(m.ID) > 0 && m.Method != "" {
+				res := `{}`
+				if m.Method == "initialize" {
+					res = `{"capabilities":{"experimental":{"` + testKey + `":{}}}}`
+				}
+				outW.Write([]byte(`{"jsonrpc":"2.0","id":` + string(m.ID) + `,"result":` + res + "}\n"))
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return c
+}
+
+func (c *handshakeChild) Stdin() io.WriteCloser { return c.inW }
+func (c *handshakeChild) Stdout() io.Reader     { return c.outR }
+func (c *handshakeChild) Wait() error           { <-c.done; return nil }
+
+// daemonTest is a box daemon run in this process over the fake docker,
+// with a state root of its own. Its box is made by the first session's
+// start; each session's executor is a handshakeChild.
+type daemonTest struct {
+	t    *testing.T
+	c    *Client
+	f    *fake
+	spec Spec
+	root string
+	done chan error
+
+	mu     sync.Mutex
+	starts int
+}
+
+func newDaemonTest(t *testing.T, grace time.Duration) *daemonTest {
+	t.Helper()
+	spec := processSpec(t, Rules{Internet: InternetOff})
+	bin, err := binaryLabel(spec.Binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := answer{out: "running\t" + specLabel(spec) + "\t" + bin + "\t\t" + spec.Project + "\n"}
+	dt := &daemonTest{t: t, spec: spec, root: t.TempDir(), done: make(chan error, 1)}
+	dt.f = &fake{answers: map[string][]answer{"ps": {{}, running}}}
+	dt.c = &Client{Runner: dt.f, StateDir: t.TempDir(), DataDir: t.TempDir(), StateRoot: dt.root}
+	if err := dt.c.PrepareDaemon(spec.Name); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		dt.done <- dt.c.RunDaemon(context.Background(), Daemon{Name: spec.Name, Key: testKey, Grace: grace, Start: dt.start})
+	}()
+	if err := dt.c.WaitDaemon(context.Background(), spec.Name, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	return dt
+}
+
+// start is the daemon's Start: the box is made on the first call, and each
+// call starts a new executor.
+func (dt *daemonTest) start(ctx context.Context, _ Request) (Hosted, error) {
+	dt.mu.Lock()
+	dt.starts++
+	first := dt.starts == 1
+	dt.mu.Unlock()
+	if first {
+		if _, err := dt.c.Ensure(ctx, dt.spec); err != nil {
+			return Hosted{}, err
+		}
+	}
+	return Hosted{Child: newHandshakeChild(), Info: map[string]string{"name": dt.spec.Name}}, nil
+}
+
+// token is the box's reattach token, as its state directory holds it.
+func (dt *daemonTest) token() string {
+	dt.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dt.root, dt.spec.Name, tokenName))
+	if err != nil {
+		dt.t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// wait is the daemon's end, which must come.
+func (dt *daemonTest) wait() error {
+	dt.t.Helper()
+	select {
+	case err := <-dt.done:
+		return err
+	case <-time.After(10 * time.Second):
+		dt.t.Fatal("the daemon did not finish")
+		return nil
+	}
+}
+
+// result is the box's result.json.
+func (dt *daemonTest) result() Result {
+	dt.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dt.root, dt.spec.Name, resultName))
+	if err != nil {
+		dt.t.Fatal(err)
+	}
+	var r Result
+	if err := json.Unmarshal(raw, &r); err != nil {
+		dt.t.Fatal(err)
+	}
+	return r
+}
+
+// peer is a client of the daemon's socket, and the answers it reads.
+type peer struct {
+	t    *testing.T
+	conn net.Conn
+	br   *bufio.Reader
+}
+
+// dial connects to the daemon's socket.
+func (dt *daemonTest) dial() *peer {
+	dt.t.Helper()
+	conn, err := net.Dial("unix", filepath.Join(dt.root, dt.spec.Name, sockName))
+	if err != nil {
+		dt.t.Fatal(err)
+	}
+	dt.t.Cleanup(func() { conn.Close() })
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	return &peer{t: dt.t, conn: conn, br: bufio.NewReader(conn)}
+}
+
+func (p *peer) send(line string) {
+	p.t.Helper()
+	if _, err := p.conn.Write([]byte(line)); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// answer reads the next line the daemon sends.
+func (p *peer) answer() string {
+	p.t.Helper()
+	line, err := p.br.ReadString('\n')
+	if err != nil {
+		p.t.Fatalf("no answer: %v", err)
+	}
+	return line
+}
+
+func (p *peer) hangUp() { p.conn.Close() }
+
+// handshakeLine is an initialize whose capability under testKey has the
+// members given.
+func handshakeLine(id string, members map[string]any) string {
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "initialize",
+		"params": map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"experimental": map[string]any{testKey: members}}}})
+	return string(b) + "\n"
+}
+
+// finishLine is a finish request, its params the attachment.
+func finishLine(id string, a Attachment) string {
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": MethodFinish, "params": a})
+	return string(b) + "\n"
+}
+
+// daemonAnswer is a handshake's answer, as far as the tests read it.
+type daemonAnswer struct {
+	Result struct {
+		Capabilities struct {
+			Experimental map[string]struct {
+				Box    json.RawMessage `json:"box"`
+				Attach *Attachment     `json:"attach"`
+			} `json:"experimental"`
+		} `json:"capabilities"`
+	} `json:"result"`
+}
+
+// A box daemon's first session, the box serve that started it, needs no
+// token, makes the box, and is answered with the box's attachment. A later
+// session with the token joins that box; one with another token, and a
+// second daemon for the box, are refused. A finish with the token removes
+// the box, writes its result, and answers it.
+func TestDaemonSessions(t *testing.T) {
+	dt := newDaemonTest(t, time.Hour)
+	name := dt.spec.Name
+	att := Attachment{Box: name, Token: dt.token()}
+
+	first := dt.dial()
+	first.send(handshakeLine("1", map[string]any{"maxReadBytes": 1024}))
+	var got daemonAnswer
+	if err := json.Unmarshal([]byte(first.answer()), &got); err != nil {
+		t.Fatal(err)
+	}
+	member := got.Result.Capabilities.Experimental[testKey]
+	if member.Attach == nil || *member.Attach != att {
+		t.Errorf("the first session is answered with attachment %v, want %v", member.Attach, att)
+	}
+	if !strings.Contains(string(member.Box), name) {
+		t.Errorf("the answer's box is %s, want the box's own description beside the attachment", member.Box)
+	}
+	first.hangUp()
+
+	joined := dt.dial()
+	joined.send(handshakeLine("2", map[string]any{"maxReadBytes": 1024, "attach": att}))
+	if line := joined.answer(); !strings.Contains(line, `"result"`) {
+		t.Errorf("a session with the token is answered %s, want the box's answer", line)
+	}
+	joined.hangUp()
+
+	wrong := dt.dial()
+	wrong.send(handshakeLine("3", map[string]any{"maxReadBytes": 1024, "attach": Attachment{Box: name, Token: "nope"}}))
+	if line := wrong.answer(); !strings.Contains(line, `"error"`) || !strings.Contains(line, "token") {
+		t.Errorf("a session with another token is answered %s, want a refusal", line)
+	}
+
+	if err := dt.c.RunDaemon(context.Background(), Daemon{Name: name, Key: testKey, Grace: time.Hour}); err == nil || !strings.Contains(err.Error(), "another daemon") {
+		t.Errorf("a second daemon for the box: %v, want its lock held by the first", err)
+	}
+
+	fin := dt.dial()
+	fin.send(finishLine("4", att))
+	var answered struct {
+		Result Result `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(fin.answer()), &answered); err != nil || !answered.Result.Removed || answered.Result.Box != name {
+		t.Errorf("finish is answered %+v (%v), want the box removed", answered.Result, err)
+	}
+	if err := dt.wait(); err != nil {
+		t.Fatalf("the daemon: %v", err)
+	}
+	if r := dt.result(); !r.Removed || r.Box != name || r.Finished == "" {
+		t.Errorf("the result is %+v, want the box removed and its finish time", r)
+	}
+	if _, err := os.Stat(filepath.Join(dt.root, name, sockName)); !os.IsNotExist(err) {
+		t.Errorf("the socket is still there after finish: %v", err)
+	}
+	var runs, removes int
+	for _, c := range dt.f.calls {
+		if c[0] == "run" && slices.Contains(c, name) {
+			runs++
+		}
+		if c[0] == "rm" && c[len(c)-1] == name {
+			removes++
+		}
+	}
+	if runs != 1 {
+		t.Errorf("the box was made %d times, want once: the joined session reused it", runs)
+	}
+	if removes == 0 {
+		t.Errorf("the box was not removed: %q", dt.f.calls)
+	}
+	if dt.starts != 2 {
+		t.Errorf("the box started %d sessions, want 2 (the wrong token and the finish start none)", dt.starts)
+	}
+}
+
+// With no session connected the box is finished when the grace period
+// expires; a session that connects within it cancels that.
+func TestDaemonGrace(t *testing.T) {
+	t.Run("finished after the grace with no session", func(t *testing.T) {
+		dt := newDaemonTest(t, 300*time.Millisecond)
+		p := dt.dial()
+		p.send(handshakeLine("1", map[string]any{"maxReadBytes": 1024}))
+		p.answer()
+		p.hangUp()
+		if err := dt.wait(); err != nil {
+			t.Fatalf("the daemon: %v", err)
+		}
+		if r := dt.result(); !r.Removed {
+			t.Errorf("the result is %+v, want the box removed", r)
+		}
+	})
+	t.Run("a session within the grace cancels it", func(t *testing.T) {
+		dt := newDaemonTest(t, 300*time.Millisecond)
+		att := Attachment{Box: dt.spec.Name, Token: dt.token()}
+		p := dt.dial()
+		p.send(handshakeLine("1", map[string]any{"maxReadBytes": 1024}))
+		p.answer()
+		p.hangUp()
+		q := dt.dial()
+		q.send(handshakeLine("2", map[string]any{"maxReadBytes": 1024, "attach": att}))
+		q.answer()
+		select {
+		case err := <-dt.done:
+			t.Fatalf("the box was finished while a session was connected: %v", err)
+		case <-time.After(time.Second):
+		}
+		q.hangUp()
+		if err := dt.wait(); err != nil {
+			t.Fatalf("the daemon: %v", err)
+		}
+		if r := dt.result(); !r.Removed {
+			t.Errorf("the result is %+v, want the box removed once the session left", r)
+		}
+	})
+}
+
+// A daemon sweeps the state root when its box is made: a directory whose
+// lock is free is a dead daemon's, its box is removed and its directory
+// goes, except a result, which stays alone. A held lock is a live daemon's,
+// and a directory that is no box's is no concern of the sweep.
+func TestDaemonSweep(t *testing.T) {
+	dt := newDaemonTest(t, time.Hour)
+	name := dt.spec.Name
+	gone := filepath.Join(dt.root, "dax-app-12345678-0a0b0c0d")
+	held := filepath.Join(dt.root, "dax-app-12345678-1111aaaa")
+	done := filepath.Join(dt.root, "dax-app-12345678-2222bbbb")
+	other := filepath.Join(dt.root, "scratch")
+	for _, d := range []string{gone, held, done, other} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, lockName), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{tokenName, sockName} {
+		if err := os.WriteFile(filepath.Join(done, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(done, resultName), []byte(`{"box":"x","removed":true,"branches":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	heldLock, err := os.OpenFile(filepath.Join(held, lockName), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer heldLock.Close()
+	if !lockNow(heldLock) {
+		t.Fatal("the test could not hold a lock")
+	}
+
+	p := dt.dial()
+	p.send(handshakeLine("1", map[string]any{"maxReadBytes": 1024}))
+	p.answer()
+	p.hangUp()
+	fin := dt.dial()
+	fin.send(finishLine("2", Attachment{Box: name, Token: dt.token()}))
+	fin.answer()
+	if err := dt.wait(); err != nil {
+		t.Fatalf("the daemon: %v", err)
+	}
+
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Errorf("the dead daemon's directory is still there: %v", err)
+	}
+	if !slices.ContainsFunc(dt.f.calls, func(c []string) bool {
+		return c[0] == "rm" && c[len(c)-1] == filepath.Base(gone)
+	}) {
+		t.Errorf("the dead daemon's box was not removed: %q", dt.f.calls)
+	}
+	if _, err := os.Stat(filepath.Join(held, lockName)); err != nil {
+		t.Errorf("the live daemon's directory was touched: %v", err)
+	}
+	entries, err := os.ReadDir(done)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != resultName {
+		t.Errorf("the finished daemon's directory holds %v, want its result alone", entries)
+	}
+	if _, err := os.Stat(filepath.Join(other, lockName)); err != nil {
+		t.Errorf("a directory that is no box's was touched: %v", err)
+	}
+}
+
+// A box serve that reattaches to a box with no daemon is told the box is
+// gone, or that it was finished and when; a finish with the result is
+// answered with it. A name that is no box's is refused.
+func TestReattachWithoutDaemon(t *testing.T) {
+	const name = "dax-app-12345678-1a2b3c4d"
+	const result = `{"box":"` + name + `","finished":"2026-12-12T01:02:03Z","removed":true,"branches":[]}`
+	for _, tc := range []struct {
+		name    string
+		box     string
+		result  string // the box's result.json, when it has one
+		finish  bool
+		want    string // in the refusal, or in the answer
+		refused bool
+	}{
+		{name: "a box with no state is gone", box: name, want: "is gone", refused: true},
+		{name: "a box whose result is there was finished", box: name, result: result, want: "was finished (2026-12-12T01:02:03Z)", refused: true},
+		{name: "a finish with the result is answered with it", box: name, result: result, finish: true, want: `"removed":true`},
+		{name: "a finish with no box is gone", box: name, finish: true, want: "is gone", refused: true},
+		{name: "a name with a slash is refused", box: "dax-app/../x", want: "is not a box's name", refused: true},
+		{name: "a name with dots is refused", box: "dax-app-..x", want: "is not a box's name", refused: true},
+		{name: "a name that is no box is refused", box: "../x", want: "is not a box's name", refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Client{StateRoot: t.TempDir()}
+			if tc.result != "" {
+				dir := filepath.Join(c.StateRoot, tc.box)
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, resultName), []byte(tc.result), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			att := Attachment{Box: tc.box, Token: "00"}
+			line := handshakeLine("7", map[string]any{"attach": att})
+			if tc.finish {
+				line = finishLine("7", att)
+			}
+			first, err := ParseFirst([]byte(line), testKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			err = c.Reattach(first, []byte(line), bufio.NewReader(strings.NewReader("")), &out)
+			if tc.refused {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("Reattach = %v, want a refusal with %q", err, tc.want)
+				}
+				if !strings.Contains(out.String(), `"error"`) || !strings.Contains(out.String(), tc.want) {
+					t.Errorf("the answer is %q, want a refusal with %q", out.String(), tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Errorf("the answer is %q, want it to have %q", out.String(), tc.want)
+			}
+		})
+	}
+}
+
+// ParseFirst reads a session's first message: the attachment and the box
+// request beside each other, a finish, and what it refuses to read.
+func TestParseFirst(t *testing.T) {
+	const att = `{"box":"dax-app-12345678-1a2b3c4d","token":"ab"}`
+	const k = testKey
+	for _, tc := range []struct {
+		name   string
+		line   string
+		attach bool
+		finish bool
+		box    string // the profile of the box request, when there is one
+		boxErr bool
+		err    bool
+	}{
+		{name: "an initialize's attachment", line: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + k + `":{"attach":` + att + `}}}}}`, attach: true},
+		{name: "a discover's attachment, in its _meta", line: `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/clientCapabilities":{"experimental":{"` + k + `":{"attach":` + att + `}}}}}}`, attach: true},
+		{name: "a finish", line: `{"jsonrpc":"2.0","id":2,"method":"dax/box.finish","params":` + att + `}`, finish: true},
+		{name: "a box request", line: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + k + `":{"box":{"profile":"go"}}}}}}`, box: "go"},
+		{name: "a box request that is no request", line: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + k + `":{"box":"go"}}}}}`, boxErr: true},
+		{name: "an attachment that is no attachment", line: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + k + `":{"attach":"x"}}}}}`, err: true},
+		{name: "a finish with no params", line: `{"jsonrpc":"2.0","id":2,"method":"dax/box.finish","params":"x"}`, err: true},
+		{name: "not JSON", line: "hello", err: true},
+		{name: "a request that is no handshake", line: `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := ParseFirst([]byte(tc.line), testKey)
+			if (err != nil) != tc.err {
+				t.Fatalf("ParseFirst = %v, want an error %t", err, tc.err)
+			}
+			if tc.err {
+				return
+			}
+			if (f.Attach != nil) != tc.attach || (f.Finish != nil) != tc.finish {
+				t.Errorf("attach %v, finish %v; want attach %t, finish %t", f.Attach, f.Finish, tc.attach, tc.finish)
+			}
+			if tc.attach && f.Attach.Token != "ab" {
+				t.Errorf("the attachment is %+v, want its token", f.Attach)
+			}
+			if got := f.Box != nil; got != (tc.box != "") {
+				t.Errorf("the box request is %v, want one: %t", f.Box, tc.box != "")
+			}
+			if f.Box != nil && f.Box.Profile != tc.box {
+				t.Errorf("the box request's profile is %q, want %q", f.Box.Profile, tc.box)
+			}
+			if (f.BoxErr != nil) != tc.boxErr {
+				t.Errorf("box error %v, want one: %t", f.BoxErr, tc.boxErr)
+			}
+		})
+	}
+}
+
+// The handshake's answer gains the box's description under the capability
+// key as "box", and its attachment as "attach", beside it and not inside
+// it; each is there only when the relay has it.
+func TestRewriteAttach(t *testing.T) {
+	att := Attachment{Box: "dax-app-12345678-1a2b3c4d", Token: "ab"}
+	attJSON, _ := json.Marshal(att)
+	info := json.RawMessage(`{"name":"x"}`)
+	for _, tc := range []struct {
+		name   string
+		info   json.RawMessage
+		attach json.RawMessage
+	}{
+		{name: "both", info: info, attach: attJSON},
+		{name: "the attachment alone", attach: attJSON},
+		{name: "the description alone", info: info},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rl := &relay{key: testKey, info: tc.info, attach: tc.attach, handshake: map[string]bool{"1": true}}
+			line := []byte(`{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"experimental":{"` + testKey + `":{"maxReadBytes":1024}}}}}` + "\n")
+			var got struct {
+				Result struct {
+					Capabilities struct {
+						Experimental map[string]map[string]json.RawMessage `json:"experimental"`
+					} `json:"capabilities"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(rl.rewrite(line), &got); err != nil {
+				t.Fatal(err)
+			}
+			member := got.Result.Capabilities.Experimental[testKey]
+			if _, ok := member["maxReadBytes"]; !ok {
+				t.Errorf("the member lost its own fields: %s", member)
+			}
+			if _, ok := member["box"]; ok != (tc.info != nil) {
+				t.Errorf("box is %s, want it %t", member["box"], tc.info != nil)
+			}
+			if tc.info != nil && string(member["box"]) != string(info) {
+				t.Errorf("box is %s, want %s", member["box"], info)
+			}
+			if _, ok := member["attach"]; ok != (tc.attach != nil) {
+				t.Errorf("attach is %s, want it %t", member["attach"], tc.attach != nil)
+			}
+			if tc.attach != nil && string(member["attach"]) != string(attJSON) {
+				t.Errorf("attach is %s, want %s", member["attach"], attJSON)
+			}
+		})
+	}
+}
+
+// process_grace is a duration above zero; the default is 30 minutes.
+func TestProcessGrace(t *testing.T) {
+	for _, tc := range []struct {
+		grace string
+		want  time.Duration
+		err   bool
+	}{
+		{grace: "", want: 30 * time.Minute},
+		{grace: "5m", want: 5 * time.Minute},
+		{grace: "100ms", want: 100 * time.Millisecond},
+		{grace: "soon", err: true},
+		{grace: "0s", err: true},
+		{grace: "-1m", err: true},
+	} {
+		h := HostConfig{ProcessGrace: tc.grace}
+		err := h.Check()
+		if (err != nil) != tc.err {
+			t.Errorf("process_grace %q: Check = %v, want an error %t", tc.grace, err, tc.err)
+		}
+		if !tc.err && h.Grace() != tc.want {
+			t.Errorf("process_grace %q: Grace = %v, want %v", tc.grace, h.Grace(), tc.want)
+		}
+	}
+}
+
+// A box's name is NameFor's characters after dax-, with no path in it.
+func TestValidBoxName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ok   bool
+	}{
+		{"dax-app-12345678-1a2b3c4d", true},
+		{"dax-my.app_2-12345678", true},
+		{"dax-app/../x", false},
+		{"dax-app..x", false},
+		{"../x", false},
+		{"dax-App", false},
+		{"", false},
+		{"scratch", false},
+	} {
+		if got := validBoxName(tc.name); got != tc.ok {
+			t.Errorf("validBoxName(%q) = %t, want %t", tc.name, got, tc.ok)
+		}
+	}
+}
+
+// Each box's state directory is private, and its token is 32 random bytes
+// in hex, kept private too.
+func TestPrepareDaemonPrivate(t *testing.T) {
+	c := &Client{StateRoot: t.TempDir()}
+	const name = "dax-app-12345678-1a2b3c4d"
+	if err := c.PrepareDaemon(name); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(c.StateRoot, name)
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("the state directory = %v (%v), want mode 0700", fi, err)
+	}
+	fi, err := os.Stat(filepath.Join(dir, tokenName))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the token = %v (%v), want mode 0600", fi, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, tokenName))
+	if err != nil || len(raw) != 64 {
+		t.Errorf("the token is %q (%v), want 64 hex digits", raw, err)
+	}
+	if err := c.PrepareDaemon("../x"); err == nil {
+		t.Error("a name that is no box's was prepared")
+	}
+}
+
+// The state root is StateRoot when set, else dax's box directory under
+// $XDG_STATE_HOME when that is absolute, else under ~/.local/state.
+func TestStateRoot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	xdg := t.TempDir()
+	for _, tc := range []struct {
+		name, env, root string
+		want            string
+	}{
+		{name: "StateRoot wins", root: "/tmp/given", env: xdg, want: "/tmp/given"},
+		{name: "XDG_STATE_HOME", env: xdg, want: filepath.Join(xdg, "dax", "box")},
+		{name: "a relative XDG_STATE_HOME is ignored", env: "relative", want: filepath.Join(home, ".local", "state", "dax", "box")},
+		{name: "unset", want: filepath.Join(home, ".local", "state", "dax", "box")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", tc.env)
+			got, err := (&Client{StateRoot: tc.root}).stateRoot()
+			if err != nil || got != tc.want {
+				t.Errorf("stateRoot = %q (%v), want %q", got, err, tc.want)
+			}
+		})
+	}
+}

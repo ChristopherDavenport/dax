@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -67,8 +68,8 @@ const ExfiltrationAccepted = "accepted"
 
 // The lifetimes of a workspace unit's box: kept, made once and kept
 // until `dax box down` (the default, and today's), or process, made for
-// each `dax box serve` run under a name of its own and removed when the
-// run's relay returns.
+// the sessions of one box daemon, under a name of its own, and finished
+// by that daemon (a finish request, or the grace after its last session).
 const (
 	LifetimeKept    = "kept"
 	LifetimeProcess = "process"
@@ -106,6 +107,21 @@ type HostConfig struct {
 	// Checkouts are the repositories a session may name for the box host
 	// to clone and keep (box.checkout); none refuses every checkout.
 	Checkouts Checkouts `json:"checkouts,omitzero"`
+	// ProcessGrace is how long a process box's daemon waits with no session
+	// connected before it finishes the box: a Go duration, above zero;
+	// DefaultProcessGrace when none. A session that dropped can reattach
+	// within it.
+	ProcessGrace string `json:"process_grace,omitempty"`
+}
+
+// Grace is how long a process box's daemon waits with no session connected
+// before it finishes the box: ProcessGrace, else DefaultProcessGrace.
+func (h HostConfig) Grace() time.Duration {
+	if h.ProcessGrace == "" {
+		return DefaultProcessGrace
+	}
+	d, _ := time.ParseDuration(h.ProcessGrace)
+	return d
 }
 
 // Limits bound a unit. A zero field is no bound.
@@ -136,8 +152,9 @@ type Unit struct {
 	// the project read-write).
 	Files *Files `json:"files,omitempty"`
 	// Lifetime is LifetimeKept (the default) or LifetimeProcess, which only
-	// a workspace unit may say: its box is made for each `dax box serve`
-	// run, under a name with a random id, and removed when the run ends.
+	// a workspace unit may say: its box is made for one box daemon, under a
+	// name with a random id, and finished by that daemon, not by the end of
+	// a connection.
 	Lifetime string `json:"lifetime,omitempty"`
 	// Internet and Allow are the unit's own, through its own sidecar.
 	Internet string   `json:"internet,omitempty"`
@@ -572,6 +589,15 @@ func (h HostConfig) Check() error {
 	}
 	if err := h.Checkouts.check(); err != nil {
 		return err
+	}
+	if h.ProcessGrace != "" {
+		d, err := time.ParseDuration(h.ProcessGrace)
+		if err != nil {
+			return fmt.Errorf("process_grace %q: a duration such as 30m: %w", h.ProcessGrace, err)
+		}
+		if d <= 0 {
+			return fmt.Errorf("process_grace %q: want a duration above zero", h.ProcessGrace)
+		}
 	}
 	if h.DefaultProfile != "" {
 		if _, ok := ps[h.DefaultProfile]; !ok {

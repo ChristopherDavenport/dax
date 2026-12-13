@@ -7,12 +7,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
 // fake answers docker by what each call is (verb), in order for
 // repeats, and records every call.
 type fake struct {
+	// mu guards every field: a box daemon's calls come from its goroutines.
+	mu      sync.Mutex
 	answers map[string][]answer
 	calls   [][]string
 	// envs and stdins are each DockerCall's environment and input, by
@@ -57,6 +60,8 @@ func verb(args []string) string {
 }
 
 func (f *fake) Docker(_ context.Context, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls = append(f.calls, args)
 	v := verb(args)
 	q := f.answers[v]
@@ -73,10 +78,12 @@ func (f *fake) Docker(_ context.Context, args ...string) ([]byte, error) {
 // DockerCall is Docker, with the call's environment and input kept.
 func (f *fake) DockerCall(ctx context.Context, c Call) ([]byte, error) {
 	v := verb(c.Args)
+	f.mu.Lock()
 	if f.envs == nil {
 		f.envs, f.stdins = map[string][]string{}, map[string][]byte{}
 	}
 	f.envs[v], f.stdins[v] = c.Env, c.Stdin
+	f.mu.Unlock()
 	return f.Docker(ctx, c.Args...)
 }
 

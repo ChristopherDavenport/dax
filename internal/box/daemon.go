@@ -1,0 +1,763 @@
+package box
+
+// This file is a process box's daemon: the owner of the box, which
+// outlives the `dax box serve` runs that reach it. The first run starts
+// it; its first session makes the box, and each session after relays to
+// the same box, with the box's attachment (a token) in its handshake, so a
+// dropped connection can reattach. The box is finished by a finish request,
+// or when no session has been connected for the grace period. Its state
+// directory, <StateRoot>/<box name>/, holds the lock the daemon holds, the
+// socket it listens on, the token, its log and, once finished, the result.
+// Standard library only.
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// The files of a process box's state directory.
+const (
+	lockName   = "lock"
+	sockName   = "sock"
+	tokenName  = "token"
+	logName    = "daemon.log"
+	resultName = "result.json"
+)
+
+// MethodFinish asks a process box's daemon to finish its box: remove it,
+// write its result and end. The daemon answers it; it is not relayed.
+const MethodFinish = AdminPrefix + "finish"
+
+// DefaultProcessGrace is how long a process box's daemon waits with no
+// session connected before it finishes the box, unless the box host
+// config's process_grace says otherwise.
+const DefaultProcessGrace = 30 * time.Minute
+
+// firstWait is how long a connection may take to send its first message.
+const firstWait = 30 * time.Second
+
+// boxNameRE is a box's name as NameFor spells it, with the dax- prefix:
+// the characters a container name may hold, none of them a path's.
+var boxNameRE = regexp.MustCompile(`^dax-[a-z0-9._-]+$`)
+
+// validBoxName reports whether name is a box's name: NameFor's characters,
+// and no "..", so it names a state directory and nothing above it.
+func validBoxName(name string) bool {
+	return boxNameRE.MatchString(name) && !strings.Contains(name, "..")
+}
+
+// Attachment names a process box and its reattach token: a handshake's
+// attach, which the daemon's answer gains, and a finish request's params.
+type Attachment struct {
+	Box   string `json:"box"`
+	Token string `json:"token"`
+}
+
+// First is a session's first message as the box host reads it: its id and
+// method, the box request its handshake makes (nil for none), and the
+// attachment it names, or a finish request's. BoxErr is set when the box
+// request is not one: the relay refuses that, as it always has.
+type First struct {
+	ID     json.RawMessage
+	Method string
+	Box    *Request
+	BoxErr error
+	Attach *Attachment
+	Finish *Attachment
+}
+
+// ParseFirst reads line, a session's first message, under the capability
+// key. It errors when the line is not JSON-RPC, or its attachment or finish
+// is not one; the returned First still has its id, so the error can be
+// answered.
+func ParseFirst(line []byte, key string) (First, error) {
+	var m struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal(line, &m); err != nil {
+		return First{}, fmt.Errorf("box host: the session's first message is not JSON-RPC: %w", err)
+	}
+	f := First{ID: m.ID, Method: m.Method}
+	switch m.Method {
+	case MethodFinish:
+		var p Attachment
+		if err := json.Unmarshal(m.Params, &p); err != nil {
+			return f, fmt.Errorf("box host: %s: %w", m.Method, err)
+		}
+		f.Finish = &p
+		return f, nil
+	case "initialize", "server/discover":
+	default:
+		return f, nil
+	}
+	var p struct {
+		Capabilities *capabilities              `json:"capabilities"`
+		Meta         map[string]json.RawMessage `json:"_meta"`
+	}
+	if len(m.Params) > 0 {
+		if err := json.Unmarshal(m.Params, &p); err != nil {
+			return f, fmt.Errorf("box host: the session's first message is not JSON-RPC: %w", err)
+		}
+	}
+	caps := p.Capabilities
+	if m.Method == "server/discover" {
+		caps = nil
+		if raw := p.Meta[clientCapabilitiesMeta]; len(raw) > 0 {
+			caps = new(capabilities)
+			if err := json.Unmarshal(raw, caps); err != nil {
+				return f, fmt.Errorf("box host: the session's capabilities: %w", err)
+			}
+		}
+	}
+	if caps == nil || len(caps.Experimental[key]) == 0 {
+		return f, nil
+	}
+	raw := caps.Experimental[key]
+	var bx struct {
+		Box *Request `json:"box"`
+	}
+	if err := json.Unmarshal(raw, &bx); err != nil {
+		f.BoxErr = fmt.Errorf("box host: the session's box request: %w", err)
+	} else {
+		f.Box = bx.Box
+	}
+	var at struct {
+		Attach *Attachment `json:"attach"`
+	}
+	if err := json.Unmarshal(raw, &at); err != nil {
+		return f, fmt.Errorf("box host: the session's attachment: %w", err)
+	}
+	f.Attach = at.Attach
+	return f, nil
+}
+
+// ReadFirstLine reads a session's first message from br, at most
+// maxFirstLine bytes, with its newline.
+func ReadFirstLine(br *bufio.Reader) ([]byte, error) { return readLine(br, maxFirstLine) }
+
+// Refuse answers the request id with err, as a JSON-RPC error. With no id
+// (a notification) it answers nothing.
+func Refuse(w io.Writer, id json.RawMessage, err error) { refuse(plainWriter{w}, id, err) }
+
+// writeResult writes the JSON-RPC result res, a JSON object, as the answer to
+// request id.
+func writeResult(w io.Writer, id json.RawMessage, res []byte) error {
+	if len(id) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Result  json.RawMessage `json:"result"`
+	}{"2.0", id, res})
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(b, '\n'))
+	return err
+}
+
+// Result is a finished box's result: what its result.json holds, and what
+// its finish request is answered with.
+type Result struct {
+	Box      string   `json:"box"`
+	Finished string   `json:"finished"`
+	Removed  bool     `json:"removed"`
+	Branches []string `json:"branches"`
+	Error    string   `json:"error,omitempty"`
+}
+
+// stateRoot is where process boxes' state directories are kept: StateRoot
+// when set, else dax's box directory under the user's state directory.
+func (c *Client) stateRoot() (string, error) {
+	if c.StateRoot != "" {
+		return c.StateRoot, nil
+	}
+	if x := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(x) {
+		return filepath.Join(x, "dax", "box"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("box: %w", err)
+	}
+	return filepath.Join(home, ".local", "state", "dax", "box"), nil
+}
+
+// boxDir is box name's state directory, its name checked first.
+func (c *Client) boxDir(name string) (string, error) {
+	if !validBoxName(name) {
+		return "", fmt.Errorf("box host: %q is not a box's name", name)
+	}
+	root, err := c.stateRoot()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, name), nil
+}
+
+// sockPath is box name's socket.
+func (c *Client) sockPath(name string) (string, error) {
+	dir, err := c.boxDir(name)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, sockName), nil
+}
+
+// PrepareDaemon makes box name's state directory, mode 0700, and its
+// reattach token: 32 random bytes in hex, mode 0600. A box serve makes them
+// before it starts the box's daemon.
+func (c *Client) PrepareDaemon(name string) error {
+	dir, err := c.boxDir(name)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("box %s: %w", name, err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("box %s: %w", name, err)
+	}
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return fmt.Errorf("box %s: %w", name, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, tokenName), []byte(hex.EncodeToString(raw[:])), 0o600); err != nil {
+		return fmt.Errorf("box %s: %w", name, err)
+	}
+	return nil
+}
+
+// DaemonLog is the path of box name's daemon log.
+func (c *Client) DaemonLog(name string) (string, error) {
+	dir, err := c.boxDir(name)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, logName), nil
+}
+
+// DaemonLogTail is the last n lines of box name's daemon log, for a box
+// serve that could not reach the daemon to say why.
+func (c *Client) DaemonLogTail(name string, n int) []string {
+	path, err := c.DaemonLog(name)
+	if err != nil {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l != "" {
+			out = append(out, l)
+		}
+	}
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return out
+}
+
+// WaitDaemon waits, up to within, for box name's daemon to accept on its
+// socket. Its probe connections send nothing and close, which the daemon
+// takes for no session.
+func (c *Client) WaitDaemon(ctx context.Context, name string, within time.Duration) error {
+	sock, err := c.sockPath(name)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(within)
+	for {
+		conn, err := net.Dial("unix", sock)
+		if err == nil {
+			conn.Close()
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("its socket did not accept within %s: %w", within, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// Connect dials box name's daemon, sends it line, a session's first message,
+// and pipes in to it and its answers to out, until either side closes.
+func (c *Client) Connect(name string, line []byte, in *bufio.Reader, out io.Writer) error {
+	sock, err := c.sockPath(name)
+	if err != nil {
+		return err
+	}
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		return fmt.Errorf("box host: box %s's daemon: %w", name, err)
+	}
+	return pipe(conn, line, in, out)
+}
+
+// pipe sends line to conn, then passes in to it and its answers to out,
+// until conn closes. When in ends, conn's write side is closed, so the
+// daemon ends the session and the box stays.
+func pipe(conn net.Conn, line []byte, in io.Reader, out io.Writer) error {
+	defer conn.Close()
+	if _, err := conn.Write(line); err != nil {
+		return fmt.Errorf("box host: the box's daemon: %w", err)
+	}
+	go func() {
+		io.Copy(conn, in)
+		if uc, ok := conn.(*net.UnixConn); ok {
+			uc.CloseWrite()
+		}
+	}()
+	_, err := io.Copy(out, conn)
+	return err
+}
+
+// Reattach answers a first message that names a process box's daemon: an
+// attachment, or a finish request. With the daemon there, the message goes
+// to it. With none, a finish is answered with the box's result when one was
+// written, and anything else is refused, saying the box was finished (and
+// when) or is gone.
+func (c *Client) Reattach(first First, line []byte, in *bufio.Reader, out io.Writer) error {
+	a, finish := first.Attach, false
+	if first.Finish != nil {
+		a, finish = first.Finish, true
+	}
+	if a == nil {
+		return errors.New("box host: the session names no box")
+	}
+	dir, err := c.boxDir(a.Box)
+	if err != nil {
+		Refuse(out, first.ID, err)
+		return err
+	}
+	if conn, err := net.Dial("unix", filepath.Join(dir, sockName)); err == nil {
+		return pipe(conn, line, in, out)
+	}
+	res, err := os.ReadFile(filepath.Join(dir, resultName))
+	switch {
+	case err == nil && finish:
+		return writeResult(out, first.ID, res)
+	case err == nil:
+		err = fmt.Errorf("box host: box %s was finished (%s); start dax again for a new box", a.Box, finishedAt(res))
+	default:
+		err = fmt.Errorf("box host: box %s is gone", a.Box)
+	}
+	Refuse(out, first.ID, err)
+	return err
+}
+
+// finishedAt is when a result says its box was finished.
+func finishedAt(res []byte) string {
+	var r Result
+	if json.Unmarshal(res, &r) != nil || r.Finished == "" {
+		return "when unknown"
+	}
+	return r.Finished
+}
+
+// Daemon is what RunDaemon owns: the process box Name, the capability key
+// sessions name it under, the grace a daemon waits with no session before
+// it finishes the box, Start, which makes the box on the first session's
+// start and starts each session's executor, and Log, where the daemon says
+// what it does.
+type Daemon struct {
+	Name  string
+	Key   string
+	Grace time.Duration
+	Start Start
+	Log   func(string)
+}
+
+// RunDaemon is the daemon of process box d.Name. It takes the box's lock,
+// listens on its socket and relays each session that connects to the box:
+// the first session, which the box serve that started the daemon is, needs
+// no token; each later one carries the box's attachment, in its handshake
+// or in a finish request. It finishes the box when a finish request comes,
+// or when no session has been connected for d.Grace, and then returns.
+// Another daemon holding the box's lock is an error.
+func (c *Client) RunDaemon(ctx context.Context, d Daemon) error {
+	dir, err := c.boxDir(d.Name)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("box %s: %w", d.Name, err)
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, lockName), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("box %s: %w", d.Name, err)
+	}
+	defer lock.Close()
+	if !lockNow(lock) {
+		return fmt.Errorf("box %s: another daemon holds its lock", d.Name)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, tokenName))
+	if err != nil {
+		return fmt.Errorf("box %s: its token: %w", d.Name, err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return fmt.Errorf("box %s: its token is empty", d.Name)
+	}
+	sock := filepath.Join(dir, sockName)
+	os.Remove(sock)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		return fmt.Errorf("box %s: %w", d.Name, err)
+	}
+	if err := os.Chmod(sock, 0o600); err != nil {
+		ln.Close()
+		return fmt.Errorf("box %s: %w", d.Name, err)
+	}
+	if d.Log == nil {
+		d.Log = func(string) {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	o := &owner{
+		c: c, d: d, ctx: ctx, cancel: cancel, dir: dir, token: token, ln: ln,
+		conns:    map[net.Conn]bool{},
+		expired:  make(chan int),
+		finishes: make(chan finishReq, 1),
+		stopped:  make(chan struct{}),
+	}
+	o.mu.Lock()
+	o.armLocked()
+	o.mu.Unlock()
+	go o.accept()
+	for {
+		select {
+		case gen := <-o.expired:
+			o.mu.Lock()
+			idle := gen == o.gen && len(o.conns) == 0
+			o.mu.Unlock()
+			if idle {
+				o.finish(nil)
+				return nil
+			}
+		case req := <-o.finishes:
+			o.finish(&req)
+			return nil
+		}
+	}
+}
+
+// lockNow takes f's exclusive lock if nothing holds it, without waiting;
+// the lock lasts until f is closed.
+func lockNow(f *os.File) bool {
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil
+}
+
+// finishReq is a finish request waiting for the daemon to finish: its id,
+// and the connection its answer goes to.
+type finishReq struct {
+	id   json.RawMessage
+	conn net.Conn
+}
+
+// owner is a running daemon: its box, its listener, and its sessions.
+type owner struct {
+	c      *Client
+	d      Daemon
+	ctx    context.Context
+	cancel context.CancelFunc
+	dir    string
+	token  string
+	ln     net.Listener
+
+	mu        sync.Mutex
+	conns     map[net.Conn]bool
+	gen       int  // bumped by every connection and grace; an expiry of an older one is stale
+	accepted  bool // a first message has come: the box serve that started the daemon
+	swept     bool // the sweep has started, once the box is made
+	finishing bool
+
+	expired  chan int       // a grace period's generation, when it expires
+	finishes chan finishReq // a finish request
+	stopped  chan struct{}  // closed when the box is finished
+	sweeps   sync.WaitGroup // the sweep, which finish waits for
+}
+
+// log says a line of the daemon's log.
+func (o *owner) log(format string, a ...any) { o.d.Log(fmt.Sprintf(format, a...)) }
+
+// armLocked starts the grace period: when it expires with no session
+// connected, the daemon finishes. A later call makes an older expiry stale.
+// mu held.
+func (o *owner) armLocked() {
+	o.gen++
+	gen := o.gen
+	time.AfterFunc(o.d.Grace, func() {
+		select {
+		case o.expired <- gen:
+		case <-o.stopped:
+		}
+	})
+}
+
+// accept takes connections until the listener closes.
+func (o *owner) accept() {
+	for {
+		conn, err := o.ln.Accept()
+		if err != nil {
+			return
+		}
+		go o.serve(conn)
+	}
+}
+
+// serve handles one connection, whose first message decides what it is.
+func (o *owner) serve(conn net.Conn) {
+	o.mu.Lock()
+	if o.finishing {
+		o.mu.Unlock()
+		conn.Close()
+		return
+	}
+	o.conns[conn] = true
+	o.gen++ // a connection cancels the grace period
+	o.mu.Unlock()
+	defer o.release(conn)
+	br := bufio.NewReaderSize(conn, 64<<10)
+	conn.SetReadDeadline(time.Now().Add(firstWait))
+	line, err := ReadFirstLine(br)
+	conn.SetReadDeadline(time.Time{})
+	if err != nil {
+		return
+	}
+	first, err := ParseFirst(line, o.d.Key)
+	if err != nil {
+		Refuse(conn, first.ID, err)
+		return
+	}
+	if first.Finish != nil {
+		o.finishRequest(conn, first)
+		return
+	}
+	if !o.admit(first) {
+		Refuse(conn, first.ID, fmt.Errorf("box host: box %s: the token is not the box's", o.d.Name))
+		return
+	}
+	o.relay(conn, line, br)
+}
+
+// release ends a connection; when none is left, the grace period starts.
+func (o *owner) release(conn net.Conn) {
+	conn.Close()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.conns, conn)
+	if len(o.conns) == 0 && !o.finishing {
+		o.armLocked()
+	}
+}
+
+// admit reports whether a session's first message may use the box: the
+// first to send one, the box serve that started the daemon, may; each later
+// one must carry the box's attachment.
+func (o *owner) admit(first First) bool {
+	o.mu.Lock()
+	firstSession := !o.accepted
+	o.accepted = true
+	o.mu.Unlock()
+	return firstSession || o.tokenOK(first.Attach)
+}
+
+// tokenOK reports whether a names this box and carries its token.
+func (o *owner) tokenOK(a *Attachment) bool {
+	return a != nil && a.Box == o.d.Name && subtle.ConstantTimeCompare([]byte(a.Token), []byte(o.token)) == 1
+}
+
+// finishRequest takes a finish request on conn. Its token must be the
+// box's. The finish answers it and closes it, so this waits for that.
+func (o *owner) finishRequest(conn net.Conn, first First) {
+	if !o.tokenOK(first.Finish) {
+		Refuse(conn, first.ID, fmt.Errorf("box host: box %s: the token is not the box's", o.d.Name))
+		return
+	}
+	o.mu.Lock()
+	busy := o.finishing
+	o.mu.Unlock()
+	if busy {
+		Refuse(conn, first.ID, fmt.Errorf("box host: box %s is already being finished", o.d.Name))
+		return
+	}
+	select {
+	case o.finishes <- finishReq{id: first.ID, conn: conn}:
+		<-o.stopped
+	default:
+		Refuse(conn, first.ID, fmt.Errorf("box host: box %s is already being finished", o.d.Name))
+	}
+}
+
+// relay runs the session on conn through the box until the session ends.
+// The box's start attaches the box's attachment to the handshake's answer,
+// and starts the sweep once the box is made.
+func (o *owner) relay(conn net.Conn, line []byte, br *bufio.Reader) {
+	start := func(ctx context.Context, r Request) (Hosted, error) {
+		h, err := o.d.Start(ctx, r)
+		if err != nil {
+			return h, err
+		}
+		h.Attach = Attachment{Box: o.d.Name, Token: o.token}
+		o.mu.Lock()
+		if !o.swept && !o.finishing {
+			o.swept = true
+			o.sweeps.Add(1)
+			go o.sweep()
+		}
+		o.mu.Unlock()
+		return h, nil
+	}
+	if err := Relay(o.ctx, io.MultiReader(bytes.NewReader(line), br), conn, o.d.Key, start); err != nil {
+		o.log("box %s: a session ended: %v", o.d.Name, err)
+	}
+}
+
+// finish finishes the box: it stops accepting, removes the box with its
+// units, sidecars and networks, writes the result, answers the finish
+// request (req, or the one waiting), and cuts the sessions still connected.
+func (o *owner) finish(req *finishReq) {
+	o.mu.Lock()
+	o.finishing = true
+	o.gen++
+	o.mu.Unlock()
+	select {
+	case r := <-o.finishes:
+		if req == nil {
+			req = &r
+		}
+	default:
+	}
+	o.ln.Close()
+	os.Remove(filepath.Join(o.dir, sockName))
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	err := o.c.Remove(ctx, o.d.Name, false)
+	cancel()
+	res := Result{Box: o.d.Name, Finished: time.Now().UTC().Format(time.RFC3339), Removed: err == nil || errors.Is(err, ErrNoBox), Branches: []string{}}
+	if err != nil && !errors.Is(err, ErrNoBox) {
+		res.Error = err.Error()
+	}
+	b, merr := json.Marshal(res)
+	if merr != nil {
+		b = []byte(`{"box":"` + o.d.Name + `","removed":false}`)
+	}
+	if werr := writeFileAtomic(filepath.Join(o.dir, resultName), b); werr != nil {
+		o.log("box %s: its result is not written: %v", o.d.Name, werr)
+	}
+	if res.Removed {
+		o.log("box %s removed", o.d.Name)
+	} else {
+		o.log("box %s not removed: %s", o.d.Name, res.Error)
+	}
+	if req != nil {
+		writeResult(req.conn, req.id, b)
+		req.conn.Close()
+	}
+	o.cancel()
+	o.mu.Lock()
+	for conn := range o.conns {
+		conn.Close()
+	}
+	o.mu.Unlock()
+	o.sweeps.Wait()
+	close(o.stopped)
+}
+
+// sweep finishes what dead daemons left in the state root: each other state
+// directory whose lock is free is a daemon that is gone. Its box is removed;
+// its directory goes, except its result, which stays alone so a late
+// reattach is told what happened. A directory whose box cannot be removed
+// stays for the next sweep. A held lock is a live daemon's, untouched.
+func (o *owner) sweep() {
+	defer o.sweeps.Done()
+	root := filepath.Dir(o.dir)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		o.log("sweep: %v", err)
+		return
+	}
+	own := filepath.Base(o.dir)
+	for _, e := range entries {
+		if !e.IsDir() || e.Name() == own || !validBoxName(e.Name()) {
+			continue
+		}
+		o.sweepOne(filepath.Join(root, e.Name()))
+	}
+}
+
+// sweepOne sweeps the state directory dir, as sweep describes.
+func (o *owner) sweepOne(dir string) {
+	name := filepath.Base(dir)
+	lock, err := os.OpenFile(filepath.Join(dir, lockName), os.O_RDWR, 0)
+	if err != nil {
+		return
+	}
+	defer lock.Close()
+	if !lockNow(lock) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	err = o.c.Remove(ctx, name, false)
+	cancel()
+	if err != nil && !errors.Is(err, ErrNoBox) {
+		o.log("sweep %s: its box is not removed, so its directory stays: %v", name, err)
+		return
+	}
+	if _, err := os.Stat(filepath.Join(dir, resultName)); err == nil {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if e.Name() != resultName {
+				os.RemoveAll(filepath.Join(dir, e.Name()))
+			}
+		}
+	} else {
+		os.RemoveAll(dir)
+	}
+	o.log("sweep %s: its daemon is gone; its box is removed", name)
+}
+
+// writeFileAtomic writes data to path through a file beside it, renamed
+// over path: a reader sees the old file or the new one. Its mode is 0600.
+func writeFileAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(tmp, path)
+	}
+	if werr != nil {
+		os.Remove(tmp)
+	}
+	return werr
+}

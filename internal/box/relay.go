@@ -45,6 +45,10 @@ type Hosted struct {
 	// StartUnit starts unit's server, its standard error kept when
 	// stderr; nil when the session has no units.
 	StartUnit func(ctx context.Context, unit string, stderr bool) (Proc, error)
+	// Attach, when set, is the box's attachment (a process box's token):
+	// the handshake's answers gain it under the capability key, as
+	// "attach", beside "box".
+	Attach any
 }
 
 // Start makes the box r asks for and starts its executor.
@@ -172,6 +176,11 @@ func Relay(ctx context.Context, in io.Reader, out io.Writer, key string, start S
 			return fmt.Errorf("box host: %w", err)
 		}
 	}
+	if h.Attach != nil {
+		if rl.attach, err = json.Marshal(h.Attach); err != nil {
+			return fmt.Errorf("box host: %w", err)
+		}
+	}
 	start2 := h.StartUnit
 	if start2 == nil {
 		start2 = func(context.Context, string, bool) (Proc, error) { return nil, errors.New("this session has no units") }
@@ -237,9 +246,10 @@ func admin(ctx context.Context, out io.Writer, a Admin, line []byte, id json.Raw
 
 // relay is one session's relay once its box is made.
 type relay struct {
-	key   string
-	info  json.RawMessage // what the handshake's answers gain, nil for nothing
-	units []string
+	key    string
+	info   json.RawMessage // what the handshake's answers gain, nil for nothing
+	attach json.RawMessage // what they gain as "attach", nil for nothing
+	units  []string
 	// descriptions are the units' by name.
 	descriptions map[string]string
 	procs        *hostProcs
@@ -402,12 +412,13 @@ func (rl *relay) fromExecutor(r io.Reader) error {
 }
 
 // rewrite is line, or, when it answers a try of the handshake with a
-// result, that result with "box" set to Info under the capability key.
+// result, that result with "box" set to Info, and "attach" to the
+// attachment, under the capability key.
 func (rl *relay) rewrite(line []byte) []byte {
 	rl.mu.Lock()
 	pending := len(rl.handshake) > 0
 	rl.mu.Unlock()
-	if !pending || rl.info == nil || !bytes.Contains(line, []byte(`"result"`)) {
+	if !pending || (rl.info == nil && rl.attach == nil) || !bytes.Contains(line, []byte(`"result"`)) {
 		return line
 	}
 	var m map[string]json.RawMessage
@@ -422,9 +433,17 @@ func (rl *relay) rewrite(line []byte) []byte {
 	if !ours {
 		return line
 	}
-	result, ok := setPath(m["result"], rl.info, "capabilities", "experimental", rl.key, "box")
-	if !ok {
-		return line
+	result := m["result"]
+	var ok bool
+	if rl.info != nil {
+		if result, ok = setPath(result, rl.info, "capabilities", "experimental", rl.key, "box"); !ok {
+			return line
+		}
+	}
+	if rl.attach != nil {
+		if result, ok = setPath(result, rl.attach, "capabilities", "experimental", rl.key, "attach"); !ok {
+			return line
+		}
 	}
 	m["result"] = result
 	b, err := json.Marshal(m)
