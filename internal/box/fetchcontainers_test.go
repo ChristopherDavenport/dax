@@ -66,7 +66,7 @@ func TestDownloadArgv(t *testing.T) {
 				"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
 				"--tmpfs", "/tmp:exec", "--tmpfs", "/home/dax:exec,mode=1777",
 				"-e", "HOME=/home/dax",
-				"--label", "dax.box=1", "--label", "dax.box.fetch=dax-app-12345678",
+				"--label", "dax.box.fetch=dax-app-12345678",
 				"-e", "HTTP_PROXY=http://172.31.0.2:3128", "-e", "HTTPS_PROXY=http://172.31.0.2:3128",
 				"-e", "http_proxy=http://172.31.0.2:3128", "-e", "https_proxy=http://172.31.0.2:3128",
 				"-e", "NO_PROXY=localhost,127.0.0.1", "-e", "no_proxy=localhost,127.0.0.1",
@@ -134,7 +134,8 @@ func TestRunDownload(t *testing.T) {
 			d := fetchTestDownload(t)
 			f := &fake{answers: map[string][]answer{"network inspect": {{out: "172.31.0.0/16\n"}}}}
 			var argv []string
-			c := &Client{Runner: f, runFetch: func(_ context.Context, a []string) ([]byte, error) {
+			state := t.TempDir()
+			c := &Client{Runner: f, StateDir: state, runFetch: func(_ context.Context, a []string) ([]byte, error) {
 				argv = a
 				if tc.result != "" {
 					if err := os.WriteFile(filepath.Join(d.Out, "result.json"), []byte(tc.result), 0o644); err != nil {
@@ -192,6 +193,15 @@ func TestRunDownload(t *testing.T) {
 			if !slices.Contains(f.verbs(), "run proxy") {
 				t.Errorf("no sidecar in %q", f.verbs())
 			}
+			// The sidecar's rules are in the box's state directory, which the
+			// download container does not mount, so its commands cannot rewrite them.
+			rules := filepath.Join(state, d.Manifest.Box, "fetch-rules")
+			if got := f.call("run proxy"); !slices.Contains(got, rules+":"+RulesMount+":ro") {
+				t.Errorf("sidecar argv = %q, want the rules from %s", got, rules)
+			}
+			if r, err := ReadRules(filepath.Join(rules, RulesFile)); err != nil || r.Internet != InternetAllow {
+				t.Errorf("rules = %+v, %v", r, err)
+			}
 			if v := f.verbs(); len(v) < 2 || v[len(v)-2] != "ps fetch" || v[len(v)-1] != "network ls fetch" {
 				t.Errorf("the fetch was not cleaned up: %q", v)
 			}
@@ -222,7 +232,7 @@ func TestRunDownloadRefuses(t *testing.T) {
 			d := fetchTestDownload(t)
 			tc.mutate(&d)
 			f := &fake{}
-			c := &Client{Runner: f, runFetch: func(context.Context, []string) ([]byte, error) {
+			c := &Client{Runner: f, StateDir: t.TempDir(), runFetch: func(context.Context, []string) ([]byte, error) {
 				t.Error("a refused download ran its container")
 				return nil, nil
 			}}
@@ -283,7 +293,7 @@ func TestRunIngestArgv(t *testing.T) {
 				"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
 				"--tmpfs", "/tmp:exec", "--tmpfs", "/home/dax:exec,mode=1777",
 				"-e", "HOME=/home/dax",
-				"--label", "dax.box=1", "--label", "dax.box.fetch=dax-app-12345678",
+				"--label", "dax.box.fetch=dax-app-12345678",
 				"--network", "none",
 			}
 			if tc.cpu {
@@ -291,7 +301,7 @@ func TestRunIngestArgv(t *testing.T) {
 			}
 			want = append(want,
 				"--mount", "type=volume,src=dax-app-ov-3,dst=/home/dax/go/pkg/mod",
-				"-v", staging+":/dax/staging:ro", "-v", out+":/dax/out",
+				"-v", staging+":/dax/staging:ro", "-v", out+":/dax/out:ro",
 				"-v", "/host/dax:/usr/local/bin/dax:ro",
 				"golang:1.26-bookworm", "/usr/local/bin/dax", "box", "ingest", "--plan", "/dax/out/ingest.json",
 			)

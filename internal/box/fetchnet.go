@@ -22,10 +22,12 @@ func FetchNetworkName(box string) string { return box + "-fetch-net" }
 // FetchProxyName is the name of box's fetch sidecar.
 func FetchProxyName(box string) string { return box + "-fetch-proxy" }
 
-// fetchLabels are the labels every container and network of box's fetch
-// carries: Label, and labelFetch with the box's name.
+// fetchLabels are the labels every container of box's fetch carries:
+// labelFetch with the box's name. Not Label, which List takes for a box, as
+// a box's sidecar does not carry it either; the fetch network carries Label
+// too, as a box's network does.
 func fetchLabels(box string) []string {
-	return []string{"--label", Label + "=1", "--label", labelFetch + "=" + box}
+	return []string{"--label", labelFetch + "=" + box}
 }
 
 // FetchSidecarArgs are docker's arguments that make box's fetch sidecar: the
@@ -73,7 +75,7 @@ func (c *Client) upFetch(ctx context.Context, m Manifest, hosts []string, rulesD
 // fetchUp is upFetch's work: the network, the rules, the sidecar, and its
 // answer to a check.
 func (c *Client) fetchUp(ctx context.Context, m Manifest, hosts []string, rulesDir string) (string, error) {
-	ip, err := c.internalNetwork(ctx, FetchNetworkName(m.Box), fetchLabels(m.Box))
+	ip, err := c.internalNetwork(ctx, FetchNetworkName(m.Box), append([]string{"--label", Label + "=1"}, fetchLabels(m.Box)...))
 	if err != nil {
 		return "", fmt.Errorf("box %s: fetch network: %w", m.Box, err)
 	}

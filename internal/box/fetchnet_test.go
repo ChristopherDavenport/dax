@@ -22,7 +22,7 @@ func TestFetchSidecarArgs(t *testing.T) {
 	want := []string{
 		"run", "-d", "--init",
 		"--name", "dax-app-12345678-fetch-proxy",
-		"--label", "dax.box=1", "--label", "dax.box.fetch=dax-app-12345678",
+		"--label", "dax.box.fetch=dax-app-12345678",
 		"--runtime", "runc",
 		"--user", "1000:1000",
 		"--cap-drop", "ALL",

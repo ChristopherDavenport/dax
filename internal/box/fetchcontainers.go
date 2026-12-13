@@ -77,7 +77,18 @@ func (c *Client) RunDownload(ctx context.Context, d Download) (res DownloadResul
 	if err := os.Remove(resultPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return DownloadResult{}, fmt.Errorf("box %s: fetch result: %w", m.Box, err)
 	}
-	ip, err := c.upFetch(ctx, m, d.Fetch.Hosts, filepath.Join(d.Out, "rules"))
+	// The rules live in the box's state directory, which the download
+	// container does not mount: in Out, which it writes, its commands could
+	// rewrite the hosts their own sidecar allows.
+	state, err := c.stateDir(m.Box)
+	if err != nil {
+		return DownloadResult{}, err
+	}
+	rules := filepath.Join(state, "fetch-rules")
+	if strings.ContainsAny(rules, ":,") {
+		return DownloadResult{}, fmt.Errorf("box %s: fetch rules %s: a path with a colon or a comma cannot be mounted", m.Box, rules)
+	}
+	ip, err := c.upFetch(ctx, m, d.Fetch.Hosts, rules)
 	if err != nil {
 		return DownloadResult{}, err
 	}
@@ -149,7 +160,7 @@ func fetchArgs(m Manifest) []string {
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
 		"--tmpfs", "/tmp:exec", "--tmpfs", Home + ":exec,mode=1777",
 		"-e", "HOME=" + Home,
-		"--label", Label + "=1", "--label", labelFetch + "=" + m.Box,
+		"--label", labelFetch + "=" + m.Box,
 	}
 }
 
@@ -220,7 +231,7 @@ type IngestRun struct {
 	Manifest Manifest
 	Eco      string              // the ecosystem fetched
 	Staging  string              // the host staging dir the download filled; mounted ro at /dax/staging
-	Out      string              // host dir for ingest.json; mounted at /dax/out
+	Out      string              // host dir for ingest.json; mounted read-only at /dax/out
 	Replace  map[string][]string // cache name -> replace patterns (the entry's Cache.Replace)
 }
 
@@ -293,7 +304,7 @@ func ingestArgv(m Manifest, staging, out string, mounts []Mount) []string {
 	argv = append(argv, mountArgs(mounts)...)
 	return append(argv,
 		"-v", staging+":"+fetchStaging+":ro",
-		"-v", out+":"+fetchOut,
+		"-v", out+":"+fetchOut+":ro",
 		"-v", m.Binary+":"+Binary+":ro",
 		m.Image, Binary, "box", "ingest", "--plan", fetchOut+"/ingest.json",
 	)
