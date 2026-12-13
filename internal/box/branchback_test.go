@@ -29,6 +29,13 @@ type backFixture struct {
 // repository before the clone is made, so the clone carries it.
 func newBackFixture(t *testing.T, host func(t *testing.T, repo string)) backFixture {
 	t.Helper()
+	return newBackFixtureFrom(t, host, "")
+}
+
+// newBackFixtureFrom is newBackFixture with the clone started from the branch
+// from ("" for the repository's HEAD).
+func newBackFixtureFrom(t *testing.T, host func(t *testing.T, repo string), from string) backFixture {
+	t.Helper()
 	gitEnv(t)
 	root := t.TempDir()
 	repo := filepath.Join(root, "app")
@@ -39,7 +46,7 @@ func newBackFixture(t *testing.T, host func(t *testing.T, repo string)) backFixt
 	}
 	start := gitRun(t, repo, "rev-parse", "main")
 	status := statusLines(t, repo)
-	rc, err := MakeClone(context.Background(), backBox, repo, filepath.Join(root, "clone"), 0)
+	rc, err := MakeClone(context.Background(), backBox, repo, filepath.Join(root, "clone"), 0, from)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +91,16 @@ func backBranches(t *testing.T, repo string) map[string]string {
 		}
 	}
 	return got
+}
+
+// linesOf is each branch in brought as the session is told it, "<branch> (<n>
+// commits)".
+func linesOf(brought []Brought) []string {
+	var lines []string
+	for _, b := range brought {
+		lines = append(lines, b.line())
+	}
+	return lines
 }
 
 // checkHostUntouched checks that the host repository is as it was: main
@@ -215,10 +232,12 @@ func TestBranchBack(t *testing.T) {
 
 			var lines []string
 			if len(tc.refs) > 0 {
-				lines, err = FetchBack(context.Background(), fx.repo, backBox, filepath.Join(fx.out, r.Bundle), r.Refs)
+				var brought []Brought
+				brought, err = FetchBack(context.Background(), fx.repo, backBox, filepath.Join(fx.out, r.Bundle), r.Refs)
 				if err != nil {
 					t.Fatal(err)
 				}
+				lines = linesOf(brought)
 			}
 			if !reflect.DeepEqual(lines, tc.lines) {
 				t.Errorf("FetchBack named %q, want %q", lines, tc.lines)
@@ -243,12 +262,12 @@ func TestBranchBackCommitsTheLeftoverWork(t *testing.T) {
 	if got := gitRun(t, fx.clone, "rev-parse", "main"); got == fx.start {
 		t.Error("the clone's main did not move")
 	}
-	lines, err := FetchBack(context.Background(), fx.repo, backBox, filepath.Join(fx.out, r.Bundle), r.Refs)
+	brought, err := FetchBack(context.Background(), fx.repo, backBox, filepath.Join(fx.out, r.Bundle), r.Refs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"dax/1a2b3c4d/main (1 commit)"}; !reflect.DeepEqual(lines, want) {
-		t.Fatalf("FetchBack named %q, want %q", lines, want)
+	if want := []string{"dax/1a2b3c4d/main (1 commit)"}; !reflect.DeepEqual(linesOf(brought), want) {
+		t.Fatalf("FetchBack named %q, want %q", linesOf(brought), want)
 	}
 	branch := "dax/" + backBox + "/main"
 	if got := gitRun(t, fx.repo, "log", "-1", "--format=%s", branch); got != "dax: work left uncommitted in box "+backBox {
@@ -272,12 +291,12 @@ func TestBranchBackCommitsAnAddedWorktree(t *testing.T) {
 	if !reflect.DeepEqual(r.Committed, []string{wt}) {
 		t.Fatalf("Committed = %q, want the added worktree %q", r.Committed, wt)
 	}
-	lines, err := FetchBack(context.Background(), fx.repo, backBox, filepath.Join(fx.out, r.Bundle), r.Refs)
+	brought, err := FetchBack(context.Background(), fx.repo, backBox, filepath.Join(fx.out, r.Bundle), r.Refs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"dax/1a2b3c4d/wt-feat (1 commit)"}; !reflect.DeepEqual(lines, want) {
-		t.Errorf("FetchBack named %q, want %q", lines, want)
+	if want := []string{"dax/1a2b3c4d/wt-feat (1 commit)"}; !reflect.DeepEqual(linesOf(brought), want) {
+		t.Errorf("FetchBack named %q, want %q", linesOf(brought), want)
 	}
 	checkHostUntouched(t, fx)
 }
@@ -332,13 +351,13 @@ func TestFetchBackNamesTheBranch(t *testing.T) {
 				tc.pre(t, fx.repo, fx.start)
 			}
 			before := backBranches(t, fx.repo)
-			lines, err := FetchBack(context.Background(), fx.repo, backBox, filepath.Join(fx.out, r.Bundle), r.Refs)
+			brought, err := FetchBack(context.Background(), fx.repo, backBox, filepath.Join(fx.out, r.Bundle), r.Refs)
 			if err != nil {
 				t.Fatal(err)
 			}
 			want := "dax/" + backBox + "/" + tc.want
-			if !reflect.DeepEqual(lines, []string{want + " (1 commit)"}) {
-				t.Errorf("FetchBack named %q, want %q", lines, want)
+			if wantBrought := []Brought{{Repo: fx.repo, Branch: want, Commits: 1}}; !reflect.DeepEqual(brought, wantBrought) {
+				t.Errorf("FetchBack gave %+v, want %+v", brought, wantBrought)
 			}
 			after := backBranches(t, fx.repo)
 			if after[want] != r.Refs[0].OID {
@@ -347,6 +366,55 @@ func TestFetchBackNamesTheBranch(t *testing.T) {
 			for name, oid := range before {
 				if name != want && after[name] != oid {
 					t.Errorf("%s moved from %s to %s", name, oid, after[name])
+				}
+			}
+			checkHostUntouched(t, fx)
+		})
+	}
+}
+
+// TestBranchBackResumesABoxBranch is the clone a resumed session starts from a
+// box's branch: the work fast-forwards that branch in the repository, and when
+// the host moved it meanwhile, the work takes its -2 name. Either way no branch
+// is made under the new box's id.
+func TestBranchBackResumesABoxBranch(t *testing.T) {
+	const oldBox = "9f8e7d6c"
+	const from = "dax/" + oldBox + "/main"
+	cases := []struct {
+		name  string
+		moved bool   // the host moves the branch before the work is fetched back
+		want  string // the branch the work lands on
+	}{
+		{name: "the work fast-forwards the branch it started from", want: from},
+		{name: "the host moved the branch meanwhile", moved: true, want: from + "-2"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newBackFixtureFrom(t, func(t *testing.T, repo string) {
+				gitRun(t, repo, "branch", from)
+			}, from)
+			commit(t, fx.clone, "b.txt", "b")
+			r := branchBackOnce(t, fx)
+			if len(r.Refs) != 1 || r.Refs[0].Name != from {
+				t.Fatalf("BranchBack brought back %+v, want only %s", r.Refs, from)
+			}
+			if tc.moved {
+				divergedAt(t, fx.repo, "refs/heads/"+from)
+			}
+			brought, err := FetchBack(context.Background(), fx.repo, backBox, filepath.Join(fx.out, r.Bundle), r.Refs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []Brought{{Repo: fx.repo, Branch: tc.want, Commits: 1}}; !reflect.DeepEqual(brought, want) {
+				t.Errorf("FetchBack gave %+v, want %+v", brought, want)
+			}
+			after := backBranches(t, fx.repo)
+			if after[tc.want] != r.Refs[0].OID {
+				t.Errorf("%s = %s, want the work's %s", tc.want, after[tc.want], r.Refs[0].OID)
+			}
+			for name := range after {
+				if strings.HasPrefix(name, "dax/"+backBox+"/") {
+					t.Errorf("a branch %s is made under the new box's id", name)
 				}
 			}
 			checkHostUntouched(t, fx)
@@ -375,9 +443,9 @@ func TestFetchBackRefusesACorruptBundle(t *testing.T) {
 			if err := os.Truncate(file, tc.size(fi.Size())); err != nil {
 				t.Fatal(err)
 			}
-			lines, err := FetchBack(context.Background(), fx.repo, backBox, file, r.Refs)
+			brought, err := FetchBack(context.Background(), fx.repo, backBox, file, r.Refs)
 			if err == nil {
-				t.Errorf("FetchBack took the corrupt bundle and named %q", lines)
+				t.Errorf("FetchBack took the corrupt bundle and named %q", linesOf(brought))
 			}
 			if got := backBranches(t, fx.repo); len(got) != 0 {
 				t.Errorf("branches made from a corrupt bundle: %v", got)

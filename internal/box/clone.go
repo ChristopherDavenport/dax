@@ -94,9 +94,16 @@ func ReadManifestFile(file string) (Manifest, error) {
 // must not exist yet) for box, borrowing objects from the host by
 // alternates, and records its start state. objBase is the index of the
 // first ObjectsMount slot this repository's object directories take, so
-// several repositories can share the numbering. On any error cloneDir is
-// removed and the repository unpinned.
-func MakeClone(ctx context.Context, box, repo, cloneDir string, objBase int) (rc RepoClone, err error) {
+// several repositories can share the numbering.
+//
+// from is a branch to start from. When the repository has refs/heads/<from>,
+// the clone's HEAD is that branch and its working tree is the branch's tip:
+// nothing the repository's working tree holds (no tracked change, deletion or
+// untracked file) is carried, and there is no stash. Otherwise, including
+// from "", the clone starts from the repository's HEAD as it is, with what its
+// working tree holds. On any error cloneDir is removed and the repository
+// unpinned.
+func MakeClone(ctx context.Context, box, repo, cloneDir string, objBase int, from string) (rc RepoClone, err error) {
 	defer func() {
 		if err != nil {
 			rc = RepoClone{}
@@ -121,12 +128,20 @@ func MakeClone(ctx context.Context, box, repo, cloneDir string, objBase int) (rc
 	if _, err := git(ctx, top, "rev-parse", "-q", "--verify", "HEAD"); err != nil {
 		return rc, errors.New("no commit yet: make the first commit")
 	}
-	unmerged, err := git(ctx, top, "ls-files", "-u")
+	tip, err := branchTip(ctx, top, from)
 	if err != nil {
 		return rc, err
 	}
-	if unmerged != "" {
-		return rc, errors.New("unmerged paths: finish the merge")
+	if tip == "" {
+		// Only a clone of the working tree carries its unmerged paths; one
+		// that starts from a branch carries nothing from the working tree.
+		unmerged, err := git(ctx, top, "ls-files", "-u")
+		if err != nil {
+			return rc, err
+		}
+		if unmerged != "" {
+			return rc, errors.New("unmerged paths: finish the merge")
+		}
 	}
 	common, err := git(ctx, top, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
@@ -177,14 +192,20 @@ func MakeClone(ctx context.Context, box, repo, cloneDir string, objBase int) (rc
 		}
 	}
 
-	// Step 3: HEAD as the repository's, then the index from it.
-	branch, oid, err := headOf(ctx, top)
-	if err != nil {
-		return rc, err
+	// Step 3: HEAD as the repository's, or the branch to start from, then the
+	// index from it.
+	var branch, oid string
+	if tip == "" {
+		if branch, oid, err = headOf(ctx, top); err != nil {
+			return rc, err
+		}
 	}
-	if branch != "" {
+	switch {
+	case tip != "":
+		_, err = git(ctx, cloneDir, "symbolic-ref", "HEAD", "refs/heads/"+from)
+	case branch != "":
 		_, err = git(ctx, cloneDir, "symbolic-ref", "HEAD", branch)
-	} else {
+	default:
 		_, err = git(ctx, cloneDir, "update-ref", "--no-deref", "HEAD", oid)
 	}
 	if err != nil {
@@ -194,29 +215,36 @@ func MakeClone(ctx context.Context, box, repo, cloneDir string, objBase int) (rc
 		return rc, err
 	}
 
-	// Step 4: the working tree, the tracked changes from the stash (which
-	// keeps deletions), and the untracked files that are not ignored.
-	stash, err := git(ctx, top, "stash", "create")
-	if err != nil {
-		return rc, err
-	}
-	source := stash
-	if source == "" {
-		source = oid
-	}
-	if _, err := git(ctx, cloneDir, "restore", "--source="+source, "--worktree", "--", ":/"); err != nil {
-		return rc, err
-	}
-	listed, err := gitRaw(ctx, top, nil, "ls-files", "-z", "--others", "--exclude-standard")
-	if err != nil {
-		return rc, err
-	}
-	for _, p := range strings.Split(string(listed), "\x00") {
-		if p == "" {
-			continue
-		}
-		if err := copyUntracked(top, cloneDir, p); err != nil {
+	// Step 4: the working tree. From a branch, its tip alone. Otherwise the
+	// tracked changes from the stash (which keeps deletions), and the untracked
+	// files that are not ignored.
+	var stash string
+	if tip != "" {
+		if _, err := git(ctx, cloneDir, "restore", "--source="+tip, "--worktree", "--", ":/"); err != nil {
 			return rc, err
+		}
+	} else {
+		if stash, err = git(ctx, top, "stash", "create"); err != nil {
+			return rc, err
+		}
+		source := stash
+		if source == "" {
+			source = oid
+		}
+		if _, err := git(ctx, cloneDir, "restore", "--source="+source, "--worktree", "--", ":/"); err != nil {
+			return rc, err
+		}
+		listed, err := gitRaw(ctx, top, nil, "ls-files", "-z", "--others", "--exclude-standard")
+		if err != nil {
+			return rc, err
+		}
+		for _, p := range strings.Split(string(listed), "\x00") {
+			if p == "" {
+				continue
+			}
+			if err := copyUntracked(top, cloneDir, p); err != nil {
+				return rc, err
+			}
 		}
 	}
 
@@ -371,6 +399,19 @@ func headOf(ctx context.Context, dir string) (branch, oid string, err error) {
 		branch = ref
 	}
 	return branch, oid, nil
+}
+
+// branchTip is the commit refs/heads/branch names in repo. It is "" when
+// branch is "" or the repository has no such branch.
+func branchTip(ctx context.Context, repo, branch string) (string, error) {
+	if branch == "" {
+		return "", nil
+	}
+	oid, err := git(ctx, repo, "rev-parse", "-q", "--verify", "refs/heads/"+branch)
+	if gitMissing(err) {
+		return "", nil
+	}
+	return oid, err
 }
 
 // configGet is dir's git config value of key, read with opts (such as

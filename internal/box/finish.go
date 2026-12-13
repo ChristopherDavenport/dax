@@ -54,31 +54,32 @@ func afterRemove(err error) error {
 // as the package comment describes. With no manifest there it is no clone box,
 // and this is Remove. live says the box is running, so its memory worktrees
 // are committed; when it is not, they are lost, and branches says so with a
-// "lost: " entry. branches holds those entries and the branches each fetched
-// bundle gave, as "<repo> → <line>". The box's removal failing is returned as
-// it is; a failure after the removal is an afterRemoveError, so the caller
-// knows the box is gone.
-func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live bool) (branches []string, err error) {
+// "lost: " entry. brought holds each branch each fetched bundle gave, and
+// branches holds those and the "lost: " entries, each as "<repo> → <line>"
+// (the line of a brought branch, or the lost worktree). The box's removal
+// failing is returned as it is; a failure after the removal is an
+// afterRemoveError, so the caller knows the box is gone.
+func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live bool) (brought []Brought, branches []string, err error) {
 	m, err := ReadManifest(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, c.Remove(ctx, name, false)
+		return nil, nil, c.Remove(ctx, name, false)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	id := name[strings.LastIndex(name, "-")+1:]
 	if !processID.MatchString(id) {
-		return nil, fmt.Errorf("box %s: its id is not eight hex digits", name)
+		return nil, nil, fmt.Errorf("box %s: its id is not eight hex digits", name)
 	}
 	if m.Runtime == "" || m.Binary == "" || m.Image == "" {
-		return nil, fmt.Errorf("box %s: its manifest does not say how the box ran", name)
+		return nil, nil, fmt.Errorf("box %s: its manifest does not say how the box ran", name)
 	}
 
 	// The worktrees in the box's memory, committed while it runs.
 	for _, rc := range m.Repos {
 		wts, err := memoryWorktrees(rc.Clone)
 		if err != nil {
-			return nil, fmt.Errorf("box %s: %w", name, err)
+			return nil, nil, fmt.Errorf("box %s: %w", name, err)
 		}
 		for _, wt := range wts {
 			if !inMemory(wt) {
@@ -89,39 +90,39 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 				continue
 			}
 			if err := c.commitMemory(ctx, name, m.UID, m.GID, wt); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
 
 	if err := c.Remove(ctx, name, false); err != nil && !errors.Is(err, ErrNoBox) {
-		return branches, err
+		return nil, branches, err
 	}
 
 	// Branch-back in a throwaway container, with the manifest it reads copied
 	// beside the bundles it writes.
 	out := filepath.Join(stateDir, "back")
 	if err := os.RemoveAll(out); err != nil {
-		return branches, afterRemove(err)
+		return nil, branches, afterRemove(err)
 	}
 	if err := os.MkdirAll(out, 0o700); err != nil {
-		return branches, afterRemove(err)
+		return nil, branches, afterRemove(err)
 	}
 	if err := copyFile(filepath.Join(stateDir, "manifest.json"), filepath.Join(out, "manifest.json"), 0o600); err != nil {
-		return branches, afterRemove(err)
+		return nil, branches, afterRemove(err)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, backTimeout)
 	err = c.backContainer(runCtx, backArgv(name, m, out))
 	cancel()
 	if err != nil {
-		return branches, afterRemove(fmt.Errorf("box %s: branch-back: %w", name, err))
+		return nil, branches, afterRemove(fmt.Errorf("box %s: branch-back: %w", name, err))
 	}
 	results, err := readBackResults(out)
 	if err != nil {
-		return branches, afterRemove(fmt.Errorf("box %s: branch-back: %w", name, err))
+		return nil, branches, afterRemove(fmt.Errorf("box %s: branch-back: %w", name, err))
 	}
 	if len(results) != len(m.Repos) {
-		return branches, afterRemove(fmt.Errorf("box %s: branch-back gave %d results for %d repositories", name, len(results), len(m.Repos)))
+		return nil, branches, afterRemove(fmt.Errorf("box %s: branch-back gave %d results for %d repositories", name, len(results), len(m.Repos)))
 	}
 
 	// Each bundle is fetched into its repository; a failure keeps everything,
@@ -136,31 +137,32 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 			errs = append(errs, fmt.Errorf("box %s: branch-back's result for %s names %q", name, repo, res.Bundle))
 			continue
 		}
-		lines, err := FetchBack(ctx, repo, id, filepath.Join(out, res.Bundle), res.Refs)
+		got, err := FetchBack(ctx, repo, id, filepath.Join(out, res.Bundle), res.Refs)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("box %s: %s: %w", name, repo, err))
 			continue
 		}
-		for _, line := range lines {
-			branches = append(branches, repo+" → "+line)
+		for _, b := range got {
+			brought = append(brought, b)
+			branches = append(branches, repo+" → "+b.line())
 		}
 	}
 	if len(errs) > 0 {
-		return branches, afterRemove(errors.Join(errs...))
+		return brought, branches, afterRemove(errors.Join(errs...))
 	}
 
 	// Everything fetched: the overlays and pins go first, then the manifest,
 	// so a failure before it leaves the sweep its retry, and the clones after.
 	if err := c.RemoveOverlays(ctx, name, m.Image, filepath.Join(stateDir, "overlays")); err != nil {
-		return branches, afterRemove(err)
+		return brought, branches, afterRemove(err)
 	}
 	for _, rc := range m.Repos {
 		if err := Unpin(ctx, rc.Path, name); err != nil {
-			return branches, afterRemove(err)
+			return brought, branches, afterRemove(err)
 		}
 	}
 	if err := os.Remove(filepath.Join(stateDir, "manifest.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return branches, afterRemove(err)
+		return brought, branches, afterRemove(err)
 	}
 	var left []error
 	if err := os.RemoveAll(out); err != nil {
@@ -174,7 +176,7 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 	if err := os.RemoveAll(filepath.Join(stateDir, "clones")); err != nil {
 		left = append(left, err)
 	}
-	return branches, afterRemove(errors.Join(left...))
+	return brought, branches, afterRemove(errors.Join(left...))
 }
 
 // backContainer runs argv as the throwaway container: through the test's

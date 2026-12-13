@@ -328,13 +328,36 @@ func writeBundle(ctx context.Context, rc RepoClone, refs []BackRef, file string)
 	return nil
 }
 
+// Brought is a branch FetchBack gave the host in a repository: Repo is the
+// repository's path on the host, Branch the branch's full name (dax/<id>/<name>,
+// or the -2 to -99 name it took), and Commits the commits it brings back.
+type Brought struct {
+	Repo    string `json:"repo"`
+	Branch  string `json:"branch"`
+	Commits int    `json:"commits"`
+}
+
+// line is b as the session is told it: "<branch> (<n> commits)", with
+// "commit" for one.
+func (b Brought) line() string {
+	unit := "commits"
+	if b.Commits == 1 {
+		unit = "commit"
+	}
+	return fmt.Sprintf("%s (%d %s)", b.Branch, b.Commits, unit)
+}
+
+// boxBranch is the full name of a branch a box made, dax/<id>/<name>: a clone
+// that starts from one keeps its name, so the box's work moves it.
+var boxBranch = regexp.MustCompile(`^dax/[0-9a-f]{8}/.+`)
+
 // FetchBack fetches the branch-back bundle at bundle, the box's id's, into
 // repo on the host: each of refs is fetched into a temporary ref and
 // checked against its commit, then given a branch dax/<id>/<name>, or the
 // first of its -2 to -99 that is free or that the commit fast-forwards and
 // no worktree has checked out. Nothing is made unless every ref fetches.
-// It gives one line a branch: "dax/<id>/<name> (<n> commits)".
-func FetchBack(ctx context.Context, repo, id, bundle string, refs []BackRef) (lines []string, err error) {
+// It says each branch it gave, in the order of refs.
+func FetchBack(ctx context.Context, repo, id, bundle string, refs []BackRef) (brought []Brought, err error) {
 	if !backID.MatchString(id) {
 		return nil, fmt.Errorf("branch-back: box id %q: want 8 lowercase hex digits", id)
 	}
@@ -381,20 +404,21 @@ func FetchBack(ctx context.Context, repo, id, bundle string, refs []BackRef) (li
 		if err != nil {
 			return nil, err
 		}
-		unit := "commits"
-		if r.Commits == 1 {
-			unit = "commit"
-		}
-		lines = append(lines, fmt.Sprintf("%s (%d %s)", branch, r.Commits, unit))
+		brought = append(brought, Brought{Repo: repo, Branch: branch, Commits: r.Commits})
 	}
-	return lines, nil
+	return brought, nil
 }
 
-// placeBranch gives oid the branch dax/<id>/<name>, or the first of its
-// -2 to -99 names that is free, or that no worktree has checked out and
-// oid fast-forwards. It moves the branch there and gives its full name.
+// placeBranch gives oid a branch: dax/<id>/<name>, or, when name is already a
+// box's branch (the clone started from it), that name unchanged, so the work
+// fast-forwards it. The first of the names with -2 to -99 that is free, or
+// that no worktree has checked out and oid fast-forwards, takes it. It moves
+// the branch there and gives its full name.
 func placeBranch(ctx context.Context, repo, id, name, oid string) (string, error) {
 	base := "dax/" + id + "/" + name
+	if boxBranch.MatchString(name) {
+		base = name
+	}
 	if _, err := git(ctx, repo, "check-ref-format", "refs/heads/"+base); err != nil {
 		return "", fmt.Errorf("branch-back: branch %q: %w", base, err)
 	}

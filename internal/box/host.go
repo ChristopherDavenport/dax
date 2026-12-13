@@ -287,7 +287,22 @@ type Request struct {
 	// "workspace"): the repository's .git read-only in the box. The
 	// answer's workspace envelope says whether it is in place.
 	Guard bool `json:"guard,omitempty"`
+	// Resume names the branches a session brought back, so each clone of
+	// their repository starts from its branch (see PrepareClone). It is
+	// checked by Resolve, and ignored unless the workspace is a clone.
+	Resume []ResumeBranch `json:"resume,omitempty"`
 }
+
+// ResumeBranch is a branch a session brought back: Repo is the repository's
+// absolute, clean path on the box host, and Branch its box branch,
+// dax/<8 hex digits>/<name>.
+type ResumeBranch struct {
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+}
+
+// maxResume is the most ResumeBranch entries a request takes.
+const maxResume = 256
 
 // Tighten narrows a profile's workspace unit: smaller limits, less
 // internet, fewer hosts. Each field left out keeps the unit's.
@@ -334,6 +349,9 @@ type Resolved struct {
 	// Guard is the request's: the workspace box is made with its git
 	// guard.
 	Guard bool
+	// Resume is the request's branches to start the clones from, set only
+	// when the workspace is a clone.
+	Resume []ResumeBranch
 }
 
 // Envelope is a unit as the session and its record see it: what it
@@ -844,6 +862,52 @@ func (h HostConfig) withinLimits(field string, s Settings) error {
 	return nil
 }
 
+// checkResume refuses a resume list past maxResume, and an entry whose
+// repository is not an absolute, clean path or whose branch is not a box's
+// branch git would accept. The branch is checked here, without running git.
+func checkResume(list []ResumeBranch) error {
+	if len(list) > maxResume {
+		return fmt.Errorf("resume: %d branches, want at most %d", len(list), maxResume)
+	}
+	for _, r := range list {
+		if !filepath.IsAbs(r.Repo) || filepath.Clean(r.Repo) != r.Repo {
+			return fmt.Errorf("resume %q: the repository must be an absolute, clean path", r.Repo)
+		}
+		if !boxBranch.MatchString(r.Branch) {
+			return fmt.Errorf("resume %q: branch %q is not a box's branch (want dax/<8 hex digits>/<name>)", r.Repo, r.Branch)
+		}
+		if err := checkRefName(r.Branch); err != nil {
+			return fmt.Errorf("resume %q: branch %q: %w", r.Repo, r.Branch, err)
+		}
+	}
+	return nil
+}
+
+// checkRefName is whether name is a branch name git check-ref-format --branch
+// takes, for the rules that matter to a name with a box's prefix: no "..",
+// no "@{", no control character, space, DEL or any of ~^:?*[\, no empty
+// component, no component that starts with "." or ends in ".lock", and no
+// trailing "/" or ".".
+func checkRefName(name string) error {
+	if strings.Contains(name, "..") || strings.Contains(name, "@{") {
+		return errors.New(`it holds ".." or "@{"`)
+	}
+	if strings.HasSuffix(name, "/") || strings.HasSuffix(name, ".") {
+		return errors.New(`it ends in "/" or "."`)
+	}
+	for _, c := range name {
+		if c < 0x20 || c == 0x7f || strings.ContainsRune(" ~^:?*[\\", c) {
+			return fmt.Errorf("it holds the character %q", c)
+		}
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return fmt.Errorf("the component %q is empty, starts with %q or ends in %q", part, ".", ".lock")
+		}
+	}
+	return nil
+}
+
 // Resolve is the box r asks for: its profile's workspace unit, the
 // defaults filled in and narrowed by its tightenings, and the MCP units
 // it asks for, all of the profile's when it names none. A profile the
@@ -867,6 +931,9 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	s.Profile = name
 	t := r.Tighten
 	if err := CheckTighten("tighten", t); err != nil {
+		return Resolved{}, err
+	}
+	if err := checkResume(r.Resume); err != nil {
 		return Resolved{}, err
 	}
 	if t.Memory != "" {
@@ -916,6 +983,10 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	}
 	s.Files.Project = granted
 	out := Resolved{Profile: name, Workspace: s, Guard: r.Guard}
+	if s.Files.Project == FilesClone {
+		// Clones are the only thing a resume names; a rw or ro project has none.
+		out.Resume = r.Resume
+	}
 	want := p.MCP
 	if len(r.MCP) > 0 {
 		for _, m := range r.MCP {

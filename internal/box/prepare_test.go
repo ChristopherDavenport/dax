@@ -64,7 +64,7 @@ func TestPrepareClone(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	f := &fake{answers: map[string][]answer{"info": {{out: rootful}}}}
 	c := &Client{Runner: f}
-	p, err := c.PrepareClone(context.Background(), box, sub, stateDir, "golang:1.26-bookworm")
+	p, err := c.PrepareClone(context.Background(), box, sub, stateDir, "golang:1.26-bookworm", nil)
 	if err != nil {
 		t.Fatalf("PrepareClone: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestPrepareCloneCapsOverlays(t *testing.T) {
 	}
 	stateDir := filepath.Join(t.TempDir(), "state")
 	f := &fake{answers: map[string][]answer{"info": {{out: rootful}}}}
-	p, err := (&Client{Runner: f}).PrepareClone(context.Background(), "dax-app-12345678", top, stateDir, "img")
+	p, err := (&Client{Runner: f}).PrepareClone(context.Background(), "dax-app-12345678", top, stateDir, "img", nil)
 	if err != nil {
 		t.Fatalf("PrepareClone: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestPrepareCloneRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stateDir := filepath.Join(t.TempDir(), "state")
 			f := &fake{answers: map[string][]answer{"info": {{out: tc.info}}}}
-			_, err := (&Client{Runner: f}).PrepareClone(context.Background(), "dax-app-12345678", tc.dir, stateDir, "img")
+			_, err := (&Client{Runner: f}).PrepareClone(context.Background(), "dax-app-12345678", tc.dir, stateDir, "img", nil)
 			if err == nil || !strings.Contains(err.Error(), tc.err) {
 				t.Fatalf("PrepareClone error = %v, want one naming %q", err, tc.err)
 			}
@@ -205,7 +205,7 @@ func TestPrepareCloneCleansUp(t *testing.T) {
 		"info":          {{out: rootful}},
 		"volume create": {{err: errors.New("no volume for you")}},
 	}}
-	_, err := (&Client{Runner: f}).PrepareClone(context.Background(), "dax-app-12345678", sub, stateDir, "img")
+	_, err := (&Client{Runner: f}).PrepareClone(context.Background(), "dax-app-12345678", sub, stateDir, "img", nil)
 	if err == nil || !strings.Contains(err.Error(), "no volume for you") {
 		t.Fatalf("PrepareClone error = %v, want the overlay's", err)
 	}
@@ -216,6 +216,94 @@ func TestPrepareCloneCleansUp(t *testing.T) {
 	}
 	if refs := gitRun(t, top, "for-each-ref", "refs/dax/dax-app-12345678/"); refs != "" {
 		t.Errorf("the pins are left behind: %s", refs)
+	}
+}
+
+// TestResumeFrom is the branch a clone of top starts from: the last of the
+// resumed branches that names top, when the repository still has it.
+func TestResumeFrom(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	top := filepath.Join(root, "app")
+	gitRun(t, root, "init", "--quiet", "-b", "main", top)
+	commit(t, top, "a.txt", "one")
+	gitRun(t, top, "branch", "dax/aaaaaaaa/main")
+	gitRun(t, top, "branch", "dax/bbbbbbbb/feat")
+	const gone = "dax/cccccccc/main"
+	goneNote := top + ": " + gone + " is gone (deleted or merged); started from HEAD"
+	other := filepath.Join(root, "other")
+	for _, tc := range []struct {
+		name   string
+		resume []ResumeBranch
+		from   string // the branch the clone starts from, "" for HEAD
+		note   string
+	}{
+		{name: "nothing to resume"},
+		{
+			name:   "a branch the repository has",
+			resume: []ResumeBranch{{Repo: top, Branch: "dax/aaaaaaaa/main"}},
+			from:   "dax/aaaaaaaa/main",
+			note:   top + ": starts from dax/aaaaaaaa/main",
+		},
+		{
+			name:   "the last entry for the repository wins",
+			resume: []ResumeBranch{{Repo: top, Branch: "dax/aaaaaaaa/main"}, {Repo: top, Branch: "dax/bbbbbbbb/feat"}},
+			from:   "dax/bbbbbbbb/feat",
+			note:   top + ": starts from dax/bbbbbbbb/feat",
+		},
+		{
+			name:   "another repository's entry is ignored",
+			resume: []ResumeBranch{{Repo: other, Branch: "dax/aaaaaaaa/main"}},
+		},
+		{
+			name:   "a branch the repository lost starts from HEAD",
+			resume: []ResumeBranch{{Repo: top, Branch: gone}},
+			note:   goneNote,
+		},
+		{
+			name:   "the last entry decides, even when an earlier one exists",
+			resume: []ResumeBranch{{Repo: top, Branch: "dax/aaaaaaaa/main"}, {Repo: top, Branch: gone}},
+			note:   goneNote,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			from, note, err := resumeFrom(ctx, top, tc.resume)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if from != tc.from || note != tc.note {
+				t.Errorf("resumeFrom = %q, %q; want %q, %q", from, note, tc.from, tc.note)
+			}
+		})
+	}
+}
+
+// TestPrepareCloneStartsFromAResumedBranch is the clone a resumed session
+// gets: its HEAD is the branch the session brought back, and the session is
+// told where the clone starts.
+func TestPrepareCloneStartsFromAResumedBranch(t *testing.T) {
+	top, sub := cloneProject(t)
+	gitRun(t, top, "branch", "dax/aaaaaaaa/main")
+	const box = "dax-app-12345678"
+	stateDir := filepath.Join(t.TempDir(), "state")
+	f := &fake{answers: map[string][]answer{"info": {{out: rootful}}}}
+	resume := []ResumeBranch{{Repo: top, Branch: "dax/aaaaaaaa/main"}}
+	p, err := (&Client{Runner: f}).PrepareClone(context.Background(), box, sub, stateDir, "golang:1.26-bookworm", resume)
+	if err != nil {
+		t.Fatalf("PrepareClone: %v", err)
+	}
+	clone := filepath.Join(stateDir, "clones", "0")
+	// The clone's objects are at box paths, so read its HEAD as a file.
+	head, err := os.ReadFile(filepath.Join(clone, ".git", "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(head)); got != "ref: refs/heads/dax/aaaaaaaa/main" {
+		t.Errorf("clone HEAD = %q, want the resumed branch", got)
+	}
+	if notes := strings.Join(p.Notes, "\n"); !strings.Contains(notes, top+": starts from dax/aaaaaaaa/main") {
+		t.Errorf("notes lack the start:\n%s", notes)
 	}
 }
 

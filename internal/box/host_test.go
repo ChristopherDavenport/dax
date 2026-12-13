@@ -316,6 +316,42 @@ func TestBoxInfo(t *testing.T) {
 	}
 }
 
+// TestCheckResume is what a request may resume: at most maxResume branches,
+// each an absolute, clean repository path and a box's branch git accepts.
+func TestCheckResume(t *testing.T) {
+	good := ResumeBranch{Repo: "/srv/app", Branch: "dax/1a2b3c4d/main"}
+	many := make([]ResumeBranch, maxResume+1)
+	for i := range many {
+		many[i] = good
+	}
+	for _, tc := range []struct {
+		name string
+		list []ResumeBranch
+		err  bool
+	}{
+		{name: "nothing to resume", list: nil},
+		{name: "a box's branch in an absolute repository", list: []ResumeBranch{good}},
+		{name: "a box's branch with a nested name", list: []ResumeBranch{{Repo: "/srv/app", Branch: "dax/1a2b3c4d/feature/x"}}},
+		{name: "a branch that is not a box's", list: []ResumeBranch{{Repo: "/srv/app", Branch: "feature"}}, err: true},
+		{name: "a box id of seven digits", list: []ResumeBranch{{Repo: "/srv/app", Branch: "dax/1a2b3c4/main"}}, err: true},
+		{name: "a box id in capitals", list: []ResumeBranch{{Repo: "/srv/app", Branch: "dax/1A2B3C4D/main"}}, err: true},
+		{name: "a ..", list: []ResumeBranch{{Repo: "/srv/app", Branch: "dax/1a2b3c4d/../x"}}, err: true},
+		{name: "a control character", list: []ResumeBranch{{Repo: "/srv/app", Branch: "dax/1a2b3c4d/a\x01b"}}, err: true},
+		{name: "a space", list: []ResumeBranch{{Repo: "/srv/app", Branch: "dax/1a2b3c4d/a b"}}, err: true},
+		{name: "a relative repository", list: []ResumeBranch{{Repo: "app", Branch: "dax/1a2b3c4d/main"}}, err: true},
+		{name: "a repository with a trailing slash", list: []ResumeBranch{{Repo: "/srv/app/", Branch: "dax/1a2b3c4d/main"}}, err: true},
+		{name: "a repository with ..", list: []ResumeBranch{{Repo: "/srv/../app", Branch: "dax/1a2b3c4d/main"}}, err: true},
+		{name: "maxResume branches", list: many[:maxResume]},
+		{name: "more than maxResume branches", list: many, err: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := checkResume(tc.list); (err != nil) != tc.err {
+				t.Errorf("checkResume = %v, want an error %v", err, tc.err)
+			}
+		})
+	}
+}
+
 func TestLoadHostConfig(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "none.json")

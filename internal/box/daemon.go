@@ -182,7 +182,10 @@ type Result struct {
 	Finished string   `json:"finished"`
 	Removed  bool     `json:"removed"`
 	Branches []string `json:"branches"`
-	Error    string   `json:"error,omitempty"`
+	// Brought is the branches the finish brought back, as structured
+	// values; Branches says the same as lines, with the lost worktrees.
+	Brought []Brought `json:"brought,omitempty"`
+	Error   string    `json:"error,omitempty"`
 }
 
 // stateRoot is where process boxes' state directories are kept: StateRoot
@@ -740,7 +743,7 @@ func (o *owner) finish(req *finishReq) {
 	o.ln.Close()
 	os.Remove(filepath.Join(o.dir, sockName))
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	branches, err := o.c.FinishClones(ctx, o.d.Name, o.dir, true)
+	brought, branches, err := o.c.FinishClones(ctx, o.d.Name, o.dir, true)
 	cancel()
 	if branches == nil {
 		branches = []string{}
@@ -749,7 +752,7 @@ func (o *owner) finish(req *finishReq) {
 	// clean-up) leaves the box removed: the error says what is kept.
 	var after afterRemoveError
 	removed := err == nil || errors.Is(err, ErrNoBox) || errors.As(err, &after)
-	res := Result{Box: o.d.Name, Finished: time.Now().UTC().Format(time.RFC3339), Removed: removed, Branches: branches}
+	res := Result{Box: o.d.Name, Finished: time.Now().UTC().Format(time.RFC3339), Removed: removed, Branches: branches, Brought: brought}
 	if err != nil && !errors.Is(err, ErrNoBox) {
 		res.Error = err.Error()
 	}
@@ -815,7 +818,7 @@ func (o *owner) sweepOne(dir string) {
 	// The directory stays when the finish fails, so the next sweep runs it
 	// again; the clones and the manifest are in it until the finish succeeds.
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	branches, err := o.c.FinishClones(ctx, name, dir, false)
+	_, branches, err := o.c.FinishClones(ctx, name, dir, false)
 	cancel()
 	for _, b := range branches {
 		o.log("sweep %s: %s", name, b)

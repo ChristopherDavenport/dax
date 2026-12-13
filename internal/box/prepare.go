@@ -40,10 +40,12 @@ const (
 // maxOverlays, as an overlay of the host's directory at stateDir/overlays,
 // with its mount point made in the clone; each small ignored file copied into
 // the clone; and the manifest. image is the box's image, which empties the
-// overlays' directories when they are removed. The returned mounts are the
-// box's, in order. On any error what was made is removed and the repository
-// unpinned.
-func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image string) (p Prepared, err error) {
+// overlays' directories when they are removed. resume names the branches a
+// session brought back: the clone of a repository it names starts from its
+// branch, when the repository still has it (see resumeFrom). The returned
+// mounts are the box's, in order. On any error what was made is removed and
+// the repository unpinned.
+func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image string, resume []ResumeBranch) (p Prepared, err error) {
 	if err := c.CheckOverlayHost(ctx); err != nil {
 		return Prepared{}, err
 	}
@@ -71,7 +73,11 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 
 	clone := filepath.Join(stateDir, "clones", "0")
 	overlaysDir := filepath.Join(stateDir, "overlays")
-	rc, err := MakeClone(ctx, box, top, clone, 0)
+	from, resumeNote, err := resumeFrom(ctx, top, resume)
+	if err != nil {
+		return Prepared{}, err
+	}
+	rc, err := MakeClone(ctx, box, top, clone, 0, from)
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -105,6 +111,9 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 		ovMounts []Mount
 		copied   int64
 	)
+	if resumeNote != "" {
+		notes = append(notes, resumeNote)
+	}
 	for _, e := range entries {
 		rel := strings.TrimSuffix(e, "/")
 		src := filepath.Join(top, rel)
@@ -173,6 +182,31 @@ func (c *Client) PrepareClone(ctx context.Context, box, dir, stateDir, image str
 		return Prepared{}, err
 	}
 	return Prepared{Manifest: m, Mounts: mounts, Workdir: dir, Notes: notes}, nil
+}
+
+// resumeFrom is the branch the clone of the repository top starts from: the
+// branch of the last of resume that names top, when the repository still has
+// it. from is "" when there is none to start from, and note says what the
+// session is told: where the clone starts, or that the branch is gone (and so
+// the clone starts from HEAD). It is "" when resume names no branch of top.
+func resumeFrom(ctx context.Context, top string, resume []ResumeBranch) (from, note string, err error) {
+	branch := ""
+	for _, r := range resume {
+		if r.Repo == top {
+			branch = r.Branch
+		}
+	}
+	if branch == "" {
+		return "", "", nil
+	}
+	tip, err := branchTip(ctx, top, branch)
+	if err != nil {
+		return "", "", err
+	}
+	if tip == "" {
+		return "", fmt.Sprintf("%s: %s is gone (deleted or merged); started from HEAD", top, branch), nil
+	}
+	return branch, fmt.Sprintf("%s: starts from %s", top, branch), nil
 }
 
 // unmake removes what PrepareClone made in stateDir and unpins top's

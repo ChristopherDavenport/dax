@@ -329,7 +329,7 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, i
 		if err != nil {
 			return b, err
 		}
-		prep, err := c.PrepareClone(ctx, spec.Name, b.Dir, stateDir, w.Image)
+		prep, err := c.PrepareClone(ctx, spec.Name, b.Dir, stateDir, w.Image, r.Resume)
 		if err != nil {
 			return b, err
 		}

@@ -124,7 +124,7 @@ func TestMakeCloneOfADirtyRepo(t *testing.T) {
 	beforeIndex := gitRun(t, repo, "ls-files", "-s")
 
 	cloneDir := filepath.Join(root, "clones", "box-a", "app")
-	rc, err := MakeClone(ctx, "box-a", repo, cloneDir, 2)
+	rc, err := MakeClone(ctx, "box-a", repo, cloneDir, 2, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestMakeCloneOfADetachedHead(t *testing.T) {
 	gitRun(t, repo, "checkout", "--quiet", "--detach", first)
 
 	cloneDir := filepath.Join(root, "clone")
-	rc, err := MakeClone(ctx, "box-d", repo, cloneDir, 0)
+	rc, err := MakeClone(ctx, "box-d", repo, cloneDir, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestMakeCloneOfALinkedWorktree(t *testing.T) {
 	writeFile(t, wt, "a.txt", "dirty")
 
 	cloneDir := filepath.Join(root, "clone")
-	rc, err := MakeClone(ctx, "box-w", wt, cloneDir, 0)
+	rc, err := MakeClone(ctx, "box-w", wt, cloneDir, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +298,56 @@ func TestMakeCloneOfALinkedWorktree(t *testing.T) {
 	hostAlternates(t, rc)
 	if got := statusLines(t, cloneDir); !reflect.DeepEqual(got, []string{"M a.txt"}) {
 		t.Errorf("clone status = %q, want the worktree's modified file", got)
+	}
+}
+
+// TestMakeCloneFromABranch is the clone started from a branch: its HEAD is the
+// branch and its working tree the branch's tip, with nothing the host's
+// working tree holds carried, no stash made, and the start pin at the tip.
+func TestMakeCloneFromABranch(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	repo := filepath.Join(root, "app")
+	gitRun(t, root, "init", "--quiet", "-b", "main", repo)
+	commit(t, repo, "a.txt", "one")
+	gitRun(t, repo, "checkout", "--quiet", "-b", "feat")
+	tip := commit(t, repo, "a.txt", "two")
+	gitRun(t, repo, "checkout", "--quiet", "main")
+	// The host's working tree, which a clone from a branch does not carry.
+	writeFile(t, repo, "a.txt", "dirty")
+	writeFile(t, repo, "untracked.txt", "new")
+	beforeStatus := statusLines(t, repo)
+
+	cloneDir := filepath.Join(root, "clone")
+	rc, err := MakeClone(ctx, "box-b", repo, cloneDir, 0, "feat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rc.Head != "refs/heads/feat" || rc.HeadOID != tip || rc.Stash != "" {
+		t.Errorf("Head %q, HeadOID %q, Stash %q; want refs/heads/feat, %s, and no stash", rc.Head, rc.HeadOID, rc.Stash, tip)
+	}
+	hostAlternates(t, rc)
+	if got := gitRun(t, cloneDir, "rev-parse", "--symbolic-full-name", "HEAD"); got != "refs/heads/feat" {
+		t.Errorf("clone HEAD = %q, want refs/heads/feat", got)
+	}
+	if got, err := os.ReadFile(filepath.Join(cloneDir, "a.txt")); err != nil || string(got) != "two" {
+		t.Errorf("a.txt = %q, %v; want the branch's text", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(cloneDir, "untracked.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the host's untracked file is in the clone: %v", err)
+	}
+	if got := statusLines(t, cloneDir); got != nil {
+		t.Errorf("clone status = %q, want nothing carried", got)
+	}
+	if got, err := TreeOf(ctx, cloneDir); err != nil || got != rc.StartTree {
+		t.Errorf("TreeOf(clone) = %q, %v; want the start tree %q", got, err, rc.StartTree)
+	}
+	if pins := gitRun(t, repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/dax/box-b/"); pins != "refs/dax/box-b/start "+tip {
+		t.Errorf("pins = %q, want only the start pin at the branch tip %s", pins, tip)
+	}
+	if got := statusLines(t, repo); !reflect.DeepEqual(got, beforeStatus) {
+		t.Errorf("repository status changed: %q, was %q", got, beforeStatus)
 	}
 }
 
@@ -353,7 +403,7 @@ func TestMakeCloneRefuses(t *testing.T) {
 			root := t.TempDir()
 			repo := tc.repo(t, root)
 			cloneDir := filepath.Join(root, "clones", "box-r", "app")
-			_, err := MakeClone(ctx, "box-r", repo, cloneDir, 0)
+			_, err := MakeClone(ctx, "box-r", repo, cloneDir, 0, "")
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), repo) {
 				t.Fatalf("MakeClone(%s) = %v; want an error naming %s and %q", repo, err, repo, tc.want)
 			}
@@ -380,7 +430,7 @@ func TestMakeCloneRemovesItsCloneOnFailure(t *testing.T) {
 	}
 
 	cloneDir := filepath.Join(root, "clones", "box-f")
-	if _, err := MakeClone(ctx, "box-f", repo, cloneDir, 0); err == nil {
+	if _, err := MakeClone(ctx, "box-f", repo, cloneDir, 0, ""); err == nil {
 		t.Fatal("MakeClone took a repository with a branch whose commit is missing")
 	}
 	if _, err := os.Lstat(cloneDir); !errors.Is(err, fs.ErrNotExist) {
@@ -446,7 +496,7 @@ func TestMakeCloneBorrowsEveryAlternate(t *testing.T) {
 			}
 
 			cloneDir := filepath.Join(root, "clone")
-			rc, err := MakeClone(ctx, "box-b", repo, cloneDir, 0)
+			rc, err := MakeClone(ctx, "box-b", repo, cloneDir, 0, "")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -38,7 +38,7 @@ func newCloneBox(t *testing.T) cloneBox {
 		"volume ls": {{out: finishBoxName + "-ov-0\n"}},
 	}}
 	c := &Client{Runner: f}
-	p, err := c.PrepareClone(context.Background(), finishBoxName, sub, stateDir, "golang:1.26-bookworm")
+	p, err := c.PrepareClone(context.Background(), finishBoxName, sub, stateDir, "golang:1.26-bookworm", nil)
 	if err != nil {
 		t.Fatalf("PrepareClone: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestFinishClonesWithoutAManifest(t *testing.T) {
 			want := &fake{answers: tc.answers()}
 			wantErr := (&Client{Runner: want}).Remove(ctx, name, false)
 			f := &fake{answers: tc.answers()}
-			branches, err := (&Client{Runner: f}).FinishClones(ctx, name, t.TempDir(), true)
+			_, branches, err := (&Client{Runner: f}).FinishClones(ctx, name, t.TempDir(), true)
 			if (err == nil) != (wantErr == nil) || (err != nil && err.Error() != wantErr.Error()) {
 				t.Errorf("FinishClones error = %v, want Remove's %v", err, wantErr)
 			}
@@ -183,13 +183,17 @@ func TestFinishClonesBringsTheWorkBack(t *testing.T) {
 	b := newCloneBox(t)
 	agentWork(t, b.m.Repos[0])
 	b.c.runBack = b.backInProcess(t, finishBoxName, false)
-	branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
+	brought, branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
 	if err != nil {
 		t.Fatalf("FinishClones: %v", err)
 	}
 	want := []string{b.top + " → dax/1a2b3c4d/main (2 commits)"}
 	if !slices.Equal(branches, want) {
 		t.Errorf("branches = %q, want %q", branches, want)
+	}
+	wantBrought := []Brought{{Repo: b.top, Branch: "dax/1a2b3c4d/main", Commits: 2}}
+	if !slices.Equal(brought, wantBrought) {
+		t.Errorf("brought = %+v, want %+v", brought, wantBrought)
 	}
 	if _, ok := backBranches(t, b.top)["dax/1a2b3c4d/main"]; !ok {
 		t.Errorf("the repository has no dax/1a2b3c4d/main: %v", backBranches(t, b.top))
@@ -238,7 +242,7 @@ func TestFinishClonesKeepsEverythingOnAFailure(t *testing.T) {
 				}
 				return b.backInProcess(t, finishBoxName, tc.corrupt)(ctx, argv)
 			}
-			branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
+			_, branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
 			if err == nil {
 				t.Fatal("FinishClones: no error")
 			}
@@ -302,7 +306,7 @@ func TestFinishClonesMemoryWorktrees(t *testing.T) {
 				t.Fatal(err)
 			}
 			b.c.runBack = nothingBack(t, b.top, filepath.Join(b.stateDir, "back"))
-			branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, tc.live)
+			_, branches, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, tc.live)
 			if err != nil {
 				t.Fatalf("FinishClones: %v", err)
 			}
