@@ -46,7 +46,7 @@ Decided by the user (2026-12-12):
    tree: each repository, worktrees included, is handled on its own.
 6. No network in the box: fetching happens in the harness, on the box
    host, and the caches come through without the box writing them.
-7. Not only Go: TypeScript and JavaScript, Go and Rust, with no
+7. Not only Go: TypeScript and JavaScript, Go, Rust and Python (uv), with no
    network in the box, and each language added through config, not
    code: an ecosystem is data (section 4).
 
@@ -377,8 +377,8 @@ Nothing in the box host's code names a language. What a language needs
 is an **ecosystem** entry in the box host config, built from a few
 generic operations the code provides: an overlaid cache, variables in
 the box, a version compared, and a fetch made of commands. dax ships
-entries for Go, npm (JavaScript and TypeScript), pnpm and Cargo (Rust)
-as data, `internal/box/ecosystems.json`, embedded; the box host
+entries for Go, npm (JavaScript and TypeScript), pnpm, Cargo (Rust)
+and uv (Python) as data, `internal/box/ecosystems.json`, embedded; the box host
 config's `ecosystems` adds entries and replaces shipped ones by name,
 and `"go": null` removes one. A language dax does not ship is a config
 entry and, where it needs a toolchain, an image fragment (below).
@@ -446,7 +446,10 @@ entry and, where it needs a toolchain, an image fragment (below).
   file name and an RE2 expression whose first group is the version;
   read as text at start, and a pin the box's `version` output does not
   contain is a warning naming it, since the box cannot download
-  another toolchain. The image's toolchain wins over a pin, as
+  another toolchain. A pin may name its own `version` command, when
+  the toolchain it pins is not the entry's tool (uv's
+  `.python-version` is checked against `uv python list
+  --only-installed`). The image's toolchain wins over a pin, as
   `GOTOOLCHAIN=local` makes Go's do: the rust fragment sets
   `ENV RUSTUP_TOOLCHAIN=<its version>` in the image, which the box's
   environment keeps, since rustup takes `stable` or `1.95` for another
@@ -462,6 +465,7 @@ The shipped entries, in short:
 | `npm` | `npm config get cache` | `npm_config_offline=true` | `registry.npmjs.org` | `npm install --package-lock-only --ignore-scripts -- {add?}`, `npm ci --ignore-scripts` | `**/package-lock.json` whole; `**/package.json` dependency fields |
 | `pnpm` | `pnpm store path` | `npm_config_offline=true` | `registry.npmjs.org` | `pnpm install --lockfile-only --ignore-scripts --ignore-pnpmfile` or `pnpm add … -- {add}`, then `pnpm fetch --ignore-pnpmfile` | `**/pnpm-lock.yaml` whole; `**/package.json` dependency fields |
 | `cargo` | `~/.cargo/registry` (index replaced on ingest), `~/.cargo/git` | `CARGO_NET_OFFLINE=true` (`RUSTUP_TOOLCHAIN` from the image) | `index.crates.io`, `static.crates.io` | `cargo add -- {add}`, `cargo fetch`, with every `.rs` file stubbed empty | `**/Cargo.lock`, `**/Cargo.toml` whole |
+| `uv` | `uv cache dir` (`simple-v*` index replaced on ingest), `uv python dir` (same paths, so existing `.venv`s find their interpreter) | `UV_OFFLINE=1`, `UV_PYTHON_DOWNLOADS=never`, `UV_LINK_MODE=copy` | `pypi.org`, `files.pythonhosted.org` | `uv add -- {add}` or `uv lock`, then `uv sync --frozen --no-install-workspace` (Python from the image, `UV_PYTHON_DOWNLOADS=never`) | `**/pyproject.toml`, `**/uv.lock` whole |
 
 `GOSUMDB=off` because the box cannot reach `sum.golang.org`: what it
 reads was verified against it when fetched, on the host into your
@@ -476,11 +480,13 @@ as here.
 The images are assembled from fragments, so a language is a directory,
 not a Dockerfile edit: `images/toolchains/<name>/Dockerfile` takes
 `ARG BASE` and adds one toolchain at a version given as a build
-argument (`go`, `node` with npm and pnpm, `rust` through rustup), and
+argument (`go`, `node` with npm and pnpm, `rust` through rustup, `uv`
+with the Python versions the host's uv has installed, from `uv python
+list --only-installed`, in the image's own directory), and
 `images/Makefile` stacks the ones named (`make -C images
-TOOLCHAINS="go node rust"` builds `dax-workspace-go-node-rust`), each
-version taken from the host (`go env GOVERSION`, `node --version`,
-`rustc --version`) and each archive checked against its release's
+TOOLCHAINS="go node rust uv"` builds `dax-workspace-go-node-rust-uv`),
+each version taken from the host (`go env GOVERSION`, `node
+--version`, `rustc --version`, `uv --version`) and each archive checked against its release's
 published sums. The base gains `gcc` and `libc6-dev` (cgo, `go test
 -race`, Rust's linker). A profile names its image, as now.
 
@@ -631,13 +637,13 @@ Each part is a PR: `make check`, tests against the fake docker
    subdirectory start. Live on this workspace: time to start and to
    finish under runsc and Kata, and how many mounts Kata takes.
 4. **Ecosystems and toolchains**: the `ecosystems` config and the
-   shipped `ecosystems.json` (go, npm, pnpm, cargo), caches and their
+   shipped `ecosystems.json` (go, npm, pnpm, cargo, uv), caches and their
    discovery and refusals, env, the version warning, `execute
-   --read-root`; `images/toolchains/` fragments (go, node, rust) and the
+   --read-root`; `images/toolchains/` fragments (go, node, rust, uv) and the
    stacking Makefile, the C compiler.
 5. **Fetching**: snapshot, the two containers, bring-back, copy
    ingest, the registry exception, `box_fetch`; live for each shipped
-   entry (Go, npm, pnpm, Cargo), offline install in the box after.
+   entry (Go, npm, pnpm, Cargo, uv), offline install in the box after.
 
 ## Open points
 
@@ -655,6 +661,6 @@ Each part is a PR: `make check`, tests against the fake docker
 - **ssh box hosts** run the daemon on their machine, with their caches
   and clones of their repositories; `dax box pull` gains a ref argument
   to fetch a `dax/<box>/<name>` branch.
-- **Other ecosystems** (pip, uv, Maven) are entries of the same shape;
+- **Other ecosystems** (pip, Poetry, Maven) are entries of the same shape;
   whether every one ingests by copying its cache is checked per entry,
   and `fetch.ingest` is the way out for one that does not.
