@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // FetchPlan is what a download container runs: written by the daemon as plan.json beside the scratch copy.
@@ -33,6 +34,10 @@ type FetchRunResult struct {
 	Failed string `json:"failed,omitempty"` // the failing command, joined by spaces
 	Exit   int    `json:"exit,omitempty"`
 }
+
+// fetchWaitDelay is how long a command's output may stay open after the
+// command has exited. It is a variable so that a test can shorten it.
+var fetchWaitDelay = 10 * time.Second
 
 // RunFetchPlan runs p's commands in order, each in p.Dir with this process's
 // environment and then p.Env, where a later entry for a name wins over an
@@ -72,6 +77,11 @@ func RunFetchPlan(ctx context.Context, p FetchPlan, stdout, stderr io.Writer) (F
 		cmd.Env = env
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
+		// stdout and stderr are not files, so Wait also waits for every process
+		// holding them: a command that leaves a background process behind would
+		// hold the download until that process ends. The delay ends the wait for
+		// the output once the command itself has exited.
+		cmd.WaitDelay = fetchWaitDelay
 		if err := cmd.Start(); err != nil {
 			if ctx.Err() != nil {
 				return res, fmt.Errorf("fetch-run: %s: %w", line, ctx.Err())
@@ -80,6 +90,11 @@ func RunFetchPlan(ctx context.Context, p FetchPlan, stdout, stderr io.Writer) (F
 			return res, nil
 		}
 		err := cmd.Wait()
+		// A command that exited 0 and was cut off from its output is a success;
+		// the process it left behind is not the plan's.
+		if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState.Success() {
+			err = nil
+		}
 		if err == nil {
 			res.Ran++
 			continue
