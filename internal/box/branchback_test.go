@@ -3,10 +3,13 @@ package box
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -460,6 +463,110 @@ func TestFetchBackRefusesABadBoxID(t *testing.T) {
 		if _, err := FetchBack(context.Background(), t.TempDir(), id, "x.bundle", nil); err == nil {
 			t.Errorf("FetchBack took the box id %q", id)
 		}
+	}
+}
+
+// newBackRepos makes n repositories under one directory, each with main at one
+// commit and the clone for backBox made of it, as newBackFixture makes one. It
+// gives the manifest of the clones, each at its repository's path in the box,
+// and the directory branch-back writes into.
+func newBackRepos(t *testing.T, n int) (Manifest, string) {
+	t.Helper()
+	gitEnv(t)
+	root := t.TempDir()
+	slots := &ObjectSlots{}
+	m := Manifest{Box: backBox}
+	for i := range n {
+		repo := filepath.Join(root, "app"+strconv.Itoa(i))
+		gitRun(t, root, "init", "--quiet", "-b", "main", repo)
+		commit(t, repo, "a.txt", "one")
+		rc, err := MakeClone(context.Background(), backBox, repo, filepath.Join(root, "clone"+strconv.Itoa(i)), slots, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hostAlternates(t, rc)
+		rc.Path = rc.Clone // in the box, the clone is at its repository's path
+		m.Repos = append(m.Repos, rc)
+	}
+	out := filepath.Join(root, "out")
+	if err := os.Mkdir(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return m, out
+}
+
+// TestBranchBackRunsTheRepositoriesInOrder is several repositories, one of
+// which has work the box left, wherever it is in the manifest. Each repository
+// gets the result a sequential run gives it, and the results are in the order
+// of the manifest.
+func TestBranchBackRunsTheRepositoriesInOrder(t *testing.T) {
+	const n = 6
+	for _, changed := range []int{0, 3, n - 1} {
+		t.Run("work in repository "+strconv.Itoa(changed), func(t *testing.T) {
+			m, out := newBackRepos(t, n)
+			writeFile(t, m.Repos[changed].Clone, "a.txt", "two")
+			want := make([]BackResult, n)
+			for i, rc := range m.Repos {
+				want[i] = BackResult{Path: rc.Path, Refs: []BackRef{}}
+			}
+			res, err := BranchBack(context.Background(), backBox, m, out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The box's commit is made by branch-back, so its name is read after.
+			rc := m.Repos[changed]
+			want[changed] = BackResult{
+				Path:      rc.Path,
+				Committed: []string{rc.Clone},
+				Bundle:    strconv.Itoa(changed) + ".bundle",
+				Refs:      []BackRef{{Name: "main", Ref: "refs/heads/main", OID: gitRun(t, rc.Clone, "rev-parse", "main"), Commits: 1}},
+			}
+			if !reflect.DeepEqual(res, want) {
+				t.Errorf("BranchBack gave %+v, want %+v", res, want)
+			}
+			checkResultFile(t, out, res)
+			for i := range n {
+				_, err := os.Stat(filepath.Join(out, strconv.Itoa(i)+".bundle"))
+				if (err == nil) != (i == changed) {
+					t.Errorf("bundle of repository %d: stat error %v, want a bundle only for the changed one", i, err)
+				}
+			}
+		})
+	}
+}
+
+// TestBranchBackReportsTheFirstFailure is repositories that fail, some of them
+// at once: the error is the one for the first failing repository in the order
+// of the manifest, and no result.json is written.
+func TestBranchBackReportsTheFirstFailure(t *testing.T) {
+	cases := []struct {
+		name   string
+		broken []int // the repositories whose clone is removed before branch-back
+		first  int   // the repository whose failure is reported
+	}{
+		{name: "one repository fails", broken: []int{3}, first: 3},
+		{name: "two fail: the first in order is reported", broken: []int{4, 1}, first: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, out := newBackRepos(t, 5)
+			for _, i := range tc.broken {
+				if err := os.RemoveAll(m.Repos[i].Clone); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := BranchBack(context.Background(), backBox, m, out)
+			want := "branch-back of " + m.Repos[tc.first].Path + ": "
+			if err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Fatalf("BranchBack gave %+v, %v; want an error starting %q", res, err, want)
+			}
+			if res != nil {
+				t.Errorf("BranchBack gave results %+v with its error, want none", res)
+			}
+			if _, err := os.Stat(filepath.Join(out, "result.json")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("result.json after a failure: stat error %v, want none", err)
+			}
+		})
 	}
 }
 

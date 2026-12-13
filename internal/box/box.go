@@ -42,6 +42,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The labels a box carries. Label marks a container as a box, so List
@@ -382,6 +383,10 @@ type Client struct {
 	// DockerPath is the docker program StartProc runs a unit's server
 	// with; empty is docker on PATH.
 	DockerPath string
+	// Timing, when set, is told how long each phase of a clone box's finish
+	// took, by the phase's name, once that phase finished without an error.
+	// It does not change what the finish does.
+	Timing func(phase string, d time.Duration)
 	// runBack, when set, runs a clone box's throwaway branch-back container
 	// in place of docker run with argv; tests set it.
 	runBack func(ctx context.Context, argv []string) error

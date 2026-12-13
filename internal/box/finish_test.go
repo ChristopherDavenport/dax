@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // finishBoxName is a clone box's name; its last segment is the id branch-back
@@ -271,6 +272,47 @@ func TestFinishClonesKeepsEverythingOnAFailure(t *testing.T) {
 			}
 			if slices.Contains(b.f.verbs(), "volume rm") {
 				t.Errorf("the overlays were removed: %q", b.f.verbs())
+			}
+		})
+	}
+}
+
+// TestFinishClonesTimesEachPhase is a finish with Timing set: each phase is
+// told once, in the order the finish runs them, whether the box had work to
+// bring back or not, and the finish is the same.
+func TestFinishClonesTimesEachPhase(t *testing.T) {
+	want := []string{"commit-memory", "remove", "branch-back", "fetch-back", "remove-overlays", "unpin", "remove-clones"}
+	for _, tc := range []struct {
+		name string
+		work bool // the agent left work in the clone for branch-back to bring back
+	}{
+		{name: "a box with work to bring back", work: true},
+		{name: "a box with nothing to bring back"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newCloneBox(t)
+			if tc.work {
+				agentWork(t, b.m.Repos[0])
+				b.c.runBack = b.backInProcess(t, finishBoxName, false)
+			} else {
+				b.c.runBack = nothingBack(t, b.top, filepath.Join(b.stateDir, "back"))
+			}
+			var phases []string
+			b.c.Timing = func(phase string, d time.Duration) {
+				if d < 0 {
+					t.Errorf("phase %s took %v, want no negative time", phase, d)
+				}
+				phases = append(phases, phase)
+			}
+			fin, err := b.c.FinishClones(context.Background(), finishBoxName, b.stateDir, true)
+			if err != nil {
+				t.Fatalf("FinishClones: %v", err)
+			}
+			if !slices.Equal(phases, want) {
+				t.Errorf("phases = %q, want %q", phases, want)
+			}
+			if got := len(fin.Brought) > 0; got != tc.work {
+				t.Errorf("brought = %+v, want work brought back %t", fin.Brought, tc.work)
 			}
 		})
 	}

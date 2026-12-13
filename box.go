@@ -370,6 +370,11 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, e
 		spec.ID = id
 		spec.Name = b.Name + "-" + id
 	}
+	// took says how long a step of the start took, once it has finished
+	// without an error.
+	took := func(step string, began time.Time) {
+		say(fmt.Sprintf("box %s: %s took %s", spec.Name, step, time.Since(began).Round(time.Millisecond)))
+	}
 	// set is the caches of a clone box's ecosystems, and repos the paths of
 	// its repositories, for the version check after the box is made.
 	var (
@@ -385,16 +390,20 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, e
 		if err != nil {
 			return b, nil, err
 		}
+		began := time.Now()
 		prep, err := c.PrepareClone(ctx, spec.Name, b.Dir, stateDir, w.Image, r.Resume)
 		if err != nil {
 			return b, nil, err
 		}
+		took("prepare", began)
 		spec.Mounts, spec.Workdir = prep.Mounts, prep.Workdir
 		if len(ecos) > 0 {
+			began = time.Now()
 			set, err = makeCaches(ctx, c, b.Dir, spec, prep, stateDir, ecos)
 			if err != nil {
 				return b, nil, err
 			}
+			took("caches", began)
 			spec.Mounts = append(spec.Mounts, set.Mounts...)
 			spec.Env, spec.Tmpfs = set.Env, set.Tmpfs
 		}
@@ -422,7 +431,11 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, e
 		}
 		notes = append(notes, cacheNotes...)
 	}
+	began := time.Now()
 	made, err := c.Ensure(ctx, spec)
+	if err == nil {
+		took("start", began)
+	}
 	if err == nil && len(set.Applied) > 0 {
 		// A version note is said and returned, and never fails the start.
 		for _, note := range c.CheckVersions(ctx, made.Name, ecos, set, repos) {

@@ -95,6 +95,7 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 	}
 
 	// The worktrees in the box's memory, committed while it runs.
+	start := time.Now()
 	var branches []string
 	for _, rc := range m.Repos {
 		wts, err := memoryWorktrees(rc.Clone)
@@ -114,13 +115,17 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 			}
 		}
 	}
+	c.phase("commit-memory", start)
 
+	start = time.Now()
 	if err := c.Remove(ctx, name, false); err != nil && !errors.Is(err, ErrNoBox) {
 		return Finished{Branches: branches}, err
 	}
+	c.phase("remove", start)
 
 	// Branch-back in a throwaway container, with the manifest it reads copied
 	// beside the bundles it writes.
+	start = time.Now()
 	out := filepath.Join(stateDir, "back")
 	if err := os.RemoveAll(out); err != nil {
 		return Finished{Branches: branches}, afterRemove(err)
@@ -144,35 +149,49 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 	if len(results) != len(m.Repos) {
 		return Finished{Branches: branches}, afterRemove(fmt.Errorf("box %s: branch-back gave %d results for %d repositories", name, len(results), len(m.Repos)))
 	}
+	c.phase("branch-back", start)
 
-	// Each bundle is fetched into its repository; a failure keeps everything,
-	// and the fetches that worked are branches already.
+	// Each bundle is fetched into its repository, the repositories in parallel,
+	// and every fetch is tried. A failure keeps everything, and the fetches
+	// that worked are branches already. The branches and the errors are
+	// gathered in the order of the repositories.
+	start = time.Now()
+	fetched := make([][]Brought, len(results))
+	failures := forEach(len(results), poolSize(), false, func(i int) error {
+		res := results[i]
+		if res.Bundle == "" {
+			return nil
+		}
+		repo := m.Repos[i].Path
+		if res.Path != repo || res.Bundle != filepath.Base(res.Bundle) {
+			return fmt.Errorf("box %s: branch-back's result for %s names %q", name, repo, res.Bundle)
+		}
+		got, err := FetchBack(ctx, repo, id, filepath.Join(out, res.Bundle), res.Refs)
+		if err != nil {
+			return fmt.Errorf("box %s: %s: %w", name, repo, err)
+		}
+		fetched[i] = got
+		return nil
+	})
 	var (
 		brought []Brought
 		errs    []error
 	)
-	for i, res := range results {
-		if res.Bundle == "" {
-			continue
-		}
-		repo := m.Repos[i].Path
-		if res.Path != repo || res.Bundle != filepath.Base(res.Bundle) {
-			errs = append(errs, fmt.Errorf("box %s: branch-back's result for %s names %q", name, repo, res.Bundle))
-			continue
-		}
-		got, err := FetchBack(ctx, repo, id, filepath.Join(out, res.Bundle), res.Refs)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("box %s: %s: %w", name, repo, err))
-			continue
-		}
+	for i, got := range fetched {
 		for _, b := range got {
 			brought = append(brought, b)
-			branches = append(branches, repo+" → "+b.line())
+			branches = append(branches, m.Repos[i].Path+" → "+b.line())
+		}
+	}
+	for _, err := range failures {
+		if err != nil {
+			errs = append(errs, err)
 		}
 	}
 	if len(errs) > 0 {
 		return Finished{Brought: brought, Branches: branches}, afterRemove(errors.Join(errs...))
 	}
+	c.phase("fetch-back", start)
 	fin = Finished{Brought: brought, Branches: branches}
 
 	// What the box wrote outside every repository is in the outside overlay's
@@ -189,14 +208,24 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 
 	// Everything fetched: the overlays and pins go first, then the manifest,
 	// so a failure before it leaves the sweep its retry, and the clones after.
+	start = time.Now()
 	if err := c.RemoveOverlays(ctx, name, m.Image, filepath.Join(stateDir, "overlays")); err != nil {
 		return fin, afterRemove(err)
 	}
-	for _, rc := range m.Repos {
-		if err := Unpin(ctx, rc.Path, name); err != nil {
-			return fin, afterRemove(err)
-		}
+	c.phase("remove-overlays", start)
+
+	// The pins are dropped in parallel. As before, the first failure in the
+	// order of the repositories is the one returned.
+	start = time.Now()
+	unpins := forEach(len(m.Repos), poolSize(), true, func(i int) error {
+		return Unpin(ctx, m.Repos[i].Path, name)
+	})
+	if err := firstError(unpins); err != nil {
+		return fin, afterRemove(err)
 	}
+	c.phase("unpin", start)
+
+	start = time.Now()
 	if err := os.Remove(filepath.Join(stateDir, "manifest.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fin, afterRemove(err)
 	}
@@ -212,7 +241,19 @@ func (c *Client) FinishClones(ctx context.Context, name, stateDir string, live b
 	if err := os.RemoveAll(filepath.Join(stateDir, "clones")); err != nil {
 		left = append(left, err)
 	}
+	if len(left) == 0 {
+		c.phase("remove-clones", start)
+	}
 	return fin, afterRemove(errors.Join(left...))
+}
+
+// phase tells c.Timing, when it is set, that the phase named name took the
+// time since start. FinishClones calls it after each phase that finished
+// without an error.
+func (c *Client) phase(name string, start time.Time) {
+	if c.Timing != nil {
+		c.Timing(name, time.Since(start))
+	}
 }
 
 // backContainer runs argv as the throwaway container: through the test's

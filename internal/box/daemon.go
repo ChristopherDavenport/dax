@@ -597,6 +597,17 @@ type owner struct {
 // log says a line of the daemon's log.
 func (o *owner) log(format string, a ...any) { o.d.Log(fmt.Sprintf(format, a...)) }
 
+// timed is the owner's client for a finish, with each phase's time written
+// to the daemon log. It is a copy, so the client the daemon was run with is
+// not changed.
+func (o *owner) timed() *Client {
+	c := *o.c
+	c.Timing = func(phase string, d time.Duration) {
+		o.log("box %s: finish %s took %s", o.d.Name, phase, d.Round(time.Millisecond))
+	}
+	return &c
+}
+
 // armLocked starts the grace period: when it expires with no session
 // connected, the daemon finishes. A later call makes an older expiry stale.
 // mu held.
@@ -748,7 +759,7 @@ func (o *owner) finish(req *finishReq) {
 	o.ln.Close()
 	os.Remove(filepath.Join(o.dir, sockName))
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	fin, err := o.c.FinishClones(ctx, o.d.Name, o.dir, true)
+	fin, err := o.timed().FinishClones(ctx, o.d.Name, o.dir, true)
 	cancel()
 	branches := fin.Branches
 	if branches == nil {
@@ -825,7 +836,7 @@ func (o *owner) sweepOne(dir string) {
 	// The directory stays when the finish fails, so the next sweep runs it
 	// again; the clones and the manifest are in it until the finish succeeds.
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	fin, err := o.c.FinishClones(ctx, name, dir, false)
+	fin, err := o.timed().FinishClones(ctx, name, dir, false)
 	cancel()
 	for _, b := range fin.Branches {
 		o.log("sweep %s: %s", name, b)

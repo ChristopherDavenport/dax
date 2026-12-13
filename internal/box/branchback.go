@@ -58,19 +58,26 @@ var backOID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 // clone in m, and writes into out a bundle of the branches that moved, as
 // <i>.bundle for repository i, and result.json beside them. box names the
 // box in the commit messages. It runs in the box's container, where each
-// clone is at its repository's path, and stops at the first error.
+// clone is at its repository's path. The repositories are worked on in
+// parallel, on a pool of poolSize workers, and the results keep the order of
+// m.Repos. A failure stops the start of any repository after it: the error
+// returned is the lowest-indexed one, as a sequential run would give, and no
+// result.json is written.
 func BranchBack(ctx context.Context, box string, m Manifest, out string) ([]BackResult, error) {
 	out, err := filepath.Abs(out)
 	if err != nil {
 		return nil, err
 	}
-	results := make([]BackResult, 0, len(m.Repos))
-	for i, rc := range m.Repos {
-		res, err := backRepo(ctx, box, rc, i, out)
+	results := make([]BackResult, len(m.Repos))
+	errs := forEach(len(m.Repos), poolSize(), true, func(i int) error {
+		res, err := backRepo(ctx, box, m.Repos[i], i, out)
+		results[i] = res
+		return err
+	})
+	for i, err := range errs {
 		if err != nil {
-			return nil, fmt.Errorf("branch-back of %s: %w", rc.Path, err)
+			return nil, fmt.Errorf("branch-back of %s: %w", m.Repos[i].Path, err)
 		}
-		results = append(results, res)
 	}
 	data, err := json.MarshalIndent(results, "", "  ")
 	if err != nil {
@@ -123,6 +130,16 @@ func commitLeftovers(ctx context.Context, box string, rc RepoClone) ([]string, e
 			wt, start = rc.Path, rc.StartTree
 		} else if start, err = git(ctx, wt, "rev-parse", "HEAD^{tree}"); err != nil {
 			return committed, err
+		}
+		// A worktree that git status finds clean has HEAD's tree and nothing
+		// untracked, so nothing is left to commit: the tree below, with its own
+		// add -A, is not needed for it.
+		changed, err := hasChanges(ctx, wt)
+		if err != nil {
+			return committed, err
+		}
+		if !changed {
+			continue
 		}
 		tree, err := TreeOf(ctx, wt)
 		if err != nil {
@@ -179,6 +196,17 @@ func worktreesOf(ctx context.Context, dir string) ([]string, error) {
 		paths = append(paths, path)
 	}
 	return paths, nil
+}
+
+// hasChanges says whether git status in dir prints anything: a change to a
+// tracked path, staged or not, or an untracked file. It runs git with the
+// same environment as every other command here.
+func hasChanges(ctx context.Context, dir string) (bool, error) {
+	out, err := gitRaw(ctx, dir, nil, "status", "--porcelain", "--untracked-files=all", "-z")
+	if err != nil {
+		return false, err
+	}
+	return len(out) > 0, nil
 }
 
 // commitAll stages everything in dir and commits it, unless nothing is
