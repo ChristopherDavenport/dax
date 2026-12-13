@@ -478,6 +478,36 @@ name asks the box host, which is the only way to remove what a box
 host on another machine keeps (its rules files, the units' state). The
 checkout itself is left: it holds the session's work.
 
+#### Fetching packages: box_fetch
+
+A box made for one dax run has no network, so an install that needs a
+package its caches lack fails there. `box_fetch` fetches it on the box
+host instead, for the project in the directory the model names (its
+working directory by default), and the offline step then runs in the
+box. The model gives an ecosystem (the box host's name for it, such as
+`go`, `npm`, `pnpm`, `cargo` or `uv`), the directory, and the packages
+to add as the package manager spells them (`golang.org/x/sync@v0.25.0`,
+`lodash@4`), or none to resolve manifests it edited by hand.
+
+- You are asked every time. The box host copies the project's manifests
+  and diffs each against its HEAD, and the question shows the commands
+  it would run, the hosts it may reach and each manifest's changes.
+  Whatever the box wrote into them leaves this machine, so read them.
+- A yes runs the fetch. A no, a cancel, or no one to answer (`-p` with
+  no standard input, ACP, a peer) runs nothing and drops the prepared
+  fetch; the result says which.
+- The download runs in a container that holds only those manifests and
+  reaches only the ecosystem's registries, with no other network. When
+  every command exits 0, the manifests and lockfile it changed come back
+  into the box's clone, all or nothing, and the caches are filled, so
+  `go mod tidy`, `npm ci`, `pnpm install --offline`, `cargo build
+  --offline` or `uv sync --offline` then work in the box. A failed
+  command brings nothing back and changes no cache; the result shows the
+  end of its output.
+- It exists only in a process box made for the dax run, which is a box
+  host workspace unit's default. Anywhere else the tool is not offered.
+  A deny rule `box_fetch` in your config turns it off.
+
 ### The box's internet
 
 A box has no internet unless its profile gives it some. Each run says

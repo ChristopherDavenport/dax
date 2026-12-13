@@ -742,6 +742,7 @@ own are built from the same fields a program's are:
 | dax-a2a | `ext/a2a` | `peer_create`, `peer_send`, `peers` over the user's configured peers and created ones; rules that allow the three and ask about `peer` and `peer_model`; the old per-peer renderers |
 | dax-plan | `ext/plan` | `exit_plan_mode`, plan mode's one ask; its renderer |
 | dax-toolsearch | `ext/toolsearch` | agentkit's `WithToolSearch` over `Env.DeferMCP`: a large MCP server's tools listed by name and loaded with `tool_search`, which its one rule allows |
+| dax-box | `ext/boxfetch` | `box_fetch`, the packages a box with no network fetches on the box host after the person is asked; offered only where `Env.BoxFetcher` is set (a process box) |
 
 `dax.Main` builds dax-coding, dax-a2a, dax-plan and dax-toolsearch always (dax-a2a's
 tools are offered with no peer configured, since the main agent may
