@@ -279,6 +279,11 @@ func backArgv(name string, m Manifest, out string) []string {
 		"-e", "HOME=" + Home,
 		"--label", labelOwner + "=" + name,
 	}
+	if isKata(m.Runtime) {
+		// Under Kata the throwaway gets every CPU, as the box does. Under any
+		// other runtime its args stay as they were: no --cpus is passed.
+		argv = append(argv, cpuArgs(m.Runtime, 0)...)
+	}
 	argv = append(argv, mountArgs(m.Mounts)...)
 	return append(argv,
 		"-v", out+":/dax/out",

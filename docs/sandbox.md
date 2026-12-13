@@ -309,7 +309,7 @@ What the box is made with:
 | `--user` the box host's uid and gid | the files the tools write in the project are that user's |
 | `--cap-drop ALL`, `--security-opt no-new-privileges` | no capabilities, and no setuid program can gain any |
 | `--read-only`, `--tmpfs /tmp`, `--tmpfs /home/dax` | nothing outside the project survives the container; the home (`HOME=/home/dax`, and `GOPATH=/home/dax/go`, so go's module and build caches are in it) and `/tmp` are memory, counted against the limit |
-| `--memory`, `--memory-swap`, `--cpus`, `--pids-limit` | the profile's, narrowed by the session's `tighten` |
+| `--memory`, `--memory-swap`, `--cpus`, `--pids-limit` | the profile's, narrowed by the session's `tighten`; under Kata there is no `--cpus`, the CPUs are the VM's vCPUs (see [Kata Containers](#kata-containers-iocontainerdkatav2)) |
 | `--ulimit nproc=<pids>` | under a sandbox (anything but `runc`), the profile's process limit, enforced by the sandbox's own kernel for the box's user: `--pids-limit` is a cgroup on this machine, which gVisor's and Kata's processes are not counted in |
 | `--network <box>-net` | the box's own internal network, with no route out; its sidecar is the only other thing on it (see [The box's internet](#the-boxs-internet)) |
 | `-e HTTP_PROXY=…`, `HTTPS_PROXY`, lower case too | the sidecar's proxy, at a fixed address on that network; `NO_PROXY` is localhost |
@@ -604,6 +604,13 @@ The 4.x static bundle carries only the Rust runtime; its shim finds
 (QEMU, virtio-fs) without more setup. A profile names it `kata`, as
 registered, or `io.containerd.kata.v2`, which docker also takes.
 
+A Kata box gets its CPUs as the VM's vCPU count, through the
+`io.katacontainers.config.hypervisor.default_vcpus` annotation: a box's
+`cpus` of 2 is two vCPUs, a fraction rounded up. dax passes no `--cpus`
+under Kata, because CPU hotplug, which `--cpus` needs, fails under nested
+virtualization such as WSL2. Kata's configuration must list `default_vcpus`
+in `enable_annotations`, as the shipped runtime-rs configurations do.
+
 What a box under Kata does, as checked here:
 
 - The hardening holds as under gVisor: the box's user, no
@@ -621,8 +628,8 @@ What a box under Kata does, as checked here:
   rewritten under an open descriptor. A read-only mount refuses writes.
   virtio-fs's `cache = "auto"` (the default) is enough.
 - `--memory 4g` gives the guest about 3.9 GiB; QEMU itself takes about
-  360 MiB of this machine's memory on top while idle. `--cpus 2` shows
-  as three processors, Kata's own vCPU and two.
+  360 MiB of this machine's memory on top while idle. `cpus: 2` is the
+  VM's two vCPUs, so `nproc` shows two, through the annotation above.
 - The process limit is the box's user's (`--ulimit nproc`), as under
   gVisor; see [What a box does not do](#what-a-box-does-not-do).
 

@@ -84,6 +84,10 @@ versions may break flags and the config file.
   runs.
 - Changed: `dax box down` and `dax box status` include a project's
   process boxes as well as its kept box.
+- Fixed: a Kata box and its MCP units get their CPUs as the VM's vCPUs,
+  through the `default_vcpus` annotation, not `--cpus`, which fails under
+  nested virtualization such as WSL2; the branch-back container under Kata
+  gets every CPU, so its repositories are brought back in parallel.
 
 ## v0.0.74 - 2026-12-12
 

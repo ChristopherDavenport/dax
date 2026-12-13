@@ -34,11 +34,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -908,9 +910,9 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 			"-e", "http_proxy="+proxy, "-e", "https_proxy="+proxy,
 			"-e", "NO_PROXY=localhost,127.0.0.1", "-e", "no_proxy=localhost,127.0.0.1")
 	}
-	args = append(args, "--memory", spec.Memory, "--memory-swap", spec.Memory,
-		"--cpus", strconv.FormatFloat(spec.CPUs, 'f', -1, 64),
-		"--pids-limit", strconv.FormatInt(spec.Pids, 10))
+	args = append(args, "--memory", spec.Memory, "--memory-swap", spec.Memory)
+	args = append(args, cpuArgs(spec.Runtime, spec.CPUs)...)
+	args = append(args, "--pids-limit", strconv.FormatInt(spec.Pids, 10))
 	if spec.offline() {
 		args = append(args, "--network", "none")
 	} else {
@@ -1060,10 +1062,9 @@ func UnitRunArgs(spec Spec, proxyIP, stateDir string) []string {
 		// Node's own fetch reads the proxy variables only when told to.
 		"-e", "NODE_USE_ENV_PROXY=1",
 		"--memory", spec.Memory, "--memory-swap", spec.Memory,
-		"--cpus", strconv.FormatFloat(spec.CPUs, 'f', -1, 64),
-		"--pids-limit", strconv.FormatInt(spec.Pids, 10),
-		"--network", NetworkName(spec.Name),
 	}
+	args = append(args, cpuArgs(spec.Runtime, spec.CPUs)...)
+	args = append(args, "--pids-limit", strconv.FormatInt(spec.Pids, 10), "--network", NetworkName(spec.Name))
 	if len(spec.Mounts) > 0 && spec.Files.Project != "" {
 		// A clone box's unit mounts what the box mounts (its clones and
 		// overlays, read-only when the unit is ro), so the unit and the box
@@ -1096,6 +1097,33 @@ func UnitRunArgs(spec Spec, proxyIP, stateDir string) []string {
 // user's process limit would count the user's every process here.
 func hostKernel(runtime string) bool {
 	return runtime == "runc" || runtime == "io.containerd.runc.v2"
+}
+
+// isKata reports whether runtime is Kata Containers, under any name docker
+// has registered it by: "kata", "io.containerd.kata.v2" and the like.
+func isKata(runtime string) bool {
+	return strings.Contains(runtime, "kata")
+}
+
+// cpuArgs are docker's arguments for a container's CPU bound under the
+// runtime rt, cpus being the spec's CPUs. Under a runtime that is not
+// Kata, the bound is --cpus, a limit on this machine's CPU time, as it
+// has always been. Under Kata the processes run in a VM, so the bound is
+// the VM's vCPU count: it is given by Kata's default_vcpus annotation,
+// which Kata reads when the VM starts, and --cpus is not passed. --cpus
+// under Kata would need CPU hotplug, which fails under nested
+// virtualization such as WSL2 ("vsock: failed to connect ... within
+// 10s"). The count is cpus rounded up, at least one; with no cpus (0)
+// it is every CPU this machine has.
+func cpuArgs(rt string, cpus float64) []string {
+	if !isKata(rt) {
+		return []string{"--cpus", strconv.FormatFloat(cpus, 'f', -1, 64)}
+	}
+	n := runtime.NumCPU()
+	if cpus > 0 {
+		n = int(math.Ceil(cpus))
+	}
+	return []string{"--annotation", "io.katacontainers.config.hypervisor.default_vcpus=" + strconv.Itoa(max(1, n))}
 }
 
 // SidecarArgs are docker's arguments that make box spec's sidecar: the

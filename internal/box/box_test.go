@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -195,6 +197,75 @@ func TestRunArgs(t *testing.T) {
 	spec.CPUs = 1.5
 	if j := strings.Join(RunArgs(spec, "b", "172.30.0.2", "/state/dax-app"), " "); !strings.Contains(j, "--cpus 1.5") {
 		t.Errorf("fractional cpus: %s", j)
+	}
+}
+
+func TestIsKata(t *testing.T) {
+	for _, tc := range []struct {
+		runtime string
+		want    bool
+	}{
+		{"kata", true}, {"io.containerd.kata.v2", true},
+		{"runsc", false}, {"runc", false}, {"io.containerd.runc.v2", false}, {"", false},
+	} {
+		if got := isKata(tc.runtime); got != tc.want {
+			t.Errorf("isKata(%q) = %v, want %v", tc.runtime, got, tc.want)
+		}
+	}
+}
+
+// TestCPUArgs: a runtime that is not Kata keeps --cpus; Kata gives the VM's
+// vCPU count by annotation, rounded up, and never --cpus.
+func TestCPUArgs(t *testing.T) {
+	const vcpus = "io.katacontainers.config.hypervisor.default_vcpus="
+	host := strconv.Itoa(runtime.NumCPU())
+	for _, tc := range []struct {
+		name    string
+		runtime string
+		cpus    float64
+		want    []string
+	}{
+		{"runsc keeps --cpus", "runsc", 2, []string{"--cpus", "2"}},
+		{"kata with none gives every CPU", "kata", 0, []string{"--annotation", vcpus + host}},
+		{"kata rounds 1.5 up", "kata", 1.5, []string{"--annotation", vcpus + "2"}},
+		{"kata with 1", "kata", 1, []string{"--annotation", vcpus + "1"}},
+		{"containerd's kata name with 4", "io.containerd.kata.v2", 4, []string{"--annotation", vcpus + "4"}},
+	} {
+		if got := cpuArgs(tc.runtime, tc.cpus); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: cpuArgs(%q, %g) = %q, want %q", tc.name, tc.runtime, tc.cpus, got, tc.want)
+		}
+	}
+}
+
+// TestRunArgsCPUs: a Kata box and its MCP units get their CPUs as the VM's
+// vCPUs by annotation, with no --cpus; under gVisor they keep --cpus.
+func TestRunArgsCPUs(t *testing.T) {
+	const vcpus = "io.katacontainers.config.hypervisor.default_vcpus="
+	for _, tc := range []struct {
+		name, runtime string
+		cpus          float64
+		want          []string
+	}{
+		{"runsc", "runsc", 2, []string{"--cpus", "2"}},
+		{"kata", "kata", 2, []string{"--annotation", vcpus + "2"}},
+		{"containerd's kata rounds 1.5 up", "io.containerd.kata.v2", 1.5, []string{"--annotation", vcpus + "2"}},
+	} {
+		spec := testSpec(t)
+		spec.Runtime, spec.CPUs = tc.runtime, tc.cpus
+		for kind, args := range map[string][]string{
+			"box":  RunArgs(spec, "bin-label", "172.30.0.2", "/state/dax-app"),
+			"unit": UnitRunArgs(spec, "172.30.0.2", "/state/dax-app"),
+		} {
+			joined := " " + strings.Join(args, " ") + " "
+			if want := " " + strings.Join(tc.want, " ") + " "; !strings.Contains(joined, want) {
+				t.Errorf("%s %s: args lack %q:\n%s", tc.name, kind, strings.TrimSpace(want), joined)
+			}
+			for _, flag := range []string{"--cpus", "--annotation"} {
+				if slices.Contains(args, flag) && !slices.Contains(tc.want, flag) {
+					t.Errorf("%s %s: unexpected %s in %s", tc.name, kind, flag, joined)
+				}
+			}
+		}
 	}
 }
 

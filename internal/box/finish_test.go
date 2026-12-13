@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -458,6 +459,39 @@ func TestFinishClonesListsWhatTheBoxWroteOutside(t *testing.T) {
 				t.Errorf("branches = %q, want none", fin.Branches)
 			}
 		})
+	}
+}
+
+// TestBackArgvCPUs: under Kata the branch-back container gets the CPUs as the
+// VM's vCPUs, by annotation and no --cpus; under runsc its args are as they
+// were, with neither.
+func TestBackArgvCPUs(t *testing.T) {
+	const vcpus = "io.katacontainers.config.hypervisor.default_vcpus="
+	host := strconv.Itoa(runtime.NumCPU())
+	for _, tc := range []struct {
+		name, runtime string
+		want          []string
+	}{
+		{"kata", "kata", []string{"--annotation", vcpus + host}},
+		{"containerd's kata name", "io.containerd.kata.v2", []string{"--annotation", vcpus + host}},
+	} {
+		m := Manifest{Runtime: tc.runtime, UID: 1000, GID: 1000, Image: "golang:1.26-bookworm", Binary: "/home/me/dax"}
+		argv := backArgv(finishBoxName, m, "/state/out")
+		joined := " " + strings.Join(argv, " ") + " "
+		if want := " " + strings.Join(tc.want, " ") + " "; !strings.Contains(joined, want) {
+			t.Errorf("%s: branch-back args lack %q:\n%s", tc.name, strings.TrimSpace(want), joined)
+		}
+		if slices.Contains(argv, "--cpus") {
+			t.Errorf("%s: branch-back args pass --cpus:\n%s", tc.name, joined)
+		}
+	}
+	m := Manifest{Runtime: "runsc", UID: 1000, GID: 1000, Image: "golang:1.26-bookworm", Binary: "/home/me/dax"}
+	want := "run --rm --network none --runtime runsc --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --read-only " +
+		"--tmpfs /tmp:exec --tmpfs /home/dax:exec,mode=1777 -e HOME=/home/dax --label dax.box.owner=" + finishBoxName + " " +
+		"-v /state/out:/dax/out -v /home/me/dax:/usr/local/bin/dax:ro golang:1.26-bookworm dax box branch-back " +
+		"--manifest /dax/out/manifest.json --out /dax/out --box " + finishBoxName
+	if got := strings.Join(backArgv(finishBoxName, m, "/state/out"), " "); got != want {
+		t.Errorf("runsc branch-back args changed:\n got %s\nwant %s", got, want)
 	}
 }
 
