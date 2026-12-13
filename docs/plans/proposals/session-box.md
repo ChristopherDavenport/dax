@@ -4,7 +4,7 @@ Repository: dax. No sibling release is needed: everything here is the
 box host's (`internal/box`, `box.go`), the executor it relays to, and
 the session's side of the executor connection.
 
-Draft 8 (2026-12-12; reviewed until nothing blocked). Draft 2 replaced `GOCACHEPROG` with overlays for
+Draft 11 (2026-12-12), reviewed until nothing blocked. Drafts 9 to 11 make languages config (section 4). Draft 2 replaced `GOCACHEPROG` with overlays for
 every language; draft 3 put a daemon behind each box and fetched
 packages in an incoming directory; draft 4 finishes with the box's
 overlays mounted, so worktrees the agent adds come back; draft 5
@@ -23,7 +23,7 @@ repositories it changed, and nothing else.
 
 - **Behaviour as here.** The project at its own path, the host's uid,
   glibc, git and bash (`images/`, `images/parity.sh`), the toolchains
-  the project builds with (Go, Node and TypeScript first), the same
+  the project builds with (Go, Node with TypeScript, Rust), the same
   `git status`, warm caches, and build outputs that can be written.
 - **Contained.** The box reaches the project and the caches, and
   nothing else: no network, no home of yours, no `.git` of yours.
@@ -46,8 +46,9 @@ Decided by the user (2026-12-12):
    tree: each repository, worktrees included, is handled on its own.
 6. No network in the box: fetching happens in the harness, on the box
    host, and the caches come through without the box writing them.
-7. Not only Go: TypeScript (Node) as well, so nothing here may be one
-   language's mechanism.
+7. Not only Go: TypeScript and JavaScript, Go and Rust, with no
+   network in the box, and each language added through config, not
+   code: an ecosystem is data (section 4).
 
 ## What exists
 
@@ -370,156 +371,244 @@ with `--network none`: no internal network, no sidecar, no proxy
 variables, and no Docker DNS, which answers in neither gVisor nor
 Kata. A unit with internet keeps today's network.
 
-## 4. Caches, toolchains, fetching
+## 4. Ecosystems: caches, toolchains and fetching, as config
 
-### Caches
+Nothing in the box host's code names a language. What a language needs
+is an **ecosystem** entry in the box host config, built from a few
+generic operations the code provides: an overlaid cache, variables in
+the box, a version compared, and a fetch made of commands. dax ships
+entries for Go, npm (JavaScript and TypeScript), pnpm and Cargo (Rust)
+as data, `internal/box/ecosystems.json`, embedded; the box host
+config's `ecosystems` adds entries and replaces shipped ones by name,
+and `"go": null` removes one. A language dax does not ship is a config
+entry and, where it needs a toolchain, an image fragment (below).
 
-A cache is an overlay of the host's cache directory at its own path,
-with its variable set to that path. Warm as here; the box's writes
-stay in the box. The box host config lists them per ecosystem; the
-defaults, when the host has the directory:
+### An entry
 
-| Ecosystem | Directory | In the box |
-|---|---|---|
-| Go modules | `go env GOMODCACHE` | `GOMODCACHE`, `GOPROXY=off`, `GOSUMDB=off` |
-| Go builds | `go env GOCACHE` | `GOCACHE` |
-| npm | `npm config get cache` | `npm_config_cache`, `npm_config_offline=true` |
-| pnpm | `pnpm store path` | `npm_config_store_dir`, offline |
+```json
+{
+  "ecosystems": {
+    "cargo": {
+      "detect": ["Cargo.toml"],
+      "caches": [
+        { "name": "registry", "dir": ["sh", "-c", "echo \"${CARGO_HOME:-$HOME/.cargo}/registry\""], "at": "/home/dax/.cargo/registry",
+          "replace": ["index/**"] },
+        { "name": "git",      "dir": ["sh", "-c", "echo \"${CARGO_HOME:-$HOME/.cargo}/git\""],      "at": "/home/dax/.cargo/git" }
+      ],
+      "env": { "CARGO_HOME": "/home/dax/.cargo", "CARGO_NET_OFFLINE": "true" },
+      "version": ["rustc", "--version"],
+      "pins": [{ "file": "rust-toolchain.toml", "match": "channel\\s*=\\s*\"([^\"]+)\"" },
+               { "file": "rust-toolchain", "match": "^\\s*(\\S+)" }],
+      "fetch": {
+        "hosts": ["index.crates.io", "static.crates.io"],
+        "manifests": ["Cargo.toml", "Cargo.lock", "**/Cargo.toml"],
+        "stubs": ["**/*.rs"],
+        "env": { "CARGO_HOME": "{staging}" },
+        "run": [["cargo", "add", "--", "{add}"], ["cargo", "fetch"]],
+        "back": { "whole": ["**/Cargo.lock", "**/Cargo.toml"] },
+        "refuse": { "exists": [], "contains": {} }
+      }
+    }
+  }
+}
+```
+
+- **`detect`**: files whose presence in a repository's directory (or
+  the fetch's `dir`) make the entry apply there: `box_fetch` offers
+  the ecosystems detected, and the session's start line names them.
+- **`caches`**: each an overlay (section 2) of a host directory. `dir`
+  is a literal path or a command printing one, run by the daemon in an
+  empty directory of its own with a minimal environment (`HOME`,
+  `PATH`, and the entry's own names), so a project's configuration
+  (`.npmrc`, `go.env`, `.cargo/config.toml`) cannot choose it. `at` is
+  where the box sees it, by default the same path; `env`, when given,
+  names the variable set to it. A directory that is the home, one of
+  its ancestors, or holds credentials (`.ssh`, `.gnupg`, `.config/gh`,
+  `.docker`, `.aws`, a `credentials.toml`, an `.npmrc`) is refused,
+  which is why Cargo mounts `registry` and `git`, never `~/.cargo`; so
+  is one that contains, or lies inside, the project or any
+  repository's git directory, as `dir` or as `at`. The `name` keys the
+  cache within the entry, for `fetch`; `replace` lists paths within it
+  that an ingest overwrites rather than keeps (Cargo's index: a crate
+  already cached would otherwise keep its old index file, and a newer
+  version fetched would not resolve offline, verified). Each directory
+  between the box's home and an `at` is a tmpfs owned by the box's user
+  (`/home/dax/.cargo`), since docker would make it as root.
+- **`env`**: set in the box (and in units of the same profile): the
+  offline switches.
+- **`version`**: run on the host and in the box at start; a difference
+  is a warning, since a build cache is keyed by its toolchain. On the
+  host it runs as `dir` does, in an empty directory with a minimal
+  environment, never in the project: a `rust-toolchain.toml` with a
+  `path` there would run the binary it names (verified).
+- **`pins`**: files in a repository that ask for a toolchain (Rust's
+  `rust-toolchain.toml`, Go's `toolchain` line in `go.mod`), each a
+  file name and an RE2 expression whose first group is the version;
+  read as text at start, and a pin the box's `version` output does not
+  contain is a warning naming it, since the box cannot download
+  another toolchain. The image's toolchain wins over a pin, as
+  `GOTOOLCHAIN=local` makes Go's do: the rust fragment sets
+  `ENV RUSTUP_TOOLCHAIN=<its version>` in the image, which the box's
+  environment keeps, since rustup takes `stable` or `1.95` for another
+  toolchain than an installed `1.95.0` and would try to download it.
+- **`fetch`**: section "Fetching", below. Absent, the ecosystem has
+  caches but no `box_fetch`.
+
+The shipped entries, in short:
+
+| Entry | Caches (host → box) | In the box | Fetch hosts | Fetch runs | Brought back |
+|---|---|---|---|---|---|
+| `go` | `GOMODCACHE`, `GOCACHE` (same paths) | `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local` | `proxy.golang.org`, `sum.golang.org` | `go get -- {add}`, `go mod download all` (fetch env `GOFLAGS=-modcacherw`, so staging can be removed) | `**/go.mod`, `**/go.sum` whole |
+| `npm` | `npm config get cache` | `npm_config_offline=true` | `registry.npmjs.org` | `npm install --package-lock-only --ignore-scripts -- {add?}`, `npm ci --ignore-scripts` | `**/package-lock.json` whole; `**/package.json` dependency fields |
+| `pnpm` | `pnpm store path` | `npm_config_offline=true` | `registry.npmjs.org` | `pnpm install --lockfile-only --ignore-scripts --ignore-pnpmfile` or `pnpm add … -- {add}`, then `pnpm fetch --ignore-pnpmfile` | `**/pnpm-lock.yaml` whole; `**/package.json` dependency fields |
+| `cargo` | `~/.cargo/registry` (index replaced on ingest), `~/.cargo/git` | `CARGO_NET_OFFLINE=true` (`RUSTUP_TOOLCHAIN` from the image) | `index.crates.io`, `static.crates.io` | `cargo add -- {add}`, `cargo fetch`, with every `.rs` file stubbed empty | `**/Cargo.lock`, `**/Cargo.toml` whole |
 
 `GOSUMDB=off` because the box cannot reach `sum.golang.org`: what it
-reads was verified against it on the host, when the host's `go`
-fetched it into your cache or `box_fetch` did (below), and
-`go.sum` still pins every module.
-
-The directories are asked in an empty directory of the daemon's, with
-`GOENV=off` for Go and `COREPACK_ENABLE_PROJECT_SPEC=0` for Node, so a
-project's `.npmrc` or `go.env` cannot name one; a directory that is the
-home, one of its ancestors, or holds credentials (`.ssh`, `.gnupg`,
-`.config/gh`, `.docker`, `.aws`) is refused.
-
-The module cache is also a read root of the box's `dax execute`
-(`execute.go` gains `--read-root`, repeated), so `read`, `grep` and
-`glob` follow a dependency into it. These caches hold other projects'
-code and test output, which the box can read.
+reads was verified against it when fetched, on the host into your
+cache or by `box_fetch`, and `go.sum` still pins every module. Build
+outputs that live in the project (`target/`, `dist/`, `node_modules`)
+are ignored directories, so they are overlays of the host's (section
+2): a Rust build starts from your `target/` at the same path, as warm
+as here.
 
 ### Toolchains
 
-A cache entry is keyed by its toolchain, so the images carry the
-host's versions: `images/go`, `images/node` (Node, npm, pnpm;
-TypeScript is the project's dependency), and `images/full` (both, for a
-project of Go and TypeScript, as a unit has one image); the base gains
-`gcc` and `libc6-dev` for cgo and `go test -race`. `images/Makefile`
-takes each version from the host (`go env GOVERSION`, `node
---version`) and checks the archive against the release's published
-sums. At start the daemon compares the box's versions with the host's
-and warns on a difference.
+The images are assembled from fragments, so a language is a directory,
+not a Dockerfile edit: `images/toolchains/<name>/Dockerfile` takes
+`ARG BASE` and adds one toolchain at a version given as a build
+argument (`go`, `node` with npm and pnpm, `rust` through rustup), and
+`images/Makefile` stacks the ones named (`make -C images
+TOOLCHAINS="go node rust"` builds `dax-workspace-go-node-rust`), each
+version taken from the host (`go env GOVERSION`, `node --version`,
+`rustc --version`) and each archive checked against its release's
+published sums. The base gains `gcc` and `libc6-dev` (cgo, `go test
+-race`, Rust's linker). A profile names its image, as now.
+
+The module cache and other dependency caches are also read roots of
+the box's `dax execute` (`execute.go` gains `--read-root`, repeated; an
+entry's cache with `"read_root": true`), so `read`, `grep` and `glob`
+follow a dependency into it as `allowed.read_roots` does here. These
+caches hold other projects' code and test output, which the box can
+read.
 
 ### Fetching in the harness
 
-A package no cache holds is fetched in containers, never on the
-host: a package manager given a box-written project runs what the
-project tells it to (verified: a `pnpm-workspace.yaml` naming a
-`pnpmfile`, and an npm `--git=` option smuggled into a package spec,
-each ran a box-written script under `--ignore-scripts`), so no list of
-refused forms is enough, and the fix is to run it where that does not
-matter.
+A package no cache holds is fetched in containers, never on the host:
+a package manager given a box-written project runs what the project
+tells it to (verified: a `pnpm-workspace.yaml` naming a `pnpmfile`, and
+an npm `--git=` option smuggled into a package spec, each ran a
+box-written script under `--ignore-scripts`). The steps are the same
+for every entry; only the entry's data differs.
 
-The tool is `box_fetch` (`{ecosystem, dir, add}`: `add` the packages
-to add, `module@version` or `@latest` for Go, a name and range for npm
-and pnpm), which asks every time by default and shows what it would
-run. It is two containers, because whatever runs with a network must hold
-as little as it can: a registry that serves downloads also takes
-uploads (`npm publish`, with a token the script brings), and the
-sidecar tunnels HTTPS, so it cannot tell one from the other.
+The tool is `box_fetch` (`{ecosystem, dir, add}`), which asks every
+time by default.
 
-1. **Resolve and download, with network, holding only the manifests.** The daemon
-   copies the manifests out of the clone through `os.Root` (`go.mod`,
-   `go.sum`, and the `go.mod` of each module a `replace` names inside
-   the project, one outside it refused; or `package.json`, the lockfile,
-   every workspace member's `package.json` and the workspace file) into
-   a scratch directory, with an empty staging cache beside it. The
-   container mounts those two and nothing else (no clone, no objects,
-   no overlay, none of your caches), with the box's image and user, no
-   capabilities, a read-only root, and the egress sidecar the box host
-   already has, allowing the registry hosts alone (`proxy.golang.org`
-   and `sum.golang.org`, which served zips directly when checked on
-   2026-12-12; `registry.npmjs.org`; or the box host config's). It runs
-   the ecosystem's commands with scripts off, each `add` entry after
-   `--`: `go get <add>` then `go mod download all` (a bare `go mod
-   download` misses indirect dependencies: verified), with
-   `GOMODCACHE` the staging cache and `GOTOOLCHAIN=local`; `npm install
-   --package-lock-only --ignore-scripts` then `npm pack
-   --pack-destination <staging>` of each lockfile package; `pnpm add --lockfile-only
-   --ignore-scripts --ignore-pnpmfile` then `pnpm fetch
-   --ignore-pnpmfile` into a staging store. A project whose pnpm
-   setup loads code (a `.pnpmfile.cjs`, or the text `pnpmfile` or
-   `configDependencies` anywhere in its workspace file or
-   `package.json`, erring towards refusing) is refused with the
-   reason: a pnpmfile changes resolution, so a lockfile resolved
-   without it fails `--frozen-lockfile` in the box (verified). The
-   other settings (overrides, catalogs, `patchedDependencies`) are
-   copied unchanged, with the patch files they name, through
-   `os.Root`, from inside the project only. (npm's staging is tarballs, from `npm
-   pack`, since `npm cache add` stores content by hash.)
-2. The daemon brings the changes back into the clone. It reads the
-   scratch directory through `os.Root` as well, only the names it
-   copied in, only regular files, opened non-blocking with a 64 MiB
-   cap, and writes through `os.Root` on the clone, replacing by
-   rename, and refuses a file of the clone that no longer matches what
-   it snapshotted (the box changed it since the prompt). What it brings
-   back is the result, never its own edits:
-   `go.mod`, `go.sum` and the lockfile whole; from each scratch
-   `package.json`, only the dependency fields (`dependencies`,
-   `devDependencies`, `optionalDependencies`, `peerDependencies`),
-   applied to the clone's own `package.json`, the rest of it kept.
-   The workspace file is never brought back; an `add` that would
-   change it (a catalog entry) is refused with the reason.
-3. **Ingest, without network.** A second container, `--network none`,
-   with the box's mounts and the staging cache read-only, writes what
-   the box's caches lack from staging into them, through the shared
-   cache volumes: Go, `go mod download all` in `dir` with
-   `GOPROXY=file://<staging>/cache/download`; npm, `npm cache add` of
-   each staged tarball (verified to serve `npm ci --offline`); pnpm, to
-   be settled in part 5 (`pnpm store add` of a tarball records a
-   `file:` package that a frozen offline install refuses: verified; a
-   copy of the staged store's content files and index is the
-   candidate).
-4. The daemon removes the staging and scratch directories.
+1. **Snapshot.** Before the prompt, the daemon copies the entry's
+   `manifests` out of the clone through `os.Root`: paths relative to
+   the **root** of the repository holding `dir`, each a literal file
+   name, alone or after `**/` (no other wildcard, so no entry can ask
+   for the tree: `**` alone, `*.env` and the like are refused when the
+   config is loaded), at most depth 6, never into an ignored
+   directory; regular files
+   only, opened non-blocking, 64 MiB each, into a scratch directory.
+   The entry's `stubs` then creates, in the scratch copy, an empty file
+   at the path of every file of the repository matching it (`**/` and a
+   file name, which alone may hold a `*`: Cargo's `**/*.rs`), found by
+   walking the clone through `os.Root` as the manifests are, so the
+   download container gets those names and none of their contents:
+   `cargo fetch` refuses a manifest whose targets (`src/lib.rs`, a
+   `[[bench]]`, a `[[bin]]`) are missing, verified. Stubs are never
+   brought back.
+   The entry's `refuse` is checked on the copy: `exists` (a file whose
+   presence refuses, such as pnpm's `.pnpmfile.cjs`) and `contains` (a
+   manifest name and strings whose presence refuses, such as `pnpmfile`
+   and `configDependencies` for pnpm: a pnpmfile changes resolution,
+   so a lockfile resolved without it fails `--frozen-lockfile` in the
+   box, verified). The prompt shows the ecosystem, `add`, the commands
+   with `add` filled in, and each manifest's difference from the
+   repository's HEAD, inline up to 100 lines and 8 KiB per file, else
+   its size and line counts with the whole difference written to a file
+   on the host; terminal control sequences are removed, since the text
+   is the box's. What runs is this copy, whatever the box changes
+   meanwhile.
+2. **Download, with network, holding only the manifests.** A container
+   of the box's image and user, no capabilities, a read-only root,
+   mounting the scratch directory and an empty staging directory and
+   nothing else (no clone, no objects, no overlay, none of your
+   caches), on the egress sidecar the box host already has, allowing
+   the entry's `hosts` alone. The entry's `fetch.env` points its caches
+   at the staging directory (`{staging}`, one subdirectory per cache
+   `name`), and its `run` commands run in order in the scratch copy of
+   `dir`; `{add}` expands to the `add` entries, each its own argument,
+   after the `--` the template puts before it. A command holding
+   `{add}` is skipped when `add` is empty (`go get`, `cargo add` need
+   one); `{add?}` expands to nothing instead, so the command still runs
+   (`npm install --package-lock-only`, to resolve a `package.json` the
+   agent edited by hand). A `run` entry may be a list of alternatives,
+   the first whose placeholders are satisfied running (pnpm: `pnpm add
+   … -- {add}`, else `pnpm install --lockfile-only …`). No credential is given by
+   default; a private registry's token is a box host setting for this
+   container alone (the README says to make it read-only), and a
+   registry on your network is named, host and port, as an exception
+   to the sidecar's refusal of private addresses, for fetch containers
+   alone (`internal/box/proxy.go`). The commands run in the scratch
+   copy of `dir` (a workspace member, say), the snapshot being of its
+   repository's root, so a root lockfile is there.
+3. **Bring back.** The daemon reads the scratch copy through `os.Root`
+   (the names it copied in, and every name `back` can match beside a
+   copied manifest, so a `go.sum` or a lockfile the fetch created comes
+   back too; regular files, non-blocking, 64 MiB) and
+   writes the clone through `os.Root`, replacing by rename. It refuses
+   a clone file that no longer matches its snapshot (the box changed it
+   since, or one that has appeared there since, where the fetch made
+   one). `back.whole` patterns (the same literal grammar as
+   `manifests`, relative to the root) are brought back whole; `back.json_fields`
+   (`{"package.json": ["dependencies", "devDependencies",
+   "optionalDependencies", "peerDependencies"]}`) brings back only
+   those members, applied to the clone's own file, the rest of it kept.
+   A manifest that changed in scratch and is in neither is refused with
+   the reason (a pnpm catalog entry in the workspace file, say), so no
+   setting is ever written back.
+4. **Ingest, without network.** A second container, `--network none`,
+   the box's mounts and the staging directory read-only, copies each
+   staging cache into the box's cache of the same `name`, keeping what
+   the cache holds (`cp -a --no-clobber`) except under the cache's
+   `replace` paths, which are overwritten, through the shared cache
+   volumes: every cache the
+   shipped entries name is a directory a package manager reads files
+   from by path or by hash, so the staging cache has the cache's own
+   layout and a copy is the whole ingest. An entry may instead give
+   `fetch.ingest` commands, run there.
+5. The daemon removes the staging and scratch directories.
 
-The box sees the ingested packages at once: a cache overlay is a
-Docker volume, mounted once by dockerd and shared by every container
-that names it, so the ingest container writes through it, not under
-it. Verified 2026-12-12: a box under runsc, and one under Kata, each
-looked up a missing file, a runc container then wrote it and a new
-directory through the same volume, and the box read both within a
-second; the lower directory was unchanged. The agent then runs the
-offline step in the box: `go mod tidy`, `npm ci`, `pnpm install
---frozen-lockfile`. `npm install` of a package the lockfile lacks
-still fails offline, so the guide tells the model to fetch first.
+The box sees the ingested files at once: a cache overlay is a Docker
+volume, mounted once by dockerd and shared by every container that
+names it, so the ingest container writes through it, not under it.
+Verified 2026-12-12: a box under runsc, and one under Kata, each looked
+up a missing file, a runc container then wrote it and a new directory
+through the same volume, and the box read both within a second; the
+lower directory was unchanged. The agent then runs the offline step in
+the box (`go mod tidy`, `npm ci`, `pnpm install --frozen-lockfile`,
+`cargo build`); the guide tells the model to fetch before installing,
+since an install that resolves a new package fails offline.
 
-No credential by default. A private registry's token is a box host
-setting, given to the first container alone; the README says to give a
-read-only one. The egress sidecar refuses private addresses and ports
-other than 80 and 443 (`internal/box/proxy.go`), so a registry on your
-network needs the box host config to name it, host and port, as an
-exception for fetch containers alone.
+What remains, said plainly: the box writes the manifests, so it can put
+anything it can read into them, and the download container sends them
+to the entry's hosts, where box-written code may also run; so
+`box_fetch` is a way out for anything the box can read, as is the Go
+proxy, which fetches from whatever host a module path names. That is
+why it asks every time and shows exactly what runs; the tool's
+description says so, and the README advises against an allow rule for
+it.
 
-What remains, said plainly: the box writes the manifests, so it can
-put anything it can read into them, and the first container sends
-them to the registry hosts, where box-written code may also run; so
-`box_fetch` is a way out for anything the box can read. The public Go
-proxy also fetches from whatever host a module path names. This is
-why it asks every time, and on exactly what runs: the daemon copies
-the manifests into the scratch directory before the prompt, the prompt
-shows the packages to add and that copy's difference from the
-repository's HEAD (terminal control sequences removed, since the text
-is the box's), and step 1 runs on that copy, whatever the box changes
-meanwhile. Each file's difference is shown inline up to 100 lines and
-8 KiB; a larger one (a lockfile, usually) is shown as its size and
-line counts, with the whole difference written to a file on the host
-the prompt names, so a lockfile does not hide a `package.json`. So a manifest carrying more than
-dependencies is visible; the tool's description
-says so, and the README advises against an allow rule for it.
+What stays code, whatever the config says: the overlays, the mounts
+and their refusals (home, credentials, the project and its git
+directories), the manifest grammar, where host commands run, `os.Root` on every read and write the daemon makes,
+the snapshot, the two containers and what each mounts, the sidecar's
+host list, and the bring-back rules. An entry chooses commands, files
+and hosts; it cannot give the download container more to hold or the
+box a network: what the download container holds is the files the
+grammar can name, and what the box writes into them.
 
 ## Parts
 
@@ -541,11 +630,14 @@ Each part is a PR: `make check`, tests against the fake docker
    submodules, untracked and ignored repositories, ignored entries, the
    subdirectory start. Live on this workspace: time to start and to
    finish under runsc and Kata, and how many mounts Kata takes.
-4. **Caches and toolchains**: the cache table and its discovery,
-   `execute --read-root`, `images/node`, `images/full`, the C compiler,
-   versions from the host, the warning.
-5. **Fetching**: the two fetch containers, the registry exception,
-   `box_fetch`, Go, then npm, then pnpm's ingest settled.
+4. **Ecosystems and toolchains**: the `ecosystems` config and the
+   shipped `ecosystems.json` (go, npm, pnpm, cargo), caches and their
+   discovery and refusals, env, the version warning, `execute
+   --read-root`; `images/toolchains/` fragments (go, node, rust) and the
+   stacking Makefile, the C compiler.
+5. **Fetching**: snapshot, the two containers, bring-back, copy
+   ingest, the registry exception, `box_fetch`; live for each shipped
+   entry (Go, npm, pnpm, Cargo), offline install in the box after.
 
 ## Open points
 
@@ -563,5 +655,6 @@ Each part is a PR: `make check`, tests against the fake docker
 - **ssh box hosts** run the daemon on their machine, with their caches
   and clones of their repositories; `dax box pull` gains a ref argument
   to fetch a `dax/<box>/<name>` branch.
-- **Other ecosystems** (pip, cargo) are rows in the cache table and
-  fetchers of the same shape.
+- **Other ecosystems** (pip, uv, Maven) are entries of the same shape;
+  whether every one ingests by copying its cache is checked per entry,
+  and `fetch.ingest` is the way out for one that does not.
