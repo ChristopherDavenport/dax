@@ -56,7 +56,12 @@ type FetchPrepared struct {
 	// Diffs is not sent: Text already shows each difference, and the answer
 	// line to dax would carry them twice. Nothing on the dax side reads it.
 	Diffs []ManifestDiff `json:"-"`
-	Text  string         `json:"text"` // the question, ready to show
+	// SkippedManifests and SkippedMore are the snapshot's skipped directories
+	// that hold a manifest (see Snap). Only the question names them, so they
+	// are not sent either.
+	SkippedManifests []string `json:"-"`
+	SkippedMore      int      `json:"-"`
+	Text             string   `json:"text"` // the question, ready to show
 }
 
 // FetchOutcome is what a prepared fetch did: how its download ended, the
@@ -186,6 +191,9 @@ func (c *Client) PrepareFetch(ctx context.Context, stateDir string, ecos map[str
 		Commands:  commands,
 		Hosts:     slices.Clone(e.Fetch.Hosts),
 		Diffs:     diffs,
+
+		SkippedManifests: snap.SkippedManifests,
+		SkippedMore:      snap.SkippedMore,
 	}
 	p.Text = fetchQuestion(p)
 	return p, nil
@@ -453,6 +461,19 @@ func fetchQuestion(p FetchPrepared) string {
 			words[i] = showWord(w)
 		}
 		fmt.Fprintf(&b, "  $ %s\n", strings.Join(words, " "))
+	}
+	if n := len(p.SkippedManifests) + p.SkippedMore; n > 0 {
+		noun := "directories"
+		if n == 1 {
+			noun = "directory"
+		}
+		fmt.Fprintf(&b, "Left out: %d %s with a manifest that your HEAD does not track (the snapshot skips build, vendor and the like unless tracked); commit them to fetch for them:\n", n, noun)
+		for _, d := range p.SkippedManifests {
+			fmt.Fprintf(&b, "  %s\n", showWord(d))
+		}
+		if p.SkippedMore > 0 {
+			fmt.Fprintf(&b, "  and %d more\n", p.SkippedMore)
+		}
 	}
 	if !slices.ContainsFunc(p.Diffs, func(d ManifestDiff) bool { return d.Lines > 0 }) {
 		b.WriteString("No manifest differs from HEAD.\n")

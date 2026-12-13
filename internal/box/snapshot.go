@@ -29,18 +29,21 @@ import (
 
 // Snap is what a fetch's snapshot copied out of a clone.
 type Snap struct {
-	Root   string            // the clone's repository root on the host
-	Dir    string            // the fetch's directory, slash-separated, relative to Root ("" or "." is the root)
-	Files  map[string]string // each copied manifest's path (slash-separated, relative to Root) -> sha256 hex of its content
-	Absent []string          // reserved for bring-back; leave nil here
-	Stubs  []string          // the stub paths made, sorted
+	Root             string            // the clone's repository root on the host
+	Dir              string            // the fetch's directory, slash-separated, relative to Root ("" or "." is the root)
+	Files            map[string]string // each copied manifest's path (slash-separated, relative to Root) -> sha256 hex of its content
+	Absent           []string          // reserved for bring-back; leave nil here
+	Stubs            []string          // the stub paths made, sorted
+	SkippedManifests []string          // the directories the walk skipped for being untracked that hold a manifest directly, relative to Root, in the walk's order, at most maxSkippedManifests
+	SkippedMore      int               // the directories with a manifest past those in SkippedManifests
 }
 
 const (
-	maxSnapDepth     = 6
-	maxSnapFile      = 64 << 20
-	maxSnapWalk      = 200000 // directory entries the walk may visit before it refuses
-	maxSnapManifests = 1000   // manifests a snapshot copies before it refuses
+	maxSnapDepth        = 6
+	maxSnapFile         = 64 << 20
+	maxSnapWalk         = 200000 // directory entries the walk may visit before it refuses
+	maxSnapManifests    = 1000   // manifests a snapshot copies before it refuses
+	maxSkippedManifests = 20     // skipped directories with a manifest a snapshot names before it only counts them
 )
 
 // The limits a snapshot checks. They are variables so that a test can lower
@@ -218,6 +221,12 @@ func (w *snapWalk) walk(dir string, depth int) error {
 				if err := w.walk(rel, depth+1); err != nil {
 					return err
 				}
+			} else if depth < maxSnapDepth && !slices.Contains(snapNeverDirs, e.Name()) {
+				// An ignored directory HEAD tracks nothing under: not entered, but
+				// named when a manifest lies directly in it.
+				if err := w.untracked(rel); err != nil {
+					return err
+				}
 			}
 		case t.IsRegular():
 			if err := w.file(rel); err != nil {
@@ -225,6 +234,42 @@ func (w *snapWalk) walk(dir string, depth int) error {
 			}
 		}
 		// Any other entry, such as a FIFO or a device, is skipped unopened.
+	}
+	return nil
+}
+
+// untracked checks a directory the walk does not enter because it is an
+// ignored name HEAD tracks nothing under. Only its direct entries are read:
+// each regular file among them, Lstat-ed, that a manifest pattern names and
+// the walk would have copied, puts rel in the snapshot's SkippedManifests (or
+// counts it in SkippedMore past maxSkippedManifests). Nothing is copied, no
+// link is followed and no directory below rel is entered.
+func (w *snapWalk) untracked(rel string) error {
+	ents, err := fs.ReadDir(w.fsys, rel)
+	if err != nil {
+		return fmt.Errorf("the clone's %s: %w", rel, err)
+	}
+	for _, e := range ents {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		child := path.Join(rel, e.Name())
+		if w.skip[child] || !slices.ContainsFunc(w.f.Manifests, func(p string) bool { return MatchManifest(p, child) }) {
+			continue
+		}
+		fi, err := w.r.Lstat(child)
+		if err != nil {
+			return fmt.Errorf("%s: %w", child, err)
+		}
+		if !fi.Mode().IsRegular() {
+			continue
+		}
+		if len(w.snap.SkippedManifests) < maxSkippedManifests {
+			w.snap.SkippedManifests = append(w.snap.SkippedManifests, rel)
+		} else {
+			w.snap.SkippedMore++
+		}
+		return nil
 	}
 	return nil
 }
