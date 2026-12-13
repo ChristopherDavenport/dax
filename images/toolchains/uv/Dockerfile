@@ -6,6 +6,9 @@
 # from the host (`uv --version`), and the build fails when it is empty.
 # UV_PYTHONS is a space-separated list such as "3.13.14 3.14.7", taken from
 # the host's `uv python list --only-installed`; empty installs no Python.
+# A version this uv has no download for (the host's may have come from
+# another uv release) is a warning, not a failure: a box running uv uses
+# the host's Pythons, at their own paths, and these are its fallback.
 # The archive is checked against the .sha256 published beside it at build
 # time, so no sum is written here.
 ARG BASE=dax-workspace-base:latest
@@ -32,7 +35,11 @@ RUN set -eux; \
     tar -C /usr/local/bin --strip-components=1 -xzf "${file}" "uv-${triple}/uv" "uv-${triple}/uvx"; \
     rm "${file}" "${file}.sha256"; \
     if [ -n "${UV_PYTHONS}" ]; then \
-      UV_PYTHON_INSTALL_DIR=/usr/local/uv/python uv python install ${UV_PYTHONS}; \
+      for v in ${UV_PYTHONS}; do \
+        UV_NO_CACHE=1 UV_PYTHON_INSTALL_DIR=/usr/local/uv/python uv python install --no-bin "${v}" \
+          || echo "warning: uv ${UV_VERSION} has no download for Python ${v}; the image goes without it" >&2; \
+      done; \
+      mkdir -p /usr/local/uv/python; \
       chmod -R a+rX /usr/local/uv; \
     fi
 
