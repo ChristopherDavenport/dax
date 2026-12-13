@@ -682,7 +682,8 @@ func TestBoxFetchRecentIsTheDecidedCalls(t *testing.T) {
 }
 
 // Two readings of one decided call name one prepared fetch; a reading for
-// the next call, and one that names no call, prepare afresh.
+// the next call, for a call of a later turn with the same id (some servers
+// number calls per response), and one that names no call, prepare afresh.
 func TestBoxFetchClaimFollowsTheDecidedCall(t *testing.T) {
 	f := &fakeFetcher{}
 	tl := tool(f, "/work")
@@ -695,18 +696,21 @@ func TestBoxFetchClaimFollowsTheDecidedCall(t *testing.T) {
 		}
 		return string(got.Rewrite)
 	}
-	c1 := extension.WithDecidingCall(context.Background(), "run", "c1")
+	c1 := extension.WithDecidingCall(context.Background(), "run", 1, "c1")
 	policy, hook := read(c1), read(c1)
 	if policy != hook || len(f.prepares) != 1 {
 		t.Fatalf("one call's readings rewrite to %s and %s after %d prepares, want one fetch", policy, hook, len(f.prepares))
 	}
-	if next := read(extension.WithDecidingCall(context.Background(), "run", "c2")); next == policy {
+	if next := read(extension.WithDecidingCall(context.Background(), "run", 1, "c2")); next == policy {
 		t.Errorf("the next call took the fetch prepared for c1: %s", next)
+	}
+	if later := read(extension.WithDecidingCall(context.Background(), "run", 2, "c1")); later == policy {
+		t.Errorf("a later turn's call with the same id took the fetch prepared for c1: %s", later)
 	}
 	if unmarked := read(context.Background()); unmarked == policy {
 		t.Errorf("a reading that names no call took the fetch prepared for c1: %s", unmarked)
 	}
-	if len(f.prepares) != 3 {
-		t.Errorf("prepares %d, want 3", len(f.prepares))
+	if len(f.prepares) != 4 {
+		t.Errorf("prepares %d, want 4", len(f.prepares))
 	}
 }

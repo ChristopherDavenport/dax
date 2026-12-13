@@ -824,7 +824,7 @@ func decidingCall(ctx context.Context, info agentturn.ToolCallInfo) context.Cont
 	if info.Call == nil {
 		return ctx
 	}
-	return extension.WithDecidingCall(ctx, info.RunID, info.Call.CallID)
+	return extension.WithDecidingCall(ctx, info.RunID, info.Turn, info.Call.CallID)
 }
 
 // withModeTurn is cfg with the session's skillsTurn and modeTurn after

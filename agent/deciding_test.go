@@ -22,11 +22,11 @@ func TestTheSessionMarksTheCallItDecides(t *testing.T) {
 		got, marked = extension.DecidingCall(ctx)
 		return nil, nil
 	}})
-	info := agentturn.ToolCallInfo{RunID: "r1", Call: &openresponses.FunctionCall{Name: "box_fetch", CallID: "c1"}}
+	info := agentturn.ToolCallInfo{RunID: "r1", Turn: 3, Call: &openresponses.FunctionCall{Name: "box_fetch", CallID: "c1"}}
 	if _, err := cfg.BeforeToolCall(context.Background(), info); err != nil {
 		t.Fatal(err)
 	}
-	if want := "r1\x00c1"; !marked || got != want {
+	if want := "r1\x003\x00c1"; !marked || got != want {
 		t.Errorf("the decision's call = %q, %t; want %q", got, marked, want)
 	}
 }
