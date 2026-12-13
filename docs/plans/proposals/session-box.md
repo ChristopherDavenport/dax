@@ -548,8 +548,9 @@ manifest's changes; an allowed call runs the fetch the claim prepared.
    of the box's image and user, no capabilities, a read-only root,
    mounting the scratch directory and an empty staging directory and
    nothing else (no clone, no objects, no overlay, none of your
-   caches), on the egress sidecar the box host already has, allowing
-   the entry's `hosts` alone. The entry's `fetch.env` points its caches
+   caches), alone on an isolated internal network of its own
+   (`<box>-fetch-net`) with a sidecar of its own (`<box>-fetch-proxy`)
+   allowing the entry's `hosts` alone, both removed after the fetch. The entry's `fetch.env` points its caches
    at the staging directory (`{staging}`, one subdirectory per cache
    `name`), and its `run` commands run in order in the scratch copy of
    `dir`; `{add}` expands to the `add` entries, each its own argument,
@@ -559,12 +560,12 @@ manifest's changes; an allowed call runs the fetch the claim prepared.
    (`npm install --package-lock-only`, to resolve a `package.json` the
    agent edited by hand). A `run` entry may be a list of alternatives,
    the first whose placeholders are satisfied running (pnpm: `pnpm add
-   … -- {add}`, else `pnpm install --lockfile-only …`). No credential is given by
-   default; a private registry's token is a box host setting for this
-   container alone (the README says to make it read-only), and a
-   registry on your network is named, host and port, as an exception
-   to the sidecar's refusal of private addresses, for fetch containers
-   alone (`internal/box/proxy.go`). The commands run in the scratch
+   … -- {add}`, else `pnpm install --lockfile-only …`). No credential is
+   given, and the sidecar takes ports 80 and 443 only and refuses private
+   addresses, so a private registry, or one on your network, cannot be
+   fetched from yet. Not built: a registry token as a box host setting
+   for this container alone, and a host-and-port exception to the private
+   address refusal for fetch containers alone. The commands run in the scratch
    copy of `dir` (a workspace member, say), the snapshot being of its
    repository's root, so a root lockfile is there.
 3. **Bring back.** The daemon reads the scratch copy through `os.Root`
