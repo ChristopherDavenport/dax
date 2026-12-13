@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.75 - 2026-12-13
 
 - Dependencies: agentconsole v0.0.39. A long session no longer slows
   typing, the spinner of a running tool or scrolling: a key no longer
