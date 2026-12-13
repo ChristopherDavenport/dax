@@ -247,6 +247,10 @@ func (c *Client) RunPreparedFetch(ctx context.Context, stateDir string, ecos map
 	if out.Run.Failed != "" {
 		return out, nil
 	}
+	// A cancelled fetch writes nothing more: no bring-back and no ingest.
+	if err := ctx.Err(); err != nil {
+		return out, fmt.Errorf("fetch %s cancelled before the bring-back: %w", id, err)
+	}
 
 	brought, err := BringBack(job.Snap, *e.Fetch, scratch)
 	out.Brought = brought
@@ -258,6 +262,9 @@ func (c *Client) RunPreparedFetch(ctx context.Context, stateDir string, ecos map
 	for _, cache := range e.Caches {
 		replace[cache.Name] = cache.Replace
 	}
+	if err := ctx.Err(); err != nil {
+		return out, fmt.Errorf("fetch %s cancelled before the ingest: %w", id, err)
+	}
 	ing, err := c.RunIngest(ctx, IngestRun{
 		Manifest: m,
 		Eco:      job.Request.Ecosystem,
@@ -267,9 +274,14 @@ func (c *Client) RunPreparedFetch(ctx context.Context, stateDir string, ecos map
 	})
 	out.Ingest = ing
 	if err != nil {
-		return out, fmt.Errorf("ingest: the manifests came back, but the caches were not filled: %w", err)
+		err = fmt.Errorf("ingest: the manifests came back, but the caches were not filled: %w", err)
 	}
-	return out, nil
+	// The ingest container carries the fetch's label, and a cancelled ingest
+	// leaves it behind, so the clean-up runs whatever the ingest did.
+	if _, derr := c.downFetch(context.WithoutCancel(ctx), m.Box); derr != nil {
+		err = errors.Join(err, fmt.Errorf("box %s: fetch cleanup: %w", m.Box, derr))
+	}
+	return out, err
 }
 
 // DropFetch removes the prepared fetch id of the state directory stateDir. A

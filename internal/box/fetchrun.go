@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,4 +95,60 @@ func RunFetchPlan(ctx context.Context, p FetchPlan, stdout, stderr io.Writer) (F
 		return res, nil
 	}
 	return res, nil
+}
+
+// RunFetchPlanWithOutput is RunFetchPlan with the commands' output kept in
+// memory, the last fetchOutputLimit bytes of it, and written to the file
+// output when they end. A command that fails writes it too, and a plan that
+// cannot run writes an empty file. The file is made new, so a file a command
+// left in its place (a link, say) is replaced, not followed.
+func RunFetchPlanWithOutput(ctx context.Context, p FetchPlan, output string) (FetchRunResult, error) {
+	tail := &fetchTail{limit: fetchOutputLimit}
+	res, err := RunFetchPlan(ctx, p, tail, tail)
+	if rerr := os.Remove(output); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+		err = errors.Join(err, rerr)
+		return res, err
+	}
+	f, oerr := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if oerr != nil {
+		return res, errors.Join(err, oerr)
+	}
+	if _, werr := f.Write(tail.Bytes()); werr != nil {
+		err = errors.Join(err, werr)
+	}
+	if cerr := f.Close(); cerr != nil {
+		err = errors.Join(err, cerr)
+	}
+	return res, err
+}
+
+// fetchTail is a writer that keeps the last limit bytes written to it. Its
+// buffer holds at most three times limit bytes at a time, however much is
+// written.
+type fetchTail struct {
+	buf   []byte
+	limit int
+}
+
+// Write keeps the last limit bytes of p, and of what it already kept.
+func (t *fetchTail) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(p) >= t.limit {
+		t.buf = append(t.buf[:0], p[len(p)-t.limit:]...)
+		return n, nil
+	}
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > 2*t.limit {
+		keep := copy(t.buf, t.buf[len(t.buf)-t.limit:])
+		t.buf = t.buf[:keep]
+	}
+	return n, nil
+}
+
+// Bytes is the last limit bytes written, or all of them when there are fewer.
+func (t *fetchTail) Bytes() []byte {
+	if len(t.buf) <= t.limit {
+		return t.buf
+	}
+	return t.buf[len(t.buf)-t.limit:]
 }

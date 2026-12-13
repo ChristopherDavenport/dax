@@ -75,8 +75,8 @@ type RepoClone struct {
 }
 
 // Manifest is a process box's record of what it was made from, in its state
-// directory; the box cannot write it. Runtime, UID, GID, Binary and Mounts
-// are what the box was run with, so a finish can run branch-back in a
+// directory; the box cannot write it. Runtime, Memory, UID, GID, Binary and
+// Mounts are what the box was run with, so a finish can run branch-back in a
 // container made the same way; PrepareClone leaves them empty and the
 // caller fills them in with UpdateManifest.
 type Manifest struct {
@@ -96,6 +96,7 @@ type Manifest struct {
 	OutsideUpper string   `json:"outside_upper,omitempty"`
 	ReadOnly     []string `json:"read_only,omitempty"`
 	Runtime      string   `json:"runtime,omitempty"` // the OCI runtime the box runs with
+	Memory       string   `json:"memory,omitempty"`  // the box's memory limit as docker takes it, "4g"
 	UID          int      `json:"uid"`               // the user the box's processes run as
 	GID          int      `json:"gid"`
 	Binary       string   `json:"binary,omitempty"` // the host path of the dax binary the box mounts

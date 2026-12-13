@@ -84,23 +84,31 @@ func fjClient(t *testing.T, r *fjRunner) *Client {
 	}
 }
 
-// fjRunner is the fetch's two containers. The download writes result as its
-// result.json and, when goSum is set, a go.sum into its scratch copy, and
-// prints stdout. The ingest prints ingestOut, or fails with ingestErr.
+// fjRunner is the fetch's two containers and their wait. The download writes
+// result as its result.json, when goSum is set a go.sum into its scratch copy,
+// and output as its output.txt, and docker run prints its id. docker wait
+// prints 0. The ingest prints ingestOut, or fails with ingestErr; onIngest,
+// when set, runs first.
 type fjRunner struct {
 	result    string
 	goSum     string
-	stdout    string
+	output    string
 	ingestOut string
 	ingestErr error
+	onIngest  func()
 	downloads int
 	ingests   int
 }
 
-// run is the runFetch seam: it tells the two containers apart by their exact
+// fjContainerID is the id docker run -d prints for the download in the fake.
+const fjContainerID = "0123456789abcdef\n"
+
+// run is the runFetch seam: it tells the containers apart by their exact
 // arguments.
 func (r *fjRunner) run(_ context.Context, argv []string) ([]byte, error) {
 	switch {
+	case argv[0] == "wait":
+		return []byte("0\n"), nil
 	case slices.Contains(argv, "fetch-run"):
 		r.downloads++
 		if err := os.WriteFile(filepath.Join(fjMount(argv, "/dax/out"), "result.json"), []byte(r.result), 0o600); err != nil {
@@ -111,9 +119,15 @@ func (r *fjRunner) run(_ context.Context, argv []string) ([]byte, error) {
 				return nil, err
 			}
 		}
-		return []byte(r.stdout), nil
+		if err := os.WriteFile(filepath.Join(fjMount(argv, "/dax/out"), "output.txt"), []byte(r.output), 0o600); err != nil {
+			return nil, err
+		}
+		return []byte(fjContainerID), nil
 	case slices.Contains(argv, "ingest"):
 		r.ingests++
+		if r.onIngest != nil {
+			r.onIngest()
+		}
 		return []byte(r.ingestOut), r.ingestErr
 	}
 	return nil, fmt.Errorf("an unexpected container: %q", argv)
@@ -406,7 +420,7 @@ func TestRunPreparedFetch(t *testing.T) {
 			ctx := context.Background()
 			p := newFJProject(t)
 			ecos := fjEcos(fjFetch())
-			r := &fjRunner{result: tc.result, goSum: tc.goSum, stdout: "fetched\n\x1b[2Kdone\n", ingestOut: ingestOut, ingestErr: tc.ingestErr}
+			r := &fjRunner{result: tc.result, goSum: tc.goSum, output: "fetched\n\x1b[2Kdone\n", ingestOut: ingestOut, ingestErr: tc.ingestErr}
 			c := fjClient(t, r)
 			pr, err := c.PrepareFetch(ctx, p.state, ecos, FetchRequest{Ecosystem: "go", Dir: p.repo})
 			if err != nil {

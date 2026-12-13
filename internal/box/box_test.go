@@ -44,6 +44,8 @@ func verb(args []string) string {
 	})
 	// A fetch's listings are told apart, so a box's own answers are not used up.
 	fetch := slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "label="+labelFetch+"=") })
+	// A fetch's container is labelled as a run's argument, not a listing's filter.
+	fetchRun := slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, labelFetch+"=") })
 	switch {
 	case args[0] == "ps" && fetch:
 		return "ps fetch"
@@ -57,6 +59,9 @@ func verb(args []string) string {
 		return "image " + args[1]
 	case args[0] == "volume":
 		return "volume " + args[1]
+	case args[0] == "run" && fetchRun && !sidecar:
+		// A fetch's download or ingest container; its sidecar is a "run proxy".
+		return "run fetch"
 	case args[0] == "run" && has("--rm"):
 		// An overlay directory's wipe, the only run that removes itself.
 		return "run wipe"

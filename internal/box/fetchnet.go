@@ -64,7 +64,8 @@ func (c *Client) upFetch(ctx context.Context, m Manifest, hosts []string, rulesD
 	}
 	ip, err := c.fetchUp(ctx, m, hosts, rulesDir)
 	if err != nil {
-		if _, downErr := c.downFetch(ctx, m.Box); downErr != nil {
+		// The clean-up runs after a cancel too, so its context is not the cancelled one.
+		if _, downErr := c.downFetch(context.WithoutCancel(ctx), m.Box); downErr != nil {
 			err = errors.Join(err, downErr)
 		}
 		return "", err

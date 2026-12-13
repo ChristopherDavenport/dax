@@ -414,7 +414,7 @@ func ensureBox(ctx context.Context, c *box.Client, dir string, r box.Resolved, e
 		// the same way. spec.Image is the tag a built unit runs, already set.
 		// Its mounts include the caches' overlays, as the box was given them.
 		if err := box.UpdateManifest(stateDir, func(m *box.Manifest) {
-			m.Image, m.Runtime, m.UID, m.GID, m.Binary, m.Mounts = spec.Image, spec.Runtime, spec.UID, spec.GID, spec.Binary, spec.Mounts
+			m.Image, m.Runtime, m.Memory, m.UID, m.GID, m.Binary, m.Mounts = spec.Image, spec.Runtime, spec.Memory, spec.UID, spec.GID, spec.Binary, spec.Mounts
 			m.Caches = set.Caches
 		}); err != nil {
 			return b, nil, err
@@ -1443,19 +1443,21 @@ func newBoxBranchBackCmd() *cobra.Command {
 
 // newBoxFetchRunCmd is dax box fetch-run: internal, run by the daemon in a
 // fetch's download container. It runs the commands of the plan in --plan, in
-// order, in the scratch copy, and writes how they ended as JSON to --result.
-// A command that fails is a result, so the exit status is 0 then; only a plan
-// that cannot run, or a result that cannot be written, is an error.
+// order, in the scratch copy. Their output, the last of it, goes to --output
+// as text, and how they ended goes as JSON to --result; nothing goes to
+// stdout, which the container does not log. A command that fails is a result,
+// so the exit status is 0 then; only a plan that cannot run, or a file that
+// cannot be written, is an error.
 func newBoxFetchRunCmd() *cobra.Command {
-	var plan, result string
+	var plan, result, output string
 	cmd := &cobra.Command{
 		Use:    "fetch-run",
-		Short:  "internal: run a fetch's commands in order from --plan, and write how they ended to --result",
+		Short:  "internal: run a fetch's commands in order from --plan, and write their output to --output and how they ended to --result",
 		Hidden: true,
 		Args:   argsAtMost(0),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if plan == "" || result == "" {
-				return errors.New("box fetch-run: --plan and --result name the plan and the file the result goes in")
+			if plan == "" || result == "" || output == "" {
+				return errors.New("box fetch-run: --plan, --result and --output name the plan, the file the result goes in and the file the output goes in")
 			}
 			b, err := os.ReadFile(plan)
 			if err != nil {
@@ -1465,9 +1467,7 @@ func newBoxFetchRunCmd() *cobra.Command {
 			if err := json.Unmarshal(b, &p); err != nil {
 				return fmt.Errorf("box fetch-run: the plan: %w", err)
 			}
-			// The commands' stderr goes where their stdout does: the daemon reads
-			// all of a download's output from docker's stdout.
-			res, err := box.RunFetchPlan(cmd.Context(), p, cmd.OutOrStdout(), cmd.OutOrStdout())
+			res, err := box.RunFetchPlanWithOutput(cmd.Context(), p, output)
 			if err != nil {
 				return fmt.Errorf("box fetch-run: %w", err)
 			}
@@ -1484,6 +1484,7 @@ func newBoxFetchRunCmd() *cobra.Command {
 	defineFlags(cmd.Flags(), []flagDef{
 		flagOf(&plan, "plan", "", "the fetch's plan.json"),
 		flagOf(&result, "result", "", "the file the result goes in, as JSON"),
+		flagOf(&output, "output", "", "the file the commands' last output goes in, as text"),
 	})
 	return cmd
 }

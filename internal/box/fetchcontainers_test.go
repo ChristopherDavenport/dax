@@ -42,26 +42,33 @@ func fetchTestDownload(t *testing.T) Download {
 }
 
 // TestDownloadArgv checks the exact arguments of a download container under
-// runsc, Kata and runc: the proxy, the fetch network, the bounds, and the
-// three directories and dax, and nothing else mounted.
+// runsc, Kata and runc, with and without the box's memory bound: detached
+// with no log and no --rm, the proxy, the fetch network, the bounds, the
+// three directories and dax, the output file, and nothing else mounted.
 func TestDownloadArgv(t *testing.T) {
 	cases := []struct {
 		name    string
 		runtime string
-		cpu     bool // Kata's CPU bound is given
-		ulimit  bool // the process limit is given, which a sandbox needs
+		memory  string   // the box's memory, "" for none
+		cpu     bool     // Kata's CPU bound is given
+		mem     []string // the memory bound the box gives, when it has one
+		ulimit  bool     // the process limit is given, which a sandbox needs
 	}{
 		{name: "runsc", runtime: "runsc", ulimit: true},
 		{name: "kata", runtime: "kata", cpu: true, ulimit: true},
 		{name: "runc", runtime: "runc"},
+		{name: "runsc with memory", runtime: "runsc", memory: "4g", mem: []string{"--memory", "4g", "--memory-swap", "4g"}, ulimit: true},
+		{name: "kata with memory", runtime: "kata", memory: "4g", cpu: true, mem: []string{"--annotation", "io.katacontainers.config.hypervisor.default_memory=4096"}, ulimit: true},
+		{name: "runc with memory", runtime: "runc", memory: "4g", mem: []string{"--memory", "4g", "--memory-swap", "4g"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := fetchTestManifest()
 			m.Runtime = tc.runtime
+			m.Memory = tc.memory
 			d := Download{Manifest: m, Scratch: "/s", Staging: "/st", Out: "/o"}
 			want := []string{
-				"run", "--rm", "--runtime", tc.runtime,
+				"run", "-d", "--log-driver", "none", "--runtime", tc.runtime,
 				"--user", "1000:1000",
 				"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
 				"--tmpfs", "/tmp:exec", "--tmpfs", "/home/dax:exec,mode=1777",
@@ -76,6 +83,7 @@ func TestDownloadArgv(t *testing.T) {
 			if tc.cpu {
 				want = append(want, cpuArgs(tc.runtime, 0)...)
 			}
+			want = append(want, tc.mem...)
 			want = append(want, "--pids-limit", "1024")
 			if tc.ulimit {
 				want = append(want, "--ulimit", "nproc=1024:1024")
@@ -84,7 +92,7 @@ func TestDownloadArgv(t *testing.T) {
 				"-v", "/s:/dax/scratch", "-v", "/st:/dax/staging", "-v", "/o:/dax/out",
 				"-v", "/host/dax:/usr/local/bin/dax:ro",
 				"golang:1.26-bookworm", "/usr/local/bin/dax", "box", "fetch-run",
-				"--plan", "/dax/out/plan.json", "--result", "/dax/out/result.json",
+				"--plan", "/dax/out/plan.json", "--result", "/dax/out/result.json", "--output", "/dax/out/output.txt",
 			)
 			if got := downloadArgv(m, "172.31.0.2", d); !reflect.DeepEqual(got, want) {
 				t.Errorf("downloadArgv =\n%q\nwant\n%q", got, want)
@@ -94,38 +102,107 @@ func TestDownloadArgv(t *testing.T) {
 }
 
 // TestRunDownload checks that a download writes its plan, makes the fetch's
-// network and sidecar, runs its container, reads the result it left, and
-// removes the fetch's network and containers whatever the container did.
+// network and sidecar, starts its container detached, waits for it, reads the
+// result and the output it left, and removes the fetch's network and
+// containers whatever the container did, the wait included.
 func TestRunDownload(t *testing.T) {
+	const id = "0123456789abcdef"
 	cases := []struct {
-		name    string
-		result  string // result.json the container writes, "" for none
-		stdout  string // the container's stdout
-		err     string // the container's error, "" for none
-		wantRun FetchRunResult
-		wantErr string
+		name       string
+		runErr     error  // docker run's error: no container
+		id         string // what docker run -d printed
+		exit       string // what docker wait printed
+		waitErr    error  // docker wait's error
+		result     string // result.json the container writes, "" for none
+		output     string // output.txt the container writes, "" for none
+		outputLink string // a link the container makes at output.txt, "" for none
+		wantRun    FetchRunResult
+		wantOut    string
+		wantErr    string
 	}{
 		{
 			name:    "a download that succeeds",
+			id:      id + "\n",
+			exit:    "0\n",
 			result:  `{"ran":2}`,
-			stdout:  "one\ntwo\n",
+			output:  "one\ntwo\n",
 			wantRun: FetchRunResult{Ran: 2},
+			wantOut: "one\ntwo\n",
 		},
 		{
 			name:    "failed commands are a result and no error",
+			id:      id + "\n",
+			exit:    "0\n",
 			result:  `{"ran":1,"failed":"go mod download","exit":1}`,
-			stdout:  "boom\n",
-			err:     "exit status 1",
+			output:  "boom\n",
 			wantRun: FetchRunResult{Ran: 1, Failed: "go mod download", Exit: 1},
+			wantOut: "boom\n",
 		},
 		{
-			name:    "a container with no result is an error",
-			err:     "the daemon went away",
+			name:    "a container that exits otherwise still leaves its result",
+			id:      id + "\n",
+			exit:    "1\n",
+			result:  `{"ran":1}`,
+			wantRun: FetchRunResult{Ran: 1},
+		},
+		{
+			name:    "an output that was never written is empty",
+			id:      id + "\n",
+			exit:    "0\n",
+			result:  `{"ran":1}`,
+			wantRun: FetchRunResult{Ran: 1},
+		},
+		{
+			name:    "an output longer than the limit keeps its last bytes",
+			id:      id + "\n",
+			exit:    "0\n",
+			result:  `{"ran":1}`,
+			output:  "head" + strings.Repeat("x", fetchOutputLimit),
+			wantRun: FetchRunResult{Ran: 1},
+			wantOut: strings.Repeat("x", fetchOutputLimit),
+		},
+		{
+			name:       "an output that is a link is refused",
+			id:         id + "\n",
+			exit:       "0\n",
+			result:     `{"ran":1}`,
+			outputLink: "/etc/hostname",
+			wantErr:    "not a regular file",
+		},
+		{
+			name:    "a container that cannot run is an error",
+			runErr:  errors.New("the daemon went away"),
 			wantErr: "the daemon went away",
 		},
 		{
+			name:    "a container with no result is an error",
+			id:      id + "\n",
+			exit:    "0\n",
+			wantErr: "result.json",
+		},
+		{
+			name:    "a wait that fails with no result is an error",
+			id:      id + "\n",
+			waitErr: errors.New("wait broke"),
+			wantErr: "wait broke",
+		},
+		{
+			name:    "docker printing no container id is an error",
+			id:      "\n",
+			wantErr: "no container id",
+		},
+		{
 			name:    "a result that does not read is an error",
+			id:      id + "\n",
+			exit:    "0\n",
 			result:  "not json",
+			wantErr: "its result",
+		},
+		{
+			name:    "a result larger than its limit is refused",
+			id:      id + "\n",
+			exit:    "0\n",
+			result:  strings.Repeat(" ", fetchResultLimit) + `{"ran":1}`,
 			wantErr: "its result",
 		},
 	}
@@ -133,20 +210,30 @@ func TestRunDownload(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := fetchTestDownload(t)
 			f := &fake{answers: map[string][]answer{"network inspect": {{out: "172.31.0.0/16\n"}}}}
-			var argv []string
+			var argv, waitArgv []string
 			state := t.TempDir()
 			c := &Client{Runner: f, StateDir: state, runFetch: func(_ context.Context, a []string) ([]byte, error) {
+				if a[0] == "wait" {
+					waitArgv = a
+					return []byte(tc.exit), tc.waitErr
+				}
 				argv = a
 				if tc.result != "" {
 					if err := os.WriteFile(filepath.Join(d.Out, "result.json"), []byte(tc.result), 0o644); err != nil {
 						t.Fatal(err)
 					}
 				}
-				var cerr error
-				if tc.err != "" {
-					cerr = errors.New(tc.err)
+				if tc.output != "" {
+					if err := os.WriteFile(filepath.Join(d.Out, "output.txt"), []byte(tc.output), 0o644); err != nil {
+						t.Fatal(err)
+					}
 				}
-				return []byte(tc.stdout), cerr
+				if tc.outputLink != "" {
+					if err := os.Symlink(tc.outputLink, filepath.Join(d.Out, "output.txt")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return []byte(tc.id), tc.runErr
 			}}
 			res, err := c.RunDownload(context.Background(), d)
 			if tc.wantErr == "" && err != nil {
@@ -159,9 +246,13 @@ func TestRunDownload(t *testing.T) {
 				if !reflect.DeepEqual(res.Run, tc.wantRun) {
 					t.Errorf("run = %+v, want %+v", res.Run, tc.wantRun)
 				}
-				if string(res.Output) != tc.stdout {
-					t.Errorf("output = %q, want %q", res.Output, tc.stdout)
+				if string(res.Output) != tc.wantOut {
+					t.Errorf("output = %q, want %q", res.Output, tc.wantOut)
 				}
+			}
+			// The container's id is what docker wait is given, when docker ran it.
+			if tc.runErr == nil && tc.id != "\n" && !reflect.DeepEqual(waitArgv, []string{"wait", id}) {
+				t.Errorf("wait argv = %q, want wait %s", waitArgv, id)
 			}
 			// The plan: the commands in the scratch copy's sub/dir, with the entry's
 			// variables, mode 0600.
@@ -259,21 +350,23 @@ func ingestTestManifest() Manifest {
 }
 
 // TestRunIngestArgv checks the exact arguments of the ingest container under
-// runsc and Kata: no network, the box's caches as volumes, the staging
-// directory read-only, and dax, and the plan it reads.
+// runsc and Kata, with the box's memory bound: no network, the box's caches as
+// volumes, the staging directory read-only, and dax, and the plan it reads.
 func TestRunIngestArgv(t *testing.T) {
 	cases := []struct {
 		name    string
 		runtime string
 		cpu     bool
+		mem     []string
 	}{
-		{name: "runsc", runtime: "runsc"},
-		{name: "kata", runtime: "kata", cpu: true},
+		{name: "runsc", runtime: "runsc", mem: []string{"--memory", "4g", "--memory-swap", "4g"}},
+		{name: "kata", runtime: "kata", cpu: true, mem: []string{"--annotation", "io.katacontainers.config.hypervisor.default_memory=4096"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := ingestTestManifest()
 			m.Runtime = tc.runtime
+			m.Memory = "4g"
 			staging, out := testDir(t, "staging"), testDir(t, "out")
 			if err := os.Mkdir(filepath.Join(staging, "mod"), 0o755); err != nil {
 				t.Fatal(err)
@@ -299,6 +392,7 @@ func TestRunIngestArgv(t *testing.T) {
 			if tc.cpu {
 				want = append(want, cpuArgs(tc.runtime, 0)...)
 			}
+			want = append(want, tc.mem...)
 			want = append(want,
 				"--mount", "type=volume,src=dax-app-ov-3,dst=/home/dax/go/pkg/mod",
 				"-v", staging+":/dax/staging:ro", "-v", out+":/dax/out:ro",

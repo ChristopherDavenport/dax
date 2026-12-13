@@ -225,7 +225,7 @@ func TestBoxFetchRunAndIngestAreHidden(t *testing.T) {
 		name  string
 		flags []string
 	}{
-		{"fetch-run", []string{"plan", "result"}},
+		{"fetch-run", []string{"plan", "result", "output"}},
 		{"ingest", []string{"plan"}},
 	}
 	for _, tc := range cases {

@@ -811,7 +811,12 @@ func (o *owner) fetchRequest(conn net.Conn, first First) {
 		Refuse(conn, first.ID, fmt.Errorf("box host: box %s: the box host's ecosystems did not load", o.d.Name))
 		return
 	}
-	res, err := o.runFetch(first)
+	// A requester that goes away cancels its fetch: the containers stop, and
+	// the fetch's clean-up removes them.
+	ctx, cancel := context.WithCancel(o.ctx)
+	defer cancel()
+	cancelOnClose(conn, cancel)
+	res, err := o.runFetch(ctx, first)
 	if err != nil {
 		Refuse(conn, first.ID, err)
 		return
@@ -824,13 +829,27 @@ func (o *owner) fetchRequest(conn net.Conn, first First) {
 	writeResult(conn, first.ID, b)
 }
 
-// runFetch does the fetch request first names, and returns its answer: the
-// prepared fetch, the outcome of a run, or an empty object for a drop.
-func (o *owner) runFetch(first First) (any, error) {
+// cancelOnClose cancels a fetch request's context once its connection is
+// closed by the requester. A fetch request sends nothing after its first
+// message, so a read on conn returns only when the requester closes it, or
+// the connection fails. The read is left to end with the connection, which
+// serve closes once the request is answered.
+func cancelOnClose(conn net.Conn, cancel context.CancelFunc) {
+	go func() {
+		var b [1]byte
+		_, _ = conn.Read(b[:])
+		cancel()
+	}()
+}
+
+// runFetch does the fetch request first names, under ctx, and returns its
+// answer: the prepared fetch, the outcome of a run, or an empty object for a
+// drop. ctx ends with the request's connection, and with the box.
+func (o *owner) runFetch(ctx context.Context, first First) (any, error) {
 	p := first.Fetch
 	switch first.Method {
 	case MethodFetchPrepare:
-		ctx, cancel := context.WithTimeout(o.ctx, fetchPrepareLimit)
+		ctx, cancel := context.WithTimeout(ctx, fetchPrepareLimit)
 		defer cancel()
 		pr, err := o.c.PrepareFetch(ctx, o.dir, o.d.Ecosystems, *p.Request)
 		if err != nil {
@@ -841,7 +860,7 @@ func (o *owner) runFetch(first First) (any, error) {
 		return pr, nil
 	case MethodFetchRun:
 		start := time.Now()
-		ctx, cancel := context.WithTimeout(o.ctx, fetchRunLimit)
+		ctx, cancel := context.WithTimeout(ctx, fetchRunLimit)
 		defer cancel()
 		out, err := o.c.RunPreparedFetch(ctx, o.dir, o.d.Ecosystems, p.ID)
 		if err != nil {
