@@ -124,9 +124,11 @@ The last run, with `dax-workspace-go:latest` under `runc`, `runsc` and
 - `git_identity`: the host has one in its git config; the box's home is a
   tmpfs, so the box has none.
 - `nproc` under `kata`: 1 against the host's 32. A Kata VM has the vCPUs
-  its configuration gives it. `parity.sh` passes no `--cpus`; the box
-  does, and under Kata `--cpus 2` gives three vCPUs
-  (`../docs/plans/proposals/box-host.md`, Runtimes).
+  its configuration gives it. `parity.sh` passes neither `--cpus` nor an
+  annotation; a box under Kata sets the VM's vCPUs with the
+  `io.katacontainers.config.hypervisor.default_vcpus` annotation, since
+  `--cpus` (CPU hotplug) fails under WSL2's nested KVM
+  (`../docs/sandbox.md`, Runtimes).
 
 ## Not the image's to fix
 
