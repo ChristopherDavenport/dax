@@ -166,3 +166,13 @@ func TestBoxFetcherOfNoExecutorIsNil(t *testing.T) {
 		t.Errorf("boxFetcherOf(nil) = %v, want nil", got)
 	}
 }
+
+// With the policy off, box_fetch is not offered: the facts claim's rewrite,
+// which carries the prepared fetch, is applied only with a policy, so every
+// call would be refused.
+func TestBoxFetcherWithNoPolicyIsNil(t *testing.T) {
+	e := &sessionEnv{s: &Session{opts: Options{Executor: &Executor{}}}}
+	if got := e.BoxFetcher(); got != nil {
+		t.Errorf("BoxFetcher with no policy = %v, want nil", got)
+	}
+}

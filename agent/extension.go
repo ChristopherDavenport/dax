@@ -525,7 +525,16 @@ func (e *sessionEnv) SubagentLive() string { return e.s.SubagentModel() }
 
 // BoxFetcher implements extension.Env (boxfetch.go): the box the session's
 // executor is in, when it is a process box made for this run.
-func (e *sessionEnv) BoxFetcher() extension.BoxFetcher { return boxFetcherOf(e.s.opts.Executor) }
+func (e *sessionEnv) BoxFetcher() extension.BoxFetcher {
+	// With the policy off, the facts claim's rewrite is never applied (the
+	// hook is installed with the policy), so a call would never carry the
+	// fetch the claim prepared and box_fetch would refuse every call; it is
+	// not offered.
+	if e.s.opts.Policy == nil {
+		return nil
+	}
+	return boxFetcherOf(e.s.opts.Executor)
+}
 
 // SubagentDepth implements extension.Env.
 func (e *sessionEnv) SubagentDepth() int {
