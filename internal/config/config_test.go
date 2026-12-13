@@ -1247,6 +1247,8 @@ func TestBoxPrecedence(t *testing.T) {
 	fromConfined := BoxSettings{Host: BoxLocal, Confine: ConfineUnits}
 	flagConfine := BoxSettings{Host: BoxLocal, Confine: ConfineWorkspace, Request: box.Request{Guard: true}}
 	flagConfineOff := BoxSettings{Host: BoxLocal, Confine: ConfineOff}
+	lifetime := parse(t, `{"box":{"lifetime":"process"}}`, false)
+	fromLifetime := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Lifetime: "process"}
 	for _, tc := range []struct {
 		name  string
 		user  Layer
@@ -1258,6 +1260,7 @@ func TestBoxPrecedence(t *testing.T) {
 		{"the file's confine", confined, Flags{}, &fromConfined, ""},
 		{"--box-confine replaces the file's", confined, Flags{BoxConfine: ptr("workspace")}, &flagConfine, ""},
 		{"--box-confine off", confined, Flags{BoxConfine: ptr("off")}, &flagConfineOff, ""},
+		{"the file's lifetime", lifetime, Flags{}, &fromLifetime, ""},
 		{"a bad --box-confine", Layer{}, Flags{Box: ptr(true), BoxConfine: ptr("everything")}, nil, "want off, units or workspace"},
 		{"--box-confine without a box", Layer{}, Flags{BoxConfine: ptr("workspace")}, nil, "--box-confine goes with --box"},
 		{"the flag alone is a local box host's default profile", Layer{}, Flags{Box: ptr(true)}, &local, ""},
@@ -1328,6 +1331,9 @@ func TestBoxValidation(t *testing.T) {
 		{`{"box":{"host":"ssh://-me@build"}}`, "user"},
 		{`{"box":{"profile":"go --x"}}`, "box.profile"},
 		{`{"box":{"confine":"all"}}`, "box.confine"},
+		{`{"box":{"lifetime":"forever"}}`, "box.lifetime"},
+		{`{"box":{"lifetime":"Process"}}`, "box.lifetime"},
+		{`{"box":{"host":"ssh://build","lifetime":"kept "}}`, "box.lifetime"},
 		{`{"box":{"mcp":["git hub"]}}`, "box.mcp"},
 		{`{"box":{"tighten":{"memory":"lots"}}}`, "box.tighten.memory"},
 		{`{"box":{"tighten":{"cpus":-1}}}`, "box.tighten.cpus"},
@@ -1362,6 +1368,8 @@ func TestBoxValidation(t *testing.T) {
 		`{"box":{"host":"ssh://me@build-host.example:2222","project":"/srv/app","remote_dax":"/opt/dax/bin/dax","ssh":["-F","/u/.ssh/build.conf"]}}`,
 		`{"box":{"host":"ssh://[::1]:2222"}}`,
 		`{"box":{"host":"ssh://build","checkout":{"url":"git@github.com:me/app.git","ref":"release/1.2"}}}`,
+		`{"box":{"lifetime":"process"}}`,
+		`{"box":{"lifetime":"kept"}}`,
 	} {
 		if _, err := Parse([]byte(ok), "/u/config.json", false); err != nil {
 			t.Errorf("%s: %v", ok, err)

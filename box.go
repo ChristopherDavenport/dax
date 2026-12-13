@@ -27,6 +27,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/executor"
@@ -40,6 +41,88 @@ func boxConfineOf(b *config.BoxSettings) string {
 		return config.ConfineOff
 	}
 	return b.Confine
+}
+
+// checkBoxLifetime refuses a box host whose workspace unit is not the
+// lifetime the session's box.lifetime asks for; "" asks for none. boxRaw
+// is the box host's answer to the session, its profile and its units'
+// envelopes, whose empty lifetime is kept.
+func checkBoxLifetime(want string, boxRaw json.RawMessage) error {
+	if want == "" {
+		return nil
+	}
+	var info struct {
+		Units []struct {
+			Kind     string `json:"kind"`
+			Lifetime string `json:"lifetime"`
+		} `json:"units"`
+	}
+	if err := json.Unmarshal(boxRaw, &info); err != nil {
+		return fmt.Errorf("box: the box host's answer: %w", err)
+	}
+	for _, u := range info.Units {
+		if u.Kind != "workspace" {
+			continue
+		}
+		got := u.Lifetime
+		if got == "" {
+			got = box.LifetimeKept
+		}
+		if got != want {
+			return fmt.Errorf("box: the box host's workspace unit has lifetime %q; this session's box.lifetime asks for %q", got, want)
+		}
+		return nil
+	}
+	return fmt.Errorf("box: the box host's answer names no workspace unit; this session's box.lifetime asks for %q", want)
+}
+
+// finishBox finishes ex's process box at the session's exit, before the
+// session closes, and records the box host's result in the session's
+// record (dax.box) and says it on standard error. Whatever the box host
+// answers is recorded; a failure is only a warning.
+func finishBox(ex *agent.Executor, sess *agent.Session, name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	res, err := ex.FinishBox(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: box: finishing: %v\n", name, err)
+	}
+	if res == nil {
+		return
+	}
+	sess.RecordBox(ctx, res)
+	var r struct {
+		Box      string   `json:"box"`
+		Branches []string `json:"branches"`
+		Error    string   `json:"error"`
+	}
+	if err := json.Unmarshal(res, &r); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: box: finishing: the result: %v\n", name, err)
+		return
+	}
+	line := name + ": box " + r.Box + " finished"
+	if len(r.Branches) > 0 {
+		line += "; branches: " + strings.Join(r.Branches, ", ")
+	}
+	if r.Error != "" {
+		line += "; " + r.Error
+	}
+	fmt.Fprintln(os.Stderr, line)
+}
+
+// finishBoxQuietly finishes ex's process box when nothing has: a way out
+// of the session before its close, such as a box refused for its
+// lifetime, so the box goes now rather than at its daemon's grace. Nothing
+// is recorded; a failure is a warning.
+func finishBoxQuietly(ex *agent.Executor, name string) {
+	if ex.BoxFinishTried() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if _, err := ex.FinishBox(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: box: finishing: %v\n", name, err)
+	}
 }
 
 // projectBox is the box of the project in dir, by name and directory

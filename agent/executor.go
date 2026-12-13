@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,15 +13,31 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/internal/render"
 	"github.com/ChristopherDavenport/dax/tool"
 )
+
+// boxKeepAlive is how often a session behind a box host pings it. A
+// box host's session is pinged so a dropped connection is found and
+// dialled again, reattaching to a process box, before the box's
+// daemon's grace runs out.
+const boxKeepAlive = 15 * time.Second
+
+// boxNS is the record namespace a box's finish result is annotated under.
+const boxNS = "dax.box"
+
+// maxBoxLine is the most bytes a box host's answer to a finish may take.
+const maxBoxLine = 1 << 20
 
 // Executor is `dax execute` running elsewhere, connected: the
 // extensions' tools served from a container or another host, where
@@ -36,6 +54,17 @@ type Executor struct {
 	// session's header records (headerExecutor); empty when it was not
 	// reached by DialExecutor or DialExecutorURL.
 	addr string
+	// argv and env are the command DialExecutor started the executor with,
+	// and its environment, which FinishBox starts the box host with; both
+	// are nil for a URL executor.
+	argv []string
+	env  []string
+	// finish makes FinishBox's work happen once; finished and finishErr
+	// are its answer, which each later call returns.
+	finish    sync.Once
+	finished  json.RawMessage
+	finishErr error
+	tried     atomic.Bool // set once FinishBox has been called
 }
 
 // ExecutorOptions say how to start an executor and what to call the
@@ -117,11 +146,16 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 		cmd.Stderr = render.CleanWriter(warnings{})
 		return &mcp.CommandTransport{Command: cmd}, nil
 	}
-	ex, err := connectExecutor(ctx, dial, executor.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes, Box: o.Box})
+	co := executor.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes, Box: o.Box}
+	if len(o.Box) > 0 {
+		co.KeepAlive = boxKeepAlive
+	}
+	ex, err := connectExecutor(ctx, dial, co)
 	if err != nil {
 		return nil, err
 	}
 	ex.addr = executorCommandID(argv)
+	ex.argv, ex.env = slices.Clone(argv), env
 	return ex, nil
 }
 
@@ -207,6 +241,142 @@ func (e *Executor) Workspace() workspace.Workspace { return e.view }
 // Close ends the calls in flight and the connection, which stops the
 // executor's process.
 func (e *Executor) Close() error { return e.r.Close() }
+
+// Box is what the box host in front of the executor resolved for the
+// session, as JSON ({"profile", "units"}); nil when no box host is.
+func (e *Executor) Box() json.RawMessage { return e.r.Box() }
+
+// FinishBox finishes the process box the executor is in, and returns the
+// box host's answer, a box Result, as JSON. Finishing a process box
+// removes it and, in later parts, brings its branches back. It is done
+// once, at dax's exit, before the session closes, so the result can be
+// recorded (RecordBox). It returns nil and no error when the executor is
+// not in a process box. A lost connection is not made again from here
+// on: the session is ending. Only the first call finishes; each later one
+// returns the first's answer, so a caller may finish again on every way
+// out without finishing twice.
+func (e *Executor) FinishBox(ctx context.Context) (json.RawMessage, error) {
+	e.finish.Do(func() {
+		e.tried.Store(true)
+		e.finished, e.finishErr = e.finishBox(ctx)
+	})
+	return e.finished, e.finishErr
+}
+
+// BoxFinishTried reports whether FinishBox has been called.
+func (e *Executor) BoxFinishTried() bool { return e.tried.Load() }
+
+func (e *Executor) finishBox(ctx context.Context) (json.RawMessage, error) {
+	att := e.r.Attach()
+	if att == nil {
+		return nil, nil
+	}
+	e.r.NoRedial()
+	if len(e.argv) == 0 {
+		return nil, errors.New("box: finishing a box needs the box host's command, which a URL executor does not have")
+	}
+	cmd := exec.CommandContext(ctx, e.argv[0], e.argv[1:]...)
+	cmd.Env = e.env
+	cmd.Stderr = render.CleanWriter(warnings{})
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("box: %w", err)
+	}
+	res, err := finishOver(stdin, stdout, att)
+	// The answer is the box's result even when the box host then exits
+	// badly, so both come back.
+	if werr := cmd.Wait(); werr != nil && err == nil {
+		return res, fmt.Errorf("box: the box host: %w", werr)
+	}
+	return res, err
+}
+
+// finishOver writes a box host's finish request for attach to w, reads
+// its one answer line from r, and closes w, which ends the box host.
+// w stays open until the answer is read: the daemon may take time to
+// remove the containers. It returns the answer's result as JSON; an
+// answer that is an error, a stream that closed with no answer and a
+// line over maxBoxLine are errors.
+func finishOver(w io.WriteCloser, r io.Reader, attach json.RawMessage) (json.RawMessage, error) {
+	defer w.Close()
+	req, err := json.Marshal(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      int             `json:"id"`
+		Method  string          `json:"method"`
+		Params  json.RawMessage `json:"params"`
+	}{"2.0", 1, box.MethodFinish, attach})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := w.Write(append(req, '\n')); err != nil {
+		return nil, fmt.Errorf("box: sending the finish request: %w", err)
+	}
+	line, err := readBoxLine(bufio.NewReader(r))
+	if err != nil {
+		return nil, err
+	}
+	var a struct {
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(line, &a); err != nil {
+		return nil, fmt.Errorf("box: the box host's answer to finishing is not JSON-RPC: %w", err)
+	}
+	if a.Error != nil {
+		return nil, fmt.Errorf("box: finishing the box: %s", a.Error.Message)
+	}
+	if len(a.Result) == 0 {
+		return nil, errors.New("box: the box host's answer to finishing has no result")
+	}
+	return a.Result, nil
+}
+
+// readBoxLine reads one line from br, without its newline, of at most
+// maxBoxLine bytes. A stream that ends with no line is an answer that
+// never came.
+func readBoxLine(br *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		part, err := br.ReadSlice('\n')
+		line = append(line, part...)
+		if len(line) > maxBoxLine {
+			return nil, fmt.Errorf("box: the box host's answer to finishing is over %d bytes", maxBoxLine)
+		}
+		switch {
+		case err == nil:
+			return bytes.TrimSpace(line), nil
+		case errors.Is(err, bufio.ErrBufferFull):
+		case errors.Is(err, io.EOF):
+			if len(bytes.TrimSpace(line)) == 0 {
+				return nil, errors.New("box: the box host closed without answering the finish request")
+			}
+			return bytes.TrimSpace(line), nil
+		default:
+			return nil, fmt.Errorf("box: reading the box host's answer to finishing: %w", err)
+		}
+	}
+}
+
+// RecordBox annotates the session's record with a process box's finish
+// result, as FinishBox returns it, under dax.box. A write that fails is
+// lost, as a verdict's is.
+func (s *Session) RecordBox(ctx context.Context, result json.RawMessage) {
+	if s.Kit == nil {
+		return
+	}
+	if rec := s.Kit.Recorder(); rec != nil {
+		_, _ = rec.Annotate(ctx, boxNS, result)
+	}
+}
 
 // String names the executor and where it acts, for a banner.
 func (e *Executor) String() string {

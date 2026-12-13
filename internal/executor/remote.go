@@ -58,6 +58,12 @@ type ConnectOptions struct {
 	// serve`), beside MaxReadBytes under CapabilityKey: the profile and
 	// its tightenings. An executor that is not a box host ignores it.
 	Box json.RawMessage
+	// Attach, when set, is a process box's attachment (its name and
+	// reattach token), sent beside Box so the box host relays the session
+	// to that box's daemon instead of making another box. The first
+	// connection sends none; the box host's answer carries it, and the
+	// Remote sends it on every connection after (Remote.Attach).
+	Attach json.RawMessage
 }
 
 // Dialer makes a new transport to the executor, for each connection a
@@ -101,6 +107,7 @@ type Remote struct {
 	attempt *attempt           // the redial in flight, which every request waits on
 	refused error              // set when a redial found another executor
 	closed  bool
+	final   bool // set by NoRedial: a lost connection is not made again
 
 	once     sync.Once
 	closeErr error
@@ -119,6 +126,10 @@ type shape struct {
 	maxRead int64
 	// box is what a box host in front of it resolved; nil without one.
 	box json.RawMessage
+	// attach is a process box's attachment the box host answered with;
+	// nil for any other executor. It is not held to: the box's daemon
+	// checks it.
+	attach json.RawMessage
 }
 
 // conn is one connection to the executor and what hangs on it: the
@@ -203,6 +214,10 @@ func connectWith(ctx context.Context, dial Dialer, t sdk.Transport, o ConnectOpt
 		o.Warn(line)
 	}
 	r := &Remote{dial: dial, opts: o, first: sh, cur: cn, server: cn.server}
+	if len(sh.attach) > 0 {
+		// Each connection after the first goes back to the same box.
+		r.opts.Attach = sh.attach
+	}
 	cn.r = r
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	return r, nil
@@ -220,7 +235,7 @@ func connect(ctx context.Context, t sdk.Transport, o ConnectOptions) (*conn, sha
 			// connection. The executor uses no other capability of a
 			// client's but the elicitation mcpclient adds.
 			Capabilities: &sdk.ClientCapabilities{Experimental: map[string]any{
-				CapabilityKey: clientCapability{MaxReadBytes: o.MaxReadBytes, Box: o.Box},
+				CapabilityKey: clientCapability{MaxReadBytes: o.MaxReadBytes, Box: o.Box, Attach: o.Attach},
 			}},
 		}),
 		// The executor says its tool list never changes; a call does
@@ -309,6 +324,7 @@ func remoteOf(c *mcpclient.Remote) (*conn, shape, error) {
 		extensions: slices.Clone(cp.Extensions),
 		maxRead:    cp.MaxReadBytes,
 		box:        cp.Box,
+		attach:     cp.Attach,
 	}
 	for _, ct := range cp.Tools {
 		t, ok := listed[ct.Name]
@@ -454,6 +470,9 @@ func (r *Remote) conn(ctx context.Context) (*conn, error) {
 		cn := r.cur
 		r.mu.Unlock()
 		return cn, nil
+	case r.final:
+		r.mu.Unlock()
+		return nil, fmt.Errorf("executor: the connection was lost while the session was ending: %w", ErrUnreachable)
 	case r.dial == nil:
 		r.mu.Unlock()
 		return nil, fmt.Errorf("executor: the connection was lost; restart dax and resume the session (--resume): %w", ErrUnreachable)
@@ -787,6 +806,20 @@ func (r *Remote) Project() string { return r.first.project }
 // session at the first connection, as JSON: {"profile", "units": [an
 // envelope per unit]}; nil when no box host is.
 func (r *Remote) Box() json.RawMessage { return r.first.box }
+
+// Attach is the process box's attachment the box host answered the first
+// connection with, as JSON ({"box", "token"}): what a finish request names.
+// Nil when the executor is not in a process box.
+func (r *Remote) Attach() json.RawMessage { return r.first.attach }
+
+// NoRedial stops the Remote from making a lost connection again: the
+// session is ending, and its box may be finished under it. A request
+// after the connection is lost fails at once.
+func (r *Remote) NoRedial() {
+	r.mu.Lock()
+	r.final = true
+	r.mu.Unlock()
+}
 
 // Close ends the calls in flight and the connection, once, and stops
 // a redial; nothing is dialed after it. The executor ends the

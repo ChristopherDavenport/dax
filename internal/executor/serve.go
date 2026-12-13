@@ -101,6 +101,10 @@ type capability struct {
 	// session (`dax box serve` adds it to the handshake's answer): the
 	// profile and each unit's envelope. dax execute itself never sets it.
 	Box json.RawMessage `json:"box,omitempty"`
+	// Attach is a process box's attachment, {"box", "token"}, which the
+	// box's daemon adds to the handshake's answer so a dropped session can
+	// come back to the box. dax execute itself never sets it.
+	Attach json.RawMessage `json:"attach,omitempty"`
 }
 
 // clientCapability is CapabilityKey's value in a client's capabilities:
@@ -113,6 +117,10 @@ type clientCapability struct {
 	// reads it from the first message and passes it on unchanged); the
 	// executor in the box reads nothing of it.
 	Box json.RawMessage `json:"box,omitempty"`
+	// Attach names the process box a reconnecting session belongs to,
+	// with its token; the box host relays the session to that box's
+	// daemon. The executor reads nothing of it.
+	Attach json.RawMessage `json:"attach,omitempty"`
 }
 
 // capabilityFiles says the workspace's files are served, read-only, as

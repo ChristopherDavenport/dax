@@ -16,6 +16,13 @@ versions may break flags and the config file.
   with the box's token, and the box is removed on a finish request or
   after the box host config's `process_grace` (default 30m) with no
   session connected. A daemon removes the boxes dead ones left.
+- Added: a session behind a box host pings it every 15 seconds; when its
+  connection drops it dials again and reattaches to its process box with
+  the box's token, and at its exit dax finishes a process box and records
+  the result as a `dax.box` entry in the session.
+- Added: `box.lifetime`, `"process"` or `"kept"`: the lifetime the session
+  requires of its box's workspace unit; a box host that answers otherwise
+  refuses the session.
 - Changed: a unit's state directories are keyed by the project's name,
   not the container's, so a process box's units keep their state across
   runs.

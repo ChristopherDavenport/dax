@@ -490,6 +490,17 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			return fmt.Errorf("%s: %w", from, err)
 		}
 		defer ex.Close()
+		// Every way out finishes a process box before the executor
+		// closes; the session's close finishes it first, and records it,
+		// when the session got that far (finishBox).
+		defer finishBoxQuietly(ex, p.name)
+		if settings.Box != nil {
+			// The box host's workspace unit must be the lifetime the
+			// session asks for, or the session is not run in that box.
+			if err := checkBoxLifetime(settings.Box.Lifetime, ex.Box()); err != nil {
+				return err
+			}
+		}
 		if settings, err = executorSettings(ex.Workspace(), user, flags); err != nil {
 			return err
 		}
@@ -782,7 +793,14 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// With a hub hosted or a workspace dialed, the whole close is
 	// bounded, so a workspace that went away does not hold the exit.
 	cur = sess
-	defer func() { closeSession(cur, append([]*hostedHub{hosted}, swHosted...), dialed...) }()
+	defer func() {
+		// A process box is finished before the session closes, so its
+		// result is recorded.
+		if ex != nil {
+			finishBox(ex, cur, p.name)
+		}
+		closeSession(cur, append([]*hostedHub{hosted}, swHosted...), dialed...)
+	}()
 	// The front is the session's human plane: it drives the session as
 	// agentturn's control contract, with dax's controls, as a front over
 	// a wire would.
