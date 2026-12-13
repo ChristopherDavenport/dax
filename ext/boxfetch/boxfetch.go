@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agentkit"
@@ -37,6 +38,13 @@ const outputTail = 8 << 10
 // maxClaims is how many prepared fetches the tool keeps for calls the
 // policy has not yet run. Past it, the oldest is dropped on the box host.
 const maxClaims = 16
+
+// reuseWithin is how long a prepared fetch is taken again for a claim on the
+// same arguments. The session reads a call's claim more than once while it
+// decides it (the hook whose Rewrite runs, then the policy whose question
+// shows the Text), and each reading must name the same prepared fetch, or
+// the person would be asked about one snapshot and another would run.
+const reuseWithin = 30 * time.Second
 
 // description is box_fetch's, as the model reads it.
 const description = "The box has no network, so packages it needs must be fetched here, on the box host. " +
@@ -99,6 +107,7 @@ type claimed struct {
 	prepared extension.BoxFetchPrepared
 	args     args
 	seq      uint64
+	at       time.Time
 }
 
 // fetches is the set of prepared fetches the claim made, by id, guarded by
@@ -181,11 +190,14 @@ func facts(f extension.BoxFetcher, root string, set *fetches) func(context.Conte
 		if err != nil {
 			return agenttool.Facts{}, err
 		}
-		p, err := f.PrepareFetch(ctx, prepareOf(root, a))
-		if err != nil {
-			return agenttool.Facts{Calls: []agenttool.FactCall{{Args: own, Text: "box_fetch cannot be prepared: " + err.Error()}}}, nil
+		p, ok := set.recent(a, time.Now())
+		if !ok {
+			p, err = f.PrepareFetch(ctx, prepareOf(root, a))
+			if err != nil {
+				return agenttool.Facts{Calls: []agenttool.FactCall{{Args: own, Text: "box_fetch cannot be prepared: " + err.Error()}}}, nil
+			}
+			set.add(ctx, f, claimed{prepared: p, args: a, at: time.Now()})
 		}
-		set.add(ctx, f, claimed{prepared: p, args: a})
 		a.FetchID = p.ID
 		rewrite, err := json.Marshal(a)
 		if err != nil {
@@ -229,6 +241,30 @@ func (s *fetches) add(ctx context.Context, f extension.BoxFetcher, c claimed) {
 	}
 }
 
+// recent is the newest fetch still in the set that was prepared for the
+// arguments a less than reuseWithin before now, so every reading of one
+// call's claim names the same fetch.
+func (s *fetches) recent(a args, now time.Time) (extension.BoxFetchPrepared, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best claimed
+	found := false
+	for _, c := range s.ids {
+		if !sameArgs(c.args, a) || now.Sub(c.at) >= reuseWithin {
+			continue
+		}
+		if !found || c.seq > best.seq {
+			best, found = c, true
+		}
+	}
+	return best.prepared, found
+}
+
+// sameArgs reports whether a and b ask for the same fetch.
+func sameArgs(a, b args) bool {
+	return a.Ecosystem == b.Ecosystem && a.Dir == b.Dir && slices.Equal(a.Add, b.Add)
+}
+
 // take takes the prepared fetch id out of the set, for the call a, and
 // returns it. An id the set does not hold is the model's forgery or one
 // already run; arguments other than the ones it was prepared for are
@@ -240,7 +276,7 @@ func (s *fetches) take(id string, a args) (extension.BoxFetchPrepared, error) {
 	if !ok {
 		return extension.BoxFetchPrepared{}, errors.New("box_fetch: fetch_id is the tool's own; leave it out")
 	}
-	if c.args.Ecosystem != a.Ecosystem || c.args.Dir != a.Dir || !slices.Equal(c.args.Add, a.Add) {
+	if !sameArgs(c.args, a) {
 		return extension.BoxFetchPrepared{}, errors.New("box_fetch: the arguments are not the ones fetch_id was prepared for; leave fetch_id out")
 	}
 	delete(s.ids, id)

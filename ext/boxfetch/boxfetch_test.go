@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agentpolicy"
@@ -505,3 +506,51 @@ type fakeWorkspace struct {
 }
 
 func (w fakeWorkspace) Root() string { return w.root }
+
+// The session reads a call's claim more than once while it decides it: the
+// hook whose Rewrite runs, then the policy whose question shows the Text.
+// Every reading of the same arguments names the one prepared fetch, so the
+// fetch that runs is the one the person was asked about; other arguments,
+// or a fetch already run, prepare afresh.
+func TestBoxFetchClaimReadTwiceNamesOneFetch(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeFetcher{}
+	tl := tool(f, "/work")
+	const call = `{"ecosystem":"go","add":["golang.org/x/sync@v0.25.0"]}`
+	hook := claimOf(t, tl, call)
+	policy := claimOf(t, tl, call)
+	if len(f.prepares) != 1 {
+		t.Fatalf("prepares %d, want one for both readings", len(f.prepares))
+	}
+	if string(hook.Rewrite) != string(policy.Rewrite) {
+		t.Errorf("the readings rewrite to %s and %s, want the same fetch", hook.Rewrite, policy.Rewrite)
+	}
+	if other := claimOf(t, tl, `{"ecosystem":"go","add":["golang.org/x/text@v0.30.0"]}`); string(other.Rewrite) == string(hook.Rewrite) {
+		t.Errorf("other arguments took the same fetch: %s", other.Rewrite)
+	}
+	if _, err := execute(ctx, tl, hook.Rewrite); err != nil {
+		t.Fatalf("the claimed call: %v", err)
+	}
+	if again := claimOf(t, tl, call); string(again.Rewrite) == string(hook.Rewrite) {
+		t.Errorf("a claim after the run took the fetch that ran: %s", again.Rewrite)
+	}
+	if len(f.prepares) != 3 {
+		t.Errorf("prepares %d, want 3 (the call, the other arguments, the call after its run)", len(f.prepares))
+	}
+}
+
+// A prepared fetch older than reuseWithin is not taken again: a claim on the
+// same arguments then snapshots the manifests afresh.
+func TestBoxFetchRecentIsBoundedInTime(t *testing.T) {
+	s := &fetches{ids: map[string]claimed{}}
+	a := args{Ecosystem: "go", Dir: "/work"}
+	now := time.Now()
+	s.ids["old"] = claimed{prepared: extension.BoxFetchPrepared{ID: "old"}, args: a, seq: 1, at: now.Add(-reuseWithin)}
+	if _, ok := s.recent(a, now); ok {
+		t.Errorf("a fetch prepared reuseWithin ago was taken again")
+	}
+	s.ids["new"] = claimed{prepared: extension.BoxFetchPrepared{ID: "new"}, args: a, seq: 2, at: now.Add(-time.Second)}
+	if p, ok := s.recent(a, now); !ok || p.ID != "new" {
+		t.Errorf("recent = %q, %t; want the fetch prepared a second ago", p.ID, ok)
+	}
+}
