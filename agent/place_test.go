@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	workspace "github.com/ChristopherDavenport/agentworkspace"
@@ -13,6 +14,7 @@ import (
 	"github.com/ChristopherDavenport/dax/tool"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
+	"github.com/ChristopherDavenport/workspace-mcp/place"
 )
 
 // placeOpened is a session whose executor is served from a fresh directory
@@ -127,5 +129,30 @@ func TestTheSessionPlaceOfALocalDirectory(t *testing.T) {
 	}
 	if len(p.Toolchains) != 0 {
 		t.Errorf("toolchains %+v, want none: nothing is probed", p.Toolchains)
+	}
+}
+
+// The system prompt states the session's place after its working
+// directory, as its own paragraph, rendered as the place package renders
+// it; a session with no place states none.
+func TestTheSystemPromptStatesThePlace(t *testing.T) {
+	o := options(t, &echo.Adapter{})
+	write(t, filepath.Join(o.Dir, "go.mod"), "module example.com/x\n\ngo 1.26\n")
+	s, err := New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rendered := place.Render(s.place)
+	if rendered == "" {
+		t.Fatal("a local session's place renders empty")
+	}
+	if got, want := s.systemPrompt(), "Current working directory: "+o.Dir+"\n\n"+rendered; !strings.HasSuffix(got, want) {
+		t.Errorf("the prompt does not end with the working directory and then the place:\n%s", got)
+	}
+
+	bare := &Session{opts: o, ws: s.ws}
+	if got := bare.systemPrompt(); strings.Contains(got, "Isolation") || !strings.HasSuffix(got, "Current working directory: "+o.Dir) {
+		t.Errorf("a session with no place states one:\n%s", got)
 	}
 }

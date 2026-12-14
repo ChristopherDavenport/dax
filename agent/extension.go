@@ -25,6 +25,7 @@ import (
 	"github.com/ChristopherDavenport/dax/internal/prompt"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/place"
 )
 
 // assembly is a session's extensions, built: their tools in order, as
@@ -588,8 +589,8 @@ func (e *sessionEnv) ChildPolicy(name string) func(context.Context, agentturn.To
 
 // systemPrompt is the main agent's part of the system prompt: dax's
 // role line, the instructions of every extension but those named in
-// except, in order, the user's own, and the workspace's root as the
-// working directory.
+// except, in order, the user's own, the workspace's root as the
+// working directory, and the session's place statement after it.
 func (s *Session) systemPrompt(except ...string) string {
 	o := s.opts
 	var extra []string
@@ -598,7 +599,7 @@ func (s *Session) systemPrompt(except ...string) string {
 			extra = append(extra, e.Instructions)
 		}
 	}
-	return prompt.Build(o.Name, s.ws.Root(), append(extra, o.Instructions)...)
+	return prompt.Build(o.Name, s.ws.Root(), place.Render(s.place), append(extra, o.Instructions)...)
 }
 
 // logText is an extension's note as the session prints it: cleaned of
