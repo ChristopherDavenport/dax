@@ -12,7 +12,27 @@ versions may break flags and the config file.
   statement instead, which says what the box's workspace may reach; a
   session recorded before this keeps its `dax:box` member.
 - Added: the system prompt states the session's place statement after the
-  working directory.
+  working directory: where the tools act, its isolation, network, files,
+  secrets' names and limits, and the languages the project declares, each
+  with its source. Over a box it is the box host's made part, merged with
+  what the box's offering observes inside the box (its toolchains); on
+  this machine it is runtime none, your own network and the project read
+  and written, with the languages the project declares, and no program is
+  run to find them. Text a project or a server writes is one capped line,
+  and the whole statement is bounded.
+- Added: the box host's answer gives each unit's made place statement
+  (`place` in its envelope): runtime, user, network (`none`, `allow` with
+  its hosts, and internet `on` as `allow` to `*` with a note that only
+  public addresses on ports 80 and 443 are reachable through the proxy),
+  mounts, secrets' names and limits. `dax execute` takes it as
+  `--place-json`, checked and refused with status 2 when it is not a
+  valid made part, and `--observe`, and serves it to the session; the box
+  host passes both.
+- Changed: `box.confine` reads a unit's made place statement when the box
+  host gives one: the runtime, the network, the secrets and the mounts
+  decide, and a statement that is not valid claims nothing for its unit.
+  The git guard still comes from the envelope. An older box host's
+  envelope decides as before.
 - Added: tasks work over the executor wire on stdio connections (a box,
   and a command given as `--executor`): a `background` call served by
   `dax execute` becomes an MCP task, so it starts, lists, cancels and
