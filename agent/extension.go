@@ -38,10 +38,10 @@ type assembly struct {
 	// policy's, not the extensions' (Env.Tools), and no rule of an
 	// extension names them.
 	unclaimed []agenttool.Tool
-	matchers        map[string]agentpolicy.ToolMatcher
-	aliases         map[string][]string
-	shipped         []policy.Shipped
-	hooks           []func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)
+	matchers  map[string]agentpolicy.ToolMatcher
+	aliases   map[string][]string
+	shipped   []policy.Shipped
+	hooks     []func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)
 	// kit is the session's kit once agentkit.New has built it, which
 	// is after the policy's matchers are: a tool an extension Owns is
 	// the kit's (skill), and whether its calls are decided on a facts
