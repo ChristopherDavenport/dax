@@ -619,14 +619,19 @@ business as a harness. It becomes its own module in agentworkspace
     only its objects are mounted, read-only. "rw mode in detail" below
     says how.
 
-  In both, the commits come back the same way, as packs. rw isolates
-  less than clone: the box's files are live in the person's tree during
-  the session, so whatever the person runs there meanwhile reads them.
-  Hook managers such as pre-commit and lefthook install real hooks that
-  run what their config file in the tree says, which no mount covers.
-  In either mode the return's summary lists changes to such files
-  (`.pre-commit-config.yaml`, `lefthook.yml`, `.husky/`) with the others
-  to review.
+  In both, the commits come back the same way, as packs. **Clone mode is
+  isolated; rw mode is not.** In rw mode the box's files are live in the
+  person's tree during the session, so whatever the person runs there
+  meanwhile runs what the box wrote. A husky hook that calls
+  `npx lint-staged` or `npm test` runs what `package.json` says on the
+  person's next `git commit`, perhaps mid-session, before anything has
+  been reviewed; pre-commit and lefthook run what their config in the
+  tree says. No mount closes that. So rw is an explicit choice per
+  project, made in the user's config, and the session says at start that
+  the project is not isolated. What rw adds is live edits; commits are
+  in both modes. In either mode the return's summary lists changes to
+  hook managers' config files (`.pre-commit-config.yaml`,
+  `lefthook.yml`, `.husky/`) with the others to review.
 - **Return** the work as packs (below), stored as branches in the
   person's repositories, and list what was discarded.
 - **Record** a manifest and hold a lock from the first clone until the
@@ -698,9 +703,12 @@ with the bundle as input. Every host git command also runs with
 `core.fsmonitor`, `core.hooksPath`, `core.sshCommand` and the pager
 turned off. A location is never mounted into a place read-write with
 its real `.git`, which is the hole in main's box host checkouts
-(stage 0). rw mode meets this rule only with the measures in "rw mode
-in detail" below, rather than with main's guard, which holds `.git`
-read-only and so forbids commits.
+(stage 0). rw mode does not meet this rule, as above. The measures in
+"rw mode in detail" below keep the cheap, structural part of it: the
+real `.git` is never writable or replaceable, the paths main's guard
+holds read-only stay so, new gitlinks are refused, and new repositories
+are disabled at the return. They do not stop the person's own tools
+from running what the box wrote in the live tree.
 
 #### rw mode in detail
 
@@ -740,14 +748,19 @@ yet tested on docker, gVisor or Kata, which stage 3's tables do.
   in the index, so a `git init` there would be read by the person's
   `git status` in the superproject during the session. Its empty
   directory is mounted read-only.
-- **What the person's real config points at is read-only too.** A
-  repository's config and hooks can name paths in the tree:
-  `core.hooksPath` (`.husky`, as husky sets it), `include.path` targets,
-  hooks that are symlinks into the tree, and the paths of configured
-  commands. Writing one would plant a hook or an fsmonitor command that
-  the person's next `git commit` or `git status` runs. Each such path is
-  mounted read-only, as main's guard does for `core.hooksPath` and
-  `.husky` (`guard.go:50-51`). Where one cannot be, rw is refused.
+- **What the person's effective git config points at is read-only
+  too.** The effective config is read, system, global and repository
+  together, since a global relative `core.hooksPath` such as
+  `.githooks` names a path in every tree. Config and hooks can name
+  paths in the tree: `core.hooksPath` (`.husky`, as husky sets it),
+  `include.path` and `includeIf` targets, and hooks that are symlinks
+  into the tree. Writing one would plant a hook that the person's next
+  `git commit` runs. Each such path is mounted read-only, as main's
+  guard does for `core.hooksPath` and `.husky` (`guard.go:50-51`). A
+  named path that does not exist yet refuses rw for the project, as the
+  guard refuses it (`guard.go:55-56`), and so does one that cannot be
+  mounted. Configured commands are shell strings, so their paths cannot
+  all be found, and this does not promise to.
 - A folder of many repositories means many mounts. That is untested on
   Kata, and stage 3's tables test it.
 
@@ -755,8 +768,9 @@ yet tested on docker, gVisor or Kata, which stage 3's tables do.
 rename a mount point but allows renaming its parent. So a box could
 `mv sub sub2`, then `git init sub`, and the host would see the box's
 repository where the person's was.
-- Every directory from the project root down to each covered or
-  read-only `.git` is its own mount point, so such a rename fails.
+- Every directory from the project root down to each read-only or
+  covered path (each `.git`, each path the config names, each empty
+  submodule directory) is its own mount point, so such a rename fails.
 - Before the place starts, `checkout` records each real `.git`
   directory's device and inode, and each `.git` file's content. Before
   any host git runs in a repository, at the return or after, it checks
@@ -772,9 +786,10 @@ repository where the person's was.
 - At the return, after the place is removed so nothing races it,
   `checkout` scans the whole tree again by the same rule, with no depth
   limit. That catches a bare repository too, which `core.worktree` can
-  point anywhere. It disables each new one with a single rename of its
-  marker: a `.git` entry gains a suffix, and a bare repository's `HEAD`
-  does, which stops git from recognising it. Nothing is moved whole,
+  point anywhere. It disables each new one with a single rename: a git
+  directory's `HEAD` gains a suffix, whether it sits in a `.git` entry
+  or is bare, and a `.git` file does. Renaming a `.git` directory is not
+  enough, since git run inside it still finds a repository there. Nothing is moved whole,
   since a box could make `src/` or the project root look like a bare
   repository, and nothing is copied across file systems.
 - The tree is live during the session, so a repository the person made
@@ -789,7 +804,7 @@ return points HEAD at the returned branch and refreshes the index
 HEAD has not moved since the start, the index still equals HEAD, and no
 merge or rebase is in progress. `git reset` would otherwise discard
 what the person staged. The tree then matches the branch, apart from
-the files of any repository moved aside, which show as untracked.
+the files of any repository disabled, which show as untracked.
 Otherwise the return leaves HEAD alone and the summary says how.
 
 **The other channels out of a place, held to the same rule:**
@@ -1098,7 +1113,8 @@ means the mechanism survives as it is; "moves" means it changes owner;
      for a project that is not a repository (`guard.go:31-34`), such as
      a folder of sibling repositories, so it gets the same warning
      rather than a refusal. Stage 3's rw mode, with the place's own git
-     directory, gives commits without the risk;
+     directory, gives commits without this hole, though rw mode is
+     still not isolated;
    - main's box gateway (container-workspace.md, stage 0);
    - background tasks over the executor wire. The pinned agenttool
      already has the hooks: `mcpserver.AddTasks`, and `mcpclient`'s
@@ -1223,7 +1239,9 @@ Decided by the user:
 - `files: rw` stays after the move, and many commits are an option in
   a containerized workspace. rw mode gives the place its own git
   directory over `.git`, so it commits freely and the person's real
-  `.git` is never mounted writable.
+  `.git` is never mounted writable. Clone mode commits too and is the
+  isolated one; rw mode is an explicit per-project choice that says at
+  start it is not isolated.
 
 Open, for the user:
 1. **Main's local box in stage 0.** It defaults to `files: rw` with the
@@ -1233,6 +1251,7 @@ Open, for the user:
    only, since a project config may only tighten, that keeps commits in
    the box and starts with a warning naming the risk. A project that is
    not a repository, such as a folder of sibling repositories, cannot
-   be guarded, so it gets the same warning. Stage 3's rw mode then
-   gives commits without the risk.
+   be guarded, so it gets the same warning. Stage 3's clone mode then
+   gives commits with isolation, and its rw mode gives them without
+   this hole.
 
