@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/internal/box"
@@ -292,7 +293,18 @@ func TestBoxUpPrintsTheBoxsCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Image, b.ID = testImage, testInstance
-	want, err := b.HostedCommand("")
+	// The box up makes is the built-in profile's workspace unit, under
+	// no guard, as the box host would make it.
+	b.Where = box.Where{Dir: b.Dir, UID: os.Getuid(), GID: os.Getgid()}
+	r, err := (box.HostConfig{}).Resolve(box.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	place, err := r.Workspace.Place(b.Where)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := b.HostedCommand("", place)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -662,13 +674,16 @@ func TestBoxServe(t *testing.T) {
 		rules    string   // the box's internet after it
 		runWith  []string // words next to each other in the box's docker run
 		noDigest bool     // docker reports no image digest
+		// The place statement execute is given: its isolation and memory.
+		isolation workspace.Runtime
+		memory    int64
 	}{
-		{name: "the default profile", args: []string{"--config", hostCfg, "--project", dir}, first: init(""), rules: "allow proxy.golang.org", runWith: []string{"--runtime", "runsc"}},
-		{name: "a profile by name", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"profile":"vm"}`), rules: "off", runWith: []string{"--runtime", "io.containerd.kata.v2"}},
-		{name: "a tightening", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"tighten":{"internet":"off","memory":"1g"}}`), rules: "off", runWith: []string{"--memory", "1g"}},
+		{name: "the default profile", args: []string{"--config", hostCfg, "--project", dir}, first: init(""), rules: "allow proxy.golang.org", runWith: []string{"--runtime", "runsc"}, isolation: workspace.RuntimeRunsc, memory: 4 << 30},
+		{name: "a profile by name", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"profile":"vm"}`), rules: "off", runWith: []string{"--runtime", "io.containerd.kata.v2"}, isolation: workspace.RuntimeKata, memory: 4 << 30},
+		{name: "a tightening", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"tighten":{"internet":"off","memory":"1g"}}`), rules: "off", runWith: []string{"--memory", "1g"}, isolation: workspace.RuntimeRunsc, memory: 1 << 30},
 		{name: "a widening", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"tighten":{"internet":"on"}}`), err: "more than profile go's allow"},
 		{name: "an MCP server", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"mcp":["github"]}`), err: "not one of profile go's MCP units (none)"},
-		{name: "no box host config: the built-in", args: []string{"--project", dir}, first: init(""), rules: "off", runWith: []string{"golang:1.26-bookworm", "sleep", "infinity"}},
+		{name: "no box host config: the built-in", args: []string{"--project", dir}, first: init(""), rules: "off", runWith: []string{"golang:1.26-bookworm", "sleep", "infinity"}, isolation: workspace.RuntimeRunsc, memory: 4 << 30},
 		{name: "a box host config that is not there", args: []string{"--config", "/nonexistent.json", "--project", dir}, first: init(""), err: "box host config"},
 		{name: "a project that is not there", args: []string{"--project", "/nonexistent/project"}, first: init(""), err: "nonexistent"},
 		{name: "an argument", args: []string{"x"}, err: "unexpected argument"},
@@ -709,7 +724,12 @@ func TestBoxServe(t *testing.T) {
 			hb := b
 			hb.Image, hb.ID = testImage, testInstance
 			host, _ := os.Hostname()
-			want, err := hb.HostedCommand(host)
+			// The place the box host gave execute is the case's unit.
+			place := placeArg(t, started)
+			if place.Isolation == nil || place.Isolation.Runtime != tc.isolation || place.Limits == nil || place.Limits.MemoryBytes != tc.memory {
+				t.Errorf("the executor's place = %+v, want runtime %s and %d bytes of memory", place, tc.isolation, tc.memory)
+			}
+			want, err := hb.HostedCommand(host, place)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -733,6 +753,21 @@ func TestBoxServe(t *testing.T) {
 			}
 		})
 	}
+}
+
+// placeArg is the place statement an argv's --place-json carries,
+// decoded; the test fails when the argv has none.
+func placeArg(t *testing.T, argv []string) workspace.Place {
+	t.Helper()
+	i := slices.Index(argv, "--place-json")
+	if i < 0 || i+1 >= len(argv) {
+		t.Fatalf("the executor's command %q has no --place-json", argv)
+	}
+	var p workspace.Place
+	if err := json.Unmarshal([]byte(argv[i+1]), &p); err != nil {
+		t.Fatalf("--place-json: %v", err)
+	}
+	return p
 }
 
 // A real session's handshake goes through the box host: the executor
@@ -816,9 +851,11 @@ func TestBoxServeRelaysARealSession(t *testing.T) {
 			// The executor in the box is told the image the box runs, its
 			// container and this machine, the box's name its project (#155).
 			name := box.NameFor(dir)
-			want := []string{"--ref", img, "--instance", id, "--project", name, "--host"}
-			if a := strings.Join(started, " "); !strings.Contains(a, strings.Join(want, " ")) {
-				t.Errorf("the box host started %q, want %q in it", a, want)
+			// Its place statement (--place-json) sits between the project
+			// and the host, and --observe after it.
+			want := []string{"--ref", img, "--instance", id, "--project", name, "--place-json"}
+			if a := strings.Join(started, " "); !strings.Contains(a, strings.Join(want, " ")) || !strings.Contains(a, " --observe --host ") {
+				t.Errorf("the box host started %q, want %q in it, then --observe and --host", a, want)
 			}
 			r.Close()
 			fromSession.Close()

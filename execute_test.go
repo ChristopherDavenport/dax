@@ -250,10 +250,63 @@ func TestExecuteRefusesBadFlags(t *testing.T) {
 		{[]string{"execute", "--root", filepath.Join(t.TempDir(), "missing")}, "workspace:"},
 		{[]string{"execute", "--nonsense"}, "unknown flag: --nonsense"},
 		{[]string{"execute", "-root", "/w"}, "-root: flags take two dashes now: --root"},
+		{[]string{"execute", "--place-json", "{"}, "execute: --place-json:"},
+		{[]string{"execute", "--place-json", `{"notes":[{"source":"declared","text":"x"}]}`}, `source "declared" is not made`},
+		{[]string{"execute", "--place-json", `{"network":{"source":"made","mode":"allow"}}`}, "network: mode allow names no hosts"},
 	} {
 		if err := run(context.Background(), tc.args, program{name: "dax"}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+// executePlace is --place-json's made part: empty is none, a made
+// statement is taken, and one that is not JSON, is not valid, or names an
+// observed or declared member is refused.
+func TestExecutePlace(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+		want bool // a statement comes back
+		err  string
+	}{
+		{name: "none", data: ""},
+		{name: "a made statement", data: `{"isolation":{"source":"made","runtime":"runsc","user":"1000:1000"}}`, want: true},
+		{name: "not JSON", data: "{", err: "execute: --place-json:"},
+		{name: "not valid", data: `{"network":{"source":"made","mode":"allow"}}`, err: "network: mode allow names no hosts"},
+		{name: "a declared note", data: `{"notes":[{"source":"declared","text":"x"}]}`, err: `source "declared" is not made`},
+		{name: "an observed toolchain", data: `{"toolchains":[{"source":"observed","name":"go","version":"1.26"}]}`, err: "toolchains"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := executePlace(tc.data)
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("executePlace error = %v, want one naming %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil || (got != nil) != tc.want {
+				t.Fatalf("executePlace = %+v, %v; want a statement %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// --place-json and --observe are execute's flags, and a refused place
+// statement exits 2, as a refused start does, not 1.
+func TestExecuteTakesThePlaceFlags(t *testing.T) {
+	cmd := newExecuteCmd(program{name: "dax"})
+	if err := cmd.ParseFlags([]string{"--place-json", `{"notes":[{"source":"made","text":"x"}]}`, "--observe"}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := cmd.Flags().GetBool("observe"); !v {
+		t.Error("--observe is not set")
+	}
+	if v, _ := cmd.Flags().GetString("place-json"); v != `{"notes":[{"source":"made","text":"x"}]}` {
+		t.Errorf("--place-json = %q", v)
+	}
+	if got := Main(context.Background(), []string{"execute", "--place-json", "{"}); got != 2 {
+		t.Errorf("Main with a refused --place-json = %d, want 2", got)
 	}
 }
 

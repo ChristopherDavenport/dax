@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 )
 
 // fake answers docker by what each call is (verb), in order for
@@ -710,7 +712,10 @@ func TestEnsureReadsTheImageAndContainer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			argv, err := b.HostedCommand("buildhost")
+			// The workspace unit's place statement, which the box host
+			// gives execute: a marker note, so the argv shows it whole.
+			place := workspace.Place{Notes: []workspace.Note{{Source: workspace.SourceMade, Text: "x"}}}
+			argv, err := b.HostedCommand("buildhost", place)
 			if !tc.hosted {
 				// No digest is no executor: dax execute refuses a
 				// container named otherwise (#203's review).
@@ -719,7 +724,7 @@ func TestEnsureReadsTheImageAndContainer(t *testing.T) {
 				}
 				return
 			}
-			want := "docker exec -i dax-app-12345678 " + Binary + " execute --root /home/me/src/app --kind container --ref " + img + " --instance " + id + " --project dax-app-12345678 --host buildhost"
+			want := "docker exec -i dax-app-12345678 " + Binary + " execute --root /home/me/src/app --kind container --ref " + img + " --instance " + id + " --project dax-app-12345678 --place-json " + `{"notes":[{"source":"made","text":"x"}]}` + " --observe --host buildhost"
 			if got := strings.Join(argv, " "); err != nil || got != want {
 				t.Errorf("hosted command\n%s (%v)\nwant\n%s", got, err, want)
 			}

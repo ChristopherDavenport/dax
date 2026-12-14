@@ -32,6 +32,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -42,6 +43,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 )
 
 // The labels a box carries. Label marks a container as a box, so List
@@ -151,6 +154,10 @@ type Box struct {
 	// (sha256:...), and ID the container's ID, as docker reports them
 	// once the box is up; empty when docker did not say.
 	Image, ID string
+	// Where is what the box's place statements are made from: its
+	// directory, its user, and the guard's mounts when the box has the
+	// guard.
+	Where Where
 }
 
 // HostedCommand is the program and its arguments that start `dax
@@ -160,15 +167,21 @@ type Box struct {
 // the image the box runs, its instance the container's ID, its host
 // host, the box host's machine, its root the project's directory, and
 // the box's name as the project's identity (--project), which dax
-// sessions list and memory go by and a rebuild does not change. A box
+// sessions list and memory go by and a rebuild does not change. The
+// workspace unit's place statement is its made part (--place-json), and
+// the box's dax observes the rest of it (--observe). A box
 // whose image digest and container docker did not report has none: dax
 // execute refuses a container named by anything but its image's
 // digest, so the box host refuses it first, saying why.
-func (b Box) HostedCommand(host string) ([]string, error) {
+func (b Box) HostedCommand(host string, place workspace.Place) ([]string, error) {
 	if b.Image == "" || b.ID == "" {
 		return nil, fmt.Errorf("docker did not report box %s's image digest and container ID, which its executor names (agentworkspace RFC 0001 §12); see docker container inspect %s", b.Name, b.Name)
 	}
-	argv := []string{"docker", "exec", "-i", b.Name, Binary, "execute", "--root", b.Dir, "--kind", "container", "--ref", b.Image, "--instance", b.ID, "--project", b.Name}
+	data, err := json.Marshal(place)
+	if err != nil {
+		return nil, fmt.Errorf("box %s: its place statement: %w", b.Name, err)
+	}
+	argv := []string{"docker", "exec", "-i", b.Name, Binary, "execute", "--root", b.Dir, "--kind", "container", "--ref", b.Image, "--instance", b.ID, "--project", b.Name, "--place-json", string(data), "--observe"}
 	if host != "" {
 		argv = append(argv, "--host", host)
 	}
@@ -375,7 +388,7 @@ func (c *Client) stateDir(name string) (string, error) {
 // binary and an executor of another version may not speak this
 // session's protocol.
 func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
-	b := Box{Name: spec.Name, Dir: spec.Dir}
+	b := Box{Name: spec.Name, Dir: spec.Dir, Where: Where{Dir: spec.Dir, UID: spec.UID, GID: spec.GID}}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return b, fmt.Errorf("box: %w", err)
@@ -402,6 +415,7 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
 		}
 		spec.GuardMounts, spec.GuardState = mounts, state
 		b.Guard = state
+		b.Where.Guard = mounts
 	}
 	if err := c.ensure(ctx, spec, bin, true); err != nil {
 		return b, err

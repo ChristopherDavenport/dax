@@ -207,6 +207,6 @@ an `Unreleased` changelog line:
   (`--executor`, MCP servers, the key command) goes through
   `internal/cmdline`'s `Split`. `internal/authn` and `internal/acp` are
   standard library only, and `internal/box` is too but for
-  agentworkspace's `mcpworkspace/wire` and agentredact's `secrets`, so
+  agentworkspace's root (the place statement's types), its `mcpworkspace/wire` and agentredact's `secrets`, so
   it can move to agentworkspace. Bearer tokens are `internal/authn`'s:
   no dax code uses a library's `BearerTokens` or `WithBearerToken`.
