@@ -73,7 +73,7 @@ func TestWhatAnExtensionClaimsIsChecked(t *testing.T) {
 		{"one extension", []extension.Extension{{Name: "a", Tools: tools("deploy"), ReadOnly: []string{"deploy"}}}, ""},
 		{"no name", []extension.Extension{{Tools: tools("deploy")}}, "an extension with no name"},
 		{"two of one name", []extension.Extension{{Name: "a"}, {Name: "a"}}, "two extensions named a"},
-		{"a tool in two extensions", []extension.Extension{{Name: "a", Tools: tools("deploy")}, {Name: "b", Tools: tools("deploy")}}, `"deploy": extension a has that name`},
+		{"a tool in two extensions", []extension.Extension{{Name: "a", Tools: tools("deploy")}, {Name: "b", Tools: tools("deploy")}}, `two tools named "deploy"`},
 		{"a tool in two extensions, in another case", []extension.Extension{{Name: "a", Tools: tools("deploy")}, {Name: "b", Tools: tools("Deploy")}}, `"Deploy": extension a has that name`},
 		{"a tool dax-coding has", []extension.Extension{coding.New(0), {Name: "b", Tools: tools("Read")}}, `"Read": extension dax-coding has that name`},
 		{"an alias in its own tool's case", []extension.Extension{{Name: "a", Tools: tools("ship"), Aliases: map[string][]string{"Ship": {"ship"}}}}, ""},
@@ -90,7 +90,7 @@ func TestWhatAnExtensionClaimsIsChecked(t *testing.T) {
 		{"a lift of another's tool", []extension.Extension{coding.New(0), {Name: "b", Lifts: []string{"read"}}}, `lifts "read", which is not one of its tools`},
 		{"a person-only tool it owns", []extension.Extension{{Name: "a", Owns: []string{"recall"}, PersonOnly: []string{"recall"}}}, ""},
 		{"a person-only name of another's tool", []extension.Extension{coding.New(0), {Name: "b", PersonOnly: []string{"read"}}}, `keeps "read" to the person, which is not one of its tools`},
-		{"a nil tool", []extension.Extension{{Name: "a", Tools: func(extension.ToolEnv) []agenttool.Tool { return []agenttool.Tool{nil} }}}, "extension a: a nil tool"},
+		{"a nil tool", []extension.Extension{{Name: "a", Tools: func(extension.ToolEnv) []agenttool.Tool { return []agenttool.Tool{nil} }}}, "set dax/a: a nil tool"},
 		{"an owned name another's tool has", []extension.Extension{{Name: "a", Tools: tools("skill")}, {Name: "b", Owns: []string{"skill"}}}, `"skill": extension a has that name`},
 		{"an owned name in two extensions", []extension.Extension{{Name: "a", Owns: []string{"memory_save"}}, {Name: "b", Owns: []string{"Memory_Save"}}}, `"Memory_Save": extension a has that name`},
 	} {

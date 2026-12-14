@@ -205,7 +205,7 @@ func TestAToolOfNoExtensionInTheSessionFailsNew(t *testing.T) {
 	o := options(t, &scripted{})
 	o.executor = x
 	o.Extensions = []extension.Extension{{Name: "acme"}}
-	if s, err := New(context.Background(), o); err == nil || !strings.Contains(err.Error(), `names extension "nobody"`) {
+	if s, err := New(context.Background(), o); err == nil || !strings.Contains(err.Error(), `names set "dax/nobody"`) {
 		if s != nil {
 			s.Close()
 		}

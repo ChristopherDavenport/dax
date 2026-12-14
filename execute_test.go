@@ -152,12 +152,18 @@ func TestExecuteServesTheToolsOverStdio(t *testing.T) {
 	var c struct {
 		Descriptor struct{ Kind, Ref, Root, Instance string }
 		Project    string
-		Extensions []string
+		Sets       []struct{ ID string }
 	}
 	json.Unmarshal(raw, &c)
+	// The served sets are the tool sets of the extensions with Tools:
+	// dax-coding's (the standard set) and stray's.
+	var ids []string
+	for _, s := range c.Sets {
+		ids = append(ids, s.ID)
+	}
 	// The digest and the instance are recorded as given (#203).
 	if c.Descriptor.Kind != workspace.KindContainer || c.Descriptor.Ref != testImage || c.Descriptor.Instance != testInstance || c.Project != "box" || c.Descriptor.Root != dir ||
-		strings.Join(c.Extensions, " ") != "dax-coding stray" {
+		strings.Join(ids, " ") != "workspace-mcp/standard dax/stray" {
 		t.Errorf("capability %s", raw)
 	}
 

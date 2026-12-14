@@ -207,7 +207,7 @@ func TestAnExecutorThatCannotStartFailsItsMCPServers(t *testing.T) {
 	if s, err := New(ctx, o); err == nil {
 		s.Close()
 		t.Error("a session with an MCP server started on an executor that cannot start it")
-	} else if !strings.Contains(err.Error(), "update dax execute where it runs") {
+	} else if !strings.Contains(err.Error(), "or update it if it is older") {
 		t.Errorf("err = %v, want it to say to update the executor", err)
 	}
 
@@ -217,7 +217,7 @@ func TestAnExecutorThatCannotStartFailsItsMCPServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.AddMCP(ctx, "s", "touch "+sentinel); err == nil || !strings.Contains(err.Error(), "update dax execute where it runs") {
+	if _, err := s.AddMCP(ctx, "s", "touch "+sentinel); err == nil || !strings.Contains(err.Error(), "or update it if it is older") {
 		t.Errorf("AddMCP: %v", err)
 	}
 	if _, err := os.Stat(sentinel); !errors.Is(err, os.ErrNotExist) {

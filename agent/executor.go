@@ -172,7 +172,14 @@ func launcherEnv(base []string, o ExecutorOptions) ([]string, error) {
 // again when the connection is lost: a reconnection, and an executor
 // refused on one, are dax's warnings.
 func connectExecutor(ctx context.Context, dial connect.Dialer, o connect.ConnectOptions) (*Executor, error) {
-	o.Warn = func(line string) { fmt.Fprintf(warnings{}, "dax: %s\n", line) }
+	// The library's read-ceiling warnings name the server's ceiling; for
+	// dax execute that ceiling is its flag, which dax names here.
+	o.Warn = func(line string) {
+		if strings.Contains(line, "the server's read ceiling") {
+			line += " (for dax execute, its read ceiling is --max-read-bytes)"
+		}
+		fmt.Fprintf(warnings{}, "dax: %s\n", line)
+	}
 	r, err := connect.Dial(ctx, dial, o)
 	if err != nil {
 		return nil, err

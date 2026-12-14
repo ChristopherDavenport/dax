@@ -69,7 +69,7 @@ func TestTheExecutorsToolsReadTheSessionsLimit(t *testing.T) {
 	}{
 		{"below the default", 4096, 4096, ""},
 		{"the default", 0, tool.DefaultMaxRead, ""},
-		{"above the box's ceiling", 3 << 20, tool.DefaultMaxRead, "pass `dax execute --max-read-bytes 3145728` where it runs"},
+		{"above the box's ceiling", 3 << 20, tool.DefaultMaxRead, "(for dax execute, its read ceiling is --max-read-bytes)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got syncBuffer
@@ -101,7 +101,7 @@ func TestTheExecutorsToolsReadTheSessionsLimit(t *testing.T) {
 			switch w := got.String(); {
 			case tc.warns == "" && w != "":
 				t.Errorf("warned %q", w)
-			case tc.warns != "" && (!strings.HasPrefix(w, "dax: max_read_bytes is 3145728, but the executor (dax box) caps it at") || !strings.Contains(w, tc.warns)):
+			case tc.warns != "" && (!strings.HasPrefix(w, "dax: the session's read limit is 3145728, but the executor (dax box) caps it at") || !strings.Contains(w, tc.warns)):
 				t.Errorf("warned %q, want it to say %q", w, tc.warns)
 			}
 		})

@@ -723,7 +723,7 @@ func TestDialExecutorKeepsTheKeyHere(t *testing.T) {
 
 	t.Setenv(executorRoot, "")
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	if ex, err := DialExecutor(ctx, []string{os.Args[0]}, ExecutorOptions{}); err == nil || !strings.Contains(err.Error(), "not a dax executor") {
+	if ex, err := DialExecutor(ctx, []string{os.Args[0]}, ExecutorOptions{}); err == nil || !strings.Contains(err.Error(), "not a workspace-mcp server") {
 		if ex != nil {
 			ex.Close()
 		}
