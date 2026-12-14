@@ -718,15 +718,33 @@ yet tested on docker, gVisor or Kata, which stage 3's tables do.
   pointer resolves into the covering git directory, which gets a
   `modules/` entry for it.
 
+**Every `.git` that exists at the start is covered or read-only.**
+- Before the place starts, `checkout` finds every git directory and
+  `.git` entry in the project at any depth, ignored folders included,
+  with no depth limit. It finds them by git's own rule: a `.git` entry,
+  or a directory holding `HEAD` and either `commondir`, or `objects` and
+  `refs`.
+- Each one the plan clones is covered by the place's own git directory.
+  Each `.git` file, a linked worktree's or a submodule's, gets a
+  generated file mounted over it. Every other one, such as a repository
+  deep in a dependency folder, an unborn one or a conflicted one, is
+  mounted read-only over itself. If one cannot be, rw is refused for
+  that project and clone mode is the way.
+- A symlinked `.git` refuses rw, as main's guard does.
+- A folder of many repositories means many mounts. That is untested on
+  Kata, and stage 3's tables test it.
+
 **Renames cannot move a covered repository.** The kernel refuses to
 rename a mount point but allows renaming its parent. So a box could
 `mv sub sub2`, then `git init sub`, and the host would see the box's
 repository where the person's was.
 - Every directory from the project root down to each covered `.git` is
   its own mount point, so such a rename fails.
-- Before the place starts, `checkout` records each real `.git`'s device
-  and inode. Before any host git runs in a repository, at the return or
-  after, it checks them and refuses on a mismatch.
+- Before the place starts, `checkout` records each real `.git`
+  directory's device and inode, and each `.git` file's content. Before
+  any host git runs in a repository, at the return or after, it checks
+  them and refuses on a mismatch. A device number that changes across a
+  reboot fails safe.
 
 **Repositories the session creates are kept out, not just recorded.**
 - The pack command commits no repository the session created, and the
@@ -734,20 +752,26 @@ repository where the person's was.
   not have. Otherwise the person's `git status` on that branch would
   run the nested repository's `core.fsmonitor`, with no `.gitmodules`
   needed.
-- At the return, `checkout` finds new git directories by reading the
-  tree: a `.git` entry, and also a bare repository (a directory with
-  `HEAD`, `objects` and `refs`, which `core.worktree` can point
-  anywhere). It moves each new one aside into its state directory with
-  plain file operations, so neither its next walk nor the person's own
-  git opens it. The summary names each one and where it went.
+- At the return, after the place is removed so nothing races it,
+  `checkout` scans the whole tree again by the same rule, with no depth
+  limit. That catches a bare repository too, which `core.worktree` can
+  point anywhere. It moves each new one aside into its state directory,
+  copying without following links where that is another file system,
+  so neither its next walk nor the person's own git opens it.
+- The tree is live during the session, so a repository the person made
+  there meanwhile is moved aside too. The summary names each one, where
+  it went, and the command that restores it.
 
 **After the return**, the person's HEAD still names the starting
 commit, and the tree holds the work. `git switch` would refuse to
-overwrite the modified files, although they match the branch. So when
-the person's HEAD has not moved since the start, the return points HEAD
-at the returned branch and refreshes the index (`git symbolic-ref`,
-then `git reset`), which leaves a clean tree. Otherwise it leaves HEAD
-alone and the summary says how.
+overwrite the modified files, although they match the branch. So the
+return points HEAD at the returned branch and refreshes the index
+(`git symbolic-ref`, then `git reset`), but only when all three hold:
+HEAD has not moved since the start, the index still equals HEAD, and no
+merge or rebase is in progress. `git reset` would otherwise discard
+what the person staged. The tree then matches the branch, apart from
+the files of any repository moved aside, which show as untracked.
+Otherwise the return leaves HEAD alone and the summary says how.
 
 **The other channels out of a place, held to the same rule:**
 - **Discards and memory worktrees** are read on the host as files,
