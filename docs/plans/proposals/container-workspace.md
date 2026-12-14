@@ -8,9 +8,9 @@ Repositories:
   among agentworkspace's others (`Local`, `remote`). The parts that
   serve any place, `ecosystem` and `fetch`, sit beside it, not in it
   (workspace-offering.md, "Places and the parts that serve them").
-- agentworkspace: a module `checkout`, which turns a location into what
-  a place works on and brings the work back, with a docker backend over
-  `container`.
+- agentworkspace: a package `checkout` in the root module, which turns a
+  location into what a place works on and brings the work back, with a
+  docker backend over `container`.
 - dax: its box rebuilt on those; the process box's daemon and
   the box host's relay retired.
 
@@ -62,7 +62,7 @@ Three things are tangled in today's box. They separate:
    directories, and the branches brought back at the end. As built it
    is tied to a docker host: overlays are volumes dockerd mounts, and
    your objects are bind-mounted read-only (`overlay.go:25-115`). It
-   becomes agentworkspace's `checkout`, a module of its own with the
+   becomes agentworkspace's `checkout`, a package in the root module, with the
    docker part as one backend (workspace-offering.md, "From a location
    to a place"). Any maker of an isolated place needs it, not only
    dax.
@@ -268,7 +268,7 @@ locks and `Sweep`, and the `Connect` path.
     own word.
 - **Calling `checkout`.** dax keeps the `box.files` config, the
   checkouts allow list and the messages. The work itself is
-  agentworkspace's `checkout` module with its docker backend. It makes
+  agentworkspace's `checkout` package in the root module, with its docker backend. It makes
   the clones and hands their directories and its overlay volumes to
   `Config.Mounts`. Its return moves the work only as packs
   (workspace-offering.md, "Isolation"):
@@ -373,7 +373,7 @@ agentworkspace can use it.
    - Its release note says that Docker before 28 is refused, and that
      existing kept boxes must be removed with `dax box down` and made
      again.
-1. **agentworkspace `container` and `checkout`, and their releases.**
+1. **agentworkspace `container` and `checkout`, and their release.**
    - `ecosystem` and the `fetch` it relies on are already released, with
      the place statement (workspace-offering.md, stage 2). `container.Run`
      becomes `fetch`'s first real runner here, through an adapter in
@@ -384,8 +384,8 @@ agentworkspace can use it.
    - `ExecArgv`, which dax's executor client runs to start the offering
      and `checkout` runs for its pack command at the end. There is no
      `Starter` and no signal helper.
-   - `checkout`, a module of its own, its tag pushed from the root's
-     commit in a second push: the walk, clones, return, manifest, lock
+   - `checkout`, a package in the root module, released with the root (no
+     tag of its own): the walk, clones, return, manifest, lock
      and sweep, with its docker backend, which implements the root's
      new `Maker` interface (workspace-offering.md, "All of it as
      MCP").
@@ -424,13 +424,15 @@ into stages 0 to 2.
    offering runs in the place, so the inspections (grep, the bash
    analyzer, the facts) stay in the sandbox.
 2. **Where the checkout layer lives.** Decided by the user: in
-   agentworkspace, as a module of its own, `checkout`, because turning
+   agentworkspace, as a package in the root module, `checkout`, because turning
    a location into a place is every isolated maker's job. About 78% of
    its 3,450 lines on #283 is generic already. The docker part is one
-   backend, and ingesting a fetch belongs to it. The module owns the
+   backend, and ingesting a fetch belongs to it. The package owns the
    rule that host git never runs over a directory a place could write,
    which clone mode meets and rw mode, by the user's choice per
-   project, does not (workspace-offering.md).
+   project, does not (workspace-offering.md). The user first chose a module
+   of its own; the user later chose a package in the root module, since it
+   needs no dependency.
 3. **The remote docker host.** The session reaches the offering the same
    way there, over ssh stdio with no listener. The question was who
    makes the container on that host and keeps its checkouts. It is
