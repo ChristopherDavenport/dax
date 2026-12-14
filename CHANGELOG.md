@@ -38,6 +38,13 @@ versions may break flags and the config file.
   older client's box request, which sends no `guard`, is guarded. The
   guard's git calls drop the `GIT_DIR`, `GIT_CONFIG_*` and related
   variables.
+- Changed: under Kata a guarded box or unit that would mount a single
+  file (a linked worktree's or submodule's `.git` file, an included
+  config file) is refused, since Kata empties such a file on this
+  machine; use runsc for that project, or `box.guard: false`. Guarded
+  containers set `GIT_DISCOVERY_ACROSS_FILESYSTEM=1`, so git works in
+  subdirectories across the guard's mounts. A box or unit whose guarded
+  paths were replaced on this machine since it was made is made again.
 
 ## v0.0.75 - 2026-12-13
 

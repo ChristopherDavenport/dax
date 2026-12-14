@@ -694,15 +694,22 @@ whatever runs:
   names the `git submodule update --init` to run.
 
 The directories between the project and each of those paths are mounted
-read-write too, before them, so none of them can be moved aside: a mount
-point cannot be renamed or removed. A read-write MCP unit of the box is
-held the same way.
+onto themselves read-write too, before them, so none of them can be moved
+aside: a mount point cannot be renamed or removed. A read-write MCP unit
+of the box is held the same way. Across those parent mounts, hard links
+and plain renames fail with `EXDEV` (tools fall back to copying); a rename
+within one directory works. The box also sets
+`GIT_DISCOVERY_ACROSS_FILESYSTEM=1`, since git would otherwise stop at each
+parent mount (`Stopping at filesystem boundary`) under runsc and Kata.
 
 The box host changes nothing in the repository to do this. A guard
 path that is a symbolic link, or leads out of the project, refuses the
 box with the reason, since a link would stay writable; so does a
 `core.hooksPath` or an `include.path` file in the project that is not
-there yet, and a `core.hooksPath` that is a checkout's own root.
+there yet, and a `core.hooksPath` that is a checkout's own root. Under
+Kata a guard path that is a regular file refuses the box too: Kata
+empties a file bind-mounted alone on this machine, so the project needs
+runsc, or `box.guard` false.
 
 In the box git that reads works: `status`, `log`, `diff`, `show`,
 `blame`. Git that writes fails with `Read-only file system`: `commit`,
@@ -714,10 +721,15 @@ nothing in it is held read-only.
 
 The workspace's envelope in the session's header says `"guard": "on:
 .git read-only"`, and the session takes the workspace's tools as
-confined only when it does. A box made before the guard, or with `box.guard` changed since,
-is refused with `dax box down` to make it again, and so is one whose
-guarded paths changed since. A project that is not a git repository has
-nothing to guard, and a `git init` in the box would make one your git
+confined only when it does. A box made before the guard, or with
+`box.guard` changed since, is refused with `dax box down` to make it
+again. A box whose guarded paths were replaced on this machine is made
+again at its next start, with a notice. While a session runs, replacing
+a guarded file on this machine (an editor's save by rename, a `git pull`)
+gives the box the new file writable until that next start: the box's
+mount follows the old file, which is renamed away, so the path shows the
+new one unheld. A project that is not a git repository has nothing to
+guard, and a `git init` in the box would make one your git
 trusts: the box host says `"guard": "none: not a git repository"`, the
 workspace's tools ask as without `box.confine` (units are unchanged),
 and dax says why when the session starts. Run `git init` before boxing

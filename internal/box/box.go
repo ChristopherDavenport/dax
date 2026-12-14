@@ -64,6 +64,9 @@ const (
 	// labelGuard is a hash of the box's git guard, "none" without one,
 	// so a refusal can say the guard is what differs.
 	labelGuard = "dax.box.guard"
+	// labelGuardFiles is guardFiles' hash of the guard's paths on this
+	// machine, "" without a guard.
+	labelGuardFiles = "dax.box.guardfiles"
 )
 
 // Binary is where the box's dax is mounted.
@@ -140,6 +143,10 @@ type Spec struct {
 	Guard       bool
 	GuardState  string
 	GuardMounts []string
+	// GuardFiles is what the guard's paths are on this machine (guardFiles),
+	// set by Ensure and EnsureUnit and kept in a label: a guarded path
+	// replaced on this machine since makes the box or unit again.
+	GuardFiles string
 }
 
 // Box is a running box. Guard is its git guard's state when one was
@@ -405,6 +412,12 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
 		}
 		spec.GuardMounts, spec.GuardState = mounts, state
 		b.Guard, b.GuardMounts = state, mounts
+		if err := checkKataFiles(spec); err != nil {
+			return b, err
+		}
+		if spec.GuardFiles, err = guardFiles(spec); err != nil {
+			return b, err
+		}
 	}
 	if err := c.ensure(ctx, spec, bin, true); err != nil {
 		return b, err
@@ -516,7 +529,7 @@ func guardRefusal(spec Spec, have string) error {
 	case have != "none" && !spec.Guard:
 		return fmt.Errorf("box %s was made with the git guard, which these settings turn off (box.guard false); run `dax box down` in the project (on the box host, for an ssh box host) and start again, or leave box.guard on", spec.Name)
 	}
-	return fmt.Errorf("box %s was made with another git guard than these settings ask for (box.confine, or the repository's hooks, config, includes or submodules changed); remove it with `dax box down %s` and start again", spec.Name, spec.Name)
+	return fmt.Errorf("box %s was made with another git guard than these settings ask for (box.confine, or the repository's hooks, config, includes or submodules changed); run `dax box down` in the project (on the box host, for an ssh box host) and start again", spec.Name)
 }
 
 // ensure is Ensure once the spec is checked. Another session may make
@@ -545,10 +558,16 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 		return err
 	case have.bin != bin:
 		c.warn(fmt.Sprintf("dax changed since box %s was made; making it again, which ends any other session's tools in it", spec.Name))
-		for _, n := range []string{spec.Name, ProxyName(spec.Name)} {
-			if _, err := c.Runner.Docker(ctx, "rm", "-f", n); err != nil {
-				return err
-			}
+		if err := c.removeBox(ctx, spec.Name); err != nil {
+			return err
+		}
+		return c.create(ctx, spec, bin)
+	case have.files != spec.GuardFiles:
+		// A guarded path was replaced on this machine: the box mounts the
+		// old one, which the box would write through.
+		c.notice(fmt.Sprintf("box %s: a guarded path changed on this machine, so the box is made again", spec.Name))
+		if err := c.removeBox(ctx, spec.Name); err != nil {
+			return err
 		}
 		return c.create(ctx, spec, bin)
 	case have.state != "running":
@@ -580,6 +599,17 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 		return err
 	}
 	return c.checkProxy(ctx, spec, ip)
+}
+
+// removeBox removes the box's container and its sidecar, to make them
+// again.
+func (c *Client) removeBox(ctx context.Context, name string) error {
+	for _, n := range []string{name, ProxyName(name)} {
+		if _, err := c.Runner.Docker(ctx, "rm", "-f", n); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // setRules writes spec's rules to the box's rules file, warning when
@@ -753,6 +783,7 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 		"--label", labelUnit + "=" + spec.unit(),
 		"--label", labelFiles + "=" + Files{Project: FilesRW, State: spec.Files.State}.String(),
 		"--label", labelGuard + "=" + guardTag(spec),
+		"--label", labelGuardFiles + "=" + spec.GuardFiles,
 		"--runtime", spec.Runtime,
 		"--user", strconv.Itoa(spec.UID) + ":" + strconv.Itoa(spec.GID),
 		"--cap-drop", "ALL",
@@ -778,6 +809,7 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 	// Over the read-write project, after it: what git on this machine
 	// trusts and runs, which nothing in the box may change (guardArgs).
 	args = append(args, guardArgs(spec)...)
+	args = append(args, guardedEnvArgs(spec)...)
 	args = append(args, stateArgs(spec, stateDir)...)
 	if !hostKernel(spec.Runtime) {
 		// A sandbox's processes are not this machine's: gVisor's and
@@ -824,6 +856,8 @@ func UnitRunArgs(spec Spec, proxyIP, stateDir string) []string {
 		"--label", labelDir + "=" + spec.Dir,
 		"--label", labelRuntime + "=" + spec.Runtime,
 		"--label", labelSpec + "=" + unitSpecLabel(spec),
+		"--label", labelGuard + "=" + guardTag(spec),
+		"--label", labelGuardFiles + "=" + spec.GuardFiles,
 		"--runtime", spec.Runtime,
 		"--user", strconv.Itoa(spec.UID) + ":" + strconv.Itoa(spec.GID),
 		"--cap-drop", "ALL",
@@ -849,6 +883,7 @@ func UnitRunArgs(spec Spec, proxyIP, stateDir string) []string {
 		// Held as the box is, when the box is guarded (unitSpec).
 		args = append(args, "-v", spec.Dir+":"+spec.Dir, "-w", spec.Dir)
 		args = append(args, guardArgs(spec)...)
+		args = append(args, guardedEnvArgs(spec)...)
 	}
 	args = append(args, stateArgs(spec, stateDir)...)
 	for _, name := range sortedNames(spec.Secrets) {
@@ -1079,12 +1114,14 @@ func (c *Client) checkProxy(ctx context.Context, spec Spec, ip string) error {
 	return nil
 }
 
-type found struct{ state, spec, bin, guard string }
+// found is a container's state and labels: its spec, dax, guard tag and
+// the guard's files (guardFiles).
+type found struct{ state, spec, bin, guard, files string }
 
 // find is the box name's state and labels; false when there is none.
 func (c *Client) find(ctx context.Context, name string) (found, bool, error) {
 	out, err := c.Runner.Docker(ctx, "ps", "-a", "--filter", "label="+Label+"=1", "--filter", "name=^"+name+"$", "--format",
-		`{{.State}}\t{{.Label "`+labelSpec+`"}}\t{{.Label "`+labelBinary+`"}}\t{{.Label "`+labelGuard+`"}}`)
+		`{{.State}}\t{{.Label "`+labelSpec+`"}}\t{{.Label "`+labelBinary+`"}}\t{{.Label "`+labelGuard+`"}}\t{{.Label "`+labelGuardFiles+`"}}`)
 	if err != nil {
 		return found{}, false, err
 	}
@@ -1093,14 +1130,19 @@ func (c *Client) find(ctx context.Context, name string) (found, bool, error) {
 		return found{}, false, nil
 	}
 	f := strings.Split(ls[0], "\t")
-	for len(f) < 4 {
+	for len(f) < 5 {
 		f = append(f, "")
 	}
-	guard := f[3]
-	if guard == "" {
-		guard = "none" // a box made before the guard was
+	return found{state: f[0], spec: f[1], bin: f[2], guard: guardOf(f[3]), files: f[4]}, true, nil
+}
+
+// guardOf is a container's guard tag label as found: "none" when it has
+// none, as a box made before the guard was has.
+func guardOf(label string) string {
+	if label == "" {
+		return "none"
 	}
-	return found{state: f[0], spec: f[1], bin: f[2], guard: guard}, true, nil
+	return label
 }
 
 func (c *Client) warn(msg string) {
@@ -1141,15 +1183,12 @@ func specLabel(s Spec) string {
 
 // unitSpecLabel is a hash of what an MCP unit's container was made
 // from: its declaration (its secrets by reference, never by value), the
-// project it mounts and its user.
+// project it mounts and its user. Its git guard is not in it: guardTag
+// and guardFiles are kept apart, so a guard that changed makes the unit
+// again (ensureUnit), where a declaration that changed is refused.
 func unitSpecLabel(s Spec) string {
 	h := sha256.New()
 	words := []string{s.Of, s.Unit, s.Decl, s.Dir, s.Image, strconv.Itoa(s.UID), strconv.Itoa(s.GID)}
-	if g := guardLabel(s); g != "" {
-		// Only with a guard, so a unit made before the guard is the same
-		// unit; a guard change (its paths too) makes it again.
-		words = append(words, "guard", g)
-	}
 	for _, v := range words {
 		h.Write([]byte(v))
 		h.Write([]byte{0})

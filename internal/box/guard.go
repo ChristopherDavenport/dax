@@ -22,8 +22,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // The guard's states, as the workspace's envelope reports them.
@@ -98,14 +100,30 @@ func guardArgs(spec Spec) []string {
 	if !spec.Guard {
 		return nil
 	}
+	// Folded first, so a path under another is one mount, and no directory
+	// between the project and a guard path is also a guard path (docker
+	// refuses two mounts at one destination).
+	mounts := foldMounts(spec.GuardMounts)
 	var args []string
-	for _, d := range guardDirs(spec.Dir, spec.GuardMounts) {
+	for _, d := range guardDirs(spec.Dir, mounts) {
 		args = append(args, "-v", d+":"+d)
 	}
-	for _, m := range spec.GuardMounts {
+	for _, m := range mounts {
 		args = append(args, "-v", m+":"+m+":ro")
 	}
 	return args
+}
+
+// guardedEnvArgs are the docker arguments a guarded spec's container
+// gets beyond its mounts: GIT_DISCOVERY_ACROSS_FILESYSTEM, since the
+// parent directories are mounts of their own, and git stops at a file
+// system boundary ("Stopping at filesystem boundary") under runsc and
+// Kata otherwise. Nothing when the spec is not guarded.
+func guardedEnvArgs(spec Spec) []string {
+	if !spec.Guard {
+		return nil
+	}
+	return []string{"-e", "GIT_DISCOVERY_ACROSS_FILESYSTEM=1"}
 }
 
 // guardDirs are the directories strictly between root and each of mounts,
@@ -274,7 +292,7 @@ func (g *guard) repo(ctx context.Context, dir string) error {
 // names it, and a file git names outside the project is left out: the
 // box cannot reach it.
 func (g *guard) includes(ctx context.Context, dir string) error {
-	out, err := guardGit(ctx, dir, "config", "--includes", "--show-origin", "--get-regexp", `^include(if)?\.`)
+	out, err := guardGit(ctx, dir, "config", "-z", "--includes", "--show-origin", "--get-regexp", `^include(if)?\.`)
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && ee.ExitCode() == 1 {
@@ -282,22 +300,24 @@ func (g *guard) includes(ctx context.Context, dir string) error {
 		}
 		return err
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		// "file:<path>\t<key> <value>", the key a name with no space; a
-		// command line or standard input names no file.
-		origin, entry, ok := strings.Cut(line, "\t")
-		file, isFile := strings.CutPrefix(origin, "file:")
-		if !ok || !isFile {
+	// The records are "origin NUL key LF value NUL": the origin is
+	// "file:<path>" for a file, and a key can hold a space (includeIf's
+	// "gitdir:/no such dir/"), so the key is not split at one. A command
+	// line or standard input names no file.
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		file, isFile := strings.CutPrefix(fields[i], "file:")
+		if !isFile {
 			continue
 		}
-		_, value, ok := strings.Cut(entry, " ")
+		_, value, ok := strings.Cut(fields[i+1], "\n")
 		if !ok {
 			continue // no value
 		}
 		if !filepath.IsAbs(file) {
 			file = filepath.Join(dir, file) // git names it from the checkout
 		}
-		if err := g.include(filepath.Dir(file), strings.TrimSpace(value)); err != nil {
+		if err := g.include(filepath.Dir(file), value); err != nil {
 			return err
 		}
 	}
@@ -455,18 +475,73 @@ func (g *guard) add(p string) error {
 // result is the mounts sorted, less any under another: a git dir in
 // the project's .git is read-only with it.
 func (g *guard) result() []string {
-	sort.Strings(g.mounts)
+	return foldMounts(g.mounts)
+}
+
+// foldMounts is paths sorted, each once, less any under another in the
+// list. A parent's name sorts before its children's, but a sibling such as
+// "tools-x" sorts between "tools" and "tools/y", so each path is checked
+// against every one kept, not only the last.
+func foldMounts(paths []string) []string {
+	sorted := append([]string(nil), paths...)
+	sort.Strings(sorted)
 	var out []string
-	for _, m := range g.mounts {
-		if len(out) > 0 {
-			last := out[len(out)-1]
-			if strings.HasPrefix(m, last+string(filepath.Separator)) {
-				continue
-			}
+	for _, m := range sorted {
+		covered := slices.ContainsFunc(out, func(o string) bool {
+			return m == o || strings.HasPrefix(m, o+string(filepath.Separator))
+		})
+		if !covered {
+			out = append(out, m)
 		}
-		out = append(out, m)
 	}
 	return out
+}
+
+// checkKataFiles refuses a guarded spec under a Kata runtime when one of
+// its guard paths is a regular file: Kata empties a file bind-mounted
+// alone, so the file on this machine is left at 0 bytes (verified). A
+// directory mount is not affected.
+func checkKataFiles(spec Spec) error {
+	if !spec.Guard || !strings.Contains(spec.Runtime, "kata") {
+		return nil
+	}
+	name := spec.Name
+	if spec.Of != "" {
+		name = spec.Of // a unit's refusal names its box
+	}
+	for _, m := range spec.GuardMounts {
+		if fi, err := os.Lstat(m); err == nil && fi.Mode().IsRegular() {
+			return fmt.Errorf("box %s: under Kata a single file cannot be mounted safely (it is emptied on this machine), and the guard would mount %s; use the runsc runtime for this project, or set box.guard false in your config", name, m)
+		}
+	}
+	return nil
+}
+
+// guardFiles identifies what the guard's paths are on this machine: the
+// device and inode of each guard path and of each directory between the
+// project and it, hashed. A path replaced on this machine (an editor's
+// save by rename, a git pull) changes it, and the box that mounted the old
+// one is made again. "" when the spec is not guarded.
+func guardFiles(spec Spec) (string, error) {
+	if !spec.Guard {
+		return "", nil
+	}
+	var lines []string
+	paths := append(guardDirs(spec.Dir, spec.GuardMounts), spec.GuardMounts...)
+	for _, p := range paths {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return "", fmt.Errorf("box: the guard's %s: %w", p, err)
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return "", fmt.Errorf("box: the guard's %s: no device or inode on this machine", p)
+		}
+		lines = append(lines, fmt.Sprintf("%s %d %d", p, st.Dev, st.Ino))
+	}
+	sort.Strings(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:8]), nil
 }
 
 func (g *guard) inside(p string) bool {

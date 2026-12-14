@@ -411,6 +411,36 @@ func TestGuardMounts(t *testing.T) {
 			state: GuardOn,
 		},
 		{
+			// git's -z records keep a key with a space whole, and a value
+			// with one too: the file is held.
+			name: "include.path with a space in its file: its file held",
+			setup: func(t *testing.T, dir string) []string {
+				gitIn(t, dir, "init", "-q")
+				mustMkdir(t, filepath.Join(dir, "tools"))
+				if err := os.WriteFile(filepath.Join(dir, "tools", "my config"), []byte("[user]\n\tname = t\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				gitIn(t, dir, "config", "include.path", "../tools/my config")
+				return []string{".git", "tools/my config"}
+			},
+			state: GuardOn,
+		},
+		{
+			// A key whose subsection has a space: split at the space, the
+			// value would not be the file git reads.
+			name: "includeIf with a space in its condition: its file held",
+			setup: func(t *testing.T, dir string) []string {
+				gitIn(t, dir, "init", "-q")
+				mustMkdir(t, filepath.Join(dir, "tools"))
+				if err := os.WriteFile(filepath.Join(dir, "tools", "gitconfig"), []byte("[user]\n\tname = t\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				gitIn(t, dir, "config", "includeIf.gitdir:/no such dir/.path", "../tools/gitconfig")
+				return []string{".git", "tools/gitconfig"}
+			},
+			state: GuardOn,
+		},
+		{
 			name: "not a repository",
 			setup: func(t *testing.T, dir string) []string {
 				return nil
@@ -543,8 +573,9 @@ func TestRunArgsGuardsParentsFirst(t *testing.T) {
 
 // A read-write unit is held as the box is: the same guard paths read-only
 // and the directories between read-write, over its project, after it. A
-// read-only unit gets none of them, and its label changes with the guard,
-// so a guard that changes makes the unit again.
+// read-only unit gets none of them. The guard is held apart from the
+// unit's declaration (unitSpecLabel), in its own tag, so a guard that
+// changes makes the unit again rather than refusing it.
 func TestUnitRunArgsGuardsAReadWriteUnit(t *testing.T) {
 	spec := testUnitSpec(t)
 	spec.Files = Files{Project: FilesRW}
@@ -573,13 +604,16 @@ func TestUnitRunArgsGuardsAReadWriteUnit(t *testing.T) {
 	if j := " " + strings.Join(UnitRunArgs(ro, "172.31.0.2", ""), " ") + " "; strings.Contains(j, "/.git") {
 		t.Errorf("a read-only unit mounts guard paths: %s", j)
 	}
-	if unitSpecLabel(guarded) == unitSpecLabel(spec) {
-		t.Error("the guard is not in the unit's spec label")
+	if unitSpecLabel(guarded) != unitSpecLabel(spec) {
+		t.Error("the guard is in the unit's declaration label, so a guard change would refuse the unit")
+	}
+	if guardTag(guarded) == guardTag(spec) {
+		t.Error("the guard is not in the unit's guard tag")
 	}
 	other := guarded
 	other.GuardMounts = []string{spec.Dir + "/.git"}
-	if unitSpecLabel(other) == unitSpecLabel(guarded) {
-		t.Error("other guard paths read as the same unit")
+	if guardTag(other) == guardTag(guarded) {
+		t.Error("other guard paths read as the same unit's guard")
 	}
 }
 
@@ -668,7 +702,8 @@ func TestEnsureRefusesAnotherGuard(t *testing.T) {
 }
 
 // A box made with another repository state for the guard (its paths
-// changed) is refused with the generic reason, naming dax box down.
+// changed) is refused with the generic reason, naming dax box down run in
+// the project.
 func TestGuardRefusalOfChangedPaths(t *testing.T) {
 	spec := testSpec(t)
 	spec.Guard = true
@@ -677,8 +712,11 @@ func TestGuardRefusalOfChangedPaths(t *testing.T) {
 	other := spec
 	other.GuardMounts = []string{spec.Dir + "/.git", spec.Dir + "/sub/.git"}
 	err := guardRefusal(spec, guardTag(other))
-	if err == nil || !strings.Contains(err.Error(), "another git guard") || !strings.Contains(err.Error(), "dax box down "+spec.Name) {
-		t.Fatalf("guardRefusal = %v, want the generic refusal naming dax box down", err)
+	if err == nil || !strings.Contains(err.Error(), "another git guard") || !strings.Contains(err.Error(), "run `dax box down` in the project") {
+		t.Fatalf("guardRefusal = %v, want the generic refusal naming dax box down run in the project", err)
+	}
+	if strings.Contains(err.Error(), "dax box down "+spec.Name) {
+		t.Errorf("guardRefusal names the box in the command: %v", err)
 	}
 }
 
@@ -733,9 +771,12 @@ func TestEnsureGuardNotice(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if made.GuardFiles, err = guardFiles(made); err != nil {
+					t.Fatal(err)
+				}
 			}
 			f := &fake{answers: map[string][]answer{
-				"ps":       {{out: "running\t" + specLabel(made) + "\t" + bin + "\t" + guardTag(made) + "\n"}},
+				"ps":       {{out: "running\t" + specLabel(made) + "\t" + bin + "\t" + guardTag(made) + "\t" + made.GuardFiles + "\n"}},
 				"ps proxy": {{out: "running\t" + bin + "\n"}},
 			}}
 			var notices []string
@@ -752,6 +793,358 @@ func TestEnsureGuardNotice(t *testing.T) {
 			said := slices.ContainsFunc(notices, func(n string) bool { return strings.Contains(n, tc.said) })
 			if !said {
 				t.Errorf("no notice %q in %q", tc.said, notices)
+			}
+		})
+	}
+}
+
+// Guard paths fold into their parents whatever order they come in, and
+// each destination is mounted once: "tools-x" is a sibling of "tools" that
+// sorts between "tools" and "tools/y", and "tools" is a guard path itself
+// as well as a directory between the project and "tools/y/.git".
+func TestFoldMounts(t *testing.T) {
+	const p = "/p"
+	for _, tc := range []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{name: "tools, tools-x, tools/y in order", in: []string{p + "/tools", p + "/tools-x", p + "/tools/y"}, want: []string{p + "/tools", p + "/tools-x"}},
+		{name: "the child first", in: []string{p + "/tools/y", p + "/tools-x", p + "/tools"}, want: []string{p + "/tools", p + "/tools-x"}},
+		{name: "a repeat once", in: []string{p + "/tools", p + "/tools-x", p + "/tools", p + "/tools-x"}, want: []string{p + "/tools", p + "/tools-x"}},
+		{name: "a guard path under a directory that is a guard path: one mount", in: []string{p + "/tools/y/.git", p + "/tools"}, want: []string{p + "/tools"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := foldMounts(tc.in); !slices.Equal(got, tc.want) {
+				t.Errorf("foldMounts = %q, want %q", got, tc.want)
+			}
+			// Docker is given one mount per destination.
+			seen := map[string]bool{}
+			args := guardArgs(Spec{Guard: true, Dir: p, GuardMounts: tc.in})
+			for i := 0; i+1 < len(args); i += 2 {
+				dst := strings.Split(args[i+1], ":")[1]
+				if seen[dst] {
+					t.Errorf("destination %s mounted twice in %q", dst, args)
+				}
+				seen[dst] = true
+			}
+		})
+	}
+}
+
+// A guarded spec under a Kata runtime is refused when a guard path is a
+// regular file, which Kata empties on this machine; a directory, a
+// runtime that is not Kata, and an unguarded spec are not.
+func TestCheckKataFiles(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, ".husky")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "tools")
+	mustMkdir(t, sub)
+	for _, tc := range []struct {
+		name    string
+		runtime string
+		guard   bool
+		mounts  []string
+		refused bool
+	}{
+		{name: "kata, a file: refused", runtime: "io.containerd.kata.v2", guard: true, mounts: []string{file}, refused: true},
+		{name: "kata-qemu, a file among directories: refused", runtime: "kata-qemu", guard: true, mounts: []string{sub, file}, refused: true},
+		{name: "kata, directories only: not refused", runtime: "io.containerd.kata.v2", guard: true, mounts: []string{sub}},
+		{name: "runsc, a file: not refused", runtime: "runsc", guard: true, mounts: []string{file}},
+		{name: "kata, no guard: not refused", runtime: "io.containerd.kata.v2", mounts: []string{file}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := Spec{Name: "dax-app-12345678", Dir: dir, Runtime: tc.runtime, Guard: tc.guard, GuardMounts: tc.mounts}
+			err := checkKataFiles(spec)
+			if !tc.refused {
+				if err != nil {
+					t.Errorf("checkKataFiles = %v, want none", err)
+				}
+				return
+			}
+			want := "box dax-app-12345678: under Kata a single file cannot be mounted safely (it is emptied on this machine), and the guard would mount " + file + "; use the runsc runtime for this project, or set box.guard false in your config"
+			if err == nil || err.Error() != want {
+				t.Errorf("checkKataFiles = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+// A box whose guard would mount a file under Kata is refused before
+// anything is made, its box named; under runsc, or with a directory, it is
+// not refused for that.
+func TestEnsureKataRefusesAFileMount(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	for _, tc := range []struct {
+		name    string
+		runtime string
+		husky   string // .husky, as "file" or "dir"
+		refused bool
+	}{
+		{name: "kata, .husky a file: refused", runtime: "io.containerd.kata.v2", husky: "file", refused: true},
+		{name: "kata, .husky a directory: not refused", runtime: "io.containerd.kata.v2", husky: "dir"},
+		{name: "runsc, .husky a file: not refused", runtime: "runsc", husky: "file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, dir, "init", "-q")
+			husky := filepath.Join(dir, ".husky")
+			if tc.husky == "file" {
+				if err := os.WriteFile(husky, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				mustMkdir(t, husky)
+			}
+			spec := testSpec(t)
+			spec.Dir, spec.Runtime, spec.Guard = dir, tc.runtime, true
+			f := &fake{}
+			_, err = (&Client{Runner: f, StateDir: t.TempDir()}).Ensure(context.Background(), spec)
+			if !tc.refused {
+				if err != nil && strings.Contains(err.Error(), "under Kata") {
+					t.Errorf("Ensure = %v, want no Kata refusal", err)
+				}
+				return
+			}
+			want := "box dax-app-12345678: under Kata a single file cannot be mounted safely (it is emptied on this machine), and the guard would mount " + husky + "; use the runsc runtime for this project, or set box.guard false in your config"
+			if err == nil || err.Error() != want {
+				t.Errorf("Ensure = %v, want %q", err, want)
+			}
+			if len(f.calls) != 0 {
+				t.Errorf("docker was called: %q", f.calls)
+			}
+		})
+	}
+}
+
+// A unit's own runtime is checked the same way: a read-write unit under
+// Kata whose guard would mount a file is refused, naming its box, before
+// docker is called.
+func TestEnsureUnitKataRefusesAFileMount(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		runtime string
+		file    bool
+		refused bool
+	}{
+		{name: "kata, a file: refused", runtime: "io.containerd.kata.v2", file: true, refused: true},
+		{name: "kata, a directory: not refused", runtime: "io.containerd.kata.v2"},
+		{name: "runsc, a file: not refused", runtime: "runsc", file: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			mount := filepath.Join(dir, ".git")
+			if tc.file {
+				if err := os.WriteFile(mount, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				mustMkdir(t, mount)
+			}
+			spec := testUnitSpec(t)
+			spec.Secrets = nil
+			spec.Dir, spec.Runtime = dir, tc.runtime
+			spec.Files = Files{Project: FilesRW}
+			spec.Guard, spec.GuardState, spec.GuardMounts = true, GuardOn, []string{mount}
+			f := &fake{}
+			_, err := (&Client{Runner: f, StateDir: t.TempDir()}).EnsureUnit(context.Background(), spec)
+			if !tc.refused {
+				if err != nil && strings.Contains(err.Error(), "under Kata") {
+					t.Errorf("EnsureUnit = %v, want no Kata refusal", err)
+				}
+				return
+			}
+			want := "box dax-app-12345678: under Kata a single file cannot be mounted safely (it is emptied on this machine), and the guard would mount " + mount + "; use the runsc runtime for this project, or set box.guard false in your config"
+			if err == nil || err.Error() != want {
+				t.Errorf("EnsureUnit = %v, want %q", err, want)
+			}
+			if len(f.calls) != 0 {
+				t.Errorf("docker was called: %q", f.calls)
+			}
+		})
+	}
+}
+
+// A guarded container gets GIT_DISCOVERY_ACROSS_FILESYSTEM, since its
+// parent directories are mounts of their own; an unguarded one, and a
+// read-only unit, do not.
+func TestGuardedContainersCrossFilesystemsForGit(t *testing.T) {
+	const env = "-e GIT_DISCOVERY_ACROSS_FILESYSTEM=1"
+	box := testSpec(t)
+	guarded := box
+	guarded.Guard, guarded.GuardState, guarded.GuardMounts = true, GuardOn, []string{box.Dir + "/.git"}
+	unit := testUnitSpec(t)
+	unit.Files = Files{Project: FilesRW}
+	guardedUnit := unit
+	guardedUnit.Guard, guardedUnit.GuardState, guardedUnit.GuardMounts = true, GuardOn, []string{unit.Dir + "/.git"}
+	readOnly := guardedUnit
+	readOnly.Files = Files{Project: FilesRO}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "a guarded box", args: RunArgs(guarded, "bin", "172.30.0.2", ""), want: true},
+		{name: "an unguarded box", args: RunArgs(box, "bin", "172.30.0.2", "")},
+		{name: "a guarded read-write unit", args: UnitRunArgs(guardedUnit, "172.31.0.2", ""), want: true},
+		{name: "an unguarded read-write unit", args: UnitRunArgs(unit, "172.31.0.2", "")},
+		{name: "a read-only unit", args: UnitRunArgs(readOnly, "172.31.0.2", "")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := strings.Contains(strings.Join(tc.args, " "), env); got != tc.want {
+				t.Errorf("%q in the args = %v, want %v:\n%s", env, got, tc.want, strings.Join(tc.args, " "))
+			}
+		})
+	}
+}
+
+// A guarded box made over a path that was replaced on this machine (an
+// editor's save by rename) would mount the old file writable; it is made
+// again, with a notice. A box whose paths are the same is used as it is.
+func TestEnsureRemakesABoxWhoseGuardedPathChanged(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	for _, tc := range []struct {
+		name    string
+		replace bool
+		remade  bool
+	}{
+		{name: "the same paths: used as they are"},
+		{name: "a guarded path replaced by rename: made again", replace: true, remade: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, dir, "init", "-q")
+			spec := testSpec(t)
+			spec.Dir, spec.Guard = dir, true
+			bin, err := binaryLabel(spec.Binary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// What the box was made with.
+			made := spec
+			made.GuardMounts, made.GuardState, err = GuardMounts(context.Background(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if made.GuardFiles, err = guardFiles(made); err != nil {
+				t.Fatal(err)
+			}
+			if tc.replace {
+				// An editor's save: the new file takes the old one's name.
+				if err := os.Rename(filepath.Join(dir, ".git"), filepath.Join(dir, ".git-old")); err != nil {
+					t.Fatal(err)
+				}
+				gitIn(t, dir, "init", "-q")
+			}
+			ask := spec
+			ask.GuardMounts, ask.GuardState, err = GuardMounts(context.Background(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ask.GuardFiles, err = guardFiles(ask); err != nil {
+				t.Fatal(err)
+			}
+			row := func(s Spec) answer {
+				return answer{out: "running\t" + specLabel(s) + "\t" + bin + "\t" + guardTag(s) + "\t" + s.GuardFiles + "\n"}
+			}
+			f := &fake{answers: map[string][]answer{
+				"ps":              {row(made), row(ask)},
+				"ps proxy":        {{out: "running\t" + bin + "\n"}},
+				"network inspect": {{out: "172.30.0.0/16 \n"}},
+			}}
+			var notices []string
+			c := &Client{Runner: f, StateDir: t.TempDir(), Notice: func(m string) { notices = append(notices, m) }}
+			if _, err := c.Ensure(context.Background(), ask); err != nil && !tc.remade {
+				t.Fatal(err)
+			}
+			const said = "box dax-app-12345678: a guarded path changed on this machine, so the box is made again"
+			if got := slices.Contains(notices, said); got != tc.remade {
+				t.Errorf("the notice %v = %v, want %v: %q", said, got, tc.remade, notices)
+			}
+			if got := slices.Contains(f.verbs(), "rm"); got != tc.remade {
+				t.Errorf("the box removed = %v, want %v: %q", got, tc.remade, f.verbs())
+			}
+			if got := slices.Contains(f.verbs(), "run"); got != tc.remade {
+				t.Errorf("the box made = %v, want %v: %q", got, tc.remade, f.verbs())
+			}
+		})
+	}
+}
+
+// A unit whose guard changed on this machine is made again, as the box is:
+// its container and sidecar removed, then made. A unit whose guard is the
+// same is used as it is. A declaration that changed is still refused.
+func TestEnsureUnitRemakesAUnitWhoseGuardChanged(t *testing.T) {
+	bin := func(s Spec) string {
+		b, err := binaryLabel(s.Binary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	for _, tc := range []struct {
+		name string
+		// guard and files are the guard tag and files the container was
+		// made with, against the spec's.
+		guard, files string
+		remade       bool
+	}{
+		{name: "the same guard: used as it is"},
+		{name: "a guarded path replaced: made again", files: "old", remade: true},
+		{name: "a guard the unit was made without: made again", guard: "none", remade: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := testUnitSpec(t)
+			spec.Secrets = nil
+			spec.Files = Files{Project: FilesRW}
+			spec.Guard, spec.GuardState, spec.GuardMounts = true, GuardOn, []string{spec.Dir + "/.git"}
+			spec.GuardFiles = "new"
+			guard, files := guardTag(spec), spec.GuardFiles
+			if tc.guard != "" {
+				guard = tc.guard
+			}
+			if tc.files != "" {
+				files = tc.files
+			}
+			row := func(guard, files string) answer {
+				return answer{out: "running\t" + unitSpecLabel(spec) + "\t" + guard + "\t" + files + "\n"}
+			}
+			f := &fake{answers: map[string][]answer{
+				"ps unit":         {row(guard, files), row(guardTag(spec), spec.GuardFiles)},
+				"ps proxy":        {{out: "running\t" + bin(spec) + "\n"}},
+				"network inspect": {{out: "172.31.0.0/16 \n"}},
+			}}
+			var notices []string
+			c := &Client{Runner: f, StateDir: t.TempDir(), Notice: func(m string) { notices = append(notices, m) }}
+			if err := c.ensureUnit(context.Background(), spec, bin(spec), true); err != nil {
+				t.Fatal(err)
+			}
+			const said = "unit gh of box dax-app-12345678: its git guard changed on this machine, so the unit is made again"
+			if got := slices.Contains(notices, said); got != tc.remade {
+				t.Errorf("the notice = %v, want %v: %q", got, tc.remade, notices)
+			}
+			if got := slices.Contains(f.verbs(), "rm"); got != tc.remade {
+				t.Errorf("the unit removed = %v, want %v: %q", got, tc.remade, f.verbs())
+			}
+			if got := slices.Contains(f.verbs(), "run unit"); got != tc.remade {
+				t.Errorf("the unit made = %v, want %v: %q", got, tc.remade, f.verbs())
 			}
 		})
 	}
