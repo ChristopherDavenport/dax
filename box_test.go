@@ -50,6 +50,11 @@ func (d *boxDocker) Docker(_ context.Context, args ...string) ([]byte, error) {
 		}
 		return nil, nil
 	}
+	if len(args) > 1 && args[0] == "network" && args[1] == "inspect" && slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "gateway_mode_ipv4") }) {
+		// The gateway check of a network: isolated, as a docker of 28 or
+		// newer makes it.
+		return []byte("isolated\n"), nil
+	}
 	q, ok := d.answers[args[0]]
 	if !ok && args[0] == "network" {
 		q = []string{"172.30.0.0/16 \n"}

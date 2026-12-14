@@ -74,6 +74,9 @@ func (c *Client) ensureUnit(ctx context.Context, spec Spec, bin string, again bo
 		if err != nil {
 			return err
 		}
+		if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Of); err != nil {
+			return err
+		}
 		if err := c.upSidecar(ctx, spec, bin, ip); err != nil {
 			return err
 		}
@@ -91,6 +94,9 @@ func (c *Client) ensureUnit(ctx context.Context, spec Spec, bin string, again bo
 	}
 	ip, err := c.proxyIP(ctx, spec.Name)
 	if err != nil {
+		return err
+	}
+	if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Of); err != nil {
 		return err
 	}
 	if err := c.upSidecar(ctx, spec, bin, ip); err != nil {

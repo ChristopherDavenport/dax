@@ -10,7 +10,7 @@ versions may break flags and the config file.
 - Fixed: a box's and an MCP unit's internal network has no gateway
   address on the box host's machine (`gateway_mode_ipv4=isolated`,
   Docker 28 or newer), so nothing on it reaches a service the machine
-  listens on at all its addresses; before, one could.
+  listens on at all its addresses; before, one could. A box whose network was made before this, or by a docker that ignores the option, is refused with the command that remakes it.
 
 ## v0.0.75 - 2026-12-13
 
