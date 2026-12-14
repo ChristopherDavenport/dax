@@ -41,7 +41,7 @@ func serveRepo(t *testing.T, dir, branch string) {
 	write(t, filepath.Join(dir, "a.txt"), "one\n")
 	harnessGit(t, dir, "add", "-A")
 	harnessGit(t, dir, "commit", "-q", "-m", "one")
-	write(t, filepath.Join(dir, "a.txt"), "two\n")
+	write(t, filepath.Join(dir, "a.txt"), "two two\n")
 	write(t, filepath.Join(dir, "b.txt"), "new\n")
 }
 
@@ -135,7 +135,7 @@ func TestTheHarnessGitReadsTheServedWorkspace(t *testing.T) {
 				t.Fatal(err)
 			}
 			data := string(c.Data)
-			if !c.Repo || c.Base != head || !strings.Contains(data, "+two") || !strings.Contains(data, "+++ b/b.txt") {
+			if !c.Repo || c.Base != head || !strings.Contains(data, "+two two") || !strings.Contains(data, "+++ b/b.txt") {
 				t.Errorf("change against %s: %q", c.Base, data)
 			}
 		}},
