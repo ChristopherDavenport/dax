@@ -34,14 +34,16 @@ versions may break flags and the config file.
   is cleaned of terminal escape sequences before the log prints it (#289).
 - Changed: dax's executor is workspace-mcp's offering. `dax execute` and
   its client speak the handshake key `io.github.christopherdavenport.workspace/offering`
-  (was `io.github.christopherdavenport.dax/executor`), so a session refuses
-  an executor from an older dax, and an older session cannot use a newer
-  `dax execute`: upgrade both together.
-- Changed: `agent.ServedSets` is new: the extensions' tools as the
-  workspace-mcp tool sets `dax execute` serves, built over one shared
-  file tool.
-- Changed: `internal/executor` is gone. Its server is workspace-mcp's
-  `offer` and its client `connect`; the tool sets are `toolset`'s.
+  (was `io.github.christopherdavenport.dax/executor`). To upgrade, install
+  the new dax in the image or on the host that `--executor` reaches, and
+  restart any `dax execute --listen` running there. A remote box host is
+  upgraded together with its clients; local boxes are remade when the
+  binary changes. An older client refuses the new executor with "not a
+  dax executor: no …dax/executor capability", and a new client that
+  reaches an older `dax execute` is told to upgrade it.
+- Changed: `agent.ServedSets` is new: the extensions' tools as tool sets
+  for `dax execute` to serve, built over one shared file tool. dax still
+  serves its own copy of the tool package until the next step.
 - Added: a session may use any workspace-mcp offering (such as `workspace-mcp
   serve`) as its executor.
 - Fixed: the stamp of a standard tool (workspace-mcp's `stamp` field) showed
