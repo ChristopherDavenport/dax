@@ -546,6 +546,14 @@ type Box struct {
 	// its internet is off). See docs/sandbox.md, "Fewer questions in a
 	// box".
 	Confine string `json:"confine,omitempty"`
+	// Guard holds the repository's .git read-only in the box, with what git
+	// trusts in the project (submodules' .git, an in-project core.hooksPath
+	// and .husky), so nothing in the box can plant config or hooks that git
+	// on this machine runs. Default true. false gives the box full access
+	// to the repository, as before: it can commit in the box, and every
+	// start says so. Only your own config may set it; confine workspace
+	// needs the guard and refuses false.
+	Guard *bool `json:"guard,omitempty"`
 }
 
 // The values of Box.Confine.
@@ -2017,9 +2025,10 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 	if s.Confine == "" {
 		s.Confine = ConfineOff
 	}
-	// The workspace's claim needs its git guard: the box host holds the
-	// repository's .git read-only, and says so.
-	s.Request.Guard = s.Confine == ConfineWorkspace
+	// The git guard is on unless box.guard is false: the box host holds the
+	// repository's .git read-only and says so. The workspace's claim needs
+	// it, and check refuses false beside confine workspace.
+	s.Request.Guard = b.Guard == nil || *b.Guard
 	if b.Tighten != nil {
 		s.Request.Tighten = *b.Tighten
 	}
@@ -2053,6 +2062,9 @@ func (b Box) check(field string) error {
 	}
 	if err := CheckConfine(field+".confine", b.Confine); err != nil {
 		return err
+	}
+	if b.Guard != nil && !*b.Guard && b.Confine == ConfineWorkspace {
+		return fmt.Errorf("%s.guard false goes against %s.confine workspace, which needs the guard", field, field)
 	}
 	local := t == nil
 	switch {

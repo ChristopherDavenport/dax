@@ -1,11 +1,14 @@
 package box
 
-// This file is a workspace box's git guard (box.confine "workspace",
+// This file is a workspace box's git guard (on by default, box.guard;
 // docs/sandbox.md "The git guard"): the project's repository, its .git
 // whole, mounted read-only over the read-write project. A confined call
 // is judged by its line, not by the program it runs; a `make`, a test or
 // an archive could otherwise write a hook, a config or a commondir that
 // the user's git would trust outside the box, or remove the history.
+// The guard's own git calls run with the repository's fsmonitor and
+// untracked cache off, and read submodules from the index: git's
+// submodule status may refresh a submodule and run what its config says.
 
 import (
 	"bytes"
@@ -59,7 +62,7 @@ func GuardMounts(ctx context.Context, dir string) ([]string, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("guard: %w", err)
 	}
-	g := guard{root: root, seen: map[string]bool{}}
+	g := guard{root: root, seen: map[string]bool{}, visited: map[string]bool{}}
 	dotgit := filepath.Join(root, ".git")
 	if _, err := os.Lstat(dotgit); errors.Is(err, fs.ErrNotExist) {
 		return nil, GuardNotRepo, nil
@@ -69,7 +72,7 @@ func GuardMounts(ctx context.Context, dir string) ([]string, string, error) {
 	if err := g.dotGit(dotgit); err != nil {
 		return nil, "", err
 	}
-	if err := g.nested(ctx); err != nil {
+	if err := g.nested(ctx, root); err != nil {
 		return nil, "", err
 	}
 	hooksPath, err := g.hooksPath(ctx)
@@ -93,9 +96,27 @@ func GuardMounts(ctx context.Context, dir string) ([]string, string, error) {
 }
 
 type guard struct {
-	root   string
-	mounts []string
-	seen   map[string]bool
+	root    string
+	mounts  []string
+	seen    map[string]bool
+	visited map[string]bool // the directories nested has listed
+}
+
+// guardGit runs git in root for the guard, with the repository's
+// fsmonitor hook and untracked cache off (either may run what the
+// repository names), no prompts, and no optional index or ref locks. A
+// failure carries git's exit status (errors.As finds it) and its stderr.
+func guardGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	full := append([]string{"-C", root, "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"}, args...)
+	cmd := exec.CommandContext(ctx, "git", full...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_OPTIONAL_LOCKS=0")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("guard: git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
 }
 
 // dotGit guards one .git: a directory whole; a file itself, and its
@@ -140,38 +161,41 @@ func (g *guard) dotGit(dotgit string) error {
 	return g.add(resolved)
 }
 
-// nested guards each submodule's .git, nested submodules too, as git
-// lists them when the box is made: a file whose gitdir line, rewritten,
-// would send git (a `git status` in the superproject recurses into its
-// submodules) to a directory the box wrote. A submodule not checked out
-// has none to guard.
-func (g *guard) nested(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "git", "-C", g.root, "submodule", "status", "--recursive")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("guard: git submodule status: %s", strings.TrimSpace(stderr.String()))
+// nested guards each submodule's .git in dir's repository, nested
+// submodules too, as the index lists them when the box is made: a file
+// whose gitdir line, rewritten, would send git (a `git status` in the
+// superproject recurses into its submodules) to a directory the box
+// wrote. The index is read, not `git submodule status`, which may
+// refresh a submodule and run what its config names. A submodule not
+// checked out has no .git to guard.
+func (g *guard) nested(ctx context.Context, dir string) error {
+	if g.visited[dir] {
+		return nil
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		// "<state><sha> <path>[ (<describe>)]", state one of ' ', '-',
-		// '+', 'U'; '-' is not checked out.
-		if len(line) < 2 || line[0] == '-' {
+	g.visited[dir] = true
+	out, err := guardGit(ctx, dir, "ls-files", "-z", "--stage")
+	if err != nil {
+		return err
+	}
+	for _, entry := range strings.Split(string(out), "\x00") {
+		// "<mode> <object> <stage>\t<path>", NUL-terminated; a submodule's
+		// entry is a gitlink, mode 160000.
+		meta, path, ok := strings.Cut(entry, "\t")
+		if !ok || !strings.HasPrefix(meta, "160000 ") {
 			continue
 		}
-		fields := strings.Fields(line[1:])
-		if len(fields) < 2 {
-			continue
-		}
-		dotgit := filepath.Join(g.root, filepath.FromSlash(fields[1]), ".git")
+		sub := filepath.Join(dir, filepath.FromSlash(path))
+		dotgit := filepath.Join(sub, ".git")
 		if _, err := os.Lstat(dotgit); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if !g.insideLexical(dotgit) {
-			return fmt.Errorf("guard: the submodule %s leads out of the project", fields[1])
+			return fmt.Errorf("guard: the submodule %s leads out of the project", path)
 		}
 		if err := g.dotGit(dotgit); err != nil {
+			return err
+		}
+		if err := g.nested(ctx, sub); err != nil {
 			return err
 		}
 	}
@@ -182,17 +206,13 @@ func (g *guard) nested(ctx context.Context) error {
 // host's own global config included, when it is in the project; ""
 // when it is unset or outside it.
 func (g *guard) hooksPath(ctx context.Context) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", g.root, "config", "--type=path", "--get", "core.hooksPath")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	out, err := guardGit(ctx, g.root, "config", "--type=path", "--get", "core.hooksPath")
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && ee.ExitCode() == 1 {
 			return "", nil // unset
 		}
-		return "", fmt.Errorf("guard: git config core.hooksPath: %s", strings.TrimSpace(stderr.String()))
+		return "", err
 	}
 	p := strings.TrimSpace(string(out))
 	if p == "" {

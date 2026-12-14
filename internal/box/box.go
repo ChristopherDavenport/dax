@@ -133,7 +133,7 @@ type Spec struct {
 	// Decl is a hash of the unit's declaration (Settings.Decl), in an MCP
 	// unit's spec label.
 	Decl string
-	// Guard asks for the box's git guard (box.confine "workspace"):
+	// Guard asks for the box's git guard (on by default; box.guard false):
 	// Ensure computes GuardMounts for Dir on this machine and the box
 	// mounts them read-only over the project. GuardState and GuardMounts
 	// are what it found; both are in the spec label.
@@ -410,8 +410,13 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
 	if spec.Rules.Internet == InternetOff {
 		c.notice(fmt.Sprintf("box %s has no internet; a box host profile with internet (--box-profile) opens it", spec.Name))
 	}
-	if b.Guard == GuardOn {
-		c.notice(fmt.Sprintf("box %s: the repository is read-only in this box (box.confine workspace); commit outside it", spec.Name))
+	switch {
+	case !spec.Guard:
+		c.notice(fmt.Sprintf("box %s: the repository's .git is writable in this box (box.guard false), so git you run on this machine may run what the box wrote there", spec.Name))
+	case b.Guard == GuardOn:
+		c.notice(fmt.Sprintf("box %s: the repository's .git is read-only in this box, so commit outside it; box.guard false in your config gives the box full access, as before", spec.Name))
+	case b.Guard == GuardNotRepo:
+		c.notice(fmt.Sprintf("box %s: the project is not a git repository, so nothing in it is held read-only; a repository inside it is writable from the box, and git you run there may run what the box wrote", spec.Name))
 	}
 	return b, nil
 }
@@ -506,7 +511,7 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 	}
 	if found && have.spec != specLabel(spec) {
 		if have.guard != guardTag(spec) {
-			return fmt.Errorf("box %s was made with another git guard than these settings ask for (box.confine workspace, or the repository's hooks, config or submodules changed); remove it with `dax box down %s` and start again", spec.Name, spec.Name)
+			return fmt.Errorf("box %s was made with another git guard than these settings ask for (box.guard, box.confine, or the repository's hooks, config or submodules changed); remove it with `dax box down %s` and start again", spec.Name, spec.Name)
 		}
 		return fmt.Errorf("box %s was made with other settings (image, runtime, limits or user) than these; remove it with `dax box down %s` and start again", spec.Name, spec.Name)
 	}

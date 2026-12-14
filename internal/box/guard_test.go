@@ -358,52 +358,77 @@ func TestEnsureRefusesAnotherGuard(t *testing.T) {
 	}
 }
 
-// A guarded box, made or reused, tells each session its repository is
-// read-only in it; an unguarded one says nothing of it.
+// A box says what its git guard holds each time it starts: the
+// repository's .git read-only, a project that is no repository, or the
+// guard off, which says the .git is writable.
 func TestEnsureGuardNotice(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitIn(t, dir, "init", "-q")
-	for _, guarded := range []bool{true, false} {
-		spec := testSpec(t)
-		spec.Dir = dir
-		spec.Rules = Rules{Internet: InternetOff}
-		bin, err := binaryLabel(spec.Binary)
-		if err != nil {
-			t.Fatal(err)
-		}
-		made := spec
-		if guarded {
-			made.Guard = true
-			made.GuardMounts, made.GuardState, err = GuardMounts(context.Background(), dir)
+	for _, tc := range []struct {
+		name string
+		// repo, when the project is a repository.
+		repo bool
+		// guard is the box's guard setting (Spec.Guard).
+		guard bool
+		// state is the guard's state the box reports; "" when off.
+		state string
+		// said is what the box's notice must contain.
+		said string
+	}{
+		{name: "guarded repository", repo: true, guard: true, state: GuardOn,
+			said: "the repository's .git is read-only in this box, so commit outside it; box.guard false in your config gives the box full access, as before"},
+		{name: "guarded project that is no repository", guard: true, state: GuardNotRepo,
+			said: "the project is not a git repository, so nothing in it is held read-only"},
+		{name: "guard off", repo: true,
+			said: "the repository's .git is writable in this box (box.guard false), so git you run on this machine may run what the box wrote there"},
+		{name: "guard off in a project that is no repository",
+			said: "the repository's .git is writable in this box (box.guard false)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-		}
-		f := &fake{answers: map[string][]answer{
-			"ps":       {{out: "running\t" + specLabel(made) + "\t" + bin + "\t" + guardTag(made) + "\n"}},
-			"ps proxy": {{out: "running\t" + bin + "\n"}},
-		}}
-		var notices []string
-		c := &Client{Runner: f, StateDir: t.TempDir(), Notice: func(m string) { notices = append(notices, m) }}
-		ask := spec
-		ask.Guard = guarded
-		b, err := c.Ensure(context.Background(), ask)
-		if err != nil {
-			t.Fatalf("guarded %v: %v", guarded, err)
-		}
-		said := slices.ContainsFunc(notices, func(n string) bool {
-			return strings.Contains(n, "the repository is read-only in this box") && strings.Contains(n, "commit outside it")
+			if tc.repo {
+				gitIn(t, dir, "init", "-q")
+			}
+			spec := testSpec(t)
+			spec.Dir = dir
+			spec.Rules = Rules{Internet: InternetOff}
+			bin, err := binaryLabel(spec.Binary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			made := spec
+			if tc.guard {
+				made.Guard = true
+				made.GuardMounts, made.GuardState, err = GuardMounts(context.Background(), dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := &fake{answers: map[string][]answer{
+				"ps":       {{out: "running\t" + specLabel(made) + "\t" + bin + "\t" + guardTag(made) + "\n"}},
+				"ps proxy": {{out: "running\t" + bin + "\n"}},
+			}}
+			var notices []string
+			c := &Client{Runner: f, StateDir: t.TempDir(), Notice: func(m string) { notices = append(notices, m) }}
+			ask := spec
+			ask.Guard = tc.guard
+			b, err := c.Ensure(context.Background(), ask)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b.Guard != tc.state {
+				t.Errorf("guard %q, want %q", b.Guard, tc.state)
+			}
+			said := slices.ContainsFunc(notices, func(n string) bool { return strings.Contains(n, tc.said) })
+			if !said {
+				t.Errorf("no notice %q in %q", tc.said, notices)
+			}
 		})
-		if said != guarded || (b.Guard == GuardOn) != guarded {
-			t.Errorf("guarded %v: guard %q, notices %q", guarded, b.Guard, notices)
-		}
 	}
 }

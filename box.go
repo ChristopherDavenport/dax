@@ -697,7 +697,7 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 		flagOf(&cfgPath, "config", "", "the box host config; default ~/.config/dax/box-host.json"),
 		flagOf(&profile, "profile", "", "the box host config's profile; default its default"),
 		flagOf(&internet, "internet", "", "narrow the profile's internet: off, allow (its hosts) or on"),
-		flagOf(&guard, "guard", false, "hold the repository's .git read-only in the box, as box.confine workspace does"),
+		flagOf(&guard, "guard", true, "hold the repository's .git read-only in the box (the default); --guard=false gives the box full access to it"),
 	})
 	return cmd
 }

@@ -237,9 +237,10 @@ type Request struct {
 	Profile string   `json:"profile,omitempty"`
 	MCP     []string `json:"mcp,omitempty"`
 	Tighten Tighten  `json:"tighten,omitzero"`
-	// Guard asks for the workspace's git guard (box.confine
-	// "workspace"): the repository's .git read-only in the box. The
-	// answer's workspace envelope says whether it is in place.
+	// Guard asks for the workspace's git guard (on by default; the
+	// session's box.guard false turns it off): the repository's .git
+	// read-only in the box. The answer's workspace envelope says whether
+	// it is in place.
 	Guard bool `json:"guard,omitempty"`
 }
 

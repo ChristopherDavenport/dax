@@ -1226,25 +1226,31 @@ func TestExecutorOfIsResolves(t *testing.T) {
 }
 
 func TestBoxPrecedence(t *testing.T) {
-	local := BoxSettings{Host: BoxLocal, Confine: ConfineOff}
+	// The git guard is on by default: every box asks for it.
+	local := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Request: box.Request{Guard: true}}
+	unguarded := BoxSettings{Host: BoxLocal, Confine: ConfineOff}
 	user := parse(t, `{"box":{"profile":"go","tighten":{"memory":"2g","allow":["proxy.golang.org"]}}}`, false)
 	remote := parse(t, `{"box":{"host":"ssh://me@build:2222","project":"/srv/app","remote_dax":"/opt/dax","ssh":["-F","/u/.ssh/build"]}}`, false)
 	empty := parse(t, `{"box":{}}`, false)
 	executor := parse(t, `{"executor":{"command":"ssh host dax execute"}}`, false)
 	envOnly := parse(t, `{"box":{},"executor":{"pass_env":["SSH_AUTH_SOCK"]}}`, false)
-	fromFile := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Request: box.Request{Profile: "go", Tighten: box.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
+	fromFile := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Request: box.Request{Guard: true, Profile: "go", Tighten: box.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
 	flagProfile := fromFile
 	flagProfile.Request.Profile = "big"
 	flagOn := fromFile
 	flagOn.Request.Tighten = box.Tighten{Memory: "2g", Internet: "on"}
 	flagAllow := fromFile
 	flagAllow.Request.Tighten = box.Tighten{Memory: "2g", Internet: "allow", Allow: []string{"proxy.golang.org"}}
-	fromRemote := BoxSettings{Host: "ssh://me@build:2222", Confine: ConfineOff, SSH: &SSHTarget{User: "me", Host: "build", Port: "2222"}, Project: "/srv/app", RemoteDax: "/opt/dax", SSHArgs: []string{"-F", "/u/.ssh/build"}}
-	flagHost := BoxSettings{Host: "ssh://other", Confine: ConfineOff, SSH: &SSHTarget{Host: "other"}}
+	fromRemote := BoxSettings{Host: "ssh://me@build:2222", Confine: ConfineOff, SSH: &SSHTarget{User: "me", Host: "build", Port: "2222"}, Project: "/srv/app", RemoteDax: "/opt/dax", SSHArgs: []string{"-F", "/u/.ssh/build"}, Request: box.Request{Guard: true}}
+	flagHost := BoxSettings{Host: "ssh://other", Confine: ConfineOff, SSH: &SSHTarget{Host: "other"}, Request: box.Request{Guard: true}}
 	confined := parse(t, `{"box":{"confine":"units"}}`, false)
-	fromConfined := BoxSettings{Host: BoxLocal, Confine: ConfineUnits}
+	fromConfined := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Request: box.Request{Guard: true}}
 	flagConfine := BoxSettings{Host: BoxLocal, Confine: ConfineWorkspace, Request: box.Request{Guard: true}}
-	flagConfineOff := BoxSettings{Host: BoxLocal, Confine: ConfineOff}
+	flagConfineOff := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Request: box.Request{Guard: true}}
+	guardOff := parse(t, `{"box":{"guard":false}}`, false)
+	guardOn := parse(t, `{"box":{"guard":true}}`, false)
+	confinedUnguarded := parse(t, `{"box":{"confine":"units","guard":false}}`, false)
+	confinedUnguardedWant := BoxSettings{Host: BoxLocal, Confine: ConfineUnits}
 	for _, tc := range []struct {
 		name  string
 		user  Layer
@@ -1258,6 +1264,11 @@ func TestBoxPrecedence(t *testing.T) {
 		{"--box-confine off", confined, Flags{BoxConfine: ptr("off")}, &flagConfineOff, ""},
 		{"a bad --box-confine", Layer{}, Flags{Box: ptr(true), BoxConfine: ptr("everything")}, nil, "want off, units or workspace"},
 		{"--box-confine without a box", Layer{}, Flags{BoxConfine: ptr("workspace")}, nil, "--box-confine goes with --box"},
+		{"box.confine workspace has the guard by default", parse(t, `{"box":{"confine":"workspace"}}`, false), Flags{}, &flagConfine, ""},
+		{"box.guard false in the file", guardOff, Flags{}, &unguarded, ""},
+		{"box.guard true in the file", guardOn, Flags{}, &local, ""},
+		{"box.guard false with confine units", confinedUnguarded, Flags{}, &confinedUnguardedWant, ""},
+		{"box.guard false with --box-confine workspace refused", guardOff, Flags{BoxConfine: ptr("workspace")}, nil, "box.guard false goes against box.confine workspace"},
 		{"the flag alone is a local box host's default profile", Layer{}, Flags{Box: ptr(true)}, &local, ""},
 		{"an empty box in the file", empty, Flags{}, &local, ""},
 		{"the file's profile and tightenings", user, Flags{}, &fromFile, ""},
@@ -1323,6 +1334,7 @@ func TestBoxValidation(t *testing.T) {
 		{`{"box":{"host":"ssh://-oProxyCommand=x"}}`, "box.host"},
 		{`{"box":{"host":"ssh://-me@build"}}`, "user"},
 		{`{"box":{"profile":"go --x"}}`, "box.profile"},
+		{`{"box":{"confine":"workspace","guard":false}}`, "box.guard false goes against box.confine workspace, which needs the guard"},
 		{`{"box":{"confine":"all"}}`, "box.confine"},
 		{`{"box":{"mcp":["git hub"]}}`, "box.mcp"},
 		{`{"box":{"tighten":{"memory":"lots"}}}`, "box.tighten.memory"},

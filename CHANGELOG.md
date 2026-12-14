@@ -15,6 +15,15 @@ versions may break flags and the config file.
   status` no longer reports git. If you used a box host checkout, delete
   it and clone it again, and check `.git/config` and the hooks of any
   project a box has used, since either may hold a planted command.
+- Changed: the box's git guard is on by default. The box holds the
+  repository's `.git`, submodules' `.git`, an in-project `core.hooksPath`
+  and `.husky` read-only, so commit outside the box. `box.guard: false` in
+  your own config gives the box full access as before, and every start
+  warns. A project that is not a git repository gets a warning that
+  nothing in it is held read-only. `dax box up --guard` is on by default.
+- Security: the guard's own git calls run with `core.fsmonitor` and
+  `core.untrackedCache` off, and read submodules from the index, rather
+  than through `git submodule status`.
 
 ## v0.0.75 - 2026-12-13
 

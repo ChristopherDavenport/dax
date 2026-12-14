@@ -650,7 +650,8 @@ not enough, as three ways round it show:
   another directory for its config and hooks (`commondir` is one), and
   a program can create them.
 
-So with `workspace` the box host mounts the project's `.git` read-only,
+So by default (`box.guard`, below) the box host mounts the project's `.git`
+read-only,
 whole, over the read-write project. It is a mount point in the box, so
 it cannot be renamed or removed, and nothing under it can be written,
 whatever runs:
@@ -674,12 +675,13 @@ In the box git that reads works: `status`, `log`, `diff`, `show`,
 `blame`. Git that writes fails with `Read-only file system`: `commit`,
 `add`, `branch`, `stash`, `fetch`, `checkout` of another branch. Commit
 on your side, outside the box; `dax box pull` is withdrawn. Each session says so when
-it starts: `dax: box <name>: the repository is read-only in this box
-(box.confine workspace); commit outside it`.
+it starts: `dax: box <name>: the repository's .git is read-only in this box,
+so commit outside it`. A project that is not a git repository says that
+nothing in it is held read-only.
 
 The workspace's envelope in the session's header says `"guard": "on:
 .git read-only"`, and the session takes the workspace's tools as
-confined only when it does. A box made before the guard, or without it,
+confined only when it does. A box made before the guard, or with `box.guard` changed since,
 is refused with `dax box down` to make it again, and so is one whose
 guarded paths changed since. A project that is not a git repository has
 nothing to guard, and a `git init` in the box would make one your git
@@ -687,6 +689,11 @@ trusts: the box host says `"guard": "none: not a git repository"`, the
 workspace's tools ask as without `box.confine` (units are unchanged),
 and dax says why when the session starts. Run `git init` before boxing
 such a project.
+
+`box.guard` false turns the guard off. The box then has full access to the
+repository, as before: it can commit in the box, and git you run on this
+machine may run what it wrote there. Every start says so. `confine`
+`workspace` needs the guard and refuses `false`.
 
 Not guarded: a repository a program in the box creates under the
 project, or one there that git does not list as a submodule. Your git,
