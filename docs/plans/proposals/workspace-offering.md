@@ -615,15 +615,13 @@ business as a harness. It becomes its own module in agentworkspace
     git directory of its own over each repository's `.git`, a clone
     that shares the person's objects read-only. The agent edits the
     person's files live and commits as often as it likes into its own
-    git directory. The person's real `.git` is never mounted, so
-    nothing in the box can change what host git reads there. Linked
-    worktrees, whose `.git` is a file, and submodules are covered as
-    the walk's plan covers them in clone mode.
+    git directory. The person's real `.git` is never mounted writable;
+    only its objects are mounted, read-only. "rw mode in detail" below
+    says how.
 
-  In both, the commits come back the same way, as packs. In rw mode
-  the pack command's last commit holds whatever was left uncommitted,
-  so the returned branch matches the person's tree, and switching to
-  it is clean.
+  In both, the commits come back the same way, as packs. rw isolates
+  less than clone: the box's files are live in the person's tree during
+  the session, so whatever the person runs there meanwhile reads them.
 - **Return** the work as packs (below), stored as branches in the
   person's repositories, and list what was discarded.
 - **Record** a manifest and hold a lock from the first clone until the
@@ -695,15 +693,61 @@ with the bundle as input. Every host git command also runs with
 `core.fsmonitor`, `core.hooksPath`, `core.sshCommand` and the pager
 turned off. A location is never mounted into a place read-write with
 its real `.git`, which is the hole in main's box host checkouts
-(stage 0). rw mode meets this rule with a git directory of its own
-over `.git`, rather than with main's guard, which holds `.git`
-read-only and so forbids commits. One gap is left in rw mode: the box
-can `git init` a new or nested repository in the person's tree, with
-its own config (`guard.go:31-34`). So the return compares the
-repositories it finds, by reading for a `.git` entry, with the
-manifest's, and records every one the session created. Its summary
-names them beside the other files to review. The next walk never runs
-host git in a recorded one until the person clears it.
+(stage 0). rw mode meets this rule only with the measures in "rw mode
+in detail" below, rather than with main's guard, which holds `.git`
+read-only and so forbids commits.
+
+#### rw mode in detail
+
+Tested by the reviewer in a Linux mount namespace with git 2.43. Not
+yet tested on docker, gVisor or Kata, which stage 3's tables do.
+
+**Setting up each repository's git directory in the place:**
+- HEAD names the person's branch, and the index is built from HEAD. The
+  person's uncommitted changes then show as modifications. Versions
+  that were only staged are not seen.
+- `info/exclude` and the person's global excludes are copied in, or
+  ignored files would land in the last commit.
+- The person's objects are mounted read-only on their own path and
+  named as alternates, since the real `.git` is covered.
+- The starting commits are pinned with refs in the person's repository
+  for the session, because the person's own `git gc` keeps running.
+- A linked worktree's `.git` is a file, and a directory cannot be
+  mounted over a file, so a generated `.git` file is mounted over it,
+  pointing into the place's git directory. A submodule's relative
+  pointer resolves into the covering git directory, which gets a
+  `modules/` entry for it.
+
+**Renames cannot move a covered repository.** The kernel refuses to
+rename a mount point but allows renaming its parent. So a box could
+`mv sub sub2`, then `git init sub`, and the host would see the box's
+repository where the person's was.
+- Every directory from the project root down to each covered `.git` is
+  its own mount point, so such a rename fails.
+- Before the place starts, `checkout` records each real `.git`'s device
+  and inode. Before any host git runs in a repository, at the return or
+  after, it checks them and refuses on a mismatch.
+
+**Repositories the session creates are kept out, not just recorded.**
+- The pack command commits no repository the session created, and the
+  host refuses a bundle that adds a gitlink the starting commit did
+  not have. Otherwise the person's `git status` on that branch would
+  run the nested repository's `core.fsmonitor`, with no `.gitmodules`
+  needed.
+- At the return, `checkout` finds new git directories by reading the
+  tree: a `.git` entry, and also a bare repository (a directory with
+  `HEAD`, `objects` and `refs`, which `core.worktree` can point
+  anywhere). It moves each new one aside into its state directory with
+  plain file operations, so neither its next walk nor the person's own
+  git opens it. The summary names each one and where it went.
+
+**After the return**, the person's HEAD still names the starting
+commit, and the tree holds the work. `git switch` would refuse to
+overwrite the modified files, although they match the branch. So when
+the person's HEAD has not moved since the start, the return points HEAD
+at the returned branch and refreshes the index (`git symbolic-ref`,
+then `git reset`), which leaves a clean tree. Otherwise it leaves HEAD
+alone and the summary says how.
 
 **The other channels out of a place, held to the same rule:**
 - **Discards and memory worktrees** are read on the host as files,
@@ -1005,8 +1049,9 @@ means the mechanism survives as it is; "moves" means it changes owner;
      box can plant config that host git runs later: the person's own
      `git status` at least. Recommended: the guard on by default. A
      guarded box cannot commit (`internal/box/box.go:414`), and the
-     user wants commits possible, so an explicit opt-out keeps them and
-     starts with a warning that names the risk. The guard does nothing
+     user wants commits possible, so an explicit opt-out, in the user's
+     config only, keeps them and starts with a warning that names the
+     risk. The guard does nothing
      for a project that is not a repository (`guard.go:31-34`), such as
      a folder of sibling repositories, so it gets the same warning
      rather than a refusal. Stage 3's rw mode, with the place's own git
@@ -1135,13 +1180,14 @@ Decided by the user:
 - `files: rw` stays after the move, and many commits are an option in
   a containerized workspace. rw mode gives the place its own git
   directory over `.git`, so it commits freely and the person's real
-  `.git` is never mounted.
+  `.git` is never mounted writable.
 
 Open, for the user:
 1. **Main's local box in stage 0.** It defaults to `files: rw` with the
    real `.git`, guarded only under `box.confine: workspace`. The guard
    forbids commits, which the user wants possible. Recommended: the
-   guard on by default, with an explicit opt-out that keeps commits in
+   guard on by default, with an explicit opt-out, in the user's config
+   only, since a project config may only tighten, that keeps commits in
    the box and starts with a warning naming the risk. A project that is
    not a repository, such as a folder of sibling repositories, cannot
    be guarded, so it gets the same warning. Stage 3's rw mode then
