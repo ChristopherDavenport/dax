@@ -423,13 +423,14 @@ into stages 0 to 2.
 
    Under workspace-offering.md's trust rule, only the harness's own
    made statement relaxes policy, so a remote box gets no `box.confine`.
-   The exception would be `dax box host` sending its made statement on
-   its own handshake, outside the box, over the ssh channel the person
-   configured, before it pipes the offering. That keeps today's
-   behaviour.
+   The exception would be `dax box host` sending its made statement
+   outside the box, over the ssh channel the person configured, before
+   it pipes the offering. That keeps today's behaviour.
 
-   Decided by the user: `dax box host` with that handshake, built last,
-   in stage 3.
+   Decided by the user: `dax box host`, built last, in stage 3. The
+   channel is the maker offering it serves over ssh stdio: plain MCP,
+   with the made statement as a resource and `make`, `fetch`, `return`
+   and `sweep` as tools (workspace-offering.md, "All of it as MCP").
 4. **Kept boxes.** Recommended and followed here: dropped. The session
    history holds 25 box sessions, all with process lifetime, and no box
    config that keeps one.

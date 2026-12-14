@@ -32,7 +32,9 @@ be offered one as a harness tool, asked about like any other. It exists
 only where the harness made the place, because only the maker can reach
 around it: a place that someone else made has no maker operations in
 this session. It never widens what runs inside the place. `box_fetch`
-reaches the registries, but the box still has no network.
+reaches the registries, but the box still has no network. Maker
+operations are served as MCP too, by the maker offering, and the harness
+calls most of them itself at fixed points (see "All of it as MCP").
 
 A **workspace** is one offering of workspace tools, in three parts the
 model sees:
@@ -355,18 +357,21 @@ The harness composes the statement:
 - The offering adds **observed** and **declared** members.
 
 Trust follows the source:
-- **Only the harness's own made statement may relax policy:** the one it
-  wrote from a place it built itself. This is `box.confine`, and it is
-  the isolation statement RFC 0001 §13 asks for.
+- **Only a made statement from the maker may relax policy:** the one the
+  harness wrote from a place it built itself, or the one a maker
+  offering the person configured sends from outside the place (`dax box
+  host` over the person's ssh). This is `box.confine`, and it is the
+  isolation statement RFC 0001 §13 asks for.
 - **Everything else only informs the model.** That covers observed and
   declared members, and any made member that arrives over the wire.
   The place resource is written inside the place, so its source labels are
   the place's own word.
-- **A box on a remote host therefore gets no `box.confine`.** Today a box
-  host's envelope does relax policy, through the relay. A remote box
-  could keep that only through a channel outside the box, such as the
-  far-side maker's own handshake over ssh. That is part of
-  container-workspace.md's open question 3.
+- **A box on a remote host keeps `box.confine` only through a channel
+  outside the box.** Today a box host's envelope relaxes policy through
+  the relay. After the move, the channel is the maker offering that
+  `dax box host` serves over the person's ssh (decided): its made
+  statement is a resource of an offering the person configured, read
+  before the box's own offering is reached ("All of it as MCP").
 
 The two §13 changes, this rule and the facts rule above, go into RFC
 0001 as one clarification: §13's MUST covers statements about the place;
@@ -706,6 +711,75 @@ step after the root, as agenteval releases its command
 pushes the `checkout/vX.Y.Z` tag alone. The limit stays. The root stays
 standard library only.
 
+### All of it as MCP: the maker offering and the automation
+
+Everything above is plain MCP behaviour (the user's direction):
+- tools, with tasks when they run long;
+- resources;
+- facts under the experimental capability.
+
+The harness adds automation around the tools and the offerings, and
+nothing else. There are two offerings for an isolated place, one on
+each side of its wall.
+
+| | The workspace offering | The maker offering |
+|---|---|---|
+| Runs | inside the place | outside it, wherever the maker is |
+| Served by | `workspace-toolbundle`'s `offer` | the maker: dax in process for a local docker, `dax box host` over ssh stdio for a remote one |
+| Tools | the standard and extended tools | the maker operations: `make` the place, `fetch`, `return`, `discards`, `status`, `sweep` |
+| Resources | file resources, `workspace:///place` with the observed part | the made statement, the manifest, the bundles a return streams |
+| Tasks | `background` | a fetch and a return, which may take minutes |
+| Facts | per call, for policy | per call: a fetch's hosts and packages, a return's repositories and branches |
+
+**The automation is the harness calling maker tools at fixed points,**
+not the model choosing to:
+- at start, `sweep`, then `make`, whose result says how to reach the
+  place's workspace offering: an argv to run, locally or through the
+  same ssh channel;
+- then the harness connects to the workspace offering, as for any
+  place;
+- at the end, `return`, then removal;
+- at the next start after a crash, `sweep` finishes what was left.
+
+Each automated call is recorded in the session as a call the harness
+made, so the record shows what was done to the place and when. The entry
+shape is settled in stage 3.
+
+**What the model sees is chosen by the same admission as extended
+tools.** `fetch` is offered to the model as `box_fetch`, asked about
+under policy with its facts, as today. `make`, `return` and `sweep` are
+never offered. Their effects are the session's, not the model's.
+
+**Trust follows the channel, not the words.**
+- The maker offering is configured by the person: dax's own, in
+  process, or `dax box host` over the person's ssh. So its made
+  statement may relax policy (`box.confine`).
+- The workspace offering's statement is a hint, as before.
+- This replaces the special handshake `dax box host` was to send.
+  Its made statement is a resource of an offering the person
+  configured, read before the workspace offering is reached.
+
+**Packs as resources.** A return's bundles are blob resources of the
+maker offering, read from an offset. This is the mechanism stage 0
+gives task output, so large bundles and resumed reads need nothing new.
+MCP has no upload, so the way in differs. A remote host clones from
+the repository's own remote, as `box.checkout` does today. The person's
+uncommitted state, which is small, goes in through a `make` argument
+taken in chunks by offset.
+
+**Where it lives.** It follows the pattern `Workspace` already has:
+- the root module gains a `Maker` interface, standard library only:
+  `Make`, `Fetch`, `Return`, `Discards`, `Status`, `Sweep`;
+- `mcpworkspace` maps it onto MCP both ways, server and client, as it
+  maps `Workspace`. It is released with the root and imports no
+  implementation;
+- `checkout`'s docker package implements it, composing `container`,
+  `checkout`, `fetch` and `ecosystem`.
+
+dax wires its config into that implementation and serves it in process.
+`dax box host` serves the same implementation over stdio. Any other
+harness can drive an isolated place through the same tools.
+
 ### What moves from dax and what stays
 
 **Moves to `workspace-toolbundle`:**
@@ -798,7 +872,7 @@ means the mechanism survives as it is; "moves" means it changes owner;
 | agentworkspace-module.md | the `Workspace` interface, `Local`, `remote`, `Descriptor` | **Kept, one level down.** It is what the standard tools are written against inside an offering, and the vocabulary of places. `remote` stays as how dax serves workspaces and how a session acts on a served one. The doc is stale: it still says the module does not exist. |
 | mcp-placement.md | `in: workspace` / `in: host` / `url`, `ServerProvider` with `servers.list`/`servers.start`, `--trust-mcp` | **Kept, renamed, one change.** A server the place offers is an extended tool. `in: host` and `url` servers are harness tools. A server the person configures `in: workspace` is a workspace tool, admitted by the person's config and started through the harness view. The change: offered servers from a place the harness did not make need trust, which today they do not (`agent/agent.go:1249`). |
 | instruction-sources-fs.md | agentsmd reading through an `fs.FS`, skills through `agentskill.Source` | **Kept, built.** It is how the context part's instructions are read, through `connect`'s view. agentsmd's `Options.FS` is in v0.0.6, which dax pins and sets (`agent/trust.go:149`). |
-| box-host.md | `dax box serve` relay, `box-host.json`, profiles and units, `box.confine`, `dax/box.{status,down,pull}`, checkouts, `dax:box` | **Split.** The host config is the maker's config, and the source of the made statement. Units are extended tools. `box.confine` becomes the harness's policy over its own made statement, and a remote box keeps it through `dax box host`'s own handshake (decided). The status/down/pull commands are the maker's. Checkouts are `checkout`'s, run by `dax box host` on the far machine, which clones from its kept checkout and never mounts it into a box read-write. The relay **goes**: the offering runs in the container and is reached over ssh stdio. `dax:box` becomes the recorded place statement. |
+| box-host.md | `dax box serve` relay, `box-host.json`, profiles and units, `box.confine`, `dax/box.{status,down,pull}`, checkouts, `dax:box` | **Split.** The host config is the maker's config, and the source of the made statement. Units are extended tools. `box.confine` becomes the harness's policy over its own made statement, and a remote box keeps it through the maker offering `dax box host` serves over ssh (decided). The status/down/pull commands are the maker's. Checkouts are `checkout`'s, run by `dax box host` on the far machine, which clones from its kept checkout and never mounts it into a box read-write. The relay **goes**: the offering runs in the container and is reached over ssh stdio. `dax:box` becomes the recorded place statement. |
 | session-box.md (#283) | process lifetime, daemon, finish and branch-back, clones, overlays, manifest, `--network none`, ecosystems config, `box_fetch`, read roots | **Mostly moves to the maker.** Lifetime goes to `container`. Finish, clones, overlays and the manifest become agentworkspace's `checkout` module. The daemon **goes**. Network, mounts, caches and ecosystems become the made statement, and also the container's `Config`. Read roots become `files` members and the offering's read roots. Ecosystems and the fetch engine move to agentworkspace's `ecosystem` and `fetch`, which serve any place. `box_fetch` stays in dax as a maker operation. Kept boxes **go** (none was ever used). |
 
 ### dax's packages
@@ -893,13 +967,18 @@ means the mechanism survives as it is; "moves" means it changes owner;
      languages;
    - agentworkspace, a new module: `checkout`, with its docker backend
      over `container`, released after the root in its own step (`make release-checkout`);
-   - dax's process boxes on them, `box_fetch` over `fetch` with its
+   - the `Maker` interface in the root and its MCP mapping in
+     `mcpworkspace`, released with the root; `checkout`'s docker
+     package implements it;
+   - dax's process boxes on them, driven through the maker offering in
+     process by the harness's automation, `box_fetch` over `fetch` with its
      fixes, and ingesting through `checkout`. The daemon and the
      local relay go.
 4. **The rest of the box host.**
    - Units: each unit's server is run as stdio MCP through `ExecArgv`,
      so it needs no `ServerProvider`.
-   - The remote host.
+   - The remote host: `dax box host` serving the maker offering over
+     ssh stdio.
    - Then the full primitive container workspace, for programs that
      want it.
    - Optionally, `dax workspace` serving an offering beside the plain
@@ -931,9 +1010,13 @@ Decided by the user:
 - the statement is recorded as an optional `place` member of
   agentsession's env entry, not as a namespaced entry type;
 - the remote docker host moves last, through `dax box host`, which sends
-  its made statement on its own handshake over the person's ssh channel,
-  so a remote box keeps `box.confine` (container-workspace.md, open
-  question 3);
+  its made statement outside the box over the person's ssh channel, so
+  a remote box keeps `box.confine` (container-workspace.md, open
+  question 3). After "all of it as MCP", that channel is the maker
+  offering;
+- all of it is plain MCP behaviour (tools, tasks, resources, facts),
+  with the harness's automation around the tools and offerings: a maker
+  offering outside the place beside the workspace offering inside it;
 - turning a location into a place, and bringing the work back, is
   agentworkspace's `checkout`, a module of its own, not dax's.
 
