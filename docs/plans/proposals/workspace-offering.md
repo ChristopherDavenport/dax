@@ -622,6 +622,11 @@ business as a harness. It becomes its own module in agentworkspace
   In both, the commits come back the same way, as packs. rw isolates
   less than clone: the box's files are live in the person's tree during
   the session, so whatever the person runs there meanwhile reads them.
+  Hook managers such as pre-commit and lefthook install real hooks that
+  run what their config file in the tree says, which no mount covers.
+  In either mode the return's summary lists changes to such files
+  (`.pre-commit-config.yaml`, `lefthook.yml`, `.husky/`) with the others
+  to review.
 - **Return** the work as packs (below), stored as branches in the
   person's repositories, and list what was discarded.
 - **Record** a manifest and hold a lock from the first clone until the
@@ -731,6 +736,18 @@ yet tested on docker, gVisor or Kata, which stage 3's tables do.
   mounted read-only over itself. If one cannot be, rw is refused for
   that project and clone mode is the way.
 - A symlinked `.git` refuses rw, as main's guard does.
+- A submodule that is not checked out has no `.git`, but its gitlink is
+  in the index, so a `git init` there would be read by the person's
+  `git status` in the superproject during the session. Its empty
+  directory is mounted read-only.
+- **What the person's real config points at is read-only too.** A
+  repository's config and hooks can name paths in the tree:
+  `core.hooksPath` (`.husky`, as husky sets it), `include.path` targets,
+  hooks that are symlinks into the tree, and the paths of configured
+  commands. Writing one would plant a hook or an fsmonitor command that
+  the person's next `git commit` or `git status` runs. Each such path is
+  mounted read-only, as main's guard does for `core.hooksPath` and
+  `.husky` (`guard.go:50-51`). Where one cannot be, rw is refused.
 - A folder of many repositories means many mounts. That is untested on
   Kata, and stage 3's tables test it.
 
@@ -738,8 +755,8 @@ yet tested on docker, gVisor or Kata, which stage 3's tables do.
 rename a mount point but allows renaming its parent. So a box could
 `mv sub sub2`, then `git init sub`, and the host would see the box's
 repository where the person's was.
-- Every directory from the project root down to each covered `.git` is
-  its own mount point, so such a rename fails.
+- Every directory from the project root down to each covered or
+  read-only `.git` is its own mount point, so such a rename fails.
 - Before the place starts, `checkout` records each real `.git`
   directory's device and inode, and each `.git` file's content. Before
   any host git runs in a repository, at the return or after, it checks
@@ -755,12 +772,14 @@ repository where the person's was.
 - At the return, after the place is removed so nothing races it,
   `checkout` scans the whole tree again by the same rule, with no depth
   limit. That catches a bare repository too, which `core.worktree` can
-  point anywhere. It moves each new one aside into its state directory,
-  copying without following links where that is another file system,
-  so neither its next walk nor the person's own git opens it.
+  point anywhere. It disables each new one with a single rename of its
+  marker: a `.git` entry gains a suffix, and a bare repository's `HEAD`
+  does, which stops git from recognising it. Nothing is moved whole,
+  since a box could make `src/` or the project root look like a bare
+  repository, and nothing is copied across file systems.
 - The tree is live during the session, so a repository the person made
-  there meanwhile is moved aside too. The summary names each one, where
-  it went, and the command that restores it.
+  there meanwhile is disabled too. The summary names each one and the
+  rename that restores it.
 
 **After the return**, the person's HEAD still names the starting
 commit, and the tree holds the work. `git switch` would refuse to
