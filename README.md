@@ -1049,7 +1049,14 @@ the set's ID with each character outside letters, digits, `_` and `-`
 replaced by `_`, then `__` and the tool's name. The policy asks about it,
 as it asks about an MCP server's tool. To let it run without asking, allow
 it by its exact name in your own `policy`: `"allow": ["acme_lint__check"]`.
-A glob does not allow it, though a deny or ask glob does.
+The policy refuses an allow glob over these names, and that stops the
+session from starting, so allow each tool by its exact name. A deny or ask
+glob over them works. A tool's name, its prefix included, must be 1 to 64
+letters, digits, `_` or `-`, or the session does not start. Set IDs that
+differ only in punctuation, such as `acme/lint` and `acme.lint`, share a
+prefix, so their tools have the same names: an allow of `acme_lint__check`
+covers `check` from either set, and a name that both sets offer stops the
+session from starting.
 
 `--box` does all of that for one project. It starts a box host, `dax
 box serve`: this dax as a child, or the dax on another machine over

@@ -73,7 +73,12 @@ versions may break flags and the config file.
   `acme_lint__check`. The policy asks about it by default, and only your
   own rules decide it, an allow naming it exactly. A session refuses to
   start only when such a name is an extension's, another such set's, or
-  begins `mcp__`; before, any such tool refused the start.
+  begins `mcp__`; before, any such tool refused the start. A program built
+  without the dax-coding extension now gets the standard tools under the
+  prefix `workspace-mcp_standard__` (`workspace-mcp_standard__read` and the
+  rest), where it was refused before; rules on `read`, `bash` and the rest
+  do not cover those names. A tool's name, its prefix included, must be 1
+  to 64 letters, digits, `_` or `-`, or the session does not start.
 
 ## v0.0.75 - 2026-12-13
 
