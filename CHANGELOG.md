@@ -5,6 +5,18 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: background tasks work in boxes and under `--executor`: a
+  `background` call served by `dax execute` becomes an MCP task, so it
+  starts, lists, cancels and delivers its end as in process, and a
+  session finds it again on the connection that started it. A task's
+  output is not yet shown there; `task_output` shows its status message,
+  and the served `background` description says so.
+- Changed: `extension.ToolEnv` gains `Served`, true when the tools are
+  served over the executor wire, and package `tool` gains
+  `WithoutTaskOutput`, the process option a served `background` takes.
+
 ## v0.0.75 - 2026-12-13
 
 - Dependencies: agentconsole v0.0.39. A long session no longer slows
