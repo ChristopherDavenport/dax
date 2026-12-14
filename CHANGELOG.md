@@ -18,6 +18,7 @@ versions may break flags and the config file.
 - Added: a task's output is not shown over the wire yet; `task_output`
   shows its status message, and the served `background` description says
   so (#288).
+- Changed: a background task's message shows its last output line.
 - Changed: `extension.ToolEnv` gains `Served`, true when the tools are
   served over the executor wire, and `NoTasks` with it, true over HTTP,
   where no task is made (#288).
@@ -32,6 +33,12 @@ versions may break flags and the config file.
   directory and reports the output and status its command gave (#289).
 - Fixed: a checkout problem's text, which can carry a box's git stderr,
   is cleaned of terminal escape sequences before the log prints it (#289).
+- Security: unasked git commands (`git status`, `git diff`) and the
+  harness's own git reads now check nested repositories and submodules
+  for config that runs a program (a filter and the like), and ask instead
+  of running it.
+- Changed: `git status` and `git diff` ignore changes inside a submodule's
+  work tree; a moved submodule commit is still a change.
 - Changed: dax's executor is workspace-mcp's offering. `dax execute` and
   its client speak the handshake key `io.github.christopherdavenport.workspace/offering`
   (was `io.github.christopherdavenport.dax/executor`). To upgrade, install
@@ -41,6 +48,8 @@ versions may break flags and the config file.
   binary changes. An older client refuses the new executor with "not a
   dax executor: no …dax/executor capability", and a new client that
   reaches an older `dax execute` is told to upgrade it.
+- Changed: a client of an older dax that connects to a newer box host is
+  told that its dax is older.
 - Changed: `agent.ServedSets` is new: the extensions' tools as tool sets
   for `dax execute` to serve, built over one shared file tool.
 - Changed: the stamp field a coding tool call carries is now `stamp` (was
@@ -50,14 +59,13 @@ versions may break flags and the config file.
 - Changed: package `tool` is now aliases of workspace-mcp's `tools`: each
   name forwards to the library, and no identifier was removed.
   `ConfinablePath` and `ConfinableBash` take the protected names beside
-  the library's own; dax passes `.dax`, its project directory.
+  the library's own; dax passes `.dax`, its project directory. It also
+  adds `StampField`, `LinksUnknown` and `WithOneShot`, which forward to the
+  library.
 - Changed: dax's coding tools are workspace-mcp's standard tools, so
   `dax execute` serves the library's tools.
 - Added: a session may use any workspace-mcp offering (such as `workspace-mcp
   serve`) as its executor.
-- Fixed: the stamp of a standard tool (workspace-mcp's `stamp` field) showed
-  in approvals and in ACP's tool calls; it is taken out for the person.
-  Another tool's `stamp` argument is still shown.
 - Changed: `agent.Unstamped` is now `(*agent.Session).Unstamped`, which takes
   the tool's name too, since the stamp it removes depends on the tool's set.
 - Changed: a tool of a set no extension of the session claims is offered

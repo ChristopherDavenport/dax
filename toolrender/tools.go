@@ -640,7 +640,8 @@ func (r agentRenderer) Answer(c view.Call) (string, bool) {
 const backgroundArg = "background"
 
 // backgroundID is the task id a background start's output names, as
-// internal/taskguide's Started writes it: "… is running as task 3f2a. …".
+// workspace-mcp's tools/taskguide.Started writes it: "… is running as
+// task 3f2a. …".
 var backgroundID = regexp.MustCompile(`is running as task (\S+?)\.(?:\s|$)`)
 
 func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {

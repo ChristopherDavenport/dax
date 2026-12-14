@@ -141,9 +141,13 @@ an `Unreleased` changelog line:
   written to a config file.
 - A bash command is auto-allowed only through the Analyzer's safe
   subset, workspace-mcp's unexported `safeWords` and `readOnlyArgs` (in
-  its `tools` package, a change there being that repository's, under its
-  own test rules); widening either needs a test with the review's exploit
-  strings (ext/coding/exploit_test.go) and a reason.
+  its `tools` package, where the Analyzer and its `Check` live too, a
+  change there being that repository's, under its own test rules).
+  Widening either is tested by the library's `diff_test.go`, which runs
+  the words through real bash, and needs a reason here. ext/coding's
+  exploit tests (`ext/coding/exploit_test.go`) run against the library
+  when dax bumps it, and a widening needs a test with the review's
+  exploit strings there.
 - A secret stays on the machine whose environment holds it, and its
   server runs and is filtered there: a session's `secret_env` server
   is `"in": "host"` alone (refused in validation, `Resolve` and
@@ -162,9 +166,11 @@ an `Unreleased` changelog line:
   `Stat`, `ReadDir`) and its `Exec`; never `os` or `os/exec` on a
   model-supplied path or command, so the tool runs on any workspace. A
   read-modify-write uses `Update`, which holds the lock dax's `write`
-  and `edit` hold. A new file tool, or a new exported `Files` method,
-  gets a case in the confinement test; `workspace.Local`'s own
-  confinement is agentworkspace's, whose tables every backend runs.
+  and `edit` hold. `Files` and its methods are workspace-mcp's
+  `tools.Files`, so a new file tool, or a new exported `Files` method,
+  gets a case in the library's confinement test (`tools/confine_test.go`).
+  `workspace.Local`'s own confinement is agentworkspace's, whose tables
+  every backend runs.
 - A check the policy makes of a call is the tool's facts claim
   (`agenttool.Factual`, set with `agenttool.WithFacts`): the tool says what the call would touch, and the
   policy decides on that and reads no machine itself. The claim
@@ -179,10 +185,12 @@ an `Unreleased` changelog line:
   its allows), and so does a matcher's own subjects. A claim that reads a field of the arguments
   refuses a key that is that field in another case, which the tool's
   decoder would take (workspace-mcp's `tools` `exactKeys`), and the tool refuses
-  it again when it runs. The cross-workspace table in
-  `tool/remote_test.go` runs a new check on `Local`, on a stand-in
-  container, and on that container served over `remote` and through a
-  tunnel.
+  it again when it runs. A check is the library's (`Check`, and the facts
+  claims in `tools`), so a new one is tested there, and its
+  cross-workspace cases are `tools/helpers_test.go`'s `served` and
+  `tunneled`. dax's own `tool/remote_test.go` runs its tools on `Local`,
+  on a stand-in container, and on that container served over `remote`
+  and through a tunnel.
 - Nothing is special: a capability dax ships is an extension built only
   from what package `extension` offers any extension. If dax's own needs
   something more, add it to `extension` for everyone.

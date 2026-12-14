@@ -4,7 +4,7 @@
 // early, and task_cancel stops one, whichever tool started it: a
 // background process, a background sub-agent, an MCP server's tool.
 // None waits for one: a model waits by ending its turn, which the
-// task's end starts again (internal/taskguide).
+// task's end starts again (workspace-mcp's tools/taskguide).
 //
 // A task's end reaches the model by itself, as the late result the
 // session delivers; these tools never deliver it. The session, not this
@@ -59,7 +59,7 @@ const (
 )
 
 // retiredWait is the tool that waited for a task to end, until
-// v0.0.69. Waiting is ending the turn (internal/taskguide).
+// v0.0.69. Waiting is ending the turn (workspace-mcp's tools/taskguide).
 const retiredWait = "task_wait"
 
 // names are the task tools, in the order they are offered.
