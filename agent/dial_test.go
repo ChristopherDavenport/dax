@@ -690,6 +690,49 @@ func TestASessionWithAnExecutorRefuses(t *testing.T) {
 	}
 }
 
+// An executor serving a tool set at another version than the session
+// runs is refused, and the refusal names both versions: the coding set
+// is workspace-mcp's standard set, at the version dax was built for.
+func TestAnExecutorsSetAtAnotherVersionIsRefused(t *testing.T) {
+	ctx := context.Background()
+	ws, err := workspace.NewLocal(t.TempDir(), tool.DefaultEnv(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.Close() })
+	at2 := func(e toolset.Env) (toolset.Set, error) {
+		set, err := toolset.Standard()(e)
+		set.Version = "2"
+		return set, err
+	}
+	srv, err := offer.NewServer(offer.ServeOptions{Name: "workspace-mcp", Version: "test", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"}, Processes: true},
+		toolset.Env{Workspace: ws}, at2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ss.Close() })
+	ex, err := connectExecutor(ctx, dialOnce(ct), connect.ConnectOptions{Name: "dax", Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ex.Close() })
+	_, err = New(ctx, remoteOptions(t, &scripted{}, ex))
+	if err == nil {
+		t.Fatal("a session ran against an executor serving the standard set at version 2")
+	}
+	for _, want := range []string{"workspace-mcp/standard", "version 2", "version 1", "dax-coding"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to name %q", err, want)
+		}
+	}
+}
+
 // DialExecutor starts the executor with this machine's environment
 // less its credentials: the model's key, by the variable it came from
 // though its name does not look like a credential's, never reaches the

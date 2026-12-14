@@ -339,10 +339,18 @@ func (keepOpen) Close() error { return nil }
 func (e *Executor) runs(exts []extension.Extension) error {
 	served := e.r.Sets()
 	for _, x := range exts {
-		if x.Tools != nil && !slices.ContainsFunc(served, func(s handshake.SetID) bool { return s.ID == setID(x.Name) }) {
-			name, version := e.Server()
-			return fmt.Errorf("the executor (%s %s) does not run %s", name, version, x.Name)
+		if x.Tools == nil {
+			continue
 		}
+		id, version := setID(x.Name), setVersionOf(x.Name)
+		if slices.ContainsFunc(served, func(s handshake.SetID) bool { return s.ID == id && s.Version == version }) {
+			continue
+		}
+		name, ver := e.Server()
+		if i := slices.IndexFunc(served, func(s handshake.SetID) bool { return s.ID == id }); i >= 0 {
+			return fmt.Errorf("the executor (%s %s) serves %s at version %s, and this dax runs %s at version %s", name, ver, id, served[i].Version, x.Name, version)
+		}
+		return fmt.Errorf("the executor (%s %s) does not run %s", name, ver, x.Name)
 	}
 	return nil
 }

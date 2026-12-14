@@ -17,9 +17,6 @@ import (
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
-// setVersion is the version of every set dax's extensions are.
-const setVersion = "1"
-
 // setID is the ID of the tool set an extension's tools are. dax-coding's
 // is the standard set's ID, since its tools are the standard tools; any
 // other extension's is "dax/" and its name.
@@ -28,6 +25,16 @@ func setID(ext string) string {
 		return toolset.StandardID
 	}
 	return "dax/" + ext
+}
+
+// setVersionOf is the version of the tool set an extension's tools are:
+// the standard set's for dax-coding, whose revision workspace-mcp names,
+// and "1" for every other extension's set.
+func setVersionOf(ext string) string {
+	if ext == codingExtension {
+		return toolset.StandardVersion
+	}
+	return "1"
 }
 
 // sessionTools are the parts of a tool environment a session owns and
@@ -99,7 +106,7 @@ func setOf(e extension.Extension, t sessionTools, env toolset.Env) toolset.Set {
 	}
 	return toolset.Set{
 		ID:       setID(e.Name),
-		Version:  setVersion,
+		Version:  setVersionOf(e.Name),
 		Tools:    e.Tools(te),
 		ReadOnly: slices.Clone(e.ReadOnly),
 	}

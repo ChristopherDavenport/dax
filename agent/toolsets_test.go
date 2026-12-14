@@ -48,14 +48,15 @@ func TestToolSetsBuildTheirToolsOverTheLibrarysEnv(t *testing.T) {
 		t.Fatalf("got %d builders, want 2: only the extensions with Tools", len(builders))
 	}
 	for _, tc := range []struct {
-		name     string
-		builder  int
-		env      toolset.Env
-		wantID   string
-		readOnly []string
+		name        string
+		builder     int
+		env         toolset.Env
+		wantID      string
+		wantVersion string
+		readOnly    []string
 	}{
-		{"coding, in process", 0, toolset.Env{MaxReadBytes: 1024}, toolset.StandardID, []string{"read"}},
-		{"program, served", 1, toolset.Env{Served: true, NoTasks: true, MaxReadBytes: 2048}, "dax/program", nil},
+		{"coding, in process", 0, toolset.Env{MaxReadBytes: 1024}, toolset.StandardID, toolset.StandardVersion, []string{"read"}},
+		{"program, served", 1, toolset.Env{Served: true, NoTasks: true, MaxReadBytes: 2048}, "dax/program", "1", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got = nil
@@ -63,8 +64,8 @@ func TestToolSetsBuildTheirToolsOverTheLibrarysEnv(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if set.ID != tc.wantID || set.Version != setVersion {
-				t.Errorf("set = %q %q, want %q %q", set.ID, set.Version, tc.wantID, setVersion)
+			if set.ID != tc.wantID || set.Version != tc.wantVersion {
+				t.Errorf("set = %q %q, want %q %q", set.ID, set.Version, tc.wantID, tc.wantVersion)
 			}
 			if !slices.Equal(set.ReadOnly, tc.readOnly) {
 				t.Errorf("read-only = %v, want %v", set.ReadOnly, tc.readOnly)
