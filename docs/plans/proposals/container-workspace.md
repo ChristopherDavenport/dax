@@ -431,8 +431,9 @@ into stages 0 to 2.
    rule that host git never runs over a directory a place could write
    (workspace-offering.md).
 3. **The remote docker host.** The session reaches the offering the same
-   way there, over ssh stdio with no listener. What is open is who makes
-   the container on that host and keeps its checkouts.
+   way there, over ssh stdio with no listener. The question was who
+   makes the container on that host and keeps its checkouts. It is
+   decided below.
    - A small far-side command, `dax box host`, built on `container`
      and `checkout`. It serves the maker offering over ssh stdio. Under
      the person's forced command it dispatches on

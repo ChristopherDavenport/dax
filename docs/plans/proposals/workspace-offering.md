@@ -969,17 +969,28 @@ means the mechanism survives as it is; "moves" means it changes owner;
        status` drops its git fields for every box, and `dax box pull`
        is refused. They come back as the maker's `status` and the
        return as packs.
+     - One host git call remains: the guard's own computation runs
+       `git submodule status --recursive` and `git config` in the
+       project (`internal/box/box.go:399`, `guard.go:149, 185`), today
+       under `box.confine: workspace` and at every start if the guard
+       becomes the default. Those calls run with `core.fsmonitor`,
+       hooks and filters turned off.
      - The release note says to delete existing checkouts and clone
-       them again, since their config may hold a planted command. The
+       them again, and to check `.git/config` and hooks in any project
+       that was boxed, since either may hold a planted command. The
        session history holds no box config, so no real use is lost;
    - **main's local box**, for the user to decide. Its default is
      `files: rw` with the real `.git`, guarded only under
      `box.confine: workspace` (`host.go:428`, `config.go:2032`). So a
      box can plant config that host git runs later: the person's own
-     `git status` at least. Recommended: the guard on by default, and
-     an unguarded read-write box refused. The cost: a guarded box
-     cannot commit (`internal/box/box.go:414`), and a nested `git init`
-     stays possible. #283's clone mode is the real answer;
+     `git status` at least. Recommended: the guard on by default. The
+     guard does nothing for a project that is not a repository
+     (`guard.go:31-34`), such as a folder of sibling repositories, whose
+     repositories' `.git` stay writable. Refusing such a box would
+     refuse that layout, so it starts with a warning that names the
+     risk instead. The cost: a guarded box cannot commit
+     (`internal/box/box.go:414`), and a nested `git init` stays
+     possible. #283's clone mode is the real answer;
    - main's box gateway (container-workspace.md, stage 0);
    - background tasks over the executor wire. The pinned agenttool
      already has the hooks: `mcpserver.AddTasks`, and `mcpclient`'s
@@ -1104,8 +1115,10 @@ Decided by the user:
 Open, for the user (round 8 of the review):
 1. **Main's local box** defaults to `files: rw` with the real `.git`,
    guarded only under `box.confine: workspace`. Recommended for stage
-   0: the guard on by default, and an unguarded read-write box refused.
-   The cost: a guarded box cannot commit, and a nested `git init` stays
+   0: the guard on by default. A project that is not a repository, such
+   as a folder of sibling repositories, cannot be guarded, so it starts
+   with a warning that names the risk rather than being refused. The
+   cost: a guarded box cannot commit, and a nested `git init` stays
    possible.
 2. **`files: rw` after the move.** Recommended: it goes, and clone mode
    is the only mode. Even guarded, the box writes the person's tree,
