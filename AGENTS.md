@@ -81,8 +81,9 @@ package's shape.
   and the session's one rewrite hook.
 - `toolrender`: the terminal client's renderers of dax's tool calls,
   from the record alone.
-- `internal/executor`: the execution plane: `InProcess`, `Set`, the
-  MCP server `dax execute` serves, and `Remote`, its client.
+- The execution plane is workspace-mcp's: `offer`, the MCP server
+  `dax execute` serves, and `connect`, its client (`agent/executor.go`,
+  `agent.Executor`). dax's tool sets for them are `agent/toolsets.go`.
 - `internal/box`: a project's box over docker, the box host and its
   relay (`docs/plans/proposals/box-host.md`).
 - `internal/config`: the JSON config layers, validation, `Resolve`.

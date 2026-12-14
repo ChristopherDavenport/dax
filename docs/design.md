@@ -30,7 +30,7 @@ makes no difference to the turn.
 | Plane | What it does | What the turn sees | In process | Elsewhere |
 |---|---|---|---|---|
 | AI | inference | `openresponses.Streamer` | Ollama on this host | any provider, any host |
-| Execution | acts on files, processes and the world, through the tools | the executor (`internal/executor`): the extensions' tools, their facts and their calls, over a `workspace.Workspace` | `executor.InProcess` over `workspace.Local` | `dax execute` in a container or on a host: the same tools served over stdio MCP (`executor.NewServer`), their facts, replay claims and stamps made there, reached by `--executor` (`executor.Remote`); or the tools here over a workspace served elsewhere, `dax workspace` (agentworkspace's `remote`), reached by `--workspace` |
+| Execution | acts on files, processes and the world, through the tools | the executor (workspace-mcp's `offer` and `connect`, with dax's tool sets from `agent/toolsets.go`): the extensions' tools, their facts and their calls, over a `workspace.Workspace` | `connect.InProcess` over `workspace.Local` | `dax execute` in a container or on a host: the same tools served over stdio MCP (`offer.NewServer`), their facts, replay claims and stamps made there, reached by `--executor` (`connect.Remote`); or the tools here over a workspace served elsewhere, `dax workspace` (agentworkspace's `remote`), reached by `--workspace` |
 | Human or autonomous | prompts, steers, answers permissions and questions | agentturn's control contract (`agentturn.Control`), which the session implements over the kit's (`agentkit.Control`); a view follows the record and the events and sends intents (agentconsole) | the REPL, `-p` (`agent.Drive`), the terminal client | a front over a wire (`agentturn/front/control`, beside `front/a2a`), or a controller that answers by rule |
 | The record | what the planes agree happened | `agentsession.Store` | the local content-addressed store | a store over the wire (agentsession RFC 0003) |
 
@@ -124,7 +124,7 @@ Where dax does not keep to this yet, and what each needs:
   run start it sees after a prompt as that prompt's, so a prompt refused
   in the instant another view's run starts is reported as taken.
 - The execution plane: `dax execute` serves the tools over stdio MCP
-  and `--executor` (`agent.Options.Executor`, `executor.Remote`) runs a
+  and `--executor` (`agent.Options.Executor`, `connect.Remote`) runs a
   session's tools there, reading the project's files (AGENTS.md,
   `.dax/skills`, `.dax/config.json`) through it, and starts the MCP
   servers in it; the project's files are read one request per stat,
@@ -160,7 +160,7 @@ Where dax does not keep to this yet, and what each needs:
 | The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the mount, the A2A token, the card, a session per conversation, the conversations kept on disk under a lock; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
 | Tool contract, MCP client, the facts claim | `agenttool` | `tool`: dax-coding's read, write, edit, glob, grep, ls, bash, each making the facts claim (`agenttool.Factual`), and `Files`, the tools' view of a workspace; `facts/factspolicy`: the policy's subjects and the rewrite hook from those claims |
 | Where the tools act | `agentworkspace`: the `Workspace` interface, `Starter`, and `Local`, this machine's directory | the session's workspace (`Options.Workspace`, or a `Local` over `Dir`); MCP stdio servers started in it through `Start` |
-| Where the tools run | dax | `internal/executor`: the `Executor` the session runs the extensions' tools through, `InProcess`, `Set`, the tools bound as the kit's, with each model response's facts read together for its decisions, `NewServer`, the tools served over MCP by `dax execute` (`execute.go`), and `Remote`, the client a session started with `--executor` runs them through (`agent.Executor`) |
+| Where the tools run | workspace-mcp (`toolset`, `connect`, `offer`, `internal/bind`); dax | `agent/executor.go`: `agent.Executor`, the client a session started with `--executor` runs the extensions' tools through (`connect.Remote`), with each model response's facts read together for its decisions; `agent/toolsets.go`: the extensions' tool sets, built in process (`connect.InProcess`) or served by `dax execute` (`execute.go`, `offer.NewServer`, `ServedSets`) |
 | Allow, ask, deny | `agentpolicy` | `policy` merges one source per extension with the user's and the project's; dax-coding's rules, matchers and the bash splitter's use are in `ext/coding` |
 | The session record | `agentsession` | `Options.Store` or the store at `Root`, `dax sessions list`, `dax sessions verify`, `--resume`, `dax sessions gc`; or `Options.Recorder`, a recorder an evaluation runner opened (`agent/eval.go`: `HeaderOf`, `SessionOptionsOf` and `Build` for agenteval's `Runner`, a header that is not dax's refused before anything is written) |
 | AGENTS.md | `agentsmd` | the session: the chain's extent, reading it through the workspace, screening and budget |
@@ -861,17 +861,17 @@ guards it, as agenttool's contract asks.
 An extension's `Tools` are execution; the tools its `Kit` adds
 (memory, task and fork, skill) are control and run where the
 session does. The session runs the execution through an executor
-(`internal/executor`): today `InProcess`, every extension's `Tools`
+(`agent/executor.go`, over workspace-mcp's `connect`): today `connect.InProcess`, every extension's `Tools`
 built once over the `ToolEnv`, and later one served from a sandbox.
 `dax execute` serves the same tools, built the same way over a
-`workspace.Local` where it runs, through `executor.NewServer`: the
+`workspace.Local` where it runs, through workspace-mcp's `offer.NewServer`: the
 tools themselves go to agenttool's mcpserver, so their facts and
 replay claims are answered and bash's and the file tools' stamps are
 made and checked in that process, under its key, and a stamp made
 elsewhere is refused. What MCP cannot carry (the descriptor, the
 extensions, the in-process order, each tool's extension, `ReadOnly`
 and strictness) is in the experimental capability
-`io.github.christopherdavenport.dax/executor`. Each session's tools
+`io.github.christopherdavenport.workspace/offering` (workspace-mcp's `handshake.Key`; a server that offers only the older dax key, `handshake.OldKey`, is refused with `ErrOldExecutor`). Each session's tools
 are built for it when it initializes, on an MCP server of its own, at
 the read limit the session asks for under the same key in its own
 capabilities (its `max_read_bytes`), capped at the executor's
@@ -879,7 +879,7 @@ capabilities (its `max_read_bytes`), capped at the executor's
 shares the workspace and the `tool.Files` whose lock its writes take,
 and its tools are closed when it ends. It reads no config and runs no
 policy; the pipe that started it is its one client. A
-session reaches it through `executor.Remote` (`agent.DialExecutor`,
+session reaches it through `connect.Remote` (`agent.DialExecutor`,
 `--executor`), which takes the claims (mcpclient's `WithClaims`) and
 refuses a server that would not give them: one without the facts
 method or the capability, of another version, listing a tool the
@@ -923,7 +923,7 @@ closes it.
 
 `dax execute` can also start a process for its session, one that
 outlives a call, with pipes to it, as a `workspace.Starter` does
-(`internal/executor/process.go`, over agentworkspace's
+(workspace-mcp's `offer` and `connect` process methods, over agentworkspace's
 `mcpworkspace`: `Processes` in the executor, `Start` in the session):
 custom JSON-RPC methods (`agentworkspace/process.start`, `.write`,
 `.read`, `.closeStdin`, `.signal`, `.wait`, `.close`), not tools, so no client of the executor is offered
@@ -940,7 +940,7 @@ most 1 MiB, a read's reply at most 64 KiB, a read waits for output (a
 long poll), and standard error held unread is bounded and past the
 bound dropped. A session's processes end with its connection, and all
 of them at a signal to `dax execute` (`ServeOptions.Done`), before the
-session's close waits on a read in flight. `executor.Remote.Start` is
+session's close waits on a read in flight. `connect.Remote.Start` is
 their client: standard input is ordered write requests, standard
 output read requests, and standard error is read in the background
 into the start's stream. An executor without `start` is refused as

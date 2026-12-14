@@ -1144,7 +1144,7 @@ stamp made anywhere else is refused, and a file tool's path that
 became a link since the decision is caught where the file is. What MCP has no field for
 crosses beside the tools: agenttool's `_meta` (facts and replay claims,
 sequential, barrier, resource), its `execution/facts` method, and the
-experimental capability `io.github.christopherdavenport.dax/executor`
+experimental capability `io.github.christopherdavenport.workspace/offering`
 with the descriptor, the extensions, each tool in order with its
 extension, read-only, facts and strict, and where its files are read. A
 running command's output arrives as progress, and a tool's question

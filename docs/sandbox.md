@@ -299,7 +299,7 @@ What the box is made with:
 | `--network <box>-net` | the box's own internal network, with no route out; its sidecar is the only other thing on it (see [The box's internet](#the-boxs-internet)) |
 | `-e HTTP_PROXY=…`, `HTTPS_PROXY`, lower case too | the sidecar's proxy, at a fixed address on that network; `NO_PROXY` is localhost |
 | `-v DIR:DIR`, `-w DIR` | the project at its own path, the one mount you can write |
-| `-v <the box host's dax>:/usr/local/bin/dax:ro` | the box host's dax, so the executor is its version |
+| `-v <the box host's dax>:/usr/local/bin/dax:ro` | the box host's dax, so the executor (workspace-mcp's `offer`, served by `dax execute`) is its version |
 
 The container's own process is `sleep infinity`; the tools run in the
 `dax execute` each session's `docker exec` starts. A workspace unit
