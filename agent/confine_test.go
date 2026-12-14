@@ -389,3 +389,41 @@ func TestTheConfinerClaimsOnlyConnectedUnits(t *testing.T) {
 		t.Errorf("files claimed though no server of it was connected: %+v", c.units)
 	}
 }
+
+// The names dax keeps off the confinement: ext/coding's protectedPaths
+// (the policy asks about a write to them in acceptEdits mode), which the
+// package keeps unexported, so the list is repeated here, and dax's own
+// project file and environment file. A name added there belongs here too.
+var confinerProtected = []string{
+	".git", ".dax", ".github", ".circleci", ".husky", ".vscode", ".idea", ".gitlab-ci.yml", ".pre-commit-config.yaml",
+	".dax/config.json", ".env",
+}
+
+// Under box.confine workspace, a write to one of dax's protected paths,
+// or a bash command writing it, is not claimed as confined: it asks as it
+// does without the box, while a write to an ordinary file is allowed.
+// The bash commands are tee and cp, which the analyzer reads whole; a
+// redirect (echo x > path) is never claimed, since the analyzer cannot
+// read it, so it would test nothing.
+func TestTheConfinerLeavesDaxsProtectedPathsToThePolicy(t *testing.T) {
+	s := confineSession(t, confineBoxJSON, config.ConfineWorkspace, nil)
+	if got := would(t, s, "", "write", `{"path":"src/a.go","content":"x"}`); got != allow {
+		t.Fatalf("a write to an ordinary file is %v, want allow: the workspace is not claimed", got)
+	}
+	if got := would(t, s, "", "bash", bashArgs("tee src/b.go")); got != allow {
+		t.Fatalf("tee to an ordinary file is %v, want allow: bash is claimed for it", got)
+	}
+	for _, p := range confinerProtected {
+		for _, name := range []string{p, p + "/x"} {
+			for _, c := range []struct{ tool, args string }{
+				{"write", `{"path":"` + name + `","content":"x"}`},
+				{"bash", bashArgs("tee " + name)},
+				{"bash", bashArgs("cp src/a.go " + name)},
+			} {
+				if got := would(t, s, "", c.tool, c.args); got != ask {
+					t.Errorf("%s to %s: %v, want ask as without box.confine", c.tool, name, got)
+				}
+			}
+		}
+	}
+}
