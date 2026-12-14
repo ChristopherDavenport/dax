@@ -11,6 +11,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1656,7 +1657,7 @@ func envOf(x connect.Executor, vcs func() *agentsession.VCS, p workspace.Place) 
 		if vcs != nil {
 			e.VCS = vcs()
 		}
-		raw, err := json.Marshal(p)
+		raw, err := canonicalPlace(p)
 		if err != nil {
 			return nil, fmt.Errorf("the place statement: %w", err)
 		}
@@ -1667,6 +1668,31 @@ func envOf(x connect.Executor, vcs func() *agentsession.VCS, p workspace.Place) 
 		}
 		return e, nil
 	}
+}
+
+// canonicalPlace is the place statement p as the store hands it back:
+// its keys sorted, as encoding/json sorts a map's, its numbers as they
+// were and no HTML escaping. agentsession's env entry compares its place
+// as written, so a resume's entry is the recorded one only when both are
+// written this way; a struct's field order is not the store's.
+func canonicalPlace(p workspace.Place) (json.RawMessage, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // New starts a fresh session.
