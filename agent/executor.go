@@ -168,17 +168,28 @@ func launcherEnv(base []string, o ExecutorOptions) ([]string, error) {
 	}), nil
 }
 
+// executorWarning is a line the library warns of, as dax says it. A
+// read-ceiling cap names the server's ceiling, which for dax execute is
+// its flag, so dax names the flag. A reconnect that reached another
+// executor (connect.ErrChanged) cannot be resumed in this session, so
+// dax says to restart and resume. Any other line is said as it is; in
+// particular the changed ceiling in a reconnect refusal gets no flag.
+func executorWarning(line string) string {
+	if strings.Contains(line, "raise the server's read ceiling to") {
+		line += " (for dax execute, its read ceiling is --max-read-bytes)"
+	}
+	if strings.HasPrefix(line, connect.ErrChanged.Error()) {
+		line += "; restart dax and resume it (--resume)"
+	}
+	return line
+}
+
 // connectExecutor connects to an executor over what dial makes, and
 // again when the connection is lost: a reconnection, and an executor
 // refused on one, are dax's warnings.
 func connectExecutor(ctx context.Context, dial connect.Dialer, o connect.ConnectOptions) (*Executor, error) {
-	// The library's read-ceiling warnings name the server's ceiling; for
-	// dax execute that ceiling is its flag, which dax names here.
 	o.Warn = func(line string) {
-		if strings.Contains(line, "the server's read ceiling") {
-			line += " (for dax execute, its read ceiling is --max-read-bytes)"
-		}
-		fmt.Fprintf(warnings{}, "dax: %s\n", line)
+		fmt.Fprintf(warnings{}, "dax: %s\n", executorWarning(line))
 	}
 	r, err := connect.Dial(ctx, dial, o)
 	if err != nil {

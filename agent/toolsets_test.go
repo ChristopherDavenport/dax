@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ChristopherDavenport/agenttool"
@@ -112,5 +113,31 @@ func TestServedSetsBuildAtTheSessionsLimit(t *testing.T) {
 	}
 	if _, err := builders[0](toolset.Env{MaxReadBytes: 4096}); err == nil {
 		t.Error("a builder whose session's extensions fail gave a set")
+	}
+}
+
+// Two extensions of one name fail the sets before any set is built,
+// whether or not both have tools: a set is named for its extension.
+func TestTwoExtensionsOfOneNameFailTheSets(t *testing.T) {
+	rec := func(extension.ToolEnv) []agenttool.Tool { return nil }
+	for _, tc := range []struct {
+		name string
+		exts []extension.Extension
+		want string // "" when the sets build
+	}{
+		{"two with tools", []extension.Extension{{Name: "program", Tools: rec}, {Name: "program", Tools: rec}}, "two extensions named program"},
+		{"one with tools, one without", []extension.Extension{{Name: "program", Tools: rec}, {Name: "program"}}, "two extensions named program"},
+		{"distinct names", []extension.Extension{{Name: "a", Tools: rec}, {Name: "b", Tools: rec}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			list := func(int64) ([]extension.Extension, error) { return tc.exts, nil }
+			_, err := ServedSets(list, tool.NewFiles(localWorkspace(t, t.TempDir())))
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatalf("err = %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

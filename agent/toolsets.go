@@ -59,6 +59,21 @@ func inProcess(exts []extension.Extension, ws workspace.Workspace, maxRead int64
 	return connect.InProcess(toolset.Env{Workspace: ws, MaxReadBytes: maxRead}, builders...)
 }
 
+// distinctNames is an error naming the first extension in list whose
+// name an earlier one has. A set is named for its extension, so two
+// extensions of one name would be two sets of one ID, which an offering
+// may not name twice.
+func distinctNames(list []extension.Extension) error {
+	seen := map[string]bool{}
+	for _, e := range list {
+		if seen[e.Name] {
+			return fmt.Errorf("two extensions named %s", e.Name)
+		}
+		seen[e.Name] = true
+	}
+	return nil
+}
+
 // toolSets are the builders of the extensions with Tools in exts, one
 // for each, in order. A session's sets are built over the environment
 // the library gives: its workspace, its read limit and whether it is
@@ -68,6 +83,9 @@ func inProcess(exts []extension.Extension, ws workspace.Workspace, maxRead int64
 func toolSets(exts func(maxRead int64) ([]extension.Extension, error), t sessionTools) ([]toolset.Builder, error) {
 	list, err := exts(tool.DefaultMaxRead)
 	if err != nil {
+		return nil, err
+	}
+	if err := distinctNames(list); err != nil {
 		return nil, err
 	}
 	var out []toolset.Builder
@@ -116,7 +134,8 @@ func setOf(e extension.Extension, t sessionTools, env toolset.Env) toolset.Set {
 // execute` serves: exts builds the extensions at a session's read limit,
 // and files is the one tool.Files every served session shares, so their
 // writes share one lock. The served sets have no hooks to the session
-// (toolSets), and the caller serves them with Served set.
+// (toolSets), and the caller serves them with Served set. It is exported
+// for package dax's execute (execute.go), which serves them.
 func ServedSets(exts func(maxRead int64) ([]extension.Extension, error), files *tool.Files) ([]toolset.Builder, error) {
 	return toolSets(exts, sessionTools{files: files})
 }
