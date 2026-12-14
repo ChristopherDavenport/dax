@@ -9,26 +9,37 @@ import (
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/facts/factspolicy"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
 // boundMatchers are sessionMatchers as a session builds them now: over
-// the executor's adapters of dax-coding's tools (executor.InProcess,
-// executor.Bind), whose claims the executor answers.
+// the executor's binding of dax-coding's tools as the standard tool set
+// (connect.InProcess, connect.Bind), whose claims the executor answers.
 func boundMatchers(t testing.TB, dir string) map[string]agentpolicy.ToolMatcher {
 	t.Helper()
 	ws, files := local(t, dir)
 	e := New(0)
-	x, err := executor.InProcess([]extension.Extension{e}, extension.ToolEnv{Workspace: ws, Files: files})
+	// The set is e's tools built over the session's files, under the
+	// standard set's ID, which is how the session names dax-coding's.
+	coding := func(env toolset.Env) (toolset.Set, error) {
+		return toolset.Set{
+			ID:       toolset.StandardID,
+			Version:  "1",
+			Tools:    e.Tools(extension.ToolEnv{Workspace: env.Workspace, Files: files, MaxReadBytes: env.MaxReadBytes}),
+			ReadOnly: slices.Clone(e.ReadOnly),
+		}, nil
+	}
+	x, err := connect.InProcess(toolset.Env{Workspace: ws}, coding)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { x.Close() })
-	set, err := executor.Bind(context.Background(), x)
+	set, err := connect.Bind(context.Background(), x)
 	if err != nil {
 		t.Fatal(err)
 	}

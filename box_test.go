@@ -22,7 +22,8 @@ import (
 	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/cmdline"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/executor"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
 
 // boxDocker answers docker by its first argument, each answer once and
@@ -650,7 +651,7 @@ func TestBoxServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	init := func(box string) string {
-		return `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + executor.CapabilityKey + `":{"maxReadBytes":1024` + box + `}}}}}` + "\n"
+		return `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + handshake.Key + `":{"maxReadBytes":1024` + box + `}}}}}` + "\n"
 	}
 	p := program{name: "dax", version: "test"}
 	for _, tc := range []struct {
@@ -786,7 +787,7 @@ func TestBoxServeRelaysARealSession(t *testing.T) {
 			dial := func(context.Context) (sdk.Transport, error) {
 				return &sdk.IOTransport{Reader: toSession, Writer: fromSession}, nil
 			}
-			r, err := executor.Dial(ctx, dial, executor.ConnectOptions{Name: "dax", Version: "test", Box: tc.box})
+			r, err := connect.Dial(ctx, dial, connect.ConnectOptions{Name: "dax", Version: "test", Box: tc.box})
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), strings.ReplaceAll(tc.err, `\"`, `"`)) {
 					t.Fatalf("Dial error = %v, want the box host's reason %q", err, tc.err)
@@ -894,7 +895,7 @@ func TestBoxServeUnit(t *testing.T) {
 	}
 	// The unit's container is made on its first start (boxDocker answers
 	// its ps from the run the box host gave).
-	io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"`+executor.CapabilityKey+`":{"box":{}}}}}}`+"\n")
+	io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"`+handshake.Key+`":{"box":{}}}}}}`+"\n")
 	// The fake executor answers the initialize when its input ends; the
 	// box host's own answers come first.
 	io.WriteString(inW, `{"jsonrpc":"2.0","id":5,"method":"agentworkspace/servers.list","params":{}}`+"\n")

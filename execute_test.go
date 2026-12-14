@@ -25,8 +25,9 @@ import (
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/facts/factspolicy"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
 
 // executeRoot is set in the environment of the test binary run as
@@ -147,7 +148,7 @@ func TestExecuteServesTheToolsOverStdio(t *testing.T) {
 		return res.Output.String(), err
 	}
 
-	raw, _ := json.Marshal(r.Session().InitializeResult().Capabilities.Experimental[executor.CapabilityKey])
+	raw, _ := json.Marshal(r.Session().InitializeResult().Capabilities.Experimental[handshake.Key])
 	var c struct {
 		Descriptor struct{ Kind, Ref, Root, Instance string }
 		Project    string
@@ -281,9 +282,9 @@ func TestExecuteServesOverHTTP(t *testing.T) {
 		t.Fatalf("where it serves: %q", line)
 	}
 	go io.Copy(io.Discard, lines)
-	dial := func() *executor.Remote {
+	dial := func() *connect.Remote {
 		t.Helper()
-		r, err := executor.Connect(ctx, executor.HTTPTransport(url), executor.ConnectOptions{Name: "dax", Version: "test"})
+		r, err := connect.Connect(ctx, connect.HTTPTransport(url), connect.ConnectOptions{Name: "dax", Version: "test"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -295,7 +296,7 @@ func TestExecuteServesOverHTTP(t *testing.T) {
 	if d := a.Descriptor(); d.Kind != workspace.KindContainer || d.Ref != testImage {
 		t.Errorf("descriptor %+v", d)
 	}
-	res, err := b.Call(ctx, executor.Call{Tool: "read", Call: agenttool.Call{ID: "r", Args: json.RawMessage(`{"path":"notes.txt"}`)}})
+	res, err := b.Call(ctx, connect.Call{Tool: "read", Call: agenttool.Call{ID: "r", Args: json.RawMessage(`{"path":"notes.txt"}`)}})
 	if err != nil || !strings.Contains(res.Output.String(), "notes") {
 		t.Errorf("read through the second session: %q, %v", res.Output.String(), err)
 	}
@@ -386,7 +387,7 @@ func TestExecuteEndsItsProcessesAtASignal(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	r, err := executor.Connect(ctx, &sdk.IOTransport{Reader: stdout, Writer: stdin}, executor.ConnectOptions{Name: "dax", Version: "test"})
+	r, err := connect.Connect(ctx, &sdk.IOTransport{Reader: stdout, Writer: stdin}, connect.ConnectOptions{Name: "dax", Version: "test"})
 	if err != nil {
 		cmd.Process.Kill()
 		cmd.Wait()
