@@ -1624,7 +1624,7 @@ func newHeader(o Options, root string, extra map[string]json.RawMessage) agentse
 // asked for, and the vcs is then the one of the checkout holding the
 // root, read with them.
 func (s *Session) envOption() session.Option {
-	base := envOf(s.x, s.snap.vcs)
+	base := envOf(s.x, s.snap.vcs, s.place)
 	return session.WithEnv(func(ctx context.Context) (*agentsession.EnvEntry, error) {
 		e, err := base(ctx)
 		if err != nil || e == nil {
@@ -1641,8 +1641,11 @@ func (s *Session) envOption() session.Option {
 }
 
 // envOf is the environment entry of the workspace x's tools act in,
-// with vcs's answer as its vcs when vcs is set.
-func envOf(x connect.Executor, vcs func() *agentsession.VCS) func(context.Context) (*agentsession.EnvEntry, error) {
+// with vcs's answer as its vcs when vcs is set, and the session's place
+// statement p as its place when p says anything (agentsession's place
+// member, which a substitution does not compare). p is the statement
+// sessionPlace computed when the session opened.
+func envOf(x connect.Executor, vcs func() *agentsession.VCS, p workspace.Place) func(context.Context) (*agentsession.EnvEntry, error) {
 	return func(context.Context) (*agentsession.EnvEntry, error) {
 		d := x.Descriptor()
 		e := agentsession.NewEnvEntry(d.Root)
@@ -1652,6 +1655,15 @@ func envOf(x connect.Executor, vcs func() *agentsession.VCS) func(context.Contex
 		w.Host, w.Instance = d.Host, d.Instance
 		if vcs != nil {
 			e.VCS = vcs()
+		}
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return nil, fmt.Errorf("the place statement: %w", err)
+		}
+		if string(raw) != "{}" {
+			if err := e.SetPlace(raw); err != nil {
+				return nil, fmt.Errorf("the place statement: %w", err)
+			}
 		}
 		return e, nil
 	}

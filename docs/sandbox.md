@@ -277,9 +277,12 @@ leave the box host; the box host knows only those.
 The box host tells the session what it resolved, in its answer to the
 handshake: the profile and each unit's envelope (its image, runtime,
 files, internet and hosts, and its secrets' names). The session's
-header records the same (`dax:box`), so a session file says what each
-unit could reach; dax writes no secret's value in it, and a server's
-own output is redacted of its values (above). The executor's line
+environment entry records the workspace's place statement, which says
+what the box's workspace may reach (its isolation, network and files);
+the header keeps no copy of the envelopes. dax writes no secret's value
+in a session file, and a server's own output is redacted of its values
+(above). A session recorded before this change still carries the
+envelopes in its header, as `dax:box`. The executor's line
 at the start names the profile and the units:
 
 ```
@@ -434,8 +437,9 @@ commits origin/main does not; left as it is`): a session's work is
 never discarded. Git runs on the box host, not in the box, with that
 user's own credentials (its git config, ssh agent or credential
 helper), and never prompts; the box's internet does not come into it.
-The record's `dax:box` header and the executor line name the
-repository, the ref and the head the session started on.
+The box host's answer names the repository, the ref and the head the
+session started on; the record keeps none of the answer, though a
+session recorded before the header lost `dax:box` names them there.
 
 #### Status, removing and taking work back
 

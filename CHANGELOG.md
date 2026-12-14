@@ -7,6 +7,12 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: a session's header no longer records `dax:box`, the box host's
+  answer of its units. The environment entry records the session's place
+  statement instead, which says what the box's workspace may reach; a
+  session recorded before this keeps its `dax:box` member.
+- Added: the system prompt states the session's place statement after the
+  working directory.
 - Added: tasks work over the executor wire on stdio connections (a box,
   and a command given as `--executor`): a `background` call served by
   `dax execute` becomes an MCP task, so it starts, lists, cancels and

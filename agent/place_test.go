@@ -156,3 +156,71 @@ func TestTheSystemPromptStatesThePlace(t *testing.T) {
 		t.Errorf("a session with no place states one:\n%s", got)
 	}
 }
+
+// The session's env entry records its place statement as the entry's
+// place member, as the file holds it: a local session's is no isolation,
+// the host's network and its directory as the one mount. An entry for a
+// session with no place writes no member.
+func TestTheEnvEntryRecordsThePlace(t *testing.T) {
+	ctx := context.Background()
+	o := options(t, &echo.Adapter{})
+	write(t, filepath.Join(o.Dir, "go.mod"), "module example.com/x\n\ngo 1.26\n")
+	s, err := New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := promptOn(ctx, s, "hi", nil); err != nil {
+		t.Fatal(err)
+	}
+	// Before projected closes the session: an entry with no place writes
+	// no member.
+	bare, err := envOf(s.x, nil, workspace.Place{})(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bare.Place != nil {
+		t.Errorf("an empty place is recorded as %s", bare.Place)
+	}
+	var found bool
+	for _, line := range strings.Split(string(projected(t, o, s)), "\n") {
+		var e struct {
+			Type  string          `json:"type"`
+			Place json.RawMessage `json:"place"`
+		}
+		if json.Unmarshal([]byte(line), &e) != nil || e.Type != "env" {
+			continue
+		}
+		found = true
+		var p workspace.Place
+		if err := json.Unmarshal(e.Place, &p); err != nil {
+			t.Fatalf("the env entry's place is %s (%v)", e.Place, err)
+		}
+		if p.Isolation == nil || p.Isolation.Runtime != workspace.RuntimeNone || p.Network == nil || p.Network.Mode != workspace.NetworkHost {
+			t.Errorf("the env entry's place is %s, want no isolation on the host's network", e.Place)
+		}
+		if p.Files == nil || len(p.Files.Mounts) != 1 || p.Files.Mounts[0].Path != o.Dir {
+			t.Errorf("the env entry's mounts are %+v, want the directory alone", p.Files)
+		}
+	}
+	if !found {
+		t.Error("no env entry recorded")
+	}
+}
+
+// The header records no box: a session whose executor runs under a box
+// host's answer keeps the box's place in its env entry, not a header
+// member of its own.
+func TestTheHeaderNoLongerCarriesABox(t *testing.T) {
+	serve := offer.ServeOptions{Name: "dax", Version: "box", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"}}
+	s := placeOpened(t, `{"profile":"default","units":[{"name":"workspace","kind":"workspace","guard":"on: .git read-only"}]}`, serve)
+	if s.opts.Executor == nil || len(s.opts.Executor.r.Box()) == 0 {
+		t.Fatal("the session was given no box to record")
+	}
+	ex := s.extras()
+	if _, ok := ex["dax:box"]; ok {
+		t.Errorf("the header carries dax:box: %s", ex["dax:box"])
+	}
+	if _, ok := ex[headerWorkspace]; !ok {
+		t.Errorf("the header lost %s", headerWorkspace)
+	}
+}
