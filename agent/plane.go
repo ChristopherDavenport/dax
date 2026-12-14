@@ -767,22 +767,19 @@ func (s *Session) Unstamped(name string, args json.RawMessage) json.RawMessage {
 }
 
 // unstamped is args without the stamp a facts claim added for the run
-// of the tool name, for the person. dax_stamp goes for every tool. The
-// standard set's tools are workspace-mcp's, which stamp in tools.StampField,
-// so that goes for them too. Another tool's stamp argument is the
-// model's own and stays. args is returned as it is when it holds no
+// of the tool name, for the person. The standard set's tools are
+// workspace-mcp's, which stamp in tools.StampField, so that is the one
+// field taken out, and only for them. Another tool's stamp argument is
+// the model's own and stays. args is returned as it is when it holds no
 // stamp or is not an object.
-//
-// dax's own tool package still stamps in dax_stamp until part D2 moves
-// the tools to workspace-mcp, which is when this stops naming it.
 func (s *Session) unstamped(name string, args json.RawMessage) json.RawMessage {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(args, &m) != nil {
 		return args
 	}
-	fields := []string{"dax_stamp"}
+	var fields []string
 	if s.standard(name) {
-		fields = append(fields, wstools.StampField)
+		fields = []string{wstools.StampField}
 	}
 	changed := false
 	for _, f := range fields {

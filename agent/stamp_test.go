@@ -46,18 +46,18 @@ func boundStandard(t *testing.T) *connect.Set {
 }
 
 // The stamp a call's arguments carry for the run is taken out for the
-// person: dax_stamp for every tool, and workspace-mcp's stamp field for
-// the standard set's tools alone. Another tool's stamp argument is the
-// model's own, and it stays.
+// person: workspace-mcp's stamp field, for the standard set's tools
+// alone. Another tool's stamp argument is the model's own, and it stays,
+// as does any other field the model wrote, such as a dax_stamp.
 func TestUnstampedTakesOutTheStandardSetsStampAlone(t *testing.T) {
 	s := &Session{set: boundStandard(t)}
 	for _, tc := range []struct {
 		name, args, want string
 	}{
-		{"read", `{"path":"a.txt","stamp":"s1","dax_stamp":"d1"}`, `{"path":"a.txt"}`},
+		{"read", `{"path":"a.txt","stamp":"s1","dax_stamp":"d1"}`, `{"dax_stamp":"d1","path":"a.txt"}`},
 		{"bash", `{"command":"pwd","stamp":"s2"}`, `{"command":"pwd"}`},
 		{"read", `{"path":"a.txt"}`, `{"path":"a.txt"}`},
-		{"lookup", `{"stamp":"mine","dax_stamp":"d2"}`, `{"stamp":"mine"}`},
+		{"lookup", `{"stamp":"mine","dax_stamp":"d2"}`, `{"stamp":"mine","dax_stamp":"d2"}`},
 		{"mcp__srv__lookup", `{"stamp":"mine"}`, `{"stamp":"mine"}`},
 		{"read", `[1]`, `[1]`},
 	} {
@@ -181,7 +181,7 @@ func TestAStandardExecutorsStampIsNotShownToThePerson(t *testing.T) {
 		if !strings.Contains(string(ts.Args), `"stamp"`) {
 			t.Errorf("%s started with args %s, want the stamp the run added there", ts.Name, ts.Args)
 		}
-		if shown := string(s.Unstamped(ts.Name, ts.Args)); strings.Contains(shown, `"stamp"`) || strings.Contains(shown, "dax_stamp") {
+		if shown := string(s.Unstamped(ts.Name, ts.Args)); strings.Contains(shown, `"stamp"`) {
 			t.Errorf("%s shows the person %s, with its stamp", ts.Name, shown)
 		}
 	}

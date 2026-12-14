@@ -349,7 +349,7 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 		t.Fatalf("the executor ran %v, want the main agent's read and the sub-agent's", calls)
 	}
 	for _, c := range calls {
-		if !strings.HasPrefix(c, "read ") || !strings.Contains(c, "dax_stamp") {
+		if !strings.HasPrefix(c, "read ") || !strings.Contains(c, `"stamp"`) {
 			t.Errorf("the executor ran %s, want read with its stamp", c)
 		}
 	}
@@ -361,7 +361,7 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 		switch {
 		case f == "read "+read[1]:
 			own++
-		case strings.HasPrefix(f, "read ") && strings.Contains(f, "dax_stamp"):
+		case strings.HasPrefix(f, "read ") && strings.Contains(f, `"stamp"`):
 			stamped++
 		default:
 			t.Errorf("a facts request for %s", f)

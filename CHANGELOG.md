@@ -42,13 +42,22 @@ versions may break flags and the config file.
   dax executor: no …dax/executor capability", and a new client that
   reaches an older `dax execute` is told to upgrade it.
 - Changed: `agent.ServedSets` is new: the extensions' tools as tool sets
-  for `dax execute` to serve, built over one shared file tool. dax still
-  serves its own copy of the tool package until the next step.
+  for `dax execute` to serve, built over one shared file tool.
+- Changed: the stamp field a coding tool call carries is now `stamp` (was
+  `dax_stamp`), workspace-mcp's stamp field, which the standard tools
+  declare. A `dax_stamp` a model sends is no longer taken out for the
+  person.
+- Changed: package `tool` is now aliases of workspace-mcp's `tools`: each
+  name forwards to the library, and no identifier was removed.
+  `ConfinablePath` and `ConfinableBash` take the protected names beside
+  the library's own; dax passes `.dax`, its project directory.
+- Changed: dax's coding tools are workspace-mcp's standard tools, so
+  `dax execute` serves the library's tools.
 - Added: a session may use any workspace-mcp offering (such as `workspace-mcp
   serve`) as its executor.
 - Fixed: the stamp of a standard tool (workspace-mcp's `stamp` field) showed
-  in approvals and in ACP's tool calls; it is taken out for the person, as
-  `dax_stamp` already was. Another tool's `stamp` argument is still shown.
+  in approvals and in ACP's tool calls; it is taken out for the person.
+  Another tool's `stamp` argument is still shown.
 - Changed: `agent.Unstamped` is now `(*agent.Session).Unstamped`, which takes
   the tool's name too, since the stamp it removes depends on the tool's set.
 

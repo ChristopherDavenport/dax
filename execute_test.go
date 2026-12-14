@@ -191,7 +191,7 @@ func TestExecuteServesTheToolsOverStdio(t *testing.T) {
 	}
 	read := tool.Read(files)
 	d, err := factspolicy.Hook([]agenttool.Tool{read})(ctx, agentturn.ToolCallInfo{Call: &openresponses.FunctionCall{Name: "read", Arguments: `{"path":"notes.txt"}`}, Args: json.RawMessage(`{"path":"notes.txt"}`)})
-	if err != nil || d == nil || !strings.Contains(string(d.Args), "dax_stamp") {
+	if err != nil || d == nil || !strings.Contains(string(d.Args), `"stamp"`) {
 		t.Fatalf("read not stamped here: %+v, %v", d, err)
 	}
 	if out, err := run("read", string(d.Args)); err == nil || !strings.Contains(err.Error()+out, "ask again") {

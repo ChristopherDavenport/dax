@@ -132,10 +132,10 @@ Where dax does not keep to this yet, and what each needs:
   when the workspace can start a long-lived process with pipes
   (`workspace.Starter`, which an executor's view is); in a workspace
   that cannot, it starts where the turn runs, and with an executor
-  that cannot, it does not start. Until dax's tool package becomes
-  workspace-mcp's `tools`, `dax execute` advertises `workspace-mcp/standard`
-  (`toolset.StandardID`) while serving dax's own copy of the tools, so
-  the offering names the set whose tools it runs.
+  that cannot, it does not start. `dax execute` advertises
+  `workspace-mcp/standard` (`toolset.StandardID`), and the tools it
+  serves are workspace-mcp's `tools` (dax's package `tool` aliases them),
+  so the offering names the set whose tools it runs.
 - Peers: dax converses with the user's (dax-a2a) and with peers the
   main agent creates, an abort sends `tasks/cancel` for a subsession's
   task without waiting, the callee is recorded as the call's

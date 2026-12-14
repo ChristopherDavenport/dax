@@ -75,8 +75,10 @@ package's shape.
 - `ext/toolsearch` (dax-toolsearch): large MCP servers' tools held
   back until `tool_search` loads them (agentkit's `WithToolSearch`
   over `Env.DeferMCP`, `agent/mcpdefer.go`).
-- `tool`: dax-coding's tools, `Files` (the tools' view of a
-  workspace) and the analysis their facts claims make.
+- `tool`: aliases of workspace-mcp's `tools`: dax-coding's tools, `Files`
+  (the tools' view of a workspace) and the analysis their facts claims
+  make, each a name, constant, variable or function that forwards to the
+  library.
 - `facts/factspolicy`: a tool's facts claim as the policy's subjects
   and the session's one rewrite hook.
 - `toolrender`: the terminal client's renderers of dax's tool calls,
@@ -119,8 +121,7 @@ an `Unreleased` changelog line:
   `dax workspace --connect` and `workspace.hub` use.
 - `../workspace-mcp`: the standard workspace tools as a library, and the
   offering `dax execute` serves and its client `connect`, which dax uses
-  for the execution plane. dax keeps its own copy of the tools until it
-  is switched to this module.
+  for the execution plane.
 
 ## Conventions
 
@@ -139,9 +140,10 @@ an `Unreleased` changelog line:
 - Keys come from the environment and are never printed, logged or
   written to a config file.
 - A bash command is auto-allowed only through the Analyzer's safe
-  subset, package tool's unexported `safeWords` and `readOnlyArgs`;
-  widening either needs a test with the review's exploit strings
-  (ext/coding/exploit_test.go) and a reason.
+  subset, workspace-mcp's unexported `safeWords` and `readOnlyArgs` (in
+  its `tools` package, a change there being that repository's, under its
+  own test rules); widening either needs a test with the review's exploit
+  strings (ext/coding/exploit_test.go) and a reason.
 - A secret stays on the machine whose environment holds it, and its
   server runs and is filtered there: a session's `secret_env` server
   is `"in": "host"` alone (refused in validation, `Resolve` and
@@ -176,7 +178,7 @@ an `Unreleased` changelog line:
   claiming tool to it: then that tool's asks and denies apply, never
   its allows), and so does a matcher's own subjects. A claim that reads a field of the arguments
   refuses a key that is that field in another case, which the tool's
-  decoder would take (package tool's `exactKeys`), and the tool refuses
+  decoder would take (workspace-mcp's `tools` `exactKeys`), and the tool refuses
   it again when it runs. The cross-workspace table in
   `tool/remote_test.go` runs a new check on `Local`, on a stand-in
   container, and on that container served over `remote` and through a
