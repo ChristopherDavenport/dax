@@ -23,7 +23,7 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 
-	"github.com/ChristopherDavenport/dax/internal/taskguide"
+	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 const (
