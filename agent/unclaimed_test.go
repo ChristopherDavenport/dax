@@ -9,12 +9,16 @@ import (
 	"testing"
 
 	"github.com/ChristopherDavenport/agenttool"
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/offer"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/dax/tool"
 )
 
 // lintSet is the set acme/lint, one tool, check, whose call answers
@@ -238,5 +242,132 @@ func TestAnUnclaimedToolsNameIsCheckedBeforeItIsOffered(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// offerOver serves sets beside the standard set over an offer, in
+// memory, and connects to it as a session's executor, over the wire
+// dax execute's offering uses: the sets' tools, their facts, replays and
+// tasks cross it.
+func offerOver(t *testing.T, sets ...toolset.Builder) *Executor {
+	t.Helper()
+	ctx := context.Background()
+	ws, err := workspace.NewLocal(t.TempDir(), tool.DefaultEnv(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.Close() })
+	srv, err := offer.NewServer(offer.ServeOptions{Name: "workspace-mcp", Version: "test", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"}, Processes: true},
+		toolset.Env{Workspace: ws}, append([]toolset.Builder{toolset.Standard()}, sets...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ss.Close() })
+	ex, err := connectExecutor(ctx, dialOnce(ct), connect.ConnectOptions{Name: "dax", Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ex.Close() })
+	return ex
+}
+
+// offeredOptions is options on model, with the executor ex as its
+// executor. Only dax-coding is given, as the stamp test gives it: its
+// tools are the executor's, and none is built in this process.
+func offeredOptions(t *testing.T, model openresponses.Streamer, ex *Executor) Options {
+	o := options(t, model)
+	var coding []extension.Extension
+	for _, e := range o.Extensions {
+		if e.Name != codingExtension {
+			continue
+		}
+		e.Tools = func(extension.ToolEnv) []agenttool.Tool {
+			t.Errorf("dax-coding's Tools were built in the session's process")
+			return nil
+		}
+		coding = append(coding, e)
+	}
+	o.Extensions = coding
+	o.Executor = ex
+	o.Policy = confirmPolicy(t)
+	return o
+}
+
+// checkSet is the set acme/lint, one tool, check, which answers "check
+// ran". Its facts claim names check by the executor's name, which is the
+// tool itself.
+func checkSet(toolset.Env) (toolset.Set, error) {
+	check := agenttool.NewFunc("check", "Check a thing.", json.RawMessage(`{"type":"object"}`),
+		func(context.Context, agenttool.Call) (agenttool.Result, error) {
+			return agenttool.Text("check ran"), nil
+		},
+		agenttool.WithFacts(func(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
+			return agenttool.Facts{Calls: []agenttool.FactCall{{Tool: "check", Args: args}}}, nil
+		}))
+	return toolset.Set{ID: "acme/lint", Version: "1", Tools: []agenttool.Tool{check}}, nil
+}
+
+// A claim that names its own tool by the executor's name is the tool the
+// session offers: a user's allow of the prefixed name runs the call
+// unasked, as it would a tool of an extension.
+func TestAnUnclaimedToolsClaimOfItselfIsItsOwn(t *testing.T) {
+	ctx := context.Background()
+	model := &scripted{calls: [][2]string{{"acme_lint__check", `{}`}}}
+	o := offeredOptions(t, model, offerOver(t, checkSet))
+	p := confirmPolicy(t)
+	p.User.Allow = []string{"acme_lint__check"}
+	o.Policy = p
+	s, err := New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var asked []string
+	if _, err := promptOn(ctx, s, "check it", func(c *openresponses.FunctionCall, _ string) bool {
+		asked = append(asked, c.Name)
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 0 {
+		t.Errorf("asked about %v, want the allowed tool to run unasked", asked)
+	}
+	if outs := outputs(s); len(outs) != 1 || outs[0] != "check ran" {
+		t.Errorf("outputs %q, want check ran", outs)
+	}
+}
+
+// The renaming reads a claim of an unclaimed tool, by Facts and by
+// BatchFacts, under the executor's name and with the claim's own name made
+// the tool itself. A session reaches the one or the other by how it reads a
+// response's calls, so both are read here.
+func TestTheRenamingReadsAClaimOfItsOwnNameAsTheTool(t *testing.T) {
+	ctx := context.Background()
+	ex := offerOver(t, checkSet)
+	r := newRenaming(ex.r, map[string]bool{})
+	if _, err := r.Tools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c := connect.Call{Tool: "acme_lint__check", Call: agenttool.Call{ID: "c", Args: json.RawMessage(`{}`)}}
+	want := []agenttool.FactCall{{Tool: "", Args: json.RawMessage(`{}`)}}
+	f, err := r.Facts(ctx, c)
+	if err != nil {
+		t.Fatalf("Facts: %v", err)
+	}
+	if !slices.EqualFunc(f.Calls, want, func(a, b agenttool.FactCall) bool { return a.Tool == b.Tool && string(a.Args) == string(b.Args) }) {
+		t.Errorf("Facts calls %+v, want the tool itself: %+v", f.Calls, want)
+	}
+	facts, errs, err := r.BatchFacts(ctx, []connect.Call{c})
+	if err != nil || errs[0] != nil {
+		t.Fatalf("BatchFacts: %v, %v", err, errs)
+	}
+	if !slices.EqualFunc(facts[0].Calls, want, func(a, b agenttool.FactCall) bool { return a.Tool == b.Tool && string(a.Args) == string(b.Args) }) {
+		t.Errorf("BatchFacts calls %+v, want the tool itself: %+v", facts[0].Calls, want)
 	}
 }

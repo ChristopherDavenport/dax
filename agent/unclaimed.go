@@ -120,7 +120,31 @@ func (r *renaming) orig(name string) string {
 
 // Facts implements connect.Executor.
 func (r *renaming) Facts(ctx context.Context, c connect.Call) (agenttool.Facts, error) {
-	return r.Executor.Facts(ctx, r.back(c))
+	f, err := r.Executor.Facts(ctx, r.back(c))
+	return r.ownFacts(c.Tool, f), err
+}
+
+// ownFacts is f, the facts of a call of the renamed tool name, with the
+// calls that name the tool by the executor's name made the tool itself.
+// A claim names its own tool by the executor's name, which the session
+// does not offer, so the policy would read it as a tool no rule names and
+// ask. In agenttool an empty FactCall.Tool is the claiming tool, which is
+// the renamed one a rule names. A claim of a tool the session did not
+// rename is as the executor gave it.
+func (r *renaming) ownFacts(name string, f agenttool.Facts) agenttool.Facts {
+	orig, ok := r.own[name]
+	if !ok || f.Calls == nil {
+		return f
+	}
+	calls := make([]agenttool.FactCall, len(f.Calls))
+	for i, fc := range f.Calls {
+		if fc.Tool == orig {
+			fc.Tool = ""
+		}
+		calls[i] = fc
+	}
+	f.Calls = calls
+	return f
 }
 
 // Replay implements connect.Executor.
@@ -143,11 +167,16 @@ func (r *renaming) BatchFacts(ctx context.Context, calls []connect.Call) ([]agen
 		back[i] = r.back(c)
 	}
 	if b, ok := r.Executor.(connect.Batcher); ok {
-		return b.BatchFacts(ctx, back)
+		facts, errs, err := b.BatchFacts(ctx, back)
+		for i := range min(len(facts), len(calls)) {
+			facts[i] = r.ownFacts(calls[i].Tool, facts[i])
+		}
+		return facts, errs, err
 	}
 	facts, errs := make([]agenttool.Facts, len(back)), make([]error, len(back))
 	for i, c := range back {
 		facts[i], errs[i] = r.Executor.Facts(ctx, c)
+		facts[i] = r.ownFacts(calls[i].Tool, facts[i])
 	}
 	return facts, errs, nil
 }
