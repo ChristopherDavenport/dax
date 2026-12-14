@@ -24,6 +24,7 @@ import (
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/internal/box"
@@ -31,6 +32,7 @@ import (
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/place"
 )
 
 // codingExtension names the extension whose bash, write and edit the
@@ -51,6 +53,86 @@ type boxEnvelope struct {
 	Internet string   `json:"internet"`
 	Secrets  []string `json:"secrets"`
 	Guard    string   `json:"guard"`
+	// Place is the unit's made place statement, when the box host sends
+	// one. Its predicates decide the claim in place of the string fields
+	// above, which then say nothing; Guard is not in a place and still
+	// comes from the string.
+	Place *workspace.Place `json:"place"`
+}
+
+// checkPlace is nil when e has no place or its place may decide the claim:
+// it passes Validate and CheckMade. Otherwise the error says why, and the
+// unit is claimed for nothing, whatever its string fields say.
+func (e boxEnvelope) checkPlace() error {
+	if e.Place == nil {
+		return nil
+	}
+	if err := e.Place.Validate(); err != nil {
+		return err
+	}
+	return place.CheckMade(*e.Place)
+}
+
+// runtime is the unit's isolation runtime: the place's when it states one,
+// the string field otherwise.
+func (e boxEnvelope) runtime() string {
+	if e.Place != nil && e.Place.Isolation != nil {
+		return string(e.Place.Isolation.Runtime)
+	}
+	return e.Runtime
+}
+
+// isSandboxed reports whether the unit runs under a sandboxed runtime. A
+// place that states no isolation is not sandboxed.
+func (e boxEnvelope) isSandboxed() bool {
+	if e.Place != nil {
+		rt := ""
+		if e.Place.Isolation != nil {
+			rt = string(e.Place.Isolation.Runtime)
+		}
+		return rt == string(workspace.RuntimeRunsc) || rt == string(workspace.RuntimeKata)
+	}
+	return sandboxed(e.Runtime)
+}
+
+// offInternet reports whether the unit has no internet: a place's network
+// is none, and a place that states no network has none that it may claim.
+func (e boxEnvelope) offInternet() bool {
+	if e.Place != nil {
+		return e.Place.Network != nil && e.Place.Network.Mode == workspace.NetworkNone
+	}
+	return e.Internet == "off"
+}
+
+// noSecrets reports whether the unit holds no secret.
+func (e boxEnvelope) noSecrets() bool {
+	if e.Place != nil {
+		return e.Place.Secrets == nil || len(e.Place.Secrets.Names) == 0
+	}
+	return len(e.Secrets) == 0
+}
+
+// contained reports whether the unit's files keep it off the user's own,
+// as containedFiles does for the string field. A place with no files
+// member is not contained.
+func (e boxEnvelope) contained() bool {
+	if e.Place == nil {
+		return containedFiles(e.Files)
+	}
+	f := e.Place.Files
+	if f == nil {
+		return false
+	}
+	for _, m := range f.Mounts {
+		switch {
+		case m.Role == workspace.RoleProject && m.Access == workspace.AccessRO:
+		case m.Role == workspace.RoleState && m.Access == workspace.AccessRW:
+		case m.Role == workspace.RoleTmp:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // boxEnvelopes are the units raw, a box host's resolved box, names.
@@ -137,10 +219,14 @@ func newConfiner(mode string, raw json.RawMessage, set *connect.Set, project []s
 	}
 	c := &confiner{set: set, units: map[string]string{}}
 	for _, e := range envs {
-		label := "box:" + e.Runtime + ":" + e.Name
+		if err := e.checkPlace(); err != nil {
+			fmt.Fprintf(warnings{}, "dax: box.confine: the unit %s's place statement is not claimed, so its tools ask as without it: %v\n", e.Name, err)
+			continue
+		}
+		label := "box:" + e.runtime() + ":" + e.Name
 		switch e.Kind {
 		case "workspace":
-			if mode != config.ConfineWorkspace || e.Internet != "off" || !sandboxed(e.Runtime) {
+			if mode != config.ConfineWorkspace || !e.offInternet() || !e.isSandboxed() {
 				break
 			}
 			// Only behind the git guard: a program a confined call runs
@@ -158,7 +244,7 @@ func newConfiner(mode string, raw json.RawMessage, set *connect.Set, project []s
 			// A unit's tools are claimed only when the unit is a server
 			// the box host offered and the session connected, besides an
 			// envelope: never a name some other server took.
-			if e.Internet == "off" && len(e.Secrets) == 0 && containedFiles(e.Files) && sandboxed(e.Runtime) && !asked.unit(e.Name) && slices.Contains(offered, e.Name) {
+			if e.offInternet() && e.noSecrets() && e.contained() && e.isSandboxed() && !asked.unit(e.Name) && slices.Contains(offered, e.Name) {
 				c.units[e.Name] = label
 			}
 		}
