@@ -119,7 +119,7 @@ agenttool and dax pin (go-sdk v1.8.0).
 | reading the project's files | MCP resources, with a resource template (RFC 6570); today `agentworkspace:///{op}{?path}` | standard |
 | instructions | MCP server instructions | standard |
 | **the handshake** | a capability `io.github.christopherdavenport.workspace/offering`, carrying: the placement descriptor (kind, ref, host, instance, root) for the env entry; the project, for session lists, memory, trust and grants; the tools in order, each with its set, `readOnly` and `strict` (MCP lists tools by name, and their order changes the request prefix, `serve.go:23-30`); the read limit the client asks for and the server grants; and, until the relay goes, the `box` member | **added**. It is dax's executor capability (`serve.go:71-104`) without the extension names. The reconnect check (`remote.go:345-380`) keeps comparing it, so a session never reconnects to another place unnoticed |
-| **per-call facts** | `execution/facts`, declared today under `capabilities.experimental` as `io.github.christopherdavenport.agenttool/facts` (`mcpserver/facts.go:224`) | **added**, and built. MCP's tool annotations (`readOnlyHint`, `destructiveHint`) are fixed per tool; facts depend on the call's arguments. Moving the declaration to `capabilities.extensions`, MCP's place for it, is an agenttool wire change and release (stage 1) |
+| **per-call facts** | `execution/facts`, declared under `capabilities.experimental` as `io.github.christopherdavenport.agenttool/facts` (`mcpserver/facts.go:224`), as agenttool does today | **added**, and built. MCP's tool annotations (`readOnlyHint`, `destructiveHint`) are fixed per tool; facts depend on the call's arguments. It stays experimental (the user's decision), so no agenttool change is needed |
 | **the place statement** | an MCP resource at a fixed URI, `workspace:///place`, whose JSON follows a schema, also rendered into the instructions | **added**, as a schema, not a method. No MCP SEP describes an environment; SEP-2577 deprecates roots and points such context at resources |
 | a running task's output | a resource per task under an agenttool URI template the server advertises, read as a blob from an offset, with the next offset in `_meta`; the task's `statusMessage` holds the last line. The server says which tasks keep output, and the client offers `TaskOutput` only for those | **gap in MCP**: no streaming of a task's output, and the draft forbids progress and log notifications on tasks. SEP-2998 (partial results) was closed; issue #2932 is open. A resource keeps this within standard MCP until MCP has a channel |
 | byte streams the harness needs: MCP servers it runs in the place, `/port` forwarding | mcpworkspace's `process.*` and `servers.*` methods, as an **optional** extension | built. MCP has no byte-stream channel |
@@ -455,30 +455,27 @@ look like a degraded workspace, which hides the mistake.
   - over stdio for a container, through its `ExecArgv`
     (container-workspace.md);
   - over ssh stdio for a remote host;
-  - **at a URL** for an offering served over HTTP (the user's decision:
-    a URL offering is kept). `--workspace URL` names such an offering.
-    - Today's `dax execute --listen` authenticates nobody
-      (`execute.go:86-90`), and its client sends no credential
-      (`agent/executor.go:130-134`). `dax workspace`, which
-      `--workspace` reaches today, always requires a bearer token and
-      has grants and TLS.
-    - So the URL offering gets `dax workspace`'s token, grants and TLS
-      first (stage 1). Until then, `--workspace URL` keeps the plain
-      path.
+  - **for a served workspace** (`--workspace URL`): `connect`'s
+    in-process form over the remote `Workspace`. The standard tools run
+    in the session and act through `remote`, as today. The in-process
+    form takes any `Workspace`, so this is not a second code path.
   - `--executor` stops being a mode.
-  - Once the URL offering has authentication, dax no longer acts
-    through the plain `remote` interface. agentworkspace's `remote`
-    stays, for programs that want the plain interface.
-- **What serves the URL offering:**
-  - `dax workspace` becomes the URL offering's server: the offering,
-    behind its existing token, grants and TLS.
-  - `workspace.hub` and `--connect` (the tunnel, for a workspace that
-    cannot be dialled) carry the offering instead of the `remote` wire.
-    The tunnel carries HTTP, and the offering is MCP over HTTP.
-  - A servers-only workspace, holding secret-holding servers under
-    scopes, becomes an offering with no standard tools and only offered
-    servers. RFC 0001 §11's rule still applies: a secret-holding server
-    goes only to a client that can neither run commands nor write.
+- **Serving workspaces is preserved** (the user's decision). `dax
+  workspace`, its token, grants and TLS, `workspace.hub` and `--connect`
+  (the tunnel), and servers-only workspaces with secret-holding servers
+  under scopes all stay as they are, over agentworkspace's `remote`.
+  - Served this way, the tools run in the session, not in the place.
+    The served workspace remains the plain cut that
+    execution-boundary.md described for storage-only hosts.
+  - A served workspace that should run its own tools can serve an
+    offering as well. That is later work (stage 4), and it needs:
+    - the offering behind `dax workspace`'s token, grants and TLS;
+      today `dax execute --listen` authenticates nobody
+      (`execute.go:86-90`);
+    - `tunnel.Serve` taking any HTTP handler, not only
+      `remote.NewHandler` (`tunnel/serve.go:196-251`);
+    - `mcpworkspace` registering process and server methods
+      separately, so a servers-only grant can be expressed.
 - **The place statement reaches the model through dax.** `connect`
   returns the statement, and dax renders it into the system prompt with
   the library's renderer. The executor client reads no server
@@ -501,7 +498,7 @@ means the mechanism survives as it is; "moves" means it changes owner;
 
 | Proposal | What it introduced | In this model |
 |---|---|---|
-| execution-boundary.md | `Executor` (Tools, Facts, Call, Descriptor), facts as a per-call claim, `execution/facts`, `dax execute`, `-executor <url>` | **The basis.** The executor is the offering: `connect` is its client, `offer` its server, the in-process form local work. Facts are the context part. `-executor <url>` is the URL offering. Three of its open questions are answered: facts are a method; instructions and skills reach the harness as file resources; the plain cut is replaced by the harness view. Whether facts may depend on the batch stays open. |
+| execution-boundary.md | `Executor` (Tools, Facts, Call, Descriptor), facts as a per-call claim, `execution/facts`, `dax execute`, `-executor <url>` | **The basis.** The executor is the offering: `connect` is its client, `offer` its server, the in-process form local work. Facts are the context part. `-executor <url>` (`dax execute --listen`) is an offering at a URL; it gains authentication only if stage 4's served offering is built. Three of its open questions are answered: facts are a method; instructions and skills reach the harness as file resources; the plain cut is replaced by the harness view. Whether facts may depend on the batch stays open. |
 | agentworkspace-module.md | the `Workspace` interface, `Local`, `remote`, `Descriptor` | **Kept, one level down.** It is what the standard tools are written against inside an offering, and the vocabulary of places. dax stops acting through `remote` directly. The doc is stale: it still says the module does not exist. |
 | mcp-placement.md | `in: workspace` / `in: host` / `url`, `ServerProvider` with `servers.list`/`servers.start`, `--trust-mcp` | **Kept, renamed, one change.** A server the place offers is an extended tool. `in: host` and `url` servers are harness tools. A server the person configures `in: workspace` is a workspace tool, admitted by the person's config and started through the harness view. The change: offered servers from a place the harness did not make need trust, which today they do not (`agent/agent.go:1249`). |
 | instruction-sources-fs.md | agentsmd reading through an `fs.FS`, skills through `agentskill.Source` | **Kept, built.** It is how the context part's instructions are read, through `connect`'s view. agentsmd's `Options.FS` is in v0.0.6, which dax pins and sets (`agent/trust.go:149`). |
@@ -519,7 +516,7 @@ means the mechanism survives as it is; "moves" means it changes owner;
 | `internal/box` (main and #283) | splits: agentworkspace `container` (lifecycle, networks, sidecar, one-shot runs); dax's checkout layer (clones, overlays, branch-back, manifest, sweep); dax's maker config (host config, ecosystems, profiles, admin limits). Goes: `daemon.go`, `relay.go` |
 | `ext/boxfetch` | stays a harness tool, if kept |
 | `internal/prompt` | stays, and gains the place statement, which `connect` returns and the library's renderer turns into text |
-| `dax workspace` (with `workspace.hub`, `--connect`) | becomes the URL offering's server, behind its existing token, grants and TLS. The tunnel carries the offering instead of the `remote` wire. A servers-only workspace becomes an offering with only offered servers. |
+| `dax workspace` (with `workspace.hub`, `--connect`) | **kept as it is** (the user's decision): it serves the plain workspace over `remote`, and the session's in-process offering acts on it. Serving an offering beside it is stage 4. |
 
 ### What has no home yet
 
@@ -564,25 +561,9 @@ means the mechanism survives as it is; "moves" means it changes owner;
      handshake with tool-set identity, prefixed extended tools, and the
      process extension made optional, all moved from dax with their
      tests. The place resource is not in this stage.
-   - agenttool: the facts declaration moves to `capabilities.extensions`,
-     still accepted under `experimental` for one release. A release.
-   - agentworkspace, for the URL offering:
-     - `tunnel.Serve` takes any HTTP handler, not only
-       `remote.NewHandler` (`tunnel/serve.go:196-251`);
-     - `mcpworkspace` registers the process and server methods
-       separately, so a servers-only grant can be expressed, and
-       secret-holding servers never sit beside `process.start`.
-
-     A release.
-   - The offering enforces `dax workspace`'s grants itself, since today
-     `remote`'s routes enforce them.
-   - dax switches over. The executor tests and both of box-eval's arms,
-     local and box, must pass unchanged.
-   - The URL offering gets `dax workspace`'s bearer token, grants and
-     TLS. `dax workspace` serves the offering, and the tunnel carries
-     it. Only then does `--workspace URL` move from the plain path to
-     the offering.
-   - Releases: the new repository, then dax.
+   - dax switches over. The executor tests, the served-workspace tests
+     and both of box-eval's arms, local and box, must pass unchanged.
+   - Releases: the new repository, then dax. No sibling change.
 2. **Context.**
    - agentworkspace: the place statement section in RFC 0001 with a draft
      bump, the §13 clarification, and the `Place` types. A release.
@@ -602,6 +583,9 @@ means the mechanism survives as it is; "moves" means it changes owner;
    - The remote host.
    - Then the full primitive container workspace, for programs that
      want it.
+   - Optionally, `dax workspace` serving an offering beside the plain
+     workspace, with the agentworkspace changes listed under "dax after
+     it".
 
 Cleanups found on the way, done in stage 1:
 - execution-boundary.md lines 386 and 241-245 are stale: `WithClaims` is
@@ -611,19 +595,17 @@ Cleanups found on the way, done in stage 1:
 
 ## Open questions
 
-Decided by the user: a new repository; the CLI form ships; a URL
-offering is kept.
+Decided by the user:
+- a new repository;
+- the CLI form ships;
+- serving workspaces is preserved (`dax workspace`, the hub, the tunnel);
+- facts stay in agenttool's experimental capability.
 
-1. **The URL offering.** This draft reads "keep a url offering" as
-   `--workspace URL` naming an offering served over HTTP, with dax no
-   longer acting through the plain `remote` interface. If the plain
-   interface should also stay as a fallback in dax, the harness view and
-   the tool binding need a second path.
-2. **The place statement's first members.** The table above is a first
+1. **The place statement's first members.** The table above is a first
    version. Is `ecosystems` one member with three sources, or should the
    made, observed and declared parts be separate members?
-3. **Where the statement is recorded.** This draft uses an optional
+2. **Where the statement is recorded.** This draft uses an optional
    `place` member of agentsession's env entry. The other choice is a
    namespaced entry type until a second product records one.
-4. Carried from container-workspace.md: where the checkout layer lives,
+3. Carried from container-workspace.md: where the checkout layer lives,
    the remote docker host, kept boxes, and `box_fetch`.
