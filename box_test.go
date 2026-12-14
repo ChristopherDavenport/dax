@@ -1165,3 +1165,12 @@ func TestTheBoxLauncherLosesTheCredentials(t *testing.T) {
 		t.Error("the launcher lost a plain variable")
 	}
 }
+
+// internal/box spells the older key itself, since it does not import
+// handshake; the two must stay the same, or an older client is served the
+// default box rather than refused.
+func TestTheBoxHostsOldKeyIsTheHandshakesOldKey(t *testing.T) {
+	if box.OldKey != handshake.OldKey {
+		t.Errorf("box.OldKey = %q, handshake.OldKey = %q", box.OldKey, handshake.OldKey)
+	}
+}
