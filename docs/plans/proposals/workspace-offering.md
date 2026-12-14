@@ -628,7 +628,11 @@ business as a harness. It becomes its own module in agentworkspace
   been reviewed; pre-commit and lefthook run what their config in the
   tree says. No mount closes that. So rw is an explicit choice per
   project, made in the user's config, and the session says at start that
-  the project is not isolated. What rw adds is live edits; commits are
+  the project is not isolated. `box.confine`, which lets a box's `bash`,
+  `write` and `edit` run without asking, is claimed in clone mode only:
+  main allows it only behind the git guard (`agent/confine.go:146-148`),
+  and in rw mode an unasked edit to `package.json` reaches the person's
+  hooks the same way. What rw adds is live edits; commits are
   in both modes. In either mode the return's summary lists changes to
   hook managers' config files (`.pre-commit-config.yaml`,
   `lefthook.yml`, `.husky/`) with the others to review.

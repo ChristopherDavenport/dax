@@ -428,8 +428,9 @@ into stages 0 to 2.
    a location into a place is every isolated maker's job. About 78% of
    its 3,450 lines on #283 is generic already. The docker part is one
    backend, and ingesting a fetch belongs to it. The module owns the
-   rule that host git never runs over a directory a place could write
-   (workspace-offering.md).
+   rule that host git never runs over a directory a place could write,
+   which clone mode meets and rw mode, by the user's choice per
+   project, does not (workspace-offering.md).
 3. **The remote docker host.** The session reaches the offering the same
    way there, over ssh stdio with no listener. The question was who
    makes the container on that host and keeps its checkouts. It is
