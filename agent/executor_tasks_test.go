@@ -66,9 +66,8 @@ func servedTaskID(out string) string {
 
 // A background task the model starts on a served executor is a task of
 // the session like any other: the tasks tool lists it, task_cancel stops
-// it through the executor, and its end is on the record, as the cancel's
-// own reason. The box is an executor served in this process over the
-// connection Remote takes.
+// it through the executor, and its end is on the record. The box is an
+// executor served in this process over the connection Remote takes.
 func TestAServedBackgroundTaskIsListedAndCancelledThroughTheExecutor(t *testing.T) {
 	ctx := context.Background()
 	box := newRemoteBox(t)

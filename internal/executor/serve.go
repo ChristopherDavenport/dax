@@ -297,7 +297,8 @@ func readLimit(ceiling, asked int64, ok bool) int64 {
 
 // build builds the tools at the read limit maxRead, and the capability
 // that says them. tasks says the session takes MCP Tasks, which decides
-// what the tools say of their output (extension.ToolEnv.Served).
+// what the tools say of their task's end and output (extension.ToolEnv's
+// Served and NoTasks).
 func (s *Server) build(maxRead int64, tasks bool) (*inProcess, capability, error) {
 	exts, err := s.exts(maxRead)
 	if err != nil {
@@ -305,7 +306,8 @@ func (s *Server) build(maxRead int64, tasks bool) (*inProcess, capability, error
 	}
 	env := s.env
 	env.MaxReadBytes = maxRead
-	env.Served = tasks
+	env.Served = true
+	env.NoTasks = !tasks
 	x, err := inProcessOf(exts, env)
 	if err != nil {
 		return nil, capability{}, err

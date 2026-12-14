@@ -136,6 +136,15 @@ func WithoutTaskOutput() ProcessOption {
 	return func(p *processes) { p.noOutput = true }
 }
 
+// WithoutTasks says the tool's calls make no tasks, as where its tools
+// are served over a connection that takes none (extension.ToolEnv.NoTasks,
+// HTTP): a process still running after the start call's settle runs on
+// with no task, so its end is delivered to nobody, and nothing the model
+// can call lists, reads or stops it. The description says so.
+func WithoutTasks() ProcessOption {
+	return func(p *processes) { p.noTasks = true }
+}
+
 // WithList attaches l to the tool, so l reads the processes it holds.
 // One list is attached to one tool; attaching it to a second moves it.
 func WithList(l *ProcessList) ProcessOption {
@@ -220,6 +229,14 @@ func Process(f *Files, maxFile int64, opts ...ProcessOption) agenttool.Tool {
 		"its end, with its exit status and the output you have not read, comes to you by itself as a message, so never sleep in bash to poll it. " +
 		"To wait for it, end your turn: its end wakes you. " + look +
 		"stop it with " + taskguide.CancelTool + ", and list it with " + taskguide.ListTool + ". Processes end with the session."
+	if p.noTasks {
+		// No task is made, and the model is offered no verb that reads or
+		// stops a process, so the description promises none.
+		desc = "Run a long-lived command in the background in the working directory: a dev server, a watcher, or a long build, test run or release. " +
+			"Use it instead of `cmd &` in bash. A command that ends within a second answers here. One still running is left to run on after the call returns, " +
+			"with no task: its end is not delivered to you, and nothing here lists it, reads its output or stops it. " +
+			"To see what it did, have the command write to a file and read that file. Processes end with the session."
+	}
 	t := agenttool.New("background", desc,
 		func(ctx context.Context, in startArgs) (agenttool.Result, error) {
 			return p.run(ctx, ProcessArgs{Action: in.Action, Command: in.Command, Stamp: in.Stamp})
@@ -261,6 +278,8 @@ type processes struct {
 	// noOutput is WithoutTaskOutput: the description says a task's output
 	// is not available.
 	noOutput bool
+	// noTasks is WithoutTasks: the description says no task is made.
+	noTasks bool
 
 	mu     sync.Mutex
 	next   int

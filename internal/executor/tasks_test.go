@@ -211,6 +211,36 @@ func TestTheBackgroundDescriptionSaysOutputIsNotAvailableOverTheWire(t *testing.
 	}
 }
 
+// Over HTTP no task is made, so the background description says the
+// process is left to run on, that its end is not delivered, and names no
+// task tool the model cannot reach there.
+func TestTheBackgroundDescriptionSaysNoTaskIsMadeOverHTTP(t *testing.T) {
+	ctx := context.Background()
+	x := dialHTTP(t, newServer(t).serveHTTP(t).URL, KeepAlive)
+	tools, err := x.Tools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range tools {
+		if tl.Name() != "background" {
+			continue
+		}
+		d := tl.Definition.Description
+		for _, want := range []string{"left to run on after the call returns", "its end is not delivered to you"} {
+			if !strings.Contains(d, want) {
+				t.Errorf("the description lacks %q:\n%s", want, d)
+			}
+		}
+		for _, not := range []string{"comes to you by itself", "as a message", taskguide.OutputTool, taskguide.CancelTool, taskguide.ListTool, "wakes you"} {
+			if strings.Contains(d, not) {
+				t.Errorf("the description says %q, which HTTP does not give:\n%s", not, d)
+			}
+		}
+		return
+	}
+	t.Fatal("no background tool")
+}
+
 // Over HTTP no task is offered (HTTPTransport), so a background call
 // returns at once whether its context takes tasks or not, as it did before
 // tasks; over a stdio or in-memory connection a call whose context takes
@@ -307,7 +337,7 @@ func TestTheFirstResultOfABackgroundTaskPromisesOutputOnlyWhereItIsKept(t *testi
 			}
 			t.Cleanup(func() { res.Task.Cancel(context.Background()) })
 			got := res.Output.String()
-			if !strings.Contains(got, taskguide.Started("x", res.Task.ID())[:0]+res.Task.ID()) {
+			if !strings.Contains(got, res.Task.ID()) {
 				t.Errorf("the result does not name the task %s:\n%s", res.Task.ID(), got)
 			}
 			if has := strings.Contains(got, taskguide.OutputTool); has == c.served {

@@ -70,7 +70,10 @@ func New(maxRead int64) extension.Extension {
 			if e.Deliver != nil {
 				proc = append(proc, tool.WithExitNotice(exitDelivery(e.Deliver)))
 			}
-			if e.Served {
+			if e.NoTasks {
+				// Over HTTP no task is made, so a process's end is not delivered.
+				proc = append(proc, tool.WithoutTasks())
+			} else if e.Served {
 				// Over MCP a task's output is not carried yet (agenttool RFC 0002).
 				proc = append(proc, tool.WithoutTaskOutput())
 			}
