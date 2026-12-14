@@ -10,12 +10,12 @@ versions may break flags and the config file.
 - Added: in boxes and under `--executor`, the harness's own git commands
   (the run snapshots, the status line's git and checkout following) run
   where the tools act, through the executor connection, where they used
-  to fail. A server without the process extension still leaves them off.
+  to fail. A server without the process extension still leaves them off (#289).
 - Fixed: the person's `!command` line now runs in the box or under
   `--executor`, where the line failed before; it runs in the served
-  directory and reports the output and status its command gave.
+  directory and reports the output and status its command gave (#289).
 - Fixed: a checkout problem's text, which can carry a box's git stderr,
-  is cleaned of terminal escape sequences before the log prints it.
+  is cleaned of terminal escape sequences before the log prints it (#289).
 
 ## v0.0.75 - 2026-12-13
 
