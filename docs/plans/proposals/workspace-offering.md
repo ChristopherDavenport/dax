@@ -439,11 +439,31 @@ into two groups.
 **Parts that serve any place.** These are new, in the root module,
 standard library only, so they need no new release tag. They sit beside
 `container`, not under it, because none of them needs a container.
-- **`ecosystem`: languages as config.**
+They stay two packages (the user's decision), and `ecosystem` imports
+`fetch`, never the reverse. `ecosystem` is the wider of the two and may
+grow past what `fetch` covers, while `fetch` stays the engine it relies
+on.
+- **`fetch`: bringing outside files to a place with no network.**
+  - It knows nothing of languages. A request names the commands to run,
+    their variables, the hosts they may reach, the files they start
+    from, and which files and caches to bring back.
+  - It runs the request somewhere that reaches only those hosts, then
+    returns the changed files and the staged caches, within bounds.
+  - Where it runs is a `Runner` interface. `container.Run` with
+    `Network: allow` and the egress sidecar is the first runner. Neither
+    package imports the other; dax adapts one to the other.
+  - It reads the starting files through an `fs.FS`. Their content at the
+    last commit comes from a function the caller passes, because only
+    the caller knows where the commits are.
+  - It writes its results through `os.Root`, all or nothing.
+- **`ecosystem`: languages as config, on top of `fetch`.**
   - Each entry says how an ecosystem is detected from its manifests,
     where its caches live, which variables make it offline, its pins and
     version check, its fetch recipe, its `notes` and its `after_fetch`
     step.
+  - It turns a recipe into a `fetch` request: the commands, the registry
+    hosts, the manifests and lockfiles to start from and bring back, and
+    the caches to stage.
   - It reads the project through an `fs.FS`, so it works the same over
     `Local`, a served workspace or a container.
   - It returns a plan that names no kind of place: caches as paths with
@@ -456,17 +476,6 @@ standard library only, so they need no new release tag. They sit beside
     every kind of place, not only boxes.
   - #283's `ecosystems.json` becomes the package's defaults. dax's config
     adds and overrides entries, as it does today.
-- **`fetch`: dependencies for a place with no network.**
-  - Given an ecosystem's recipe and the project's manifests, it runs the
-    recipe somewhere that reaches only the registry hosts, then returns
-    the changed manifests and lockfiles and the staged caches, within
-    bounds.
-  - Where the recipe runs is a `Runner` interface. `container.Run` with
-    `Network: allow` and the egress sidecar is the first runner.
-  - It reads the manifests through an `fs.FS`. Their content at the last
-    commit comes from a function the caller passes, because only the
-    caller knows where the commits are.
-  - It writes its results through `os.Root`, all or nothing.
 
 **What stays with the maker.** Bringing a fetch's caches into the place
 is the maker's business, because only the maker knows how the place was
@@ -482,7 +491,7 @@ tool the model sees, `box_fetch`, and its policy question stay in
 | Part | Lines | Goes to |
 |---|---|---|
 | ecosystem config: schema, checks, pins, variables, recipe schema, defaults | ~940 | `ecosystem` |
-| fetch engine: running a recipe, the manifest snapshot walk, bring-back, staging | ~1,560 | `fetch` |
+| fetch engine: running the commands, the snapshot walk, bring-back, staging | ~1,560 | `fetch` |
 | box-specific: docker argv, the fetch network and sidecar, jobs over state directories, overlays, the daemon's fetch methods, wiring | ~2,170 | dax's checkout layer and maker config; the daemon's part goes |
 | harness: the tool, its question and diff text, its result | ~890 | `ext/boxfetch` |
 
@@ -660,7 +669,9 @@ means the mechanism survives as it is; "moves" means it changes owner;
    - agentworkspace: the place statement section in RFC 0001 with a draft
      bump, the §13 clarification, the `Place` types, and the `ecosystem`
      package with #283's entries as defaults (gaining `notes` and
-     `after_fetch`). A release.
+     `after_fetch`). `fetch` ships in the same release, because
+     `ecosystem` imports it; it is tested against a fake runner until
+     stage 3 gives it `container.Run`. A release.
    - agentsession: the optional `place` member of the env entry. A minor
      release.
    - `workspace-toolbundle`: the `workspace:///place` resource, the
@@ -668,9 +679,9 @@ means the mechanism survives as it is; "moves" means it changes owner;
      them, for local work too), offered skills.
    - dax: the made part from its box config and `ecosystem`, `box.confine`
      over it, and `dax:box` replaced.
-3. **The container and fetch.** container-workspace.md stages 1 and 2:
+3. **The container.** container-workspace.md stages 1 and 2:
    - agentworkspace, one release: the `container` lifecycle with
-     `ExecArgv`, and `fetch` beside it;
+     `ExecArgv`, which becomes `fetch`'s first real runner;
    - dax's process boxes on them, `box_fetch` over `fetch` with its
      fixes, and ingesting in the checkout layer. The daemon and the
      local relay go.
@@ -699,7 +710,9 @@ Decided by the user:
 - facts stay in agenttool's experimental capability;
 - `box_fetch` is kept, and what it runs moves out of dax beside the
   container, with agentworkspace kept wide: the container is one kind of
-  place it supports.
+  place it supports;
+- `ecosystem` and `fetch` stay two packages, and `ecosystem` relies on
+  `fetch`. `ecosystem` may grow wider than `fetch`.
 
 Recommended and followed by this draft, for the user to confirm:
 1. **`ecosystems` is one place member**, each entry marked with its
@@ -716,8 +729,3 @@ Recommended and followed by this draft, for the user to confirm:
    sessions, all with process lifetime, and no box config.
 6. **`box_fetch` stays, with its fixes** (above): the snapshot at run
    time, the warm-cache guidance, and no `ingest` commands.
-
-Still open:
-1. Whether `ecosystem` and `fetch` are two packages or one. This draft
-   uses two, because a local or served place uses `ecosystem` for its
-   statement and never fetches.

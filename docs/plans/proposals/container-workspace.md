@@ -337,10 +337,10 @@ agentworkspace can use it.
    - Its release note says that Docker before 28 is refused, and that
      existing kept boxes must be removed with `dax box down` and made
      again.
-1. **agentworkspace `container` and `fetch`, and a release.**
-   - `ecosystem` is already released, with the place statement
-     (workspace-offering.md, stage 2). `fetch` comes here, because its
-     first runner is `container.Run`.
+1. **agentworkspace `container`, and a release.**
+   - `ecosystem` and the `fetch` it relies on are already released, with
+     the place statement (workspace-offering.md, stage 2). `container.Run`
+     becomes `fetch`'s first real runner here, through an adapter in dax.
    - What dax needs: `New`, `Close`, `Mounts`, `Tmpfs`, `Env`/`ImageEnv`,
      `Limits`, both networks with the sidecar and `ServeProxy`, the
      locks, `Sweep` and `Run`.
