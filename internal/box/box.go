@@ -528,6 +528,11 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 		}
 		return err
 	case have.bin != bin:
+		// The engine is checked first: an old Docker refuses before any other
+		// session's tools in the box are ended.
+		if err := c.checkEngine(ctx, spec.Name); err != nil {
+			return err
+		}
 		c.warn(fmt.Sprintf("dax changed since box %s was made; making it again, which ends any other session's tools in it", spec.Name))
 		for _, n := range []string{spec.Name, ProxyName(spec.Name)} {
 			if _, err := c.Runner.Docker(ctx, "rm", "-f", n); err != nil {
@@ -997,14 +1002,14 @@ func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
 	return sidecarIP(subnet)
 }
 
-// engineVersion is the shape of a Docker Engine server version as
-// `docker version` prints it: major.minor, usually with a patch, and an
-// optional suffix (28.1.1-rc1).
-var engineVersion = regexp.MustCompile(`^(\d+)\.\d+(\.\d+)?([-+][0-9A-Za-z.+-]+)?$`)
+// engineVersion is a Docker Engine server version as `docker version` prints
+// it, read for its major number alone: the digits before the first dot
+// (28.1.1-rc1 is 28).
+var engineVersion = regexp.MustCompile(`^(\d+)\.`)
 
 // checkEngine is an error unless the Docker Engine is 28 or newer, the
-// version an isolated gateway needs. Docker 27 and older reads the option
-// back as set and gives the network a gateway anyway, so the read-back
+// version an isolated gateway needs. Docker 27 and older may read the option
+// back as set and keep a gateway anyway; 27 is not checked, so the read-back
 // alone cannot tell. The version is asked once per Client; a version that
 // cannot be read, or is not a version, is refused.
 func (c *Client) checkEngine(ctx context.Context, box string) error {
@@ -1022,7 +1027,7 @@ func (c *Client) checkEngine(ctx context.Context, box string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("box %s: Docker Engine %q is older than 28, which a box's network needs to have no gateway on this machine; update Docker", box, c.engine)
+	return fmt.Errorf("box %s: Docker Engine %q is not known to be 28 or newer, which a box's network needs to have no gateway on this machine; update Docker", box, c.engine)
 }
 
 // isolatedNetwork reports whether network nw has the gateway option the box

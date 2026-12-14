@@ -13,9 +13,8 @@ versions may break flags and the config file.
   addresses; before, a container on it could. A box kept from before
   is made again by the new dax, with a new network. A box with MCP units
   is refused for its units' old networks until `dax box down` in the
-  project (on the box host, for an ssh box host) removes them; then
-  start again. A Docker Engine older than 28 is refused, since it
-  ignores the option.
+  project removes them; then start again. A Docker Engine not known to
+  be 28 or newer is refused, since it may ignore the option.
 
 ## v0.0.75 - 2026-12-13
 

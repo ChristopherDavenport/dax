@@ -248,11 +248,17 @@ func TestEnsureUnitRefusesANonIsolatedNetwork(t *testing.T) {
 		name    string
 		answers func(Spec) map[string][]answer
 	}{
+		// The sidecar's label is the current dax's, so the current-sidecar path
+		// is taken: a check placed after it would find nothing to refuse.
 		{name: "running, sidecar running", answers: func(s Spec) map[string][]answer {
-			return map[string][]answer{"ps unit": {running(s)}, "ps proxy": {{out: "running\tbin\n"}}, "network inspect gateway": {bridge}}
+			bin, err := binaryLabel(s.Binary)
+			if err != nil {
+				panic(err)
+			}
+			return map[string][]answer{"ps unit": {running(s)}, "ps proxy": {{out: "running\t" + bin + "\n"}}, "network inspect": {{out: "172.31.0.0/16 \n"}}, "network inspect gateway": {bridge}}
 		}},
 		{name: "running, sidecar missing", answers: func(s Spec) map[string][]answer {
-			return map[string][]answer{"ps unit": {running(s)}, "ps proxy": {{}}, "network inspect gateway": {bridge}}
+			return map[string][]answer{"ps unit": {running(s)}, "ps proxy": {{}}, "network inspect": {{out: "172.31.0.0/16 \n"}}, "network inspect gateway": {bridge}}
 		}},
 		{name: "stopped", answers: func(s Spec) map[string][]answer {
 			return map[string][]answer{"ps unit": {exited(s)}, "network inspect": {{out: "172.31.0.0/16 \n"}}, "network inspect gateway": {bridge}}
@@ -267,8 +273,8 @@ func TestEnsureUnitRefusesANonIsolatedNetwork(t *testing.T) {
 			dir := t.TempDir()
 			c := &Client{Runner: f, StateDir: filepath.Join(dir, "rules"), DataDir: filepath.Join(dir, "data")}
 			_, err := c.EnsureUnit(context.Background(), spec)
-			if err == nil || !strings.Contains(err.Error(), "dax box down "+spec.Of) {
-				t.Fatalf("EnsureUnit = %v, want a refusal that names dax box down", err)
+			if err == nil || !strings.Contains(err.Error(), "does not isolate its gateway") || !strings.Contains(err.Error(), "dax box down "+spec.Of) {
+				t.Fatalf("EnsureUnit = %v, want a refusal that says the gateway is not isolated and names dax box down", err)
 			}
 			for _, v := range []string{"start", "start proxy", "run proxy", "run unit", "network create"} {
 				if slices.Contains(f.verbs(), v) {

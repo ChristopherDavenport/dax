@@ -87,7 +87,7 @@ func TestEngineNeedsDocker28(t *testing.T) {
 		{version: "28.1.1-rc1", ok: true},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
-			want := fmt.Sprintf("box %s: Docker Engine %q is older than 28, which a box's network needs to have no gateway on this machine; update Docker", name, tc.version)
+			want := fmt.Sprintf("box %s: Docker Engine %q is not known to be 28 or newer, which a box's network needs to have no gateway on this machine; update Docker", name, tc.version)
 			for _, fn := range []struct {
 				name string
 				run  func(c *Client) error
@@ -112,6 +112,27 @@ func TestEngineNeedsDocker28(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRemakeChecksTheEngineFirst: a box made by another dax is not removed
+// when the Docker Engine is older than 28; the refusal comes before any other
+// session's tools in the box are ended.
+func TestRemakeChecksTheEngineFirst(t *testing.T) {
+	spec := testSpec(t)
+	f := &fake{answers: map[string][]answer{
+		"ps":      {{out: "running\t" + specLabel(spec) + "\told\n"}},
+		"version": {{out: "27.5.1\n"}},
+	}}
+	c := &Client{Runner: f, Warn: func(string) { t.Error("warned before the engine was refused") }, StateDir: t.TempDir()}
+	if _, err := c.Ensure(context.Background(), spec); err == nil || !strings.Contains(err.Error(), `Docker Engine "27.5.1" is not known to be 28 or newer`) {
+		t.Fatalf("Ensure = %v, want the engine refused", err)
+	}
+	if got := filterVerb(f.calls, "rm"); len(got) != 0 {
+		t.Errorf("a remake removed the box: %q", got)
+	}
+	if got := filterVerb(f.calls, "network rm"); len(got) != 0 {
+		t.Errorf("a remake removed the network: %q", got)
 	}
 }
 
