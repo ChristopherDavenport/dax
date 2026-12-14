@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -82,57 +83,110 @@ func (e boxEnvelope) runtime() string {
 	return e.Runtime
 }
 
-// isSandboxed reports whether the unit runs under a sandboxed runtime. A
-// place that states no isolation is not sandboxed.
+// isSandboxed reports whether the unit runs under a sandboxed runtime: its
+// string field says so, and, when it has a place, the place maps the
+// runtime to runsc or kata too. A unit with no place is judged by its
+// string field alone.
 func (e boxEnvelope) isSandboxed() bool {
-	if e.Place != nil {
-		rt := ""
-		if e.Place.Isolation != nil {
-			rt = string(e.Place.Isolation.Runtime)
-		}
-		return rt == string(workspace.RuntimeRunsc) || rt == string(workspace.RuntimeKata)
+	if !sandboxed(e.Runtime) {
+		return false
 	}
-	return sandboxed(e.Runtime)
+	return e.Place == nil || e.placeSandboxed()
 }
 
-// offInternet reports whether the unit has no internet: a place's network
-// is none, and a place that states no network has none that it may claim.
+// placeSandboxed reports whether the place maps the unit's runtime to runsc
+// or kata, the two sandboxed runtimes a place names. A place that states no
+// isolation maps none.
+func (e boxEnvelope) placeSandboxed() bool {
+	if e.Place == nil || e.Place.Isolation == nil {
+		return false
+	}
+	rt := string(e.Place.Isolation.Runtime)
+	return rt == string(workspace.RuntimeRunsc) || rt == string(workspace.RuntimeKata)
+}
+
+// offInternet reports whether the unit has no internet: its string field
+// says so, and, when it has a place, the place's network is none. A place
+// that states no network does not qualify.
 func (e boxEnvelope) offInternet() bool {
-	if e.Place != nil {
-		return e.Place.Network != nil && e.Place.Network.Mode == workspace.NetworkNone
+	if e.Internet != "off" {
+		return false
 	}
-	return e.Internet == "off"
+	return e.Place == nil || (e.Place.Network != nil && e.Place.Network.Mode == workspace.NetworkNone)
 }
 
-// noSecrets reports whether the unit holds no secret.
+// noSecrets reports whether the unit holds no secret: its string field lists
+// none, and, when it has a place, the place names none either. A place with
+// no secrets member names none, so a string that lists one is refused.
 func (e boxEnvelope) noSecrets() bool {
-	if e.Place != nil {
-		return e.Place.Secrets == nil || len(e.Place.Secrets.Names) == 0
+	if len(e.Secrets) > 0 {
+		return false
 	}
-	return len(e.Secrets) == 0
+	return e.Place == nil || e.Place.Secrets == nil || len(e.Place.Secrets.Names) == 0
 }
 
-// contained reports whether the unit's files keep it off the user's own,
-// as containedFiles does for the string field. A place with no files
-// member is not contained.
+// contained reports whether the unit's files keep it off the user's own:
+// its string field says so as containedFiles does, and, when it has a
+// place, the place's mounts do too. Those are the project read-only, the
+// state directory read-write, and tmp mounts that tmpApart accepts. A place
+// with no files member is not contained.
 func (e boxEnvelope) contained() bool {
+	if !containedFiles(e.Files) {
+		return false
+	}
 	if e.Place == nil {
-		return containedFiles(e.Files)
+		return true
 	}
 	f := e.Place.Files
 	if f == nil {
 		return false
+	}
+	project, hasProject := "", false
+	for _, m := range f.Mounts {
+		if m.Role == workspace.RoleProject {
+			project, hasProject = m.Path, true
+		}
 	}
 	for _, m := range f.Mounts {
 		switch {
 		case m.Role == workspace.RoleProject && m.Access == workspace.AccessRO:
 		case m.Role == workspace.RoleState && m.Access == workspace.AccessRW:
 		case m.Role == workspace.RoleTmp:
+			if !tmpApart(m.Path, project, hasProject, f.Mounts) {
+				return false
+			}
 		default:
 			return false
 		}
 	}
 	return true
+}
+
+// tmpApart reports whether a tmp mount at p keeps off the user's own
+// files: p is not "/", is not the project's path, under it or above it, and
+// is not above a read-write mount that is not tmp. With no project mount,
+// the rest of the rule alone applies.
+func tmpApart(p, project string, hasProject bool, mounts []workspace.Mount) bool {
+	p = path.Clean(p)
+	if p == "/" {
+		return false
+	}
+	if hasProject && (pathWithin(p, project) || pathWithin(path.Clean(project), p)) {
+		return false
+	}
+	for _, m := range mounts {
+		if m.Role != workspace.RoleTmp && m.Access == workspace.AccessRW && pathWithin(path.Clean(m.Path), p) {
+			return false
+		}
+	}
+	return true
+}
+
+// pathWithin reports whether the clean path a is b or under it; "/" holds
+// every path.
+func pathWithin(a, b string) bool {
+	b = path.Clean(b)
+	return b == "/" || a == b || strings.HasPrefix(a, b+"/")
 }
 
 // boxEnvelopes are the units raw, a box host's resolved box, names.
@@ -222,6 +276,9 @@ func newConfiner(mode string, raw json.RawMessage, set *connect.Set, project []s
 		if err := e.checkPlace(); err != nil {
 			fmt.Fprintf(warnings{}, "dax: box.confine: the unit %s's place statement is not claimed, so its tools ask as without it: %v\n", e.Name, err)
 			continue
+		}
+		if e.Place != nil && sandboxed(e.Runtime) && !e.placeSandboxed() {
+			fmt.Fprintf(warnings{}, "dax: box.confine: unit %s's runtime %s is not runsc or kata, so its tools ask as without it\n", e.Name, e.Runtime)
 		}
 		label := "box:" + e.runtime() + ":" + e.Name
 		switch e.Kind {

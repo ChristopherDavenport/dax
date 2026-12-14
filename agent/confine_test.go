@@ -71,14 +71,24 @@ const confineBoxJSON = `{"profile":"default","units":[
 	{"name":"gh","kind":"mcp","runtime":"runsc","files":"none","internet":"allow","allow":["api.github.com"],"secrets":["GITHUB_TOKEN"]},
 	{"name":"weak","kind":"mcp","runtime":"runc","files":"none","internet":"off"}]}`
 
-// The same units as confineBoxJSON, each with its made place statement and
-// no string field but name and kind, and the workspace's guard, which a
-// place does not carry. The claim can only come from the places.
+// The same units as confineBoxJSON, each with its made place statement
+// beside the same string fields, which agree with the places. A unit is
+// claimed only when its places and its strings both say what qualifies it.
 const confinePlaceBoxJSON = `{"profile":"default","units":[
-	{"name":"workspace","kind":"workspace","guard":"on: .git read-only","place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/src","access":"rw","role":"project"}]}}},
-	{"name":"files","kind":"mcp","place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/project","access":"ro","role":"project"},{"path":"/state","access":"rw","role":"state"}]}}},
-	{"name":"gh","kind":"mcp","place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"allow","hosts":["api.github.com"]},"files":{"source":"made","mounts":[]},"secrets":{"source":"made","names":["GITHUB_TOKEN"]}}},
-	{"name":"weak","kind":"mcp","place":{"isolation":{"source":"made","runtime":"runc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[]}}}]}`
+	{"name":"workspace","kind":"workspace","runtime":"runsc","files":"project rw","internet":"off","guard":"on: .git read-only","place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/src","access":"rw","role":"project"}]}}},
+	{"name":"files","kind":"mcp","runtime":"runsc","files":"project ro, state rw","internet":"off","place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/project","access":"ro","role":"project"},{"path":"/state","access":"rw","role":"state"}]}}},
+	{"name":"gh","kind":"mcp","runtime":"runsc","files":"none","internet":"allow","allow":["api.github.com"],"secrets":["GITHUB_TOKEN"],"place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"allow","hosts":["api.github.com"]},"files":{"source":"made","mounts":[]},"secrets":{"source":"made","names":["GITHUB_TOKEN"]}}},
+	{"name":"weak","kind":"mcp","runtime":"runc","files":"none","internet":"off","place":{"isolation":{"source":"made","runtime":"runc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[]}}}]}`
+
+// filesHead is the head of confinePlaceBoxJSON's files unit, the one the
+// cases below change a field of.
+const filesHead = `{"name":"files","kind":"mcp","runtime":"runsc","files":"project ro, state rw","internet":"off"`
+
+// editFiles is confinePlaceBoxJSON with its files unit's head replaced by
+// head.
+func editFiles(head string) string {
+	return strings.Replace(confinePlaceBoxJSON, filesHead, head, 1)
+}
 
 // confineSession is a session whose tools run in an executor behind a
 // box host that resolved raw (nil: a plain executor), under
@@ -284,9 +294,17 @@ func TestBoxConfineDecisions(t *testing.T) {
 		{name: "places, units", box: confinePlaceBoxJSON, mode: config.ConfineUnits, want: with(map[string]agentturn.ToolAction{
 			"unit files": allow,
 		})},
-		// A place that is not sandboxed, or has no isolation at all, claims
-		// nothing, though the unit's string fields would say otherwise.
-		{name: "place: runc workspace not claimed", box: strings.Replace(confinePlaceBoxJSON, `"runtime":"runsc"`, `"runtime":"runc"`, 1), mode: config.ConfineWorkspace,
+		// The places and the strings must agree. A place that is not
+		// sandboxed, or has no isolation, claims nothing though the strings
+		// say runsc; and strings that say what their place does not (runc,
+		// internet, a secret) claim nothing either.
+		{name: "place: runc workspace not claimed", box: strings.Replace(confinePlaceBoxJSON, `"isolation":{"source":"made","runtime":"runsc"}`, `"isolation":{"source":"made","runtime":"runc"}`, 1), mode: config.ConfineWorkspace,
+			want: with(map[string]agentturn.ToolAction{"unit files": allow})},
+		{name: "strings internet on, place none: not claimed", box: editFiles(strings.Replace(filesHead, `"internet":"off"`, `"internet":"allow"`, 1)), mode: config.ConfineUnits, want: today},
+		{name: "strings list a secret, place has no secrets: not claimed", box: editFiles(strings.Replace(filesHead, `"internet":"off"`, `"internet":"off","secrets":["TOKEN"]`, 1)), mode: config.ConfineUnits, want: today},
+		{name: "strings say runc, place runsc: not claimed", box: editFiles(strings.Replace(filesHead, `"runtime":"runsc"`, `"runtime":"runc"`, 1)), mode: config.ConfineUnits, want: today},
+		{name: "place: a tmp mount at the project's path not claimed", box: strings.Replace(confinePlaceBoxJSON, `{"path":"/state","access":"rw","role":"state"}]`, `{"path":"/state","access":"rw","role":"state"},{"path":"/project","access":"rw","role":"tmp"}]`, 1), mode: config.ConfineUnits, want: today},
+		{name: "place: a tmp mount apart from the project claimed", box: strings.Replace(confinePlaceBoxJSON, `{"path":"/state","access":"rw","role":"state"}]`, `{"path":"/state","access":"rw","role":"state"},{"path":"/scratch","access":"rw","role":"tmp"}]`, 1), mode: config.ConfineUnits,
 			want: with(map[string]agentturn.ToolAction{"unit files": allow})},
 		{name: "place: no isolation not claimed", box: strings.Replace(confinePlaceBoxJSON, `"isolation":{"source":"made","runtime":"runsc"},`, ``, 1), mode: config.ConfineWorkspace,
 			want: with(map[string]agentturn.ToolAction{"unit files": allow})},
@@ -302,11 +320,8 @@ func TestBoxConfineDecisions(t *testing.T) {
 		// files unit below has runsc, no internet and contained files in its
 		// strings, and an invalid mount path (Validate) or a toolchain, which
 		// is observed and not made (CheckMade), in its place.
-		{name: "place: an invalid place not claimed", box: strings.Replace(strings.Replace(confinePlaceBoxJSON,
-			`{"name":"files","kind":"mcp","place"`, `{"name":"files","kind":"mcp","runtime":"runsc","files":"project ro, state rw","internet":"off","place"`, 1),
-			`{"path":"/project"`, `{"path":"project"`, 1), mode: config.ConfineUnits, want: today},
-		{name: "place: a made place with a toolchain not claimed", box: strings.Replace(strings.Replace(confinePlaceBoxJSON,
-			`{"name":"files","kind":"mcp","place"`, `{"name":"files","kind":"mcp","runtime":"runsc","files":"project ro, state rw","internet":"off","place"`, 1),
+		{name: "place: an invalid place not claimed", box: strings.Replace(confinePlaceBoxJSON, `{"path":"/project"`, `{"path":"project"`, 1), mode: config.ConfineUnits, want: today},
+		{name: "place: a made place with a toolchain not claimed", box: strings.Replace(confinePlaceBoxJSON,
 			`"files":{"source":"made","mounts":[{"path":"/project"`, `"toolchains":[{"source":"observed","name":"go","version":"1.26"}],"files":{"source":"made","mounts":[{"path":"/project"`, 1), mode: config.ConfineUnits, want: today},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
