@@ -347,7 +347,7 @@ func TestTheToolsAndChecksAreTheSameInAContainer(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if stamped := strings.Contains(string(fx.Rewrite), "dax_stamp"); stamped != auto {
+				if stamped := strings.Contains(string(fx.Rewrite), "stamp"); stamped != auto {
 					t.Errorf("%q stamped by its claim = %v, want %v", cmd, stamped, auto)
 				}
 			}
@@ -435,7 +435,7 @@ func TestAWorkspaceThatCannotReadLinksAsks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if unknown := slices.ContainsFunc(calls, func(c agenttool.FactCall) bool { return c.Tool == unresolvedTool }); unknown != (tc.want != agentturn.Allow) {
+			if unknown := slices.ContainsFunc(calls, func(c agenttool.FactCall) bool { return c.Tool == LinksUnknown }); unknown != (tc.want != agentturn.Allow) {
 				t.Errorf("PathCalls(README.md) = %+v", calls)
 			}
 			// The file tools still work: they read through the

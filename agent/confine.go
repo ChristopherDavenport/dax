@@ -245,11 +245,13 @@ func (c *confiner) label(ctx context.Context, name string, args json.RawMessage)
 	if err != nil {
 		return ""
 	}
+	// .dax is dax's own project directory, which a confined call may not
+	// name: the library protects the rest of the list.
 	if name == "bash" {
-		if !tool.ConfinableBash(args, f) {
+		if !tool.ConfinableBash(args, f, ".dax") {
 			return ""
 		}
-	} else if !tool.ConfinablePath(f) {
+	} else if !tool.ConfinablePath(f, ".dax") {
 		return ""
 	}
 	return c.workspace
