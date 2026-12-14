@@ -846,11 +846,10 @@ exec "$0"`
 	}
 }
 
-// The view of the executor's workspace writes, removes and runs no
-// command, here or in the executor; it is a Starter whose processes
-// start in the executor, at its root. Its files are the executor's,
-// read-only.
-func TestTheExecutorsViewOnlyReadsAndStarts(t *testing.T) {
+// The view of the executor's workspace writes and removes nothing here
+// or in the executor; its Exec and its processes run in the executor, at
+// its root. Its files are the executor's, read-only.
+func TestTheExecutorsViewReadsStartsAndRunsCommands(t *testing.T) {
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	write(t, filepath.Join(box.dir, "AGENTS.md"), "remote\n")
@@ -865,11 +864,12 @@ func TestTheExecutorsViewOnlyReadsAndStarts(t *testing.T) {
 	if err := v.Remove(ctx, "AGENTS.md"); !errors.Is(err, errors.ErrUnsupported) {
 		t.Errorf("Remove: %v", err)
 	}
-	if _, err := v.Exec(ctx, workspace.Command{Args: []string{"touch", "y"}}); !errors.Is(err, errors.ErrUnsupported) {
-		t.Errorf("Exec: %v", err)
+	res, err := v.Exec(ctx, workspace.Command{Args: []string{"touch", "y"}})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("Exec: %+v, %v", res, err)
 	}
-	if _, err := os.Stat(filepath.Join(box.dir, "y")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("Exec ran in the executor: %v", err)
+	if _, err := os.Stat(filepath.Join(box.dir, "y")); err != nil {
+		t.Errorf("Exec did not run in the executor: %v", err)
 	}
 	p, err := workspace.Start(ctx, v, workspace.Command{Args: []string{"pwd"}})
 	if err != nil {
@@ -883,7 +883,8 @@ func TestTheExecutorsViewOnlyReadsAndStarts(t *testing.T) {
 	if data, err := fs.ReadFile(v.FS(), "AGENTS.md"); err != nil || string(data) != "remote\n" {
 		t.Errorf("read: %q %v", data, err)
 	}
-	if entries, err := fs.ReadDir(v.FS(), "."); err != nil || len(entries) != 1 {
+	// AGENTS.md, and the y the command made in the executor.
+	if entries, err := fs.ReadDir(v.FS(), "."); err != nil || len(entries) != 2 {
 		t.Errorf("readdir: %v %v", entries, err)
 	}
 	if _, ok := v.FS().(fs.ReadLinkFS); !ok {
