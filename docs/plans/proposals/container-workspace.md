@@ -4,7 +4,10 @@ Repositories:
 - agentworkspace: a package `container`. First, a container's lifecycle
   (made by its constructor, ended by `Close`), its networks, one-shot
   runs, and the argv that runs a program in it. Later, the container as
-  a full `Workspace` and `Starter`.
+  a full `Workspace` and `Starter`. The container is one kind of place
+  among agentworkspace's others (`Local`, `remote`). The parts that
+  serve any place, `ecosystem` and `fetch`, sit beside it, not in it
+  (workspace-offering.md, "Places and the parts that serve them").
 - dax: its box rebuilt on that package; the process box's daemon and
   the box host's relay retired.
 
@@ -156,7 +159,7 @@ in the root module.
 | Field | Meaning |
 |---|---|
 | `Image`, `Runtime`, `User` | `Runtime` is `runsc`, `kata`, `runc` or any runtime name. |
-| `Name` | Optional. A stable name lets `Open` find the container later. |
+| `Name` | Optional. A stable name, which `List`, `Remove` and the sweep report. |
 | `WorkDir` | The server's root. |
 | `Env` | Exactly the processes' environment (above). |
 | `Mounts` | Bind directories and named volumes, read-write or read-only. `Close` never removes a volume the caller named. |
@@ -168,7 +171,6 @@ in the root module.
 | `Limits` | CPUs, memory, PIDs. PIDs is `--pids-limit` plus `--ulimit nproc` for gVisor and Kata (`box.go:963-969`). On Kata, CPUs and memory go through its `default_vcpus`/`default_memory` annotations. |
 | `Labels` | The program's prefix, so a sweep finds only its own. |
 | `State` | The directory holding the containers' locks. |
-| `Keep` | Labels the container as kept: no sweep, outlives its maker. |
 | `Server`, `Proxy` | Host paths of the binaries that serve the workspace and run the egress sidecar, mounted read-only. |
 
 - The server and the proxy are functions, `container.Serve` and
@@ -202,23 +204,16 @@ in the root module.
   2. Removes the container, its sidecar, its network, and any volume
      `New` made.
   3. Releases the lock.
-- A `Keep` container drops to a shared lock once it is made, so other
-  sessions can `Open` it while its maker runs. It survives `Close`: its
-  maker closes the link, releases its lock, and the container stays.
-- `New` writes a `Keep` container's `WorkDir`, `Env`, `ReadRoots` and
-  `Servers` to `State`, because `Open` takes no `Config`.
-- `Open(ctx, name, state)` attaches to an existing container under a
-  shared lock. `Close` on an opened container closes the link only.
+- Every container ends with its maker. There are no kept containers,
+  and so no `Open`. The session history holds no use of dax's kept
+  boxes, and RFC 0001's "ending its instance at close" holds as it is.
 - `List(ctx, labels, state)` reports the containers carrying the labels:
-  name, kept or not, running or not, and whether a lock is held.
+  name, running or not, and whether a lock is held.
 - `Remove(ctx, name, state)` takes the exclusive lock and ends a
   container.
-- The RFC text "ending its instance at close" becomes "ending at close
-  the instance it started, unless it was made to be kept". That
-  amendment goes with stage 3.
 - `Sweep(ctx, labels, state, recover)` considers only containers that
-  carry the labels, have a lock file in `state`, are not `Keep`, and
-  whose lock it can take.
+  carry the labels, have a lock file in `state`, and whose lock it can
+  take.
   - It calls `recover(name)` while holding the lock, and removes the
     container only if that succeeds.
   - A container with no lock file there is someone else's and is left
@@ -244,8 +239,8 @@ in the root module.
 
 The estimate is 3,500 to 4,500 non-test lines. Most of it is moved from
 `internal/box`: the run arguments and lifecycle, `proxy.go`, the network
-helpers and the volume code. The new parts are the supervisor, `Open`,
-the locks and `Sweep`, and the `Connect` path.
+helpers and the volume code. The new parts are the supervisor, the
+locks and `Sweep`, and the `Connect` path.
 
 ## dax after the move
 
@@ -284,14 +279,17 @@ the locks and `Sweep`, and the `Connect` path.
 
   `container.Sweep` is then only the container's half. dax's `recover`
   for it runs steps 1 and 2.
-- **Ecosystems as config.** Which caches to mount, and which variables
-  make a toolchain offline, are turned into `Mounts`, `Tmpfs` and
-  `Env`, with `ImageEnv` underneath. Their notes go into the offering's
-  place description (workspace-offering.md).
+- **Applying ecosystems to its boxes.** The entries live in
+  agentworkspace's `ecosystem` package, which serves any place
+  (workspace-offering.md, "Places and the parts that serve them"). dax
+  turns the plan it returns into `Mounts`, `Tmpfs` and `Env`, with
+  `ImageEnv` underneath. The entries' notes go into the place statement.
 - **Starting the offering** in the container through `ExecArgv`, with
   the dax binary mounted read-only.
-- **`box_fetch`**, as an extension over `container.Run` with `Network:
-  allow`, if it is kept (open question 5).
+- **`box_fetch`, as a maker operation.** The tool and its policy
+  question stay in `ext/boxfetch`. It runs agentworkspace's `fetch`
+  with `container.Run` as the runner, and the checkout layer ingests
+  the result into the box's overlays.
 
 ### Today's features, one by one
 
@@ -303,22 +301,27 @@ confirm.
 | process box made per session, ended at exit | keep: `New`/`Close` in the session |
 | a box per session (two dax processes in one project) | keep locally: a `Name` and a lock per session. Over a remote host, see the last rows. |
 | daemon, reattach and grace period | drop: the session owns its container. A crashed session's box is recovered and swept at the next start. A resumed session gets a fresh box from its finish branches (`boxresume.go`, kept). |
-| `box_fetch` sidecar run by the daemon (`daemon.go:47-55`) | move: run by the session over `container.Run`, or dropped |
+| `box_fetch` sidecar run by the daemon (`daemon.go:47-55`) | move: agentworkspace `fetch`, run by the session with `container.Run` as its runner |
 | `box.checkout` (a git URL and ref that an ssh box host clones and keeps on its own machine, `config.go:585-591`) | follows open question 3: something on the far host must keep the clone |
-| kept boxes (`lifetime: kept`) | keep: `Keep`, `Open`, `Remove` |
-| `dax box status`, `dax box down` | keep: thin commands over `container.List` and `Remove` |
+| kept boxes (`lifetime: kept`) | drop: never used in the session history |
+| `dax box status`, `dax box down` | keep: thin commands over `container.List` and `Remove`, for leftover boxes |
 | `dax box pull` (bundle the box host checkout's HEAD into your repository, `box.go:1343-1400`) | keep, by open question 3's answer: `branch-back` in a `container.Run` on that host, fetched to you |
-| MCP units in containers | move: a unit is a `Keep` or per-session container, and its server runs as stdio MCP through `ExecArgv`, with no `ServerProvider`. Secrets go in `EnvFile`. Redaction of what a unit returns, and the admin unit rules, stay dax's. |
+| MCP units in containers | move: a unit is a per-session container, and its server runs as stdio MCP through `ExecArgv`, with no `ServerProvider`. Secrets go in `EnvFile`. Redaction of what a unit returns, and the admin unit rules, stay dax's. |
 | admin limits on boxes (CPU, memory, images), `box.tighten`, host profiles | keep: dax checks them before `New` |
 | one-project forced commands on the box host | keep: with `dax box host` over ssh (open question 3), the ssh forced command pins it to one project, as today |
 | box host over ssh, no listener on the far side | open question 3 |
 
 The estimate for dax's box code after the move:
 - at least 6,200 non-test lines without `box_fetch`, before the box
-  config and unit code, and about 10,000 with it, of the roughly 15,500
-  main and #283 hold together;
-- agentworkspace gains 3,500 to 4,500 lines, held to the workspace
-  contract and its tables.
+  config and unit code, of the roughly 15,500 main and #283 hold
+  together;
+- `box_fetch` and ecosystems hold about 5,560 non-test lines on #283,
+  of which about 2,500 are generic and move to agentworkspace's
+  `ecosystem` and `fetch` (workspace-offering.md). The box-specific
+  2,170 and the harness's 890 stay, less the daemon's fetch methods;
+- agentworkspace gains 3,500 to 4,500 lines for `container`, held to
+  the workspace contract and its tables, and about 2,500 for
+  `ecosystem` and `fetch`.
 
 The point is not a smaller total. It is that the container meets the
 workspace contract, its conformance is tested, and any program built on
@@ -334,7 +337,10 @@ agentworkspace can use it.
    - Its release note says that Docker before 28 is refused, and that
      existing kept boxes must be removed with `dax box down` and made
      again.
-1. **agentworkspace `container`, and a release.**
+1. **agentworkspace `container` and `fetch`, and a release.**
+   - `ecosystem` is already released, with the place statement
+     (workspace-offering.md, stage 2). `fetch` comes here, because its
+     first runner is `container.Run`.
    - What dax needs: `New`, `Close`, `Mounts`, `Tmpfs`, `Env`/`ImageEnv`,
      `Limits`, both networks with the sidecar and `ServeProxy`, the
      locks, `Sweep` and `Run`.
@@ -344,23 +350,22 @@ agentworkspace can use it.
    - The full primitive `Workspace` (the link code into `internal/`,
      `Serve` and its supervisor, `Connect`, `Servers`, and the tables on
      runc, runsc and Kata) comes after stage 2. It is not on dax's path.
-   - `Keep` and `Open` may wait for stage 3.
 2. **dax process boxes on it.**
    - A session with a box makes a `container.Container`, runs the
      workspace offering in it through `ExecArgv`, and finishes through
      the checkout layer.
    - `box.confine` is rebuilt on the `Config`.
-   - `box_fetch` is moved onto `container.Run` or dropped, decided
-     before this stage.
+   - `box_fetch` runs `fetch` with `container.Run` as its runner, with
+     its fixes (workspace-offering.md), and the checkout layer ingests
+     the result.
+   - Kept boxes are removed from dax's config and code.
    - Local process boxes without MCP units stop using the daemon and
-     the relay. Both stay in the tree for kept boxes, boxes with units
-     and the ssh host.
+     the relay. Both stay in the tree for boxes with units and the ssh
+     host.
    - `examples/box-eval` runs again and must match full-1's pass rate
-     and timing. If `box_fetch` was dropped, the comparison leaves out
-     the 12 new-package runs, which cannot pass without it.
+     and timing, the 12 new-package runs included.
 3. **The rest.**
-   - `Keep` and `Open`, with the RFC amendment.
-   - Units as containers offering servers.
+   - Units as per-session containers offering servers.
    - The remote host by open question 3's answer.
    - Then `daemon.go`, `relay.go` and the box host's old code are
      deleted.
@@ -374,9 +379,9 @@ into stages 0 to 2.
 1. **The cut for boxes** is settled by workspace-offering.md: the
    offering runs in the place, so the inspections (grep, the bash
    analyzer, the facts) stay in the sandbox.
-2. **Where the checkout layer lives**: dax (this draft), a package in
-   agentworkspace, or a module of its own. Today it is docker-specific,
-   which argues for keeping it with its one user.
+2. **Where the checkout layer lives.** Recommended and followed here:
+   dax. It is docker-specific today and has one user. Ingesting a fetch
+   joins it, since only the maker knows how the box was built.
 3. **The remote docker host.** The session reaches the offering the same
    way there, over ssh stdio with no listener. What is open is who makes
    the container on that host and keeps its checkouts.
@@ -391,13 +396,19 @@ into stages 0 to 2.
    The exception would be `dax box host` sending its made statement on
    its own handshake, outside the box, over the ssh channel the person
    configured, before it pipes the offering. That keeps today's
-   behaviour. Whether to build it is part of this question.
-4. **Kept boxes**: build `Keep`/`Open` with the RFC amendment, or drop
-   kept boxes and units' long-lived containers.
-5. **`box_fetch`.**
+   behaviour.
+
+   Recommended and followed here: `dax box host` with that handshake,
+   built last, in stage 3.
+4. **Kept boxes.** Recommended and followed here: dropped. The session
+   history holds 25 box sessions, all with process lifetime, and no box
+   config that keeps one.
+5. **`box_fetch`.** Kept (the user's decision).
    - It worked in every run that needed one (12/12).
-   - In 4 of the 9 warm-cache runs it was called before trying the
-     cache, and its snapshot misses edits made in the same response.
-   - Whether its weight (about 3,800 code lines) pays depends on how
-     often real sessions add packages. Count that in the session history
-     before stage 2.
+   - In real dax sessions, 21% added a package and 9% a third-party one,
+     and it has no real-work use yet.
+   - It moves as workspace-offering.md says: the engine to
+     agentworkspace's `fetch`, ingesting to the checkout layer, and the
+     tool to `ext/boxfetch`. Its fixes go with it: the snapshot when the
+     call runs, try the warm cache first, and no recipe `ingest`
+     commands.
