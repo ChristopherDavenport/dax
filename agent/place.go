@@ -78,20 +78,35 @@ func servedPlace(ctx context.Context, x *Executor) workspace.Place {
 	if p == nil {
 		return workspace.Place{}
 	}
-	return *p
+	return keepServed(*p)
+}
+
+// keepServed is the part of a served place statement dax keeps: its
+// toolchains, and of its ecosystems only the name, the source and what
+// detected them. A tampered in-box executor could put text into the prompt
+// and the record through any other member (notes, environment names, caches,
+// after-fetch steps, made members), so a served statement says no more.
+func keepServed(p workspace.Place) workspace.Place {
+	out := workspace.Place{Toolchains: p.Toolchains}
+	for _, e := range p.Ecosystems {
+		out.Ecosystems = append(out.Ecosystems, workspace.Ecosystem{Name: e.Name, Source: e.Source, Detected: e.Detected})
+	}
+	return out
 }
 
 // localPlace is this machine's directory as a place: no isolation, the
-// host's network and the directory itself, read and written, as its one
-// mount. Its ecosystems are the ones the directory declares, read from its
-// files; nothing is probed, so no toolchain is observed.
+// host's network, and a made note that nothing is isolated, so the tools act
+// as the user on this machine. The directory is not a mount: nothing here
+// bounds the tools' files. Its ecosystems are the ones the directory
+// declares, read from its files; nothing is probed, so no toolchain is
+// observed.
 func localPlace(ctx context.Context, l *workspace.Local) workspace.Place {
 	made := workspace.Place{
 		Isolation: &workspace.Isolation{Source: workspace.SourceMade, Runtime: workspace.RuntimeNone},
 		Network:   &workspace.Network{Source: workspace.SourceMade, Mode: workspace.NetworkHost},
-		Files: &workspace.Files{Source: workspace.SourceMade, Mounts: []workspace.Mount{
-			{Path: l.Root(), Access: workspace.AccessRW, Role: workspace.RoleProject},
-		}},
+		Notes: []workspace.Note{
+			{Source: workspace.SourceMade, Text: "Nothing is isolated: the tools act as your user, on this machine, with its network."},
+		},
 	}
 	st, err := place.Statement(ctx, l, &made, false, nil)
 	if err != nil {
