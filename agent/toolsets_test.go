@@ -1,0 +1,115 @@
+package agent
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
+
+	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/tool"
+)
+
+func TestSetIDNamesCodingAsTheStandardSet(t *testing.T) {
+	for _, tc := range []struct{ ext, want string }{
+		{codingExtension, toolset.StandardID},
+		{"dax-agents", "dax/dax-agents"},
+		{"program", "dax/program"},
+	} {
+		if got := setID(tc.ext); got != tc.want {
+			t.Errorf("setID(%q) = %q, want %q", tc.ext, got, tc.want)
+		}
+	}
+}
+
+// TestToolSetsBuildTheirToolsOverTheLibrarysEnv checks the adapter: each
+// extension with Tools is a set of its name, built at the read limit and
+// with the served flags the library's environment gives, and over the
+// session's own files and hooks; an extension without Tools is no set.
+func TestToolSetsBuildTheirToolsOverTheLibrarysEnv(t *testing.T) {
+	files := tool.NewFiles(localWorkspace(t, t.TempDir()))
+	var got []extension.ToolEnv
+	record := func(te extension.ToolEnv) []agenttool.Tool {
+		got = append(got, te)
+		return nil
+	}
+	exts := []extension.Extension{
+		{Name: codingExtension, Tools: record, ReadOnly: []string{"read"}},
+		{Name: "dax-agents"},
+		{Name: "program", Tools: record},
+	}
+	builders, err := toolSets(func(int64) ([]extension.Extension, error) { return exts, nil }, sessionTools{files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(builders) != 2 {
+		t.Fatalf("got %d builders, want 2: only the extensions with Tools", len(builders))
+	}
+	for _, tc := range []struct {
+		name     string
+		builder  int
+		env      toolset.Env
+		wantID   string
+		readOnly []string
+	}{
+		{"coding, in process", 0, toolset.Env{MaxReadBytes: 1024}, toolset.StandardID, []string{"read"}},
+		{"program, served", 1, toolset.Env{Served: true, NoTasks: true, MaxReadBytes: 2048}, "dax/program", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got = nil
+			set, err := builders[tc.builder](tc.env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if set.ID != tc.wantID || set.Version != setVersion {
+				t.Errorf("set = %q %q, want %q %q", set.ID, set.Version, tc.wantID, setVersion)
+			}
+			if !slices.Equal(set.ReadOnly, tc.readOnly) {
+				t.Errorf("read-only = %v, want %v", set.ReadOnly, tc.readOnly)
+			}
+			if len(got) != 1 {
+				t.Fatalf("Tools called %d times, want once", len(got))
+			}
+			te := got[0]
+			if te.Files != files || te.MaxReadBytes != tc.env.MaxReadBytes || te.Served != tc.env.Served || te.NoTasks != tc.env.NoTasks {
+				t.Errorf("ToolEnv = %+v, want the session's files and the library's environment %+v", te, tc.env)
+			}
+		})
+	}
+}
+
+// TestServedSetsBuildAtTheSessionsLimit checks that a served session's
+// extensions are built at the read limit its environment names, and that
+// a builder whose extension the session does not have fails.
+func TestServedSetsBuildAtTheSessionsLimit(t *testing.T) {
+	var limits []int64
+	exts := func(maxRead int64) ([]extension.Extension, error) {
+		limits = append(limits, maxRead)
+		return []extension.Extension{{Name: "program", Tools: func(extension.ToolEnv) []agenttool.Tool { return nil }}}, nil
+	}
+	builders, err := ServedSets(exts, tool.NewFiles(localWorkspace(t, t.TempDir())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := builders[0](toolset.Env{MaxReadBytes: 4096, Served: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(limits, int64(4096)) {
+		t.Errorf("extensions built at %v, want the session's limit 4096 among them", limits)
+	}
+	gone := func(maxRead int64) ([]extension.Extension, error) {
+		if maxRead == 4096 {
+			return nil, errors.New("no extensions")
+		}
+		return []extension.Extension{{Name: "program", Tools: func(extension.ToolEnv) []agenttool.Tool { return nil }}}, nil
+	}
+	builders, err = ServedSets(gone, tool.NewFiles(localWorkspace(t, t.TempDir())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := builders[0](toolset.Env{MaxReadBytes: 4096}); err == nil {
+		t.Error("a builder whose session's extensions fail gave a set")
+	}
+}

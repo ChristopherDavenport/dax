@@ -1,0 +1,102 @@
+package agent
+
+// This file is the extensions' tools as workspace-mcp's tool sets: each
+// extension with Tools is one toolset.Builder, built through toolSets,
+// so the session binds, serves and pairs them by set ID as the library
+// does (docs/design.md, "In dax, after the switch").
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
+
+	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/tool"
+)
+
+// setVersion is the version of every set dax's extensions are.
+const setVersion = "1"
+
+// setID is the ID of the tool set an extension's tools are. dax-coding's
+// is the standard set's ID, since its tools are the standard tools; any
+// other extension's is "dax/" and its name.
+func setID(ext string) string {
+	if ext == codingExtension {
+		return toolset.StandardID
+	}
+	return "dax/" + ext
+}
+
+// sessionTools are the parts of a tool environment a session owns and
+// gives its tools, which a served set does not have: its files, the one
+// lock its writes share, and the hooks a tool reports to. A served set
+// (`dax execute`) has no hooks, the session that runs its tools being
+// another process, so both are nil there.
+type sessionTools struct {
+	files    *tool.Files
+	deliver  func(extension.Delivery) error
+	inMotion func(list func() []extension.Moving)
+}
+
+// toolSets are the builders of the extensions with Tools in exts, one
+// for each, in order. A session's sets are built over the environment
+// the library gives: its workspace, its read limit and whether it is
+// served. exts is called with that read limit, so a served session's
+// extensions are built at the limit it asked for; an in-process
+// session's is the same list whatever the limit.
+func toolSets(exts func(maxRead int64) ([]extension.Extension, error), t sessionTools) ([]toolset.Builder, error) {
+	list, err := exts(tool.DefaultMaxRead)
+	if err != nil {
+		return nil, err
+	}
+	var out []toolset.Builder
+	for _, e := range list {
+		if e.Tools == nil {
+			continue
+		}
+		name := e.Name
+		out = append(out, func(env toolset.Env) (toolset.Set, error) {
+			list, err := exts(env.MaxReadBytes)
+			if err != nil {
+				return toolset.Set{}, err
+			}
+			i := slices.IndexFunc(list, func(x extension.Extension) bool { return x.Name == name })
+			if i < 0 || list[i].Tools == nil {
+				return toolset.Set{}, fmt.Errorf("extension %s is not one of the session's", name)
+			}
+			return setOf(list[i], t, env), nil
+		})
+	}
+	return out, nil
+}
+
+// setOf is extension e's set, its tools built over env as the session
+// gives them: the session's files and hooks, and env's workspace, read
+// limit and served and task settings.
+func setOf(e extension.Extension, t sessionTools, env toolset.Env) toolset.Set {
+	te := extension.ToolEnv{
+		Workspace:    env.Workspace,
+		Files:        t.files,
+		MaxReadBytes: env.MaxReadBytes,
+		Served:       env.Served,
+		NoTasks:      env.NoTasks,
+		Deliver:      t.deliver,
+		InMotion:     t.inMotion,
+	}
+	return toolset.Set{
+		ID:       setID(e.Name),
+		Version:  setVersion,
+		Tools:    e.Tools(te),
+		ReadOnly: slices.Clone(e.ReadOnly),
+	}
+}
+
+// ServedSets are the builders of the extensions' tools that `dax
+// execute` serves: exts builds the extensions at a session's read limit,
+// and files is the one tool.Files every served session shares, so their
+// writes share one lock. The served sets have no hooks to the session
+// (toolSets), and the caller serves them with Served set.
+func ServedSets(exts func(maxRead int64) ([]extension.Extension, error), files *tool.Files) ([]toolset.Builder, error) {
+	return toolSets(exts, sessionTools{files: files})
+}
