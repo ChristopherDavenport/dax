@@ -10,8 +10,9 @@ package executor
 // methods, not tools, since a tool would be offered to the model of any
 // harness connected to `dax execute`, and this is arbitrary execution.
 // The executor answers them for its workspace on each session's server
-// (mcpworkspace.Processes, serve.go); the session (Remote.Start) is the
-// only caller, and what it starts is what the user's configuration,
+// (mcpworkspace.Processes, serve.go); the session (Remote.Start, and
+// Remote.Exec for the harness's own git commands) is the only caller, and
+// what it starts is what the user's configuration,
 // flags and /mcp add name; the executor holds no list of its own and
 // reads no config. What is dax's here is the connection: the capability
 // that says the executor starts processes, and the redial, under which
@@ -75,6 +76,38 @@ func (r *Remote) Start(ctx context.Context, cmd workspace.Command) (workspace.Pr
 		return nil, fmt.Errorf("executor: %w", err)
 	}
 	return p, nil
+}
+
+// Exec runs cmd to completion in the executor's workspace, as the
+// workspace's own Exec runs it (mcpworkspace.Exec over the process
+// methods), with the bounds the start capability announces, as Start
+// has. It is what the harness's own commands run through: git snapshots
+// and diffs, the status line's git and checkout following, so that they
+// read the repository where the tools act, not this machine's. An
+// executor that does not answer the process methods is refused as
+// unsupported, as Start refuses, and nothing is run anywhere else.
+func (r *Remote) Exec(ctx context.Context, cmd workspace.Command) (*workspace.Output, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cn, err := r.conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if cn.start == nil {
+		return nil, fmt.Errorf("executor (%s %s) cannot run a command (no start in %s); update dax execute where it runs: %w", cn.server.Name, cn.server.Version, CapabilityKey, errors.ErrUnsupported)
+	}
+	out, err := mcpworkspace.Exec(ctx, mcpworkspace.Conn{
+		Session: cn.c.Session(),
+		Bounds:  *cn.start,
+		Done:    cn.procs,
+		Lost:    errProcessLost,
+		Err:     cn.lostErr,
+	}, cmd)
+	if err != nil {
+		return out, fmt.Errorf("executor: %w", err)
+	}
+	return out, nil
 }
 
 // Connect opens a stream to port on the executor's workspace's

@@ -5,6 +5,13 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: in boxes and under `--executor`, the harness's own git commands
+  (the run snapshots, the status line's git and checkout following) run
+  where the tools act, through the executor connection, where they used
+  to fail. A server without the process extension still leaves them off.
+
 ## v0.0.75 - 2026-12-13
 
 - Dependencies: agentconsole v0.0.39. A long session no longer slows
