@@ -7,9 +7,11 @@ versions may break flags and the config file.
 
 ## Unreleased
 
-- Added: the environment entry records the session's place statement
-  (agentsession's `place` member), beside the header's `dax:box`, whose
-  units now carry their place too.
+- Changed: a session's header no longer records `dax:box`, the box host's
+  answer of its units. The environment entry records the session's place
+  statement instead (agentsession's `place` member), which says what the
+  box's workspace may reach; a session recorded before this keeps its
+  `dax:box` member.
 - Added: the system prompt states the session's place statement after the
   working directory: where the tools act, its isolation, network, files,
   secrets' names and limits, and the languages the project declares, each
