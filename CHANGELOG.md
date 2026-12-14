@@ -5,6 +5,16 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Security: a box's egress proxy refuses a host that is neither a host
+  name nor an address without a zone. An IPv6 address with a zone such
+  as `%25x.allowed.test` ended in an allowed suffix, so under `allow` a
+  box could reach any address the box's internet reaches; a zoned
+  address is also refused when dialled. NAT64 addresses (`64:ff9b::/96`,
+  `64:ff9b:1::/48`), which carry an IPv4 address a translator would
+  reach, are refused as private ones are.
+
 ## v0.0.75 - 2026-12-13
 
 - Dependencies: agentconsole v0.0.39. A long session no longer slows
