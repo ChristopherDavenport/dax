@@ -623,6 +623,10 @@ type Session struct {
 	// base is the Options the session was opened with, as the caller
 	// gave them, which Reopen opens another over.
 	base Options
+	// place is the place statement the session works in (place.go),
+	// computed once when it opens; empty when the session has none.
+	place workspace.Place
+
 	live live
 	// switching is held for the whole of a switch of model or of
 	// reasoning (setModel, SetThink), so two at once, a served /model
@@ -1012,6 +1016,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// sees, here (images.go).
 	o.Streamer, o.SubagentStreamer = textOnly(o.TakesImages, o.Streamer), textOnly(o.TakesImages, o.SubagentStreamer)
 	s := &Session{opts: o, base: base, store: store, own: own, ws: ws, ownWS: ownWS, files: tool.NewFiles(ws)}
+	s.place = sessionPlace(ctx, o, ws)
 	// A servers-only workspace's project config was not read either
 	// (the program reading it leaves it out the same way); say so, as
 	// for its AGENTS.md.
