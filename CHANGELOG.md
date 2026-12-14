@@ -80,6 +80,8 @@ versions may break flags and the config file.
   rest), where it was refused before; rules on `read`, `bash` and the rest
   do not cover those names. A tool's name, its prefix included, must be 1
   to 64 letters, digits, `_` or `-`, or the session does not start.
+- Dependencies: workspace-mcp v0.0.1, the new home of dax's coding tools
+  and its executor's offering.
 
 ## v0.0.75 - 2026-12-13
 
