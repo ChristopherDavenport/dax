@@ -12,17 +12,17 @@ versions may break flags and the config file.
   `dax execute` becomes an MCP task, so it starts, lists, cancels and
   delivers its end as in process, and a session finds it again on the
   connection that started it. Not over HTTP: there a `background` call
-  returns after about a second and the process runs on, with no task.
+  returns after about a second and the process runs on, with no task (#288).
 - Added: a lost executor connection ends a task as lost. Closing dax ends
-  its processes, and a later resume reports such a task as lost.
+  its processes, and a later resume reports such a task as lost (#288).
 - Added: a task's output is not shown over the wire yet; `task_output`
   shows its status message, and the served `background` description says
-  so.
+  so (#288).
 - Changed: `extension.ToolEnv` gains `Served`, true when the tools are
   served over the executor wire, and `NoTasks` with it, true over HTTP,
-  where no task is made.
+  where no task is made (#288).
 - Changed: package `tool` gains `WithoutTaskOutput` and `WithoutTasks`,
-  the process options a served `background` takes.
+  the process options a served `background` takes (#288).
 
 ## v0.0.75 - 2026-12-13
 
