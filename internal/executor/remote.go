@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -95,7 +96,10 @@ type Remote struct {
 	// Close waits for.
 	bg sync.WaitGroup
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// tasks are the tasks handed out whose end the Remote has not seen
+	// (connTask); Close ends them.
+	tasks   map[*connTask]struct{}
 	cur     *conn              // nil before a redial, or after one failed
 	server  sdk.Implementation // the latest connection's
 	attempt *attempt           // the redial in flight, which every request waits on
@@ -210,7 +214,7 @@ func connectWith(ctx context.Context, dial Dialer, t sdk.Transport, o ConnectOpt
 
 // connect makes one connection over t and checks it (remoteOf).
 func connect(ctx context.Context, t sdk.Transport, o ConnectOptions) (*conn, shape, error) {
-	c, err := mcpclient.Connect(ctx, t,
+	opts := []mcpclient.Option{
 		mcpclient.WithClaims(),
 		mcpclient.WithElicitation(),
 		mcpclient.WithClientInfo(o.Name, o.Version),
@@ -223,18 +227,25 @@ func connect(ctx context.Context, t sdk.Transport, o ConnectOptions) (*conn, sha
 				CapabilityKey: clientCapability{MaxReadBytes: o.MaxReadBytes, Box: o.Box},
 			}},
 		}),
-		// MCP Tasks: a call the session takes as a task (agenttool RFC
-		// 0002) may come back as one from the executor, and its end is
-		// read over tasks/get. WithTasks merges the extension into the
-		// client options above, so it comes after them.
-		mcpclient.WithTasks(),
 		// The executor says its tool list never changes; a call does
 		// not wait for a notification after it.
 		mcpclient.WithNotificationGrace(0),
 		// The process methods (mcpworkspace's), which only the
 		// session sends.
 		mcpclient.WithClientSetup(mcpworkspace.RegisterClient),
-	)
+	}
+	// MCP Tasks (agenttool RFC 0002): a call the session takes as a task
+	// may come back as one from the executor, and its end is read over
+	// tasks/get. Not over HTTP: a server on a protocol before 2026-07-28
+	// reads the session's capabilities, not the request's, so a session
+	// that declared tasks at initialize has every call made a task, and a
+	// caller that takes none waits in the call until the process ends.
+	// WithTasks merges the extension into the client options above, so
+	// it comes after them.
+	if !overHTTP(t) {
+		opts = append(opts, mcpclient.WithTasks())
+	}
+	c, err := mcpclient.Connect(ctx, t, opts...)
 	if err != nil {
 		return nil, shape{}, fmt.Errorf("executor: %w", err)
 	}
@@ -252,6 +263,12 @@ func connect(ctx context.Context, t sdk.Transport, o ConnectOptions) (*conn, sha
 		cn.endProcs(errProcessLost)
 	}()
 	return cn, sh, nil
+}
+
+// overHTTP says t is the streamable HTTP transport (HTTPTransport).
+func overHTTP(t sdk.Transport) bool {
+	_, ok := t.(*sdk.StreamableClientTransport)
+	return ok
 }
 
 // errNotExecutor is the start of every refusal of a server that does
@@ -763,6 +780,9 @@ func (r *Remote) Call(ctx context.Context, c Call) (agenttool.Result, error) {
 	if err != nil && res.Details == nil && ctx.Err() == nil && r.lostUnder(cn, err) {
 		return res, fmt.Errorf("executor: the connection was lost while the call was in flight, so it may or may not have run; it is not sent again, and the next call reconnects: %w", err)
 	}
+	if err == nil && res.Task != nil {
+		res.Task = r.track(cn, res.Task)
+	}
 	return res, err
 }
 
@@ -794,8 +814,12 @@ func (r *Remote) ResumeTask(ctx context.Context, tool string, started agenttool.
 		if err != nil {
 			return fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
 		}
-		task, err = agenttool.ResumeTaskOf(ctx, t, started)
-		return err
+		got, err := agenttool.ResumeTaskOf(ctx, t, started)
+		if err != nil {
+			return err
+		}
+		task = r.track(cn, got)
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -819,15 +843,20 @@ func (r *Remote) Project() string { return r.first.project }
 func (r *Remote) Box() json.RawMessage { return r.first.box }
 
 // Close ends the calls in flight and the connection, once, and stops
-// a redial; nothing is dialed after it. The executor ends the
-// processes it started for the session.
+// a redial; nothing is dialed after it. The tasks still running are
+// cancelled and end as cancelled: session closed, as in process, and the
+// executor ends the processes it started for the session.
 func (r *Remote) Close() error {
 	r.once.Do(func() {
 		r.mu.Lock()
 		r.closed = true
 		cn := r.cur
 		r.cur = nil
+		open := slices.Collect(maps.Keys(r.tasks))
 		r.mu.Unlock()
+		for _, w := range open {
+			w.closeEnd()
+		}
 		r.cancel()
 		if cn != nil {
 			r.closeErr = cn.close(errRemoteClosed)

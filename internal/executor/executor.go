@@ -86,9 +86,9 @@ type Tool struct {
 	// Resumes is whether the tool finds its tasks again from their
 	// started records (agenttool.IsTaskResumer), so a resumed session
 	// reaches the tool's resumer through the plane. Only an executor
-	// that is a TaskResumer serves it: InProcess is one, and Remote
-	// reads the task over tasks/get, which finds it only while the
-	// executor's session that started it lasts.
+	// that is a TaskResumer serves it: InProcess is one, and Remote,
+	// over a stdio connection, reads the task over tasks/get, which finds
+	// it only while the executor's session that started it lasts.
 	Resumes bool
 }
 

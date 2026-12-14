@@ -592,7 +592,12 @@ func (p *processes) startTask(ctx context.Context, r *proc) (agenttool.Result, e
 		}
 		return agenttool.Text(r.lateResult()), nil
 	}, func(t agenttool.Task) agenttool.Result {
-		return agenttool.Text(r.report(true) + "\n" + taskguide.Started(fmt.Sprintf("Background process [%d]", r.id), t.ID()))
+		started := taskguide.Started
+		if p.noOutput {
+			// Over MCP the task's output is not carried (WithoutTaskOutput).
+			started = taskguide.StartedNoOutput
+		}
+		return agenttool.Text(r.report(true) + "\n" + started(fmt.Sprintf("Background process [%d]", r.id), t.ID()))
 	})
 	return res, err
 }

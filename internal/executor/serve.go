@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agenttool/mcpserver"
@@ -197,6 +198,17 @@ type Server struct {
 	closing sync.WaitGroup
 }
 
+// sessionTaskTTL is the TTL of the tasks a session is served. A TTL counts
+// from a task's creation, not its end, and a task whose work runs past it
+// is forgotten, its end lost; the default, an hour, is shorter than a
+// session's background work runs. A task ends with its session, which is
+// what ends it, so the TTL must outlast any session: ten years.
+const sessionTaskTTL = 10 * 365 * 24 * time.Hour
+
+// addTasks serves MCP Tasks on a session's server with the options given
+// (mcpserver.AddTasks); a var for the tests, which record them.
+var addTasks = mcpserver.AddTasks
+
 // sessionTools are one session's tools.
 type sessionTools struct {
 	x       *inProcess
@@ -249,7 +261,7 @@ func NewServer(o ServeOptions, exts Extensions, env extension.ToolEnv) (*Server,
 		d = env.Workspace.Descriptor()
 	}
 	s.desc = capabilityDescriptor{Kind: d.Kind, Ref: d.Ref, Host: d.Host, Instance: d.Instance, Root: d.Root}
-	x, _, err := s.build(s.ceiling)
+	x, _, err := s.build(s.ceiling, false)
 	if err != nil {
 		return nil, err
 	}
@@ -284,15 +296,16 @@ func readLimit(ceiling, asked int64, ok bool) int64 {
 }
 
 // build builds the tools at the read limit maxRead, and the capability
-// that says them.
-func (s *Server) build(maxRead int64) (*inProcess, capability, error) {
+// that says them. tasks says the session takes MCP Tasks, which decides
+// what the tools say of their output (extension.ToolEnv.Served).
+func (s *Server) build(maxRead int64, tasks bool) (*inProcess, capability, error) {
 	exts, err := s.exts(maxRead)
 	if err != nil {
 		return nil, capability{}, err
 	}
 	env := s.env
 	env.MaxReadBytes = maxRead
-	env.Served = true
+	env.Served = tasks
 	x, err := inProcessOf(exts, env)
 	if err != nil {
 		return nil, capability{}, err
@@ -422,7 +435,7 @@ func (s *Server) session() (*sdk.Server, error) {
 	// process is still running after the call's settle, and the task is
 	// read, answered and cancelled over tasks/get, tasks/update and
 	// tasks/cancel. The tasks are this session's, as its processes are.
-	if _, err := mcpserver.AddTasks(srv, mcpserver.TasksOptions{}); err != nil {
+	if _, err := addTasks(srv, mcpserver.TasksOptions{TTL: sessionTaskTTL}); err != nil {
 		return nil, err
 	}
 	// The facts method and its capability are the server's from the
@@ -528,7 +541,7 @@ func (b *builder) build(ss *sdk.ServerSession, req sdk.Request) (capability, err
 	if err != nil {
 		return capability{}, err
 	}
-	x, c, err := s.build(readLimit(s.ceiling, asked, ok))
+	x, c, err := s.build(readLimit(s.ceiling, asked, ok), takesTasks(clientCapabilities(ss, req)))
 	if err != nil {
 		return capability{}, err
 	}
@@ -579,6 +592,16 @@ func clientCapabilities(ss *sdk.ServerSession, req sdk.Request) *sdk.ClientCapab
 		return p.Capabilities
 	}
 	return nil
+}
+
+// takesTasks says caps declare MCP Tasks, as mcpserver reads the
+// extension: the request's, or the session's at initialize.
+func takesTasks(caps *sdk.ClientCapabilities) bool {
+	if caps == nil {
+		return false
+	}
+	_, ok := caps.Extensions[mcpserver.TasksExtension]
+	return ok
 }
 
 // askedOf is the read limit caps ask for under CapabilityKey; ok is

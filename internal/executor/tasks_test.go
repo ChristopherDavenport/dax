@@ -4,13 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agenttool/mcpserver"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/ext/coding"
+	"github.com/ChristopherDavenport/dax/internal/taskguide"
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
@@ -19,12 +26,7 @@ import (
 // (agenttool RFC 0002). A call that ran in the call instead fails the test.
 func startBackground(t *testing.T, r *Remote, command string) agenttool.Task {
 	t.Helper()
-	ctx := agenttool.ContextWithTasks(context.Background(), &agenttool.LocalTasks{})
-	args, err := json.Marshal(map[string]string{"action": "start", "command": command})
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := r.Call(ctx, Call{Tool: "background", Call: agenttool.Call{ID: "b1", Args: args}})
+	res, err := callBackground(agenttool.ContextWithTasks(context.Background(), &agenttool.LocalTasks{}), r, command)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +34,15 @@ func startBackground(t *testing.T, r *Remote, command string) agenttool.Task {
 		t.Fatalf("the call ran in the call, not as a task: %q", res.Output.String())
 	}
 	return res.Task
+}
+
+// callBackground is a background start of command through x, with ctx.
+func callBackground(ctx context.Context, x Executor, command string) (agenttool.Result, error) {
+	args, err := json.Marshal(map[string]string{"action": "start", "command": command})
+	if err != nil {
+		return agenttool.Result{}, err
+	}
+	return x.Call(ctx, Call{Tool: "background", Call: agenttool.Call{ID: "b1", Args: args}})
 }
 
 // endOf waits for task to end, at most 30 seconds, and reads its end.
@@ -200,16 +211,291 @@ func TestTheBackgroundDescriptionSaysOutputIsNotAvailableOverTheWire(t *testing.
 	}
 }
 
-// Over HTTP a task is started and cancelled the same way, its requests
-// naming the task in Mcp-Name.
-func TestABackgroundTaskIsCancelledOverHTTP(t *testing.T) {
-	s := newServer(t)
-	r := dialHTTP(t, s.serveHTTP(t).URL, KeepAlive)
-	task := startBackground(t, r, "sleep 30")
-	if err := task.Cancel(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if st := endOf(t, task); st.Status != agenttool.TaskCancelled {
-		t.Errorf("status = %s (%q), want cancelled", st.Status, st.Message)
+// Over HTTP no task is offered (HTTPTransport), so a background call
+// returns at once whether its context takes tasks or not, as it did before
+// tasks; over a stdio or in-memory connection a call whose context takes
+// tasks becomes one, and one whose context takes none runs in the call.
+func TestABackgroundCallReturnsAtOnceWhereTheCallerTakesNoTask(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		http  bool // over HTTP
+		tasks bool // the call's context takes tasks
+		task  bool // so the call comes back as one
+	}{
+		{name: "over HTTP, no tasks", http: true},
+		{name: "over HTTP, tasks on the context", http: true, tasks: true},
+		{name: "in memory, no tasks"},
+		{name: "in memory, tasks on the context", tasks: true, task: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			if c.tasks {
+				ctx = agenttool.ContextWithTasks(ctx, &agenttool.LocalTasks{})
+			}
+			s := newServer(t)
+			var x Executor
+			if c.http {
+				x = dialHTTP(t, s.serveHTTP(t).URL, KeepAlive)
+			} else {
+				x, _ = s.remote(t)
+			}
+			began := time.Now()
+			res, err := callBackground(ctx, x, "sleep 5")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if took := time.Since(began); took > 3*time.Second {
+				t.Errorf("the call took %v; a sleep 5 should return at once", took)
+			}
+			if (res.Task != nil) != c.task {
+				t.Fatalf("task = %v, want %v: %q", res.Task != nil, c.task, res.Output.String())
+			}
+			if res.Task != nil {
+				t.Cleanup(func() { res.Task.Cancel(context.Background()) })
+			}
+		})
 	}
 }
+
+// A served task keeps for its session's life: the TTL the server gives
+// its tasks counts from creation, and a task that runs an hour, the
+// default, would be forgotten, its end lost.
+func TestTheServedTasksKeepForTheirSession(t *testing.T) {
+	var got []mcpserver.TasksOptions
+	prev := addTasks
+	addTasks = func(s *sdk.Server, o mcpserver.TasksOptions) (*mcpserver.TaskServer, error) {
+		got = append(got, o)
+		return prev(s, o)
+	}
+	t.Cleanup(func() { addTasks = prev })
+	if _, err := newServer(t).srv.session(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].TTL != sessionTaskTTL {
+		t.Errorf("the server's tasks options = %+v, want a TTL of %v", got, sessionTaskTTL)
+	}
+	if sessionTaskTTL < 365*24*time.Hour {
+		t.Errorf("the session TTL is %v, under a year", sessionTaskTTL)
+	}
+}
+
+// The first result of a background task says what the model may do with
+// it: in process it names task_output, which reads its output; served,
+// where MCP carries no output, it names only task_cancel.
+func TestTheFirstResultOfABackgroundTaskPromisesOutputOnlyWhereItIsKept(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		served bool
+	}{
+		{name: "in process", served: false},
+		{name: "served", served: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var x Executor
+			if c.served {
+				x, _ = newServer(t).remote(t)
+			} else {
+				x, _ = newInProcess(t, coding.New(tool.DefaultMaxRead))
+			}
+			ctx := agenttool.ContextWithTasks(context.Background(), &agenttool.LocalTasks{})
+			res, err := callBackground(ctx, x, "sleep 30")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Task == nil {
+				t.Fatalf("the call ran in the call: %q", res.Output.String())
+			}
+			t.Cleanup(func() { res.Task.Cancel(context.Background()) })
+			got := res.Output.String()
+			if !strings.Contains(got, taskguide.Started("x", res.Task.ID())[:0]+res.Task.ID()) {
+				t.Errorf("the result does not name the task %s:\n%s", res.Task.ID(), got)
+			}
+			if has := strings.Contains(got, taskguide.OutputTool); has == c.served {
+				t.Errorf("the result names %s = %v, want %v:\n%s", taskguide.OutputTool, has, !c.served, got)
+			}
+			if !strings.Contains(got, taskguide.CancelTool) {
+				t.Errorf("the result does not name %s:\n%s", taskguide.CancelTool, got)
+			}
+		})
+	}
+}
+
+// A connection lost while its task runs ends the task as lost, with the
+// executor connection's message, and the Remote is not closed: stdio, a
+// connection cut as a process killed, and in memory, the session ended.
+func TestALostConnectionEndsItsTaskAsLost(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		lose func(t *testing.T, s executorServer, b *pipeBox, ss *sdk.ServerSession)
+	}{
+		{name: "stdio, the connection cut", lose: func(_ *testing.T, _ executorServer, b *pipeBox, _ *sdk.ServerSession) { b.cut(0) }},
+		{name: "in memory, the session ends", lose: func(_ *testing.T, _ executorServer, _ *pipeBox, ss *sdk.ServerSession) { ss.Close() }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newServer(t)
+			b := &pipeBox{srvs: []connector{s.srv}}
+			var r *Remote
+			var ss *sdk.ServerSession
+			if c.name == "in memory, the session ends" {
+				r, ss = s.remote(t)
+			} else {
+				r, _ = dialBox(t, b)
+			}
+			task := startBackground(t, r, "sleep 30")
+			c.lose(t, s, b, ss)
+			st := endOf(t, task)
+			if st.Status != agenttool.TaskFailed || !errors.Is(st.Err, agenttool.ErrTaskLost) {
+				t.Fatalf("state = %s (%v), want failed and lost", st.Status, st.Err)
+			}
+			if want := "the executor connection was lost"; !strings.HasSuffix(st.Err.Error(), want) || st.Message != st.Err.Error() {
+				t.Errorf("the end says %q (message %q), want it to end with %q", st.Err, st.Message, want)
+			}
+			if r.isClosed() {
+				t.Error("the Remote closed with the connection")
+			}
+		})
+	}
+}
+
+// A task of a connection lost is not found again by the redialed session
+// (a new session on the executor), which finds it lost; the redialed
+// connection works, and the task's end was the loss, not a detach.
+func TestAResumeAfterARedialFindsItsTaskLost(t *testing.T) {
+	ctx := context.Background()
+	s := newServer(t)
+	b := &pipeBox{srvs: []connector{s.srv}}
+	r, _ := dialBox(t, b)
+	task := startBackground(t, r, "sleep 30")
+	started := agenttool.Background{Phase: agenttool.BackgroundStarted, Kind: agenttool.BackgroundKindTask, ID: task.ID()}
+	b.cut(0)
+	if st := endOf(t, task); !errors.Is(st.Err, agenttool.ErrTaskLost) {
+		t.Fatalf("the task ended %s (%v), want lost", st.Status, st.Err)
+	}
+	if err := os.WriteFile(filepath.Join(s.dir, "notes.txt"), []byte("notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.Call(ctx, readCall)
+	if err != nil || !strings.Contains(res.Output.String(), "notes") {
+		t.Fatalf("the redialed connection: %q, %v", res.Output.String(), err)
+	}
+	if n := b.dialed(); n != 2 {
+		t.Errorf("dialed %d times, want 2", n)
+	}
+	if got, err := r.ResumeTask(ctx, "background", started); !errors.Is(err, agenttool.ErrTaskLost) {
+		t.Errorf("ResumeTask = %v, %v; want ErrTaskLost", got, err)
+	}
+}
+
+// Closing the Remote ends its tasks as cancelled, session closed, as
+// the process ends in process; a task cancelled by the model ends as
+// cancelled. Either way its process is dead when the task has ended.
+func TestAStoppedTaskEndsItsProcess(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		stop func(r *Remote, task agenttool.Task) error
+		want string // the end's message
+	}{
+		{name: "the Remote closes", stop: func(r *Remote, _ agenttool.Task) error { return r.Close() }, want: "session closed"},
+		{name: "the task is cancelled", stop: func(_ *Remote, task agenttool.Task) error {
+			return task.Cancel(context.Background())
+		}, want: ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newServer(t)
+			r, _ := s.remote(t)
+			task := startBackground(t, r, "echo $$ > pid.txt; exec sleep 30")
+			pid := taskPidOf(t, s.dir)
+			if err := c.stop(r, task); err != nil {
+				t.Fatal(err)
+			}
+			st := endOf(t, task)
+			if st.Status != agenttool.TaskCancelled || st.Message != c.want {
+				t.Errorf("the end = %s %q, want cancelled %q", st.Status, st.Message, c.want)
+			}
+			waitGone(t, pid)
+		})
+	}
+}
+
+// taskPidOf waits for the command to write its pid to pid.txt in dir.
+func taskPidOf(t *testing.T, dir string) int {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if b, err := os.ReadFile(filepath.Join(dir, "pid.txt")); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
+				return pid
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command never wrote its pid")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitGone waits for the process pid to be gone, at most 10 seconds.
+func waitGone(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for errors.Is(syscall.Kill(pid, 0), nil) {
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d is still running", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A task's wrapper keeps the optional interfaces of the task it wraps,
+// and no others.
+func TestAWrappedTaskKeepsTheOptionalInterfacesOfItsTask(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		inner        agenttool.Task
+		answers, out bool
+	}{
+		{name: "plain", inner: plainTask{id: "p"}},
+		{name: "answers", inner: answerTaskOf{plainTask{id: "a"}}, answers: true},
+		{name: "output", inner: outputTaskOf{plainTask{id: "o"}}, out: true},
+		{name: "both", inner: bothTaskOf{plainTask{id: "b"}}, answers: true, out: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := &Remote{}
+			r.ctx, r.cancel = context.WithCancel(context.Background())
+			t.Cleanup(r.cancel)
+			got := r.track(&conn{ended: make(chan struct{})}, c.inner)
+			_, answers := got.(agenttool.TaskAnswerer)
+			_, out := got.(agenttool.TaskOutput)
+			if answers != c.answers || out != c.out {
+				t.Errorf("answers %v, output %v; want %v, %v", answers, out, c.answers, c.out)
+			}
+			if got.ID() != c.inner.ID() {
+				t.Errorf("ID %q, want %q", got.ID(), c.inner.ID())
+			}
+		})
+	}
+}
+
+// plainTask is a task that only has its handle; the others add what the
+// wrapper must keep.
+type plainTask struct{ id string }
+
+func (p plainTask) ID() string { return p.id }
+func (p plainTask) State(context.Context) (agenttool.TaskState, error) {
+	return agenttool.TaskState{ID: p.id, Status: agenttool.TaskWorking}, nil
+}
+func (p plainTask) Done() <-chan struct{}        { return make(chan struct{}) }
+func (p plainTask) Cancel(context.Context) error { return nil }
+
+type answerTaskOf struct{ plainTask }
+
+func (answerTaskOf) Answer(context.Context, string, agenttool.Answer) error { return nil }
+
+type outputTaskOf struct{ plainTask }
+
+func (outputTaskOf) Output(context.Context, int64) ([]byte, int64, error) { return nil, 0, nil }
+
+type bothTaskOf struct{ plainTask }
+
+func (bothTaskOf) Answer(context.Context, string, agenttool.Answer) error { return nil }
+func (bothTaskOf) Output(context.Context, int64) ([]byte, int64, error)   { return nil, 0, nil }
