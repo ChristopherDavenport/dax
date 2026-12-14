@@ -775,9 +775,10 @@ token.
 ## Getting dax into the sandbox
 
 Releases are tags with notes, not binaries, so build it with `go
-install`. The sandbox needs dax v0.0.9 or later for MCP servers (an
-older one fails the session with "update dax execute where it runs"),
-and at least v0.0.7 to connect at all. The tools need `bash`, `sh` and `git` there.
+install`. The sandbox needs the dax that carries workspace-mcp's offering
+for MCP servers and to connect at all: an older one is refused when the
+session connects, with a message to upgrade it. The tools need `bash`,
+`sh` and `git` there.
 
 ## Docker
 
@@ -1024,9 +1025,9 @@ When it fails:
 | What you see | What it means |
 |---|---|
 | `--executor: executor: ...` and the launcher's own error above it | the command did not start `dax execute`: the container is not running, `dax` is not on the sandbox's `PATH`, ssh could not log in, or `--root` does not exist there |
-| `... not a dax executor: ...` | the command started something else that speaks MCP, or a dax whose protocol this one does not read; the rest of the line says what is missing |
-| `... it does not serve its workspace's files ...; update dax execute where it runs` | the sandbox has dax v0.0.6 |
-| `... cannot start a process ...; update dax execute where it runs` | the sandbox has dax v0.0.8 or older and the session has an MCP server |
+| `... not a workspace-mcp server: ...` | the command started something else that speaks MCP, or an older dax whose offering this one does not read (its message says to upgrade it); the rest of the line says what is missing |
+| `... not a workspace-mcp server: ... it does not serve the files of its workspace ...; update the server where it runs` | the sandbox's dax is too old to serve the files the session reads its project through |
+| `... cannot start a process: the server offers no processes ...` | the sandbox's server offers no processes, and the session has an MCP server; start it with processes enabled, or update it |
 | `the executor's workspace cannot be read: ...` | it connected, then did not answer a read of its root within 30 seconds, or went away |
 | `--executor: config <root>/.dax/config.json: ...` | the sandbox's project config is invalid or sets a field a project may not; fix it there. dax will not start without it, since it can only tighten |
 | a call blocked mid-session | the executor did not answer within 30 seconds or is gone; quit, bring it back, `dax --resume <id>` |

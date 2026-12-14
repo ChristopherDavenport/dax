@@ -117,6 +117,10 @@ an `Unreleased` changelog line:
   over MCP, which the executor serves and the session reaches; and
   `tunnel`, `remote` through a connection the workspace dials, which
   `dax workspace --connect` and `workspace.hub` use.
+- `../workspace-mcp`: the standard workspace tools as a library, and the
+  offering `dax execute` serves and its client `connect`, which dax uses
+  for the execution plane. dax keeps its own copy of the tools until it
+  is switched to this module.
 
 ## Conventions
 

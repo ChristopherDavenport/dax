@@ -1188,12 +1188,14 @@ environment less its credentials, but those `pass_env` and
 key stays here. What the command and `dax execute` write to standard
 error is cleaned; while the terminal client has the screen it is held
 with dax's other warnings and printed when the client exits. It refuses a
-program that is not a dax executor (no facts method, no capability, a
-capability of another version, or tools the capability does not name),
-and checks the tools against what it would have built: every extension
-with tools must be one the executor runs. Each call is decided here, on
-what the executor says it would touch; when the executor cannot say (its
-claim fails, a reading takes longer than 30 seconds, the executor is
+program that is not a workspace-mcp server, with a message that starts
+"not a workspace-mcp server" and says what is missing (no facts method, no
+offering capability, an offering of another version, or tools the offering
+does not name), and checks the tools against what it would have built:
+every extension with tools must be one the executor runs. Each call is
+decided here, on what the executor says it would touch; when the executor
+cannot say (its claim fails, a reading takes longer than 30 seconds, the
+executor is
 gone) the call is blocked, never allowed. The banner and the record name
 the executor's workspace, and the model is told its root.
 
@@ -1208,10 +1210,9 @@ no config, a box host offers its units, and a project's
 name under your rules (they ask by default; an MCP server's tools make
 no claim of what they would touch), and recorded here. Their standard
 error comes back cleaned, and `/mcp remove`, the session's end or the
-executor's end stops them. An executor too old to start a process (dax
-v0.0.8 or earlier) fails a session that has an MCP server, and `/mcp
-add`, with "update dax execute where it runs"; the server is not started
-here in its place.
+executor's end stops them. An executor whose server offers no processes
+fails a session that has an MCP server, and `/mcp add`, with "the server
+offers no processes"; the server is not started here in its place.
 
 The project's files are the executor's, read through it and not from
 this directory: the root's `AGENTS.md`, `.dax/skills` and
