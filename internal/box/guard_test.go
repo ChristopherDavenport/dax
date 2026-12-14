@@ -2,6 +2,7 @@ package box
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,34 @@ import (
 	"strings"
 	"testing"
 )
+
+// An older client's request sends no guard, and the box is guarded: nil is
+// on. A request that says so is what it says.
+func TestRequestGuard(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		req  string
+		want bool
+	}{
+		{name: "an older client's request, with no guard: on", req: `{}`, want: true},
+		{name: "guard on", req: `{"guard":true}`, want: true},
+		{name: "guard off", req: `{"guard":false}`, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var r Request
+			if err := json.Unmarshal([]byte(tc.req), &r); err != nil {
+				t.Fatal(err)
+			}
+			got, err := (HostConfig{}).Resolve(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Guard != tc.want {
+				t.Errorf("Resolved.Guard = %v, want %v", got.Guard, tc.want)
+			}
+		})
+	}
+}
 
 func gitIn(t *testing.T, dir string, args ...string) {
 	t.Helper()
@@ -598,19 +627,58 @@ func TestEnsureRefusesAnotherGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// What is there: the same box, made without a guard (no guard label,
-	// as before the guard existed).
-	f := &fake{answers: map[string][]answer{"ps": {{out: "running\t" + specLabel(spec) + "\t" + bin + "\n"}}}}
+	made := spec
+	made.Guard = true
+	made.GuardMounts, made.GuardState, err = GuardMounts(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	guarded := spec
 	guarded.Guard = true
-	_, err = (&Client{Runner: f}).Ensure(context.Background(), guarded)
-	if err == nil || !strings.Contains(err.Error(), "git guard") || !strings.Contains(err.Error(), "dax box down") {
-		t.Fatalf("Ensure = %v, want the guard named and dax box down", err)
+	for _, tc := range []struct {
+		name string
+		// ps is what docker says the box is: its spec label, dax, and the
+		// guard's tag when it has one (none, as before the guard, when not).
+		ps   string
+		ask  Spec
+		said []string
+	}{
+		// A box made before the guard, asked for it (on by default).
+		{name: "made without the guard, asked for it", ps: "running\t" + specLabel(spec) + "\t" + bin + "\n", ask: guarded,
+			said: []string{"was made without the git guard, which is now on by default", "run `dax box down` in the project", "box.guard false in your config"}},
+		// A box made with the guard, asked without it.
+		{name: "made with the guard, asked without it", ps: "running\t" + specLabel(made) + "\t" + bin + "\t" + guardTag(made) + "\n", ask: spec,
+			said: []string{"was made with the git guard, which these settings turn off", "run `dax box down` in the project"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fake{answers: map[string][]answer{"ps": {{out: tc.ps}}}}
+			_, err := (&Client{Runner: f}).Ensure(context.Background(), tc.ask)
+			for _, want := range tc.said {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("Ensure = %v, want %q", err, want)
+				}
+			}
+			for _, c := range f.calls {
+				if c[0] == "run" || c[0] == "rm" {
+					t.Errorf("docker %q: the box was touched", c)
+				}
+			}
+		})
 	}
-	for _, c := range f.calls {
-		if c[0] == "run" || c[0] == "rm" {
-			t.Errorf("docker %q: the box was touched", c)
-		}
+}
+
+// A box made with another repository state for the guard (its paths
+// changed) is refused with the generic reason, naming dax box down.
+func TestGuardRefusalOfChangedPaths(t *testing.T) {
+	spec := testSpec(t)
+	spec.Guard = true
+	spec.GuardState = GuardOn
+	spec.GuardMounts = []string{spec.Dir + "/.git"}
+	other := spec
+	other.GuardMounts = []string{spec.Dir + "/.git", spec.Dir + "/sub/.git"}
+	err := guardRefusal(spec, guardTag(other))
+	if err == nil || !strings.Contains(err.Error(), "another git guard") || !strings.Contains(err.Error(), "dax box down "+spec.Name) {
+		t.Fatalf("guardRefusal = %v, want the generic refusal naming dax box down", err)
 	}
 }
 
@@ -637,7 +705,7 @@ func TestEnsureGuardNotice(t *testing.T) {
 		{name: "guarded repository", repo: true, guard: true, state: GuardOn,
 			said: "the repository's .git is read-only in this box, so commit outside it; box.guard false in your config gives the box full access, as before"},
 		{name: "guarded project that is no repository", guard: true, state: GuardNotRepo,
-			said: "the project is not a git repository, so nothing in it is held read-only"},
+			said: "the project is not a git repository, so nothing in it is held read-only, and the box can make the project itself a repository"},
 		{name: "guard off", repo: true,
 			said: "the repository's .git is writable in this box (box.guard false), so git you run on this machine may run what the box wrote there"},
 		{name: "guard off in a project that is no repository",

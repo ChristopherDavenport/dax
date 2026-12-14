@@ -1227,30 +1227,30 @@ func TestExecutorOfIsResolves(t *testing.T) {
 
 func TestBoxPrecedence(t *testing.T) {
 	// The git guard is on by default: every box asks for it.
-	local := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Request: box.Request{Guard: true}}
-	unguarded := BoxSettings{Host: BoxLocal, Confine: ConfineOff}
+	local := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Request: box.Request{Guard: ptr(true)}}
+	unguarded := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Request: box.Request{Guard: ptr(false)}}
 	user := parse(t, `{"box":{"profile":"go","tighten":{"memory":"2g","allow":["proxy.golang.org"]}}}`, false)
 	remote := parse(t, `{"box":{"host":"ssh://me@build:2222","project":"/srv/app","remote_dax":"/opt/dax","ssh":["-F","/u/.ssh/build"]}}`, false)
 	empty := parse(t, `{"box":{}}`, false)
 	executor := parse(t, `{"executor":{"command":"ssh host dax execute"}}`, false)
 	envOnly := parse(t, `{"box":{},"executor":{"pass_env":["SSH_AUTH_SOCK"]}}`, false)
-	fromFile := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Request: box.Request{Guard: true, Profile: "go", Tighten: box.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
+	fromFile := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Request: box.Request{Guard: ptr(true), Profile: "go", Tighten: box.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
 	flagProfile := fromFile
 	flagProfile.Request.Profile = "big"
 	flagOn := fromFile
 	flagOn.Request.Tighten = box.Tighten{Memory: "2g", Internet: "on"}
 	flagAllow := fromFile
 	flagAllow.Request.Tighten = box.Tighten{Memory: "2g", Internet: "allow", Allow: []string{"proxy.golang.org"}}
-	fromRemote := BoxSettings{Host: "ssh://me@build:2222", Confine: ConfineOff, SSH: &SSHTarget{User: "me", Host: "build", Port: "2222"}, Project: "/srv/app", RemoteDax: "/opt/dax", SSHArgs: []string{"-F", "/u/.ssh/build"}, Request: box.Request{Guard: true}}
-	flagHost := BoxSettings{Host: "ssh://other", Confine: ConfineOff, SSH: &SSHTarget{Host: "other"}, Request: box.Request{Guard: true}}
+	fromRemote := BoxSettings{Host: "ssh://me@build:2222", Confine: ConfineOff, SSH: &SSHTarget{User: "me", Host: "build", Port: "2222"}, Project: "/srv/app", RemoteDax: "/opt/dax", SSHArgs: []string{"-F", "/u/.ssh/build"}, Request: box.Request{Guard: ptr(true)}}
+	flagHost := BoxSettings{Host: "ssh://other", Confine: ConfineOff, SSH: &SSHTarget{Host: "other"}, Request: box.Request{Guard: ptr(true)}}
 	confined := parse(t, `{"box":{"confine":"units"}}`, false)
-	fromConfined := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Request: box.Request{Guard: true}}
-	flagConfine := BoxSettings{Host: BoxLocal, Confine: ConfineWorkspace, Request: box.Request{Guard: true}}
-	flagConfineOff := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Request: box.Request{Guard: true}}
+	fromConfined := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Request: box.Request{Guard: ptr(true)}}
+	flagConfine := BoxSettings{Host: BoxLocal, Confine: ConfineWorkspace, Request: box.Request{Guard: ptr(true)}}
+	flagConfineOff := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Request: box.Request{Guard: ptr(true)}}
 	guardOff := parse(t, `{"box":{"guard":false}}`, false)
 	guardOn := parse(t, `{"box":{"guard":true}}`, false)
 	confinedUnguarded := parse(t, `{"box":{"confine":"units","guard":false}}`, false)
-	confinedUnguardedWant := BoxSettings{Host: BoxLocal, Confine: ConfineUnits}
+	confinedUnguardedWant := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Request: box.Request{Guard: ptr(false)}}
 	for _, tc := range []struct {
 		name  string
 		user  Layer

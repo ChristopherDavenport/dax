@@ -2028,7 +2028,8 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 	// The git guard is on unless box.guard is false: the box host holds the
 	// repository's .git read-only and says so. The workspace's claim needs
 	// it, and check refuses false beside confine workspace.
-	s.Request.Guard = b.Guard == nil || *b.Guard
+	guard := b.Guard == nil || *b.Guard
+	s.Request.Guard = &guard
 	if b.Tighten != nil {
 		s.Request.Tighten = *b.Tighten
 	}

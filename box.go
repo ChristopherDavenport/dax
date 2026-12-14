@@ -678,7 +678,11 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			req := box.Request{Profile: profile, Tighten: box.Tighten{Internet: internet}, Guard: guard}
+			on, err := boxUpGuard(cmd, guard)
+			if err != nil {
+				return err
+			}
+			req := box.Request{Profile: profile, Tighten: box.Tighten{Internet: internet}, Guard: &on}
 			r, err := h.Resolve(req)
 			if err != nil {
 				return err
@@ -703,9 +707,26 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 		flagOf(&cfgPath, "config", "", "the box host config; default ~/.config/dax/box-host.json"),
 		flagOf(&profile, "profile", "", "the box host config's profile; default its default"),
 		flagOf(&internet, "internet", "", "narrow the profile's internet: off, allow (its hosts) or on"),
-		flagOf(&guard, "guard", true, "hold the repository's .git read-only in the box (the default); --guard=false gives the box full access to it"),
+		flagOf(&guard, "guard", true, "hold the repository's .git read-only in the box (the default; it should match box.guard in your config, which is read when this flag is not given); --guard=false gives the box full access to it"),
 	})
 	return cmd
+}
+
+// boxUpGuard is the git guard dax box up asks for: --guard when it is
+// given, else box.guard of your config when it is set, else on, which is
+// what the box of a session asks for too.
+func boxUpGuard(cmd *cobra.Command, flag bool) (bool, error) {
+	if cmd.Flags().Changed("guard") {
+		return flag, nil
+	}
+	u, err := loadUser("")
+	if err != nil {
+		return false, err
+	}
+	if u.Box != nil && u.Box.Guard != nil {
+		return *u.Box.Guard, nil
+	}
+	return flag, nil
 }
 
 // newBoxLsCmd is dax box ls: every box on this machine's docker.

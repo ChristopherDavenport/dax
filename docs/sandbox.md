@@ -591,7 +591,8 @@ change how often you are asked. `box.confine` in your config (or
   API call does with it.
 - `workspace`: those, and the workspace's `bash`, `write` and `edit`
   when the workspace unit has no internet and runs under gVisor or
-  Kata.
+  Kata. It needs the git guard, which is on by default (see [The git
+  guard](#the-git-guard)): `box.guard` false refuses `workspace`.
 
 What it does, in the policy's terms: the session takes those calls as
 confined (agentpolicy's `ConfinedBy`) and adds a bare ask rule for each
@@ -634,7 +635,30 @@ reason not every call is taken as confined:
   covers keeps that tool asking: `bash`, `write` and `edit` are then
   not confined at all, and a unit a project's ask names is not either.
 
-#### The git guard
+What it does not do: a confined command's own program is otherwise the
+box's business, not the policy's. A test can rewrite any source in the
+project, an environment file or CI config included, and `cp` follows a
+link the repository already has; none of that runs on your machine
+until you run it. Turn `box.confine` on for projects whose code you
+would run on your own machine without reading it first.
+
+### What a box does not do
+
+It limits what an approved call can reach, not how often you are
+asked: unless your `box.confine` says otherwise (see [Fewer questions
+in a box](#fewer-questions-in-a-box)), dax claims no confinement for a
+box's tools, so every rule and question is as on your machine. Its
+internet is what [The box's internet](#the-boxs-internet) gives it, and
+`on` is any host on the internet. Its process limit is per user: under
+gVisor and Kata, `--pids-limit` does not hold (both started 1000
+processes under a limit of 100 here), and `--ulimit nproc` does (95 and
+97); the processes of every session in a box, all the box's user's,
+count against it together. And anything mounted is reachable: the
+project, read-write.
+
+## The git guard
+
+This applies to every box, whether or not `box.confine` is on.
 
 The protected paths stop the model's own commands naming them; they do
 not stop a program a confined command runs. A confined `write` of a
@@ -659,17 +683,26 @@ whatever runs:
 - the project's `.git` directory; or a `.git` file (a worktree or a
   submodule checkout) and its git dir when that is in the project (one
   outside it the box cannot reach anyway);
-- every checked-out submodule's `.git`, nested ones too, as git lists
-  them when the box is made, since a rewritten `gitdir:` line would send
-  your git to a directory the box wrote;
-- `core.hooksPath` (yours, global config included) when it is in the
-  project, and `.husky`.
+- for the project and every checked-out submodule, nested ones too, as
+  the index lists them when the box is made: `core.hooksPath` (yours,
+  global config included) when it is in the project, `.husky`, and each
+  file its config names with `include.path` or `includeIf.*.path` when
+  that file is in the project, since git reads it as its own config;
+- each submodule directory the index lists that is there with no `.git`
+  in it, whole, so no program in the box can make it a repository. A
+  submodule with no directory at all refuses the box, and the message
+  names the `git submodule update --init` to run.
+
+The directories between the project and each of those paths are mounted
+read-write too, before them, so none of them can be moved aside: a mount
+point cannot be renamed or removed. A read-write MCP unit of the box is
+held the same way.
 
 The box host changes nothing in the repository to do this. A guard
 path that is a symbolic link, or leads out of the project, refuses the
 box with the reason, since a link would stay writable; so does a
-`core.hooksPath` in the project that is not there yet, or that is the
-project's root.
+`core.hooksPath` or an `include.path` file in the project that is not
+there yet, and a `core.hooksPath` that is a checkout's own root.
 
 In the box git that reads works: `status`, `log`, `diff`, `show`,
 `blame`. Git that writes fails with `Read-only file system`: `commit`,
@@ -696,30 +729,12 @@ machine may run what it wrote there. Every start says so. `confine`
 `workspace` needs the guard and refuses `false`.
 
 Not guarded: a repository a program in the box creates under the
-project, or one there that git does not list as a submodule. Your git,
-run inside such a directory, would trust its hooks and config as it
-trusts any repository's; do not run git in a directory a confined box
-made without looking at it first.
-
-What it does not do: a confined command's own program is otherwise the
-box's business, not the policy's. A test can rewrite any source in the
-project, an environment file or CI config included, and `cp` follows a
-link the repository already has; none of that runs on your machine
-until you run it. Turn `box.confine` on for projects whose code you
-would run on your own machine without reading it first.
-
-### What a box does not do
-
-It limits what an approved call can reach, not how often you are
-asked: unless your `box.confine` says otherwise (see [Fewer questions
-in a box](#fewer-questions-in-a-box)), dax claims no confinement for a
-box's tools, so every rule and question is as on your machine. Its internet is what [The box's
-internet](#the-boxs-internet) gives it, and `on` is any host on the
-internet. Its process limit is per user: under gVisor and Kata,
-`--pids-limit` does not hold (both started 1000 processes under a limit
-of 100 here), and `--ulimit nproc` does (95 and 97); the processes of
-every session in a box, all the box's user's, count against it
-together. And anything mounted is reachable: the project, read-write.
+project, or one there that the index does not list as a submodule; and
+a repository the box creates at the root of a project that is not a git
+repository, which holds nothing (a `git init` in the box is not
+refused). Your git, run inside such a directory, would trust its hooks
+and config as it trusts any repository's; do not run git in a directory
+a confined box made without looking at it first.
 
 ## What runs where
 

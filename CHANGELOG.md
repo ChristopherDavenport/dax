@@ -20,10 +20,24 @@ versions may break flags and the config file.
   and `.husky` read-only, so commit outside the box. `box.guard: false` in
   your own config gives the box full access as before, and every start
   warns. A project that is not a git repository gets a warning that
-  nothing in it is held read-only. `dax box up --guard` is on by default.
+  nothing in it is held read-only. `dax box up` takes `--guard`, or else
+  `box.guard` of your config when it is set, else on.
+- Changed: boxes made before this release were made without the git
+  guard, so their next start is refused with the command that remakes
+  them: run `dax box down` in the project (on the box host, for an ssh
+  box host) and start again, or set `box.guard` false in your config to
+  keep full access.
 - Security: the guard's own git calls run with `core.fsmonitor` and
   `core.untrackedCache` off, and read submodules from the index, rather
   than through `git submodule status`.
+- Security: the guard also holds a read-write MCP unit's project as the
+  box does; the directories between the project and each guard path,
+  read-write, so none can be moved aside; each checked-out submodule's
+  `.husky`, `core.hooksPath` and `include.path` files in the project; and
+  a submodule the index lists with no directory refuses the guard. An
+  older client's box request, which sends no `guard`, is guarded. The
+  guard's git calls drop the `GIT_DIR`, `GIT_CONFIG_*` and related
+  variables.
 
 ## v0.0.75 - 2026-12-13
 
