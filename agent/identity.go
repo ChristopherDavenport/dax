@@ -43,6 +43,11 @@ const (
 	// and shared, and a command line can carry what its user would not
 	// want in one.
 	headerExecutor = "dax:executor"
+	// headerBox is the header member holding, for a session whose box a
+	// box host made, what it resolved: the profile and each unit's
+	// envelope (its files, internet, and its secrets' names, never their
+	// values), as the box host told the session.
+	headerBox = "dax:box"
 	// headerServers is the header member holding, for a session with a
 	// servers workspace beside its own (Options.ServersWorkspace), that
 	// workspace as its servers were offered by: {"kind", "ref",
@@ -265,6 +270,11 @@ func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside) map[str
 	if ex := o.Executor; ex != nil && ex.addr != "" {
 		if mark, err := json.Marshal(executorMark{SHA256: ex.addr}); err == nil {
 			out[headerExecutor] = mark
+		}
+	}
+	if ex := o.Executor; ex != nil {
+		if raw := ex.r.Box(); len(raw) > 0 && json.Valid(raw) {
+			out[headerBox] = raw
 		}
 	}
 	if raw, err := json.Marshal(contextOf(o)); err == nil {

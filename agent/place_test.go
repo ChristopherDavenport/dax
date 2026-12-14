@@ -247,18 +247,18 @@ func TestServedPlaceKeepsOnlyToolchainsAndEcosystemNames(t *testing.T) {
 	}
 }
 
-// The header records no box: a session whose executor runs under a box
-// host's answer keeps the box's place in its env entry, not a header
-// member of its own.
-func TestTheHeaderNoLongerCarriesABox(t *testing.T) {
+// The header keeps dax:box, the box host's answer of its units, beside the
+// env entry's place statement: a session whose executor runs under a box
+// host's answer records both.
+func TestTheHeaderCarriesTheBox(t *testing.T) {
 	serve := offer.ServeOptions{Name: "dax", Version: "box", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"}}
 	s := placeOpened(t, `{"profile":"default","units":[{"name":"workspace","kind":"workspace","guard":"on: .git read-only"}]}`, serve)
 	if s.opts.Executor == nil || len(s.opts.Executor.r.Box()) == 0 {
 		t.Fatal("the session was given no box to record")
 	}
 	ex := s.extras()
-	if _, ok := ex["dax:box"]; ok {
-		t.Errorf("the header carries dax:box: %s", ex["dax:box"])
+	if _, ok := ex["dax:box"]; !ok {
+		t.Errorf("the header carries no dax:box")
 	}
 	if _, ok := ex[headerWorkspace]; !ok {
 		t.Errorf("the header lost %s", headerWorkspace)

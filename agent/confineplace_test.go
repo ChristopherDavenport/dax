@@ -23,7 +23,7 @@ func TestBoxConfineWarnsOnceForAnUnmappedRuntime(t *testing.T) {
 	if v := would(t, s, "", "mcp__files__read_file", `{}`); v != ask {
 		t.Errorf("files is %v, want ask as without box.confine", v)
 	}
-	const warning = "dax: box.confine: unit files's runtime sysbox-runc is not runsc or kata, so its tools ask as without it\n"
+	const warning = "dax: box.confine: unit files runs under sysbox-runc, which its place statement does not name as runsc or kata, so its tools ask as without it\n"
 	if n := strings.Count(got.String(), warning); n != 1 {
 		t.Errorf("warned %d times, want once: %q", n, got.String())
 	}

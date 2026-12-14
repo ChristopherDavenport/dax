@@ -278,7 +278,7 @@ func newConfiner(mode string, raw json.RawMessage, set *connect.Set, project []s
 			continue
 		}
 		if e.Place != nil && sandboxed(e.Runtime) && !e.placeSandboxed() {
-			fmt.Fprintf(warnings{}, "dax: box.confine: unit %s's runtime %s is not runsc or kata, so its tools ask as without it\n", e.Name, e.Runtime)
+			fmt.Fprintf(warnings{}, "dax: box.confine: unit %s runs under %s, which its place statement does not name as runsc or kata, so its tools ask as without it\n", e.Name, e.Runtime)
 		}
 		label := "box:" + e.runtime() + ":" + e.Name
 		switch e.Kind {
