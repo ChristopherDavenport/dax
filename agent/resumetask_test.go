@@ -47,24 +47,30 @@ func (j jobTask) Cancel(context.Context) error { return nil }
 
 func (b *jobBoard) ext() extension.Extension {
 	return extension.Extension{Name: "jobs", Tools: func(extension.ToolEnv) []agenttool.Tool {
-		return []agenttool.Tool{agenttool.New("job", "Start a job.", func(_ context.Context, in jobArgs) (agenttool.Result, error) {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			done := make(chan struct{})
-			b.jobs[in.ID] = done
-			res := agenttool.Text("job " + in.ID + " queued")
-			res.Task = jobTask{id: in.ID, done: done}
-			return res, nil
-		}, agenttool.WithTaskResumer(func(_ context.Context, started agenttool.Background) (agenttool.Task, error) {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			done, ok := b.jobs[started.ID]
-			if !ok {
-				return nil, agenttool.ErrTaskLost
-			}
-			return jobTask{id: started.ID, done: done}, nil
-		}))}
+		return []agenttool.Tool{b.job()}
 	}}
+}
+
+// job is the board's tool, job, with opts added to its own options.
+func (b *jobBoard) job(opts ...agenttool.Option) agenttool.Tool {
+	own := []agenttool.Option{agenttool.WithTaskResumer(func(_ context.Context, started agenttool.Background) (agenttool.Task, error) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		done, ok := b.jobs[started.ID]
+		if !ok {
+			return nil, agenttool.ErrTaskLost
+		}
+		return jobTask{id: started.ID, done: done}, nil
+	})}
+	return agenttool.New("job", "Start a job.", func(_ context.Context, in jobArgs) (agenttool.Result, error) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		done := make(chan struct{})
+		b.jobs[in.ID] = done
+		res := agenttool.Text("job " + in.ID + " queued")
+		res.Task = jobTask{id: in.ID, done: done}
+		return res, nil
+	}, append(own, opts...)...)
 }
 
 func (b *jobBoard) finish(id string) {

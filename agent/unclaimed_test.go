@@ -3,9 +3,11 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ChristopherDavenport/agenttool"
@@ -142,12 +144,17 @@ func TestAUserRuleNamingAnUnclaimedToolDecidesIt(t *testing.T) {
 
 // A tool of an unclaimed set keeps its stamp: only the standard set's
 // tools are workspace-mcp's, which stamp and so have the stamp taken out
-// for the person.
+// for the person. The session's set is bound as boundStandard binds it,
+// the standard set beside a set of another ID, whose lookup is the
+// unclaimed tool.
 func TestAnUnclaimedToolKeepsItsStamp(t *testing.T) {
 	args := json.RawMessage(`{"command":"ls","stamp":"plan-1"}`)
-	s := &Session{}
-	if got := s.unstamped("acme_lint__check", args); string(got) != string(args) {
-		t.Errorf("unstamped %s, want the stamp kept: %s", got, args)
+	s := &Session{set: boundStandard(t)}
+	if got := s.unstamped("read", args); string(got) != `{"command":"ls"}` {
+		t.Errorf("a standard tool's unstamped %s, want the stamp taken out", got)
+	}
+	if got := s.unstamped("lookup", args); string(got) != string(args) {
+		t.Errorf("an unclaimed tool's unstamped %s, want the stamp kept: %s", got, args)
 	}
 }
 
@@ -369,5 +376,132 @@ func TestTheRenamingReadsAClaimOfItsOwnNameAsTheTool(t *testing.T) {
 	}
 	if !slices.EqualFunc(facts[0].Calls, want, func(a, b agenttool.FactCall) bool { return a.Tool == b.Tool && string(a.Args) == string(b.Args) }) {
 		t.Errorf("BatchFacts calls %+v, want the tool itself: %+v", facts[0].Calls, want)
+	}
+}
+
+// namedReplays is elsewhere that is a connect.TaskResumer and records the
+// tool name each Replay and ResumeTask is asked under.
+type namedReplays struct {
+	*elsewhere
+	mu      sync.Mutex
+	replays []string
+	resumes []string
+}
+
+func (x *namedReplays) Replay(_ context.Context, c connect.Call) agenttool.Replay {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.replays = append(x.replays, c.Tool)
+	return agenttool.ReplaySafe
+}
+
+func (x *namedReplays) ResumeTask(_ context.Context, tool string, started agenttool.Background) (agenttool.Task, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.resumes = append(x.resumes, tool)
+	return jobTask{id: started.ID, done: make(chan struct{})}, nil
+}
+
+// The renaming asks an executor's Replay and ResumeTask under the tool's
+// own name, not the prefixed one the session offers, and hands back what
+// the executor answers. An executor that is not a TaskResumer finds no
+// task, which is agenttool.ErrTaskLost.
+func TestTheRenamingMapsReplayAndResumeBack(t *testing.T) {
+	ctx := context.Background()
+	x := &namedReplays{elsewhere: &elsewhere{ext: "acme"}}
+	r := newRenaming(x, map[string]bool{})
+	tools, err := r.Tools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tools) != 1 || tools[0].Name() == "deploy" {
+		t.Fatalf("the tools are %v, want one renamed under its prefix", tools)
+	}
+	name := tools[0].Name()
+	c := connect.Call{Tool: name, Call: agenttool.Call{ID: "c", Args: json.RawMessage(`{}`)}}
+	if got := r.Replay(ctx, c); got != agenttool.ReplaySafe {
+		t.Errorf("Replay = %v, want the executor's answer", got)
+	}
+	started := agenttool.Background{Phase: agenttool.BackgroundStarted, Kind: agenttool.BackgroundKindTask, ID: "t1"}
+	task, err := r.ResumeTask(ctx, name, started)
+	if err != nil || task == nil || task.ID() != "t1" {
+		t.Errorf("ResumeTask = %v, %v; want the executor's task t1", task, err)
+	}
+	x.mu.Lock()
+	if !slices.Equal(x.replays, []string{"deploy"}) || !slices.Equal(x.resumes, []string{"deploy"}) {
+		t.Errorf("the executor was asked Replay %v and ResumeTask %v, want deploy for both", x.replays, x.resumes)
+	}
+	x.mu.Unlock()
+
+	plain := newRenaming(&elsewhere{ext: "acme"}, map[string]bool{})
+	if _, err := plain.Tools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plain.ResumeTask(ctx, name, started); !errors.Is(err, agenttool.ErrTaskLost) {
+		t.Errorf("ResumeTask on an executor that is not a TaskResumer = %v, want ErrTaskLost", err)
+	}
+}
+
+// boardSet is the set acme/jobs, the board's job tool. Its facts claim
+// says each call touches the path secret.txt, which is the subject a
+// user's rule decides the call on; it replays safely.
+func boardSet(board *jobBoard) toolset.Builder {
+	return func(toolset.Env) (toolset.Set, error) {
+		job := board.job(
+			agenttool.WithFacts(func(context.Context, json.RawMessage) (agenttool.Facts, error) {
+				return agenttool.Facts{Calls: []agenttool.FactCall{{Args: json.RawMessage(`{"path":"secret.txt"}`)}}}, nil
+			}),
+			agenttool.WithReplay(func(context.Context, json.RawMessage) agenttool.Replay { return agenttool.ReplaySafe }))
+		return toolset.Set{ID: "acme/jobs", Version: "1", Tools: []agenttool.Tool{job}}, nil
+	}
+}
+
+// The facts of an unclaimed tool reach the policy under its prefixed name,
+// over the wire: its claim names the path secret.txt, and the user's rule
+// by the tool's name decides the call. An allow runs the job unasked and a
+// deny refuses it unasked; a claim the session cannot read under the
+// renamed name would block the call instead. A rule can name only the tool
+// here: an unclaimed tool has no matcher, so a rule on the path does not
+// build.
+func TestAnUnclaimedToolsFactsReachThePolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		rules func(*policy.Settings)
+		ran   bool
+	}{
+		{"allowed by name runs unasked", func(p *policy.Settings) { p.User.Allow = []string{"acme_jobs__job"} }, true},
+		{"denied by name is refused unasked", func(p *policy.Settings) { p.User.Deny = []string{"acme_jobs__job"} }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			board := &jobBoard{jobs: map[string]chan struct{}{}}
+			model := &scripted{calls: [][2]string{{"acme_jobs__job", `{"id":"j1"}`}}}
+			o := offeredOptions(t, model, offerOver(t, boardSet(board)))
+			p := confirmPolicy(t)
+			tc.rules(p)
+			o.Policy = p
+			s, err := New(ctx, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			var asked []string
+			if _, err := promptOn(ctx, s, "start a job", func(c *openresponses.FunctionCall, _ string) bool {
+				asked = append(asked, c.Name)
+				return false
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if len(asked) != 0 {
+				t.Errorf("asked about %v, want the rule to decide it", asked)
+			}
+			outs := outputs(s)
+			if len(outs) != 1 {
+				t.Fatalf("outputs %q, want one", outs)
+			}
+			if ran := strings.Contains(outs[0], "queued"); ran != tc.ran {
+				t.Errorf("ran %v, want %v: output %q", ran, tc.ran, outs[0])
+			}
+		})
 	}
 }
