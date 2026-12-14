@@ -42,6 +42,13 @@ versions may break flags and the config file.
   file tool.
 - Changed: `internal/executor` is gone. Its server is workspace-mcp's
   `offer` and its client `connect`; the tool sets are `toolset`'s.
+- Added: a session may use any workspace-mcp offering (such as `workspace-mcp
+  serve`) as its executor.
+- Fixed: the stamp of a standard tool (workspace-mcp's `stamp` field) showed
+  in approvals and in ACP's tool calls; it is taken out for the person, as
+  `dax_stamp` already was. Another tool's `stamp` argument is still shown.
+- Changed: `agent.Unstamped` is now `(*agent.Session).Unstamped`, which takes
+  the tool's name too, since the stamp it removes depends on the tool's set.
 
 ## v0.0.75 - 2026-12-13
 

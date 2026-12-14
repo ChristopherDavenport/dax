@@ -447,7 +447,7 @@ func (a *acpSession) event(ctx context.Context, ev agentturn.Event) error {
 			a.update(acp.SessionUpdate{SessionUpdate: acp.UpdateAgentThought, Content: &c})
 		}
 	case *agentturn.ToolStart:
-		a.update(acp.SessionUpdate{SessionUpdate: acp.UpdateToolCall, ToolCallID: e.CallID, Title: e.Name, Kind: toolKind(e.Name), Status: acp.StatusInProgress, RawInput: agent.Unstamped(e.Args)})
+		a.update(acp.SessionUpdate{SessionUpdate: acp.UpdateToolCall, ToolCallID: e.CallID, Title: e.Name, Kind: toolKind(e.Name), Status: acp.StatusInProgress, RawInput: a.sess.Unstamped(e.Name, e.Args)})
 	case *agentturn.ToolEnd:
 		if e.Deferred {
 			return nil
@@ -480,7 +480,7 @@ func (a *acpSession) question(ctx context.Context, q agentturn.Question) {
 		return
 	}
 	offer := a.sess.QuestionOffer(ctx, q)
-	tc := acp.SessionUpdate{ToolCallID: q.Call.CallID, Title: view.Clean(q.Elicitation.Message), Kind: toolKind(q.Call.Name), Status: acp.StatusPending, RawInput: agent.Unstamped(q.Call.Args)}
+	tc := acp.SessionUpdate{ToolCallID: q.Call.CallID, Title: view.Clean(q.Elicitation.Message), Kind: toolKind(q.Call.Name), Status: acp.StatusPending, RawInput: a.sess.Unstamped(q.Call.Name, q.Call.Args)}
 	choice, err := a.ask(ctx, tc, offer.Rule)
 	switch {
 	case err != nil || choice == acp.RejectOnce:
