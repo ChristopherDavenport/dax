@@ -18,7 +18,7 @@ versions may break flags and the config file.
 - Added: a task's output is not shown over the wire yet; `task_output`
   shows its status message, and the served `background` description says
   so (#288).
-- Changed: a background task's message shows its last output line.
+- Changed: a background task's message shows its last output line (#292).
 - Changed: `extension.ToolEnv` gains `Served`, true when the tools are
   served over the executor wire, and `NoTasks` with it, true over HTTP,
   where no task is made (#288).
@@ -36,9 +36,9 @@ versions may break flags and the config file.
 - Security: unasked git commands (`git status`, `git diff`) and the
   harness's own git reads now check nested repositories and submodules
   for config that runs a program (a filter and the like), and ask instead
-  of running it.
+  of running it (#292).
 - Changed: `git status` and `git diff` ignore changes inside a submodule's
-  work tree; a moved submodule commit is still a change.
+  work tree; a moved submodule commit is still a change (#292).
 - Changed: dax's executor is workspace-mcp's offering. `dax execute` and
   its client speak the handshake key `io.github.christopherdavenport.workspace/offering`
   (was `io.github.christopherdavenport.dax/executor`). To upgrade, install
@@ -47,27 +47,27 @@ versions may break flags and the config file.
   upgraded together with its clients; local boxes are remade when the
   binary changes. An older client refuses the new executor with "not a
   dax executor: no …dax/executor capability", and a new client that
-  reaches an older `dax execute` is told to upgrade it.
+  reaches an older `dax execute` is told to upgrade it (#292).
 - Changed: a client of an older dax that connects to a newer box host is
-  told that its dax is older.
+  told that its dax is older (#292).
 - Changed: `agent.ServedSets` is new: the extensions' tools as tool sets
-  for `dax execute` to serve, built over one shared file tool.
+  for `dax execute` to serve, built over one shared file tool (#292).
 - Changed: the stamp field a coding tool call carries is now `stamp` (was
   `dax_stamp`), workspace-mcp's stamp field, which the standard tools
   declare. A `dax_stamp` a model sends is no longer taken out for the
-  person.
+  person (#292).
 - Changed: package `tool` is now aliases of workspace-mcp's `tools`: each
   name forwards to the library, and no identifier was removed.
   `ConfinablePath` and `ConfinableBash` take the protected names beside
   the library's own; dax passes `.dax`, its project directory. It also
   adds `StampField`, `LinksUnknown` and `WithOneShot`, which forward to the
-  library.
+  library (#292).
 - Changed: dax's coding tools are workspace-mcp's standard tools, so
-  `dax execute` serves the library's tools.
+  `dax execute` serves the library's tools (#292).
 - Added: a session may use any workspace-mcp offering (such as `workspace-mcp
-  serve`) as its executor.
+  serve`) as its executor (#292).
 - Changed: `agent.Unstamped` is now `(*agent.Session).Unstamped`, which takes
-  the tool's name too, since the stamp it removes depends on the tool's set.
+  the tool's name too, since the stamp it removes depends on the tool's set (#292).
 - Changed: a tool of a set no extension of the session claims is offered
   under its set's prefix: `check` of the set `acme/lint` is
   `acme_lint__check`. The policy asks about it by default, and only your
@@ -79,9 +79,9 @@ versions may break flags and the config file.
   prefix `workspace-mcp_standard__` (`workspace-mcp_standard__read` and the
   rest), where it was refused before; rules on `read`, `bash` and the rest
   do not cover those names. A tool's name, its prefix included, must be 1
-  to 64 letters, digits, `_` or `-`, or the session does not start.
+  to 64 letters, digits, `_` or `-`, or the session does not start (#292).
 - Dependencies: workspace-mcp v0.0.1, the new home of dax's coding tools
-  and its executor's offering.
+  and its executor's offering (#292).
 
 ## v0.0.75 - 2026-12-13
 
