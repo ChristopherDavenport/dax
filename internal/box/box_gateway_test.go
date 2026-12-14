@@ -3,6 +3,7 @@ package box
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -55,7 +56,7 @@ func TestBoxNetworkRemovesANetworkWithoutTheGateway(t *testing.T) {
 			f := gatewayFake(answer{out: tc.out})
 			c := &Client{Runner: f}
 			_, err := c.boxNetwork(context.Background(), "dax-app-12345678")
-			if err == nil || !strings.Contains(err.Error(), "did not isolate its gateway (Docker 28 or newer is needed)") {
+			if err == nil || !strings.Contains(err.Error(), "box dax-app-12345678: network dax-app-12345678-net: docker did not isolate its gateway") {
 				t.Fatalf("boxNetwork = %v, want the gateway refusal", err)
 			}
 			last := f.calls[len(f.calls)-1]
@@ -63,6 +64,76 @@ func TestBoxNetworkRemovesANetworkWithoutTheGateway(t *testing.T) {
 				t.Errorf("the last call is %q, want the network removed", last)
 			}
 		})
+	}
+}
+
+// TestEngineNeedsDocker28 is the Docker Engine's version as a box's network
+// needs it, asked of boxNetwork (no network there yet) and of checkIsolated
+// (the network there): an engine older than 28, or one whose version does
+// not parse, is refused before anything is made or inspected; 28 and newer
+// go on.
+func TestEngineNeedsDocker28(t *testing.T) {
+	const name = "dax-app-12345678"
+	for _, tc := range []struct {
+		version string
+		ok      bool
+	}{
+		{version: "20.10.24"},
+		{version: "27.5.1"},
+		{version: ""},
+		{version: "garbage"},
+		{version: "28.0.0", ok: true},
+		{version: "29.9.2", ok: true},
+		{version: "28.1.1-rc1", ok: true},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			want := fmt.Sprintf("box %s: Docker Engine %q is older than 28, which a box's network needs to have no gateway on this machine; update Docker", name, tc.version)
+			for _, fn := range []struct {
+				name string
+				run  func(c *Client) error
+			}{
+				{"boxNetwork", func(c *Client) error { _, err := c.boxNetwork(context.Background(), name); return err }},
+				{"checkIsolated", func(c *Client) error { return c.checkIsolated(context.Background(), NetworkName(name), name) }},
+			} {
+				f := gatewayFake()
+				f.answers["version"] = []answer{{out: tc.version + "\n"}}
+				err := fn.run(&Client{Runner: f})
+				if tc.ok {
+					if err != nil {
+						t.Errorf("%s: %v, want the engine accepted", fn.name, err)
+					}
+					continue
+				}
+				if err == nil || err.Error() != want {
+					t.Errorf("%s = %v, want %q", fn.name, err, want)
+				}
+				if len(f.calls) != 1 {
+					t.Errorf("%s ran %q after the refusal, want the version asked and nothing else", fn.name, f.calls[1:])
+				}
+			}
+		})
+	}
+}
+
+// TestEngineIsAskedOncePerClient: the version is asked once for a client,
+// however many checks it makes, and a version that could not be asked is not
+// kept: the next check asks again.
+func TestEngineIsAskedOncePerClient(t *testing.T) {
+	const name = "dax-app-12345678"
+	f := gatewayFake()
+	f.answers["version"] = []answer{{err: errors.New("cannot connect to the daemon")}, {out: "29.9.2\n"}}
+	c := &Client{Runner: f}
+	if _, err := c.boxNetwork(context.Background(), name); err == nil || !strings.Contains(err.Error(), "Docker Engine version: cannot connect") {
+		t.Fatalf("boxNetwork with no daemon = %v, want the version's error", err)
+	}
+	if _, err := c.boxNetwork(context.Background(), name); err != nil {
+		t.Fatalf("boxNetwork: %v", err)
+	}
+	if err := c.checkIsolated(context.Background(), NetworkName(name), name); err != nil {
+		t.Fatalf("checkIsolated: %v", err)
+	}
+	if got := filterVerb(f.calls, "version"); len(got) != 2 {
+		t.Errorf("version asked %d times, want 2: the failed one, then the once that answered", len(got))
 	}
 }
 

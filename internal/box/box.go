@@ -42,6 +42,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The labels a box carries. Label marks a container as a box, so List
@@ -318,6 +319,12 @@ type Client struct {
 	// DockerPath is the docker program StartProc runs a unit's server
 	// with; empty is docker on PATH.
 	DockerPath string
+
+	// engineMu guards engine, the Docker Engine's server version, which
+	// checkEngine asks once.
+	engineMu sync.Mutex
+	engine   string
+	asked    bool
 }
 
 // Info is a box or a unit's container as List finds it: Unit is its
@@ -947,6 +954,9 @@ const isolatedGateway = "com.docker.network.bridge.gateway_mode_ipv4=isolated"
 // only on a network made with a subnet, so the network is made once to
 // learn a subnet docker has free, and again with it.
 func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
+	if err := c.checkEngine(ctx, name); err != nil {
+		return "", err
+	}
 	if ip, err := c.proxyIP(ctx, name); err == nil {
 		if err := c.checkIsolated(ctx, NetworkName(name), name); err != nil {
 			return "", err
@@ -968,11 +978,15 @@ func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
 	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "-o", isolatedGateway, "--subnet", subnet.String()}, labels...), nw)...); err != nil {
 		return "", fmt.Errorf("box %s: network: %w", name, err)
 	}
-	// A docker that ignores the option gives the network a gateway on this
-	// machine: the network is removed rather than used.
+	// The read-back catches a network the option did not reach. A docker
+	// that echoes the option without honouring it is refused by checkEngine
+	// before anything is made; a network found not isolated is removed
+	// rather than used.
 	ok, err := c.isolatedNetwork(ctx, nw)
-	if err == nil && !ok {
-		err = fmt.Errorf("box: network %s: this docker did not isolate its gateway (Docker 28 or newer is needed); a box's network would reach this machine's services", nw)
+	if err != nil {
+		err = fmt.Errorf("box %s: network: %w", name, err)
+	} else if !ok {
+		err = fmt.Errorf("box %s: network %s: docker did not isolate its gateway, so the box's network would reach this machine's services; it is removed", name, nw)
 	}
 	if err != nil {
 		if _, rmErr := c.Runner.Docker(ctx, "network", "rm", nw); rmErr != nil {
@@ -981,6 +995,34 @@ func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
 		return "", err
 	}
 	return sidecarIP(subnet)
+}
+
+// engineVersion is the shape of a Docker Engine server version as
+// `docker version` prints it: major.minor, usually with a patch, and an
+// optional suffix (28.1.1-rc1).
+var engineVersion = regexp.MustCompile(`^(\d+)\.\d+(\.\d+)?([-+][0-9A-Za-z.+-]+)?$`)
+
+// checkEngine is an error unless the Docker Engine is 28 or newer, the
+// version an isolated gateway needs. Docker 27 and older reads the option
+// back as set and gives the network a gateway anyway, so the read-back
+// alone cannot tell. The version is asked once per Client; a version that
+// cannot be read, or is not a version, is refused.
+func (c *Client) checkEngine(ctx context.Context, box string) error {
+	c.engineMu.Lock()
+	defer c.engineMu.Unlock()
+	if !c.asked {
+		out, err := c.Runner.Docker(ctx, "version", "--format", "{{.Server.Version}}")
+		if err != nil {
+			return fmt.Errorf("box %s: Docker Engine version: %w", box, err)
+		}
+		c.engine, c.asked = strings.TrimSpace(string(out)), true
+	}
+	if m := engineVersion.FindStringSubmatch(c.engine); m != nil {
+		if major, err := strconv.Atoi(m[1]); err == nil && major >= 28 {
+			return nil
+		}
+	}
+	return fmt.Errorf("box %s: Docker Engine %q is older than 28, which a box's network needs to have no gateway on this machine; update Docker", box, c.engine)
 }
 
 // isolatedNetwork reports whether network nw has the gateway option the box
@@ -994,18 +1036,21 @@ func (c *Client) isolatedNetwork(ctx context.Context, nw string) (bool, error) {
 	return strings.TrimSpace(string(out)) == "isolated", nil
 }
 
-// checkIsolated is an error unless network nw, the box's, is isolated. A
-// network made before the option was checked, or by a docker that ignores
-// it, keeps a gateway on this machine, and a box whose network is there
-// cannot have it swapped under it: the person removes the box and starts
-// again.
+// checkIsolated is an error unless the Docker Engine is 28 or newer
+// (checkEngine) and network nw, the box's, is isolated. A network made
+// before the option was checked keeps a gateway on this machine, and a box
+// whose network is there cannot have it swapped under it: the person
+// removes the box and starts again.
 func (c *Client) checkIsolated(ctx context.Context, nw, box string) error {
+	if err := c.checkEngine(ctx, box); err != nil {
+		return err
+	}
 	ok, err := c.isolatedNetwork(ctx, nw)
 	if err != nil {
 		return fmt.Errorf("box %s: network %s: %w", box, nw, err)
 	}
 	if !ok {
-		return fmt.Errorf("box %s: network %s does not isolate its gateway (it was made before dax checked that, or by a docker that ignores the option), so a box on it would reach this machine's services; run `dax box down %s` and start again", box, nw, box)
+		return fmt.Errorf("box %s: network %s does not isolate its gateway (it was made before dax checked that), so a box on it would reach this machine's services; run `dax box down %s` and start again", box, nw, box)
 	}
 	return nil
 }
@@ -1043,8 +1088,9 @@ func (c *Client) subnet(ctx context.Context, nw string) (netip.Prefix, error) {
 	return netip.Prefix{}, fmt.Errorf("network %s has no IPv4 subnet", nw)
 }
 
-// sidecarIP is the sidecar's address in subnet: the one after the
-// gateway, which docker gives the first.
+// sidecarIP is the sidecar's address in subnet: the second address after
+// the network's first. An isolated network has no gateway, so docker gives
+// the box the first (.1) and the sidecar the one after it (.2).
 func sidecarIP(subnet netip.Prefix) (string, error) {
 	ip := subnet.Addr().Next().Next()
 	if !subnet.Contains(ip) {

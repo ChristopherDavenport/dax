@@ -334,10 +334,11 @@ step 3.
 
 ### A box on another machine
 
-Install dax on that machine (`go install`), with Docker Engine and the
-runtime its config names, and give it a `~/.config/dax/box-host.json`
-if the built-in profile is not what you want: on that machine it is
-the administrator's file, and no session can widen it. Then:
+Install dax on that machine (`go install`), with Docker Engine 28 or
+newer and the runtime its config names, and give it a
+`~/.config/dax/box-host.json` if the built-in profile is not what you
+want: on that machine it is the administrator's file, and no session can
+widen it. Then:
 
 ```json
 {

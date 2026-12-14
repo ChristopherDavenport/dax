@@ -8,9 +8,14 @@ versions may break flags and the config file.
 ## Unreleased
 
 - Fixed: a box's and an MCP unit's internal network has no gateway
-  address on the box host's machine (`gateway_mode_ipv4=isolated`,
-  Docker 28 or newer), so nothing on it reaches a service the machine
-  listens on at all its addresses; before, one could. A box whose network was made before this, or by a docker that ignores the option, is refused with the command that remakes it.
+  address on the box host's machine (`gateway_mode_ipv4=isolated`), so
+  nothing on it reaches a service the machine listens on at all its
+  addresses; before, a container on it could. A box kept from before
+  is made again by the new dax, with a new network. A box with MCP units
+  is refused for its units' old networks until `dax box down` in the
+  project (on the box host, for an ssh box host) removes them; then
+  start again. A Docker Engine older than 28 is refused, since it
+  ignores the option.
 
 ## v0.0.75 - 2026-12-13
 
