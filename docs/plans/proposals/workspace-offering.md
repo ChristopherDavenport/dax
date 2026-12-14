@@ -417,8 +417,8 @@ tool facts the person chose to trust are a separate rule.
 
 These belong to whoever made the place:
 - making it and ending it;
-- what goes in and comes out: for a dax box, the checkout layer, with
-  its clones, overlays and branch-back;
+- what goes in and comes out: agentworkspace's `checkout` module, with
+  its clones, carried directories and branch-back (below);
 - confinement statements.
 
 For a box, the maker is dax, through agentworkspace's `container`
@@ -537,7 +537,8 @@ not a hope.
 
 Bringing a fetch's caches into the place is the maker's business,
 because only the maker knows how the place was built. For a dax box,
-that means its overlays, so ingesting stays in the checkout layer. The
+that means its overlays, so ingesting belongs to `checkout`'s docker
+backend. The
 container paths (`/home/dax`), the sidecar's argv,
 labels, state directories and locks stay with whoever runs them. The
 tool the model sees, `box_fetch`, and its policy question stay in
@@ -552,7 +553,7 @@ lines:
 |---|---|---|
 | ecosystem config: schema, checks, pins, variables, recipe schema, defaults | ~940 | `ecosystem` |
 | fetch engine: running the commands, the snapshot walk, bring-back, staging | ~1,560 | `fetch` |
-| box-specific: docker argv, the fetch network and sidecar, jobs over state directories, overlays, the daemon's fetch methods, wiring | ~2,170 | dax's checkout layer and maker config; the daemon's part goes |
+| box-specific: docker argv, the fetch network and sidecar, jobs over state directories, overlays, the daemon's fetch methods, wiring | ~2,170 | `checkout`'s docker backend and dax's maker config; the daemon's part goes |
 | harness: the tool, its question and diff text, its result | ~890 | `ext/boxfetch` |
 
 About 45% is generic. Lifting it means making parameters of what is now
@@ -570,6 +571,80 @@ to the home directory the maker gives.
   called needlessly in 4 of 9 warm-cache runs.
 - The recipe's `ingest` commands go. They were never supported
   (`fetchjob.go:234`).
+
+### From a location to a place: the `checkout` module
+
+Turning a location on the computer into what a place works on, and
+bringing the work back at the end, is the same job for every maker of
+an isolated place: a dax box, a remote host's `dax box host`, or a local
+isolated copy made of git worktrees with no container. It is not dax's
+business as a harness. It becomes its own module in agentworkspace
+(the user's direction), `github.com/ChristopherDavenport/agentworkspace/checkout`.
+
+**What it does, for any kind of place:**
+- **Walk** a location into a plan. The location is a repository, or a
+  folder of sibling repositories that is not one itself, such as a
+  workspace of several projects. The walk finds the top repository, its
+  submodules and worktrees, and the repositories below its untracked and
+  ignored directories, to a depth limit, without following symlinks.
+  Repositories that cannot be cloned are named in the plan with the
+  reason.
+- **Clone** each repository so the place has its own copy. Objects are
+  shared read-only, and the start state carries uncommitted changes.
+- **Carry** the ignored directories the plan names, such as build
+  output and dependencies, as copies the place may write.
+- **Return** the work as branches: commit in the live place, bring the
+  branches back from the place's clones, fetch each bundle into the
+  person's repository, and list what was discarded.
+- **Record** a manifest and hold a lock from the first clone until the
+  return is done, so a crash is recovered at the next start. **Resume**
+  makes a new place from the branches of the last return.
+
+**What the kind of place supplies** is a backend interface: how clones,
+shared objects and carried directories reach the place, how a command
+runs in the live place, where the branch-back runs confined, and how
+discards are read. The first backend is docker's, over `container`:
+- volumes and overlays;
+- `ExecArgv` for the commit;
+- `container.Run` with no network for the branch-back;
+- the overlay's upper directory for discards.
+
+It lives in the module as a package of its own, so the plan and the
+state machine import no backend. A backend for local worktrees, or for
+another runtime, is another package beside it.
+
+**The invariant it owns: host git never runs over a directory a place
+could write.**
+- Host git runs only over the person's own repositories, which the
+  place reaches read-only, and over bundles, which are data. Every fetch
+  of a bundle checks its objects (`fsckObjects`), which `FetchBundle`
+  does not do today.
+- Branch-back runs inside a confined runner over the place's clones,
+  because a clone's config and hooks are the agent's to write.
+- Every host git command runs with `core.fsmonitor`, `core.hooksPath`,
+  `core.sshCommand` and the pager turned off, whatever the repository's
+  config says.
+- A location is never mounted into a place read-write with its real
+  `.git`. That is the hole in main's box host checkouts (stage 0).
+
+**What stays in dax:** the `box.files` config and the checkouts allow
+list, the CLI and its messages, the session wiring, and how a return is
+recorded.
+
+**Measured on #283.** The checkout layer is about 3,450 non-test lines
+in its core files. About 78% is generic: the walk, cloning, branch-back,
+the manifest, the lock and the sweep. It imports only the standard
+library and git through `os/exec`, and nothing of dax's. About 13% is
+docker's (volumes, overlays, the commit's `docker exec`, reading
+discards), and about 10% is dax's. Moving it means splitting the git
+runner from dax's checkouts config in `checkout.go`, and replacing the
+manifest's docker fields with the backend's own record.
+
+**Release.** A nested module adds a fourth tag to agentworkspace, and its
+`make release` refuses more than three (`Makefile:143-149`). The limit is
+raised, or the module is released on its own, by the user's choice. It
+imports the root module for `container` in its docker backend. The root
+stays standard library only.
 
 ### What moves from dax and what stays
 
@@ -647,7 +722,7 @@ look like a degraded workspace, which hides the mistake.
 - **`box_fetch` stays, as a maker operation.** The tool and its policy
   question stay in `ext/boxfetch`. What it runs moves to agentworkspace
   (see "Places and the parts that serve them"), and bringing the result
-  into the box stays in the checkout layer.
+  into the box goes through `checkout`'s docker backend.
 
 ## How what exists translates
 
@@ -663,8 +738,8 @@ means the mechanism survives as it is; "moves" means it changes owner;
 | agentworkspace-module.md | the `Workspace` interface, `Local`, `remote`, `Descriptor` | **Kept, one level down.** It is what the standard tools are written against inside an offering, and the vocabulary of places. `remote` stays as how dax serves workspaces and how a session acts on a served one. The doc is stale: it still says the module does not exist. |
 | mcp-placement.md | `in: workspace` / `in: host` / `url`, `ServerProvider` with `servers.list`/`servers.start`, `--trust-mcp` | **Kept, renamed, one change.** A server the place offers is an extended tool. `in: host` and `url` servers are harness tools. A server the person configures `in: workspace` is a workspace tool, admitted by the person's config and started through the harness view. The change: offered servers from a place the harness did not make need trust, which today they do not (`agent/agent.go:1249`). |
 | instruction-sources-fs.md | agentsmd reading through an `fs.FS`, skills through `agentskill.Source` | **Kept, built.** It is how the context part's instructions are read, through `connect`'s view. agentsmd's `Options.FS` is in v0.0.6, which dax pins and sets (`agent/trust.go:149`). |
-| box-host.md | `dax box serve` relay, `box-host.json`, profiles and units, `box.confine`, `dax/box.{status,down,pull}`, checkouts, `dax:box` | **Split.** The host config is the maker's config, and the source of the made statement. Units are extended tools. `box.confine` becomes the harness's policy over its own made statement, so a remote box loses it unless open question 3 of container-workspace.md keeps a channel outside the box. The status/down/pull commands are the maker's. Checkouts belong to the maker (container-workspace.md, open question 3). The relay **goes**: the offering runs in the container and is reached over ssh stdio. `dax:box` becomes the recorded place statement. |
-| session-box.md (#283) | process lifetime, daemon, finish and branch-back, clones, overlays, manifest, `--network none`, ecosystems config, `box_fetch`, read roots | **Mostly moves to the maker.** Lifetime, finish, clones, overlays and the manifest become the checkout layer and `container`. The daemon **goes**. Network, mounts, caches and ecosystems become the made statement, and also the container's `Config`. Read roots become `files` members and the offering's read roots. Ecosystems and the fetch engine move to agentworkspace's `ecosystem` and `fetch`, which serve any place. `box_fetch` stays in dax as a maker operation. Kept boxes **go** (none was ever used). |
+| box-host.md | `dax box serve` relay, `box-host.json`, profiles and units, `box.confine`, `dax/box.{status,down,pull}`, checkouts, `dax:box` | **Split.** The host config is the maker's config, and the source of the made statement. Units are extended tools. `box.confine` becomes the harness's policy over its own made statement, and a remote box keeps it through `dax box host`'s own handshake (decided). The status/down/pull commands are the maker's. Checkouts are `checkout`'s, run by `dax box host` on the far machine, which clones from its kept checkout and never mounts it into a box read-write. The relay **goes**: the offering runs in the container and is reached over ssh stdio. `dax:box` becomes the recorded place statement. |
+| session-box.md (#283) | process lifetime, daemon, finish and branch-back, clones, overlays, manifest, `--network none`, ecosystems config, `box_fetch`, read roots | **Mostly moves to the maker.** Lifetime goes to `container`. Finish, clones, overlays and the manifest become agentworkspace's `checkout` module. The daemon **goes**. Network, mounts, caches and ecosystems become the made statement, and also the container's `Config`. Read roots become `files` members and the offering's read roots. Ecosystems and the fetch engine move to agentworkspace's `ecosystem` and `fetch`, which serve any place. `box_fetch` stays in dax as a maker operation. Kept boxes **go** (none was ever used). |
 
 ### dax's packages
 
@@ -674,8 +749,8 @@ means the mechanism survives as it is; "moves" means it changes owner;
 | `internal/executor` | moves to `offer` and `connect` |
 | `ext/coding` | stays: the binding to the standard set, its policy, renderers and guide |
 | `agent/confine.go` | stays: policy over the made statement, no longer read from the relay |
-| `internal/box` (main and #283) | splits: agentworkspace `container` (lifecycle, networks, sidecar, one-shot runs); agentworkspace `ecosystem` (languages as config) and `fetch` (the fetch engine); dax's checkout layer (clones, overlays, branch-back, manifest, sweep, ingesting a fetch); dax's maker config (host config, profiles, admin limits, the ecosystem entries it adds). Goes: `daemon.go`, `relay.go`, kept boxes |
-| `ext/boxfetch` | stays: the tool, its policy question and its renderer, over `fetch` and the checkout layer |
+| `internal/box` (main and #283) | splits: agentworkspace `container` (lifecycle, networks, sidecar, one-shot runs); agentworkspace `ecosystem` (languages as config) and `fetch` (the fetch engine); agentworkspace `checkout`, a module of its own (the walk, clones, branch-back, manifest, sweep, resume; overlays and ingesting a fetch in its docker backend); dax's maker config (host config, profiles, admin limits, the ecosystem entries it adds). Goes: `daemon.go`, `relay.go`, kept boxes |
+| `ext/boxfetch` | stays: the tool, its policy question and its renderer, over `fetch` and `checkout` |
 | `internal/prompt` | stays, and gains the place statement, which `connect` returns and the library's renderer turns into text |
 | `dax workspace` (with `workspace.hub`, `--connect`) | **kept as it is** (the user's decision): it serves the plain workspace over `remote`, and the session's in-process offering acts on it. Serving an offering beside it is stage 4. |
 
@@ -691,6 +766,17 @@ means the mechanism survives as it is; "moves" means it changes owner;
 
 0. **Fixes ahead of the move**, each a small PR:
    - main's box gateway (container-workspace.md, stage 0);
+   - **main's box host checkouts.** A `box.checkout` directory is
+     mounted into the box read-write with no guard by default
+     (`box.go:826-828`, `host.go:428, 675`). At each session start,
+     `SyncCheckout` runs host git in it, outside any container: status,
+     fetch, merge (`internal/box/checkout.go:297-391`). Its runner turns
+     off neither `core.fsmonitor` nor hooks. So a program in one
+     session's box can plant a command that runs as the box host's user
+     at the next start. The fix turns those keys off for every host git
+     command, and refuses an unguarded read-write checkout. On #283 the
+     default process box clones and is not affected, but `files: rw`
+     and kept boxes are;
    - background tasks over the executor wire. The pinned agenttool
      already has the hooks: `mcpserver.AddTasks`, and `mcpclient`'s
      `WithTasks` and `ResumeTask`.
@@ -745,8 +831,10 @@ means the mechanism survives as it is; "moves" means it changes owner;
      `ExecArgv`, which becomes `fetch`'s first real runner, and
      `ecosystemtest` run on real containers for the four shipped
      languages;
+   - agentworkspace, a new module: `checkout`, with its docker backend
+     over `container`, released after the root;
    - dax's process boxes on them, `box_fetch` over `fetch` with its
-     fixes, and ingesting in the checkout layer. The daemon and the
+     fixes, and ingesting through `checkout`. The daemon and the
      local relay go.
 4. **The rest of the box host.**
    - Units: each unit's server is run as stdio MCP through `ExecArgv`,
@@ -777,20 +865,20 @@ Decided by the user:
 - `ecosystem` and `fetch` stay two packages, and `ecosystem` relies on
   `fetch`. `ecosystem` may grow wider than `fetch`;
 - a workspace is general to the place, and an ecosystem is the contract
-  a language implements to have what it needs in an isolated place.
+  a language implements to have what it needs in an isolated place;
+- `ecosystems` is one place member, each entry marked with its sources
+  (made, observed, declared), rather than three members;
+- the statement is recorded as an optional `place` member of
+  agentsession's env entry, not as a namespaced entry type;
+- the remote docker host moves last, through `dax box host`, which sends
+  its made statement on its own handshake over the person's ssh channel,
+  so a remote box keeps `box.confine` (container-workspace.md, open
+  question 3);
+- turning a location into a place, and bringing the work back, is
+  agentworkspace's `checkout`, a module of its own, not dax's.
 
 Recommended and followed by this draft, for the user to confirm:
-1. **`ecosystems` is one place member**, each entry marked with its
-   sources (made, observed, declared), rather than three members.
-2. **The statement is recorded** as an optional `place` member of
-   agentsession's env entry, not as a namespaced entry type.
-3. **The remote docker host moves last**, through `dax box host`, which
-   sends its made statement on its own handshake over the person's ssh
-   channel, so a remote box keeps `box.confine`
-   (container-workspace.md, open question 3).
-4. **The checkout layer stays in dax.** It is docker-specific today and
-   has one user.
-5. **Kept boxes are dropped.** The session history holds none: 25 box
+1. **Kept boxes are dropped.** The session history holds none: 25 box
    sessions, all with process lifetime, and no box config.
-6. **`box_fetch` stays, with its fixes** (above): the snapshot at run
+2. **`box_fetch` stays, with its fixes** (above): the snapshot at run
    time, the warm-cache guidance, and no `ingest` commands.

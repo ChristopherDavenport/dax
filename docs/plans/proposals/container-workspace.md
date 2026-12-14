@@ -8,7 +8,10 @@ Repositories:
   among agentworkspace's others (`Local`, `remote`). The parts that
   serve any place, `ecosystem` and `fetch`, sit beside it, not in it
   (workspace-offering.md, "Places and the parts that serve them").
-- dax: its box rebuilt on that package; the process box's daemon and
+- agentworkspace: a module `checkout`, which turns a location into what
+  a place works on and brings the work back, with a docker backend over
+  `container`.
+- dax: its box rebuilt on those; the process box's daemon and
   the box host's relay retired.
 
 Status: draft for discussion; nothing is built. This is stage 3 of
@@ -59,7 +62,10 @@ Three things are tangled in today's box. They separate:
    directories, and the branches brought back at the end. As built it
    is tied to a docker host: overlays are volumes dockerd mounts, and
    your objects are bind-mounted read-only (`overlay.go:25-115`). It
-   stays in dax, beside the container, as the checkout layer.
+   becomes agentworkspace's `checkout`, a module of its own with the
+   docker part as one backend (workspace-offering.md, "From a location
+   to a place"). Any maker of an isolated place needs it, not only
+   dax.
 3. **The tools.** These are the place's offering
    (workspace-offering.md): the standard workspace tools, served in the
    place and started through the container's `ExecArgv`, the way local
@@ -258,9 +264,11 @@ locks and `Sweep`, and the `Connect` path.
   - A container made on another host gets no `box.confine`. RFC §13
     forbids relaxing policy on a workspace's own word, and this session
     did not make it.
-- **The checkout layer.** It makes the clones and hands their
-  directories and its overlay volumes to `Config.Mounts`. Finishing
-  keeps today's order (`finish.go:97-145`):
+- **Calling `checkout`.** dax keeps the `box.files` config, the
+  checkouts allow list and the messages. The work itself is
+  agentworkspace's `checkout` module with its docker backend. It makes
+  the clones and hands their directories and its overlay volumes to
+  `Config.Mounts`. Its return keeps today's order (`finish.go:97-145`):
   1. Commit worktrees under `/tmp` or home with a command run through
      `ExecArgv` in the live box.
   2. `Close`. The agent's processes are now gone, so refs cannot move.
@@ -268,8 +276,8 @@ locks and `Sweep`, and the `Connect` path.
      over the volumes it owns. Git never runs on the host over a clone.
   4. Remove the volumes.
 
-  The checkout layer keeps its own manifest and lock in its state
-  directory, as `finish.go` does today. It holds the lock from the
+  `checkout` keeps its own manifest and lock in its state directory,
+  as `finish.go` does today. It holds the lock from the
   clones until step 4 succeeds, and deletes the manifest only then.
   - It sweeps its own state directories at start, whether or not a
     container still exists (`daemon.go:977-1028` today).
@@ -277,8 +285,8 @@ locks and `Sweep`, and the `Connect` path.
     starts at step 1. Otherwise it starts at step 3.
   - A failed step leaves the manifest for the next sweep.
 
-  `container.Sweep` is then only the container's half. dax's `recover`
-  for it runs steps 1 and 2.
+  `container.Sweep` is then only the container's half. The `recover`
+  dax passes it calls `checkout` for steps 1 and 2.
 - **Applying ecosystems to its boxes.** The contract and its entries
   live in agentworkspace's `ecosystem` package, which gives a language
   what it needs in an isolated place, whatever the kind of place
@@ -289,8 +297,8 @@ locks and `Sweep`, and the `Connect` path.
   the dax binary mounted read-only.
 - **`box_fetch`, as a maker operation.** The tool and its policy
   question stay in `ext/boxfetch`. It runs agentworkspace's `fetch`
-  with `container.Run` as the runner, and the checkout layer ingests
-  the result into the box's overlays.
+  with `container.Run` as the runner, and `checkout`'s docker backend
+  ingests the result into the box's overlays.
 
 ### Today's features, one by one
 
@@ -315,7 +323,9 @@ confirm.
 The estimate for dax's box code after the move:
 - at least 6,200 non-test lines without `box_fetch`, before the box
   config and unit code, of the roughly 15,500 main and #283 hold
-  together;
+  together, before `checkout` moves. The checkout layer's core files
+  hold about 3,450 of them, and about 90% of that moves to `checkout`
+  with its docker backend;
 - `box_fetch` and ecosystems hold about 5,560 non-test lines on #283,
   of which about 2,500 are generic and move to agentworkspace's
   `ecosystem` and `fetch` (workspace-offering.md). The box-specific
@@ -338,7 +348,7 @@ agentworkspace can use it.
    - Its release note says that Docker before 28 is refused, and that
      existing kept boxes must be removed with `dax box down` and made
      again.
-1. **agentworkspace `container`, and a release.**
+1. **agentworkspace `container` and `checkout`, and their releases.**
    - `ecosystem` and the `fetch` it relies on are already released, with
      the place statement (workspace-offering.md, stage 2). `container.Run`
      becomes `fetch`'s first real runner here, through an adapter in dax.
@@ -348,17 +358,20 @@ agentworkspace can use it.
    - `ExecArgv`, which dax's executor client runs to start the offering
      and to commit worktrees at finish. There is no `Starter` and no
      signal helper.
+   - `checkout`, a module of its own, released after the root: the
+     walk, clones, return, manifest, lock and sweep, with its docker
+     backend.
    - The full primitive `Workspace` (the link code into `internal/`,
      `Serve` and its supervisor, `Connect`, `Servers`, and the tables on
      runc, runsc and Kata) comes after stage 2. It is not on dax's path.
 2. **dax process boxes on it.**
    - A session with a box makes a `container.Container`, runs the
      workspace offering in it through `ExecArgv`, and finishes through
-     the checkout layer.
+     `checkout`.
    - `box.confine` is rebuilt on the `Config`.
    - `box_fetch` runs `fetch` with `container.Run` as its runner, with
-     its fixes (workspace-offering.md), and the checkout layer ingests
-     the result.
+     its fixes (workspace-offering.md), and `checkout` ingests the
+     result.
    - Kept boxes are removed from dax's config and code.
    - Local process boxes without MCP units stop using the daemon and
      the relay. Both stay in the tree for boxes with units and the ssh
@@ -380,9 +393,13 @@ into stages 0 to 2.
 1. **The cut for boxes** is settled by workspace-offering.md: the
    offering runs in the place, so the inspections (grep, the bash
    analyzer, the facts) stay in the sandbox.
-2. **Where the checkout layer lives.** Recommended and followed here:
-   dax. It is docker-specific today and has one user. Ingesting a fetch
-   joins it, since only the maker knows how the box was built.
+2. **Where the checkout layer lives.** Decided by the user: in
+   agentworkspace, as a module of its own, `checkout`, because turning
+   a location into a place is every isolated maker's job. About 78% of
+   its 3,450 lines on #283 is generic already. The docker part is one
+   backend, and ingesting a fetch belongs to it. The module owns the
+   rule that host git never runs over a directory a place could write
+   (workspace-offering.md).
 3. **The remote docker host.** The session reaches the offering the same
    way there, over ssh stdio with no listener. What is open is who makes
    the container on that host and keeps its checkouts.
@@ -399,8 +416,8 @@ into stages 0 to 2.
    configured, before it pipes the offering. That keeps today's
    behaviour.
 
-   Recommended and followed here: `dax box host` with that handshake,
-   built last, in stage 3.
+   Decided by the user: `dax box host` with that handshake, built last,
+   in stage 3.
 4. **Kept boxes.** Recommended and followed here: dropped. The session
    history holds 25 box sessions, all with process lifetime, and no box
    config that keeps one.
@@ -409,7 +426,7 @@ into stages 0 to 2.
    - In real dax sessions, 21% added a package and 9% a third-party one,
      and it has no real-work use yet.
    - It moves as workspace-offering.md says: the engine to
-     agentworkspace's `fetch`, ingesting to the checkout layer, and the
+     agentworkspace's `fetch`, ingesting to `checkout`, and the
      tool to `ext/boxfetch`. Its fixes go with it: the snapshot when the
      call runs, try the warm cache first, and no recipe `ingest`
      commands.
