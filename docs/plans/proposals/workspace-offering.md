@@ -607,6 +607,23 @@ business as a harness. It becomes its own module in agentworkspace
   no remote is sent its whole history as the bundle.
 - **Carry** the ignored directories the plan names, such as build
   output and dependencies, as copies the place may write.
+- **Two modes, both with commits** (the user's decisions: `files: rw`
+  stays, and many commits are an option in a containerized workspace):
+  - *clone*, the default: the place works on its own clones, and the
+    person's tree is untouched until the return;
+  - *rw*: the place gets the person's working tree read-write, and a
+    git directory of its own over each repository's `.git`, a clone
+    that shares the person's objects read-only. The agent edits the
+    person's files live and commits as often as it likes into its own
+    git directory. The person's real `.git` is never mounted, so
+    nothing in the box can change what host git reads there. Linked
+    worktrees, whose `.git` is a file, and submodules are covered as
+    the walk's plan covers them in clone mode.
+
+  In both, the commits come back the same way, as packs. In rw mode
+  the pack command's last commit holds whatever was left uncommitted,
+  so the returned branch matches the person's tree, and switching to
+  it is clean.
 - **Return** the work as packs (below), stored as branches in the
   person's repositories, and list what was discarded.
 - **Record** a manifest and hold a lock from the first clone until the
@@ -678,12 +695,15 @@ with the bundle as input. Every host git command also runs with
 `core.fsmonitor`, `core.hooksPath`, `core.sshCommand` and the pager
 turned off. A location is never mounted into a place read-write with
 its real `.git`, which is the hole in main's box host checkouts
-(stage 0). `files: rw` with the guard does not meet this rule: a
-guarded box cannot change the top `.git`, but it can `git init` a new
-or nested repository with its own config (`guard.go:31-34`). The next
-walk runs host git over nested repositories, and so do the person's own
-tools. So the recommendation is that `files: rw` goes after the move,
-and clone mode is the only mode (open 2).
+(stage 0). rw mode meets this rule with a git directory of its own
+over `.git`, rather than with main's guard, which holds `.git`
+read-only and so forbids commits. One gap is left in rw mode: the box
+can `git init` a new or nested repository in the person's tree, with
+its own config (`guard.go:31-34`). So the return compares the
+repositories it finds, by reading for a `.git` entry, with the
+manifest's, and records every one the session created. Its summary
+names them beside the other files to review. The next walk never runs
+host git in a recorded one until the person clears it.
 
 **The other channels out of a place, held to the same rule:**
 - **Discards and memory worktrees** are read on the host as files,
@@ -983,14 +1003,14 @@ means the mechanism survives as it is; "moves" means it changes owner;
      `files: rw` with the real `.git`, guarded only under
      `box.confine: workspace` (`host.go:428`, `config.go:2032`). So a
      box can plant config that host git runs later: the person's own
-     `git status` at least. Recommended: the guard on by default. The
-     guard does nothing for a project that is not a repository
-     (`guard.go:31-34`), such as a folder of sibling repositories, whose
-     repositories' `.git` stay writable. Refusing such a box would
-     refuse that layout, so it starts with a warning that names the
-     risk instead. The cost: a guarded box cannot commit
-     (`internal/box/box.go:414`), and a nested `git init` stays
-     possible. #283's clone mode is the real answer;
+     `git status` at least. Recommended: the guard on by default. A
+     guarded box cannot commit (`internal/box/box.go:414`), and the
+     user wants commits possible, so an explicit opt-out keeps them and
+     starts with a warning that names the risk. The guard does nothing
+     for a project that is not a repository (`guard.go:31-34`), such as
+     a folder of sibling repositories, so it gets the same warning
+     rather than a refusal. Stage 3's rw mode, with the place's own git
+     directory, gives commits without the risk;
    - main's box gateway (container-workspace.md, stage 0);
    - background tasks over the executor wire. The pinned agenttool
      already has the hooks: `mcpserver.AddTasks`, and `mcpclient`'s
@@ -1112,16 +1132,18 @@ Decided by the user:
 - turning a location into a place, and bringing the work back, is
   agentworkspace's `checkout`, a module of its own, not dax's.
 
-Open, for the user (round 8 of the review):
-1. **Main's local box** defaults to `files: rw` with the real `.git`,
-   guarded only under `box.confine: workspace`. Recommended for stage
-   0: the guard on by default. A project that is not a repository, such
-   as a folder of sibling repositories, cannot be guarded, so it starts
-   with a warning that names the risk rather than being refused. The
-   cost: a guarded box cannot commit, and a nested `git init` stays
-   possible.
-2. **`files: rw` after the move.** Recommended: it goes, and clone mode
-   is the only mode. Even guarded, the box writes the person's tree,
-   where a nested repository it made would be opened by the next walk
-   and by the person's own git.
+- `files: rw` stays after the move, and many commits are an option in
+  a containerized workspace. rw mode gives the place its own git
+  directory over `.git`, so it commits freely and the person's real
+  `.git` is never mounted.
+
+Open, for the user:
+1. **Main's local box in stage 0.** It defaults to `files: rw` with the
+   real `.git`, guarded only under `box.confine: workspace`. The guard
+   forbids commits, which the user wants possible. Recommended: the
+   guard on by default, with an explicit opt-out that keeps commits in
+   the box and starts with a warning naming the risk. A project that is
+   not a repository, such as a folder of sibling repositories, cannot
+   be guarded, so it gets the same warning. Stage 3's rw mode then
+   gives commits without the risk.
 

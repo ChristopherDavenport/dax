@@ -334,7 +334,7 @@ confirm.
 | `dax box status`, `dax box down` | keep: thin commands over `container.List` and `Remove`, for leftover boxes |
 | `dax box pull` (bundle the box host checkout's HEAD into your repository, `box.go:1343-1400`) | keep, through `dax box host`: the pack command run on that host, its bundle streamed to you and fetched with every object checked |
 | MCP units in containers | move: a unit is a per-session container, and its server runs as stdio MCP through `ExecArgv`, with no `ServerProvider`. Secrets go in `EnvFile`. Redaction of what a unit returns, and the admin unit rules, stay dax's. |
-| `box.files: rw` (the person's project and real `.git` mounted read-write) | for the user (workspace-offering.md, open 2): recommended dropped, so clone mode is the only mode; even guarded, the box writes the person's tree and can make a nested repository there |
+| `box.files: rw` (the person's project and real `.git` mounted read-write) | change (the user's decision to keep it): the working tree stays read-write, but each repository's `.git` is covered by the place's own git directory, which shares the person's objects read-only. The agent commits freely and the commits return as packs; the real `.git` is never mounted (workspace-offering.md, "Two modes") |
 | admin limits on boxes (CPU, memory, images), `box.tighten`, host profiles | keep: dax checks them before `New` |
 | one-project forced commands on the box host | keep: with `dax box host` over ssh (open question 3), the ssh forced command pins it to one project, as today |
 | box host over ssh, no listener on the far side | open question 3 |
