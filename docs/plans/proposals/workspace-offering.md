@@ -603,7 +603,8 @@ business as a harness. It becomes its own module in agentworkspace
   the backend's choice. On the same machine the person's objects are
   shared read-only, which starts at once. A remote host clones from the
   repository's own remote and is sent a bundle of what that remote
-  lacks: unpushed commits and the uncommitted state.
+  lacks: unpushed commits and the uncommitted state. A repository with
+  no remote is sent its whole history as the bundle.
 - **Carry** the ignored directories the plan names, such as build
   output and dependencies, as copies the place may write.
 - **Return** the work as packs (below), stored as branches in the
@@ -641,9 +642,11 @@ other channel out of a place.
 pack and a list of refs. It carries objects, and no config, no hooks and
 no working tree.
 1. The offering's stdin is closed, and it exits.
-2. One command, run in the place, first ends every other process in
-   it. A detached process (`setsid`) outlives the offering, so only now
-   do refs stop moving. It then commits what is left, worktrees under
+2. One command, run in the place, first ends every process in it but
+   three: the init, its `sleep` child that keeps the container alive,
+   and itself. Killing the `sleep` would end the init, the container and
+   the pack command with it. A detached process (`setsid`) outlives the
+   offering, so only now do refs stop moving. It then commits what is left, worktrees under
    `/tmp` or home included, and streams one bundle per repository to
    its output. It runs with the place's git and the agent's config,
    which is harmless there.
@@ -675,9 +678,12 @@ with the bundle as input. Every host git command also runs with
 `core.fsmonitor`, `core.hooksPath`, `core.sshCommand` and the pager
 turned off. A location is never mounted into a place read-write with
 its real `.git`, which is the hole in main's box host checkouts
-(stage 0). The one exception, for the user to decide, is `files: rw`
-with the guard holding `.git` and its hooks read-only, so the box edits
-the person's tree but cannot touch what git runs.
+(stage 0). `files: rw` with the guard does not meet this rule: a
+guarded box cannot change the top `.git`, but it can `git init` a new
+or nested repository with its own config (`guard.go:31-34`). The next
+walk runs host git over nested repositories, and so do the person's own
+tools. So the recommendation is that `files: rw` goes after the move,
+and clone mode is the only mode (open 2).
 
 **The other channels out of a place, held to the same rule:**
 - **Discards and memory worktrees** are read on the host as files,
@@ -723,11 +729,16 @@ manifest's docker fields with the backend's own record.
 because GitHub creates no events for a larger push. So `checkout`'s
 tag is pushed from the same commit as the root's, in a second push.
 `release-guard.sh:167` accepts a nested tag when the root tag names
-HEAD, so this passes unchanged. No second commit is needed: agenteval
-makes one for its command (`agenteval/Makefile:193-195`) because
-`go install` refuses `replace`, which a library does not meet.
-`checkout` joins the Makefile's module lists for build, test and lint.
-The limit stays, and the root stays standard library only.
+HEAD, so the guard passes unchanged. No second commit is needed:
+agenteval makes one for its command (`agenteval/Makefile:193-195`)
+because `go install` refuses `replace`, which a library does not meet.
+The Makefile does change. Today `SUBMODULES` (`Makefile:13`) feeds both
+`versions.sh set` and `RELEASE_TAGS`. `checkout` must be in the first,
+or the guard refuses its stale root requirement, and out of the second,
+or `Makefile:149` refuses four tags. So the list is split, and a target
+pushes `checkout`'s tag from the same commit. `checkout` also joins the
+lists for build, test, lint, `replaces` and `extracted`. The limit
+stays, and the root stays standard library only.
 
 ### All of it as MCP: the maker offering and the automation
 
@@ -754,8 +765,9 @@ not the model choosing to:
 - at start, `sweep`, then `make`, which returns a place id and the made
   statement;
 - then the harness connects to the place's workspace offering, and
-  builds how it does so itself. For a local docker, it runs `ExecArgv`
-  from its own `container` value. For a remote host, it builds the ssh
+  builds how it does so itself. For a local docker, the in-process
+  implementation exposes the workspace offering's argv as a Go method,
+  which is not mapped to MCP, and the harness runs that. For a remote host, it builds the ssh
   command from the person's config and the place id. It never runs a
   command line a maker returned, which would be a way to run something
   on the host;
@@ -933,8 +945,8 @@ means the mechanism survives as it is; "moves" means it changes owner;
      user's decision).
      - The hole: a `box.checkout` directory is the workspace box's
        project, mounted read-write (`internal/box/box.go:751`,
-       `host.go:428, 675`), with the guard off by default
-       (`host.go:242`). At each session start, `SyncCheckout` runs host
+       `host.go:428, 675`), and the guard is set only when `box.confine`
+       is `workspace` (`internal/config/config.go:2032`). At each session start, `SyncCheckout` runs host
        git in it, outside any container: status, fetch, merge
        (`internal/box/checkout.go:274-391`). So a program in one
        session's box can plant a command that runs as the box host's
@@ -946,17 +958,28 @@ means the mechanism survives as it is; "moves" means it changes owner;
        runs host git over it (`guard.go:149, 185`). Guarding `.git`
        also breaks the feature: the agent cannot commit, and `dax box
        pull` is refused (`box.go:614`).
+     - Checkouts are not the only place. `dax box status` runs
+       `git status` on the host in any box project (`box.go:578`), and
+       `dax box pull` runs git and bundles there (`box.go:617`). Over
+       ssh that covers `box.project` too.
      - The fix: no host git in a directory a box has mounted writable.
        Until checkouts come back in clone mode through `dax box host`
-       (stage 4), main refuses `box.checkout`. The release note says to
-       delete existing checkouts and clone them again, since their
-       config may hold a planted command. The session history holds no
-       box config, so no real use is lost;
+       (stage 4), main refuses `box.checkout` in the session's config,
+       and the box host refuses `serve --checkout` itself. `dax box
+       status` drops its git fields for every box, and `dax box pull`
+       is refused. They come back as the maker's `status` and the
+       return as packs.
+     - The release note says to delete existing checkouts and clone
+       them again, since their config may hold a planted command. The
+       session history holds no box config, so no real use is lost;
    - **main's local box**, for the user to decide. Its default is
-     `files: rw` with the real `.git` and no guard (`host.go:428`), so
-     a box can plant config that host git runs later: the person's own
+     `files: rw` with the real `.git`, guarded only under
+     `box.confine: workspace` (`host.go:428`, `config.go:2032`). So a
+     box can plant config that host git runs later: the person's own
      `git status` at least. Recommended: the guard on by default, and
-     an unguarded read-write box refused;
+     an unguarded read-write box refused. The cost: a guarded box
+     cannot commit (`internal/box/box.go:414`), and a nested `git init`
+     stays possible. #283's clone mode is the real answer;
    - main's box gateway (container-workspace.md, stage 0);
    - background tasks over the executor wire. The pinned agenttool
      already has the hooks: `mcpserver.AddTasks`, and `mcpclient`'s
@@ -1020,7 +1043,8 @@ means the mechanism survives as it is; "moves" means it changes owner;
      push;
    - the `Maker` interface in the root; its MCP mapping in
      `workspace-toolbundle`'s `offer` and `connect`; `checkout`'s docker
-     package implements it;
+     package implements it. Releases in order: agentworkspace (root,
+     then `checkout`), then `workspace-toolbundle`, then dax;
    - dax's process boxes on them, driven through the maker offering in
      process by the harness's automation, `box_fetch` over `fetch` with its
      fixes, and ingesting through `checkout`. The daemon and the
@@ -1078,9 +1102,13 @@ Decided by the user:
   agentworkspace's `checkout`, a module of its own, not dax's.
 
 Open, for the user (round 8 of the review):
-1. **Main's local box** defaults to `files: rw` with the real `.git` and
-   no guard. Recommended for stage 0: the guard on by default, and an
-   unguarded read-write box refused.
-2. **`files: rw` after the move.** Recommended: kept only with the
-   guard, as above. Without it, clone mode is the only mode.
+1. **Main's local box** defaults to `files: rw` with the real `.git`,
+   guarded only under `box.confine: workspace`. Recommended for stage
+   0: the guard on by default, and an unguarded read-write box refused.
+   The cost: a guarded box cannot commit, and a nested `git init` stays
+   possible.
+2. **`files: rw` after the move.** Recommended: it goes, and clone mode
+   is the only mode. Even guarded, the box writes the person's tree,
+   where a nested repository it made would be opened by the next walk
+   and by the person's own git.
 

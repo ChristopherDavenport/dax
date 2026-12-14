@@ -273,8 +273,9 @@ locks and `Sweep`, and the `Connect` path.
   `Config.Mounts`. Its return moves the work only as packs
   (workspace-offering.md, "Isolation"):
   1. Close the offering's stdin and wait for it to exit.
-  2. Run the pack command through `ExecArgv`. It first ends every other
-     process in the box, since a detached one outlives the offering.
+  2. Run the pack command through `ExecArgv`. It first ends every
+     process in the box but the init, its `sleep` child and itself,
+     since a detached one outlives the offering.
      Then it commits what is left, worktrees under `/tmp` or home
      included, and streams one bundle per repository to its output.
      The host saves each as it arrives.
@@ -302,7 +303,8 @@ locks and `Sweep`, and the `Connect` path.
   - A failed step leaves the manifest for the next sweep.
 
   `container.Sweep` is then only the container's half. The `recover`
-  dax passes it calls `checkout` for steps 1 and 2.
+  dax passes it calls `checkout` for step 2: after a crash there is no
+  offering's stdin to close.
 - **Applying ecosystems to its boxes.** The contract and its entries
   live in agentworkspace's `ecosystem` package, which gives a language
   what it needs in an isolated place, whatever the kind of place
@@ -332,7 +334,7 @@ confirm.
 | `dax box status`, `dax box down` | keep: thin commands over `container.List` and `Remove`, for leftover boxes |
 | `dax box pull` (bundle the box host checkout's HEAD into your repository, `box.go:1343-1400`) | keep, through `dax box host`: the pack command run on that host, its bundle streamed to you and fetched with every object checked |
 | MCP units in containers | move: a unit is a per-session container, and its server runs as stdio MCP through `ExecArgv`, with no `ServerProvider`. Secrets go in `EnvFile`. Redaction of what a unit returns, and the admin unit rules, stay dax's. |
-| `box.files: rw` (the person's project and real `.git` mounted read-write) | for the user (workspace-offering.md, open 2): recommended kept only with the guard holding `.git` and hooks read-only |
+| `box.files: rw` (the person's project and real `.git` mounted read-write) | for the user (workspace-offering.md, open 2): recommended dropped, so clone mode is the only mode; even guarded, the box writes the person's tree and can make a nested repository there |
 | admin limits on boxes (CPU, memory, images), `box.tighten`, host profiles | keep: dax checks them before `New` |
 | one-project forced commands on the box host | keep: with `dax box host` over ssh (open question 3), the ssh forced command pins it to one project, as today |
 | box host over ssh, no listener on the far side | open question 3 |
@@ -436,14 +438,6 @@ into stages 0 to 2.
      the person's forced command it dispatches on
      `SSH_ORIGINAL_COMMAND`: `maker`, or `attach <id>`, which pipes that
      place's workspace offering.
-   - Or keep today's box host for that case alone, on the daemon and
-     relay, until a user asks for it.
-
-   Under workspace-offering.md's trust rule, only the harness's own
-   made statement relaxes policy, so a remote box gets no `box.confine`.
-   The exception would be `dax box host` sending its made statement
-   outside the box, over the ssh channel the person configured, before
-   it pipes the offering. That keeps today's behaviour.
 
    Decided by the user: `dax box host`, built last, in stage 3. The
    channel is the maker offering it serves over ssh stdio: plain MCP,
