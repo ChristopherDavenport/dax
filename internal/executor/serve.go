@@ -292,6 +292,7 @@ func (s *Server) build(maxRead int64) (*inProcess, capability, error) {
 	}
 	env := s.env
 	env.MaxReadBytes = maxRead
+	env.Served = true
 	x, err := inProcessOf(exts, env)
 	if err != nil {
 		return nil, capability{}, err
@@ -415,6 +416,14 @@ func (s *Server) session() (*sdk.Server, error) {
 		if err := s.procs.Register(srv); err != nil {
 			return nil, err
 		}
+	}
+	// MCP Tasks (agenttool RFC 0002): a call from a client that takes
+	// tasks may hand one back, as the background tool does when its
+	// process is still running after the call's settle, and the task is
+	// read, answered and cancelled over tasks/get, tasks/update and
+	// tasks/cancel. The tasks are this session's, as its processes are.
+	if _, err := mcpserver.AddTasks(srv, mcpserver.TasksOptions{}); err != nil {
+		return nil, err
 	}
 	// The facts method and its capability are the server's from the
 	// start, answering for no tool until the session's are added; the

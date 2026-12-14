@@ -331,6 +331,12 @@ type ToolEnv struct {
 	// MaxReadBytes is the most of a file a tool should read; zero is
 	// tool.DefaultMaxRead.
 	MaxReadBytes int64
+	// Served is set when the tools are served over MCP to a session that
+	// reaches them through an executor (`dax execute`), not run in the
+	// session's own process. MCP carries no task's output yet, so a tool
+	// whose description says where its output is shows it there: the
+	// background tool says it is not available over the connection.
+	Served bool
 	// Deliver hands the session an input that arrives on its own time:
 	// a background process's exit, say (see Delivery), for the next run,
 	// starting none. It is the

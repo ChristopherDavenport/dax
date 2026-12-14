@@ -128,6 +128,14 @@ func WithOwner(fn func(context.Context) string) ProcessOption {
 	return func(p *processes) { p.owner = fn }
 }
 
+// WithoutTaskOutput says the tool's tasks keep no output, as where its
+// tools are served over MCP (extension.ToolEnv.Served): MCP has no
+// channel for a task's output (agenttool RFC 0002), so the description
+// says that task_output shows only the task's status there.
+func WithoutTaskOutput() ProcessOption {
+	return func(p *processes) { p.noOutput = true }
+}
+
 // WithList attaches l to the tool, so l reads the processes it holds.
 // One list is attached to one tool; attaching it to a second moves it.
 func WithList(l *ProcessList) ProcessOption {
@@ -203,10 +211,14 @@ func Process(f *Files, maxFile int64, opts ...ProcessOption) agenttool.Tool {
 		o(p)
 	}
 	p.ctx, p.cancel = context.WithCancel(context.Background())
+	look := "Look at its output early with " + taskguide.OutputTool + ", "
+	if p.noOutput {
+		look = "Over this connection a task's output is not available yet: " + taskguide.OutputTool + " shows only its status, "
+	}
 	desc := "Run a long-lived command in the background in the working directory: a dev server, a watcher, or a long build, test run or release. " +
 		"Use it instead of `cmd &` in bash. A command that ends within a second answers here; one still running becomes a task: " +
 		"its end, with its exit status and the output you have not read, comes to you by itself as a message, so never sleep in bash to poll it. " +
-		"To wait for it, end your turn: its end wakes you. Look at its output early with " + taskguide.OutputTool + ", " +
+		"To wait for it, end your turn: its end wakes you. " + look +
 		"stop it with " + taskguide.CancelTool + ", and list it with " + taskguide.ListTool + ". Processes end with the session."
 	t := agenttool.New("background", desc,
 		func(ctx context.Context, in startArgs) (agenttool.Result, error) {
@@ -246,6 +258,9 @@ type processes struct {
 	notice func(ExitNotice)
 	// owner says whose process a start call's is (WithOwner), or nil.
 	owner func(context.Context) string
+	// noOutput is WithoutTaskOutput: the description says a task's output
+	// is not available.
+	noOutput bool
 
 	mu     sync.Mutex
 	next   int
