@@ -328,7 +328,11 @@ func TestARestartedHTTPExecutorIsConnectedAgain(t *testing.T) {
 	}
 	var w warned
 	ctx := context.Background()
-	r, err := Dial(ctx, dial, ConnectOptions{Name: "dax", Version: "test", Warn: w.warn})
+	// KeepAlive is short so the lost session is learned by its ping, as
+	// a production client over HTTP learns it: with MCP Tasks on, mcpclient
+	// hides the connection's session-state hook from the SDK, so the
+	// session's end is not seen when the stream closes.
+	r, err := Dial(ctx, dial, ConnectOptions{Name: "dax", Version: "test", KeepAlive: 50 * time.Millisecond, Warn: w.warn})
 	if err != nil {
 		t.Fatal(err)
 	}

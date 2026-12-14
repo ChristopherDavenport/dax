@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ChristopherDavenport/agenttool/mcpclient"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -147,7 +148,12 @@ func (h *httpSessions) sweep(done <-chan struct{}) {
 }
 
 // HTTPTransport is the client's transport to an executor Handler serves
-// at endpoint, an http or https URL.
+// at endpoint, an http or https URL. Its requests about a task carry the
+// task's id in Mcp-Name (mcpclient.TaskHeaders), which the executor
+// checks over HTTP.
 func HTTPTransport(endpoint string) sdk.Transport {
-	return &sdk.StreamableClientTransport{Endpoint: endpoint}
+	return &sdk.StreamableClientTransport{
+		Endpoint:   endpoint,
+		HTTPClient: &http.Client{Transport: mcpclient.TaskHeaders(http.DefaultTransport)},
+	}
 }

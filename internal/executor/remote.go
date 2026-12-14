@@ -223,6 +223,11 @@ func connect(ctx context.Context, t sdk.Transport, o ConnectOptions) (*conn, sha
 				CapabilityKey: clientCapability{MaxReadBytes: o.MaxReadBytes, Box: o.Box},
 			}},
 		}),
+		// MCP Tasks: a call the session takes as a task (agenttool RFC
+		// 0002) may come back as one from the executor, and its end is
+		// read over tasks/get. WithTasks merges the extension into the
+		// client options above, so it comes after them.
+		mcpclient.WithTasks(),
 		// The executor says its tool list never changes; a call does
 		// not wait for a notification after it.
 		mcpclient.WithNotificationGrace(0),
@@ -774,6 +779,31 @@ func (r *Remote) FS() fs.FS { return filesOf(r.readFiles) }
 func (r *Remote) readFiles(ctx context.Context, f func(*sdk.ClientSession) error) error {
 	return r.read(ctx, func(cn *conn) error { return f(cn.c.Session()) })
 }
+
+// ResumeTask is the task of tool that started names, found again on the
+// current connection with tasks/get (TaskResumer). The executor keeps a
+// task only while the session that started it lasts: a session on
+// another connection finds it lost (agenttool.ErrTaskLost), as the
+// in-process background tool finds its process lost once the session
+// that started it has ended. A read, so a connection lost under it is
+// dialed again once.
+func (r *Remote) ResumeTask(ctx context.Context, tool string, started agenttool.Background) (agenttool.Task, error) {
+	var task agenttool.Task
+	err := r.read(ctx, func(cn *conn) error {
+		t, err := cn.tool(tool)
+		if err != nil {
+			return fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
+		}
+		task, err = agenttool.ResumeTaskOf(ctx, t, started)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return task, nil
+}
+
+var _ TaskResumer = (*Remote)(nil)
 
 // Descriptor is the workspace the executor's capability names.
 func (r *Remote) Descriptor() workspace.Descriptor { return r.first.desc }
