@@ -431,7 +431,7 @@ into stages 0 to 2.
    channel is the maker offering it serves over ssh stdio: plain MCP,
    with the made statement as a resource and `make`, `fetch`, `return`
    and `sweep` as tools (workspace-offering.md, "All of it as MCP").
-4. **Kept boxes.** Recommended and followed here: dropped. The session
+4. **Kept boxes.** Decided by the user: dropped. The session
    history holds 25 box sessions, all with process lifetime, and no box
    config that keeps one.
 5. **`box_fetch`.** Kept (the user's decision).

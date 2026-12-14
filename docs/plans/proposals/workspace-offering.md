@@ -899,8 +899,8 @@ means the mechanism survives as it is; "moves" means it changes owner;
 ## Stages
 
 0. **Fixes ahead of the move**, each a small PR:
-   - main's box gateway (container-workspace.md, stage 0);
-   - **main's box host checkouts.** A `box.checkout` directory is
+   - **main's box host checkouts**, the first PR of the build (the
+     user's decision). A `box.checkout` directory is
      mounted into the box read-write with no guard by default
      (`box.go:826-828`, `host.go:428, 675`). At each session start,
      `SyncCheckout` runs host git in it, outside any container: status,
@@ -911,6 +911,7 @@ means the mechanism survives as it is; "moves" means it changes owner;
      command, and refuses an unguarded read-write checkout. On #283 the
      default process box clones and is not affected, but `files: rw`
      and kept boxes are;
+   - main's box gateway (container-workspace.md, stage 0);
    - background tasks over the executor wire. The pinned agenttool
      already has the hooks: `mcpserver.AddTasks`, and `mcpclient`'s
      `WithTasks` and `ResumeTask`.
@@ -1017,11 +1018,12 @@ Decided by the user:
 - all of it is plain MCP behaviour (tools, tasks, resources, facts),
   with the harness's automation around the tools and offerings: a maker
   offering outside the place beside the workspace offering inside it;
+- kept boxes are dropped. The session history holds none: 25 box
+  sessions, all with process lifetime, and no box config;
+- `box_fetch` keeps its fixes (above): the snapshot at run time, the
+  warm-cache guidance, and no `ingest` commands;
+- main's box host checkout hole is fixed as part of this build, as the
+  first PR of stage 0;
 - turning a location into a place, and bringing the work back, is
   agentworkspace's `checkout`, a module of its own, not dax's.
 
-Recommended and followed by this draft, for the user to confirm:
-1. **Kept boxes are dropped.** The session history holds none: 25 box
-   sessions, all with process lifetime, and no box config.
-2. **`box_fetch` stays, with its fixes** (above): the snapshot at run
-   time, the warm-cache guidance, and no `ingest` commands.
