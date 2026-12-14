@@ -25,7 +25,7 @@ first two:
 | Harness tools | the session | `task`, `fork`, `tasks`/`task_output`/`task_cancel`, `peer_*`, memory, `skill`, `skill_manage`, `tool_search`, `read_output`, `exit_plan_mode` |
 | AI tools | the provider, before the answer returns | provider-side search or code execution, recorded as items stamped with their issuer (openresponses v0.0.24) |
 | MCP | either | a server started in the workspace is a workspace offering (`in: workspace`, a box's units); one called independently is a harness tool (`in: host`, `url`) |
-| Maker operations | outside the place, by whoever made it | `box_fetch`, which fills a box's caches from the network the box does not have; branch-back at the end of a box, which is not a tool |
+| Maker operations | outside the place, by whoever made it | `box_fetch`, which fills a box's caches from the network the box does not have; the return of the work as packs at the end of a box, which is not a tool |
 
 A **maker operation** changes the place from outside it. The model may
 be offered one as a harness tool, asked about like any other. It exists
@@ -418,7 +418,7 @@ tool facts the person chose to trust are a separate rule.
 These belong to whoever made the place:
 - making it and ending it;
 - what goes in and comes out: agentworkspace's `checkout` module, with
-  its clones, carried directories and branch-back (below);
+  its clones, carried directories and the return as packs (below);
 - confinement statements.
 
 For a box, the maker is dax, through agentworkspace's `container`
@@ -589,62 +589,122 @@ business as a harness. It becomes its own module in agentworkspace
   ignored directories, to a depth limit, without following symlinks.
   Repositories that cannot be cloned are named in the plan with the
   reason.
-- **Clone** each repository so the place has its own copy. Objects are
-  shared read-only, and the start state carries uncommitted changes.
+- **Clone** each repository so the place has its own copy, with the
+  start state carrying uncommitted changes. How the history gets in is
+  the backend's choice: on the same machine the person's objects are
+  shared read-only, which starts at once; a remote place is sent a
+  bundle, because nothing can be shared there.
 - **Carry** the ignored directories the plan names, such as build
   output and dependencies, as copies the place may write.
-- **Return** the work as branches: commit in the live place, bring the
-  branches back from the place's clones, fetch each bundle into the
-  person's repository, and list what was discarded.
+- **Return** the work as packs (below), stored as branches in the
+  person's repositories, and list what was discarded.
 - **Record** a manifest and hold a lock from the first clone until the
   return is done, so a crash is recovered at the next start. **Resume**
   makes a new place from the branches of the last return.
 
 **What the kind of place supplies** is a backend interface: how clones,
-shared objects and carried directories reach the place, how a command
-runs in the live place, where the branch-back runs confined, and how
-discards are read. The first backend is docker's, over `container`:
+history and carried directories reach the place, how a command runs in
+the live place with its output streamed back, how the same command runs
+confined over what a dead place left, and how discards are read. The
+first backend is docker's, over `container`:
 - volumes and overlays;
-- `ExecArgv` for the commit;
-- `container.Run` with no network for the branch-back;
-- the overlay's upper directory for discards.
+- `ExecArgv` for the pack command;
+- `container.Run` with no network for the same command after a crash;
+- the overlay's upper directory for discards, read without following
+  links.
 
 It lives in the module as a package of its own, so the plan and the
 state machine import no backend. A backend for local worktrees, or for
 another runtime, is another package beside it.
 
-**The invariant it owns: host git never runs over a directory a place
-could write.**
-- Host git runs only over the person's own repositories, which the
-  place reaches read-only, and over bundles, which are data. Every fetch
-  of a bundle checks its objects (`fsckObjects`), which `FetchBundle`
-  does not do today.
-- Branch-back runs inside a confined runner over the place's clones,
-  because a clone's config and hooks are the agent's to write.
-- Every host git command runs with `core.fsmonitor`, `core.hooksPath`,
-  `core.sshCommand` and the pager turned off, whatever the repository's
-  config says.
-- A location is never mounted into a place read-write with its real
-  `.git`. That is the hole in main's box host checkouts (stage 0).
+#### Isolation: nothing a place makes runs outside it
+
+The goal of an isolated place (the user's words: "isolation from the
+sneaking of execution outside the container") is that nothing written
+inside it can cause a program to run outside it. Everything a place
+produces is written by the agent, so it crosses to the host only as
+**data that nothing on the host executes or configures itself from**.
+`checkout` owns this rule for the work, and the same rule binds every
+other channel out of a place.
+
+**The work crosses as packs, and only as packs.** A git bundle is a
+pack and a list of refs. It carries objects, and no config, no hooks and
+no working tree.
+1. The offering is closed, which ends the agent's processes, so refs
+   stop moving.
+2. One command, run in the place, commits what is left and streams one
+   bundle per repository to its output. It runs with the place's git
+   and the agent's config, which is harmless there.
+3. The place is removed.
+4. The host verifies each bundle, fetches it into the person's own
+   repository with every object checked (`fetch.fsckObjects`, which also
+   refuses the `.gitmodules` path tricks), and stores the result under
+   branch names the host chooses. The place's ref names are labels
+   only. Bundle sizes are bounded.
+
+After a crash, the same command runs in a fresh confined run (for
+docker, `container.Run` with no network) over what the dead place left,
+so there is one code path. #283 already returns bundles, but from a
+second container over the volumes (`branchback.go:345-418`). That
+container is now only for recovery. `FetchBundle` gains the object
+check it lacks.
+
+**Host git never opens a repository a place could write.** It runs
+only over the person's repositories, which the place reaches read-only,
+with the bundle as input. Every host git command also runs with
+`core.fsmonitor`, `core.hooksPath`, `core.sshCommand` and the pager
+turned off. A location is never mounted into a place read-write with
+its real `.git`, which is the hole in main's box host checkouts
+(stage 0).
+
+**The other channels out of a place, held to the same rule:**
+- **Discards and memory worktrees** are read on the host as files,
+  without following links and without git (`memoryWorktrees` already
+  reads with `O_NOFOLLOW`).
+- **A fetch** writes what it brings into the place through `os.Root`,
+  never through a link the place planted. Its recipes run no package
+  code: npm and pnpm with `--ignore-scripts`, uv without building
+  source packages, `cargo fetch` and `go mod download` as they are.
+  Such code would otherwise run with the registries' network. The uv
+  rule was optional before; under this goal it is required.
+- **Host programs an ecosystem runs**, such as a version check or
+  finding a cache, never run with a place's directory as their working
+  directory or read its files as config. Run in a clone, `go` would
+  follow the clone's `toolchain` line, and npm would read the clone's
+  `.npmrc`.
+- **What the place tells the harness** (instructions, skills, the
+  observed statement, facts) is text the model reads or the policy
+  weighs. It never relaxes policy or starts a program (Trust, above).
+  Servers a place offers start only with the person's trust.
+- **The returned branch** is the agent's files. Checking it out runs
+  nothing, but tools the person runs over it (direnv, editor tasks,
+  `make`) read them. That is review, outside what isolation can promise,
+  and the return's summary says which such files changed.
+
+#### What stays in dax, the size, the release
 
 **What stays in dax:** the `box.files` config and the checkouts allow
 list, the CLI and its messages, the session wiring, and how a return is
 recorded.
 
 **Measured on #283.** The checkout layer is about 3,450 non-test lines
-in its core files. About 78% is generic: the walk, cloning, branch-back,
-the manifest, the lock and the sweep. It imports only the standard
+in its core files. About 78% is generic: the walk, cloning, making and
+fetching bundles, the manifest, the lock and the sweep. It imports only the standard
 library and git through `os/exec`, and nothing of dax's. About 13% is
 docker's (volumes, overlays, the commit's `docker exec`, reading
 discards), and about 10% is dax's. Moving it means splitting the git
 runner from dax's checkouts config in `checkout.go`, and replacing the
 manifest's docker fields with the backend's own record.
 
-**Release.** A nested module adds a fourth tag to agentworkspace, and its
-`make release` refuses more than three (`Makefile:143-149`). The limit is
-raised, or the module is released on its own, by the user's choice. It
-imports the root module for `container` in its docker backend. The root
-stays standard library only.
+**Release.** A nested module would be a fourth tag, and agentworkspace's
+`make release` refuses more than three at once (`Makefile:143-149`),
+because GitHub creates no events for a larger push. `checkout` imports
+the root module for its docker backend, so it is released in a second
+step after the root, as agenteval releases its command
+(`make release-command`, `agenteval/Makefile:193-195`): a
+`make release-checkout VERSION=...` that bumps its root requirement and
+pushes the `checkout/vX.Y.Z` tag alone. The limit stays. The root stays
+standard library only.
 
 ### What moves from dax and what stays
 
@@ -749,7 +809,7 @@ means the mechanism survives as it is; "moves" means it changes owner;
 | `internal/executor` | moves to `offer` and `connect` |
 | `ext/coding` | stays: the binding to the standard set, its policy, renderers and guide |
 | `agent/confine.go` | stays: policy over the made statement, no longer read from the relay |
-| `internal/box` (main and #283) | splits: agentworkspace `container` (lifecycle, networks, sidecar, one-shot runs); agentworkspace `ecosystem` (languages as config) and `fetch` (the fetch engine); agentworkspace `checkout`, a module of its own (the walk, clones, branch-back, manifest, sweep, resume; overlays and ingesting a fetch in its docker backend); dax's maker config (host config, profiles, admin limits, the ecosystem entries it adds). Goes: `daemon.go`, `relay.go`, kept boxes |
+| `internal/box` (main and #283) | splits: agentworkspace `container` (lifecycle, networks, sidecar, one-shot runs); agentworkspace `ecosystem` (languages as config) and `fetch` (the fetch engine); agentworkspace `checkout`, a module of its own (the walk, clones, the return as packs, manifest, sweep, resume; overlays and ingesting a fetch in its docker backend); dax's maker config (host config, profiles, admin limits, the ecosystem entries it adds). Goes: `daemon.go`, `relay.go`, kept boxes |
 | `ext/boxfetch` | stays: the tool, its policy question and its renderer, over `fetch` and `checkout` |
 | `internal/prompt` | stays, and gains the place statement, which `connect` returns and the library's renderer turns into text |
 | `dax workspace` (with `workspace.hub`, `--connect`) | **kept as it is** (the user's decision): it serves the plain workspace over `remote`, and the session's in-process offering acts on it. Serving an offering beside it is stage 4. |
@@ -832,7 +892,7 @@ means the mechanism survives as it is; "moves" means it changes owner;
      `ecosystemtest` run on real containers for the four shipped
      languages;
    - agentworkspace, a new module: `checkout`, with its docker backend
-     over `container`, released after the root;
+     over `container`, released after the root in its own step (`make release-checkout`);
    - dax's process boxes on them, `box_fetch` over `fetch` with its
      fixes, and ingesting through `checkout`. The daemon and the
      local relay go.

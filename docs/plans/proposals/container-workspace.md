@@ -206,7 +206,8 @@ in the root module.
      server. The caller first closes the offering's stdin and waits for
      it to exit, which ends its processes properly, because `docker stop`
      signals only PID 1, and `docker exec` processes are killed when the
-     PID namespace ends.
+     PID namespace ends. Between the two, the caller may still run
+     commands through `ExecArgv`, such as `checkout`'s pack command.
   2. Removes the container, its sidecar, its network, and any volume
      `New` made.
   3. Releases the lock.
@@ -268,25 +269,36 @@ locks and `Sweep`, and the `Connect` path.
   checkouts allow list and the messages. The work itself is
   agentworkspace's `checkout` module with its docker backend. It makes
   the clones and hands their directories and its overlay volumes to
-  `Config.Mounts`. Its return keeps today's order (`finish.go:97-145`):
-  1. Commit worktrees under `/tmp` or home with a command run through
-     `ExecArgv` in the live box.
-  2. `Close`. The agent's processes are now gone, so refs cannot move.
-  3. Bring the branches back with `branch-back` in a `container.Run`
-     over the volumes it owns. Git never runs on the host over a clone.
-  4. Remove the volumes.
+  `Config.Mounts`. Its return moves the work only as packs
+  (workspace-offering.md, "Isolation"):
+  1. Close the offering's stdin and wait. The agent's processes are
+     now gone, so refs cannot move.
+  2. Run the pack command through `ExecArgv`. It commits what is left,
+     worktrees under `/tmp` or home included, and streams one bundle
+     per repository to its output.
+  3. `Close`, which removes the container.
+  4. On the host, verify each bundle and fetch it into the person's
+     repository with every object checked, under branch names the host
+     chooses. Host git never opens a clone.
+  5. Remove the volumes.
+
+  Today's order (`finish.go:97-145`) is the same, except that the
+  bundles come from a second container over the volumes. That container
+  is now only for recovery.
 
   `checkout` keeps its own manifest and lock in its state directory,
-  as `finish.go` does today. It holds the lock from the
-  clones until step 4 succeeds, and deletes the manifest only then.
+  as `finish.go` does today. It holds the lock from the clones until
+  step 5 succeeds, and deletes the manifest only then.
   - It sweeps its own state directories at start, whether or not a
     container still exists (`daemon.go:977-1028` today).
   - If the crashed session's container is still running, recovery
-    starts at step 1. Otherwise it starts at step 3.
+    starts at step 1. Otherwise the same pack command runs in a
+    `container.Run` with no network over the volumes, and recovery goes
+    on at step 4.
   - A failed step leaves the manifest for the next sweep.
 
   `container.Sweep` is then only the container's half. The `recover`
-  dax passes it calls `checkout` for steps 1 and 2.
+  dax passes it calls `checkout` for steps 1 to 3.
 - **Applying ecosystems to its boxes.** The contract and its entries
   live in agentworkspace's `ecosystem` package, which gives a language
   what it needs in an isolated place, whatever the kind of place
@@ -314,7 +326,7 @@ confirm.
 | `box.checkout` (a git URL and ref that an ssh box host clones and keeps on its own machine, `config.go:585-591`) | follows open question 3: something on the far host must keep the clone |
 | kept boxes (`lifetime: kept`) | drop: never used in the session history |
 | `dax box status`, `dax box down` | keep: thin commands over `container.List` and `Remove`, for leftover boxes |
-| `dax box pull` (bundle the box host checkout's HEAD into your repository, `box.go:1343-1400`) | keep, by open question 3's answer: `branch-back` in a `container.Run` on that host, fetched to you |
+| `dax box pull` (bundle the box host checkout's HEAD into your repository, `box.go:1343-1400`) | keep, through `dax box host`: the pack command run on that host, its bundle streamed to you and fetched with every object checked |
 | MCP units in containers | move: a unit is a per-session container, and its server runs as stdio MCP through `ExecArgv`, with no `ServerProvider`. Secrets go in `EnvFile`. Redaction of what a unit returns, and the admin unit rules, stay dax's. |
 | admin limits on boxes (CPU, memory, images), `box.tighten`, host profiles | keep: dax checks them before `New` |
 | one-project forced commands on the box host | keep: with `dax box host` over ssh (open question 3), the ssh forced command pins it to one project, as today |
@@ -358,7 +370,7 @@ agentworkspace can use it.
    - `ExecArgv`, which dax's executor client runs to start the offering
      and to commit worktrees at finish. There is no `Starter` and no
      signal helper.
-   - `checkout`, a module of its own, released after the root: the
+   - `checkout`, a module of its own, released after the root in its own step (`make release-checkout`, as agenteval's `release-command`): the
      walk, clones, return, manifest, lock and sweep, with its docker
      backend.
    - The full primitive `Workspace` (the link code into `internal/`,
