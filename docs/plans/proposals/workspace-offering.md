@@ -1,7 +1,7 @@
 # A workspace is a tool offering
 
 Repositories:
-- a new `workspace-toolbundle`: the standard workspace tools, the
+- a new `workspace-mcp`: the standard workspace tools, the
   server and client that offer them, and the maker offering's MCP
   mapping;
 - agentworkspace: places of every kind (a local directory, a served
@@ -160,10 +160,10 @@ and the instructions. A host that does not declare tasks is not offered
 `background`, whose description promises a task it could not read or
 stop.
 
-### `workspace-toolbundle`: the offering as a library
+### `workspace-mcp`: the offering as a library
 
 A new repository (the user's decision),
-`github.com/ChristopherDavenport/workspace-toolbundle`:
+`github.com/ChristopherDavenport/workspace-mcp`:
 
 - **`tools`**: `read`, `write`, `edit`, `glob`, `grep`, `ls`, `bash`,
   `background`, with their facts claims and bash's analyzer stamp, the
@@ -188,7 +188,7 @@ A new repository (the user's decision),
     servers.
   - Its in-process form binds the same tools over a local `Workspace`,
     with no wire. This is dax's `inProcess` and `Set`, moved.
-- **`cmd/workspace-toolbundle`**: a binary that serves a directory's
+- **`cmd/workspace-mcp`**: a binary that serves a directory's
   offering over stdio, for programs other than dax.
 - **The CLI form** (the user's decision: yes). The standard set is also
   declared as a `toolbundle.Bundle`, so it ships as toolbundle's CLI and
@@ -211,7 +211,7 @@ agentturn (if `Set`'s binding uses it), toolbundle and openresponses.
 **Standard tools.** The set above, the same wherever you work, tasks
 included.
 - Each tool's `_meta` names its set and the set's version, such as
-  `workspace-toolbundle/standard` at a version. This takes the place of
+  `workspace-mcp/standard` at a version. This takes the place of
   dax's extension names.
 - dax's coding extension binds to that identity for its rules,
   matchers, renderers and read-only list.
@@ -405,7 +405,7 @@ tool facts the person chose to trust are a separate rule.
   `Place`, with one type per member and a `Source` on each.
   `container.Config` gains a method that returns its made part.
 - **The wire:** the statement is the MCP resource `workspace:///place`,
-  whose JSON follows the RFC's schema. `workspace-toolbundle` has one
+  whose JSON follows the RFC's schema. `workspace-mcp` has one
   fixed renderer. `connect` returns the statement for the harness to
   render, and the offering sets the same text as its MCP instructions,
   so the same place reads the same to every model.
@@ -880,7 +880,7 @@ each side of its wall.
 | | The workspace offering | The maker offering |
 |---|---|---|
 | Runs | inside the place | outside it, wherever the maker is |
-| Served by | `workspace-toolbundle`'s `offer` | the maker: dax in process for a local docker, `dax box host` over ssh stdio for a remote one |
+| Served by | `workspace-mcp`'s `offer` | the maker: dax in process for a local docker, `dax box host` over ssh stdio for a remote one |
 | Tools | the standard and extended tools | the maker operations: `make` the place, `fetch`, `return`, `discards`, `status`, `sweep` |
 | Resources | file resources, `workspace:///place` with the observed part | the made statement, the manifest, the bundles a return streams |
 | Tasks | `background` | a fetch and a return, which may take minutes |
@@ -935,9 +935,9 @@ offering, and nothing else runs.
 **Where it lives.** It follows the pattern `Workspace` already has:
 - the root module gains a `Maker` interface, standard library only:
   `Make`, `Fetch`, `Return`, `Discards`, `Status`, `Sweep`;
-- `workspace-toolbundle` maps it onto MCP both ways, in `offer` and
+- `workspace-mcp` maps it onto MCP both ways, in `offer` and
   `connect` beside the workspace offering. The maker's tools need
-  agenttool's tasks and facts, which `workspace-toolbundle` already
+  agenttool's tasks and facts, which `workspace-mcp` already
   uses. `mcpworkspace` depends only on go-sdk, which has no tasks, and
   carries custom methods, never tools, so the mapping cannot go there;
 - `checkout`'s docker package implements it, composing `container`,
@@ -950,7 +950,7 @@ harness can drive an isolated place through the same tools.
 
 ### What moves from dax and what stays
 
-**Moves to `workspace-toolbundle`:**
+**Moves to `workspace-mcp`:**
 - `tool`'s tool implementations, `Files`, the safe-bash list, the shell
   analysis glue, the environment scrubbing and the git readers the
   tools use;
@@ -1017,7 +1017,7 @@ look like a degraded workspace, which hides the mistake.
   the library's renderer. The executor client reads no server
   instructions today, and agentkit's instructions path covers only its
   own MCP servers.
-- **`dax execute`** becomes `workspace-toolbundle`'s server plus dax's
+- **`dax execute`** becomes `workspace-mcp`'s server plus dax's
   extra tool sets, under dax's binary.
 - **The box config** supplies the place description: ecosystems,
   caches and network.
@@ -1047,7 +1047,7 @@ means the mechanism survives as it is; "moves" means it changes owner;
 
 | Package | In this model |
 |---|---|
-| `tool` | moves to `workspace-toolbundle/tools`; `tool.Files` stays as an alias |
+| `tool` | moves to `workspace-mcp/tools`; `tool.Files` stays as an alias |
 | `internal/executor` | moves to `offer` and `connect` |
 | `ext/coding` | stays: the binding to the standard set, its policy, renderers and guide |
 | `agent/confine.go` | stays: policy over the made statement, no longer read from the relay |
@@ -1150,7 +1150,7 @@ means the mechanism survives as it is; "moves" means it changes owner;
        to it.
      - dax bumps to it, and `task_output` works the same wherever you
        work.
-1. **`workspace-toolbundle` v0.0.1.**
+1. **`workspace-mcp` v0.0.1.**
    - The tools, `offer`, `connect` and its in-process form, the renamed
      handshake with tool-set identity, prefixed extended tools, and the
      process extension made optional, all moved from dax with their
@@ -1168,7 +1168,7 @@ means the mechanism survives as it is; "moves" means it changes owner;
      gives them `container.Run`. A release.
    - agentsession: the optional `place` member of the env entry. A minor
      release.
-   - `workspace-toolbundle`: the `workspace:///place` resource, the
+   - `workspace-mcp`: the `workspace:///place` resource, the
      fixed renderer, the observed members (detected ecosystems among
      them, for local work too), offered skills.
    - dax: the made part from its box config and `ecosystem`, `box.confine`
@@ -1182,9 +1182,9 @@ means the mechanism survives as it is; "moves" means it changes owner;
      over `container`, its tag pushed from the root's commit in a second
      push;
    - the `Maker` interface in the root; its MCP mapping in
-     `workspace-toolbundle`'s `offer` and `connect`; `checkout`'s docker
+     `workspace-mcp`'s `offer` and `connect`; `checkout`'s docker
      package implements it. Releases in order: agentworkspace (root,
-     then `checkout`), then `workspace-toolbundle`, then dax;
+     then `checkout`), then `workspace-mcp`, then dax;
    - dax's process boxes on them, driven through the maker offering in
      process by the harness's automation, `box_fetch` over `fetch` with its
      fixes, and ingesting through `checkout`. The daemon and the
@@ -1240,6 +1240,8 @@ Decided by the user:
   first PR of stage 0;
 - turning a location into a place, and bringing the work back, is
   agentworkspace's `checkout`, a module of its own, not dax's.
+
+- the new repository is named `workspace-mcp`;
 
 - `files: rw` stays after the move, and many commits are an option in
   a containerized workspace. rw mode gives the place its own git
