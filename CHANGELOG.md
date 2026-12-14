@@ -32,6 +32,16 @@ versions may break flags and the config file.
   directory and reports the output and status its command gave (#289).
 - Fixed: a checkout problem's text, which can carry a box's git stderr,
   is cleaned of terminal escape sequences before the log prints it (#289).
+- Changed: dax's executor is workspace-mcp's offering. `dax execute` and
+  its client speak the handshake key `io.github.christopherdavenport.workspace/offering`
+  (was `io.github.christopherdavenport.dax/executor`), so a session refuses
+  an executor from an older dax, and an older session cannot use a newer
+  `dax execute`: upgrade both together.
+- Changed: `agent.ServedSets` is new: the extensions' tools as the
+  workspace-mcp tool sets `dax execute` serves, built over one shared
+  file tool.
+- Changed: `internal/executor` is gone. Its server is workspace-mcp's
+  `offer` and its client `connect`; the tool sets are `toolset`'s.
 
 ## v0.0.75 - 2026-12-13
 

@@ -57,8 +57,10 @@ func serveExecutor(dir string) error {
 
 // serveOver is the MCP server dax execute serves, over env's workspace,
 // with the extensions' tools as ServedSets builds them over files's, the
-// one lock a session's writes share.
+// one lock a session's writes share. It serves the process methods, as
+// dax execute does; a test of a server without them sets Processes off.
 func serveOver(o offer.ServeOptions, exts func(int64) ([]extension.Extension, error), env, files workspace.Workspace) (*offer.Server, error) {
+	o.Processes = true
 	sets, err := ServedSets(exts, tool.NewFiles(files))
 	if err != nil {
 		return nil, err
