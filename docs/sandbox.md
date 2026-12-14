@@ -630,7 +630,11 @@ change how often you are asked. `box.confine` in your config (or
   `project ro`, its own `state`), no internet, no secrets, and a
   runtime with a kernel of its own (not `runc`). A unit with internet
   or a secret keeps asking: the box keeps its token in, not what an
-  API call does with it.
+  API call does with it. When the box host gives the unit a place
+  statement, the envelope and the place must both say the unit runs
+  sandboxed, and the place must name its isolation runtime `runsc` or
+  `kata`. So a unit under another runtime (sysbox, youki, Firecracker)
+  keeps asking, and dax warns of it when the session starts.
 - `workspace`: those, and the workspace's `bash`, `write` and `edit`
   when the workspace unit has no internet and runs under gVisor or
   Kata.

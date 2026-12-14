@@ -18,7 +18,13 @@ versions may break flags and the config file.
   this machine it is runtime none, your own network and the project read
   and written, with the languages the project declares, and no program is
   run to find them. Text a project or a server writes is one capped line,
-  and the whole statement is bounded.
+  and the whole statement is bounded. On this machine the statement says
+  nothing is isolated. From an executor's own statement only its
+  toolchains and, of its ecosystems, their names, sources and what
+  detected them are kept. With a plain `--executor` (including `dax box
+  up`'s line) the statement has only those, and `--workspace` gives none.
+  The box's network is stated as none, which holds once the box networks'
+  gateway is isolated (#287).
 - Added: the box host's answer gives each unit's made place statement
   (`place` in its envelope): runtime, user, network (`none`, `allow` with
   its hosts, and internet `on` as `allow` to `*` with a note that only

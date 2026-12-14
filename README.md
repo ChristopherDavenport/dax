@@ -1134,6 +1134,8 @@ closed. A signal stops it, and every session's processes with it.
 | Flag | Default | |
 |---|---|---|
 | `--root` | the current directory | where the tools act |
+| `--place-json <json>` | none | the made part of the place statement, as the box host passes it: checked, and refused with status 2 when it is not a valid made part |
+| `--observe` | off | serve the toolchains and the ecosystems the project declares that the server observes in the place, found in the workspace |
 | `--max-read-bytes` | 2 MiB | the most a session's `max_read_bytes` may be: each session's tools read what its config says, up to this; a dax older than the setting sends none and gets this |
 | `--pass-env` | none | comma-separated variables to pass to commands though they look like credentials, as `pass_env` |
 | `--kind` | `remote` | the workspace's kind as the session records it: `local`, `container` or `remote` |
