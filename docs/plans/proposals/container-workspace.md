@@ -279,8 +279,9 @@ locks and `Sweep`, and the `Connect` path.
 
   `container.Sweep` is then only the container's half. dax's `recover`
   for it runs steps 1 and 2.
-- **Applying ecosystems to its boxes.** The entries live in
-  agentworkspace's `ecosystem` package, which serves any place
+- **Applying ecosystems to its boxes.** The contract and its entries
+  live in agentworkspace's `ecosystem` package, which gives a language
+  what it needs in an isolated place, whatever the kind of place
   (workspace-offering.md, "Places and the parts that serve them"). dax
   turns the plan it returns into `Mounts`, `Tmpfs` and `Env`, with
   `ImageEnv` underneath. The entries' notes go into the place statement.

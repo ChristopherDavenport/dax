@@ -427,8 +427,15 @@ For a box, the maker is dax, through agentworkspace's `container`
 ### Places and the parts that serve them
 
 agentworkspace stays about places in general. A container is one kind
-of place it supports, not what the module is for. Its packages fall
-into two groups.
+of place it supports, not what the module is for. Two things are kept
+apart (the user's direction):
+- **a workspace is general to the place.** It says where the work is
+  and what may be done there, and knows nothing of languages;
+- **an ecosystem gives a language what it needs** to be worked on in an
+  isolated place: its toolchain, its caches, its dependencies and what
+  the model should know, without opening the place.
+
+The packages fall into two groups.
 
 **Places**, each held to the `Workspace` contract:
 - `Local`, a directory here;
@@ -456,37 +463,90 @@ on.
     last commit comes from a function the caller passes, because only
     the caller knows where the commits are.
   - It writes its results through `os.Root`, all or nothing.
-- **`ecosystem`: languages as config, on top of `fetch`.**
-  - Each entry says how an ecosystem is detected from its manifests,
-    where its caches live, which variables make it offline, its pins and
-    version check, its fetch recipe, its `notes` and its `after_fetch`
-    step.
-  - It turns a recipe into a `fetch` request: the commands, the registry
-    hosts, the manifests and lockfiles to start from and bring back, and
-    the caches to stage.
-  - It reads the project through an `fs.FS`, so it works the same over
-    `Local`, a served workspace or a container.
-  - It returns a plan that names no kind of place: caches as paths with
-    their access, and variables. Each maker applies the plan its own way.
-    dax, making a box, turns caches into the container's `Mounts` and
-    `Tmpfs` and the variables into its `Env`; `container` itself does not
-    import `ecosystem`. Local work changes nothing and only states what
-    it found.
-  - It is the source of the place statement's `ecosystems` member for
-    every kind of place, not only boxes.
-  - #283's `ecosystems.json` becomes the package's defaults. dax's config
-    adds and overrides entries, as it does today.
+- **`ecosystem`: what a language needs in an isolated place.**
+  It is a contract, and each language is one implementation of it.
 
-**What stays with the maker.** Bringing a fetch's caches into the place
-is the maker's business, because only the maker knows how the place was
-built. For a dax box, that means its overlays, so ingesting stays in the
-checkout layer. The container paths (`/home/dax`), the sidecar's argv,
+#### The ecosystem contract
+
+`ecosystem.Ecosystem` is an interface with one part for each thing a
+language needs from outside the place. Each part says where it runs.
+
+| Part | Where it runs | Go, for example |
+|---|---|---|
+| **Recognise**: is the project this language | reads the project through an `fs.FS` | `go.mod` |
+| **Toolchain**: the version wanted, the pins, and the check that the place has it | the check runs inside, offline | the `toolchain` line; `GOTOOLCHAIN=local`, so it never downloads one |
+| **Caches**: shared ones from outside, read-only; build caches writable and kept to this place | applied or stated by the maker | the module cache read-only; `GOCACHE` per place |
+| **Offline**: the variables that keep the toolchain from reaching out | inside | `GOPROXY=off` |
+| **Dependencies**: add or resolve packages | outside, as a `fetch` request, asked under policy | `go get` against the proxy |
+| **After a fetch**: the step that takes the new files in | inside, offline | for npm, `npm install --offline` |
+| **Context**: what the model should know | the place statement's `ecosystems` member | notes such as "packages come through `box_fetch`" |
+
+**The insulation rule.** A language reaches the outside only through its
+implementation of the contract.
+- Anything that needs the network runs outside, through `fetch` and its
+  runner, which reach only the hosts the implementation names.
+- What comes back enters the place as files: manifests, lockfiles and
+  caches. It never enters as network.
+- Registry credentials go to the `fetch` side only. The place never
+  holds them.
+- Anything that runs inside runs with the offline variables.
+- Shared caches are read-only inside, so a place cannot poison the
+  host's cache for the next one.
+
+**Insulated both ways.** The place stays contained, because nothing in
+the contract opens it. The workspace stays free of languages, because
+`ecosystem` depends on agentworkspace's places and never the reverse.
+`container` does not import `ecosystem`, and a `Workspace` knows nothing
+of languages.
+
+**Implementations.**
+- `ecosystem.FromConfig(entry)` is the generic implementation. The four
+  shipped languages stay config, as #283 made them: Go, Node with npm or
+  pnpm, Rust, and Python with uv. #283's `ecosystems.json` becomes the
+  package's defaults, and dax's config adds and overrides entries.
+- A program may implement the interface in Go where config falls short.
+  None of the shipped languages needs that.
+- The toolchain part may use `fetch` too: a Go or Rust toolchain fetched
+  outside and brought in as files. This is one way `ecosystem` grows
+  wider than package fetching.
+
+**Applied per place.** The contract returns a plan that names no kind of
+place: caches as paths with their access, the variables, the steps.
+- dax, making a box, turns the caches into the container's `Mounts` and
+  `Tmpfs` and the variables into its `Env`.
+- Local work is not isolated. It changes nothing, and uses the same
+  implementations only to state what it found in the place statement.
+- A served workspace states what its maker gave it.
+
+**Conformance: `ecosystemtest`.** Like `workspacetest`, a table that holds
+every implementation to the rule, in a place with no network:
+- with a warm cache, a build succeeds;
+- with a cold cache, a build fails fast. It does not hang and does not
+  reach out;
+- after a `fetch` and the after-fetch step, the build succeeds;
+- nothing writes to a shared cache.
+
+The table takes the isolated place and the `fetch` runner as
+parameters, as `workspacetest` takes its backend, so it holds no kind of
+place either. It ships in stage 2 with a fake runner. From stage 3 it
+runs against real containers under the `docker` build tag, on the four
+shipped languages. This makes "a language is config" a tested claim,
+not a hope.
+
+#### What stays with the maker
+
+Bringing a fetch's caches into the place is the maker's business,
+because only the maker knows how the place was built. For a dax box,
+that means its overlays, so ingesting stays in the checkout layer. The
+container paths (`/home/dax`), the sidecar's argv,
 labels, state directories and locks stay with whoever runs them. The
 tool the model sees, `box_fetch`, and its policy question stay in
 `ext/boxfetch`, as a maker operation.
 
-**Measured on #283** (`5b04f72`). Ecosystems and `box_fetch` hold about
-5,560 non-test lines:
+#### Measured on #283
+
+At `5b04f72`, ecosystems and `box_fetch` hold about 5,560 non-test
+lines:
 
 | Part | Lines | Goes to |
 |---|---|---|
@@ -668,10 +728,11 @@ means the mechanism survives as it is; "moves" means it changes owner;
 2. **Context.**
    - agentworkspace: the place statement section in RFC 0001 with a draft
      bump, the §13 clarification, the `Place` types, and the `ecosystem`
-     package with #283's entries as defaults (gaining `notes` and
-     `after_fetch`). `fetch` ships in the same release, because
-     `ecosystem` imports it; it is tested against a fake runner until
-     stage 3 gives it `container.Run`. A release.
+     package: the contract, `FromConfig`, and #283's entries as defaults
+     (gaining `notes` and `after_fetch`). `fetch` ships in the same
+     release, because `ecosystem` imports it, and so does
+     `ecosystemtest`. Both are tested against a fake runner until stage 3
+     gives them `container.Run`. A release.
    - agentsession: the optional `place` member of the env entry. A minor
      release.
    - `workspace-toolbundle`: the `workspace:///place` resource, the
@@ -681,7 +742,9 @@ means the mechanism survives as it is; "moves" means it changes owner;
      over it, and `dax:box` replaced.
 3. **The container.** container-workspace.md stages 1 and 2:
    - agentworkspace, one release: the `container` lifecycle with
-     `ExecArgv`, which becomes `fetch`'s first real runner;
+     `ExecArgv`, which becomes `fetch`'s first real runner, and
+     `ecosystemtest` run on real containers for the four shipped
+     languages;
    - dax's process boxes on them, `box_fetch` over `fetch` with its
      fixes, and ingesting in the checkout layer. The daemon and the
      local relay go.
@@ -712,7 +775,9 @@ Decided by the user:
   container, with agentworkspace kept wide: the container is one kind of
   place it supports;
 - `ecosystem` and `fetch` stay two packages, and `ecosystem` relies on
-  `fetch`. `ecosystem` may grow wider than `fetch`.
+  `fetch`. `ecosystem` may grow wider than `fetch`;
+- a workspace is general to the place, and an ecosystem is the contract
+  a language implements to have what it needs in an isolated place.
 
 Recommended and followed by this draft, for the user to confirm:
 1. **`ecosystems` is one place member**, each entry marked with its
