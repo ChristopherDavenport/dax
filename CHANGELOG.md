@@ -5,6 +5,17 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Security: box host checkouts are withdrawn. `box.checkout`, `dax box
+  serve --checkout` and `--ref`, and the box host config's `checkouts`
+  section are refused, and `dax box pull` is withdrawn: a box could write
+  a checkout's `.git` and plant git config (`core.fsmonitor`, filters,
+  hooks) that the box host's git then ran outside the box. `dax box
+  status` no longer reports git. If you used a box host checkout, delete
+  it and clone it again, and check `.git/config` and the hooks of any
+  project a box has used, since either may hold a planted command.
+
 ## v0.0.75 - 2026-12-13
 
 - Dependencies: agentconsole v0.0.39. A long session no longer slows

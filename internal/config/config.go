@@ -529,9 +529,8 @@ type Box struct {
 	// Project, with an ssh host, is the project's path on that host;
 	// default the same path as here.
 	Project string `json:"project,omitempty"`
-	// Checkout, with an ssh host and in place of Project, is a
-	// repository the box host clones and keeps current, which is then
-	// the project; the box host's checkouts.allow decides which.
+	// Checkout is withdrawn and refused: the box host ran git in a
+	// directory a box writes. The field stays so the refusal names it.
 	Checkout *BoxCheckout `json:"checkout,omitempty"`
 	// RemoteDax, with an ssh host, is dax there; default dax on the
 	// login's PATH.
@@ -565,9 +564,7 @@ func CheckConfine(field, v string) error {
 	return fmt.Errorf("%s %q: want off, units or workspace", field, v)
 }
 
-// BoxCheckout is a repository for the box host to clone and keep: its
-// URL (https://, ssh://, git@host:path or file://, with no credentials
-// in it) and a branch or tag, the remote's default branch when empty.
+// BoxCheckout is the withdrawn box.checkout, read only to refuse it.
 type BoxCheckout struct {
 	URL string `json:"url"`
 	Ref string `json:"ref,omitempty"`
@@ -588,9 +585,6 @@ type BoxSettings struct {
 	// HostConfig, Project, RemoteDax and SSHArgs are Box's.
 	HostConfig, Project, RemoteDax string
 	SSHArgs                        []string
-	// Checkout is Box's, its URL as box.NormalizeURL writes it; nil for
-	// none.
-	Checkout *BoxCheckout
 	// Confine is Box's, ConfineOff when it says nothing.
 	Confine string
 }
@@ -2012,10 +2006,6 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 		return nil, err
 	}
 	s := &BoxSettings{Host: BoxLocal, HostConfig: b.HostConfig, Project: b.Project, RemoteDax: b.RemoteDax, SSHArgs: b.SSH}
-	if c := b.Checkout; c != nil {
-		norm, _ := box.NormalizeURL(c.URL) // checked above
-		s.Checkout = &BoxCheckout{URL: norm, Ref: c.Ref}
-	}
 	if s.SSH, err = ParseBoxHost("box.host", b.Host); err != nil {
 		return nil, err
 	}
@@ -2039,6 +2029,9 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 // check refuses a box setting that is not one, or that goes with
 // another host than the one named.
 func (b Box) check(field string) error {
+	if b.Checkout != nil {
+		return fmt.Errorf("%s.checkout is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; give box.project, a clone on the box host that you keep yourself", field)
+	}
 	t, err := ParseBoxHost(field+".host", b.Host)
 	if err != nil {
 		return err
@@ -2077,20 +2070,6 @@ func (b Box) check(field string) error {
 		return fmt.Errorf("%s.project %q: want an absolute path on the box host", field, b.Project)
 	case b.RemoteDax != "" && (strings.TrimSpace(b.RemoteDax) == "" || strings.ContainsAny(b.RemoteDax, "\x00\n\r")):
 		return fmt.Errorf("%s.remote_dax %q: want a program's name or path", field, b.RemoteDax)
-	case local && b.Checkout != nil:
-		return fmt.Errorf("%s.checkout goes with an ssh box.host: a local box host's project is the directory dax starts in", field)
-	case b.Checkout != nil && b.Project != "":
-		return fmt.Errorf("%s.checkout and %s.project both name the project; give one", field, field)
-	}
-	if c := b.Checkout; c != nil {
-		if _, err := box.NormalizeURL(c.URL); err != nil {
-			return fmt.Errorf("%s.checkout.url: %w", field, err)
-		}
-		if c.Ref != "" {
-			if err := box.CheckRef(field+".checkout.ref", c.Ref); err != nil {
-				return err
-			}
-		}
 	}
 	for _, a := range b.SSH {
 		if a == "" || strings.ContainsAny(a, "\x00\n\r") {
