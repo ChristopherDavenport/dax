@@ -172,14 +172,22 @@ func launcherEnv(base []string, o ExecutorOptions) ([]string, error) {
 // read-ceiling cap names the server's ceiling, which for dax execute is
 // its flag, so dax names the flag. A reconnect that reached another
 // executor (connect.ErrChanged) cannot be resumed in this session, so
-// dax says to restart and resume. Any other line is said as it is; in
-// particular the changed ceiling in a reconnect refusal gets no flag.
+// dax says to restart and resume, in place of the library's "start the
+// session again to resume it", which says the same to a person who has
+// no session to start. Any other line is said as it is; in particular
+// the changed ceiling in a reconnect refusal gets no flag.
 func executorWarning(line string) string {
+	const restart = "restart dax and resume it (--resume)"
 	if strings.Contains(line, "raise the server's read ceiling to") {
 		line += " (for dax execute, its read ceiling is --max-read-bytes)"
 	}
-	if strings.HasPrefix(line, connect.ErrChanged.Error()) {
-		line += "; restart dax and resume it (--resume)"
+	if strings.Contains(line, connect.ErrChanged.Error()) {
+		const library = "start the session again to resume it"
+		if strings.Contains(line, library) {
+			line = strings.Replace(line, library, restart, 1)
+		} else {
+			line += "; " + restart
+		}
 	}
 	return line
 }

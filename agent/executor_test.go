@@ -222,13 +222,18 @@ func TestAToolOfNoExtensionIsOfferedUnderItsPrefix(t *testing.T) {
 }
 
 // executorWarning says the library's read-ceiling cap with the flag that
-// lifts it, and a reconnect refusal with the advice to restart; neither
-// line gets the other's words. The lines are the library's own texts.
+// lifts it, and a reconnect that reached another executor with the advice
+// to restart in place of the library's "start the session again"; neither
+// line gets the other's words. The lines are the library's texts (the
+// capped one, connect's redial warning and the reconnect line) with
+// realistic details.
 func TestExecutorWarningsNameTheFlagOnlyForACeilingCap(t *testing.T) {
 	const capped = "the session's read limit is 3145728, but the executor (dax box) caps it at 1048576 bytes, the server's read ceiling, so its tools read no more of a file than that; to allow more, raise the server's read ceiling to 3145728 bytes"
-	const changed = "the executor changed: its tools read up to 2048 bytes of a file, not 4096 (the server's read ceiling changed)"
-	const refused = "the executor changed: executor (dax box 0.0.9): not a workspace-mcp server: it gives no capabilities"
+	const changed = "executor: the connection was lost, and the executor that answered is not the one this session started with: the executor changed: its tools read up to 2048 bytes of a file, not 4096 (the server's read ceiling changed); start the session again to resume it"
+	const refused = "executor: the connection was lost, and the executor that answered is not the one this session started with: the executor changed: executor (dax box 0.0.9): not a workspace-mcp server: it gives no capabilities; start the session again to resume it"
 	const lost = "executor connection lost; reconnected to dax box 0.0.9 · coding, acting in /work"
+	const advice = "restart dax and resume it (--resume)"
+	const library = "; start the session again to resume it"
 	for _, tc := range []struct {
 		name, line  string
 		flag, again bool
@@ -240,14 +245,26 @@ func TestExecutorWarningsNameTheFlagOnlyForACeilingCap(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := executorWarning(tc.line)
-			if !strings.HasPrefix(got, tc.line) {
+			// The library's line keeps its words, less the suffix a restart
+			// replaces.
+			if kept := strings.TrimSuffix(tc.line, library); !strings.HasPrefix(got, kept) {
 				t.Errorf("warning %q does not keep the library's line", got)
 			}
 			if flag := strings.Contains(got, "(for dax execute, its read ceiling is --max-read-bytes)"); flag != tc.flag {
 				t.Errorf("names the flag %v, want %v: %q", flag, tc.flag, got)
 			}
-			if again := strings.HasSuffix(got, "; restart dax and resume it (--resume)"); again != tc.again {
+			if again := strings.HasSuffix(got, "; "+advice); again != tc.again {
 				t.Errorf("advises a restart %v, want %v: %q", again, tc.again, got)
+			}
+			wantAdvice := 0
+			if tc.again {
+				wantAdvice = 1
+			}
+			if n := strings.Count(got, advice); n != wantAdvice {
+				t.Errorf("the advice appears %d times, want %d: %q", n, wantAdvice, got)
+			}
+			if strings.Contains(got, "start the session again") {
+				t.Errorf("the library's advice is still there: %q", got)
 			}
 		})
 	}
