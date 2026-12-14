@@ -14,22 +14,22 @@ versions may break flags and the config file.
   hooks) that the box host's git then ran outside the box. `dax box
   status` no longer reports git. If you used a box host checkout, delete
   it and clone it again, and check `.git/config` and the hooks of any
-  project a box has used, since either may hold a planted command.
+  project a box has used, since either may hold a planted command (#286).
 - Changed: the box's git guard is on by default. The box holds the
   repository's `.git`, submodules' `.git`, an in-project `core.hooksPath`
   and `.husky` read-only, so commit outside the box. `box.guard: false` in
   your own config gives the box full access as before, and every start
   warns. A project that is not a git repository gets a warning that
   nothing in it is held read-only. `dax box up` takes `--guard`, or else
-  `box.guard` of your config when it is set, else on.
+  `box.guard` of your config when it is set, else on (#286).
 - Changed: boxes made before this release were made without the git
   guard, so their next start is refused with the command that remakes
   them: run `dax box down` in the project (on the box host, for an ssh
   box host) and start again, or set `box.guard` false in your config to
-  keep full access.
+  keep full access (#286).
 - Security: the guard's own git calls run with `core.fsmonitor` and
   `core.untrackedCache` off, and read submodules from the index, rather
-  than through `git submodule status`.
+  than through `git submodule status` (#286).
 - Security: the guard also holds a read-write MCP unit's project as the
   box does; the directories between the project and each guard path,
   read-write, so none can be moved aside; each checked-out submodule's
@@ -37,14 +37,14 @@ versions may break flags and the config file.
   a submodule the index lists with no directory refuses the guard. An
   older client's box request, which sends no `guard`, is guarded. The
   guard's git calls drop the `GIT_DIR`, `GIT_CONFIG_*` and related
-  variables.
+  variables (#286).
 - Changed: under Kata a guarded box or unit that would mount a single
   file (a linked worktree's or submodule's `.git` file, an included
   config file) is refused, since Kata empties such a file on this
   machine; use runsc for that project, or `box.guard: false`. Guarded
   containers set `GIT_DISCOVERY_ACROSS_FILESYSTEM=1`, so git works in
   subdirectories across the guard's mounts. A box or unit whose guarded
-  paths were replaced on this machine since it was made is made again.
+  paths were replaced on this machine since it was made is made again (#286).
 
 ## v0.0.75 - 2026-12-13
 
