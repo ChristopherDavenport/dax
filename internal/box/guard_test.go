@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // An older client's request sends no guard, and the box is guarded: nil is
@@ -1074,7 +1075,7 @@ func TestEnsureRemakesABoxWhoseGuardedPathChanged(t *testing.T) {
 			if _, err := c.Ensure(context.Background(), ask); err != nil && !tc.remade {
 				t.Fatal(err)
 			}
-			const said = "box dax-app-12345678: a guarded path changed on this machine, so the box is made again"
+			const said = "box dax-app-12345678: a guarded path changed on this machine, so the box is made again, which ends any other session's tools in it"
 			if got := slices.Contains(notices, said); got != tc.remade {
 				t.Errorf("the notice %v = %v, want %v: %q", said, got, tc.remade, notices)
 			}
@@ -1147,5 +1148,52 @@ func TestEnsureUnitRemakesAUnitWhoseGuardChanged(t *testing.T) {
 				t.Errorf("the unit made = %v, want %v: %q", got, tc.remade, f.verbs())
 			}
 		})
+	}
+}
+
+// A guarded file rewritten in place keeps its device and inode, as a file
+// that takes a freed inode does; its time and size still change what the
+// guard's paths are.
+func TestGuardFilesSeesAFileRewrittenInPlace(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "cfg")
+	if err := os.WriteFile(file, []byte("[a]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec := Spec{Dir: dir, Guard: true, GuardMounts: []string{file}}
+	before, err := guardFiles(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.WriteFile(file, []byte("[a]\n\tx = y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(file, past, past); err != nil {
+		t.Fatal(err)
+	}
+	after, err := guardFiles(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before == after {
+		t.Errorf("a file rewritten in place left the guard's files the same: %s", after)
+	}
+}
+
+func TestFileMountsSafe(t *testing.T) {
+	for _, tc := range []struct {
+		runtime string
+		safe    bool
+	}{
+		{"", true}, {"runc", true}, {"runsc", true}, {"runsc-ptrace", true},
+		{"io.containerd.kata.v2", false}, {"kata-qemu", false}, {"vm-runtime", false},
+	} {
+		if got := fileMountsSafe(tc.runtime); got != tc.safe {
+			t.Errorf("fileMountsSafe(%q) = %v, want %v", tc.runtime, got, tc.safe)
+		}
 	}
 }

@@ -724,7 +724,10 @@ The workspace's envelope in the session's header says `"guard": "on:
 confined only when it does. A box made before the guard, or with
 `box.guard` changed since, is refused with `dax box down` to make it
 again. A box whose guarded paths were replaced on this machine is made
-again at its next start, with a notice. While a session runs, replacing
+again at its next start, with a notice: a file is known by its device,
+inode, time and size, and a directory by its device and inode alone,
+since its time moves with every entry, so a guarded directory removed
+and made again under the inode it had is not noticed. While a session runs, replacing
 a guarded file on this machine (an editor's save by rename, a `git pull`)
 gives the box the new file writable until that next start: the box's
 mount follows the old file, which is renamed away, so the path shows the

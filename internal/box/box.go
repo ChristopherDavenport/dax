@@ -565,7 +565,7 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 	case have.files != spec.GuardFiles:
 		// A guarded path was replaced on this machine: the box mounts the
 		// old one, which the box would write through.
-		c.notice(fmt.Sprintf("box %s: a guarded path changed on this machine, so the box is made again", spec.Name))
+		c.notice(fmt.Sprintf("box %s: a guarded path changed on this machine, so the box is made again, which ends any other session's tools in it", spec.Name))
 		if err := c.removeBox(ctx, spec.Name); err != nil {
 			return err
 		}

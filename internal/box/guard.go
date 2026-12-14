@@ -501,8 +501,16 @@ func foldMounts(paths []string) []string {
 // its guard paths is a regular file: Kata empties a file bind-mounted
 // alone, so the file on this machine is left at 0 bytes (verified). A
 // directory mount is not affected.
+// fileMountsSafe reports whether runtime is one a single-file bind mount
+// is known to leave alone on this machine: runc (docker's default, "")
+// and gVisor's runsc in its variants. Kata, under any name it is
+// registered with, empties such a file.
+func fileMountsSafe(runtime string) bool {
+	return runtime == "" || runtime == "runc" || strings.HasPrefix(runtime, "runsc")
+}
+
 func checkKataFiles(spec Spec) error {
-	if !spec.Guard || !strings.Contains(spec.Runtime, "kata") {
+	if !spec.Guard || fileMountsSafe(spec.Runtime) {
 		return nil
 	}
 	name := spec.Name
@@ -537,7 +545,15 @@ func guardFiles(spec Spec) (string, error) {
 		if !ok {
 			return "", fmt.Errorf("box: the guard's %s: no device or inode on this machine", p)
 		}
-		lines = append(lines, fmt.Sprintf("%s %d %d", p, st.Dev, st.Ino))
+		line := fmt.Sprintf("%s %d %d", p, st.Dev, st.Ino)
+		if fi.Mode().IsRegular() {
+			// A file rewritten in place, or replaced by one that took the
+			// freed inode, keeps its device and inode; its time and size
+			// tell. A directory's time moves with every entry (.git's on
+			// each commit), so a directory is known by its inode alone.
+			line += fmt.Sprintf(" %d %d", fi.ModTime().UnixNano(), fi.Size())
+		}
+		lines = append(lines, line)
 	}
 	sort.Strings(lines)
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
