@@ -147,6 +147,9 @@ type Spec struct {
 type Box struct {
 	Name, Dir string
 	Guard     string
+	// GuardMounts are the guard's paths Ensure found for this box, which
+	// a read-write unit of the box is held with too.
+	GuardMounts []string
 	// Image is the digest of the image the box's container runs
 	// (sha256:...), and ID the container's ID, as docker reports them
 	// once the box is up; empty when docker did not say.
@@ -401,7 +404,7 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
 			return b, fmt.Errorf("box %s: %w", spec.Name, err)
 		}
 		spec.GuardMounts, spec.GuardState = mounts, state
-		b.Guard = state
+		b.Guard, b.GuardMounts = state, mounts
 	}
 	if err := c.ensure(ctx, spec, bin, true); err != nil {
 		return b, err
@@ -416,7 +419,7 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
 	case b.Guard == GuardOn:
 		c.notice(fmt.Sprintf("box %s: the repository's .git is read-only in this box, so commit outside it; box.guard false in your config gives the box full access, as before", spec.Name))
 	case b.Guard == GuardNotRepo:
-		c.notice(fmt.Sprintf("box %s: the project is not a git repository, so nothing in it is held read-only; a repository inside it is writable from the box, and git you run there may run what the box wrote", spec.Name))
+		c.notice(fmt.Sprintf("box %s: the project is not a git repository, so nothing in it is held read-only, and the box can make the project itself a repository; a repository inside it is writable from the box, and git you run there may run what the box wrote", spec.Name))
 	}
 	return b, nil
 }
@@ -501,6 +504,21 @@ func (c *Client) call(ctx context.Context, call Call) ([]byte, error) {
 	return cr.DockerCall(ctx, call)
 }
 
+// guardRefusal refuses a box made with the git guard set otherwise than
+// spec asks: one made without it, which the guard being on by default
+// makes the common case, names the command that makes it again; one made
+// with it, where the settings now turn it off, says so; the rest say
+// that the guard's paths changed.
+func guardRefusal(spec Spec, have string) error {
+	switch {
+	case have == "none" && spec.Guard:
+		return fmt.Errorf("box %s was made without the git guard, which is now on by default; run `dax box down` in the project (on the box host, for an ssh box host) and start again, or set box.guard false in your config to keep full access", spec.Name)
+	case have != "none" && !spec.Guard:
+		return fmt.Errorf("box %s was made with the git guard, which these settings turn off (box.guard false); run `dax box down` in the project (on the box host, for an ssh box host) and start again, or leave box.guard on", spec.Name)
+	}
+	return fmt.Errorf("box %s was made with another git guard than these settings ask for (box.confine, or the repository's hooks, config, includes or submodules changed); remove it with `dax box down %s` and start again", spec.Name, spec.Name)
+}
+
 // ensure is Ensure once the spec is checked. Another session may make
 // the same box between find and run; then docker refuses the name, and
 // ensure looks again, once, and takes the box that session made.
@@ -511,7 +529,7 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 	}
 	if found && have.spec != specLabel(spec) {
 		if have.guard != guardTag(spec) {
-			return fmt.Errorf("box %s was made with another git guard than these settings ask for (box.guard, box.confine, or the repository's hooks, config or submodules changed); remove it with `dax box down %s` and start again", spec.Name, spec.Name)
+			return guardRefusal(spec, have.guard)
 		}
 		return fmt.Errorf("box %s was made with other settings (image, runtime, limits or user) than these; remove it with `dax box down %s` and start again", spec.Name, spec.Name)
 	}
@@ -757,11 +775,9 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 		"-w", spec.Dir,
 		"-v", spec.Binary + ":" + Binary + ":ro",
 	}
-	for _, m := range spec.GuardMounts {
-		// Over the read-write project, after it: what git on this
-		// machine trusts and runs, which nothing in the box may change.
-		args = append(args, "-v", m+":"+m+":ro")
-	}
+	// Over the read-write project, after it: what git on this machine
+	// trusts and runs, which nothing in the box may change (guardArgs).
+	args = append(args, guardArgs(spec)...)
 	args = append(args, stateArgs(spec, stateDir)...)
 	if !hostKernel(spec.Runtime) {
 		// A sandbox's processes are not this machine's: gVisor's and
@@ -830,7 +846,9 @@ func UnitRunArgs(spec Spec, proxyIP, stateDir string) []string {
 	case FilesRO:
 		args = append(args, "-v", spec.Dir+":"+spec.Dir+":ro", "-w", spec.Dir)
 	case FilesRW:
+		// Held as the box is, when the box is guarded (unitSpec).
 		args = append(args, "-v", spec.Dir+":"+spec.Dir, "-w", spec.Dir)
+		args = append(args, guardArgs(spec)...)
 	}
 	args = append(args, stateArgs(spec, stateDir)...)
 	for _, name := range sortedNames(spec.Secrets) {
@@ -1126,7 +1144,13 @@ func specLabel(s Spec) string {
 // project it mounts and its user.
 func unitSpecLabel(s Spec) string {
 	h := sha256.New()
-	for _, v := range []string{s.Of, s.Unit, s.Decl, s.Dir, s.Image, strconv.Itoa(s.UID), strconv.Itoa(s.GID)} {
+	words := []string{s.Of, s.Unit, s.Decl, s.Dir, s.Image, strconv.Itoa(s.UID), strconv.Itoa(s.GID)}
+	if g := guardLabel(s); g != "" {
+		// Only with a guard, so a unit made before the guard is the same
+		// unit; a guard change (its paths too) makes it again.
+		words = append(words, "guard", g)
+	}
+	for _, v := range words {
 		h.Write([]byte(v))
 		h.Write([]byte{0})
 	}

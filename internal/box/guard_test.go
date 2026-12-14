@@ -110,14 +110,154 @@ func TestGuardMounts(t *testing.T) {
 			state: GuardOn,
 		},
 		{
-			name: "a submodule not checked out: nothing of its own",
+			// deinit empties the directory and leaves it: a program could
+			// make a repository there, so the directory itself is held.
+			name: "a submodule not checked out: its empty directory held whole",
 			setup: func(t *testing.T, dir string) []string {
 				repoWithCommit(t, dir)
 				submodule(t, dir, "sub")
 				gitIn(t, dir, "submodule", "deinit", "-q", "-f", "sub")
+				return []string{".git", "sub"}
+			},
+			state: GuardOn,
+		},
+		{
+			name: "a submodule whose .git is gone, its directory there: the directory held whole",
+			setup: func(t *testing.T, dir string) []string {
+				repoWithCommit(t, dir)
+				submodule(t, dir, "sub")
+				if err := os.Remove(filepath.Join(dir, "sub", ".git")); err != nil {
+					t.Fatal(err)
+				}
+				return []string{".git", "sub"}
+			},
+			state: GuardOn,
+		},
+		{
+			name: "a submodule whose directory is missing: refused, not made",
+			setup: func(t *testing.T, dir string) []string {
+				repoWithCommit(t, dir)
+				submodule(t, dir, "sub")
+				if err := os.RemoveAll(filepath.Join(dir, "sub")); err != nil {
+					t.Fatal(err)
+				}
+				return nil
+			},
+			err:    "git submodule update --init sub",
+			absent: []string{"sub"},
+		},
+		{
+			name: "a submodule's core.hooksPath in its own project: held",
+			setup: func(t *testing.T, dir string) []string {
+				repoWithCommit(t, dir)
+				submodule(t, dir, "sub")
+				sub := filepath.Join(dir, "sub")
+				mustMkdir(t, filepath.Join(sub, "tools", "hooks"))
+				gitIn(t, sub, "config", "core.hooksPath", "tools/hooks")
+				return []string{".git", "sub/.git", "sub/tools/hooks"}
+			},
+			state: GuardOn,
+		},
+		{
+			name: "a submodule's core.hooksPath not there yet: refused, not made",
+			setup: func(t *testing.T, dir string) []string {
+				repoWithCommit(t, dir)
+				submodule(t, dir, "sub")
+				gitIn(t, filepath.Join(dir, "sub"), "config", "core.hooksPath", "tools/hooks")
+				return nil
+			},
+			err:    "not there yet",
+			absent: []string{"sub/tools"},
+		},
+		{
+			name: "a submodule's .husky: held",
+			setup: func(t *testing.T, dir string) []string {
+				repoWithCommit(t, dir)
+				submodule(t, dir, "sub")
+				mustMkdir(t, filepath.Join(dir, "sub", ".husky"))
+				return []string{".git", "sub/.git", "sub/.husky"}
+			},
+			state: GuardOn,
+		},
+		{
+			name: "include.path into the project: its file held",
+			setup: func(t *testing.T, dir string) []string {
+				gitIn(t, dir, "init", "-q")
+				mustMkdir(t, filepath.Join(dir, "tools"))
+				if err := os.WriteFile(filepath.Join(dir, "tools", "gitconfig"), []byte("[user]\n\tname = t\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				gitIn(t, dir, "config", "include.path", "../tools/gitconfig")
+				return []string{".git", "tools/gitconfig"}
+			},
+			state: GuardOn,
+		},
+		{
+			name: "includeIf.*.path into the project: its file held",
+			setup: func(t *testing.T, dir string) []string {
+				gitIn(t, dir, "init", "-q")
+				mustMkdir(t, filepath.Join(dir, "tools"))
+				if err := os.WriteFile(filepath.Join(dir, "tools", "gitconfig"), []byte("[user]\n\tname = t\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				gitIn(t, dir, "config", "includeIf.onbranch:main.path", "../tools/gitconfig")
+				return []string{".git", "tools/gitconfig"}
+			},
+			state: GuardOn,
+		},
+		{
+			name: "include.path into the project from the home directory: its file held",
+			setup: func(t *testing.T, dir string) []string {
+				gitIn(t, dir, "init", "-q")
+				t.Setenv("HOME", dir)
+				mustMkdir(t, filepath.Join(dir, "tools"))
+				if err := os.WriteFile(filepath.Join(dir, "tools", "gitconfig"), []byte("[user]\n\tname = t\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				gitIn(t, dir, "config", "include.path", "~/tools/gitconfig")
+				return []string{".git", "tools/gitconfig"}
+			},
+			state: GuardOn,
+		},
+		{
+			name: "include.path into the project, not there yet: refused, not made",
+			setup: func(t *testing.T, dir string) []string {
+				gitIn(t, dir, "init", "-q")
+				gitIn(t, dir, "config", "include.path", "../tools/gitconfig")
+				return nil
+			},
+			err:    "not there yet",
+			absent: []string{"tools"},
+		},
+		{
+			name: "include.path outside the project: the box cannot reach it, none held",
+			setup: func(t *testing.T, dir string) []string {
+				gitIn(t, dir, "init", "-q")
+				out := filepath.Join(t.TempDir(), "gitconfig")
+				if err := os.WriteFile(out, []byte("[user]\n\tname = t\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				gitIn(t, dir, "config", "include.path", out)
 				return []string{".git"}
 			},
 			state: GuardOn,
+		},
+		{
+			name: "include.path a link in the project: refused",
+			setup: func(t *testing.T, dir string) []string {
+				gitIn(t, dir, "init", "-q")
+				target := filepath.Join(t.TempDir(), "gitconfig")
+				if err := os.WriteFile(target, []byte("[user]\n\tname = t\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				mustMkdir(t, filepath.Join(dir, "tools"))
+				if err := os.Symlink(target, filepath.Join(dir, "tools", "gitconfig")); err != nil {
+					t.Fatal(err)
+				}
+				gitIn(t, dir, "config", "include.path", "../tools/gitconfig")
+				return nil
+			},
+			err: "symbolic link",
 		},
 		{
 			name: "a worktree whose git dir is outside the project: its .git file",
@@ -320,6 +460,122 @@ func TestRunArgsGuard(t *testing.T) {
 	}
 	if !strings.Contains(joined, labelGuard+"="+guardTag(guarded)) {
 		t.Errorf("no guard label: %s", joined)
+	}
+}
+
+// The directories strictly between the project and a guard path, parents
+// first, once each, sorted by depth and then path.
+func TestGuardDirs(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mounts []string
+		want   []string
+	}{
+		{name: "the project's .git: no directory between", mounts: []string{"/p/.git"}},
+		{name: "one directory", mounts: []string{"/p/sub/.git"}, want: []string{"/p/sub"}},
+		{name: "nested and shared, parents first, each once",
+			mounts: []string{"/p/sub/deep/.git", "/p/sub/.git", "/p/tools/hooks"},
+			want:   []string{"/p/sub", "/p/tools", "/p/sub/deep"}},
+		{name: "outside the project: none", mounts: []string{"/elsewhere/x/.git"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := guardDirs("/p", tc.mounts); !slices.Equal(got, tc.want) {
+				t.Errorf("guardDirs = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A guarded box mounts the directories between the project and each guard
+// path read-write, parents first, then the guard paths read-only, all over
+// the project's read-write mount: no parent of a guard path can be moved
+// aside, and a mount point cannot be renamed.
+func TestRunArgsGuardsParentsFirst(t *testing.T) {
+	spec := testSpec(t)
+	spec.Guard, spec.GuardState = true, GuardOn
+	spec.GuardMounts = []string{spec.Dir + "/sub/.git", spec.Dir + "/tools/hooks"}
+	joined := " " + strings.Join(RunArgs(spec, "bin", "172.30.0.2", ""), " ") + " "
+	want := []string{
+		" -v " + spec.Dir + ":" + spec.Dir + " ",
+		" -v " + spec.Dir + "/sub:" + spec.Dir + "/sub ",
+		" -v " + spec.Dir + "/tools:" + spec.Dir + "/tools ",
+		" -v " + spec.Dir + "/sub/.git:" + spec.Dir + "/sub/.git:ro ",
+		" -v " + spec.Dir + "/tools/hooks:" + spec.Dir + "/tools/hooks:ro ",
+	}
+	last := -1
+	for _, w := range want {
+		i := strings.Index(joined, w)
+		if i < 0 || i < last {
+			t.Fatalf("RunArgs lack %q in this order:\n%s", w, joined)
+		}
+		last = i
+	}
+}
+
+// A read-write unit is held as the box is: the same guard paths read-only
+// and the directories between read-write, over its project, after it. A
+// read-only unit gets none of them, and its label changes with the guard,
+// so a guard that changes makes the unit again.
+func TestUnitRunArgsGuardsAReadWriteUnit(t *testing.T) {
+	spec := testUnitSpec(t)
+	spec.Files = Files{Project: FilesRW}
+	guarded := spec
+	guarded.Guard, guarded.GuardState = true, GuardOn
+	guarded.GuardMounts = []string{spec.Dir + "/.git", spec.Dir + "/sub/.git"}
+	args := " " + strings.Join(UnitRunArgs(guarded, "172.31.0.2", ""), " ") + " "
+	last := -1
+	for _, w := range []string{
+		" -v " + spec.Dir + ":" + spec.Dir + " ",
+		" -v " + spec.Dir + "/sub:" + spec.Dir + "/sub ",
+		" -v " + spec.Dir + "/.git:" + spec.Dir + "/.git:ro ",
+		" -v " + spec.Dir + "/sub/.git:" + spec.Dir + "/sub/.git:ro ",
+	} {
+		i := strings.Index(args, w)
+		if i < 0 || i < last {
+			t.Fatalf("unit args lack %q in this order:\n%s", w, args)
+		}
+		last = i
+	}
+	if plain := " " + strings.Join(UnitRunArgs(spec, "172.31.0.2", ""), " ") + " "; strings.Contains(plain, "/.git") {
+		t.Errorf("an unguarded unit mounts git paths: %s", plain)
+	}
+	ro := guarded
+	ro.Files = Files{Project: FilesRO}
+	if j := " " + strings.Join(UnitRunArgs(ro, "172.31.0.2", ""), " ") + " "; strings.Contains(j, "/.git") {
+		t.Errorf("a read-only unit mounts guard paths: %s", j)
+	}
+	if unitSpecLabel(guarded) == unitSpecLabel(spec) {
+		t.Error("the guard is not in the unit's spec label")
+	}
+	other := guarded
+	other.GuardMounts = []string{spec.Dir + "/.git"}
+	if unitSpecLabel(other) == unitSpecLabel(guarded) {
+		t.Error("other guard paths read as the same unit")
+	}
+}
+
+// The guard's git calls keep no variable that points git at another
+// repository, index or config, and keep the prompts off.
+func TestGuardEnvDropsRepositoryPointers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{name: "the repository pointers go",
+			in: []string{"HOME=/h", "GIT_DIR=/x", "GIT_WORK_TREE=/x", "GIT_COMMON_DIR=/x", "GIT_INDEX_FILE=/x",
+				"GIT_OBJECT_DIRECTORY=/x", "GIT_ALTERNATE_OBJECT_DIRECTORIES=/x", "GIT_CONFIG=/x",
+				"GIT_CONFIG_PARAMETERS=/x", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=x"},
+			want: []string{"HOME=/h", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_OPTIONAL_LOCKS=0"}},
+		{name: "other variables stay",
+			in:   []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_SSH_COMMAND=ssh", "PATH=/bin"},
+			want: []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_SSH_COMMAND=ssh", "PATH=/bin", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_OPTIONAL_LOCKS=0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := guardEnv(tc.in); !slices.Equal(got, tc.want) {
+				t.Errorf("guardEnv = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

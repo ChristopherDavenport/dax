@@ -2,13 +2,14 @@ package box
 
 // This file is a workspace box's git guard (on by default, box.guard;
 // docs/sandbox.md "The git guard"): the project's repository, its .git
-// whole, mounted read-only over the read-write project. A confined call
-// is judged by its line, not by the program it runs; a `make`, a test or
-// an archive could otherwise write a hook, a config or a commondir that
-// the user's git would trust outside the box, or remove the history.
-// The guard's own git calls run with the repository's fsmonitor and
-// untracked cache off, and read submodules from the index: git's
-// submodule status may refresh a submodule and run what its config says.
+// whole, and what git on this machine trusts in each checkout, mounted
+// read-only over the read-write project. A confined call is judged by its
+// line, not by the program it runs; a `make`, a test or an archive could
+// otherwise write a hook, a config or a commondir that the user's git
+// would trust outside the box, or remove the history. The guard's own git
+// calls run with the repository's fsmonitor and untracked cache off, and
+// read submodules from the index: git's submodule status may refresh a
+// submodule and run what its config says.
 
 import (
 	"bytes"
@@ -43,20 +44,29 @@ const (
 // confined call runs:
 //
 //   - the project's .git: a directory, mounted whole, so its hooks,
-//     config and commondir cannot change and it cannot be renamed or
-//     removed (it is a mount point); or a .git file, mounted itself,
-//     with its git dir when that is in the project (one outside the
-//     project the box cannot reach);
-//   - every checked-out submodule's .git, nested ones too, as git lists
-//     them when the box is made: a rewritten gitdir line would send git
-//     to a directory the box wrote;
-//   - the effective core.hooksPath when it is in the project, and
-//     .husky.
+//     config and commondir cannot change and it cannot be removed (it is
+//     a mount point); or a .git file, mounted itself, with its git dir
+//     when that is in the project (one outside the project the box
+//     cannot reach);
+//   - for the project and every checked-out submodule, nested ones too,
+//     as the index lists them when the box is made: the effective
+//     core.hooksPath when it is in the project, .husky, and each
+//     include.path or includeIf.*.path whose file is in the project,
+//     which git reads as its own config;
+//   - each submodule directory the index lists that is there with no
+//     .git in it, whole: a program in the box could make it a repository,
+//     which a `git status` in the superproject would then read.
 //
-// Nothing is made or changed in the repository. A guard path that is a
-// symbolic link, or resolves out of the project, refuses the guard,
-// since the link itself would stay writable; so does a core.hooksPath
-// in the project that is not there yet, which a program could make.
+// A guard path is a mount point, which a parent cannot be renamed or
+// removed around, so the directories strictly between the project and
+// each guard path are mounted read-write over the project too, before
+// the read-only mounts (guardArgs; guardDirs). Nothing is made or changed
+// in the repository. A guard path that is a symbolic link, or resolves
+// out of the project, refuses the guard, since the link itself would stay
+// writable; so do a core.hooksPath, an include or a submodule directory
+// in the project that is not there yet (a submodule the index lists with
+// no directory at all names the `git submodule update --init` to run),
+// and a core.hooksPath that is the checkout's own root.
 func GuardMounts(ctx context.Context, dir string) ([]string, string, error) {
 	root, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -72,44 +82,78 @@ func GuardMounts(ctx context.Context, dir string) ([]string, string, error) {
 	if err := g.dotGit(dotgit); err != nil {
 		return nil, "", err
 	}
-	if err := g.nested(ctx, root); err != nil {
+	if err := g.repo(ctx, root); err != nil {
 		return nil, "", err
-	}
-	hooksPath, err := g.hooksPath(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	if hooksPath != "" {
-		if _, err := os.Lstat(hooksPath); errors.Is(err, fs.ErrNotExist) {
-			return nil, "", fmt.Errorf("guard: core.hooksPath %s is in the project but not there yet, and a program in the box could make it; create it (or unset core.hooksPath) before boxing", hooksPath)
-		}
-		if err := g.add(hooksPath); err != nil {
-			return nil, "", err
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(root, ".husky")); err == nil {
-		if err := g.add(filepath.Join(root, ".husky")); err != nil {
-			return nil, "", err
-		}
 	}
 	return g.result(), GuardOn, nil
+}
+
+// guardArgs are a guarded spec's mounts, the same for the box and for a
+// read-write unit of it: the directories strictly between the project and
+// each guard path, read-write, so no parent of a guard path can be moved
+// aside (a mount point cannot be renamed or removed), then each guard path
+// read-only over the project, after it. Nothing when the spec is not
+// guarded.
+func guardArgs(spec Spec) []string {
+	if !spec.Guard {
+		return nil
+	}
+	var args []string
+	for _, d := range guardDirs(spec.Dir, spec.GuardMounts) {
+		args = append(args, "-v", d+":"+d)
+	}
+	for _, m := range spec.GuardMounts {
+		args = append(args, "-v", m+":"+m+":ro")
+	}
+	return args
+}
+
+// guardDirs are the directories strictly between root and each of mounts,
+// without repeats, sorted by depth and then by path, so parents come
+// before children.
+func guardDirs(root string, mounts []string) []string {
+	seen := map[string]bool{}
+	var dirs []string
+	for _, m := range mounts {
+		rel, err := filepath.Rel(root, m)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		parts := strings.Split(rel, string(filepath.Separator))
+		for i := 1; i < len(parts); i++ {
+			d := filepath.Join(append([]string{root}, parts[:i]...)...)
+			if !seen[d] {
+				seen[d] = true
+				dirs = append(dirs, d)
+			}
+		}
+	}
+	sort.Slice(dirs, func(i, j int) bool {
+		di, dj := strings.Count(dirs[i], string(filepath.Separator)), strings.Count(dirs[j], string(filepath.Separator))
+		if di != dj {
+			return di < dj
+		}
+		return dirs[i] < dirs[j]
+	})
+	return dirs
 }
 
 type guard struct {
 	root    string
 	mounts  []string
 	seen    map[string]bool
-	visited map[string]bool // the directories nested has listed
+	visited map[string]bool // the checkouts repo has guarded
 }
 
-// guardGit runs git in root for the guard, with the repository's
-// fsmonitor hook and untracked cache off (either may run what the
-// repository names), no prompts, and no optional index or ref locks. A
-// failure carries git's exit status (errors.As finds it) and its stderr.
+// guardGit runs git in root for the guard, with the repository's fsmonitor
+// hook and untracked cache off (either may run what the repository names),
+// no prompts, no optional index or ref locks, and none of the environment
+// that points git at another repository or config (guardEnv). A failure
+// carries git's exit status (errors.As finds it) and its stderr.
 func guardGit(ctx context.Context, root string, args ...string) ([]byte, error) {
 	full := append([]string{"-C", root, "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = guardEnv(os.Environ())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -117,6 +161,33 @@ func guardGit(ctx context.Context, root string, args ...string) ([]byte, error) 
 		return nil, fmt.Errorf("guard: git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
+}
+
+// guardEnv is environ for the guard's git calls: without the variables
+// that name another repository, index, object store or config for git to
+// read (GIT_DIR, GIT_CONFIG_*, ...), which would have it read what the
+// guard does not look at, and with the prompts off.
+func guardEnv(environ []string) []string {
+	out := make([]string, 0, len(environ)+4)
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if guardEnvDropped(name) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_OPTIONAL_LOCKS=0")
+}
+
+// guardEnvDropped reports whether git reads name to find a repository's
+// parts or its config somewhere else.
+func guardEnvDropped(name string) bool {
+	switch name {
+	case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT":
+		return true
+	}
+	return strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_")
 }
 
 // dotGit guards one .git: a directory whole; a file itself, and its
@@ -161,18 +232,122 @@ func (g *guard) dotGit(dotgit string) error {
 	return g.add(resolved)
 }
 
-// nested guards each submodule's .git in dir's repository, nested
-// submodules too, as the index lists them when the box is made: a file
-// whose gitdir line, rewritten, would send git (a `git status` in the
-// superproject recurses into its submodules) to a directory the box
-// wrote. The index is read, not `git submodule status`, which may
-// refresh a submodule and run what its config names. A submodule not
-// checked out has no .git to guard.
-func (g *guard) nested(ctx context.Context, dir string) error {
+// repo guards one checkout of the repository, dir: the project's own, or
+// a submodule's (nested ones too). What git on this machine reads there
+// and runs is held read-only: the effective core.hooksPath and .husky,
+// the files its config includes that are in the project, then each
+// checked-out submodule, as the index lists them when the box is made.
+// The index is read, not `git submodule status`, which may refresh a
+// submodule and run what its config names.
+func (g *guard) repo(ctx context.Context, dir string) error {
 	if g.visited[dir] {
 		return nil
 	}
 	g.visited[dir] = true
+	hooksPath, err := g.hooksPath(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if hooksPath != "" {
+		if _, err := os.Lstat(hooksPath); errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("guard: core.hooksPath %s is in the project but not there yet, and a program in the box could make it; create it (or unset core.hooksPath) before boxing", hooksPath)
+		}
+		if err := g.add(hooksPath); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".husky")); err == nil {
+		if err := g.add(filepath.Join(dir, ".husky")); err != nil {
+			return err
+		}
+	}
+	if err := g.includes(ctx, dir); err != nil {
+		return err
+	}
+	return g.submodules(ctx, dir)
+}
+
+// includes guards each include.path and includeIf.*.path that the config
+// of the checkout at dir names, whichever file names it: git reads the
+// file it names as its own config, so one in the project is held
+// read-only (include). A relative path is relative to the file that
+// names it, and a file git names outside the project is left out: the
+// box cannot reach it.
+func (g *guard) includes(ctx context.Context, dir string) error {
+	out, err := guardGit(ctx, dir, "config", "--includes", "--show-origin", "--get-regexp", `^include(if)?\.`)
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == 1 {
+			return nil // none
+		}
+		return err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		// "file:<path>\t<key> <value>", the key a name with no space; a
+		// command line or standard input names no file.
+		origin, entry, ok := strings.Cut(line, "\t")
+		file, isFile := strings.CutPrefix(origin, "file:")
+		if !ok || !isFile {
+			continue
+		}
+		_, value, ok := strings.Cut(entry, " ")
+		if !ok {
+			continue // no value
+		}
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(dir, file) // git names it from the checkout
+		}
+		if err := g.include(filepath.Dir(file), strings.TrimSpace(value)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// include guards one include path, value, named by a config file in from:
+// read-only when it is in the project; refused when it is in the project
+// but not there yet, or when a link outside the project leads into it;
+// left out when it lies outside the project.
+func (g *guard) include(from, value string) error {
+	p := value
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("guard: %w", err)
+		}
+		p = filepath.Join(home, p[1:])
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(from, p)
+	}
+	p = filepath.Clean(p)
+	if g.inside(p) {
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+			return g.notThere(p)
+		}
+		return g.add(p)
+	}
+	if g.insideLexical(p) {
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+			return g.notThere(p)
+		}
+		return fmt.Errorf("guard: %s is included by your git config, and a link on the way leads into the project; it cannot be held read-only in the box", p)
+	}
+	return nil
+}
+
+// notThere refuses an include that names a file in the project which is
+// not there: a program in the box could make it.
+func (g *guard) notThere(p string) error {
+	return fmt.Errorf("guard: %s is included by your git config and is in the project, but not there yet, and a program in the box could make it; create it (or remove the include) before boxing", p)
+}
+
+// submodules guards, in the checkout at dir, each submodule the index
+// lists: a checked-out one's .git and its checkout (repo); one with a
+// directory but no .git is held whole, read-only, so nothing in the box
+// makes it a repository. A submodule with no directory at all refuses the
+// guard, since a program could make it one.
+func (g *guard) submodules(ctx context.Context, dir string) error {
 	out, err := guardGit(ctx, dir, "ls-files", "-z", "--stage")
 	if err != nil {
 		return err
@@ -185,28 +360,38 @@ func (g *guard) nested(ctx context.Context, dir string) error {
 			continue
 		}
 		sub := filepath.Join(dir, filepath.FromSlash(path))
+		if !g.insideLexical(sub) {
+			return fmt.Errorf("guard: the submodule %s leads out of the project", path)
+		}
+		if _, err := os.Lstat(sub); errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("guard: the submodule %s is in the index but its directory is missing, and a program in the box could make it a repository; run git submodule update --init %s (or restore the directory) before boxing", path, path)
+		} else if err != nil {
+			return fmt.Errorf("guard: %w", err)
+		}
 		dotgit := filepath.Join(sub, ".git")
 		if _, err := os.Lstat(dotgit); errors.Is(err, fs.ErrNotExist) {
+			if err := g.add(sub); err != nil {
+				return err
+			}
 			continue
-		}
-		if !g.insideLexical(dotgit) {
-			return fmt.Errorf("guard: the submodule %s leads out of the project", path)
+		} else if err != nil {
+			return fmt.Errorf("guard: %w", err)
 		}
 		if err := g.dotGit(dotgit); err != nil {
 			return err
 		}
-		if err := g.nested(ctx, sub); err != nil {
+		if err := g.repo(ctx, sub); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// hooksPath is the repository's effective core.hooksPath, the box
-// host's own global config included, when it is in the project; ""
+// hooksPath is the effective core.hooksPath of the checkout at dir, the
+// box host's own global config included, when it is in the project; ""
 // when it is unset or outside it.
-func (g *guard) hooksPath(ctx context.Context) (string, error) {
-	out, err := guardGit(ctx, g.root, "config", "--type=path", "--get", "core.hooksPath")
+func (g *guard) hooksPath(ctx context.Context, dir string) (string, error) {
+	out, err := guardGit(ctx, dir, "config", "--type=path", "--get", "core.hooksPath")
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && ee.ExitCode() == 1 {
@@ -219,12 +404,16 @@ func (g *guard) hooksPath(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	if !filepath.IsAbs(p) {
-		// Relative to the worktree's root, where hooks run.
-		p = filepath.Join(g.root, p)
+		// Relative to the checkout's root, where hooks run.
+		p = filepath.Join(dir, p)
 	}
 	p = filepath.Clean(p)
-	if p == g.root {
-		return "", fmt.Errorf("guard: core.hooksPath is the project's root (%s); its hooks cannot be held read-only apart from the project", p)
+	if p == dir {
+		where := "the project's root"
+		if dir != g.root {
+			where = "a submodule's root"
+		}
+		return "", fmt.Errorf("guard: core.hooksPath is %s (%s); its hooks cannot be held read-only apart from the checkout", where, p)
 	}
 	if !g.insideLexical(p) {
 		return "", nil

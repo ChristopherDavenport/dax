@@ -160,13 +160,19 @@ func unitSpec(b box.Box, r box.Resolved, u box.Settings) (box.Spec, error) {
 	if err != nil {
 		return box.Spec{}, fmt.Errorf("box: this dax: %w", err)
 	}
-	return box.Spec{
+	spec := box.Spec{
 		Name: box.UnitName(b.Name, u.Unit), Of: b.Name, Unit: u.Unit, Dir: b.Dir,
 		Image: u.Image, Build: u.Build, Runtime: u.Runtime, Memory: u.Memory, CPUs: u.CPUs, Pids: u.Pids,
 		Files: u.Files, Secrets: u.Secrets, Decl: u.Decl,
 		Binary: bin, UID: os.Getuid(), GID: os.Getgid(),
 		Rules: u.Rules, SidecarImage: r.Workspace.Image,
-	}, nil
+	}
+	if u.Files.Project == box.FilesRW && b.Guard != "" {
+		// A read-write unit mounts the project as the box does, so the box's
+		// guard holds it too: the same paths, found once, for the box.
+		spec.Guard, spec.GuardState, spec.GuardMounts = true, b.Guard, b.GuardMounts
+	}
+	return spec, nil
 }
 
 // loadHostConfig is the box host config at path, or at its default
@@ -195,14 +201,14 @@ type boxDeps struct {
 // itself: the dax that built its words is older than this one.
 const boxSkew = "a box runs the dax of the box host that made it, and one that sends -flags is older than this one: start the session with this dax, whose box host makes the box again with it"
 
-// newBoxCmd is `dax box`: serve, the box host; status, down and pull,
-// asked of it; up, ls and down NAME, for this machine's boxes; and
-// proxy, the egress proxy a box's sidecar runs. What it prints goes to
+// newBoxCmd is `dax box`: serve, the box host; status and down, asked of
+// it; up, ls and down NAME, for this machine's boxes; and proxy, the
+// egress proxy a box's sidecar runs. What it prints goes to
 // the command's output, and box serve speaks over its input and output.
 func newBoxCmd(p program, d boxDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "box",
-		Short: "the boxes --box runs the tools in, and the box host: status, down, pull, up, ls, serve, proxy",
+		Short: "the boxes --box runs the tools in, and the box host: status, down, up, ls, serve, proxy",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -365,7 +371,7 @@ func newBoxServeCmd(p program, d boxDeps) *cobra.Command {
 // session's executor protocol, relayed to the executor in the box the
 // session's first message asks for, which it makes through c from its
 // config; or, as the first message, one of the box host's own requests
-// about its project (status, down, pull), answered before it exits. It
+// about its project (status, down), answered before it exits. It
 // is a session's executor command, here or over ssh, and writes nothing
 // to out but the protocol. Its one project is --project, and no request
 // reaches another.
@@ -538,7 +544,7 @@ func boxAdmin(ctx context.Context, c *box.Client, proj boxProject, method string
 		// Refused, and before anything: no git runs on the box host.
 		return nil, errors.New("pull is withdrawn: it ran git on the box host in a directory the box writes; commit outside the box")
 	}
-	return nil, fmt.Errorf("%s: not one of the box host's requests (status, down, pull)", method)
+	return nil, fmt.Errorf("%s: not one of the box host's requests (status, down)", method)
 }
 
 // boxUserConfig is the --config of the verbs the box host your config's
