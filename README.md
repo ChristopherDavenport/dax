@@ -1043,6 +1043,14 @@ ssh build-host dax execute --root /home/me/src/app
 kubectl exec -i pod/agent -- dax execute --root /work --kind container --ref sha256:<image digest> --instance <pod UID> --project pod/agent
 ```
 
+A tool of a set that no extension of your session claims is offered under
+its set's prefix: `check` from the set `acme/lint` is `acme_lint__check`,
+the set's ID with each character outside letters, digits, `_` and `-`
+replaced by `_`, then `__` and the tool's name. The policy asks about it,
+as it asks about an MCP server's tool. To let it run without asking, allow
+it by its exact name in your own `policy`: `"allow": ["acme_lint__check"]`.
+A glob does not allow it, though a deny or ask glob does.
+
 `--box` does all of that for one project. It starts a box host, `dax
 box serve`: this dax as a child, or the dax on another machine over
 ssh. The box host makes, or reuses, a container named for the project

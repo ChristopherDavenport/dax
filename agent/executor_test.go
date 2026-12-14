@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -198,19 +199,23 @@ func TestTheSessionRunsTheExtensionsToolsThroughItsExecutor(t *testing.T) {
 	}
 }
 
-// A tool an executor says is of an extension the session does not have
-// fails New, and the executor is closed.
-func TestAToolOfNoExtensionInTheSessionFailsNew(t *testing.T) {
+// A tool an executor says is of a set no extension of the session claims
+// is offered under its set's prefix, dax_nobody__deploy, and the session
+// starts (it used to fail New, naming the set, and close the executor).
+// The executor is closed with the session.
+func TestAToolOfNoExtensionIsOfferedUnderItsPrefix(t *testing.T) {
 	x := &elsewhere{ext: "nobody"}
 	o := options(t, &scripted{})
 	o.executor = x
 	o.Extensions = []extension.Extension{{Name: "acme"}}
-	if s, err := New(context.Background(), o); err == nil || !strings.Contains(err.Error(), `names set "dax/nobody"`) {
-		if s != nil {
-			s.Close()
-		}
+	s, err := New(context.Background(), o)
+	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
+	if names := toolNames(s); !slices.Contains(names, "dax_nobody__deploy") || slices.Contains(names, "deploy") {
+		t.Errorf("the session offers %v, want dax_nobody__deploy and not deploy", names)
+	}
+	s.Close()
 	if x.closed != 1 {
 		t.Errorf("closed %d times, want once", x.closed)
 	}

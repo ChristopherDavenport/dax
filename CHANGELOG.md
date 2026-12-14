@@ -60,6 +60,12 @@ versions may break flags and the config file.
   Another tool's `stamp` argument is still shown.
 - Changed: `agent.Unstamped` is now `(*agent.Session).Unstamped`, which takes
   the tool's name too, since the stamp it removes depends on the tool's set.
+- Changed: a tool of a set no extension of the session claims is offered
+  under its set's prefix: `check` of the set `acme/lint` is
+  `acme_lint__check`. The policy asks about it by default, and only your
+  own rules decide it, an allow naming it exactly. A session refuses to
+  start only when such a name is an extension's, another such set's, or
+  begins `mcp__`; before, any such tool refused the start.
 
 ## v0.0.75 - 2026-12-13
 

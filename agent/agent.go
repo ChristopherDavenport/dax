@@ -1137,7 +1137,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		s.nestedMD = nestedAgentsMD(s.files, nestedOpts, start, tool.BashSubjects(s.files, o.MaxReadBytes))
 		kopts = append(kopts, agentkit.WithBeforeTurn(s.nestedMD))
 	}
-	kopts = append(kopts, agentkit.WithTools(a.tools...))
+	kopts = append(kopts, agentkit.WithTools(a.allTools()...))
 	// An A2A caller's request leaves out what is the person's own
 	// (caller.go); the person's go as the kit makes them. A request's
 	// images are said to a model that does not take them here, before

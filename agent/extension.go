@@ -33,6 +33,11 @@ import (
 type assembly struct {
 	set             *connect.Set
 	tools, readOnly []agenttool.Tool
+	// unclaimed are the tools of a set no extension claims, offered under
+	// their prefixed names (unclaimed.go). They are the kit's and the
+	// policy's, not the extensions' (Env.Tools), and no rule of an
+	// extension names them.
+	unclaimed []agenttool.Tool
 	matchers        map[string]agentpolicy.ToolMatcher
 	aliases         map[string][]string
 	shipped         []policy.Shipped
@@ -100,15 +105,19 @@ func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error)
 // executor's to say, through the tool's facts claim. It closes nothing:
 // x is the caller's.
 func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x connect.Executor, remote bool) (*assembly, error) {
-	set, err := connect.Bind(ctx, x)
+	// setIDs are the IDs of the sets the session's extensions' tools are
+	// in. The tools of any other set are bound under their prefixed names
+	// (renaming, unclaimed.go), so the binding needs them first.
+	setIDs := map[string]bool{}
+	for _, e := range exts {
+		setIDs[setID(e.Name)] = true
+	}
+	set, err := connect.Bind(ctx, newRenaming(x, setIDs))
 	if err != nil {
 		return nil, err
 	}
 	a := &assembly{set: set, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
 	extNames := map[string]bool{}
-	// setIDs are the IDs of the sets the session's extensions' tools are
-	// in: a tool names one of them (its Set), or it is refused.
-	setIDs := map[string]bool{}
 	claimed := map[string]string{} // lower-case name -> the extension that has it
 	claim := func(ext, name, what string) error {
 		low := strings.ToLower(name)
@@ -134,7 +143,6 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			return nil, fmt.Errorf("two extensions named %s", e.Name)
 		}
 		extNames[e.Name] = true
-		setIDs[setID(e.Name)] = true
 		own := map[string]bool{}
 		var tools []connect.Bound
 		for _, t := range set.Tools() {
@@ -284,14 +292,22 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			}
 		}
 	}
+	// The tools of a set no extension claims are offered under their
+	// prefixed names, and refused where a name is taken (unclaimed.go).
+	seen := map[string]string{}
 	for _, t := range set.Tools() {
-		if !setIDs[t.Set] {
-			return nil, fmt.Errorf("tool %q names set %q, which the session does not have", t.Name(), t.Set)
+		if setIDs[t.Set] {
+			continue
 		}
+		if err := checkUnclaimed(claimed, seen, t); err != nil {
+			return nil, err
+		}
+		a.unclaimed = append(a.unclaimed, t.Adapter)
 	}
 	// The rewrite a call runs with if allowed comes from its tool's facts
-	// claim, as its subjects do, a tool an extension owns included.
-	if factspolicy.Hook(a.tools) != nil || len(a.owned) > 0 {
+	// claim, as its subjects do, a tool an extension owns included, and
+	// one of an unclaimed set too.
+	if factspolicy.Hook(a.allTools()) != nil || len(a.owned) > 0 {
 		h := factspolicy.HookFor(a.lookup)
 		a.hooks = append([]func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error){h}, a.hooks...)
 	}
@@ -332,12 +348,18 @@ func (a *assembly) ownedSubjects(name string, own, held []string, inner agentpol
 // lookup finds a tool whose claim's rewrite the facts hook applies:
 // one of the extensions' Tools, or a name they own, in the kit.
 func (a *assembly) lookup(name string) (agenttool.Tool, bool) {
-	for _, t := range a.tools {
+	for _, t := range a.allTools() {
 		if t.Name() == name {
 			return t, true
 		}
 	}
 	return a.kitTool(name)
+}
+
+// allTools are the tools the kit offers from the assembly: the
+// extensions' in order, then those of the unclaimed sets.
+func (a *assembly) allTools() []agenttool.Tool {
+	return append(slices.Clone(a.tools), a.unclaimed...)
 }
 
 // bind gives the assembly the session's kit, and checks what the
