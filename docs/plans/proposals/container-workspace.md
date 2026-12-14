@@ -228,7 +228,7 @@ in the root module.
     shared docker host.
 - `Run(ctx, RunConfig)` runs a one-shot container with the same
   hardening and the same network choices, for work that is not the
-  workspace's: bringing branches back, a fetch.
+  workspace's: a fetch, and a return's pack command after a crash.
 
 ### Tests
 
@@ -262,24 +262,27 @@ locks and `Sweep`, and the `Connect` path.
   - It is rebuilt on the `container.Config` dax passed to `New`. That
     is dax's own statement about its own `docker run`, and it no longer
     depends on the relay.
-  - A container made on another host gets no `box.confine`. RFC §13
-    forbids relaxing policy on a workspace's own word, and this session
-    did not make it.
+  - A container made on another host gets `box.confine` only from the
+    maker offering `dax box host` serves over the person's ssh
+    (open question 3). RFC §13 forbids relaxing policy on a workspace's
+    own word.
 - **Calling `checkout`.** dax keeps the `box.files` config, the
   checkouts allow list and the messages. The work itself is
   agentworkspace's `checkout` module with its docker backend. It makes
   the clones and hands their directories and its overlay volumes to
   `Config.Mounts`. Its return moves the work only as packs
   (workspace-offering.md, "Isolation"):
-  1. Close the offering's stdin and wait. The agent's processes are
-     now gone, so refs cannot move.
-  2. Run the pack command through `ExecArgv`. It commits what is left,
-     worktrees under `/tmp` or home included, and streams one bundle
-     per repository to its output.
+  1. Close the offering's stdin and wait for it to exit.
+  2. Run the pack command through `ExecArgv`. It first ends every other
+     process in the box, since a detached one outlives the offering.
+     Then it commits what is left, worktrees under `/tmp` or home
+     included, and streams one bundle per repository to its output.
+     The host saves each as it arrives.
   3. `Close`, which removes the container.
-  4. On the host, verify each bundle and fetch it into the person's
-     repository with every object checked, under branch names the host
-     chooses. Host git never opens a clone.
+  4. On the host, take each repository's identity from the manifest,
+     verify each bundle and fetch it into the person's repository with
+     every object checked, under branch names the host chooses. Host
+     git never opens a clone.
   5. Remove the volumes.
 
   Today's order (`finish.go:97-145`) is the same, except that the
@@ -292,13 +295,14 @@ locks and `Sweep`, and the `Connect` path.
   - It sweeps its own state directories at start, whether or not a
     container still exists (`daemon.go:977-1028` today).
   - If the crashed session's container is still running, recovery
-    starts at step 1. Otherwise the same pack command runs in a
-    `container.Run` with no network over the volumes, and recovery goes
-    on at step 4.
+    starts at step 2. If it is gone, the bundles already saved are
+    used. Otherwise the same pack command runs in a `container.Run`
+    with no network over the volumes, and recovery goes on at step 4;
+    worktrees under `/tmp` are then lost, and the return says so.
   - A failed step leaves the manifest for the next sweep.
 
   `container.Sweep` is then only the container's half. The `recover`
-  dax passes it calls `checkout` for steps 1 to 3.
+  dax passes it calls `checkout` for steps 1 and 2.
 - **Applying ecosystems to its boxes.** The contract and its entries
   live in agentworkspace's `ecosystem` package, which gives a language
   what it needs in an isolated place, whatever the kind of place
@@ -328,6 +332,7 @@ confirm.
 | `dax box status`, `dax box down` | keep: thin commands over `container.List` and `Remove`, for leftover boxes |
 | `dax box pull` (bundle the box host checkout's HEAD into your repository, `box.go:1343-1400`) | keep, through `dax box host`: the pack command run on that host, its bundle streamed to you and fetched with every object checked |
 | MCP units in containers | move: a unit is a per-session container, and its server runs as stdio MCP through `ExecArgv`, with no `ServerProvider`. Secrets go in `EnvFile`. Redaction of what a unit returns, and the admin unit rules, stay dax's. |
+| `box.files: rw` (the person's project and real `.git` mounted read-write) | for the user (workspace-offering.md, open 2): recommended kept only with the guard holding `.git` and hooks read-only |
 | admin limits on boxes (CPU, memory, images), `box.tighten`, host profiles | keep: dax checks them before `New` |
 | one-project forced commands on the box host | keep: with `dax box host` over ssh (open question 3), the ssh forced command pins it to one project, as today |
 | box host over ssh, no listener on the far side | open question 3 |
@@ -340,8 +345,10 @@ The estimate for dax's box code after the move:
   with its docker backend;
 - `box_fetch` and ecosystems hold about 5,560 non-test lines on #283,
   of which about 2,500 are generic and move to agentworkspace's
-  `ecosystem` and `fetch` (workspace-offering.md). The box-specific
-  2,170 and the harness's 890 stay, less the daemon's fetch methods;
+  `ecosystem` and `fetch` (workspace-offering.md). Of the rest, the
+  box-specific 2,170 go mostly to `checkout`'s docker backend, dax's
+  maker config keeps its part, and the daemon's fetch methods go. The
+  harness's 890 stay in `ext/boxfetch`;
 - agentworkspace gains 3,500 to 4,500 lines for `container`, held to
   the workspace contract and its tables, and about 2,500 for
   `ecosystem` and `fetch`.
@@ -353,6 +360,10 @@ agentworkspace can use it.
 ## Stages
 
 0. **Fix main first.**
+   - First, main's box host checkouts: host git runs in a directory the
+     box writes. Main refuses `box.checkout` until clone mode
+     (workspace-offering.md, stage 0, which also asks the user about
+     main's unguarded local box).
    - Every box on main has a hole, `internet: off` included, because each
      gets an internal network (main `box.go:750, 822`) whose gateway
      reaches host services.
@@ -363,21 +374,26 @@ agentworkspace can use it.
 1. **agentworkspace `container` and `checkout`, and their releases.**
    - `ecosystem` and the `fetch` it relies on are already released, with
      the place statement (workspace-offering.md, stage 2). `container.Run`
-     becomes `fetch`'s first real runner here, through an adapter in dax.
+     becomes `fetch`'s first real runner here, through an adapter in
+     `checkout`'s docker package.
    - What dax needs: `New`, `Close`, `Mounts`, `Tmpfs`, `Env`/`ImageEnv`,
      `Limits`, both networks with the sidecar and `ServeProxy`, the
      locks, `Sweep` and `Run`.
    - `ExecArgv`, which dax's executor client runs to start the offering
-     and to commit worktrees at finish. There is no `Starter` and no
-     signal helper.
-   - `checkout`, a module of its own, released after the root in its own step (`make release-checkout`, as agenteval's `release-command`): the
-     walk, clones, return, manifest, lock and sweep, with its docker
-     backend.
+     and `checkout` runs for its pack command at the end. There is no
+     `Starter` and no signal helper.
+   - `checkout`, a module of its own, its tag pushed from the root's
+     commit in a second push: the walk, clones, return, manifest, lock
+     and sweep, with its docker backend, which implements the root's
+     new `Maker` interface (workspace-offering.md, "All of it as
+     MCP").
    - The full primitive `Workspace` (the link code into `internal/`,
      `Serve` and its supervisor, `Connect`, `Servers`, and the tables on
      runc, runsc and Kata) comes after stage 2. It is not on dax's path.
 2. **dax process boxes on it.**
-   - A session with a box makes a `container.Container`, runs the
+   - A session with a box drives the maker offering in process, which
+     `checkout`'s docker package implements. It makes a
+     `container.Container`, runs the
      workspace offering in it through `ExecArgv`, and finishes through
      `checkout`.
    - `box.confine` is rebuilt on the `Config`.
@@ -415,9 +431,11 @@ into stages 0 to 2.
 3. **The remote docker host.** The session reaches the offering the same
    way there, over ssh stdio with no listener. What is open is who makes
    the container on that host and keeps its checkouts.
-   - A small far-side command, `dax box host`, built on `container`. It
-     makes the container, runs the offering in it, and pipes the stdio
-     back. It is today's relay without the tools.
+   - A small far-side command, `dax box host`, built on `container`
+     and `checkout`. It serves the maker offering over ssh stdio. Under
+     the person's forced command it dispatches on
+     `SSH_ORIGINAL_COMMAND`: `maker`, or `attach <id>`, which pipes that
+     place's workspace offering.
    - Or keep today's box host for that case alone, on the daemon and
      relay, until a user asks for it.
 

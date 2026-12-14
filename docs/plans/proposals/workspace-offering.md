@@ -1,8 +1,9 @@
 # A workspace is a tool offering
 
 Repositories:
-- a new `workspace-toolbundle`: the standard workspace tools, and the
-  server and client that offer them;
+- a new `workspace-toolbundle`: the standard workspace tools, the
+  server and client that offer them, and the maker offering's MCP
+  mapping;
 - agentworkspace: places of every kind (a local directory, a served
   workspace, a container), and parts that serve any of them, such as
   languages as config and fetching dependencies for a place with no
@@ -16,8 +17,9 @@ container-workspace.md, which becomes the detailed design of one stage.
 
 ## The model
 
-An agent's tools fall into four kinds, and MCP can serve either of the
-first two:
+An agent's tools fall into four kinds. MCP can serve either of the
+first two, and the maker offering serves the fourth ("All of it as
+MCP"):
 
 | Kind | Runs in | In dax today |
 |---|---|---|
@@ -25,7 +27,7 @@ first two:
 | Harness tools | the session | `task`, `fork`, `tasks`/`task_output`/`task_cancel`, `peer_*`, memory, `skill`, `skill_manage`, `tool_search`, `read_output`, `exit_plan_mode` |
 | AI tools | the provider, before the answer returns | provider-side search or code execution, recorded as items stamped with their issuer (openresponses v0.0.24) |
 | MCP | either | a server started in the workspace is a workspace offering (`in: workspace`, a box's units); one called independently is a harness tool (`in: host`, `url`) |
-| Maker operations | outside the place, by whoever made it | `box_fetch`, which fills a box's caches from the network the box does not have; the return of the work as packs at the end of a box, which is not a tool |
+| Maker operations | outside the place, by whoever made it | `box_fetch`, which fills a box's caches from the network the box does not have; the return of the work as packs at the end of a box, a tool the harness calls itself and never offers to the model |
 
 A **maker operation** changes the place from outside it. The model may
 be offered one as a harness tool, asked about like any other. It exists
@@ -463,7 +465,8 @@ on.
     returns the changed files and the staged caches, within bounds.
   - Where it runs is a `Runner` interface. `container.Run` with
     `Network: allow` and the egress sidecar is the first runner. Neither
-    package imports the other; dax adapts one to the other.
+    package imports the other; `checkout`'s docker package adapts one to
+    the other.
   - It reads the starting files through an `fs.FS`. Their content at the
     last commit comes from a function the caller passes, because only
     the caller knows where the commits are.
@@ -581,8 +584,9 @@ to the home directory the maker gives.
 
 Turning a location on the computer into what a place works on, and
 bringing the work back at the end, is the same job for every maker of
-an isolated place: a dax box, a remote host's `dax box host`, or a local
-isolated copy made of git worktrees with no container. It is not dax's
+an isolated place: a dax box, a remote host's `dax box host`, or
+another runtime such as a VM. Git worktrees with no container are not
+one: they share the person's `.git` config and hooks. It is not dax's
 business as a harness. It becomes its own module in agentworkspace
 (the user's direction), `github.com/ChristopherDavenport/agentworkspace/checkout`.
 
@@ -596,9 +600,10 @@ business as a harness. It becomes its own module in agentworkspace
   reason.
 - **Clone** each repository so the place has its own copy, with the
   start state carrying uncommitted changes. How the history gets in is
-  the backend's choice: on the same machine the person's objects are
-  shared read-only, which starts at once; a remote place is sent a
-  bundle, because nothing can be shared there.
+  the backend's choice. On the same machine the person's objects are
+  shared read-only, which starts at once. A remote host clones from the
+  repository's own remote and is sent a bundle of what that remote
+  lacks: unpushed commits and the uncommitted state.
 - **Carry** the ignored directories the plan names, such as build
   output and dependencies, as copies the place may write.
 - **Return** the work as packs (below), stored as branches in the
@@ -619,8 +624,8 @@ first backend is docker's, over `container`:
   links.
 
 It lives in the module as a package of its own, so the plan and the
-state machine import no backend. A backend for local worktrees, or for
-another runtime, is another package beside it.
+state machine import no backend. A backend for another runtime is
+another package beside it.
 
 #### Isolation: nothing a place makes runs outside it
 
@@ -635,24 +640,34 @@ other channel out of a place.
 **The work crosses as packs, and only as packs.** A git bundle is a
 pack and a list of refs. It carries objects, and no config, no hooks and
 no working tree.
-1. The offering is closed, which ends the agent's processes, so refs
-   stop moving.
-2. One command, run in the place, commits what is left and streams one
-   bundle per repository to its output. It runs with the place's git
-   and the agent's config, which is harmless there.
-3. The place is removed.
-4. The host verifies each bundle, fetches it into the person's own
-   repository with every object checked (`fetch.fsckObjects`, which also
-   refuses the `.gitmodules` path tricks), and stores the result under
-   branch names the host chooses. The place's ref names are labels
-   only. Bundle sizes are bounded.
+1. The offering's stdin is closed, and it exits.
+2. One command, run in the place, first ends every other process in
+   it. A detached process (`setsid`) outlives the offering, so only now
+   do refs stop moving. It then commits what is left, worktrees under
+   `/tmp` or home included, and streams one bundle per repository to
+   its output. It runs with the place's git and the agent's config,
+   which is harmless there.
+3. The host saves each bundle in its state directory as it arrives.
+   Then the place is removed.
+4. The host takes each repository's identity from its own manifest,
+   never from the stream. It verifies each bundle, fetches it into the
+   person's repository with every object checked (`fetch.fsckObjects`,
+   which also refuses the `.gitmodules` path tricks), and stores the
+   result under branch names it chooses. The place's ref names are
+   labels only. Bundle sizes are bounded.
 
-After a crash, the same command runs in a fresh confined run (for
-docker, `container.Run` with no network) over what the dead place left,
-so there is one code path. #283 already returns bundles, but from a
-second container over the volumes (`branchback.go:345-418`). That
-container is now only for recovery. `FetchBundle` gains the object
-check it lacks.
+After a crash:
+- if the place still runs, recovery starts at step 2, since there is
+  no offering's stdin left to close;
+- if it is gone, the bundles already saved are used;
+- otherwise the same command runs in a fresh confined run (for docker,
+  `container.Run` with no network) over what the dead place left. Its
+  worktrees under `/tmp` are then lost, and the return says so.
+
+#283 already returns bundles, but from a second container over the
+volumes (`branchback.go:345-418`); that container is now only for
+recovery. `FetchBack` already checks every object (`branchback.go:418`).
+`FetchBundle`, which `dax box pull` uses, gains the same check.
 
 **Host git never opens a repository a place could write.** It runs
 only over the person's repositories, which the place reaches read-only,
@@ -660,7 +675,9 @@ with the bundle as input. Every host git command also runs with
 `core.fsmonitor`, `core.hooksPath`, `core.sshCommand` and the pager
 turned off. A location is never mounted into a place read-write with
 its real `.git`, which is the hole in main's box host checkouts
-(stage 0).
+(stage 0). The one exception, for the user to decide, is `files: rw`
+with the guard holding `.git` and its hooks read-only, so the box edits
+the person's tree but cannot touch what git runs.
 
 **The other channels out of a place, held to the same rule:**
 - **Discards and memory worktrees** are read on the host as files,
@@ -703,13 +720,14 @@ manifest's docker fields with the backend's own record.
 
 **Release.** A nested module would be a fourth tag, and agentworkspace's
 `make release` refuses more than three at once (`Makefile:143-149`),
-because GitHub creates no events for a larger push. `checkout` imports
-the root module for its docker backend, so it is released in a second
-step after the root, as agenteval releases its command
-(`make release-command`, `agenteval/Makefile:193-195`): a
-`make release-checkout VERSION=...` that bumps its root requirement and
-pushes the `checkout/vX.Y.Z` tag alone. The limit stays. The root stays
-standard library only.
+because GitHub creates no events for a larger push. So `checkout`'s
+tag is pushed from the same commit as the root's, in a second push.
+`release-guard.sh:167` accepts a nested tag when the root tag names
+HEAD, so this passes unchanged. No second commit is needed: agenteval
+makes one for its command (`agenteval/Makefile:193-195`) because
+`go install` refuses `replace`, which a library does not meet.
+`checkout` joins the Makefile's module lists for build, test and lint.
+The limit stays, and the root stays standard library only.
 
 ### All of it as MCP: the maker offering and the automation
 
@@ -733,11 +751,14 @@ each side of its wall.
 
 **The automation is the harness calling maker tools at fixed points,**
 not the model choosing to:
-- at start, `sweep`, then `make`, whose result says how to reach the
-  place's workspace offering: an argv to run, locally or through the
-  same ssh channel;
-- then the harness connects to the workspace offering, as for any
-  place;
+- at start, `sweep`, then `make`, which returns a place id and the made
+  statement;
+- then the harness connects to the place's workspace offering, and
+  builds how it does so itself. For a local docker, it runs `ExecArgv`
+  from its own `container` value. For a remote host, it builds the ssh
+  command from the person's config and the place id. It never runs a
+  command line a maker returned, which would be a way to run something
+  on the host;
 - at the end, `return`, then removal;
 - at the next start after a crash, `sweep` finishes what was left.
 
@@ -760,21 +781,30 @@ never offered. Their effects are the session's, not the model's.
   configured, read before the workspace offering is reached.
 
 **Packs as resources.** A return's bundles are blob resources of the
-maker offering, read from an offset. This is the mechanism stage 0
-gives task output, so large bundles and resumed reads need nothing new.
-MCP has no upload, so the way in differs. A remote host clones from
-the repository's own remote, as `box.checkout` does today. The person's
-uncommitted state, which is small, goes in through a `make` argument
-taken in chunks by offset.
+maker offering, read from an offset. Stage 0's agenttool change makes
+that resource general: task output is its first user and a return's
+bundles its second. MCP has no upload, so the way in differs. A remote
+host clones from the repository's own remote, as `box.checkout` does
+today. What that remote lacks, unpushed commits and the uncommitted
+state, goes in as a bundle in a `make` argument, taken in chunks by
+offset.
+
+**`dax box host` under a forced command.** The person's ssh key pins it
+to one command, and it dispatches on `SSH_ORIGINAL_COMMAND`: `maker`
+serves the maker offering, `attach <id>` pipes that place's workspace
+offering, and nothing else runs.
 
 **Where it lives.** It follows the pattern `Workspace` already has:
 - the root module gains a `Maker` interface, standard library only:
   `Make`, `Fetch`, `Return`, `Discards`, `Status`, `Sweep`;
-- `mcpworkspace` maps it onto MCP both ways, server and client, as it
-  maps `Workspace`. It is released with the root and imports no
-  implementation;
+- `workspace-toolbundle` maps it onto MCP both ways, in `offer` and
+  `connect` beside the workspace offering. The maker's tools need
+  agenttool's tasks and facts, which `workspace-toolbundle` already
+  uses. `mcpworkspace` depends only on go-sdk, which has no tasks, and
+  carries custom methods, never tools, so the mapping cannot go there;
 - `checkout`'s docker package implements it, composing `container`,
-  `checkout`, `fetch` and `ecosystem`.
+  `checkout`, `fetch` and `ecosystem`, and adapting `container.Run` to
+  `fetch.Runner`.
 
 dax wires its config into that implementation and serves it in process.
 `dax box host` serves the same implementation over stdio. Any other
@@ -900,17 +930,33 @@ means the mechanism survives as it is; "moves" means it changes owner;
 
 0. **Fixes ahead of the move**, each a small PR:
    - **main's box host checkouts**, the first PR of the build (the
-     user's decision). A `box.checkout` directory is
-     mounted into the box read-write with no guard by default
-     (`box.go:826-828`, `host.go:428, 675`). At each session start,
-     `SyncCheckout` runs host git in it, outside any container: status,
-     fetch, merge (`internal/box/checkout.go:297-391`). Its runner turns
-     off neither `core.fsmonitor` nor hooks. So a program in one
-     session's box can plant a command that runs as the box host's user
-     at the next start. The fix turns those keys off for every host git
-     command, and refuses an unguarded read-write checkout. On #283 the
-     default process box clones and is not affected, but `files: rw`
-     and kept boxes are;
+     user's decision).
+     - The hole: a `box.checkout` directory is the workspace box's
+       project, mounted read-write (`internal/box/box.go:751`,
+       `host.go:428, 675`), with the guard off by default
+       (`host.go:242`). At each session start, `SyncCheckout` runs host
+       git in it, outside any container: status, fetch, merge
+       (`internal/box/checkout.go:274-391`). So a program in one
+       session's box can plant a command that runs as the box host's
+       user at the next start.
+     - Turning keys off does not close it. `core.fsmonitor` and hooks
+       are only two of them: `filter.*`, `credential.helper` and
+       `remote.*.uploadpack` run programs from `.git/config` too. A
+       guard keeps whatever a past session planted, and computing it
+       runs host git over it (`guard.go:149, 185`). Guarding `.git`
+       also breaks the feature: the agent cannot commit, and `dax box
+       pull` is refused (`box.go:614`).
+     - The fix: no host git in a directory a box has mounted writable.
+       Until checkouts come back in clone mode through `dax box host`
+       (stage 4), main refuses `box.checkout`. The release note says to
+       delete existing checkouts and clone them again, since their
+       config may hold a planted command. The session history holds no
+       box config, so no real use is lost;
+   - **main's local box**, for the user to decide. Its default is
+     `files: rw` with the real `.git` and no guard (`host.go:428`), so
+     a box can plant config that host git runs later: the person's own
+     `git status` at least. Recommended: the guard on by default, and
+     an unguarded read-write box refused;
    - main's box gateway (container-workspace.md, stage 0);
    - background tasks over the executor wire. The pinned agenttool
      already has the hooks: `mcpserver.AddTasks`, and `mcpclient`'s
@@ -934,6 +980,9 @@ means the mechanism survives as it is; "moves" means it changes owner;
        URI template it advertises, and marks which tasks keep output.
      - `mcpclient` reads it as the handle's `TaskOutput`.
      - It stays within standard MCP: a resource, not a new method.
+     - The blob-from-an-offset resource is general, not tied to tasks.
+       Task output is its first user, and the maker offering's bundles
+       are its second.
      - If MCP gains a streaming channel (issue #2932), agenttool moves
        to it.
      - dax bumps to it, and `task_output` works the same wherever you
@@ -967,9 +1016,10 @@ means the mechanism survives as it is; "moves" means it changes owner;
      `ecosystemtest` run on real containers for the four shipped
      languages;
    - agentworkspace, a new module: `checkout`, with its docker backend
-     over `container`, released after the root in its own step (`make release-checkout`);
-   - the `Maker` interface in the root and its MCP mapping in
-     `mcpworkspace`, released with the root; `checkout`'s docker
+     over `container`, its tag pushed from the root's commit in a second
+     push;
+   - the `Maker` interface in the root; its MCP mapping in
+     `workspace-toolbundle`'s `offer` and `connect`; `checkout`'s docker
      package implements it;
    - dax's process boxes on them, driven through the maker offering in
      process by the harness's automation, `box_fetch` over `fetch` with its
@@ -992,7 +1042,7 @@ Cleanups found on the way, done in stage 1:
   line 122 has the same error.
 - mcp-placement.md has no status line, although it is built.
 
-## Open questions
+## Decisions and open questions
 
 Decided by the user:
 - a new repository;
@@ -1026,4 +1076,11 @@ Decided by the user:
   first PR of stage 0;
 - turning a location into a place, and bringing the work back, is
   agentworkspace's `checkout`, a module of its own, not dax's.
+
+Open, for the user (round 8 of the review):
+1. **Main's local box** defaults to `files: rw` with the real `.git` and
+   no guard. Recommended for stage 0: the guard on by default, and an
+   unguarded read-write box refused.
+2. **`files: rw` after the move.** Recommended: kept only with the
+   guard, as above. Without it, clone mode is the only mode.
 
