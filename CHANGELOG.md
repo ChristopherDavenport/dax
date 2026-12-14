@@ -5,6 +5,13 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: a box's and an MCP unit's internal network has no gateway
+  address on the box host's machine (`gateway_mode_ipv4=isolated`,
+  Docker 28 or newer), so nothing on it reaches a service the machine
+  listens on at all its addresses; before, one could.
+
 ## v0.0.75 - 2026-12-13
 
 - Dependencies: agentconsole v0.0.39. A long session no longer slows

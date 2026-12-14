@@ -401,6 +401,9 @@ func TestEnsure(t *testing.T) {
 				if verb(call) == "network create" && !slices.Contains(call, "--internal") {
 					t.Errorf("the box's network is not internal: %q", call)
 				}
+				if verb(call) == "network create" && !slices.Contains(call, isolatedGateway) {
+					t.Errorf("the box's network has a gateway on this machine: %q", call)
+				}
 			}
 			if tc.ip != "" {
 				if run := strings.Join(f.call("run"), " "); !strings.Contains(run, "HTTPS_PROXY=http://"+tc.ip+":3128") {

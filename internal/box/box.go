@@ -918,8 +918,19 @@ func (c *Client) egressNetwork(ctx context.Context) error {
 	return nil
 }
 
+// isolatedGateway is the bridge option that gives an internal network no
+// gateway address on this machine. An internal network otherwise keeps one,
+// and a container on it reaches every service this machine listens on at
+// all its addresses through it, verified under runsc and runc with Docker
+// 29: a box or an MCP unit running a registry's code could talk to a
+// development server or a database here. It needs Docker 28 or newer.
+const isolatedGateway = "com.docker.network.bridge.gateway_mode_ipv4=isolated"
+
 // boxNetwork makes box name's internal network, unless it is there, and
-// gives the address its sidecar has on it. docker gives a fixed address
+// gives the address its sidecar has on it. The network's bridge has no
+// address on this machine (isolatedGateway), so nothing on it reaches this
+// machine's own services; its containers reach each other, and the sidecar
+// the internet through the egress network. docker gives a fixed address
 // only on a network made with a subnet, so the network is made once to
 // learn a subnet docker has free, and again with it.
 func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
@@ -928,7 +939,7 @@ func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
 	}
 	nw := NetworkName(name)
 	labels := []string{"--label", Label + "=1", "--label", labelOwner + "=" + name}
-	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal"}, labels...), nw)...); err != nil {
+	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "-o", isolatedGateway}, labels...), nw)...); err != nil {
 		return "", fmt.Errorf("box %s: network: %w", name, err)
 	}
 	subnet, err := c.subnet(ctx, nw)
@@ -938,7 +949,7 @@ func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("box %s: network: %w", name, err)
 	}
-	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "--subnet", subnet.String()}, labels...), nw)...); err != nil {
+	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "-o", isolatedGateway, "--subnet", subnet.String()}, labels...), nw)...); err != nil {
 		return "", fmt.Errorf("box %s: network: %w", name, err)
 	}
 	return sidecarIP(subnet)
