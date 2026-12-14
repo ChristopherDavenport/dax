@@ -890,8 +890,12 @@ user's. The session's workspace is then a view of the executor's:
 its root and descriptor, nothing to write with, and a command run in the
 executor where its workspace is (`Remote.Exec`, over the process methods,
 with the start capability's bounds), which the harness's own git reads use
-(snapshots, the status line's git, checkout following) and which a server
-without the process methods refuses, leaving those reads off; and its files,
+(snapshots, the status line's git, checkout following) and the person's `!`
+command line (`RunUserCommand`), which a server without the process methods
+refuses, leaving those reads off; a command with no Stream keeps at most
+16 MiB of output (the rest is cut, `ErrCutShort`), and every such request
+ends 5 seconds after its context does, so a hung executor cannot hold it;
+and its files,
 read-only, which the executor serves as MCP resources under
 `agentworkspace:///{op}{?path}` (stat, lstat, readdir, readlink, read;
 agentworkspace's `mcpworkspace`, `ServeFiles` and `NewFS`) through its

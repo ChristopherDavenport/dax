@@ -14,10 +14,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sync"
 
+	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentsession"
 
 	"github.com/ChristopherDavenport/dax/tool"
@@ -82,7 +84,9 @@ func (s *Session) checkoutSay(key, format string, args ...any) {
 		return
 	}
 	c.said[key] = true
-	s.opts.log(format, args...)
+	// The box's git stderr is in some of these: a hostile box's text is
+	// cleaned before it reaches a terminal that prints the log.
+	s.opts.log("%s", view.Clean(fmt.Sprintf(format, args...)))
 }
 
 // readCheckouts reads the checkouts the next env entry lists, the ones

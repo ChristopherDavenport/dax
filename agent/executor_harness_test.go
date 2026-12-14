@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -155,6 +157,89 @@ func TestTheHarnessGitReadsTheServedWorkspace(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { tc.check(t) })
+	}
+}
+
+// The person's `!` command line runs where the tools act, behind an
+// executor: in the served directory, and with the output and the status
+// its own command gave, as a local one's do.
+func TestAUserCommandRunsWhereTheToolsAct(t *testing.T) {
+	ctx := context.Background()
+	served := t.TempDir()
+	top, err := filepath.EvalSymlinks(served)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := harnessSession(t, harnessExecutor(t, served, nil))
+	cases := []struct {
+		name   string
+		line   string
+		output string
+		status int
+	}{
+		{"its output and status", "echo from-the-served-box; exit 3", "from-the-served-box", 3},
+		{"the directory it runs in", "pwd", top, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := s.RunUserCommand(ctx, tc.line)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(c.Output); got != tc.output || c.ExitCode != tc.status {
+				t.Errorf("output %q, status %d; want %q, status %d", got, c.ExitCode, tc.output, tc.status)
+			}
+		})
+	}
+	if _, err := s.RunUserCommand(ctx, "touch made-by-the-person"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(served, "made-by-the-person")); err != nil {
+		t.Errorf("the command did not run in the served directory: %v", err)
+	}
+}
+
+// A served repository's own config that runs a program (a clean filter,
+// an fsmonitor) is handled over the wire as it is locally: a filter makes
+// each git read say which key withheld it (Withheld), and an fsmonitor is
+// neutralised by the environment the commands run in, so no read says so;
+// in both the program never runs.
+func TestTheHarnessGitWithholdsARepositoryConfigThatRunsAProgramOverTheWire(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name       string
+		key, value string
+		attributes bool
+		// withheld is the key each read says withheld it, "" for none.
+		withheld string
+	}{
+		{"a clean filter the repository sets", "filter.x.clean", "touch %s; cat", true, "filter.x.clean"},
+		{"an fsmonitor the repository sets", "core.fsmonitor", "touch %s; echo", false, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			served := t.TempDir()
+			serveRepo(t, served, "served")
+			mark := filepath.Join(t.TempDir(), "ran")
+			harnessGit(t, served, "config", tc.key, fmt.Sprintf(tc.value, mark))
+			if tc.attributes {
+				write(t, filepath.Join(served, ".gitattributes"), "*.txt filter=x\n")
+			}
+			s := harnessSession(t, harnessExecutor(t, served, nil))
+			// Withheld reads "key (set in .git/config)", so it is matched by prefix.
+			if g, err := s.Git(ctx); err != nil || !g.Repo || !strings.HasPrefix(g.Withheld, tc.withheld) || (tc.withheld == "" && g.Withheld != "") {
+				t.Errorf("git %+v, err %v; want withheld %q", g, err, tc.withheld)
+			}
+			if c, err := tool.GitDiff(ctx, s.files, "", 1<<20); err != nil || !c.Repo || !strings.HasPrefix(c.Withheld, tc.withheld) || (tc.withheld == "" && c.Withheld != "") || (tc.withheld != "" && c.Data != nil) {
+				t.Errorf("change %+v, err %v; want withheld %q", c, err, tc.withheld)
+			}
+			if c, err := tool.ReadCheckout(ctx, s.files, "."); err != nil || !strings.HasPrefix(c.Withheld, tc.withheld) || (tc.withheld == "" && c.Withheld != "") {
+				t.Errorf("checkout %+v, err %v; want withheld %q", c, err, tc.withheld)
+			}
+			if _, err := os.Stat(mark); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the repository's program ran: %v", err)
+			}
+		})
 	}
 }
 

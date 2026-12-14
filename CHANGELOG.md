@@ -11,6 +11,11 @@ versions may break flags and the config file.
   (the run snapshots, the status line's git and checkout following) run
   where the tools act, through the executor connection, where they used
   to fail. A server without the process extension still leaves them off.
+- Fixed: the person's `!command` line now runs in the box or under
+  `--executor`, where the line failed before; it runs in the served
+  directory and reports the output and status its command gave.
+- Fixed: a checkout problem's text, which can carry a box's git stderr,
+  is cleaned of terminal escape sequences before the log prints it.
 
 ## v0.0.75 - 2026-12-13
 

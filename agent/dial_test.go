@@ -849,7 +849,7 @@ exec "$0"`
 // The view of the executor's workspace writes and removes nothing here
 // or in the executor; its Exec and its processes run in the executor, at
 // its root. Its files are the executor's, read-only.
-func TestTheExecutorsViewOnlyReadsAndStarts(t *testing.T) {
+func TestTheExecutorsViewReadsStartsAndRunsCommands(t *testing.T) {
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	write(t, filepath.Join(box.dir, "AGENTS.md"), "remote\n")
