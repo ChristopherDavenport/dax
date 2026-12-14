@@ -1098,18 +1098,19 @@ means the mechanism survives as it is; "moves" means it changes owner;
      - One host git call remains: the guard's own computation runs
        `git submodule status --recursive` and `git config` in the
        project (`internal/box/box.go:399`, `guard.go:149, 185`), today
-       under `box.confine: workspace` and at every start if the guard
-       becomes the default. Those calls run with `core.fsmonitor`,
+       under `box.confine: workspace` and at every start now that the guard
+       is the default. Those calls run with `core.fsmonitor`,
        hooks and filters turned off.
      - The release note says to delete existing checkouts and clone
        them again, and to check `.git/config` and hooks in any project
        that was boxed, since either may hold a planted command. The
        session history holds no box config, so no real use is lost;
-   - **main's local box**, for the user to decide. Its default is
+   - **main's local box** (the user's decision: constrained by default,
+     with the option of full access as today). Its default is
      `files: rw` with the real `.git`, guarded only under
      `box.confine: workspace` (`host.go:428`, `config.go:2032`). So a
      box can plant config that host git runs later: the person's own
-     `git status` at least. Recommended: the guard on by default. A
+     `git status` at least. The guard is therefore on by default. A
      guarded box cannot commit (`internal/box/box.go:414`), and the
      user wants commits possible, so an explicit opt-out, in the user's
      config only, keeps them and starts with a warning that names the
@@ -1247,15 +1248,12 @@ Decided by the user:
   isolated one; rw mode is an explicit per-project choice that says at
   start it is not isolated.
 
-Open, for the user:
-1. **Main's local box in stage 0.** It defaults to `files: rw` with the
-   real `.git`, guarded only under `box.confine: workspace`. The guard
-   forbids commits, which the user wants possible. Recommended: the
-   guard on by default, with an explicit opt-out, in the user's config
-   only, since a project config may only tighten, that keeps commits in
-   the box and starts with a warning naming the risk. A project that is
-   not a repository, such as a folder of sibling repositories, cannot
-   be guarded, so it gets the same warning. Stage 3's clone mode then
-   gives commits with isolation, and its rw mode gives them without
-   this hole.
+- main's local box in stage 0 is constrained by default, with the
+  option of full access as today: the guard is on unless the user's own
+  config opts out (a project config may only tighten), and the opt-out
+  keeps commits in the box and starts with a warning naming the risk. A
+  project that is not a repository, such as a folder of sibling
+  repositories, cannot be guarded, so it gets the same warning. Stage
+  3's clone mode then gives commits with isolation.
 
+Nothing is open for the user.
