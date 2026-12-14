@@ -12,6 +12,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/ChristopherDavenport/agenttool"
@@ -35,6 +36,25 @@ func unclaimedPrefix(set string) string {
 // tool is offered under, when no extension of the session claims the set.
 func unclaimedName(set, tool string) string {
 	return unclaimedPrefix(set) + "__" + tool
+}
+
+// unclaimedNameRule is what an unclaimed tool's name, its set's prefix
+// included, must be. A tool named `*` would make "yes, always" save an
+// allow glob, which the policy refuses over these names, so no later
+// session would start; a long or dotted name breaks a provider's limit.
+const unclaimedNameRule = "a tool's name must be 1 to 64 letters, digits, _ or -, its set's prefix included"
+
+var unclaimedNameRE = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+// checkUnclaimedName refuses the executor's name tool of set, when it is
+// offered under its prefix and the result breaks unclaimedNameRule. An
+// empty tool name is refused too: its prefixed name is the prefix and
+// `__`, which the rule's characters take.
+func checkUnclaimedName(set, tool string) error {
+	if tool != "" && unclaimedNameRE.MatchString(unclaimedName(set, tool)) {
+		return nil
+	}
+	return fmt.Errorf("set %s: tool %q: %s", set, tool, unclaimedNameRule)
 }
 
 // renaming is the executor as the session binds it. Its tools of a set
@@ -71,6 +91,9 @@ func (r *renaming) Tools(ctx context.Context) ([]connect.Tool, error) {
 		out[i] = t
 		if r.claimed[t.Set] {
 			continue
+		}
+		if err := checkUnclaimedName(t.Set, t.Name()); err != nil {
+			return nil, err
 		}
 		name := unclaimedName(t.Set, t.Name())
 		d := *t.Definition

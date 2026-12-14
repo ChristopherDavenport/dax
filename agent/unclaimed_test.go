@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -184,5 +185,58 @@ func TestTwoUnclaimedToolsWithOnePrefixedNameRefuseStart(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "a_b__x__y") {
 		t.Errorf("err = %v, want it to name a_b__x__y", err)
+	}
+}
+
+// namedSet is the set acme/names, one tool named tool, which answers
+// "tool ran".
+func namedSet(tool string) toolset.Builder {
+	return func(toolset.Env) (toolset.Set, error) {
+		return toolset.Set{ID: "acme/names", Version: "1", Tools: []agenttool.Tool{fn(tool, nil)}}, nil
+	}
+}
+
+// An unclaimed tool's name, its set's prefix included, is checked where
+// it is offered: a session whose tool would take a name the policy or a
+// provider cannot take does not start, and the error names the set, the
+// executor's name and the rule. A name of 64 characters is taken.
+func TestAnUnclaimedToolsNameIsCheckedBeforeItIsOffered(t *testing.T) {
+	prefix := unclaimedName("acme/names", "")
+	for _, tc := range []struct {
+		name string
+		tool string
+		ok   bool
+	}{
+		{"a star", "*", false},
+		{"a dotted name", "a.b", false},
+		{"65 characters with the prefix", strings.Repeat("x", 65-len(prefix)), false},
+		{"64 characters with the prefix", strings.Repeat("x", 64-len(prefix)), true},
+		{"an empty name", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := options(t, &scripted{})
+			x, err := connect.InProcess(toolset.Env{Workspace: localWorkspace(t, o.Dir)}, toolset.Standard(), namedSet(tc.tool))
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.executor = x
+			s, err := New(context.Background(), o)
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("the session did not start: %v", err)
+				}
+				s.Close()
+				return
+			}
+			if err == nil {
+				s.Close()
+				t.Fatal("the session started with a tool whose name is refused")
+			}
+			for _, want := range []string{"acme/names", fmt.Sprintf("%q", tc.tool), unclaimedNameRule} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("err = %v, want it to name %q", err, want)
+				}
+			}
+		})
 	}
 }
