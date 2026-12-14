@@ -16,8 +16,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
 
 // boxHostAnswer is the client's end of a connection to an executor, with the
@@ -48,7 +49,7 @@ func (c boxHostConn) Read(ctx context.Context) (jsonrpc.Message, error) {
 		if json.Unmarshal(r.Result, &res) == nil {
 			if caps, ok := res["capabilities"].(map[string]any); ok {
 				if exp, ok := caps["experimental"].(map[string]any); ok {
-					if x, ok := exp[executor.CapabilityKey].(map[string]any); ok {
+					if x, ok := exp[handshake.Key].(map[string]any); ok {
 						var box any
 						json.Unmarshal(c.box, &box)
 						x["box"] = box
@@ -122,7 +123,7 @@ func confineSessionWith(t *testing.T, raw string, mode string, edit func(*policy
 	if raw != "" {
 		tr = boxHostAnswer{Transport: ct, box: json.RawMessage(raw)}
 	}
-	ex, err := connectExecutor(ctx, dialOnce(tr), executor.ConnectOptions{Name: "dax", Version: "test"})
+	ex, err := connectExecutor(ctx, dialOnce(tr), connect.ConnectOptions{Name: "dax", Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

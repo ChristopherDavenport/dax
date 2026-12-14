@@ -23,8 +23,8 @@ import (
 
 	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
 
 // boxConfineOf is the session's box.confine, ConfineOff without a box:
@@ -397,7 +397,7 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 		}
 		return boxAdmin(ctx, c, proj, method, params)
 	}
-	return box.Relay(ctx, in, out, executor.CapabilityKey, func(ctx context.Context, req box.Request) (box.Hosted, error) {
+	return box.Relay(ctx, in, out, handshake.Key, func(ctx context.Context, req box.Request) (box.Hosted, error) {
 		if refused != nil {
 			return box.Hosted{}, refused
 		}

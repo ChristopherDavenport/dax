@@ -18,9 +18,9 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
 var whereRE = regexp.MustCompile(`dir=\[([^\]]*)\] pid=\[(\d+)\]`)
@@ -175,8 +175,8 @@ func oldBox(t *testing.T) *Executor {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ws.Close() })
-	srv, err := executor.NewServer(executor.ServeOptions{Name: "dax", Version: "old", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "old", Root: "/work"}},
-		codingWith(acme()), extension.ToolEnv{Workspace: struct{ workspace.Workspace }{ws}, Files: tool.NewFiles(ws)})
+	srv, err := serveOver(offer.ServeOptions{Name: "dax", Version: "old", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "old", Root: "/work"}},
+		codingWith(acme()), struct{ workspace.Workspace }{ws}, ws)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func oldBox(t *testing.T) *Executor {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ss.Close() })
-	ex, err := connectExecutor(ctx, dialOnce(ct), executor.ConnectOptions{Name: "dax", Version: "test"})
+	ex, err := connectExecutor(ctx, dialOnce(ct), connect.ConnectOptions{Name: "dax", Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

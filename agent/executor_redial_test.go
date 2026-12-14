@@ -14,7 +14,7 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 
-	"github.com/ChristopherDavenport/dax/internal/executor"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 )
 
 // DialExecutor's command is started again when the process it started
@@ -37,7 +37,7 @@ func TestAKilledExecutorIsStartedAgain(t *testing.T) {
 	// pid is the executor's process, the parent of bash's.
 	pid := func() int {
 		t.Helper()
-		res, err := ex.r.Call(ctx, executor.Call{Tool: "bash", Call: agenttool.Call{ID: "b", Args: json.RawMessage(`{"command":"echo $PPID"}`)}})
+		res, err := ex.r.Call(ctx, connect.Call{Tool: "bash", Call: agenttool.Call{ID: "b", Args: json.RawMessage(`{"command":"echo $PPID"}`)}})
 		if err != nil {
 			t.Fatal(err)
 		}

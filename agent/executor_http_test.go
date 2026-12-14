@@ -14,8 +14,9 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
 // DialExecutorURL reaches `dax execute --listen` over HTTP and checks it
@@ -27,7 +28,7 @@ func TestDialExecutorURL(t *testing.T) {
 	b := newRemoteBox(t)
 	os.WriteFile(filepath.Join(b.dir, "notes.txt"), []byte("notes\n"), 0o644)
 	done := make(chan struct{})
-	ts := httptest.NewServer(executor.Handler(b.srv, done))
+	ts := httptest.NewServer(offer.Handler(b.srv, done))
 	t.Cleanup(func() {
 		close(done)
 		ts.CloseClientConnections()
@@ -79,7 +80,7 @@ func TestTheExecutorsToolsReadTheSessionsLimit(t *testing.T) {
 			const size = 3 << 20 // a multiple of the line's 64 bytes
 			os.WriteFile(filepath.Join(b.dir, "big.txt"), []byte(strings.Repeat(strings.Repeat("x", 63)+"\n", size/64)), 0o644)
 			done := make(chan struct{})
-			ts := httptest.NewServer(executor.Handler(b.srv, done))
+			ts := httptest.NewServer(offer.Handler(b.srv, done))
 			t.Cleanup(func() {
 				close(done)
 				ts.CloseClientConnections()
@@ -90,7 +91,7 @@ func TestTheExecutorsToolsReadTheSessionsLimit(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer ex.Close()
-			res, err := ex.r.Call(ctx, executor.Call{Tool: "read", Call: agenttool.Call{Args: json.RawMessage(`{"path":"big.txt"}`)}})
+			res, err := ex.r.Call(ctx, connect.Call{Tool: "read", Call: agenttool.Call{Args: json.RawMessage(`{"path":"big.txt"}`)}})
 			if err != nil {
 				t.Fatal(err)
 			}

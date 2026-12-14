@@ -16,9 +16,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/internal/render"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
 
 // Executor is `dax execute` running elsewhere, connected: the
@@ -30,7 +31,7 @@ import (
 // can start its session against a sandbox as dax's command line does
 // with --executor. The caller closes it, after the session.
 type Executor struct {
-	r    *executor.Remote
+	r    *connect.Remote
 	view *executorView
 	// addr is the hash of the address it was reached by, which the
 	// session's header records (headerExecutor); empty when it was not
@@ -117,7 +118,7 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 		cmd.Stderr = render.CleanWriter(warnings{})
 		return &mcp.CommandTransport{Command: cmd}, nil
 	}
-	ex, err := connectExecutor(ctx, dial, executor.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes, Box: o.Box})
+	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes, Box: o.Box})
 	if err != nil {
 		return nil, err
 	}
@@ -132,13 +133,13 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 // sends no credential: whoever can reach the endpoint can run its
 // tools, which is why `dax execute` listens on loopback unless told
 // otherwise, and a tunnel (ssh -L) reaches it from elsewhere. The
-// client pings it every executor.KeepAlive so an idle session stays
+// client pings it every connect.KeepAlive so an idle session stays
 // open. When the connection is lost (the server restarted or closed
 // the session, the tunnel dropped), the next request connects again,
 // as DialExecutor's does.
 func DialExecutorURL(ctx context.Context, endpoint string, o ExecutorOptions) (*Executor, error) {
-	dial := func(context.Context) (mcp.Transport, error) { return executor.HTTPTransport(endpoint), nil }
-	ex, err := connectExecutor(ctx, dial, executor.ConnectOptions{Name: o.Name, Version: o.Version, KeepAlive: executor.KeepAlive, MaxReadBytes: o.MaxReadBytes, Box: o.Box})
+	dial := func(context.Context) (mcp.Transport, error) { return connect.HTTPTransport(endpoint), nil }
+	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{Name: o.Name, Version: o.Version, KeepAlive: connect.KeepAlive, MaxReadBytes: o.MaxReadBytes, Box: o.Box})
 	if err != nil {
 		return nil, err
 	}
@@ -170,9 +171,9 @@ func launcherEnv(base []string, o ExecutorOptions) ([]string, error) {
 // connectExecutor connects to an executor over what dial makes, and
 // again when the connection is lost: a reconnection, and an executor
 // refused on one, are dax's warnings.
-func connectExecutor(ctx context.Context, dial executor.Dialer, o executor.ConnectOptions) (*Executor, error) {
+func connectExecutor(ctx context.Context, dial connect.Dialer, o connect.ConnectOptions) (*Executor, error) {
 	o.Warn = func(line string) { fmt.Fprintf(warnings{}, "dax: %s\n", line) }
-	r, err := executor.Dial(ctx, dial, o)
+	r, err := connect.Dial(ctx, dial, o)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +262,7 @@ var errViewOnly = fmt.Errorf("the tools act in the executor, not through this vi
 type executorView struct {
 	d    workspace.Descriptor
 	fsys fs.FS
-	r    *executor.Remote
+	r    *connect.Remote
 }
 
 var (
@@ -283,7 +284,7 @@ func (v *executorView) WriteFile(context.Context, string, []byte, fs.FileMode) e
 func (v *executorView) Remove(context.Context, string) error { return errViewOnly }
 
 // Exec runs cmd in the executor's workspace, over the connection
-// (executor.Remote.Exec), at the start capability's bounds. An executor
+// (connect.Remote.Exec), at the start capability's bounds. An executor
 // without the process methods refuses it as unsupported, and nothing is
 // run on this machine in its place.
 func (v *executorView) Exec(ctx context.Context, cmd workspace.Command) (*workspace.Output, error) {
@@ -320,8 +321,8 @@ func (v *executorView) StartServer(ctx context.Context, name string, stderr io.W
 
 // keepOpen is an executor the session runs its tools through and does
 // not close: the caller's Executor, which reads a model response's
-// facts in one request (executor.Batcher).
-type keepOpen struct{ *executor.Remote }
+// facts in one request (connect.Batcher).
+type keepOpen struct{ *connect.Remote }
 
 func (keepOpen) Close() error { return nil }
 
@@ -329,9 +330,9 @@ func (keepOpen) Close() error { return nil }
 // its tools would be offered nowhere, and a session of a program built
 // with it would run without them unsaid.
 func (e *Executor) runs(exts []extension.Extension) error {
-	served := e.r.Extensions()
+	served := e.r.Sets()
 	for _, x := range exts {
-		if x.Tools != nil && !slices.Contains(served, x.Name) {
+		if x.Tools != nil && !slices.ContainsFunc(served, func(s handshake.SetID) bool { return s.ID == setID(x.Name) }) {
 			name, version := e.Server()
 			return fmt.Errorf("the executor (%s %s) does not run %s", name, version, x.Name)
 		}

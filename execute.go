@@ -22,8 +22,11 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
+	"github.com/ChristopherDavenport/workspace-mcp/offer"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
+
+	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
@@ -159,15 +162,22 @@ func runExecute(ctx context.Context, f *executeFlags, p program) error {
 	defer ws.Close()
 	ctx, stop := signal.NotifyContext(ctx, stopSignals...)
 	defer stop()
+	// The extensions' tools are the sets the server serves, its sessions'
+	// files one lock; the processes are served with them.
+	sets, err := agent.ServedSets(exts, tool.NewFiles(ws))
+	if err != nil {
+		return err
+	}
 	// The processes started for the session end at a signal before
 	// the session's close waits for the requests reading them.
-	srv, err := executor.NewServer(executor.ServeOptions{
+	srv, err := offer.NewServer(offer.ServeOptions{
 		Name: p.name, Version: p.version,
 		Descriptor:   workspace.Descriptor{Kind: f.kind, Ref: descRef, Host: f.host, Instance: f.instance, Root: ws.Root()},
 		Project:      f.project,
 		Done:         ctx.Done(),
 		MaxReadBytes: f.maxRead,
-	}, exts, extension.ToolEnv{Workspace: ws, Files: tool.NewFiles(ws)})
+		Processes:    true,
+	}, toolset.Env{Workspace: ws}, sets...)
 	if err != nil {
 		return err
 	}
@@ -233,8 +243,8 @@ func executeListen(addr string, insecure bool) (net.Listener, error) {
 // standard error where, which the user connects --executor to. srv's
 // processes end with ctx (ServeOptions.Done) before the server shuts
 // down.
-func serveExecute(ctx context.Context, ln net.Listener, srv *executor.Server, root string, insecure bool) error {
-	hs := &http.Server{Handler: executor.Handler(srv, ctx.Done()), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: serveIdle}
+func serveExecute(ctx context.Context, ln net.Listener, srv *offer.Server, root string, insecure bool) error {
+	hs := &http.Server{Handler: offer.Handler(srv, ctx.Done()), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: serveIdle}
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 	url := "http://" + servedHost(ln.Addr())

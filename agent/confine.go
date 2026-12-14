@@ -28,9 +28,9 @@ import (
 
 	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 )
 
 // codingExtension names the extension whose bash, write and edit the
@@ -96,7 +96,7 @@ func containedFiles(files string) bool {
 
 // confiner is the session's claim of confinement for its box's tools.
 type confiner struct {
-	set *executor.Set
+	set *connect.Set
 	// workspace is the label of the workspace's confinement, "" when its
 	// tools are not claimed.
 	workspace string
@@ -123,7 +123,7 @@ func childDecision(ctx context.Context, name string) context.Context {
 // bare ask would otherwise turn into an allow. offered are the servers
 // the box host offered and the session connected: a unit's tools are
 // claimed only when it is one of them.
-func newConfiner(mode string, raw json.RawMessage, set *executor.Set, project []string, aliases map[string][]string, offered []string) (*confiner, error) {
+func newConfiner(mode string, raw json.RawMessage, set *connect.Set, project []string, aliases map[string][]string, offered []string) (*confiner, error) {
 	if mode != config.ConfineUnits && mode != config.ConfineWorkspace || len(raw) == 0 || set == nil {
 		return nil, nil
 	}
@@ -233,7 +233,7 @@ func (c *confiner) label(ctx context.Context, name string, args json.RawMessage)
 		return ""
 	}
 	b, ok := c.set.ByName(name)
-	if !ok || b.Extension != codingExtension {
+	if !ok || b.Set != setID(codingExtension) {
 		return ""
 	}
 	switch name {
@@ -335,7 +335,7 @@ func (a bareAsks) unit(u string) bool {
 // whatever mode the session starts in, since an A2A caller's floor
 // (peerFloor) reads the same claim and a switch does not rebuild it. It
 // returns nil options when nothing is claimed.
-func confineBox(o Options, set *executor.Set, settings *policy.Settings, matchers map[string]agentpolicy.ToolMatcher, aliases map[string][]string, offered []string) ([]agentpolicy.Option, error) {
+func confineBox(o Options, set *connect.Set, settings *policy.Settings, matchers map[string]agentpolicy.ToolMatcher, aliases map[string][]string, offered []string) ([]agentpolicy.Option, error) {
 	if o.Executor == nil {
 		return nil, nil
 	}

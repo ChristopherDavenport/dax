@@ -14,9 +14,9 @@ import (
 	"github.com/ChristopherDavenport/openresponses/echo"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
 // harnessGit runs git in dir with a fixed identity and returns its
@@ -64,8 +64,8 @@ func harnessExecutor(t *testing.T, dir string, wrap func(workspace.Workspace) wo
 		served = wrap(ws)
 	}
 	d := workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: ws.Root()}
-	srv, err := executor.NewServer(executor.ServeOptions{Name: "dax", Version: "box", Descriptor: d},
-		codingWith(acme()), extension.ToolEnv{Workspace: served, Files: tool.NewFiles(served)})
+	srv, err := serveOver(offer.ServeOptions{Name: "dax", Version: "box", Descriptor: d},
+		codingWith(acme()), served, served)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func harnessExecutor(t *testing.T, dir string, wrap func(workspace.Workspace) wo
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ss.Close() })
-	ex, err := connectExecutor(ctx, dialOnce(ct), executor.ConnectOptions{Name: "dax", Version: "test"})
+	ex, err := connectExecutor(ctx, dialOnce(ct), connect.ConnectOptions{Name: "dax", Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -53,11 +53,11 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/cmdline"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/internal/offer"
 	"github.com/ChristopherDavenport/dax/internal/render"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 )
 
 // Version is what the session header names as the harness version.
@@ -443,7 +443,7 @@ type Options struct {
 	// in-process one, which builds them over the workspace; the session
 	// closes it. It is the seam the tests use to stand in for an
 	// executor elsewhere.
-	executor executor.Executor
+	executor connect.Executor
 }
 
 // MCPServer is an MCP server to connect: a command's stdio server, or
@@ -654,8 +654,8 @@ type Session struct {
 	ws      workspace.Workspace
 	ownWS   bool // the session opened ws, and closes it
 	files   *tool.Files
-	x       executor.Executor // runs the extensions' tools; the session closes it
-	set     *executor.Set     // x's tools as the kit has them
+	x       connect.Executor // runs the extensions' tools; the session closes it
+	set     *connect.Set     // x's tools as the kit has them
 	store   agentsession.Store
 	own     bool // the session opened store, and closes it
 	// recorded is false when the store is one the session made in
@@ -794,7 +794,7 @@ func Describe(p agentturn.PendingCall) string {
 
 // withPinnedFacts is the session's adjustment to the agent's
 // configuration. The facts of the model response's calls are held for
-// their decisions (executor.Set.PinBatch), so the policy's subjects, the
+// their decisions (connect.Set.PinBatch), so the policy's subjects, the
 // rewrite a call runs with, the decision about that rewrite and the
 // batch hold's reading of each sibling come from one reading of the
 // response, two requests to an executor elsewhere. What a deferred
@@ -1064,7 +1064,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		s.x = keepOpen{o.Executor.r}
 	}
 	if s.x == nil {
-		x, err := executor.InProcess(o.Extensions, te)
+		x, err := inProcess(o.Extensions, ws, o.MaxReadBytes, sessionTools{files: s.files, deliver: s.deliver, inMotion: s.track})
 		if err != nil {
 			return nil, err
 		}
@@ -1637,7 +1637,7 @@ func (s *Session) envOption() session.Option {
 
 // envOf is the environment entry of the workspace x's tools act in,
 // with vcs's answer as its vcs when vcs is set.
-func envOf(x executor.Executor, vcs func() *agentsession.VCS) func(context.Context) (*agentsession.EnvEntry, error) {
+func envOf(x connect.Executor, vcs func() *agentsession.VCS) func(context.Context) (*agentsession.EnvEntry, error) {
 	return func(context.Context) (*agentsession.EnvEntry, error) {
 		d := x.Descriptor()
 		e := agentsession.NewEnvEntry(d.Root)
@@ -2952,12 +2952,12 @@ func splitCommand(command string) ([]string, error) {
 // is refused. A policy that is off governs nothing, the child included.
 //
 // The facts of the sub-agent's model response are held in set for the
-// decisions about its calls (executor.Set.PinBatch), so a call's
+// decisions about its calls (connect.Set.PinBatch), so a call's
 // verdict, the hooks' rewrite and the decision about that rewrite come
 // from one reading of the response. The batch is let go before a
 // question, so a person's slow answer holds no reading open; the next
 // call of the response is read in a batch of its own.
-func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engine], hook func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error), set *executor.Set) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engine], hook func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error), set *connect.Set) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 	return func(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 		e := eng.Load()
 		if e == nil {

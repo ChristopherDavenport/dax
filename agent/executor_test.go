@@ -14,8 +14,8 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 )
 
 // elsewhere is an executor that is not this process, as the session
@@ -26,21 +26,21 @@ type elsewhere struct {
 	ext string // the extension its tool names
 
 	mu     sync.Mutex
-	facts  []executor.Call
-	calls  []executor.Call
+	facts  []connect.Call
+	calls  []connect.Call
 	closed int
 }
 
-func (x *elsewhere) Tools(context.Context) ([]executor.Tool, error) {
-	return []executor.Tool{{
-		Extension:  x.ext,
+func (x *elsewhere) Tools(context.Context) ([]connect.Tool, error) {
+	return []connect.Tool{{
+		Set:        setID(x.ext),
 		Definition: openresponses.NewFunctionTool("deploy", "Deploy, elsewhere.", json.RawMessage(`{"type":"object","properties":{"target":{"type":"string"}}}`)),
 		ReadOnly:   true,
 		Factual:    true,
 	}}, nil
 }
 
-func (x *elsewhere) Facts(_ context.Context, c executor.Call) (agenttool.Facts, error) {
+func (x *elsewhere) Facts(_ context.Context, c connect.Call) (agenttool.Facts, error) {
 	x.mu.Lock()
 	x.facts = append(x.facts, c)
 	x.mu.Unlock()
@@ -59,11 +59,11 @@ func (x *elsewhere) Facts(_ context.Context, c executor.Call) (agenttool.Facts, 
 	return agenttool.Facts{Calls: []agenttool.FactCall{{Args: subject}}, Rewrite: rewrite}, nil
 }
 
-func (x *elsewhere) Replay(context.Context, executor.Call) agenttool.Replay {
+func (x *elsewhere) Replay(context.Context, connect.Call) agenttool.Replay {
 	return agenttool.ReplayUnknown
 }
 
-func (x *elsewhere) Call(_ context.Context, c executor.Call) (agenttool.Result, error) {
+func (x *elsewhere) Call(_ context.Context, c connect.Call) (agenttool.Result, error) {
 	x.mu.Lock()
 	x.calls = append(x.calls, c)
 	x.mu.Unlock()

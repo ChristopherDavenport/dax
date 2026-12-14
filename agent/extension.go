@@ -22,16 +22,16 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/facts/factspolicy"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/internal/prompt"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 )
 
 // assembly is a session's extensions, built: their tools in order, as
 // the executor's adapters, and what the policy and the sub-agents need
 // of them.
 type assembly struct {
-	set             *executor.Set
+	set             *connect.Set
 	tools, readOnly []agenttool.Tool
 	matchers        map[string]agentpolicy.ToolMatcher
 	aliases         map[string][]string
@@ -72,7 +72,7 @@ const mcpPrefixLower = "mcp__"
 // checks what each claims (buildFrom). On an error the tools built are
 // closed.
 func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error) {
-	x, err := executor.InProcess(exts, env)
+	x, err := inProcess(exts, env.Workspace, env.MaxReadBytes, sessionTools{files: env.Files, deliver: env.Deliver, inMotion: env.InMotion})
 	if err != nil {
 		return nil, err
 	}
@@ -99,13 +99,16 @@ func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error)
 // which would read env, is refused: what a served call touches is the
 // executor's to say, through the tool's facts claim. It closes nothing:
 // x is the caller's.
-func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x executor.Executor, remote bool) (*assembly, error) {
-	set, err := executor.Bind(ctx, x)
+func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x connect.Executor, remote bool) (*assembly, error) {
+	set, err := connect.Bind(ctx, x)
 	if err != nil {
 		return nil, err
 	}
 	a := &assembly{set: set, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
 	extNames := map[string]bool{}
+	// setIDs are the IDs of the sets the session's extensions' tools are
+	// in: a tool names one of them (its Set), or it is refused.
+	setIDs := map[string]bool{}
 	claimed := map[string]string{} // lower-case name -> the extension that has it
 	claim := func(ext, name, what string) error {
 		low := strings.ToLower(name)
@@ -131,10 +134,11 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			return nil, fmt.Errorf("two extensions named %s", e.Name)
 		}
 		extNames[e.Name] = true
+		setIDs[setID(e.Name)] = true
 		own := map[string]bool{}
-		var tools []executor.Bound
+		var tools []connect.Bound
 		for _, t := range set.Tools() {
-			if t.Extension != e.Name {
+			if t.Set != setID(e.Name) {
 				continue
 			}
 			tools = append(tools, t)
@@ -155,7 +159,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			}
 		}
 		listed := map[string]bool{}
-		readOnly := func(t executor.Bound) error {
+		readOnly := func(t connect.Bound) error {
 			// The annotations are hints, never enough to allow; they
 			// may make a decision stricter, as refusing this one does.
 			if an := t.Annotations; !an.ReadOnly && an.Destructive {
@@ -166,7 +170,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			return nil
 		}
 		for _, n := range e.ReadOnly {
-			i := slices.IndexFunc(tools, func(t executor.Bound) bool { return t.Name() == n })
+			i := slices.IndexFunc(tools, func(t connect.Bound) bool { return t.Name() == n })
 			if i < 0 {
 				return nil, fmt.Errorf("extension %s: read-only %q is not one of its tools", e.Name, n)
 			}
@@ -210,7 +214,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			if !own[name] {
 				return nil, fmt.Errorf("extension %s: matcher for %q, which is not one of its tools", e.Name, name)
 			}
-			if remote && m.Subjects != nil && slices.ContainsFunc(tools, func(t executor.Bound) bool { return t.Name() == name }) {
+			if remote && m.Subjects != nil && slices.ContainsFunc(tools, func(t connect.Bound) bool { return t.Name() == name }) {
 				return nil, fmt.Errorf("extension %s: the matcher for %q gives its subjects, which would read this machine; with an executor a served tool's subjects come from its facts claim", e.Name, name)
 			}
 		}
@@ -281,8 +285,8 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		}
 	}
 	for _, t := range set.Tools() {
-		if !extNames[t.Extension] {
-			return nil, fmt.Errorf("tool %q names extension %q, which the session does not have", t.Name(), t.Extension)
+		if !setIDs[t.Set] {
+			return nil, fmt.Errorf("tool %q names set %q, which the session does not have", t.Name(), t.Set)
 		}
 	}
 	// The rewrite a call runs with if allowed comes from its tool's facts

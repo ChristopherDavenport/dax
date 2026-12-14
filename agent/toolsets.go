@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"slices"
 
+	workspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -37,6 +39,17 @@ type sessionTools struct {
 	files    *tool.Files
 	deliver  func(extension.Delivery) error
 	inMotion func(list func() []extension.Moving)
+}
+
+// inProcess is the executor of exts' tools in this process: each
+// extension with Tools is built over ws at the read limit maxRead, with
+// the session's own parts t, and its calls run here with no wire.
+func inProcess(exts []extension.Extension, ws workspace.Workspace, maxRead int64, t sessionTools) (connect.Executor, error) {
+	builders, err := toolSets(func(int64) ([]extension.Extension, error) { return exts, nil }, t)
+	if err != nil {
+		return nil, err
+	}
+	return connect.InProcess(toolset.Env{Workspace: ws, MaxReadBytes: maxRead}, builders...)
 }
 
 // toolSets are the builders of the extensions with Tools in exts, one
