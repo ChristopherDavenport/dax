@@ -89,7 +89,7 @@ package's shape.
   `agent.Executor`). dax's tool sets for them are `agent/toolsets.go`.
 - `internal/box`: a project's box over docker, the box host and its
   relay (`docs/plans/proposals/box-host.md`).
-- `internal/boxplace`: a box session's place through agentworkspace's `checkout` maker: the box host config as the maker's options and request.
+- `internal/boxplace`: a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options, and the harness's lifecycle client.
 - `internal/config`: the JSON config layers, validation, `Resolve`.
 - `internal/offer`: MCP servers that hold secrets, and those `dax
   workspace --servers` offers.

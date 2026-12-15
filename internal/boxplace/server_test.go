@@ -102,7 +102,7 @@ func TestServerOptions(t *testing.T) {
 }
 
 // TestServerOfferArgs is the box server's offering command: the execute with the
-// descriptor, --project and --host as offerArgs gives them, and --observe, but
+// descriptor, --project and --host as execArgs gives them, and --observe, but
 // no --place-json.
 func TestServerOfferArgs(t *testing.T) {
 	made := serverMade()

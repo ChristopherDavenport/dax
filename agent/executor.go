@@ -135,8 +135,7 @@ type ExecutorOptions struct {
 	// session's place whole, its made members included, where otherwise
 	// the session keeps only its toolchains and ecosystems. It is for an
 	// executor the program serves itself in process, whose made part is
-	// the maker's. Such a session takes no Options.Place, which New
-	// refuses; with no served statement the place is as without it.
+	// the maker's. With no served statement the place is as without it.
 	TrustPlace bool
 }
 

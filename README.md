@@ -1091,6 +1091,13 @@ the same as here. It has no internet unless its profile gives it some,
 and then only HTTP and HTTPS through its sidecar's proxy, never the
 box host's machine or a private network.
 
+A local box whose profile has no MCP units is a place instead, not a box
+host session: dax runs workspace-mcp's box server in its own process, makes
+the place at the session's start and returns or abandons it at the end
+(`box.lifetime` says whether it outlives the session, and `/return` and
+`/abandon` say which). The place's lifecycle tools are dax's own and hidden
+from the model, which has the box's `fetch` beside its workspace tools.
+
 ```sh
 dax --box                               # this directory's box, made on first use
 dax --box --box-profile big              # another of the box host's profiles

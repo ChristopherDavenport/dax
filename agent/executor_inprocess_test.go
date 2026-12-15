@@ -173,22 +173,6 @@ func TestATrustedPlaceIsTheServedStatementWhole(t *testing.T) {
 	}
 }
 
-// A trusted executor's place is the served statement, so the program's own
-// Options.Place is refused beside it, and New says so.
-func TestATrustedExecutorTakesNoProgramPlace(t *testing.T) {
-	ex := inMemoryExecutor(t, ExecutorOptions{Name: "dax", Version: "test", TrustPlace: true}, inMemoryServe())
-	o := offeredOptions(t, &scripted{}, ex)
-	o.Place = &workspace.Place{}
-	s, err := New(context.Background(), o)
-	if err == nil {
-		s.Close()
-		t.Fatal("the session started with a program place beside a trusted executor")
-	}
-	if !strings.Contains(err.Error(), "takes no Options.Place") {
-		t.Errorf("err = %v, want it to say the trusted executor takes no Options.Place", err)
-	}
-}
-
 // A transport that ends after the connection is made is used once: a call
 // after it fails, and does not wait for the deadline.
 func TestAConnectedExecutorWhoseTransportEndedFailsItsCallsAndDoesNotHang(t *testing.T) {
