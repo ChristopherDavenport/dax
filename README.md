@@ -876,7 +876,8 @@ names the file and the field.
 | `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |
 | `executor` | `{"command": "docker exec -i box dax execute --root /work"}`: run the tools, and the MCP servers, in `dax execute` started by that command (see below), or `{"url": "http://127.0.0.1:7777"}` in `dax execute --listen` already serving there; one or the other. `command` is a command line, split as a shell splits words (`'…'`, `"…"`, `\`) with nothing expanded (no `$VAR`, `~` or globs), or an array, `["docker", "exec", "-i", "box", "dax", "execute", "--root", "/my work"]`, used exactly; no shell runs either |
-| `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, which a box host (`dax box serve`, here or over ssh) makes from its own config, `~/.config/dax/box-host.json` on its machine, and relays the session to (see below); `{}` is a local box host's default profile. `host` is `local` or `ssh://[user@]host[:port]`; `profile` names one of the box host's; `mcp` which of its MCP units (each an MCP server the box host runs in a container of its own, with its own files, internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. With `local`, `host_config` names another box host config; with ssh, `project` (the path there) or `checkout` (`{"url", "ref"}`: a repository the box host clones and keeps, within its config's `checkouts.allow`; no credentials in the URL), `remote_dax` (dax there) and `ssh` (more ssh arguments). The image, runtime and internet's ceiling are the box host's. `confine` (`off`, `units`, `workspace`) has the policy take the box's tools as confined where their envelope allows, so a bare ask for them does not ask; `workspace` also has the box host hold the repository's `.git` read-only in the box, the git guard (git that writes then fails there; commit outside it), and claims nothing for the workspace without it (docs/sandbox.md, "Fewer questions in a box"). Not with `executor` (its `pass_env` alone may stay, for the box host's launcher) |
+| `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, which a box host (`dax box serve`, here or over ssh) makes from its own config, `~/.config/dax/box-host.json` on its machine, and relays the session to (see below); `{}` is a local box host's default profile. `host` is `local` or `ssh://[user@]host[:port]`; `profile` names one of the box host's; `mcp` which of its MCP units (each an MCP server the box host runs in a container of its own, with its own files, internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. With `local`, `host_config` names another box host config; with ssh, `project` (the path there), `remote_dax` (dax there) and `ssh` (more ssh arguments). `checkout` is withdrawn and refused: a box host ran git in a directory the box writes. The image, runtime and internet's ceiling are the box host's. `confine` (`off`, `units`, `workspace`) has the policy take the box's tools as confined where their envelope allows, so a bare ask for them does not ask; `workspace` needs the git guard, which is on by default (`box.guard`, below): the box host holds the repository's `.git` read-only in the box, so git that writes there fails (commit outside it), and `box.guard` false refuses `workspace` (docs/sandbox.md, "Fewer questions in a box"). Not with `executor` (its `pass_env` alone may stay, for the box host's launcher) |
+| `box.guard` | `false` turns off the box's git guard, which is on by default: the box host holds read-only in the box what git on this machine trusts in the project (the repository's `.git`, each checked-out submodule's `.git`, an in-project `core.hooksPath`, `.husky` and the `include.path` files your config names, and the directories between them and the project, mounted onto themselves read-write so none can be moved aside; a read-write MCP unit is held the same way), so git that writes there fails and nothing in the box can plant config or hooks that git on this machine runs. A repository the box creates under the project, or at the root of a project that is not one, is not covered. With `false` the box has full access to the repository, as before, so it can commit there and git you run here may run what the box wrote; every start says so. Only your own config may set it; `confine` `workspace` needs the guard, so refuses `false` (docs/sandbox.md, "The git guard") |
 | `workspace` | `{"url": "https://box.example:7779", "token_env": "DAX_WORKSPACE_TOKEN", "tls_ca": "ca.pem"}`: run the tools here, in a workspace `dax workspace` serves there (see [A served workspace](#a-served-workspace-dax-workspace)). `url` is https, or http to a loopback host, with no user, password, query or fragment; `token_env` names the variable holding its token (default `DAX_WORKSPACE_TOKEN`), which only the workspace is sent and `pass_env` may not name; `tls_ca`, for https, a CA certificate to verify its certificate against in place of the system's. Your file only; not with `executor` or `box` |
 | `workspace.hub` | `{"listen": ":7780", "name": "build", "token_env": "DAX_TUNNEL_TOKEN", "tls_cert": "hub.pem", "tls_key": "hub-key.pem", "wait": "60s"}`, in place of `workspace.url`: host a hub for a workspace that dials in (`dax workspace --connect`, see [A workspace that dials in](#a-workspace-that-dials-in-dax-workspace---connect)), and act in it once it does. `listen` is a loopback address unless `tls_cert` and `tls_key` are given; the upgrade path is `/tunnel`. `name` is the workspace's name and identity, a DNS label; `token_env` the variable holding the one token that enrolls it (default `DAX_TUNNEL_TOKEN`, at least 32 bytes, taken out of the environment before any process starts, and no other credential's variable); `wait` how long to wait for it (default `60s`). Your file only; not with `url`, `executor` or `box` |
 | `servers_workspaces` | `{"github": {"url": "https://gh.example:7781", "token_env": "GH_WS_TOKEN"}}`: more servers workspaces, by name (a DNS label, not `servers`), each as `servers_workspace` with a `token_env` of its own required (a hub's `hub.token_env`); no token, variable, server name, workspace or hub port shared between any two (see [A secret another machine holds](#a-secret-another-machine-holds-servers_workspace)). Your file only |
@@ -1061,12 +1062,13 @@ workspace, where dax's tools act, and MCP units, each an MCP server in
 a container of its own with its own image, files (none, or the project
 read-only or read-write), internet and secrets, which the box host
 resolves and gives to that container alone; the workspace's bash never
-sees them. On another machine the project is a path there or a
-checkout the box host keeps of a repository you name (`box.checkout`),
-cloned and moved on only when nothing of a session's would be lost.
-`dax box status`, `dax box down` and `dax box pull` (the checkout's
-head into a local branch) go through the box host your `box` names,
-here or there; `dax box ls` lists this machine's boxes and units, and
+sees them. On another machine the project is a path there. Box host checkouts
+(`box.checkout`, `dax box serve --checkout`) and `dax box pull` are
+withdrawn: a box could plant git config in a directory it writes, and
+the box host's git then ran it outside the box. Commit outside the box,
+in a clone on the box host you keep yourself. `dax box status` and
+`dax box down` go through the box host your `box` names, here or
+there; `dax box ls` lists this machine's boxes and units, and
 `dax box up` makes this directory's and prints its executor's command. The box limits what an
 approved call can reach, not how often you are asked: the policy is
 the same as here. It has no internet unless its profile gives it some,
@@ -1078,8 +1080,7 @@ dax --box                               # this directory's box, made on first us
 dax --box --box-profile big              # another of the box host's profiles
 dax --box --box-internet=off             # this run, no internet whatever the profile gives
 dax --box --box-host ssh://me@build-host # the box on another machine
-dax box status                         # the box, its units and its checkout, through the box host
-dax box pull                           # the box host's checkout's head into dax-box/<repository> here
+dax box status                         # the box, its units, through the box host
 dax box down
 dax box ls
 ```
@@ -1615,23 +1616,34 @@ resolved and no `..` component at all, and no git revision or pathspec
 contains a `:` (`HEAD:file` and `:/file` name what is in the repository,
 which may be above the working directory).
 
-*git*: before a git command runs unasked, dax asks git for the config it
-would use (`git config --list --show-scope`). If the repository's own
-config, or anything it includes, names a program (`filter.*.clean`,
+*git*: before auto-allowing git, or reading git for the status line,
+snapshots and checkout following, dax checks the configuration git would
+use and that of every repository git enters below the workspace:
+submodules, untracked nested repositories, a linked worktree's own
+includes, and the submodules of the base commit. It reads each with
+`git config --list --show-scope`. If one names a program (`filter.*.clean`,
 `smudge` or `process`, `diff.*.textconv` or `command`, `core.askPass`,
 `editor`, `gitProxy`, `attributesFile`, `remote.*.uploadpack` or
-`receivepack`, `credential.helper`, `merge.*.driver`, `pager.*`,
-`protocol.*.allow = always`, ...), moves the work tree (`core.worktree`),
-is bare, sets an extension, or runs a submodule update command, or if a
-submodule's own config names a program, the call asks and the question
-names the key. It also asks when `.git` is a file or a link, or when git's
-own answer for the repository (`rev-parse`) is not the workspace's
-ancestor chain: a hand-built `.git` can point git at another repository or
-at your home directory. Your own global and system config are trusted. The
-auto-allowed run switches off the rest: no fsmonitor, pager, ssh command or
-hooks, the gpg programs are `/bin/false`, `--no-ext-diff --no-textconv`
-are added to `diff`, `log` and `show`, and `go` runs with
-`GOTOOLCHAIN=local`. What an auto-allowed command prints has the
+`receivepack`, `credential.helper`, `merge.*.driver`, `pager.*`, a hook
+defined in config, `hook.*.command`, and the like), or sets
+`protocol.*.allow` to anything but `never`, the call asks and the question
+names the key. It also asks when a configuration moves the work tree
+(`core.worktree`), makes the repository bare, sets an extension or runs a
+submodule update command; when `.git` is a file or a link; when git's own
+answer for a repository (`rev-parse`) is not the workspace's ancestor
+chain, since a hand-built `.git` can point git at another repository or at
+your home directory; or when git cannot be run. More than 256 nested
+repositories, a depth over 8, or more than 200 submodule configurations
+withholds the auto-allow, and the call asks. Your own global and system
+config are trusted. The check and the git command are not atomic: a
+process still writing the project, such as a running box, can change a
+configuration between them. The auto-allowed run switches off the rest: no
+fsmonitor, pager, ssh command or hooks, the gpg programs are `/bin/false`,
+`--no-ext-diff --no-textconv` are added to `diff`, `log` and `show`, `go`
+runs with `GOTOOLCHAIN=local`, and `GIT_ALLOW_PROTOCOL` is empty, so a lazy
+fetch in a partial clone cannot run a promisor remote's helper (`ext::`)
+and fails instead. `git status` and `git diff` ignore changes inside a
+submodule's own work tree. What an auto-allowed command prints has the
 `user:token@` of any URL replaced by `***@`. A command you approve runs as
 you would run it, hooks and `GIT_CONFIG_*` included.
 

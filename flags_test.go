@@ -68,10 +68,6 @@ func TestFlagRelations(t *testing.T) {
 		{[]string{"workspace", "--connect", "wss://h/t", "--tls-key", "k.pem"}, workspaceRelations, "--tls-key and --connect are exclusive"},
 		{[]string{"workspace", "--tls-cert", "c.pem"}, workspaceRelations, "--tls-cert and --tls-key go together"},
 		{[]string{"workspace", "--tls-cert", "c.pem", "--tls-key", "k.pem", "--listen", "0.0.0.0:0"}, workspaceRelations, ""},
-		{[]string{"box", "serve", "--checkout", "https://h/r", "--project", "/p"}, boxServeRelations, "--checkout and --project are exclusive: both name the project; give one"},
-		{[]string{"box", "serve", "--ref", "main"}, boxServeRelations, "--ref goes with --checkout"},
-		{[]string{"box", "serve", "--checkout", "https://h/r", "--ref", "main"}, boxServeRelations, ""},
-		{[]string{"box", "serve", "--project", "/p"}, boxServeRelations, ""},
 		{[]string{"box", "down", "--config", "c.json", "NAME"}, boxDownRelations, "--config goes without NAME: box down NAME acts on this machine's docker"},
 		{[]string{"box", "down", "--config", "c.json"}, boxDownRelations, ""},
 		{[]string{"box", "down", "--state", "NAME"}, boxDownRelations, ""},
@@ -88,7 +84,7 @@ func TestFlagRelations(t *testing.T) {
 		rels relations
 	}{
 		{nil, rootRelations}, {[]string{"serve"}, serveRelations}, {[]string{"execute"}, executeRelations},
-		{[]string{"workspace"}, workspaceRelations}, {[]string{"box", "serve"}, boxServeRelations}, {[]string{"box", "down"}, boxDownRelations},
+		{[]string{"workspace"}, workspaceRelations}, {[]string{"box", "down"}, boxDownRelations},
 	} {
 		fs := parsed(t, c.args).Flags()
 		for _, g := range slices.Concat(c.rels.goesWith, c.rels.exclusive) {

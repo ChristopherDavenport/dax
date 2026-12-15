@@ -50,6 +50,15 @@ func (d *boxDocker) Docker(_ context.Context, args ...string) ([]byte, error) {
 		}
 		return nil, nil
 	}
+	if len(args) > 1 && args[0] == "network" && args[1] == "inspect" && slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "gateway_mode_ipv4") }) {
+		// The gateway check of a network: isolated, as a docker of 28 or
+		// newer makes it.
+		return []byte("isolated\n"), nil
+	}
+	if args[0] == "version" {
+		// The Docker Engine's version: 28 or newer, as a box needs.
+		return []byte("29.9.2\n"), nil
+	}
 	q, ok := d.answers[args[0]]
 	if !ok && args[0] == "network" {
 		q = []string{"172.30.0.0/16 \n"}
@@ -155,7 +164,7 @@ func TestBoxCommand(t *testing.T) {
 		{name: "down NAME takes no config", args: []string{"down", "--config", "/x.json", "a"}, err: "--config goes without NAME"},
 		{name: "a flag with one dash", args: []string{"up", "-profile", "open"}, err: "-profile: flags take two dashes now: --profile"},
 		{name: "proxy's -check, as an older box host sends it", args: []string{"proxy", "-check", "127.0.0.1:1"}, err: "-check: flags take two dashes now: --check; a box runs the dax of the box host that made it"},
-		{name: "pull from a local box host", args: []string{"pull"}, err: "the project is already here"},
+		{name: "pull is withdrawn", args: []string{"pull"}, err: "pull is withdrawn"},
 		{name: "status takes no name", args: []string{"status", "x"}, err: "unexpected argument"},
 		{name: "ls takes no name", args: []string{"ls", "x"}, err: "unexpected argument"},
 		{name: "down takes one name", args: []string{"down", "a", "b"}, err: `unexpected argument "b"`},
@@ -423,7 +432,7 @@ func TestListFindsTheBoxsSessionsAnOlderDaxRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	sshCfg := filepath.Join(h, "box-ssh.json")
-	if err := os.WriteFile(sshCfg, []byte(`{"box":{"host":"ssh://me@build:2222","checkout":{"url":"https://git.example/app.git","ref":"main"}}}`), 0o644); err != nil {
+	if err := os.WriteFile(sshCfg, []byte(`{"box":{"host":"ssh://me@build:2222","project":"/srv/app"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	launchers := func(path string) (now, older []string) {
@@ -449,7 +458,7 @@ func TestListFindsTheBoxsSessionsAnOlderDaxRecorded(t *testing.T) {
 		t.Fatalf("the older launcher %q, want %q with one dash a flag", older, now)
 	}
 	sshNow, sshOlder := launchers(sshCfg)
-	if slices.Equal(sshNow, sshOlder) || !strings.Contains(sshOlder[len(sshOlder)-1], "box serve -checkout ") || !strings.HasSuffix(sshOlder[len(sshOlder)-1], " -ref main") {
+	if slices.Equal(sshNow, sshOlder) || !strings.Contains(sshOlder[len(sshOlder)-1], "box serve -project /srv/app") {
 		t.Fatalf("the older ssh launcher %q (now %q)", sshOlder, sshNow)
 	}
 
@@ -570,18 +579,6 @@ func TestBoxLauncher(t *testing.T) {
 			s:      config.BoxSettings{Host: "ssh://me@build:2222", SSH: &config.SSHTarget{User: "me", Host: "build", Port: "2222"}, SSHArgs: []string{"-F", "/u/ssh.conf"}, Project: "/srv/my app", RemoteDax: "/opt/dax/bin/dax"},
 			want:   []string{"ssh", "-T", "-o", "BatchMode=yes", "-p", "2222", "-F", "/u/ssh.conf", "--", "me@build"},
 			remote: []string{"/opt/dax/bin/dax", "box", "serve", "--project", "/srv/my app"},
-		},
-		{
-			name:   "ssh, a checkout there: its URL in place of a path",
-			s:      config.BoxSettings{Host: "ssh://build", SSH: &config.SSHTarget{Host: "build"}, Checkout: &config.BoxCheckout{URL: "https://github.com/me/app"}},
-			want:   []string{"ssh", "-T", "-o", "BatchMode=yes", "--", "build"},
-			remote: []string{"dax", "box", "serve", "--checkout", "https://github.com/me/app"},
-		},
-		{
-			name:   "ssh, a checkout of a ref",
-			s:      config.BoxSettings{Host: "ssh://build", SSH: &config.SSHTarget{Host: "build"}, Checkout: &config.BoxCheckout{URL: "ssh://git@github.com/me/app", Ref: "release/1.2"}},
-			want:   []string{"ssh", "-T", "-o", "BatchMode=yes", "--", "build"},
-			remote: []string{"dax", "box", "serve", "--checkout", "ssh://git@github.com/me/app", "--ref", "release/1.2"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -931,210 +928,37 @@ func TestBoxServeUnit(t *testing.T) {
 	}
 }
 
-// isolateGit keeps git from the machine's config and gives commits a
-// name, for the tests that run it.
-func isolateGit(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	empty := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(empty, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", empty)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_AUTHOR_NAME", "test")
-	t.Setenv("GIT_COMMITTER_NAME", "test")
-	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.invalid")
-	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.invalid")
-}
-
-func gitAt(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %q: %v: %s", args, err, out)
-	}
-	return strings.TrimSpace(string(out))
-}
-
-// A checkout end to end, in this process: the box host keeps only what
-// its config allows, a session's start clones it, and status, pull and
-// down reach it through the box host the user's config names, over the
-// ssh launcher's words, never another project.
-func TestBoxServeCheckout(t *testing.T) {
-	h := home(t)
-	isolateGit(t)
+// The box host's checkouts are withdrawn: its --checkout and --ref are
+// refused by the command before anything runs, and the box host and the
+// client's pull are refused too, before any git runs in a directory a box
+// writes.
+func TestBoxCheckoutWithdrawn(t *testing.T) {
 	ctx := context.Background()
 	p := program{name: "dax", version: "test"}
-	src := filepath.Join(t.TempDir(), "srv")
-	up := filepath.Join(src, "up")
-	os.MkdirAll(src, 0o755)
-	gitAt(t, src, "init", "--quiet", "-b", "main", up)
-	os.WriteFile(filepath.Join(up, "a.txt"), []byte("one"), 0o644)
-	gitAt(t, up, "add", "a.txt")
-	gitAt(t, up, "commit", "--quiet", "-m", "one")
-	url := "file://" + up
-	coDir := filepath.Join(t.TempDir(), "checkouts")
-	cfgDir := filepath.Join(h, ".config", "dax")
-	os.MkdirAll(cfgDir, 0o700)
-	hostCfg := filepath.Join(cfgDir, "box-host.json")
-	write := func(allow string) {
-		t.Helper()
-		data := `{"checkouts":{"allow":[` + allow + `],"dir":"` + coDir + `"}}`
-		if allow == "" {
-			data = `{}`
-		}
-		if err := os.WriteFile(hostCfg, []byte(data), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ask := func(c *box.Client, method string, params any, args ...string) (json.RawMessage, error) {
-		return askInProcess(p, c)(ctx, append([]string{"dax", "box", "serve"}, args...), nil, method, params)
-	}
 	c := &box.Client{Runner: &boxDocker{}, StateDir: t.TempDir()}
-
-	// Refused before anything: no checkouts.allow, then one that does not
-	// match.
-	write("")
-	if _, err := ask(c, box.MethodStatus, nil, "--checkout", url); err == nil || !strings.Contains(err.Error(), "keeps no checkouts") {
-		t.Errorf("no allow: %v", err)
-	}
-	// A session is told too, as the answer to its handshake.
-	var told bytes.Buffer
 	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}` + "\n"
-	if err := runBoxServe(ctx, []string{"--checkout", url}, p, strings.NewReader(init), &told, c, nil); err == nil || !strings.Contains(told.String(), "keeps no checkouts") {
-		t.Errorf("a session asking for a refused checkout: %v, told %q", err, told.String())
-	}
-	write(`"https://github.com/me/*"`)
-	if _, err := ask(c, box.MethodStatus, nil, "--checkout", url); err == nil || !strings.Contains(err.Error(), "not among") {
-		t.Errorf("not allowed: %v", err)
-	}
-	write(`"file://` + src + `/*"`)
-	if _, err := ask(c, box.MethodStatus, nil, "--checkout", "file://"+src+"/up/../../etc"); err == nil {
-		t.Error("took a path with ..")
-	}
-
-	// Before a session: not cloned, nothing made.
-	res, err := ask(c, box.MethodStatus, nil, "--checkout", url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var st boxStatus
-	json.Unmarshal(res, &st)
-	if !strings.Contains(st.Note, "not cloned yet") || !strings.HasPrefix(st.Project, coDir) {
-		t.Errorf("status before: %+v", st)
-	}
-	if _, err := os.Stat(st.Project); !os.IsNotExist(err) {
-		t.Errorf("status made %s", st.Project)
-	}
-
-	// A session's start clones it, and the box's executor acts there.
-	d := &boxDocker{answers: map[string][]string{"ps": {"", "", "running\t\t\n"}}}
-	sc := &box.Client{Runner: d, StateDir: t.TempDir()}
-	var started []string
-	start := func(_ context.Context, argv []string) (box.Child, error) {
-		started = argv
-		return newFakeChild(), nil
-	}
-	first := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}` + "\n"
-	var out bytes.Buffer
-	if err := runBoxServe(ctx, []string{"--checkout", url}, p, strings.NewReader(first), &out, sc, start); err != nil {
-		t.Fatal(err)
-	}
-	if gitAt(t, st.Project, "rev-parse", "HEAD") != gitAt(t, up, "rev-parse", "HEAD") {
-		t.Error("not cloned at the upstream's head")
-	}
-	if !slices.Contains(started, st.Project) {
-		t.Errorf("the executor started %q, not in %s", started, st.Project)
-	}
-
-	// The session's work, committed in the checkout, comes back through
-	// pull, from a user config that names the box host over ssh.
-	os.WriteFile(filepath.Join(st.Project, "b.txt"), []byte("from the box"), 0o644)
-	gitAt(t, st.Project, "add", "b.txt")
-	gitAt(t, st.Project, "commit", "--quiet", "-m", "from the box")
-	head := gitAt(t, st.Project, "rev-parse", "HEAD")
-	userCfg := filepath.Join(t.TempDir(), "config.json")
-	os.WriteFile(userCfg, []byte(`{"box":{"host":"ssh://me@build","checkout":{"url":"`+url+`.git/"}}}`), 0o600)
-	local := filepath.Join(t.TempDir(), "local")
-	gitAt(t, filepath.Dir(local), "init", "--quiet", "-b", "main", local)
-	t.Chdir(local)
-	var printed bytes.Buffer
-	if err := runBoxWith(ctx, []string{"pull", "--config", userCfg}, p, &printed, c, askInProcess(p, c)); err != nil {
-		t.Fatal(err)
-	}
-	if got := gitAt(t, local, "rev-parse", "dax-box/up"); got != head {
-		t.Errorf("dax-box/up at %s, want %s", got, head)
-	}
-	if !strings.Contains(printed.String(), "into dax-box/up, a new branch") {
-		t.Errorf("pull printed %q", printed.String())
-	}
-	printed.Reset()
-	if err := runBoxWith(ctx, []string{"status", "--config", userCfg}, p, &printed, c, askInProcess(p, c)); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"checkout " + url + " (the remote's default branch)", "head     " + head[:12] + " on main"} {
-		if !strings.Contains(printed.String(), want) {
-			t.Errorf("status printed %q, want %q in it", printed.String(), want)
+	for _, tc := range []struct {
+		args []string
+		flag string
+	}{
+		{[]string{"--checkout", "https://github.com/me/app"}, "--checkout"},
+		{[]string{"--checkout", "https://github.com/me/app", "--project", "/p"}, "--checkout"},
+		{[]string{"--ref", "main"}, "--ref"},
+	} {
+		err := runBoxServe(ctx, tc.args, p, strings.NewReader(init), io.Discard, c, nil)
+		want := tc.flag + " is withdrawn: the box host ran git in a directory the box writes"
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "give --project, a clone you keep yourself") {
+			t.Errorf("dax box serve %q: err = %v, want a refusal naming %q", tc.args, err, want)
 		}
 	}
-	// Down acts on this box host's project's box, whatever it is asked.
-	res, err = ask(c, box.MethodDown, map[string]any{"state": true, "box": "dax-other-1"}, "--checkout", url)
-	var removed struct {
-		Removed string `json:"removed"`
+	if _, err := boxAdmin(ctx, c, boxProject{dir: t.TempDir()}, box.MethodPull, nil); err == nil || !strings.Contains(err.Error(), "pull is withdrawn") {
+		t.Errorf("the box host's pull: err = %v, want the withdrawal", err)
 	}
-	json.Unmarshal(res, &removed)
-	if err != nil || removed.Removed != box.NameFor(st.Project) {
-		t.Errorf("down removed %q (%v), want %s", removed.Removed, err, box.NameFor(st.Project))
-	}
-	// Another request of the box host's.
-	if _, err := ask(c, "dax/box.rm", nil, "--checkout", url); err == nil || !strings.Contains(err.Error(), "not one of the box host's requests") {
-		t.Errorf("rm: %v", err)
-	}
-}
-
-// A box behind the git guard has its repository read-only, so it has no
-// commits of its own: the box host refuses to pull from it, and pulls
-// from an unguarded box of the same project as before.
-func TestBoxPullRefusedBehindTheGuard(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitAt(t, dir, "init", "--quiet", "-b", "main")
-	gitAt(t, dir, "-c", "user.name=t", "-c", "user.email=t@e.invalid", "commit", "--quiet", "--allow-empty", "-m", "c")
-	for _, tc := range []struct {
-		name, guard, err string
-	}{
-		{name: "guarded", guard: "0123456789abcdef", err: "read-only"},
-		{name: "unguarded", guard: "none"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := &boxDocker{answers: map[string][]string{"ps": {"running\tspec\tbin\t" + tc.guard + "\n"}}}
-			c := &box.Client{Runner: d, StateDir: t.TempDir()}
-			res, err := boxAdmin(context.Background(), c, boxProject{dir: dir}, box.MethodPull, nil)
-			if tc.err != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "commit outside it") {
-					t.Fatalf("pull = %v, %v; want a refusal naming %q", res, err, tc.err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if b, ok := res.(box.Bundle); !ok || b.Head == "" {
-				t.Errorf("pull gave %#v", res)
-			}
-		})
+	dir := t.TempDir()
+	t.Chdir(dir)
+	var out bytes.Buffer
+	if err := runBoxWith(ctx, []string{"pull", "--config", filepath.Join(dir, "config.json")}, p, &out, c, nil); err == nil || !strings.Contains(err.Error(), "pull is withdrawn: it ran git on the box host") {
+		t.Errorf("dax box pull: err = %v, want the withdrawal", err)
 	}
 }
 

@@ -174,6 +174,37 @@ func TestRelay(t *testing.T) {
 	}
 }
 
+// A task's requests (MCP Tasks: tasks/get to read its end, tasks/cancel to
+// stop it) are the executor's, as its calls are: the relay passes them
+// through byte for byte, both ways, and answers none of them.
+func TestRelayPassesTasksThrough(t *testing.T) {
+	first := initialize("1", nil)
+	rest := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bash","arguments":{"command":"sleep 30"},"task":{"ttl":60000}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":3,"method":"tasks/get","params":{"taskId":"t-1"}}` + "\n" +
+		`{"jsonrpc":"2.0","id":4,"method":"tasks/cancel","params":{"taskId":"t-1"}}` + "\n"
+	child := newEchoChild(nil)
+	start := func(context.Context, Request) (Hosted, error) { return Hosted{Child: child}, nil }
+	var out bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- Relay(context.Background(), strings.NewReader(first+rest), &out, testKey, start)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Relay: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Relay did not return once the session's input ended")
+	}
+	if got, want := child.sent(), first+rest; got != want {
+		t.Errorf("the executor was sent %q, want the session's own %q", got, want)
+	}
+	if got, want := out.String(), first+rest; got != want {
+		t.Errorf("the session was sent %q, want the executor's own %q", got, want)
+	}
+}
+
 func equalRequest(a, b Request) bool {
 	ja, _ := json.Marshal(a)
 	jb, _ := json.Marshal(b)

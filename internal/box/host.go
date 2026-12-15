@@ -94,9 +94,10 @@ type HostConfig struct {
 	// Profiles are what a session asks for: a workspace unit and the MCP
 	// units beside it.
 	Profiles map[string]Profile `json:"profiles,omitempty"`
-	// Checkouts are the repositories a session may name for the box host
-	// to clone and keep (box.checkout); none refuses every checkout.
-	Checkouts Checkouts `json:"checkouts,omitzero"`
+	// Checkouts is withdrawn: a box host that kept checkouts ran git in a
+	// directory a box writes. The field stays so a config naming it is
+	// refused, saying why, when it loads.
+	Checkouts json.RawMessage `json:"checkouts,omitempty"`
 }
 
 // Limits bound a unit. A zero field is no bound.
@@ -236,10 +237,13 @@ type Request struct {
 	Profile string   `json:"profile,omitempty"`
 	MCP     []string `json:"mcp,omitempty"`
 	Tighten Tighten  `json:"tighten,omitzero"`
-	// Guard asks for the workspace's git guard (box.confine
-	// "workspace"): the repository's .git read-only in the box. The
-	// answer's workspace envelope says whether it is in place.
-	Guard bool `json:"guard,omitempty"`
+	// Guard asks for the workspace's git guard: the repository's .git
+	// read-only in the box, and what git on this machine trusts in it.
+	// nil is on: a client that sends no guard is older than the guard, and
+	// the guard is the default. The session's config and dax box up set it
+	// explicitly. The answer's workspace envelope says whether it is in
+	// place.
+	Guard *bool `json:"guard,omitempty"`
 }
 
 // Tighten narrows a profile's workspace unit: smaller limits, less
@@ -307,21 +311,10 @@ type Envelope struct {
 
 // BoxInfo is what the box host tells the session it resolved, in its
 // answer to the handshake, under the executor's capability as "box":
-// the profile, each unit's envelope, and the checkout the project is,
-// when it is one.
+// the profile and each unit's envelope.
 type BoxInfo struct {
-	Profile  string        `json:"profile"`
-	Units    []Envelope    `json:"units"`
-	Checkout *CheckoutInfo `json:"checkout,omitempty"`
-}
-
-// CheckoutInfo is a checkout as the session and its record see it: the
-// repository with no user in its URL, the ref asked for, and the head
-// the session started on.
-type CheckoutInfo struct {
-	URL  string `json:"url"`
-	Ref  string `json:"ref,omitempty"`
-	Head string `json:"head"`
+	Profile string     `json:"profile"`
+	Units   []Envelope `json:"units"`
 }
 
 // BoxInfo is r as the session is told it.
@@ -540,8 +533,8 @@ func (h HostConfig) Check() error {
 			return err
 		}
 	}
-	if err := h.Checkouts.check(); err != nil {
-		return err
+	if len(h.Checkouts) > 0 {
+		return errors.New("checkouts is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; give --project, a clone you keep yourself")
 	}
 	if h.DefaultProfile != "" {
 		if _, ok := ps[h.DefaultProfile]; !ok {
@@ -799,7 +792,7 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 		return Resolved{}, err
 	}
 	s.Rules = rules
-	out := Resolved{Profile: name, Workspace: s, Guard: r.Guard}
+	out := Resolved{Profile: name, Workspace: s, Guard: r.Guard == nil || *r.Guard}
 	want := p.MCP
 	if len(r.MCP) > 0 {
 		for _, m := range r.MCP {

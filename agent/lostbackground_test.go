@@ -155,7 +155,14 @@ func TestOpenBackgroundIsTheWorkNeverEnded(t *testing.T) {
 // then ended when the process exits on its own after the call returned.
 func TestTheBackgroundToolsRecordsAreOnTheRecord(t *testing.T) {
 	ctx := context.Background()
-	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"sleep 1.5; exit 2"}`}}})
+	// One step: the late result is a new user message, which must not
+	// make the model start again (byOutputs counts the outputs, not the
+	// messages).
+	o := options(t, &byOutputs{steps: []func([]string) [2]string{
+		func([]string) [2]string {
+			return [2]string{"background", `{"action":"start","command":"sleep 1.5; exit 2"}`}
+		},
+	}})
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)

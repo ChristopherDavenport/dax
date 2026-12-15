@@ -70,6 +70,10 @@ func TestBlocked(t *testing.T) {
 		{"100.128.0.1", false},
 		{"2606:4700:4700::1111", false},
 		{"::ffff:8.8.8.8", false},
+		{"64:ff9b::a9fe:a9fe", true},
+		{"64:ff9b::808:808", true},
+		{"64:ff9b:1::1", true},
+		{"2606:4700:4700::1111%eth0", true},
 	} {
 		if got := blocked(netip.MustParseAddr(tc.ip)); got != tc.want {
 			t.Errorf("blocked(%s) = %v, want %v", tc.ip, got, tc.want)
@@ -241,6 +245,59 @@ func TestProxyRefusalBodyOverConnect(t *testing.T) {
 	b, _ := io.ReadAll(conn)
 	if !strings.HasPrefix(string(b), "HTTP/1.1 403") || !strings.Contains(string(b), "example.com is not allowed (the box host profile's allow; box.tighten; --box-internet)") {
 		t.Errorf("CONNECT refusal = %q", b)
+	}
+}
+
+// TestValidHost: a host name or an address with no zone; nothing else
+// reaches the allow list.
+func TestValidHost(t *testing.T) {
+	for _, tc := range []struct {
+		host string
+		want bool
+	}{
+		{"proxy.golang.org", true},
+		{"a_b.example.com", true},
+		{"8.8.8.8", true},
+		{"2606:4700:4700::1111", true},
+		{"", false},
+		{"2606:4700:4700::1111%25x.allowed.test", false},
+		{"2606:4700:4700::1111%x.allowed.test", false},
+		{"fe80::1%eth0", false},
+		{"evil test", false},
+		{"x.allowed.test\x00", false},
+		{"a/b.allowed.test", false},
+	} {
+		if got := validHost(tc.host); got != tc.want {
+			t.Errorf("validHost(%q) = %v, want %v", tc.host, got, tc.want)
+		}
+	}
+}
+
+// TestProxyRefusesAZonedHost: an IPv6 address whose zone ends in an allowed
+// suffix is refused before it is dialed, over CONNECT and plain HTTP, under
+// allow and under internet on.
+func TestProxyRefusesAZonedHost(t *testing.T) {
+	for _, rules := range []Rules{
+		{Internet: InternetAllow, Allow: []string{"*.allowed.test"}},
+		{Internet: InternetOn},
+	} {
+		for _, req := range []string{
+			"CONNECT [2606:4700:4700::1111%25x.allowed.test]:443 HTTP/1.1\r\nHost: x.allowed.test:443\r\n\r\n",
+			"GET http://[2606:4700:4700::1111%25x.allowed.test]/ HTTP/1.1\r\nHost: x.allowed.test\r\n\r\n",
+		} {
+			pt := newProxyTest(t, rules)
+			conn, err := net.Dial("tcp", pt.url.Host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprint(conn, req)
+			conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			b, _ := io.ReadAll(conn)
+			conn.Close()
+			if strings.HasPrefix(string(b), "HTTP/1.1 200") || len(pt.net.dialed) != 0 {
+				t.Errorf("%v: %q answered %q, dialed %q", rules, req, b, pt.net.dialed)
+			}
+		}
 	}
 }
 
