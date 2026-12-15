@@ -1280,9 +1280,10 @@ working on the machine, as today.
   running persistent place by location.
 
 **Build parts in dax** (after a survey of `place-statement`):
-1. agentworkspace: `DockerMaker.Take(ctx, id)`, the recorded `Made` of
-   any live place, so a resumed session reattaches to its own place
-   before the start's sweep would return it.
+1. No new agentworkspace call: a resumed session's session place, left
+   by a session that did not end (a crash), is returned by the start's
+   sweep, so its work lands, and the resumed session makes a new place;
+   a persistent place is found again by its location.
 2. dax branch off `place-statement`: a new package for the maker wiring
    (it imports `checkout`, `container`, `ecosystem`), with AGENTS.md's
    import rule for it; `internal/box` keeps its own rule and shrinks.
@@ -1309,6 +1310,20 @@ working on the machine, as today.
 6. `box_fetch` from #283 (`ext/boxfetch`) over the maker's `fetch`.
 7. The old session path goes; units keep theirs until stage 4.
 8. README, CHANGELOG, a live run in clone and rw mode on runsc.
+
+**Built (dax branch `workspace-maker`, off `place-statement`, local):**
+parts 1-6 and 8. A local box whose profile has no MCP units, with no ssh
+host and no `box.checkout`, takes the maker's path; anything else keeps
+the box host, which refuses `rw` and `persistent`. Part 7 waits for
+stage 4, since ssh hosts and units still use the old path. Live on
+runsc: clone (work and the uncommitted build output landed as
+`workspace/<id>/main`), rw (HEAD names the landed branch, uncommitted
+files left), persistent (left running, found by the next session,
+`/return` landed it), and `box_fetch` (go: `go.mod`/`go.sum` came back,
+the build ran offline; one proxy EOF on the first try).
+Known gaps: `dax sessions` does not list a maker session under its box;
+`/return` over `dax attach` says the session has no place; a persistent
+place ends only through `/return` or `/abandon` in a session.
 
 **Releases, in order:** agentworkspace (root with `checkout` and the gaps),
 workspace-mcp (`maker`, `connect.Maker`, rw described as built), dax.
