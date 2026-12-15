@@ -140,7 +140,7 @@ unit alone. A file says more:
 | `default_profile` | the profile a session that names none gets; needed when there are several and none is `default` |
 | `units` | the tool groups, each an envelope (see [Units](#units)) |
 | `profiles` | what a session asks for: `workspace`, the one unit dax's own tools run in, and `mcp`, the MCP units beside it |
-| `checkouts` | `{"allow": [...], "dir": "/abs/path"}`: the repositories a session may name for this box host to clone and keep (see [A checkout the box host keeps](#a-checkout-the-box-host-keeps)); none is no checkouts |
+| `checkouts` | withdrawn and refused: a box host ran git in a directory a box writes (see [Box host checkouts are withdrawn](#box-host-checkouts-are-withdrawn)) |
 
 A field it does not know, a value docker would misread, a unit past
 the limits or outside the images, an internet that says two things,
@@ -358,9 +358,8 @@ ssh -T -o BatchMode=yes -p 2222 -- me@build-host '/home/me/go/bin/dax' box serve
 ```
 
 and the session is otherwise as here. `project` is the project's path
-on that machine, a checkout there (default: the same path as here); or,
-in its place, `checkout` names a repository the box host clones and
-keeps for you (below). `remote_dax` is the
+on that machine (default: the same path as here). `checkout` is withdrawn
+and refused (below). `remote_dax` is the
 dax there (default `dax` on the login's PATH, which a non-interactive
 ssh often lacks). `ssh` adds arguments before the host, such as
 `["-F", "/home/me/.ssh/build.conf"]`, for a port forward, a jump host
@@ -392,76 +391,38 @@ key that asks for a shell, or for `id; cat ~/.ssh/id_ed25519`, gets the
 box host, which refuses anything but a session's first message
 (`dax: box host: the session's first message: EOF`); a dax session with
 the key works as with any other. The administrator's `box-host.json`
-still decides the box; the key only decides who may ask for it. For a
-checkout the line names the repository instead,
-`command="/home/me/go/bin/dax box serve --checkout https://github.com/me/app",restrict`,
-and the key reaches that checkout and nothing else, for sessions and
-for `dax box status`, `down` and `pull` alike.
+still decides the box; the key only decides who may ask for it.
 
-#### A checkout the box host keeps
+#### Box host checkouts are withdrawn
 
-Rather than a path you cloned there yourself, a session can name a
-repository, and the box host clones it into a directory it keeps:
+A box host used to clone a repository you named and keep it, and run git
+in that directory. A box writes that directory, so it could plant git
+config (`core.fsmonitor`, filters, hooks) that the box host's git then ran
+outside the box. So `box.checkout`, `dax box serve --checkout` and
+`--ref`, and the box host config's `checkouts` section, are refused, and
+no box host runs git in a directory a box writes. Keep a clone on the box
+host yourself and name its path as `project`.
 
-```json
-{ "box": { "host": "ssh://me@build-host", "checkout": { "url": "https://github.com/me/app", "ref": "main" } } }
-```
+If you used a box host checkout, delete it and clone it again, and check
+`.git/config` and the hooks of any project a box has used, since either
+may hold a planted command.
 
-`url` is `https://`, `ssh://`, `git@host:path` or `file://` (a path on
-the box host), with no credentials in it: a URL with a password, or
-any user on https (a token), is refused. `ref` is a branch or a tag,
-by default the remote's default branch. dax runs `dax box serve
---checkout <url> [--ref <ref>]` there in place of `--project`, so `dax sessions list`
-knows the project by its URL.
-
-The box host clones only what its config's `checkouts.allow` takes:
-glob patterns on the URL as it writes it (`git@github.com:me/app.git`
-is `ssh://git@github.com/me/app`, and a trailing `/` or `.git` is
-dropped), so `"https://github.com/me/*"` takes every repository of
-`me` there and nothing below them. A box host with no `allow` takes no
-checkout, and says so. Each lives in `checkouts.dir` (default
-`~/.cache/dax/box-checkouts` on that machine), as
-`<repository>-<12 hex digits of the URL's hash>`, and is then the
-project as a `project` path is: the box is named for it and mounts it
-at its own path.
-
-At each session's start the box host clones it if it is not there,
-else fetches, and moves the worktree to the ref only when that loses
-nothing: the worktree is clean, on that ref, and holds no commit the
-remote lacks. Otherwise it leaves it as it is and says why on the
-terminal (`checkout https://github.com/me/app at …: fetched; it has
-commits origin/main does not; left as it is`): a session's work is
-never discarded. Git runs on the box host, not in the box, with that
-user's own credentials (its git config, ssh agent or credential
-helper), and never prompts; the box's internet does not come into it.
-The record's `dax:box` header and the executor line name the
-repository, the ref and the head the session started on.
-
-#### Status, removing and taking work back
+#### Status and removing
 
 These go through the box host your config's `box` names, here or over
 ssh, and act on its one project:
 
 ```sh
-dax box status            # the box, its units, and the checkout: branch, head, uncommitted changes
-dax box down [--state]     # remove the box and its units there, and the box host's state for them
-dax box pull              # in a local clone: fetch the checkout's head into dax-box/<repository>
-dax box pull --branch work # into another branch; --force to replace one with commits the head lacks
+dax box status            # the box and its units
+dax box down [--state]    # remove the box and its units there, and the box host's state for them
 ```
 
-`pull` asks the box host for a git bundle of the project's HEAD (256
-MiB at most), checks it with `git bundle verify`, and fetches it into
-the branch: a new branch, or one the head is ahead of, unless
-`--force`. It will not move the branch checked out where you run it.
-Changes the checkout there has not committed are not in a bundle;
-pull says when there were, so commit them in a session first. With a
-local box host the project is already here, so pull is refused.
-
-`dax box down NAME` and `dax box ls` still act on this machine's
-docker directly, for whoever administers it; `dax box down` with no
-name asks the box host, which is the only way to remove what a box
-host on another machine keeps (its rules files, the units' state). The
-checkout itself is left: it holds the session's work.
+`dax box pull` is withdrawn: it ran git on the box host in a directory a
+box writes, so the command and the box host refuse it. Commit outside the
+box. `dax box down NAME` and `dax box ls` still act on this machine's
+docker directly, for whoever administers it; `dax box down` with no name
+asks the box host, which is the only way to remove what a box host on
+another machine keeps (its rules files, the units' state).
 
 ### The box's internet
 
@@ -630,7 +591,8 @@ change how often you are asked. `box.confine` in your config (or
   API call does with it.
 - `workspace`: those, and the workspace's `bash`, `write` and `edit`
   when the workspace unit has no internet and runs under gVisor or
-  Kata.
+  Kata. It needs the git guard, which is on by default (see [The git
+  guard](#the-git-guard)): `box.guard` false refuses `workspace`.
 
 What it does, in the policy's terms: the session takes those calls as
 confined (agentpolicy's `ConfinedBy`) and adds a bare ask rule for each
@@ -673,7 +635,30 @@ reason not every call is taken as confined:
   covers keeps that tool asking: `bash`, `write` and `edit` are then
   not confined at all, and a unit a project's ask names is not either.
 
-#### The git guard
+What it does not do: a confined command's own program is otherwise the
+box's business, not the policy's. A test can rewrite any source in the
+project, an environment file or CI config included, and `cp` follows a
+link the repository already has; none of that runs on your machine
+until you run it. Turn `box.confine` on for projects whose code you
+would run on your own machine without reading it first.
+
+### What a box does not do
+
+It limits what an approved call can reach, not how often you are
+asked: unless your `box.confine` says otherwise (see [Fewer questions
+in a box](#fewer-questions-in-a-box)), dax claims no confinement for a
+box's tools, so every rule and question is as on your machine. Its
+internet is what [The box's internet](#the-boxs-internet) gives it, and
+`on` is any host on the internet. Its process limit is per user: under
+gVisor and Kata, `--pids-limit` does not hold (both started 1000
+processes under a limit of 100 here), and `--ulimit nproc` does (95 and
+97); the processes of every session in a box, all the box's user's,
+count against it together. And anything mounted is reachable: the
+project, read-write.
+
+## The git guard
+
+This applies to every box, whether or not `box.confine` is on.
 
 The protected paths stop the model's own commands naming them; they do
 not stop a program a confined command runs. A confined `write` of a
@@ -689,7 +674,8 @@ not enough, as three ways round it show:
   another directory for its config and hooks (`commondir` is one), and
   a program can create them.
 
-So with `workspace` the box host mounts the project's `.git` read-only,
+So by default (`box.guard`, below) the box host mounts the project's `.git`
+read-only,
 whole, over the read-write project. It is a mount point in the box, so
 it cannot be renamed or removed, and nothing under it can be written,
 whatever runs:
@@ -697,62 +683,73 @@ whatever runs:
 - the project's `.git` directory; or a `.git` file (a worktree or a
   submodule checkout) and its git dir when that is in the project (one
   outside it the box cannot reach anyway);
-- every checked-out submodule's `.git`, nested ones too, as git lists
-  them when the box is made, since a rewritten `gitdir:` line would send
-  your git to a directory the box wrote;
-- `core.hooksPath` (yours, global config included) when it is in the
-  project, and `.husky`.
+- for the project and every checked-out submodule, nested ones too, as
+  the index lists them when the box is made: `core.hooksPath` (yours,
+  global config included) when it is in the project, `.husky`, and each
+  file its config names with `include.path` or `includeIf.*.path` when
+  that file is in the project, since git reads it as its own config;
+- each submodule directory the index lists that is there with no `.git`
+  in it, whole, so no program in the box can make it a repository. A
+  submodule with no directory at all refuses the box, and the message
+  names the `git submodule update --init` to run.
+
+The directories between the project and each of those paths are mounted
+onto themselves read-write too, before them, so none of them can be moved
+aside: a mount point cannot be renamed or removed. A read-write MCP unit
+of the box is held the same way. Across those parent mounts, hard links
+and plain renames fail with `EXDEV` (tools fall back to copying); a rename
+within one directory works. The box also sets
+`GIT_DISCOVERY_ACROSS_FILESYSTEM=1`, since git would otherwise stop at each
+parent mount (`Stopping at filesystem boundary`) under runsc and Kata.
 
 The box host changes nothing in the repository to do this. A guard
 path that is a symbolic link, or leads out of the project, refuses the
 box with the reason, since a link would stay writable; so does a
-`core.hooksPath` in the project that is not there yet, or that is the
-project's root.
+`core.hooksPath` or an `include.path` file in the project that is not
+there yet, and a `core.hooksPath` that is a checkout's own root. Under
+Kata a guard path that is a regular file refuses the box too: Kata
+empties a file bind-mounted alone on this machine, so the project needs
+runsc, or `box.guard` false.
 
 In the box git that reads works: `status`, `log`, `diff`, `show`,
 `blame`. Git that writes fails with `Read-only file system`: `commit`,
 `add`, `branch`, `stash`, `fetch`, `checkout` of another branch. Commit
-on your side, outside the box; `dax box pull` against such a box is
-refused, since it has no commits of its own. Each session says so when
-it starts: `dax: box <name>: the repository is read-only in this box
-(box.confine workspace); commit outside it`.
+on your side, outside the box; `dax box pull` is withdrawn. Each session says so when
+it starts: `dax: box <name>: the repository's .git is read-only in this box,
+so commit outside it`. A project that is not a git repository says that
+nothing in it is held read-only.
 
 The workspace's envelope in the session's header says `"guard": "on:
 .git read-only"`, and the session takes the workspace's tools as
-confined only when it does. A box made before the guard, or without it,
-is refused with `dax box down` to make it again, and so is one whose
-guarded paths changed since. A project that is not a git repository has
-nothing to guard, and a `git init` in the box would make one your git
+confined only when it does. A box made before the guard, or with
+`box.guard` changed since, is refused with `dax box down` to make it
+again. A box whose guarded paths were replaced on this machine is made
+again at its next start, with a notice: a file is known by its device,
+inode, time and size, and a directory by its device and inode alone,
+since its time moves with every entry, so a guarded directory removed
+and made again under the inode it had is not noticed. While a session runs, replacing
+a guarded file on this machine (an editor's save by rename, a `git pull`)
+gives the box the new file writable until that next start: the box's
+mount follows the old file, which is renamed away, so the path shows the
+new one unheld. A project that is not a git repository has nothing to
+guard, and a `git init` in the box would make one your git
 trusts: the box host says `"guard": "none: not a git repository"`, the
 workspace's tools ask as without `box.confine` (units are unchanged),
 and dax says why when the session starts. Run `git init` before boxing
 such a project.
 
+`box.guard` false turns the guard off. The box then has full access to the
+repository, as before: it can commit in the box, and git you run on this
+machine may run what it wrote there. Every start says so. `confine`
+`workspace` needs the guard and refuses `false`.
+
 Not guarded: a repository a program in the box creates under the
-project, or one there that git does not list as a submodule. Your git,
-run inside such a directory, would trust its hooks and config as it
-trusts any repository's; do not run git in a directory a confined box
-made without looking at it first.
-
-What it does not do: a confined command's own program is otherwise the
-box's business, not the policy's. A test can rewrite any source in the
-project, an environment file or CI config included, and `cp` follows a
-link the repository already has; none of that runs on your machine
-until you run it. Turn `box.confine` on for projects whose code you
-would run on your own machine without reading it first.
-
-### What a box does not do
-
-It limits what an approved call can reach, not how often you are
-asked: unless your `box.confine` says otherwise (see [Fewer questions
-in a box](#fewer-questions-in-a-box)), dax claims no confinement for a
-box's tools, so every rule and question is as on your machine. Its internet is what [The box's
-internet](#the-boxs-internet) gives it, and `on` is any host on the
-internet. Its process limit is per user: under gVisor and Kata,
-`--pids-limit` does not hold (both started 1000 processes under a limit
-of 100 here), and `--ulimit nproc` does (95 and 97); the processes of
-every session in a box, all the box's user's, count against it
-together. And anything mounted is reachable: the project, read-write.
+project, or one there that the index does not list as a submodule; and
+a repository the box creates at the root of a project that is not a git
+repository, which holds nothing (a `git init` in the box is not
+refused). Your git, run inside such a directory, would trust its hooks
+and config as it trusts any repository's; do not run git in a directory
+a confined box made without looking at it first.
 
 ## What runs where
 

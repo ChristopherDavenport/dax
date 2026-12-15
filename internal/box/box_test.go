@@ -473,7 +473,15 @@ func TestEnsureRules(t *testing.T) {
 		if step.warn == "" && len(warns) > 0 || step.warn != "" && (len(warns) != 1 || !strings.Contains(warns[0], step.warn) || !strings.Contains(warns[0], "every session")) {
 			t.Errorf("rules %v: warnings %q, want one naming %q", step.rules, warns, step.warn)
 		}
-		if (len(notices) == 1) != step.notice {
+		// Only the internet notice: the unguarded spec's guard notice is
+		// said at every start too.
+		internet := 0
+		for _, n := range notices {
+			if strings.Contains(n, "has no internet") {
+				internet++
+			}
+		}
+		if (internet == 1) != step.notice {
 			t.Errorf("rules %v: notices %q", step.rules, notices)
 		}
 	}
