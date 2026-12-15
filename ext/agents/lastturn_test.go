@@ -90,8 +90,8 @@ func TestASubagentOutOfTurnsIsToldToAnswer(t *testing.T) {
 		heed       bool
 		want       string
 	}{
-		{name: "task answers on its last turn", tool: "task", turns: 40, heed: true, want: "found: nothing yet"},
-		{name: "a child that calls a tool anyway stops", tool: "task", turns: 40, want: "stopped (max_turns) without a final answer"},
+		{name: "task answers on its last turn", tool: "task", turns: 100, heed: true, want: "found: nothing yet"},
+		{name: "a child that calls a tool anyway stops", tool: "task", turns: 100, want: "stopped (max_turns) without a final answer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model := &busy{parent: scripted{calls: [][2]string{{tc.tool, `{"input":"look around"}`}}}, heed: tc.heed}

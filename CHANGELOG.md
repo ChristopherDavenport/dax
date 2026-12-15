@@ -13,6 +13,7 @@ versions may break flags and the config file.
 - Changed: `box_fetch` is now the box's own fetch tool, claimed by dax-box as `fetch`; `extension.BoxFetcher`, `BoxFetch`, `BoxFetchPlan`, `Env.BoxFetcher` and `agent.Options.BoxFetcher` are removed.
 - Changed: a --box place runs as workspace-mcp's box server in process: dax calls its make at start and its return or abandon at the end, the place's lifecycle tools are hidden from the model, and the made part of the place statement is the box's. agent.Options.Place is removed.
 - Changed: a --box place's session records no `dax:executor` (it has no launch command), so `dax sessions --executor` no longer finds it; its workspace descriptor is the place's, as before.
+- Changed: a task, a created peer and a fork run up to 100 turns, up from 40.
 
 ## v0.0.77 - 2026-12-15
 

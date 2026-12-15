@@ -26,7 +26,7 @@ const taskPreamble = "The main agent gave you one task, in the last message. Car
 
 // taskTurns bounds a task's run; a coding task takes more turns than
 // an exploration.
-const taskTurns = 40
+const taskTurns = 100
 
 // taskArgs are the task tool's arguments. Model is an entry of the
 // user's catalogue by name or a model id as the provider spells it; its
