@@ -809,9 +809,18 @@ return points HEAD at the returned branch and refreshes the index
 (`git symbolic-ref`, then `git reset`), but only when all three hold:
 HEAD has not moved since the start, the index still equals HEAD, and no
 merge or rebase is in progress. `git reset` would otherwise discard
-what the person staged. The tree then matches the branch, apart from
-the files of any repository disabled, which show as untracked.
-Otherwise the return leaves HEAD alone and the summary says how.
+what the person staged. The return commits nothing in rw: what the
+session left uncommitted stays in the tree and shows as modifications
+after the move, with the person's own (a commit made then would carry
+the person's edits onto the agent's branch). HEAD moves only to the
+branch, or detached commit, that the place's own HEAD for that worktree
+names, read as data. Otherwise the return leaves HEAD alone and the
+summary says how.
+
+**Kata.** Kata (4.2.0, virtio-fs) empties on the host a file that is
+bind-mounted over a file inside a writable bind, at `docker start`. rw
+on kata is refused when the plan mounts a file over a file in the tree
+(a linked worktree's or submodule's `.git` file); runsc keeps it.
 
 **The other channels out of a place, held to the same rule:**
 - **Discards and memory worktrees** are read on the host as files,
