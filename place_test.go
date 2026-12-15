@@ -1,13 +1,107 @@
 package dax
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ChristopherDavenport/agenttool"
+	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+
 	"github.com/ChristopherDavenport/dax/internal/box"
+	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
+
+// fakeBox answers the box's lifecycle tools: each tool gives res's answer,
+// or err for every call, and the tools called are recorded in order.
+type fakeBox struct {
+	res   map[string]agenttool.Result
+	err   error
+	tools []string
+}
+
+func (f *fakeBox) Call(_ context.Context, c connect.Call) (agenttool.Result, error) {
+	f.tools = append(f.tools, c.Tool)
+	return f.res[c.Tool], f.err
+}
+
+// answerJSON is the text result of v as JSON, the way the box answers.
+func answerJSON(t *testing.T, v any) agenttool.Result {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return agenttool.Text(string(b))
+}
+
+func TestEndPlace(t *testing.T) {
+	returned := answerJSON(t, agentworkspace.Returned{Notes: []string{"the work landed"}})
+	for _, c := range []struct {
+		name       string
+		how        string // /return or /abandon, or "" for none
+		persistent bool
+		err        error
+		tool       string // the lifecycle tool called, "" for none
+		out        string // in the output
+	}{
+		{name: "a session's place is returned", tool: "return", out: "place p1 returned:\n  the work landed"},
+		{name: "/abandon abandons it", how: "abandon", tool: "abandon", out: "place p1 abandoned:\n  the work landed"},
+		{name: "a persistent place no command ended is left running", persistent: true, out: "place p1 left running (persistent)"},
+		{name: "a persistent place /return ended is returned", how: "return", persistent: true, tool: "return", out: "place p1 returned:"},
+		{name: "a failed return is said", tool: "return", err: errors.New("the box is gone"), out: "place p1: the box is gone"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeBox{res: map[string]agenttool.Result{"return": returned, "abandon": returned}, err: c.err}
+			e := &placeEnd{}
+			e.set(c.how)
+			var out bytes.Buffer
+			endPlace(context.Background(), boxplace.NewLifecycle(f), "p1", e, c.persistent, &out)
+			want := []string{}
+			if c.tool != "" {
+				want = []string{c.tool}
+			}
+			if !slices.Equal(f.tools, want) {
+				t.Errorf("lifecycle tools called %v, want %v", f.tools, want)
+			}
+			if !strings.Contains(out.String(), c.out) {
+				t.Errorf("output %q, want it to have %q", out.String(), c.out)
+			}
+		})
+	}
+}
+
+// startPlace sweeps first, says what the sweep did, then makes the place and
+// says it, with its network.
+func TestStartPlace(t *testing.T) {
+	swept := answerJSON(t, []agentworkspace.Swept{{ID: "old", Action: "returned"}})
+	made := answerJSON(t, struct {
+		Made agentworkspace.Made `json:"made"`
+	}{agentworkspace.Made{ID: "p2", Place: agentworkspace.Place{Network: &agentworkspace.Network{Mode: agentworkspace.NetworkNone}}}})
+	f := &fakeBox{res: map[string]agenttool.Result{"sweep": swept, "make": made}}
+	var out bytes.Buffer
+	id, err := startPlace(context.Background(), boxplace.NewLifecycle(f), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: config.BoxLifetimeSession}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "p2" {
+		t.Errorf("made place %q, want p2", id)
+	}
+	if want := []string{"sweep", "make"}; !slices.Equal(f.tools, want) {
+		t.Errorf("lifecycle tools called %v, want %v", f.tools, want)
+	}
+	for _, want := range []string{"place old: returned", "place p2 made (clone, network none)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output %q, want it to have %q", out.String(), want)
+		}
+	}
+}
 
 func TestPlaceEndRoundTrip(t *testing.T) {
 	e := &placeEnd{}

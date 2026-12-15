@@ -118,9 +118,15 @@ func toolSets(exts func(maxRead int64) ([]extension.Extension, error), t session
 // gives them: the session's files and hooks, and env's workspace, read
 // limit and served and task settings.
 func setOf(e extension.Extension, t sessionTools, env toolset.Env) toolset.Set {
+	files := t.files
+	if files == nil {
+		// No session files (ServedSets with nil): the set's tools act over
+		// the environment's own workspace, as a served session's do.
+		files = tool.NewFiles(env.Workspace)
+	}
 	te := extension.ToolEnv{
 		Workspace:    env.Workspace,
-		Files:        t.files,
+		Files:        files,
 		MaxReadBytes: env.MaxReadBytes,
 		Served:       env.Served,
 		NoTasks:      env.NoTasks,
@@ -141,6 +147,12 @@ func setOf(e extension.Extension, t sessionTools, env toolset.Env) toolset.Set {
 // writes share one lock. The served sets have no hooks to the session
 // (toolSets), and the caller serves them with Served set. It is exported
 // for package dax's execute (execute.go), which serves them.
+//
+// With files nil, each set's Files is built over the workspace its
+// environment gives it. That is for the box's relay (workspace-mcp's box
+// server), which builds the sets over its own throwaway workspace only to
+// read their definitions, and the place's offering then serves them over
+// the place's workspace.
 func ServedSets(exts func(maxRead int64) ([]extension.Extension, error), files *tool.Files) ([]toolset.Builder, error) {
 	return toolSets(exts, sessionTools{files: files})
 }

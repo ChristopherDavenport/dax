@@ -2,6 +2,8 @@ package agent
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -147,5 +149,40 @@ func TestTwoExtensionsOfOneNameFailTheSets(t *testing.T) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// With no files, a served set's tools act over the environment's workspace:
+// the box's relay builds the sets over a throwaway one to read their
+// definitions, and the place's offering serves them over its own.
+func TestServedSetsWithNoFilesActOverTheEnvWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var got *tool.Files
+	exts := func(int64) ([]extension.Extension, error) {
+		return []extension.Extension{{Name: "program", Tools: func(te extension.ToolEnv) []agenttool.Tool {
+			got = te.Files
+			return nil
+		}}}, nil
+	}
+	builders, err := ServedSets(exts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := localWorkspace(t, dir)
+	if _, err := builders[0](toolset.Env{Workspace: ws, MaxReadBytes: 1024, Served: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got == nil {
+		t.Fatal("the set's tools got no Files")
+	}
+	if got.Workspace() != ws {
+		t.Errorf("the tools' Files is over %v, want the environment's workspace", got.Workspace())
+	}
+	b, err := got.ReadFile("a.txt", 1024)
+	if err != nil || string(b) != "hello" {
+		t.Errorf("ReadFile = %q, %v; want hello", b, err)
 	}
 }

@@ -30,6 +30,8 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	wsremote "github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/openresponses"
+	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
 	"github.com/ChristopherDavenport/dax/agent"
@@ -38,6 +40,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/box"
+	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
 	"github.com/ChristopherDavenport/dax/internal/provider"
@@ -455,9 +458,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	)
 	var (
 		boxRequest json.RawMessage
-		// place is the box session's made place statement, nil on the box
-		// host's path.
-		place  *workspace.Place
+		// boxT is the client end of the box server the session's place is,
+		// served in process; nil unless the place runs in one.
+		boxT   mcp.Transport
 		wsLine string
 		// hosted is the hub workspace.hub hosts, nil without one.
 		hosted *hostedHub
@@ -486,22 +489,22 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			return fmt.Errorf("--box: %w", err)
 		}
 		if maker {
-			bp, err := openBoxPlace(ctx, *settings.Box, dir, hc, os.Stderr)
+			// The place is workspace-mcp's box server, served in process: the
+			// executor connects to it below, and the session's end returns the
+			// place through the box's lifecycle tools.
+			srv, err := p.openBox(ctx, *settings.Box, dir, hc, settings.MaxReadBytes, os.Stderr)
 			if err != nil {
 				return fmt.Errorf("--box: %w", err)
 			}
-			// Registered before the executor's Close below, so the place
-			// is returned after the executor has closed.
-			pe := &placeEnd{}
-			defer endPlace(ctx, bp, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr)
-			ctx = withPlaceEnd(ctx, pe)
-			argv, err := bp.Argv(ctx)
-			if err != nil {
+			ct, st := mcp.NewInMemoryTransports()
+			if _, err := srv.Connect(ctx, st); err != nil {
+				_ = srv.Close()
 				return fmt.Errorf("--box: %w", err)
 			}
-			made := bp.Made().Place
-			place = &made
-			settings.Executor, from = argv, "--box"
+			// Registered before the executor's Close below, so the server
+			// closes after the executor has closed.
+			defer srv.Close()
+			boxT, from = ct, "--box"
 		} else {
 			argv, req, err := boxLauncher(*settings.Box, dir)
 			if err != nil {
@@ -510,9 +513,14 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			settings.Executor, boxRequest, from = argv, req, "--box"
 		}
 	}
-	if len(settings.Executor) > 0 || settings.ExecutorURL != "" {
+	if len(settings.Executor) > 0 || settings.ExecutorURL != "" || boxT != nil {
 		xo := agent.ExecutorOptions{Name: p.name, Version: p.version, PassEnv: settings.PassEnv, KeyEnv: m.KeyEnv, Secrets: secrets, LauncherEnv: settings.ExecutorPassEnv, MaxReadBytes: settings.MaxReadBytes, Box: boxRequest}
-		if settings.ExecutorURL != "" {
+		if boxT != nil {
+			// The box server's lifecycle tools are the harness's, not the
+			// model's, and its place statement is the session's whole.
+			xo.Hide, xo.TrustPlace = []string{wsbox.PlaceSetID}, true
+			ex, err = agent.ConnectExecutor(ctx, boxT, xo)
+		} else if settings.ExecutorURL != "" {
 			// Already running where it serves; nothing here starts it,
 			// so no environment goes with it.
 			ex, err = agent.DialExecutorURL(ctx, settings.ExecutorURL, xo)
@@ -527,6 +535,19 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			return fmt.Errorf("%s: %w", from, err)
 		}
 		defer ex.Close()
+		if boxT != nil {
+			// The place is made before the session reads the executor's
+			// workspace. Its end is registered after the executor's Close,
+			// so it runs while the executor is still open.
+			lc := boxplace.NewLifecycle(ex)
+			id, err := startPlace(ctx, lc, *settings.Box, os.Stderr)
+			if err != nil {
+				return fmt.Errorf("--box: %w", err)
+			}
+			pe := &placeEnd{}
+			defer endPlace(ctx, lc, id, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr)
+			ctx = withPlaceEnd(ctx, pe)
+		}
 		if settings, err = executorSettings(ex.Workspace(), user, flags); err != nil {
 			return err
 		}
@@ -625,7 +646,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// A resumed session goes on with the model its record last ran,
 		// unless this command line names one.
 		ModelGiven: given("model"), Provider: settings.Provider,
-		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Place: place, Root: s.sessions, Sync: policyMode,
+		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Root: s.sessions, Sync: policyMode,
 		BoxConfine:     boxConfineOf(settings.Box),
 		UserDir:        agent.DefaultUserDir(),
 		MemoryDir:      settings.MemoryDir,

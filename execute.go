@@ -157,13 +157,7 @@ func runExecute(ctx context.Context, f *executeFlags, p program) error {
 
 	// Each session's tools are built for it, at the read limit it asks
 	// for up to --max-read-bytes: dax-coding's, and the ToolEnv's.
-	exts := func(maxRead int64) ([]extension.Extension, error) {
-		exts, err := p.selected(choice{MaxReadBytes: maxRead})
-		if err != nil {
-			return nil, err
-		}
-		return slices.DeleteFunc(exts, func(e extension.Extension) bool { return e.Tools == nil }), nil
-	}
+	exts := p.servedExtensions
 	ws, err := workspace.NewLocal(dir, tool.DefaultEnv(pass))
 	if err != nil {
 		return fmt.Errorf("workspace: %w", err)
@@ -304,3 +298,14 @@ func serveExecute(ctx context.Context, ln net.Listener, srv *offer.Server, root 
 type nopCloser struct{ io.Writer }
 
 func (nopCloser) Close() error { return nil }
+
+// servedExtensions are the extensions whose tools `dax execute` serves, at
+// the read limit maxRead: the program's selection with its tool-less ones
+// left out. The box's place serves the same sets (openBox in place.go).
+func (p program) servedExtensions(maxRead int64) ([]extension.Extension, error) {
+	exts, err := p.selected(choice{MaxReadBytes: maxRead})
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(exts, func(e extension.Extension) bool { return e.Tools == nil }), nil
+}
