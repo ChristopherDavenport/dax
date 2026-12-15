@@ -42,6 +42,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The labels a box carries. Label marks a container as a box, so List
@@ -328,6 +329,12 @@ type Client struct {
 	// DockerPath is the docker program StartProc runs a unit's server
 	// with; empty is docker on PATH.
 	DockerPath string
+
+	// engineMu guards engine, the Docker Engine's server version, which
+	// checkEngine asks once.
+	engineMu sync.Mutex
+	engine   string
+	asked    bool
 }
 
 // Info is a box or a unit's container as List finds it: Unit is its
@@ -557,6 +564,11 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 		}
 		return err
 	case have.bin != bin:
+		// The engine is checked first: an old Docker refuses before any other
+		// session's tools in the box are ended.
+		if err := c.checkEngine(ctx, spec.Name); err != nil {
+			return err
+		}
 		c.warn(fmt.Sprintf("dax changed since box %s was made; making it again, which ends any other session's tools in it", spec.Name))
 		if err := c.removeBox(ctx, spec.Name); err != nil {
 			return err
@@ -569,10 +581,18 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 		if err := c.removeBox(ctx, spec.Name); err != nil {
 			return err
 		}
+		// The network goes too: a box made before the gateway was checked keeps
+		// its gateway on the network it was made with, and create would reuse it.
+		if err := c.removeNetwork(ctx, NetworkName(spec.Name)); err != nil {
+			return err
+		}
 		return c.create(ctx, spec, bin)
 	case have.state != "running":
 		ip, err := c.proxyIP(ctx, spec.Name)
 		if err != nil {
+			return err
+		}
+		if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Name); err != nil {
 			return err
 		}
 		if err := c.upSidecar(ctx, spec, bin, ip); err != nil {
@@ -583,7 +603,12 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 		}
 		return c.check(ctx, spec, ip)
 	}
-	// Running: its sidecar may have stopped, or been removed, on its own.
+	// Running, on a network that must be isolated as a new box's is: one made
+	// before dax checked the gateway reaches this machine's services.
+	if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Name); err != nil {
+		return err
+	}
+	// Its sidecar may have stopped, or been removed, on its own.
 	state, sbin, err := c.sidecar(ctx, spec.Name)
 	if err != nil {
 		return err
@@ -976,17 +1001,34 @@ func (c *Client) egressNetwork(ctx context.Context) error {
 	return nil
 }
 
+// isolatedGateway is the bridge option that gives an internal network no
+// gateway address on this machine. An internal network otherwise keeps one,
+// and a container on it reaches every service this machine listens on at
+// all its addresses through it, verified under runsc and runc with Docker
+// 29: a box or an MCP unit running a registry's code could talk to a
+// development server or a database here. It needs Docker 28 or newer.
+const isolatedGateway = "com.docker.network.bridge.gateway_mode_ipv4=isolated"
+
 // boxNetwork makes box name's internal network, unless it is there, and
-// gives the address its sidecar has on it. docker gives a fixed address
+// gives the address its sidecar has on it. The network's bridge has no
+// address on this machine (isolatedGateway), so nothing on it reaches this
+// machine's own services; its containers reach each other, and the sidecar
+// the internet through the egress network. docker gives a fixed address
 // only on a network made with a subnet, so the network is made once to
 // learn a subnet docker has free, and again with it.
 func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
+	if err := c.checkEngine(ctx, name); err != nil {
+		return "", err
+	}
 	if ip, err := c.proxyIP(ctx, name); err == nil {
+		if err := c.checkIsolated(ctx, NetworkName(name), name); err != nil {
+			return "", err
+		}
 		return ip, nil
 	}
 	nw := NetworkName(name)
 	labels := []string{"--label", Label + "=1", "--label", labelOwner + "=" + name}
-	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal"}, labels...), nw)...); err != nil {
+	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "-o", isolatedGateway}, labels...), nw)...); err != nil {
 		return "", fmt.Errorf("box %s: network: %w", name, err)
 	}
 	subnet, err := c.subnet(ctx, nw)
@@ -996,10 +1038,93 @@ func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("box %s: network: %w", name, err)
 	}
-	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "--subnet", subnet.String()}, labels...), nw)...); err != nil {
+	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "-o", isolatedGateway, "--subnet", subnet.String()}, labels...), nw)...); err != nil {
 		return "", fmt.Errorf("box %s: network: %w", name, err)
 	}
+	// The read-back catches a network the option did not reach. A docker
+	// that echoes the option without honouring it is refused by checkEngine
+	// before anything is made; a network found not isolated is removed
+	// rather than used.
+	ok, err := c.isolatedNetwork(ctx, nw)
+	if err != nil {
+		err = fmt.Errorf("box %s: network: %w", name, err)
+	} else if !ok {
+		err = fmt.Errorf("box %s: network %s: docker did not isolate its gateway, so the box's network would reach this machine's services; it is removed", name, nw)
+	}
+	if err != nil {
+		if _, rmErr := c.Runner.Docker(ctx, "network", "rm", nw); rmErr != nil {
+			err = errors.Join(err, rmErr)
+		}
+		return "", err
+	}
 	return sidecarIP(subnet)
+}
+
+// engineVersion is a Docker Engine server version as `docker version` prints
+// it, read for its major number alone: the digits before the first dot
+// (28.1.1-rc1 is 28).
+var engineVersion = regexp.MustCompile(`^(\d+)\.`)
+
+// checkEngine is an error unless the Docker Engine is 28 or newer, the
+// version an isolated gateway needs. Docker 27 and older may read the option
+// back as set and keep a gateway anyway; 27 is not checked, so the read-back
+// alone cannot tell. The version is asked once per Client; a version that
+// cannot be read, or is not a version, is refused.
+func (c *Client) checkEngine(ctx context.Context, box string) error {
+	c.engineMu.Lock()
+	defer c.engineMu.Unlock()
+	if !c.asked {
+		out, err := c.Runner.Docker(ctx, "version", "--format", "{{.Server.Version}}")
+		if err != nil {
+			return fmt.Errorf("box %s: Docker Engine version: %w", box, err)
+		}
+		c.engine, c.asked = strings.TrimSpace(string(out)), true
+	}
+	if m := engineVersion.FindStringSubmatch(c.engine); m != nil {
+		if major, err := strconv.Atoi(m[1]); err == nil && major >= 28 {
+			return nil
+		}
+	}
+	return fmt.Errorf("box %s: Docker Engine %q is not known to be 28 or newer, which a box's network needs to have no gateway on this machine; update Docker", box, c.engine)
+}
+
+// isolatedNetwork reports whether network nw has the gateway option the box
+// needs (isolatedGateway's value): an answer of any other value, empty
+// included, is not isolated.
+func (c *Client) isolatedNetwork(ctx context.Context, nw string) (bool, error) {
+	out, err := c.Runner.Docker(ctx, "network", "inspect", "-f", `{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}}`, nw)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == "isolated", nil
+}
+
+// checkIsolated is an error unless the Docker Engine is 28 or newer
+// (checkEngine) and network nw, the box's, is isolated. A network made
+// before the option was checked keeps a gateway on this machine, and a box
+// whose network is there cannot have it swapped under it: the person
+// removes the box and starts again.
+func (c *Client) checkIsolated(ctx context.Context, nw, box string) error {
+	if err := c.checkEngine(ctx, box); err != nil {
+		return err
+	}
+	ok, err := c.isolatedNetwork(ctx, nw)
+	if err != nil {
+		return fmt.Errorf("box %s: network %s: %w", box, nw, err)
+	}
+	if !ok {
+		return fmt.Errorf("box %s: network %s does not isolate its gateway (it was made before dax checked that), so a box on it would reach this machine's services; run `dax box down %s` and start again", box, nw, box)
+	}
+	return nil
+}
+
+// removeNetwork removes network nw when it is there: one that is gone is no
+// error.
+func (c *Client) removeNetwork(ctx context.Context, nw string) error {
+	if _, err := c.Runner.Docker(ctx, "network", "rm", nw); err != nil && !strings.Contains(err.Error(), "not found") && !strings.Contains(err.Error(), "No such network") {
+		return err
+	}
+	return nil
 }
 
 // proxyIP is the address box name's sidecar has on the box's network,
@@ -1026,8 +1151,9 @@ func (c *Client) subnet(ctx context.Context, nw string) (netip.Prefix, error) {
 	return netip.Prefix{}, fmt.Errorf("network %s has no IPv4 subnet", nw)
 }
 
-// sidecarIP is the sidecar's address in subnet: the one after the
-// gateway, which docker gives the first.
+// sidecarIP is the sidecar's address in subnet: the second address after
+// the network's first. An isolated network has no gateway, so docker gives
+// the box the first (.1) and the sidecar the one after it (.2).
 func sidecarIP(subnet netip.Prefix) (string, error) {
 	ip := subnet.Addr().Next().Next()
 	if !subnet.Contains(ip) {

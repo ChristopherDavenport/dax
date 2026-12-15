@@ -93,6 +93,9 @@ func (c *Client) ensureUnit(ctx context.Context, spec Spec, bin string, again bo
 		if err != nil {
 			return err
 		}
+		if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Of); err != nil {
+			return err
+		}
 		if err := c.upSidecar(ctx, spec, bin, ip); err != nil {
 			return err
 		}
@@ -100,6 +103,11 @@ func (c *Client) ensureUnit(ctx context.Context, spec Spec, bin string, again bo
 			return err
 		}
 		return c.checkUnit(ctx, spec, ip)
+	}
+	// Every path checks the network before anything runs on it: a unit
+	// made before the gateway was checked keeps its gateway, running or not.
+	if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Of); err != nil {
+		return err
 	}
 	state, sbin, err := c.sidecar(ctx, spec.Name)
 	if err != nil {

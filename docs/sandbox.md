@@ -334,10 +334,11 @@ step 3.
 
 ### A box on another machine
 
-Install dax on that machine (`go install`), with Docker Engine and the
-runtime its config names, and give it a `~/.config/dax/box-host.json`
-if the built-in profile is not what you want: on that machine it is
-the administrator's file, and no session can widen it. Then:
+Install dax on that machine (`go install`), with Docker Engine 28 or
+newer and the runtime its config names, and give it a
+`~/.config/dax/box-host.json` if the built-in profile is not what you
+want: on that machine it is the administrator's file, and no session can
+widen it. Then:
 
 ```json
 {
@@ -446,7 +447,11 @@ hosts the profile's list covers (any hosts under `on`), `on` only under
 `on`. Hosts are names, never addresses, ports or URLs.
 
 How it holds. The box sits alone on an internal network of its own,
-`<box>-net`, with no route anywhere. The only other container on it is
+`<box>-net`, with no route anywhere. The network's bridge has no address
+on the box host's machine (Docker's `gateway_mode_ipv4=isolated`, Docker
+28 or newer): an internal network otherwise keeps one, and through it a
+container reaches every service the machine listens on at all its
+addresses. The only other container on it is
 the box's sidecar, `<box>-proxy`, which is also on `dax-box-egress`, an
 ordinary docker network all boxes' sidecars share. The sidecar runs
 `dax box proxy`: the box host's dax, mounted read-only as in the box,

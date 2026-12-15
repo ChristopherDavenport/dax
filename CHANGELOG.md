@@ -45,6 +45,14 @@ versions may break flags and the config file.
   containers set `GIT_DISCOVERY_ACROSS_FILESYSTEM=1`, so git works in
   subdirectories across the guard's mounts. A box or unit whose guarded
   paths were replaced on this machine since it was made is made again (#286).
+- Fixed: a box's and an MCP unit's internal network has no gateway
+  address on the box host's machine (`gateway_mode_ipv4=isolated`), so
+  nothing on it reaches a service the machine listens on at all its
+  addresses; before, a container on it could. A box kept from before
+  is made again by the new dax, with a new network. A box with MCP units
+  is refused for its units' old networks until `dax box down` in the
+  project removes them; then start again. A Docker Engine not known to
+  be 28 or newer is refused, since it may ignore the option (#287).
 
 ## v0.0.75 - 2026-12-13
 
