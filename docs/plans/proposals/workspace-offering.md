@@ -1201,6 +1201,76 @@ means the mechanism survives as it is; "moves" means it changes owner;
      workspace, with the agentworkspace changes listed under "dax after
      it".
 
+### Stage 3 in dax, in detail
+
+Written after `checkout` was built (agentworkspace #57-#59) and dax's box
+code was surveyed on `place-statement` (`.worktrees/dax-place`).
+
+**What a session runs on.** Three kinds, chosen by config as today:
+- **native**: no box; `workspace.NewLocal` on the directory
+  (`cli.go:529`). Unchanged by this stage.
+- **clone box**: `checkout` clone mode. The agent works in clones of the
+  project's repositories; the return lands `workspace/<id>/<branch>` refs
+  and the review items. Isolated.
+- **rw box**: `checkout` rw mode. The agent works in the person's own
+  tree with the place's own git directories; not isolated, but no host
+  git runs over what the box wrote. This replaces today's local box
+  (`files: rw` with the real `.git` and the guard) and its opt-out.
+
+**How the session reaches the place.** Today: `boxLauncher` →
+`dax box serve` → relay → `docker exec -i <box> dax execute`. After:
+the harness makes the place in process through the maker offering
+(`workspace-mcp/maker` over `checkout`'s `DockerMaker`), then dials the
+place's offer server over stdio with an argv the maker gives:
+`docker exec -i <container> /usr/local/bin/workspace-offer …` as the
+place user. `DialExecutor` already runs an argv over stdio, so the
+executor connection stays and the relay goes.
+- agentworkspace gap, to add first: `checkout` exports no way into a
+  made place (`livePlace.Exec` is unexported; `Made` has no container).
+  Add `DockerMaker.ExecArgv(ctx, id, ExecRequest) ([]string, error)` over
+  `container.ExecArgv`, refusing an ended or gone place. It is not added
+  to the maker offering: the argv names the host's docker, so it stays
+  in process.
+
+**The harness's automation.**
+- Session start: `sweep` (finishes or reruns what a crash left), then
+  `make` with the project's location, mode and ecosystems.
+- The session records the place id (the place header). A resumed session
+  reconnects to a running place by id; a gone one is swept and a new
+  place is made, saying so.
+- Session end (`/exit`, end of `-p`): `return`, and the summary shows the
+  landed refs, notes and review items. `/abandon` abandons. A crash leaves
+  the place for the next start's sweep.
+- `box_fetch` is the maker's `fetch` (with the plan's fixes: snapshot at
+  run time, warm-cache first, no `ingest`), asked through the policy as
+  today.
+
+**Kept, moved or deleted in dax.**
+- Kept: the `box` config layer (mapped onto `MakeRequest`), `confine.go`
+  over the made statement, the place header, the `CheckMounts` home
+  refusal, ssh (stage 4 still).
+- Deleted: `internal/box` lifecycle, `HostedCommand`, `checkout.go`
+  (host clones from a URL go with it), the relay, `hostproc`, `unitproc`,
+  `dax box serve`/`up`/`down`/`pull`, `#283`'s daemon and fetchjob.
+  `dax box status` and `ls` become the maker's `status` and the state
+  directory's places.
+- Units (MCP server containers with secrets) stay on the old path until
+  stage 4, and so does the part of `dax box serve` and the relay that
+  serves them; a config naming units with a box keeps working there.
+  The session's own workspace never goes through it.
+
+**Gaps in `checkout` the switch needs, each a small agentworkspace PR:**
+- `ExecArgv` (above).
+- Runtime names: accept docker's own names (`io.containerd.kata.v2`,
+  `runsc-kvm`) by family, as dax's `placeRuntime` does.
+- Per-place network: `MakeRequest.Network` (`none`, or `allow` with
+  hosts), over `container`'s `allow`, so `box.internet` and its allow
+  list carry over; exfiltration acceptance stays dax's config.
+- Ceilings: the maker's limits as ceilings, not only defaults.
+
+**Releases, in order:** agentworkspace (root with `checkout` and the gaps),
+workspace-mcp (`maker`, `connect.Maker`, rw described as built), dax.
+
 Cleanups found on the way, done in stage 1:
 - execution-boundary.md lines 386 and 241-245 are stale: `WithClaims` is
   passed (`remote.go:214`), and replay crosses MCP. docs/plans/README.md
