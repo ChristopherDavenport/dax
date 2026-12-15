@@ -32,6 +32,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -42,6 +43,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 )
 
 // The labels a box carries. Label marks a container as a box, so List
@@ -64,6 +68,9 @@ const (
 	// labelGuard is a hash of the box's git guard, "none" without one,
 	// so a refusal can say the guard is what differs.
 	labelGuard = "dax.box.guard"
+	// labelGuardFiles is guardFiles' hash of the guard's paths on this
+	// machine, "" without a guard.
+	labelGuardFiles = "dax.box.guardfiles"
 )
 
 // Binary is where the box's dax is mounted.
@@ -133,13 +140,17 @@ type Spec struct {
 	// Decl is a hash of the unit's declaration (Settings.Decl), in an MCP
 	// unit's spec label.
 	Decl string
-	// Guard asks for the box's git guard (box.confine "workspace"):
+	// Guard asks for the box's git guard (on by default; box.guard false):
 	// Ensure computes GuardMounts for Dir on this machine and the box
 	// mounts them read-only over the project. GuardState and GuardMounts
 	// are what it found; both are in the spec label.
 	Guard       bool
 	GuardState  string
 	GuardMounts []string
+	// GuardFiles is what the guard's paths are on this machine (guardFiles),
+	// set by Ensure and EnsureUnit and kept in a label: a guarded path
+	// replaced on this machine since makes the box or unit again.
+	GuardFiles string
 }
 
 // Box is a running box. Guard is its git guard's state when one was
@@ -147,10 +158,17 @@ type Spec struct {
 type Box struct {
 	Name, Dir string
 	Guard     string
+	// GuardMounts are the guard's paths Ensure found for this box, which
+	// a read-write unit of the box is held with too.
+	GuardMounts []string
 	// Image is the digest of the image the box's container runs
 	// (sha256:...), and ID the container's ID, as docker reports them
 	// once the box is up; empty when docker did not say.
 	Image, ID string
+	// Where is what the box's place statements are made from: its
+	// directory, its user, and the guard's mounts when the box has the
+	// guard.
+	Where Where
 }
 
 // HostedCommand is the program and its arguments that start `dax
@@ -160,15 +178,21 @@ type Box struct {
 // the image the box runs, its instance the container's ID, its host
 // host, the box host's machine, its root the project's directory, and
 // the box's name as the project's identity (--project), which dax
-// sessions list and memory go by and a rebuild does not change. A box
+// sessions list and memory go by and a rebuild does not change. The
+// workspace unit's place statement is its made part (--place-json), and
+// the box's dax observes the rest of it (--observe). A box
 // whose image digest and container docker did not report has none: dax
 // execute refuses a container named by anything but its image's
 // digest, so the box host refuses it first, saying why.
-func (b Box) HostedCommand(host string) ([]string, error) {
+func (b Box) HostedCommand(host string, place workspace.Place) ([]string, error) {
 	if b.Image == "" || b.ID == "" {
 		return nil, fmt.Errorf("docker did not report box %s's image digest and container ID, which its executor names (agentworkspace RFC 0001 §12); see docker container inspect %s", b.Name, b.Name)
 	}
-	argv := []string{"docker", "exec", "-i", b.Name, Binary, "execute", "--root", b.Dir, "--kind", "container", "--ref", b.Image, "--instance", b.ID, "--project", b.Name}
+	data, err := json.Marshal(place)
+	if err != nil {
+		return nil, fmt.Errorf("box %s: its place statement: %w", b.Name, err)
+	}
+	argv := []string{"docker", "exec", "-i", b.Name, Binary, "execute", "--root", b.Dir, "--kind", "container", "--ref", b.Image, "--instance", b.ID, "--project", b.Name, "--place-json", string(data), "--observe"}
 	if host != "" {
 		argv = append(argv, "--host", host)
 	}
@@ -318,6 +342,12 @@ type Client struct {
 	// DockerPath is the docker program StartProc runs a unit's server
 	// with; empty is docker on PATH.
 	DockerPath string
+
+	// engineMu guards engine, the Docker Engine's server version, which
+	// checkEngine asks once.
+	engineMu sync.Mutex
+	engine   string
+	asked    bool
 }
 
 // Info is a box or a unit's container as List finds it: Unit is its
@@ -375,7 +405,7 @@ func (c *Client) stateDir(name string) (string, error) {
 // binary and an executor of another version may not speak this
 // session's protocol.
 func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
-	b := Box{Name: spec.Name, Dir: spec.Dir}
+	b := Box{Name: spec.Name, Dir: spec.Dir, Where: Where{Dir: spec.Dir, UID: spec.UID, GID: spec.GID}}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return b, fmt.Errorf("box: %w", err)
@@ -401,7 +431,14 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
 			return b, fmt.Errorf("box %s: %w", spec.Name, err)
 		}
 		spec.GuardMounts, spec.GuardState = mounts, state
-		b.Guard = state
+		b.Guard, b.GuardMounts = state, mounts
+		b.Where.Guard = mounts
+		if err := checkKataFiles(spec); err != nil {
+			return b, err
+		}
+		if spec.GuardFiles, err = guardFiles(spec); err != nil {
+			return b, err
+		}
 	}
 	if err := c.ensure(ctx, spec, bin, true); err != nil {
 		return b, err
@@ -410,8 +447,13 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) (Box, error) {
 	if spec.Rules.Internet == InternetOff {
 		c.notice(fmt.Sprintf("box %s has no internet; a box host profile with internet (--box-profile) opens it", spec.Name))
 	}
-	if b.Guard == GuardOn {
-		c.notice(fmt.Sprintf("box %s: the repository is read-only in this box (box.confine workspace); commit outside it", spec.Name))
+	switch {
+	case !spec.Guard:
+		c.notice(fmt.Sprintf("box %s: the repository's .git is writable in this box (box.guard false), so git you run on this machine may run what the box wrote there", spec.Name))
+	case b.Guard == GuardOn:
+		c.notice(fmt.Sprintf("box %s: the repository's .git is read-only in this box, so commit outside it; box.guard false in your config gives the box full access, as before", spec.Name))
+	case b.Guard == GuardNotRepo:
+		c.notice(fmt.Sprintf("box %s: the project is not a git repository, so nothing in it is held read-only, and the box can make the project itself a repository; a repository inside it is writable from the box, and git you run there may run what the box wrote", spec.Name))
 	}
 	return b, nil
 }
@@ -471,17 +513,48 @@ func (c *Client) prepare(ctx context.Context, spec *Spec) error {
 	return nil
 }
 
+// PrepareImage makes image ready to run: with build set, it is built from
+// build unless docker has it (ensureImage); otherwise it is pulled unless
+// docker has it. Starting is told before a pull or a build.
+func (c *Client) PrepareImage(ctx context.Context, image string, build *Build) error {
+	if build != nil {
+		return c.ensureImage(ctx, "", *build, image)
+	}
+	if _, err := c.Runner.Docker(ctx, "image", "inspect", "--format", "{{.Id}}", image); err == nil {
+		return nil
+	}
+	if c.Starting != nil {
+		c.Starting(fmt.Sprintf("pulling %s", image))
+	}
+	if _, err := c.call(ctx, Call{Args: []string{"pull", image}}); err != nil {
+		return fmt.Errorf("pull %s: %w", image, err)
+	}
+	return nil
+}
+
 // ensureImage builds tag from b for unit unless docker has it: the
 // tag is a hash of the declaration, so an image docker has is this
-// declaration's.
+// declaration's. A unit of "" (PrepareImage's) labels nothing.
 func (c *Client) ensureImage(ctx context.Context, unit string, b Build, tag string) error {
 	if _, err := c.Runner.Docker(ctx, "image", "inspect", "--format", "{{.Id}}", tag); err == nil {
 		return nil
 	}
 	if c.Starting != nil {
-		c.Starting(fmt.Sprintf("building %s for unit %s from %s; it is built once", tag, unit, b.Base))
+		who := ""
+		if unit != "" {
+			who = " for unit " + unit
+		}
+		c.Starting(fmt.Sprintf("building %s%s from %s; it is built once", tag, who, b.Base))
 	}
-	if _, err := c.call(ctx, Call{Args: []string{"build", "--label", labelUnit + "=" + unit, "-t", tag, "-"}, Stdin: []byte(b.Dockerfile())}); err != nil {
+	args := []string{"build"}
+	if unit != "" {
+		args = append(args, "--label", labelUnit+"="+unit)
+	}
+	args = append(args, "-t", tag, "-")
+	if _, err := c.call(ctx, Call{Args: args, Stdin: []byte(b.Dockerfile())}); err != nil {
+		if unit == "" {
+			return fmt.Errorf("build %s: %w", tag, err)
+		}
 		return fmt.Errorf("unit %s: build: %w", unit, err)
 	}
 	return nil
@@ -496,6 +569,21 @@ func (c *Client) call(ctx context.Context, call Call) ([]byte, error) {
 	return cr.DockerCall(ctx, call)
 }
 
+// guardRefusal refuses a box made with the git guard set otherwise than
+// spec asks: one made without it, which the guard being on by default
+// makes the common case, names the command that makes it again; one made
+// with it, where the settings now turn it off, says so; the rest say
+// that the guard's paths changed.
+func guardRefusal(spec Spec, have string) error {
+	switch {
+	case have == "none" && spec.Guard:
+		return fmt.Errorf("box %s was made without the git guard, which is now on by default; run `dax box down` in the project (on the box host, for an ssh box host) and start again, or set box.guard false in your config to keep full access", spec.Name)
+	case have != "none" && !spec.Guard:
+		return fmt.Errorf("box %s was made with the git guard, which these settings turn off (box.guard false); run `dax box down` in the project (on the box host, for an ssh box host) and start again, or leave box.guard on", spec.Name)
+	}
+	return fmt.Errorf("box %s was made with another git guard than these settings ask for (box.confine, or the repository's hooks, config, includes or submodules changed); run `dax box down` in the project (on the box host, for an ssh box host) and start again", spec.Name)
+}
+
 // ensure is Ensure once the spec is checked. Another session may make
 // the same box between find and run; then docker refuses the name, and
 // ensure looks again, once, and takes the box that session made.
@@ -506,7 +594,7 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 	}
 	if found && have.spec != specLabel(spec) {
 		if have.guard != guardTag(spec) {
-			return fmt.Errorf("box %s was made with another git guard than these settings ask for (box.confine workspace, or the repository's hooks, config or submodules changed); remove it with `dax box down %s` and start again", spec.Name, spec.Name)
+			return guardRefusal(spec, have.guard)
 		}
 		return fmt.Errorf("box %s was made with other settings (image, runtime, limits or user) than these; remove it with `dax box down %s` and start again", spec.Name, spec.Name)
 	}
@@ -521,16 +609,35 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 		}
 		return err
 	case have.bin != bin:
+		// The engine is checked first: an old Docker refuses before any other
+		// session's tools in the box are ended.
+		if err := c.checkEngine(ctx, spec.Name); err != nil {
+			return err
+		}
 		c.warn(fmt.Sprintf("dax changed since box %s was made; making it again, which ends any other session's tools in it", spec.Name))
-		for _, n := range []string{spec.Name, ProxyName(spec.Name)} {
-			if _, err := c.Runner.Docker(ctx, "rm", "-f", n); err != nil {
-				return err
-			}
+		if err := c.removeBox(ctx, spec.Name); err != nil {
+			return err
+		}
+		// The network goes too: a box made before the gateway was checked keeps
+		// its gateway on the network it was made with, and create would reuse it.
+		if err := c.removeNetwork(ctx, NetworkName(spec.Name)); err != nil {
+			return err
+		}
+		return c.create(ctx, spec, bin)
+	case have.files != spec.GuardFiles:
+		// A guarded path was replaced on this machine: the box mounts the
+		// old one, which the box would write through.
+		c.notice(fmt.Sprintf("box %s: a guarded path changed on this machine, so the box is made again, which ends any other session's tools in it", spec.Name))
+		if err := c.removeBox(ctx, spec.Name); err != nil {
+			return err
 		}
 		return c.create(ctx, spec, bin)
 	case have.state != "running":
 		ip, err := c.proxyIP(ctx, spec.Name)
 		if err != nil {
+			return err
+		}
+		if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Name); err != nil {
 			return err
 		}
 		if err := c.upSidecar(ctx, spec, bin, ip); err != nil {
@@ -541,7 +648,12 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 		}
 		return c.check(ctx, spec, ip)
 	}
-	// Running: its sidecar may have stopped, or been removed, on its own.
+	// Running, on a network that must be isolated as a new box's is: one made
+	// before dax checked the gateway reaches this machine's services.
+	if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Name); err != nil {
+		return err
+	}
+	// Its sidecar may have stopped, or been removed, on its own.
 	state, sbin, err := c.sidecar(ctx, spec.Name)
 	if err != nil {
 		return err
@@ -557,6 +669,17 @@ func (c *Client) ensure(ctx context.Context, spec Spec, bin string, again bool) 
 		return err
 	}
 	return c.checkProxy(ctx, spec, ip)
+}
+
+// removeBox removes the box's container and its sidecar, to make them
+// again.
+func (c *Client) removeBox(ctx context.Context, name string) error {
+	for _, n := range []string{name, ProxyName(name)} {
+		if _, err := c.Runner.Docker(ctx, "rm", "-f", n); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // setRules writes spec's rules to the box's rules file, warning when
@@ -730,6 +853,7 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 		"--label", labelUnit + "=" + spec.unit(),
 		"--label", labelFiles + "=" + Files{Project: FilesRW, State: spec.Files.State}.String(),
 		"--label", labelGuard + "=" + guardTag(spec),
+		"--label", labelGuardFiles + "=" + spec.GuardFiles,
 		"--runtime", spec.Runtime,
 		"--user", strconv.Itoa(spec.UID) + ":" + strconv.Itoa(spec.GID),
 		"--cap-drop", "ALL",
@@ -752,11 +876,10 @@ func RunArgs(spec Spec, bin, proxyIP, stateDir string) []string {
 		"-w", spec.Dir,
 		"-v", spec.Binary + ":" + Binary + ":ro",
 	}
-	for _, m := range spec.GuardMounts {
-		// Over the read-write project, after it: what git on this
-		// machine trusts and runs, which nothing in the box may change.
-		args = append(args, "-v", m+":"+m+":ro")
-	}
+	// Over the read-write project, after it: what git on this machine
+	// trusts and runs, which nothing in the box may change (guardArgs).
+	args = append(args, guardArgs(spec)...)
+	args = append(args, guardedEnvArgs(spec)...)
 	args = append(args, stateArgs(spec, stateDir)...)
 	if !hostKernel(spec.Runtime) {
 		// A sandbox's processes are not this machine's: gVisor's and
@@ -803,6 +926,8 @@ func UnitRunArgs(spec Spec, proxyIP, stateDir string) []string {
 		"--label", labelDir + "=" + spec.Dir,
 		"--label", labelRuntime + "=" + spec.Runtime,
 		"--label", labelSpec + "=" + unitSpecLabel(spec),
+		"--label", labelGuard + "=" + guardTag(spec),
+		"--label", labelGuardFiles + "=" + spec.GuardFiles,
 		"--runtime", spec.Runtime,
 		"--user", strconv.Itoa(spec.UID) + ":" + strconv.Itoa(spec.GID),
 		"--cap-drop", "ALL",
@@ -825,7 +950,10 @@ func UnitRunArgs(spec Spec, proxyIP, stateDir string) []string {
 	case FilesRO:
 		args = append(args, "-v", spec.Dir+":"+spec.Dir+":ro", "-w", spec.Dir)
 	case FilesRW:
+		// Held as the box is, when the box is guarded (unitSpec).
 		args = append(args, "-v", spec.Dir+":"+spec.Dir, "-w", spec.Dir)
+		args = append(args, guardArgs(spec)...)
+		args = append(args, guardedEnvArgs(spec)...)
 	}
 	args = append(args, stateArgs(spec, stateDir)...)
 	for _, name := range sortedNames(spec.Secrets) {
@@ -918,17 +1046,34 @@ func (c *Client) egressNetwork(ctx context.Context) error {
 	return nil
 }
 
+// isolatedGateway is the bridge option that gives an internal network no
+// gateway address on this machine. An internal network otherwise keeps one,
+// and a container on it reaches every service this machine listens on at
+// all its addresses through it, verified under runsc and runc with Docker
+// 29: a box or an MCP unit running a registry's code could talk to a
+// development server or a database here. It needs Docker 28 or newer.
+const isolatedGateway = "com.docker.network.bridge.gateway_mode_ipv4=isolated"
+
 // boxNetwork makes box name's internal network, unless it is there, and
-// gives the address its sidecar has on it. docker gives a fixed address
+// gives the address its sidecar has on it. The network's bridge has no
+// address on this machine (isolatedGateway), so nothing on it reaches this
+// machine's own services; its containers reach each other, and the sidecar
+// the internet through the egress network. docker gives a fixed address
 // only on a network made with a subnet, so the network is made once to
 // learn a subnet docker has free, and again with it.
 func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
+	if err := c.checkEngine(ctx, name); err != nil {
+		return "", err
+	}
 	if ip, err := c.proxyIP(ctx, name); err == nil {
+		if err := c.checkIsolated(ctx, NetworkName(name), name); err != nil {
+			return "", err
+		}
 		return ip, nil
 	}
 	nw := NetworkName(name)
 	labels := []string{"--label", Label + "=1", "--label", labelOwner + "=" + name}
-	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal"}, labels...), nw)...); err != nil {
+	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "-o", isolatedGateway}, labels...), nw)...); err != nil {
 		return "", fmt.Errorf("box %s: network: %w", name, err)
 	}
 	subnet, err := c.subnet(ctx, nw)
@@ -938,10 +1083,93 @@ func (c *Client) boxNetwork(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("box %s: network: %w", name, err)
 	}
-	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "--subnet", subnet.String()}, labels...), nw)...); err != nil {
+	if _, err := c.Runner.Docker(ctx, append(append([]string{"network", "create", "--internal", "-o", isolatedGateway, "--subnet", subnet.String()}, labels...), nw)...); err != nil {
 		return "", fmt.Errorf("box %s: network: %w", name, err)
 	}
+	// The read-back catches a network the option did not reach. A docker
+	// that echoes the option without honouring it is refused by checkEngine
+	// before anything is made; a network found not isolated is removed
+	// rather than used.
+	ok, err := c.isolatedNetwork(ctx, nw)
+	if err != nil {
+		err = fmt.Errorf("box %s: network: %w", name, err)
+	} else if !ok {
+		err = fmt.Errorf("box %s: network %s: docker did not isolate its gateway, so the box's network would reach this machine's services; it is removed", name, nw)
+	}
+	if err != nil {
+		if _, rmErr := c.Runner.Docker(ctx, "network", "rm", nw); rmErr != nil {
+			err = errors.Join(err, rmErr)
+		}
+		return "", err
+	}
 	return sidecarIP(subnet)
+}
+
+// engineVersion is a Docker Engine server version as `docker version` prints
+// it, read for its major number alone: the digits before the first dot
+// (28.1.1-rc1 is 28).
+var engineVersion = regexp.MustCompile(`^(\d+)\.`)
+
+// checkEngine is an error unless the Docker Engine is 28 or newer, the
+// version an isolated gateway needs. Docker 27 and older may read the option
+// back as set and keep a gateway anyway; 27 is not checked, so the read-back
+// alone cannot tell. The version is asked once per Client; a version that
+// cannot be read, or is not a version, is refused.
+func (c *Client) checkEngine(ctx context.Context, box string) error {
+	c.engineMu.Lock()
+	defer c.engineMu.Unlock()
+	if !c.asked {
+		out, err := c.Runner.Docker(ctx, "version", "--format", "{{.Server.Version}}")
+		if err != nil {
+			return fmt.Errorf("box %s: Docker Engine version: %w", box, err)
+		}
+		c.engine, c.asked = strings.TrimSpace(string(out)), true
+	}
+	if m := engineVersion.FindStringSubmatch(c.engine); m != nil {
+		if major, err := strconv.Atoi(m[1]); err == nil && major >= 28 {
+			return nil
+		}
+	}
+	return fmt.Errorf("box %s: Docker Engine %q is not known to be 28 or newer, which a box's network needs to have no gateway on this machine; update Docker", box, c.engine)
+}
+
+// isolatedNetwork reports whether network nw has the gateway option the box
+// needs (isolatedGateway's value): an answer of any other value, empty
+// included, is not isolated.
+func (c *Client) isolatedNetwork(ctx context.Context, nw string) (bool, error) {
+	out, err := c.Runner.Docker(ctx, "network", "inspect", "-f", `{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}}`, nw)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == "isolated", nil
+}
+
+// checkIsolated is an error unless the Docker Engine is 28 or newer
+// (checkEngine) and network nw, the box's, is isolated. A network made
+// before the option was checked keeps a gateway on this machine, and a box
+// whose network is there cannot have it swapped under it: the person
+// removes the box and starts again.
+func (c *Client) checkIsolated(ctx context.Context, nw, box string) error {
+	if err := c.checkEngine(ctx, box); err != nil {
+		return err
+	}
+	ok, err := c.isolatedNetwork(ctx, nw)
+	if err != nil {
+		return fmt.Errorf("box %s: network %s: %w", box, nw, err)
+	}
+	if !ok {
+		return fmt.Errorf("box %s: network %s does not isolate its gateway (it was made before dax checked that), so a box on it would reach this machine's services; run `dax box down %s` and start again", box, nw, box)
+	}
+	return nil
+}
+
+// removeNetwork removes network nw when it is there: one that is gone is no
+// error.
+func (c *Client) removeNetwork(ctx context.Context, nw string) error {
+	if _, err := c.Runner.Docker(ctx, "network", "rm", nw); err != nil && !strings.Contains(err.Error(), "not found") && !strings.Contains(err.Error(), "No such network") {
+		return err
+	}
+	return nil
 }
 
 // proxyIP is the address box name's sidecar has on the box's network,
@@ -968,8 +1196,9 @@ func (c *Client) subnet(ctx context.Context, nw string) (netip.Prefix, error) {
 	return netip.Prefix{}, fmt.Errorf("network %s has no IPv4 subnet", nw)
 }
 
-// sidecarIP is the sidecar's address in subnet: the one after the
-// gateway, which docker gives the first.
+// sidecarIP is the sidecar's address in subnet: the second address after
+// the network's first. An isolated network has no gateway, so docker gives
+// the box the first (.1) and the sidecar the one after it (.2).
 func sidecarIP(subnet netip.Prefix) (string, error) {
 	ip := subnet.Addr().Next().Next()
 	if !subnet.Contains(ip) {
@@ -1056,12 +1285,14 @@ func (c *Client) checkProxy(ctx context.Context, spec Spec, ip string) error {
 	return nil
 }
 
-type found struct{ state, spec, bin, guard string }
+// found is a container's state and labels: its spec, dax, guard tag and
+// the guard's files (guardFiles).
+type found struct{ state, spec, bin, guard, files string }
 
 // find is the box name's state and labels; false when there is none.
 func (c *Client) find(ctx context.Context, name string) (found, bool, error) {
 	out, err := c.Runner.Docker(ctx, "ps", "-a", "--filter", "label="+Label+"=1", "--filter", "name=^"+name+"$", "--format",
-		`{{.State}}\t{{.Label "`+labelSpec+`"}}\t{{.Label "`+labelBinary+`"}}\t{{.Label "`+labelGuard+`"}}`)
+		`{{.State}}\t{{.Label "`+labelSpec+`"}}\t{{.Label "`+labelBinary+`"}}\t{{.Label "`+labelGuard+`"}}\t{{.Label "`+labelGuardFiles+`"}}`)
 	if err != nil {
 		return found{}, false, err
 	}
@@ -1070,14 +1301,19 @@ func (c *Client) find(ctx context.Context, name string) (found, bool, error) {
 		return found{}, false, nil
 	}
 	f := strings.Split(ls[0], "\t")
-	for len(f) < 4 {
+	for len(f) < 5 {
 		f = append(f, "")
 	}
-	guard := f[3]
-	if guard == "" {
-		guard = "none" // a box made before the guard was
+	return found{state: f[0], spec: f[1], bin: f[2], guard: guardOf(f[3]), files: f[4]}, true, nil
+}
+
+// guardOf is a container's guard tag label as found: "none" when it has
+// none, as a box made before the guard was has.
+func guardOf(label string) string {
+	if label == "" {
+		return "none"
 	}
-	return found{state: f[0], spec: f[1], bin: f[2], guard: guard}, true, nil
+	return label
 }
 
 func (c *Client) warn(msg string) {
@@ -1118,10 +1354,13 @@ func specLabel(s Spec) string {
 
 // unitSpecLabel is a hash of what an MCP unit's container was made
 // from: its declaration (its secrets by reference, never by value), the
-// project it mounts and its user.
+// project it mounts and its user. Its git guard is not in it: guardTag
+// and guardFiles are kept apart, so a guard that changed makes the unit
+// again (ensureUnit), where a declaration that changed is refused.
 func unitSpecLabel(s Spec) string {
 	h := sha256.New()
-	for _, v := range []string{s.Of, s.Unit, s.Decl, s.Dir, s.Image, strconv.Itoa(s.UID), strconv.Itoa(s.GID)} {
+	words := []string{s.Of, s.Unit, s.Decl, s.Dir, s.Image, strconv.Itoa(s.UID), strconv.Itoa(s.GID)}
+	for _, v := range words {
 		h.Write([]byte(v))
 		h.Write([]byte{0})
 	}

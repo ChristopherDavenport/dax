@@ -11,6 +11,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -245,6 +246,25 @@ type Options struct {
 	// ask rule for them does not ask. Empty or config.ConfineOff, and
 	// any value without a box host's envelope, claims nothing.
 	BoxConfine string
+	// Place is the made place statement of the place Executor runs in,
+	// when the program made that place itself (dax's place maker, an
+	// agentworkspace maker), in place of the box host's answer. It is
+	// checked as the box host's made part is (place.Statement), and a
+	// refused one is left out with a warning, the box's answer then
+	// not used either. The executor's own statement still adds only its
+	// toolchains and ecosystems. It requires Executor: New refuses it
+	// without one. Nil takes the box host's answer, as before.
+	//
+	// Interim: once a box is a workspace served as one offering, its
+	// statement comes with it, and this goes.
+	Place *workspace.Place
+	// BoxFetcher fetches packages into the place the program made (Place):
+	// box_fetch is offered only with one, and runs through it. Nil: none.
+	// The fetcher is the place's own (boxplace's Place.Fetcher), which
+	// checks each fetch against the place's ecosystems.
+	//
+	// Interim: a box workspace will offer fetch among its own tools, and this goes then.
+	BoxFetcher extension.BoxFetcher
 	// Store records the session: a store the caller opened, which it
 	// closes after the session; a remote one (agentsession RFC 0003)
 	// fits here as a local one does. Nil opens the content-addressed
@@ -623,6 +643,10 @@ type Session struct {
 	// base is the Options the session was opened with, as the caller
 	// gave them, which Reopen opens another over.
 	base Options
+	// place is the place statement the session works in (place.go),
+	// computed once when it opens; empty when the session has none.
+	place workspace.Place
+
 	live live
 	// switching is held for the whole of a switch of model or of
 	// reasoning (setModel, SetThink), so two at once, a served /model
@@ -964,6 +988,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	}
 	base := o
 	ws, ownWS := o.Workspace, false
+	if o.Place != nil && o.Executor == nil {
+		return nil, errors.New("a place statement with no executor: the place is the one the executor runs in")
+	}
 	if o.Executor != nil {
 		if ws != nil {
 			return nil, errors.New("both an executor and a workspace: the executor's tools act in its own")
@@ -1012,6 +1039,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// sees, here (images.go).
 	o.Streamer, o.SubagentStreamer = textOnly(o.TakesImages, o.Streamer), textOnly(o.TakesImages, o.SubagentStreamer)
 	s := &Session{opts: o, base: base, store: store, own: own, ws: ws, ownWS: ownWS, files: tool.NewFiles(ws)}
+	s.place = sessionPlace(ctx, o, ws)
 	// A servers-only workspace's project config was not read either
 	// (the program reading it leaves it out the same way); say so, as
 	// for its AGENTS.md.
@@ -1619,7 +1647,7 @@ func newHeader(o Options, root string, extra map[string]json.RawMessage) agentse
 // asked for, and the vcs is then the one of the checkout holding the
 // root, read with them.
 func (s *Session) envOption() session.Option {
-	base := envOf(s.x, s.snap.vcs)
+	base := envOf(s.x, s.snap.vcs, s.place)
 	return session.WithEnv(func(ctx context.Context) (*agentsession.EnvEntry, error) {
 		e, err := base(ctx)
 		if err != nil || e == nil {
@@ -1636,8 +1664,11 @@ func (s *Session) envOption() session.Option {
 }
 
 // envOf is the environment entry of the workspace x's tools act in,
-// with vcs's answer as its vcs when vcs is set.
-func envOf(x connect.Executor, vcs func() *agentsession.VCS) func(context.Context) (*agentsession.EnvEntry, error) {
+// with vcs's answer as its vcs when vcs is set, and the session's place
+// statement p as its place when p says anything (agentsession's place
+// member, which a substitution does not compare). p is the statement
+// sessionPlace computed when the session opened.
+func envOf(x connect.Executor, vcs func() *agentsession.VCS, p workspace.Place) func(context.Context) (*agentsession.EnvEntry, error) {
 	return func(context.Context) (*agentsession.EnvEntry, error) {
 		d := x.Descriptor()
 		e := agentsession.NewEnvEntry(d.Root)
@@ -1648,8 +1679,42 @@ func envOf(x connect.Executor, vcs func() *agentsession.VCS) func(context.Contex
 		if vcs != nil {
 			e.VCS = vcs()
 		}
+		raw, err := canonicalPlace(p)
+		if err != nil {
+			return nil, fmt.Errorf("the place statement: %w", err)
+		}
+		if string(raw) != "{}" {
+			if err := e.SetPlace(raw); err != nil {
+				return nil, fmt.Errorf("the place statement: %w", err)
+			}
+		}
 		return e, nil
 	}
+}
+
+// canonicalPlace is the place statement p as the store hands it back:
+// its keys sorted, as encoding/json sorts a map's, its numbers as they
+// were and no HTML escaping. agentsession's env entry compares its place
+// as written, so a resume's entry is the recorded one only when both are
+// written this way; a struct's field order is not the store's.
+func canonicalPlace(p workspace.Place) (json.RawMessage, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // New starts a fresh session.

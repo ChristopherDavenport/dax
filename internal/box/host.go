@@ -24,6 +24,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 )
 
 // The built-in unit and profile: a box host with no config makes the
@@ -94,9 +96,10 @@ type HostConfig struct {
 	// Profiles are what a session asks for: a workspace unit and the MCP
 	// units beside it.
 	Profiles map[string]Profile `json:"profiles,omitempty"`
-	// Checkouts are the repositories a session may name for the box host
-	// to clone and keep (box.checkout); none refuses every checkout.
-	Checkouts Checkouts `json:"checkouts,omitzero"`
+	// Checkouts is withdrawn: a box host that kept checkouts ran git in a
+	// directory a box writes. The field stays so a config naming it is
+	// refused, saying why, when it loads.
+	Checkouts json.RawMessage `json:"checkouts,omitempty"`
 }
 
 // Limits bound a unit. A zero field is no bound.
@@ -236,10 +239,13 @@ type Request struct {
 	Profile string   `json:"profile,omitempty"`
 	MCP     []string `json:"mcp,omitempty"`
 	Tighten Tighten  `json:"tighten,omitzero"`
-	// Guard asks for the workspace's git guard (box.confine
-	// "workspace"): the repository's .git read-only in the box. The
-	// answer's workspace envelope says whether it is in place.
-	Guard bool `json:"guard,omitempty"`
+	// Guard asks for the workspace's git guard: the repository's .git
+	// read-only in the box, and what git on this machine trusts in it.
+	// nil is on: a client that sends no guard is older than the guard, and
+	// the guard is the default. The session's config and dax box up set it
+	// explicitly. The answer's workspace envelope says whether it is in
+	// place.
+	Guard *bool `json:"guard,omitempty"`
 }
 
 // Tighten narrows a profile's workspace unit: smaller limits, less
@@ -303,44 +309,51 @@ type Envelope struct {
 	// ("on: .git read-only"), or why there is none ("none: not a git
 	// repository").
 	Guard string `json:"guard,omitempty"`
+	// Place is the unit's made place statement (place.go).
+	Place *workspace.Place `json:"place,omitempty"`
 }
 
 // BoxInfo is what the box host tells the session it resolved, in its
 // answer to the handshake, under the executor's capability as "box":
-// the profile, each unit's envelope, and the checkout the project is,
-// when it is one.
+// the profile and each unit's envelope.
 type BoxInfo struct {
-	Profile  string        `json:"profile"`
-	Units    []Envelope    `json:"units"`
-	Checkout *CheckoutInfo `json:"checkout,omitempty"`
+	Profile string     `json:"profile"`
+	Units   []Envelope `json:"units"`
 }
 
-// CheckoutInfo is a checkout as the session and its record see it: the
-// repository with no user in its URL, the ref asked for, and the head
-// the session started on.
-type CheckoutInfo struct {
-	URL  string `json:"url"`
-	Ref  string `json:"ref,omitempty"`
-	Head string `json:"head"`
-}
-
-// BoxInfo is r as the session is told it.
-func (r Resolved) BoxInfo() BoxInfo {
+// BoxInfo is r as the session is told it, made under w: the workspace
+// unit's guard is w's, and an MCP unit is made with none.
+func (r Resolved) BoxInfo(w Where) (BoxInfo, error) {
 	info := BoxInfo{Profile: r.Profile}
-	for _, s := range append([]Settings{r.Workspace}, r.Units...) {
-		info.Units = append(info.Units, s.Envelope())
+	ws, err := r.Workspace.Envelope(w)
+	if err != nil {
+		return BoxInfo{}, err
 	}
-	return info
+	info.Units = append(info.Units, ws)
+	w.Guard = nil
+	for _, s := range r.Units {
+		e, err := s.Envelope(w)
+		if err != nil {
+			return BoxInfo{}, err
+		}
+		info.Units = append(info.Units, e)
+	}
+	return info, nil
 }
 
-// Envelope is s as the session sees it.
-func (s Settings) Envelope() Envelope {
+// Envelope is s as the session sees it, made under w.
+func (s Settings) Envelope(w Where) (Envelope, error) {
 	e := Envelope{Name: s.Unit, Kind: s.Kind, Image: s.Image, Runtime: s.Runtime, Files: s.Files.String(), Internet: s.Rules.Internet, Allow: s.Rules.Allow}
 	e.Secrets = sortedNames(s.Secrets)
 	if len(e.Secrets) == 0 {
 		e.Secrets = nil
 	}
-	return e
+	p, err := s.Place(w)
+	if err != nil {
+		return Envelope{}, err
+	}
+	e.Place = &p
+	return e, nil
 }
 
 // LoadHostConfig reads the box host config at path. A file that is not
@@ -540,8 +553,8 @@ func (h HostConfig) Check() error {
 			return err
 		}
 	}
-	if err := h.Checkouts.check(); err != nil {
-		return err
+	if len(h.Checkouts) > 0 {
+		return errors.New("checkouts is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; give --project, a clone you keep yourself")
 	}
 	if h.DefaultProfile != "" {
 		if _, ok := ps[h.DefaultProfile]; !ok {
@@ -799,7 +812,7 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 		return Resolved{}, err
 	}
 	s.Rules = rules
-	out := Resolved{Profile: name, Workspace: s, Guard: r.Guard}
+	out := Resolved{Profile: name, Workspace: s, Guard: r.Guard == nil || *r.Guard}
 	want := p.MCP
 	if len(r.MCP) > 0 {
 		for _, m := range r.MCP {

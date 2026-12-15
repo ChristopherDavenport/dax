@@ -14,8 +14,10 @@ import (
 // rooted at dir, for an agent called name (empty is dax): the role
 // line, then extra, the extensions' instructions in order and the
 // user's own from the config's instructions_file, then the working
-// directory. An empty extra is left out.
-func Build(name, dir string, extra ...string) string {
+// directory, then place, the session's place statement as rendered, as
+// its own paragraph. An empty extra is left out, and so is an empty
+// place.
+func Build(name, dir, place string, extra ...string) string {
 	if name == "" {
 		name = "dax"
 	}
@@ -28,5 +30,8 @@ func Build(name, dir string, extra ...string) string {
 		}
 	}
 	fmt.Fprintf(&b, "Current working directory: %s", dir)
+	if place = strings.TrimSpace(place); place != "" {
+		b.WriteString("\n\n" + place)
+	}
 	return b.String()
 }

@@ -163,8 +163,14 @@ func newRemoteBoxAt(t *testing.T, dir string, d workspace.Descriptor) *remoteBox
 // d.
 func newRemoteBoxOver(t *testing.T, dir string, ws workspace.Starter, d workspace.Descriptor) *remoteBox {
 	t.Helper()
-	srv, err := serveOver(offer.ServeOptions{Name: "dax", Version: "box", Descriptor: d},
-		codingWith(acme()), ws, ws)
+	return newRemoteBoxServed(t, dir, ws, offer.ServeOptions{Name: "dax", Version: "box", Descriptor: d})
+}
+
+// newRemoteBoxServed is newRemoteBoxOver serving o: the same box, with
+// what o says of it, such as the place statement the server serves.
+func newRemoteBoxServed(t *testing.T, dir string, ws workspace.Starter, o offer.ServeOptions) *remoteBox {
+	t.Helper()
+	srv, err := serveOver(o, codingWith(acme()), ws, ws)
 	if err != nil {
 		t.Fatal(err)
 	}

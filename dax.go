@@ -45,6 +45,7 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/ext/boxfetch"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/hooks"
 	"github.com/ChristopherDavenport/dax/ext/memory"
@@ -116,6 +117,11 @@ func Main(ctx context.Context, args []string, opts ...Option) int {
 		var ended *runEnded
 		if errors.As(err, &ended) {
 			return ended.status
+		}
+		var st *statusError
+		if errors.As(err, &st) {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", p.name, st.err)
+			return st.status
 		}
 		// The program has ended, so no /compact is offered.
 		if s, ok := render.Explain(err, false); ok {
@@ -196,7 +202,7 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	if c.MemoryDir != "" {
 		defaults = append(defaults, memory.New(c.MemoryDir, memory.WithBackground(c.MemoryBackground), memory.WithIndex(c.MemoryIndex...)))
 	}
-	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}}), plan.New(), toolsearch.New(), tasks.New())
+	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
 	if len(c.Hooks.PreToolUse) > 0 || len(c.Hooks.PostToolUse) > 0 {
 		defaults = append(defaults, hooks.New(c.Hooks))
 	}

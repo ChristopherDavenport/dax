@@ -31,7 +31,7 @@ import (
 var Commands = []string{
 	"help", "model", "think", "tools", "session", "new", "clear", "name",
 	"resume", "mcp", "mode", "permissions", "skills", "memory", "compact",
-	"port", "follow", "abort", "quit", "exit",
+	"port", "follow", "abort", "return", "abandon", "quit", "exit",
 }
 
 // PromptTemplate is a prompt template the session offers as

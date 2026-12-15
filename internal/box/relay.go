@@ -57,13 +57,14 @@ const AdminPrefix = "dax/box."
 
 // The box host's own requests.
 const (
-	// MethodStatus asks for the project's box, its units and its
-	// checkout.
+	// MethodStatus asks for the project's box and its units.
 	MethodStatus = AdminPrefix + "status"
 	// MethodDown removes the project's box and its units; {"state": true}
 	// their state directories too.
 	MethodDown = AdminPrefix + "down"
-	// MethodPull asks for a bundle of the project's head.
+	// MethodPull is refused: it asked the box host to run git in a
+	// directory a box writes. The name stays, so an older client is told
+	// why.
 	MethodPull = AdminPrefix + "pull"
 )
 

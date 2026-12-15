@@ -455,7 +455,12 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	)
 	var (
 		boxRequest json.RawMessage
-		wsLine     string
+		// place is the box session's made place statement, nil on the box
+		// host's path.
+		place *workspace.Place
+		// fetcher is that place's box_fetch, nil on the box host's path.
+		fetcher extension.BoxFetcher
+		wsLine  string
 		// hosted is the hub workspace.hub hosts, nil without one.
 		hosted *hostedHub
 		// dialed are the workspaces dialed at a URL, the session's and the
@@ -464,14 +469,48 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		dialed []abandoner
 	)
 	if settings.Box != nil {
-		// The box host, here or over ssh, makes the box when the session
-		// connects, and relays the session to the executor in it: from
-		// here it is an executor like any other.
-		argv, req, err := boxLauncher(*settings.Box, dir)
+		// A local box whose profile has no MCP units runs in a place the
+		// place maker makes (boxplace): the session's tools run in it, and
+		// its end returns or abandons it. Anything else goes through the box
+		// host, which makes the box when the session connects and relays the
+		// session to the executor in it: from here it is an executor like
+		// any other.
+		var hc box.HostConfig
+		if settings.Box.SSH == nil {
+			h, err := loadHostConfig(settings.Box.HostConfig)
+			if err != nil {
+				return fmt.Errorf("--box: %w", err)
+			}
+			hc = h
+		}
+		maker, err := boxPath(*settings.Box, hc)
 		if err != nil {
 			return fmt.Errorf("--box: %w", err)
 		}
-		settings.Executor, boxRequest, from = argv, req, "--box"
+		if maker {
+			bp, err := openBoxPlace(ctx, *settings.Box, dir, hc, os.Stderr)
+			if err != nil {
+				return fmt.Errorf("--box: %w", err)
+			}
+			// Registered before the executor's Close below, so the place
+			// is returned after the executor has closed.
+			pe := &placeEnd{}
+			defer endPlace(ctx, bp, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr)
+			ctx = withPlaceEnd(ctx, pe)
+			argv, err := bp.Argv(ctx)
+			if err != nil {
+				return fmt.Errorf("--box: %w", err)
+			}
+			made := bp.Made().Place
+			place, fetcher = &made, bp.Fetcher()
+			settings.Executor, from = argv, "--box"
+		} else {
+			argv, req, err := boxLauncher(*settings.Box, dir)
+			if err != nil {
+				return fmt.Errorf("--box: %w", err)
+			}
+			settings.Executor, boxRequest, from = argv, req, "--box"
+		}
 	}
 	if len(settings.Executor) > 0 || settings.ExecutorURL != "" {
 		xo := agent.ExecutorOptions{Name: p.name, Version: p.version, PassEnv: settings.PassEnv, KeyEnv: m.KeyEnv, Secrets: secrets, LauncherEnv: settings.ExecutorPassEnv, MaxReadBytes: settings.MaxReadBytes, Box: boxRequest}
@@ -588,7 +627,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// A resumed session goes on with the model its record last ran,
 		// unless this command line names one.
 		ModelGiven: given("model"), Provider: settings.Provider,
-		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Root: s.sessions, Sync: policyMode,
+		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Place: place, BoxFetcher: fetcher, Root: s.sessions, Sync: policyMode,
 		BoxConfine:     boxConfineOf(settings.Box),
 		UserDir:        agent.DefaultUserDir(),
 		MemoryDir:      settings.MemoryDir,
