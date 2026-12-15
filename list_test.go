@@ -225,8 +225,11 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	placeWS := json.RawMessage(`{"kind":"container","ref":"` + pb.Name + `","root":"` + boxPlaceRoot + `","instance":"abc"}`)
-	ps, err := st.Create(context.Background(), agentsession.Header{CWD: boxPlaceRoot, Extra: map[string]json.RawMessage{"dax:workspace": placeWS}})
+	// The place's root, and a session started below it: the listing goes by
+	// the place's ref, whatever the session's cwd in the place.
+	const placeRoot = "/work"
+	placeWS := json.RawMessage(`{"kind":"container","ref":"` + pb.Name + `","root":"` + placeRoot + `","instance":"abc"}`)
+	ps, err := st.Create(context.Background(), agentsession.Header{CWD: placeRoot + "/sub", Extra: map[string]json.RawMessage{"dax:workspace": placeWS}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +265,7 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("listed %v, want %v\n%s", got, tc.want, out)
 			}
-			if slices.Contains(got, placed) && !strings.Contains(out, "  container "+pb.Name+":"+boxPlaceRoot) {
+			if slices.Contains(got, placed) && !strings.Contains(out, "  container "+pb.Name+":"+placeRoot) {
 				t.Errorf("the place's session does not say where its tools acted:\n%s", out)
 			}
 		})

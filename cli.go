@@ -1050,7 +1050,7 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 		ws, sums, err = agent.ListExecutor(ctx, root, argv)
 	default:
 		var listed []agent.Listed
-		listed, err = agent.ListWorkspaces(ctx, root, dir, boxPlaceRef(dir), boxPlaceRoot)
+		listed, err = agent.ListWorkspaces(ctx, root, dir, boxPlaceRef(dir))
 		for _, l := range listed {
 			sums = append(sums, l.Summary)
 			ats = append(ats, workspaceAt(l.Workspace))

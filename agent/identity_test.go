@@ -278,7 +278,7 @@ func TestAListingKeepsTheBoxPlaceMadeOverItsDir(t *testing.T) {
 		{"a directory with no session", t.TempDir(), "dax-proj-00000000", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			listed, err := ListWorkspaces(ctx, root, tc.dir, tc.placeRef, placeRoot)
+			listed, err := ListWorkspaces(ctx, root, tc.dir, tc.placeRef)
 			if err != nil {
 				t.Fatal(err)
 			}
