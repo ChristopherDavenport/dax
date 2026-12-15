@@ -31,7 +31,12 @@ import (
 // refused: each refusal is a warning, and that part is left out.
 func sessionPlace(ctx context.Context, o Options, ws workspace.Workspace) workspace.Place {
 	if o.Executor != nil {
-		made := boxPlace(ctx, o.Executor.r.Box(), ws)
+		var made workspace.Place
+		if o.Place != nil {
+			made = programPlace(ctx, *o.Place, ws)
+		} else {
+			made = boxPlace(ctx, o.Executor.r.Box(), ws)
+		}
 		return workspace.MergePlace(made, servedPlace(ctx, o.Executor))
 	}
 	if l, ok := ws.(*workspace.Local); ok {
@@ -64,6 +69,18 @@ func boxPlace(ctx context.Context, raw json.RawMessage, ws workspace.Workspace) 
 		return made
 	}
 	return workspace.Place{}
+}
+
+// programPlace is the made part the program gave the executor's place
+// (Options.Place), checked as boxPlace checks the box host's: empty when it
+// is refused, with a warning.
+func programPlace(ctx context.Context, p workspace.Place, ws workspace.Workspace) workspace.Place {
+	made, err := place.Statement(ctx, ws, &p, false, nil)
+	if err != nil {
+		fmt.Fprintf(warnings{}, "dax: the program's place statement is not used: %v\n", err)
+		return workspace.Place{}
+	}
+	return made
 }
 
 // servedPlace is the place statement the executor serves, empty when it

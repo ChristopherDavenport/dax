@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: `agent.Options.Place`: the made place statement of a place the program made itself, recorded in place of the box host's.
 - Changed: a session's header no longer records `dax:box`, the box host's
   answer of its units. The environment entry records the session's place
   statement instead (agentsession's `place` member), which says what the
