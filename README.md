@@ -381,7 +381,7 @@ sub-agent model, recorded as a child session, with one tool:
     A background sub-agent cannot ask you: a call the policy asks about
     stops it, and the agent is told. It ends with the session.
 
-A sub-agent's run is bounded at 40 turns. As
+A sub-agent's or created peer's run is bounded at 100 turns. As
 its last turn starts it is told so, to call no tool and to answer with
 what it has and what is unfinished, so its work reaches the main agent;
 one that calls a tool all the same stops, and its call fails with
@@ -474,7 +474,7 @@ tools; a call that still gives it is refused with a word for `fork`.)
   is refused and the fork does that part itself.
 - A fork's questions reach you as a sub-agent's do, and it inherits the
   main conversation's grants as one does (below). A fork's run is
-  bounded at 40 turns, with the same last-turn note.
+  bounded at 100 turns, with the same last-turn note.
 
 Both see the memory block as the main agent does, rendered again for
 each of their requests, and can search memory with `memory_search`; they
