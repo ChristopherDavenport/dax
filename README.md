@@ -1616,23 +1616,34 @@ resolved and no `..` component at all, and no git revision or pathspec
 contains a `:` (`HEAD:file` and `:/file` name what is in the repository,
 which may be above the working directory).
 
-*git*: before a git command runs unasked, dax asks git for the config it
-would use (`git config --list --show-scope`). If the repository's own
-config, or anything it includes, names a program (`filter.*.clean`,
+*git*: before auto-allowing git, or reading git for the status line,
+snapshots and checkout following, dax checks the configuration git would
+use and that of every repository git enters below the workspace:
+submodules, untracked nested repositories, a linked worktree's own
+includes, and the submodules of the base commit. It reads each with
+`git config --list --show-scope`. If one names a program (`filter.*.clean`,
 `smudge` or `process`, `diff.*.textconv` or `command`, `core.askPass`,
 `editor`, `gitProxy`, `attributesFile`, `remote.*.uploadpack` or
-`receivepack`, `credential.helper`, `merge.*.driver`, `pager.*`,
-`protocol.*.allow = always`, ...), moves the work tree (`core.worktree`),
-is bare, sets an extension, or runs a submodule update command, or if a
-submodule's own config names a program, the call asks and the question
-names the key. It also asks when `.git` is a file or a link, or when git's
-own answer for the repository (`rev-parse`) is not the workspace's
-ancestor chain: a hand-built `.git` can point git at another repository or
-at your home directory. Your own global and system config are trusted. The
-auto-allowed run switches off the rest: no fsmonitor, pager, ssh command or
-hooks, the gpg programs are `/bin/false`, `--no-ext-diff --no-textconv`
-are added to `diff`, `log` and `show`, and `go` runs with
-`GOTOOLCHAIN=local`. What an auto-allowed command prints has the
+`receivepack`, `credential.helper`, `merge.*.driver`, `pager.*`, a hook
+defined in config, `hook.*.command`, and the like), or sets
+`protocol.*.allow` to anything but `never`, the call asks and the question
+names the key. It also asks when a configuration moves the work tree
+(`core.worktree`), makes the repository bare, sets an extension or runs a
+submodule update command; when `.git` is a file or a link; when git's own
+answer for a repository (`rev-parse`) is not the workspace's ancestor
+chain, since a hand-built `.git` can point git at another repository or at
+your home directory; or when git cannot be run. More than 256 nested
+repositories, a depth over 8, or more than 200 submodule configurations
+withholds the auto-allow, and the call asks. Your own global and system
+config are trusted. The check and the git command are not atomic: a
+process still writing the project, such as a running box, can change a
+configuration between them. The auto-allowed run switches off the rest: no
+fsmonitor, pager, ssh command or hooks, the gpg programs are `/bin/false`,
+`--no-ext-diff --no-textconv` are added to `diff`, `log` and `show`, `go`
+runs with `GOTOOLCHAIN=local`, and `GIT_ALLOW_PROTOCOL` is empty, so a lazy
+fetch in a partial clone cannot run a promisor remote's helper (`ext::`)
+and fails instead. `git status` and `git diff` ignore changes inside a
+submodule's own work tree. What an auto-allowed command prints has the
 `user:token@` of any URL replaced by `***@`. A command you approve runs as
 you would run it, hooks and `GIT_CONFIG_*` included.
 

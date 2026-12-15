@@ -57,7 +57,7 @@ func GitHead(ctx context.Context, f *Files) (Git, error) {
 	if key != "" {
 		return Git{Repo: true, Withheld: key}, nil
 	}
-	out, err = git("--no-optional-locks", "status", "--porcelain=v2", "--branch")
+	out, err = git("--no-optional-locks", "status", "--ignore-submodules=dirty", "--porcelain=v2", "--branch")
 	if err != nil {
 		return Git{Repo: true}, fmt.Errorf("git status: %w", err)
 	}

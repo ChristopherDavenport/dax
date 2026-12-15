@@ -78,6 +78,58 @@ versions may break flags and the config file.
   directory and reports the output and status its command gave (#289).
 - Fixed: a checkout problem's text, which can carry a box's git stderr,
   is cleaned of terminal escape sequences before the log prints it (#289).
+- Security: release note: check `.git/config`, includes and submodule
+  configs of any repository you worked in with dax for planted filters
+  or helpers; v0.0.75 and earlier ran them unasked in nested
+  repositories (#290).
+- Security: the git configuration check now reads the repositories git
+  enters below a checkout as well: its submodules (the tracked gitlinks)
+  and its untracked nested repositories, recursively, with what each
+  one's configuration includes. It finds them by asking git, not by a
+  script of its own: for each one it runs `git config --list` and
+  `git rev-parse --show-toplevel` in that directory; the top must name
+  the directory itself, and a linked worktree's git directory must be
+  the one git's `--absolute-git-dir` names. A nested repository whose
+  configuration names a program (a clean filter, say) withholds the read
+  of the checkout, as the checkout's own configuration does, and the bash
+  analyzer no longer auto-allows `git status` or `git diff` there. The
+  walk is bounded: more than 256 nested repositories, one nested deeper
+  than 8 levels, or more than 200 submodules' configurations withholds
+  the read too. The check and the read are not atomic: a process still
+  writing the project, such as a running box, could change a
+  configuration between them. Before, a filter in a nested repository's
+  configuration ran when the status line, snapshots or checkout following
+  read that checkout, or when the diff did. Submodule work trees are not
+  entered: status and diff pass `--ignore-submodules=dirty`, so git does
+  not read a submodule's changes inside its own work tree, and a
+  submodule whose commit moved is a change to the checkout, shown as its
+  commit (the diff passes `--submodule=short`, so `diff.submodule` does
+  not start git in the submodule) (#290).
+- Security: auto-allowed git in a partial clone can no longer fetch a
+  missing object. A promisor remote whose URL is a helper that git runs
+  as a command, such as `ext::`, could be reached by a lazy fetch the
+  analyzer had allowed, since the auto-allow environment did not clear
+  `GIT_ALLOW_PROTOCOL`. The environment now sets it empty, and the check
+  asks about any `protocol.*.allow` other than `never`, where it asked
+  before only about `always` (#290).
+- Security: a linked worktree's own included configuration is checked.
+  Its `includeIf` sections (on its git directory or on its branch) bring
+  in configuration that git reads for the worktree and the main
+  repository's check did not see, so a filter they set ran in the
+  checkout's status read and in the diff. The checkout's check now reads
+  the worktree's configuration as git reads it (#290).
+- Security: the diff checks the submodules of the base commit's tree.
+  Its index rebuild, which runs when `git add` fails, brings back the
+  submodules the index lacks, and a filter in one of their configurations
+  ran. The check reads the repositories at the base tree's gitlinks as
+  well as the index's (#290).
+- Security: a failure to run git for the check now refuses rather than
+  passes. The check read a failure to run `git rev-parse` as "not a
+  repository", so the command ran; it is now a reason to ask, as a failed
+  `git config` already was (#290).
+- Security: a hook defined in configuration (`hook.<name>.command`, from
+  git 2.54) is a reason to ask. Turning off `core.hooksPath` does not turn
+  it off, so a diff's index write could run one (#290).
 
 ## v0.0.75 - 2026-12-13
 
