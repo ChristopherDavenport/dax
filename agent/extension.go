@@ -82,7 +82,7 @@ func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error)
 	if err != nil {
 		return nil, err
 	}
-	a, err := buildFrom(context.Background(), exts, env, x, false)
+	a, err := buildFrom(context.Background(), exts, env, x, false, nil)
 	if err != nil {
 		x.Close()
 		return nil, err
@@ -104,8 +104,9 @@ func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error)
 // machine's view of it, so a matcher that gives a tool's subjects,
 // which would read env, is refused: what a served call touches is the
 // executor's to say, through the tool's facts claim. It closes nothing:
-// x is the caller's.
-func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x connect.Executor, remote bool) (*assembly, error) {
+// x is the caller's. hide are the sets whose tools the session keeps out
+// of its tools (ExecutorOptions.Hide); an extension's set may not be one.
+func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x connect.Executor, remote bool, hide []string) (*assembly, error) {
 	// setIDs are the IDs of the sets the session's extensions' tools are
 	// in. The tools of any other set are bound under their prefixed names
 	// (renaming, unclaimed.go), so the binding needs them first.
@@ -113,7 +114,16 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	for _, e := range exts {
 		setIDs[setID(e.Name)] = true
 	}
-	set, err := connect.Bind(ctx, newRenaming(x, setIDs))
+	hidden := map[string]bool{}
+	for _, h := range hide {
+		if setIDs[h] {
+			return nil, fmt.Errorf("executor: set %s holds an extension's tools, which cannot be hidden", h)
+		}
+		hidden[h] = true
+	}
+	rn := newRenaming(x, setIDs)
+	rn.hidden = hidden
+	set, err := connect.Bind(ctx, rn)
 	if err != nil {
 		return nil, err
 	}

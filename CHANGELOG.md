@@ -8,6 +8,7 @@ versions may break flags and the config file.
 ## Unreleased
 
 - Dependencies: workspace-mcp v0.0.3 (package `box`, a made place as one MCP server).
+- Added: agent.ConnectExecutor (an executor over a transport, for a server the program serves in process), Executor.Call (the program's own call of an executor's tool), ExecutorOptions.Hide (sets kept out of the model's tools) and ExecutorOptions.TrustPlace (the served statement taken whole).
 
 ## v0.0.77 - 2026-12-15
 

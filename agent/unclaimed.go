@@ -69,6 +69,11 @@ type renaming struct {
 	// claimed are the IDs of the sets the session's extensions claim;
 	// the tools of any other set are renamed.
 	claimed map[string]bool
+	// hidden are the IDs of the sets the session keeps out of its tools
+	// (ExecutorOptions.Hide): Tools lists none of their tools, so they are
+	// neither renamed nor checked nor counted, and the model is never
+	// offered them.
+	hidden map[string]bool
 	// own maps each renamed name to the executor's name for the tool. It
 	// is filled by Tools, which connect.Bind calls once, before any call.
 	own map[string]string
@@ -80,26 +85,29 @@ func newRenaming(x connect.Executor, claimed map[string]bool) *renaming {
 }
 
 // Tools implements connect.Executor: x's tools, those of an unclaimed
-// set under their prefixed names.
+// set under their prefixed names, and not those of a hidden set.
 func (r *renaming) Tools(ctx context.Context) ([]connect.Tool, error) {
 	tools, err := r.Executor.Tools(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]connect.Tool, len(tools))
-	for i, t := range tools {
-		out[i] = t
-		if r.claimed[t.Set] {
+	out := make([]connect.Tool, 0, len(tools))
+	for _, t := range tools {
+		if r.hidden[t.Set] {
 			continue
 		}
-		if err := checkUnclaimedName(t.Set, t.Name()); err != nil {
-			return nil, err
+		if !r.claimed[t.Set] {
+			orig := t.Name()
+			if err := checkUnclaimedName(t.Set, orig); err != nil {
+				return nil, err
+			}
+			name := unclaimedName(t.Set, orig)
+			d := *t.Definition
+			d.Name = name
+			t.Definition = &d
+			r.own[name] = orig
 		}
-		name := unclaimedName(t.Set, t.Name())
-		d := *t.Definition
-		d.Name = name
-		out[i].Definition = &d
-		r.own[name] = t.Name()
+		out = append(out, t)
 	}
 	return out, nil
 }

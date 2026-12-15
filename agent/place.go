@@ -29,15 +29,29 @@ import (
 // the program gave the session, not an executor and not local) has no
 // statement, and neither has a session whose made part or served part is
 // refused: each refusal is a warning, and that part is left out.
+//
+// An executor whose place is trusted (ExecutorOptions.TrustPlace) gives the
+// session its served statement whole, made members included, and no made
+// part is merged in: workspace.MergePlace keeps none of the other side's made
+// members, so a merge would drop them. With no served statement, the place
+// is as it is for any other executor.
 func sessionPlace(ctx context.Context, o Options, ws workspace.Workspace) workspace.Place {
 	if o.Executor != nil {
+		served := servedPlace(ctx, o.Executor)
+		if served != nil && o.Executor.trustPlace {
+			return *served
+		}
 		var made workspace.Place
 		if o.Place != nil {
 			made = programPlace(ctx, *o.Place, ws)
 		} else {
 			made = boxPlace(ctx, o.Executor.r.Box(), ws)
 		}
-		return workspace.MergePlace(made, servedPlace(ctx, o.Executor))
+		var kept workspace.Place
+		if served != nil {
+			kept = keepServed(*served)
+		}
+		return workspace.MergePlace(made, kept)
 	}
 	if l, ok := ws.(*workspace.Local); ok {
 		return localPlace(ctx, l)
@@ -83,19 +97,16 @@ func programPlace(ctx context.Context, p workspace.Place, ws workspace.Workspace
 	return made
 }
 
-// servedPlace is the place statement the executor serves, empty when it
-// serves none or cannot be read: the session goes on without it, and says
-// so.
-func servedPlace(ctx context.Context, x *Executor) workspace.Place {
+// servedPlace is the place statement the executor serves, as the executor
+// gave it, nil when it serves none or cannot be read: the session goes on
+// without it, and says so.
+func servedPlace(ctx context.Context, x *Executor) *workspace.Place {
 	p, err := x.r.Place(ctx)
 	if err != nil {
 		fmt.Fprintf(warnings{}, "dax: the executor's place statement is not used: %v\n", err)
-		return workspace.Place{}
+		return nil
 	}
-	if p == nil {
-		return workspace.Place{}
-	}
-	return keepServed(*p)
+	return p
 }
 
 // keepServed is the part of a served place statement dax keeps: its

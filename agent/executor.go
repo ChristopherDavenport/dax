@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync/atomic"
 
+	"github.com/ChristopherDavenport/agenttool"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -21,6 +23,49 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
+
+// ConnectExecutor is an executor over t, a transport already made: a
+// program that serves its executor in process (a workspace-mcp box.Server)
+// connects over one end of mcp.NewInMemoryTransports and serves the other.
+// o is as DialExecutor takes it, except that PassEnv, KeyEnv, Secrets and
+// LauncherEnv start nothing here and are not used. The transport is used
+// once: when its connection is lost, the next request fails, as one to an
+// executor that is gone does, and it is not dialed again. The caller
+// closes the executor, after the session.
+func ConnectExecutor(ctx context.Context, t mcp.Transport, o ExecutorOptions) (*Executor, error) {
+	if err := checkHide(o.Hide); err != nil {
+		return nil, err
+	}
+	ex, err := connectExecutor(ctx, dialOnce(t), connect.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes, Box: o.Box})
+	if err != nil {
+		return nil, err
+	}
+	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
+	return ex, nil
+}
+
+// dialOnce is a Dialer of t, once: a redial after t is lost fails, as one
+// to an executor that is gone does.
+func dialOnce(t mcp.Transport) connect.Dialer {
+	var used atomic.Bool
+	return func(context.Context) (mcp.Transport, error) {
+		if used.Swap(true) {
+			return nil, errors.New("the executor is gone, and its transport is not dialed again")
+		}
+		return t, nil
+	}
+}
+
+// checkHide refuses an empty set ID in hide: no set has one, so it would
+// hide nothing, and say so nowhere.
+func checkHide(hide []string) error {
+	for _, h := range hide {
+		if h == "" {
+			return errors.New("executor: an empty set ID cannot be hidden")
+		}
+	}
+	return nil
+}
 
 // Executor is `dax execute` running elsewhere, connected: the
 // extensions' tools served from a container or another host, where
@@ -37,6 +82,10 @@ type Executor struct {
 	// session's header records (headerExecutor); empty when it was not
 	// reached by DialExecutor or DialExecutorURL.
 	addr string
+	// hide are ExecutorOptions.Hide, the sets the session keeps out of
+	// its tools; trustPlace is ExecutorOptions.TrustPlace.
+	hide       []string
+	trustPlace bool
 }
 
 // ExecutorOptions say how to start an executor and what to call the
@@ -77,6 +126,18 @@ type ExecutorOptions struct {
 	// tightenings, as JSON, sent on every connection. Any other
 	// executor ignores it.
 	Box json.RawMessage
+	// Hide names sets whose tools the session keeps out of the model's
+	// tools: the model never sees or calls them, and Executor.Call still
+	// reaches them. A set an extension claims is refused by New; an
+	// empty ID is refused here.
+	Hide []string
+	// TrustPlace says the executor's served place statement is the
+	// session's place whole, its made members included, where otherwise
+	// the session keeps only its toolchains and ecosystems. It is for an
+	// executor the program serves itself in process, whose made part is
+	// the maker's. Such a session takes no Options.Place, which New
+	// refuses; with no served statement the place is as without it.
+	TrustPlace bool
 }
 
 // DialExecutor starts the program argv[0] with the arguments argv[1:],
@@ -102,6 +163,9 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
 		return nil, errors.New("executor: empty command")
 	}
+	if err := checkHide(o.Hide); err != nil {
+		return nil, err
+	}
 	env, err := launcherEnv(os.Environ(), o)
 	if err != nil {
 		return nil, err
@@ -123,6 +187,7 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 		return nil, err
 	}
 	ex.addr = executorCommandID(argv)
+	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
 	return ex, nil
 }
 
@@ -138,12 +203,16 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 // the session, the tunnel dropped), the next request connects again,
 // as DialExecutor's does.
 func DialExecutorURL(ctx context.Context, endpoint string, o ExecutorOptions) (*Executor, error) {
+	if err := checkHide(o.Hide); err != nil {
+		return nil, err
+	}
 	dial := func(context.Context) (mcp.Transport, error) { return connect.HTTPTransport(endpoint), nil }
 	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{Name: o.Name, Version: o.Version, KeepAlive: connect.KeepAlive, MaxReadBytes: o.MaxReadBytes, Box: o.Box})
 	if err != nil {
 		return nil, err
 	}
 	ex.addr = executorURLID(endpoint)
+	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
 	return ex, nil
 }
 
@@ -236,6 +305,17 @@ func (e *Executor) Workspace() workspace.Workspace { return e.view }
 // Close ends the calls in flight and the connection, which stops the
 // executor's process.
 func (e *Executor) Close() error { return e.r.Close() }
+
+// Call is the program's own call of one of the executor's tools, by the
+// tool's own name, outside the model, the policy and the record: a
+// harness's calls of a box's tools (its make and return, say). The call
+// runs in the executor as a session's call does, and its result is the
+// executor's. A caller that wants the call inline, not as a task, sets
+// agenttool.ContextWithTasks(ctx, nil), as connect.Maker does. A hidden
+// set's tools are reached this way (ExecutorOptions.Hide).
+func (e *Executor) Call(ctx context.Context, c connect.Call) (agenttool.Result, error) {
+	return e.r.Call(ctx, c)
+}
 
 // String names the executor and where it acts, for a banner.
 func (e *Executor) String() string {

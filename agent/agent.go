@@ -991,6 +991,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if o.Place != nil && o.Executor == nil {
 		return nil, errors.New("a place statement with no executor: the place is the one the executor runs in")
 	}
+	if o.Place != nil && o.Executor != nil && o.Executor.trustPlace {
+		return nil, errors.New("an executor whose place is trusted takes no Options.Place")
+	}
 	if o.Executor != nil {
 		if ws != nil {
 			return nil, errors.New("both an executor and a workspace: the executor's tools act in its own")
@@ -1098,7 +1101,11 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		s.x = x
 	}
-	a, err := buildFrom(ctx, o.Extensions, te, s.x, o.Executor != nil)
+	var hide []string
+	if o.Executor != nil {
+		hide = o.Executor.hide
+	}
+	a, err := buildFrom(ctx, o.Extensions, te, s.x, o.Executor != nil, hide)
 	if err != nil {
 		return nil, err
 	}

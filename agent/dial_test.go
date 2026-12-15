@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -216,18 +215,6 @@ func newRemoteBoxServed(t *testing.T, dir string, ws workspace.Starter, o offer.
 		}
 	})
 	return b
-}
-
-// dialOnce is a Dialer of t, once: a redial after t is lost fails,
-// as one to an executor that is gone does.
-func dialOnce(t mcp.Transport) connect.Dialer {
-	var used atomic.Bool
-	return func(context.Context) (mcp.Transport, error) {
-		if used.Swap(true) {
-			return nil, errors.New("the box is gone")
-		}
-		return t, nil
-	}
 }
 
 // dial connects a session's Executor to the box in memory; the box's
