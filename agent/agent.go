@@ -254,11 +254,16 @@ type Options struct {
 	// not used either. The executor's own statement still adds only its
 	// toolchains and ecosystems. It requires Executor: New refuses it
 	// without one. Nil takes the box host's answer, as before.
+	//
+	// Interim: once a box is a workspace served as one offering, its
+	// statement comes with it, and this goes.
 	Place *workspace.Place
 	// BoxFetcher fetches packages into the place the program made (Place):
 	// box_fetch is offered only with one, and runs through it. Nil: none.
 	// The fetcher is the place's own (boxplace's Place.Fetcher), which
 	// checks each fetch against the place's ecosystems.
+	//
+	// Interim: a box workspace will offer fetch among its own tools, and this goes then.
 	BoxFetcher extension.BoxFetcher
 	// Store records the session: a store the caller opened, which it
 	// closes after the session; a remote one (agentsession RFC 0003)

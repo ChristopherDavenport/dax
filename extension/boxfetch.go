@@ -35,6 +35,8 @@ type BoxFetchPlan struct {
 
 // BoxFetcher fetches into the session's box place. Env.BoxFetcher is nil when
 // the session has no such place.
+//
+// Interim: a box workspace will offer fetch among its own tools, and this goes then.
 type BoxFetcher interface {
 	// PlanFetch checks f against the place and says what it would reach; it runs nothing.
 	PlanFetch(ctx context.Context, f BoxFetch) (BoxFetchPlan, error)

@@ -22,10 +22,13 @@ versions may break flags and the config file.
   changes and the caches it fills come back into the box, so the offline
   step (a build, an install) runs there. Offered only where the session's
   place can fetch (dax-box, `ext/boxfetch`).
-- Changed: `extension.Env` gains `BoxFetcher` (breaking for another `Env`
+- Changed (interim, to be replaced when a box workspace offers `fetch`
+  among its own tools): `extension.Env` gains `BoxFetcher` (breaking for another `Env`
   implementation, which must add it); `agent.Options.BoxFetcher`, the
   fetcher of the place the program made, nil for none.
-- Changed: `agent.Options.Place`: the made place statement of a place the program made itself, recorded in place of the box host's.
+- Changed (interim, to go when a box workspace brings its own statement):
+  `agent.Options.Place`: the made place statement of a place the program
+  made itself, recorded in place of the box host's.
 - Changed: a session's header no longer records `dax:box`, the box host's
   answer of its units. The environment entry records the session's place
   statement instead (agentsession's `place` member), which says what the
