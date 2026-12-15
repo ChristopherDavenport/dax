@@ -34,6 +34,7 @@ import (
 	"github.com/ChristopherDavenport/dax/tool"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/place"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 )
 
 // codingExtension names the extension whose bash, write and edit the
@@ -376,7 +377,7 @@ func (c *confiner) label(ctx context.Context, name string, args json.RawMessage)
 		return ""
 	}
 	b, ok := c.set.ByName(name)
-	if !ok || b.Set != setID(codingExtension) {
+	if !ok || b.Set != toolset.StandardID {
 		return ""
 	}
 	switch name {

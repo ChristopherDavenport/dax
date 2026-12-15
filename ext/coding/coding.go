@@ -24,6 +24,8 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
+
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
@@ -65,6 +67,9 @@ const instructions = "Use the tools to inspect and change files and run commands
 func New(maxRead int64) extension.Extension {
 	return extension.Extension{
 		Name: Name,
+		// Its tools are the standard tools, so an executor serves them as
+		// the standard set.
+		Set: extension.ToolSet{ID: toolset.StandardID, Version: toolset.StandardVersion},
 		Tools: func(e extension.ToolEnv) []agenttool.Tool {
 			var proc []tool.ProcessOption
 			if e.Deliver != nil {

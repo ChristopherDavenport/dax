@@ -112,7 +112,11 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	// (renaming, unclaimed.go), so the binding needs them first.
 	setIDs := map[string]bool{}
 	for _, e := range exts {
-		setIDs[setID(e.Name)] = true
+		id := setID(e)
+		if setIDs[id] {
+			return nil, fmt.Errorf("two extensions name the tool set %s", id)
+		}
+		setIDs[id] = true
 	}
 	hidden := map[string]bool{}
 	for _, h := range hide {
@@ -157,7 +161,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		own := map[string]bool{}
 		var tools []connect.Bound
 		for _, t := range set.Tools() {
-			if t.Set != setID(e.Name) {
+			if t.Set != setID(e) {
 				continue
 			}
 			tools = append(tools, t)
@@ -288,7 +292,10 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			}
 		}
 		for _, n := range e.PersonOnly {
-			if !own[n] {
+			// An extension whose tools are only its Set's (Tools nil) may name
+			// one the executor does not serve: the name is then offered to no
+			// one, so nothing is refused by it.
+			if !own[n] && (e.Tools != nil || e.Set.ID == "") {
 				return nil, fmt.Errorf("extension %s: keeps %q to the person, which is not one of its tools", e.Name, n)
 			}
 			a.personOnly[n] = true

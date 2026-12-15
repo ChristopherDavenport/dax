@@ -13,14 +13,22 @@ import (
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
-func TestSetIDNamesCodingAsTheStandardSet(t *testing.T) {
-	for _, tc := range []struct{ ext, want string }{
-		{codingExtension, toolset.StandardID},
-		{"dax-agents", "dax/dax-agents"},
-		{"program", "dax/program"},
+// An extension's set is the one its Set names, and "dax/" and its name
+// with version "1" when it names none.
+func TestSetIDNamesTheSetAnExtensionNamesOrItsOwn(t *testing.T) {
+	for _, tc := range []struct {
+		ext                 extension.Extension
+		wantID, wantVersion string
+	}{
+		{extension.Extension{Name: "dax-coding", Set: extension.ToolSet{ID: toolset.StandardID, Version: toolset.StandardVersion}}, toolset.StandardID, toolset.StandardVersion},
+		{extension.Extension{Name: "dax-agents"}, "dax/dax-agents", "1"},
+		{extension.Extension{Name: "dax-box", Set: extension.ToolSet{ID: "workspace-mcp/fetch", Version: "1"}}, "workspace-mcp/fetch", "1"},
 	} {
-		if got := setID(tc.ext); got != tc.want {
-			t.Errorf("setID(%q) = %q, want %q", tc.ext, got, tc.want)
+		if got := setID(tc.ext); got != tc.wantID {
+			t.Errorf("setID(%s) = %q, want %q", tc.ext.Name, got, tc.wantID)
+		}
+		if got := setVersionOf(tc.ext); got != tc.wantVersion {
+			t.Errorf("setVersionOf(%s) = %q, want %q", tc.ext.Name, got, tc.wantVersion)
 		}
 	}
 }
@@ -37,7 +45,7 @@ func TestToolSetsBuildTheirToolsOverTheLibrarysEnv(t *testing.T) {
 		return nil
 	}
 	exts := []extension.Extension{
-		{Name: codingExtension, Tools: record, ReadOnly: []string{"read"}},
+		{Name: "dax-coding", Set: extension.ToolSet{ID: toolset.StandardID, Version: toolset.StandardVersion}, Tools: record, ReadOnly: []string{"read"}},
 		{Name: "dax-agents"},
 		{Name: "program", Tools: record},
 	}

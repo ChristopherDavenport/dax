@@ -425,7 +425,7 @@ func (e *Executor) runs(exts []extension.Extension) error {
 		if x.Tools == nil {
 			continue
 		}
-		id, version := setID(x.Name), setVersionOf(x.Name)
+		id, version := setID(x), setVersionOf(x)
 		if slices.ContainsFunc(served, func(s handshake.SetID) bool { return s.ID == id && s.Version == version }) {
 			continue
 		}

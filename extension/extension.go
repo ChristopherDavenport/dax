@@ -40,6 +40,12 @@ import (
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
+// ToolSet names a tool set an executor serves: its ID and its version, as
+// workspace-mcp's toolset names them.
+type ToolSet struct {
+	ID, Version string
+}
+
 // Extension is one part of a dax session. Every field is optional but
 // Name.
 //
@@ -55,6 +61,14 @@ type Extension struct {
 	// under policy.SourceExtension(Name). The extensions dax ships are
 	// named dax-<what>.
 	Name string
+
+	// Set names the tool set an executor serves this extension's tools as,
+	// with its version. Empty is "dax/" and the extension's name, version
+	// "1". An extension whose tools a server the program does not build
+	// serves (a box's fetch) names that server's set, so the session binds
+	// those tools to it under their own names. dax-coding names the
+	// standard set. Two extensions may not name one set.
+	Set ToolSet
 
 	// Tools are offered to the main agent, and to a sub-agent built
 	// from Env.Tools, task's say, in this order.
