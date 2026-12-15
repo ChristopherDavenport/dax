@@ -10,6 +10,8 @@ versions may break flags and the config file.
 - Changed: dax again says when `--box` found a running persistent place, once the box answers `found` (workspace-mcp's next release).
 - Changed: a `--box` session says it is returning or abandoning its place before it waits, and that the wait gives up after 10 minutes.
 - Fixed: `/return` and `/abandon` in `dax attach` end the served `--box` session with that choice, instead of saying there is no place.
+- Fixed: `dax sessions list` lists `--box` sessions of the project again (v0.0.78 recorded their place, which the listing did not match).
+- Changed: `agent.ListWorkspaces` and its `agent.Listed` give each listed session with the workspace it is listed by; `agent.List` also lists the sessions of a `--box` place made over its directory.
 
 ## v0.0.78 - 2026-12-15
 

@@ -1030,6 +1030,10 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 	var (
 		sums []agentsession.Summary
 		ws   = workspace.Descriptor{Kind: workspace.KindLocal, Root: dir}
+		// ats is each session's workspace suffix when the listing mixes
+		// workspaces (this machine's and a --box place's); nil when every
+		// session is in ws.
+		ats []string
 	)
 	switch {
 	case served != nil:
@@ -1043,17 +1047,19 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 	case len(argv) > 0:
 		ws, sums, err = agent.ListExecutor(ctx, root, argv)
 	default:
-		sums, err = agent.List(ctx, root, dir)
-	}
-	at := ""
-	if ws.Kind != workspace.KindLocal || ws.Ref != "" {
-		at = "  " + ws.Kind
-		if ws.Ref != "" {
-			at += " " + ws.Ref
+		var listed []agent.Listed
+		listed, err = agent.ListWorkspaces(ctx, root, dir)
+		for _, l := range listed {
+			sums = append(sums, l.Summary)
+			ats = append(ats, workspaceAt(l.Workspace))
 		}
-		at += ":" + ws.Root
 	}
-	for _, s := range sums {
+	at := workspaceAt(ws)
+	for i, s := range sums {
+		lineAt := at
+		if ats != nil {
+			lineAt = ats[i]
+		}
 		// A session with a servers workspace beside its own names it
 		// after where its tools ran, by its identity, as the record does.
 		servers := ""
@@ -1069,9 +1075,23 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 		if s.Name != "" {
 			name = "  " + strconv.Quote(view.Clean(s.Name))
 		}
-		fmt.Fprintf(w, "%s  %s%s  %7d B  %s%s%s\n", s.Header.CreatedAt.Local().Format("2006-01-02 15:04"), s.Header.ID, name, s.Size, s.Path, at, servers)
+		fmt.Fprintf(w, "%s  %s%s  %7d B  %s%s%s\n", s.Header.CreatedAt.Local().Format("2006-01-02 15:04"), s.Header.ID, name, s.Size, s.Path, lineAt, servers)
 	}
 	return err
+}
+
+// workspaceAt is the suffix a session's line gives the workspace its
+// tools acted in: none for this machine's, else its kind, its ref and
+// its root, as a box place reads ("container dax-proj-1a2b3c4d:/work").
+func workspaceAt(ws workspace.Descriptor) string {
+	if ws.Kind == workspace.KindLocal && ws.Ref == "" {
+		return ""
+	}
+	at := "  " + ws.Kind
+	if ws.Ref != "" {
+		at += " " + ws.Ref
+	}
+	return at + ":" + ws.Root
 }
 
 // listBox is agent.ListExecutor for a box, under both addresses its box

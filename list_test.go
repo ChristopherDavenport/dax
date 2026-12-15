@@ -18,6 +18,7 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
+	dbox "github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
 
@@ -121,8 +122,21 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 		}
 		old = append(old, s.Header().ID)
 	}
+	// A --box session over here: its place records the project's box name
+	// as its ref, and its cwd is the box's root.
+	projHere, err := dbox.ProjectDir(here)
+	if err != nil {
+		t.Fatal(err)
+	}
+	placeWS := json.RawMessage(`{"kind":"container","ref":"` + dbox.NameFor(projHere) + `","root":"/work","instance":"abc"}`)
+	ps, err := st.Create(context.Background(), agentsession.Header{CWD: "/work", Extra: map[string]json.RawMessage{"dax:workspace": placeWS}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	placed := ps.Header().ID
 	st.Close()
 	oldHere, oldBox := old[0], old[1]
+	placedAt := "  container " + dbox.NameFor(projHere) + ":/work"
 
 	sorted := func(ids ...string) []string { slices.Sort(ids); return ids }
 	boxSessions := sorted(inBox, otherAddr, dOld)
@@ -153,12 +167,12 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 		want []string
 		at   string // what each line ends with
 	}{
-		{"no executor", "", nil, sorted(local, oldHere), ""},
+		{"no executor", "", nil, sorted(local, oldHere, placed), ""},
 		{"--executor", "", str(quoted(a)), boxSessions, "  container box:" + box},
 		{"--executor at another address to the box", "", str(quoted(a2)), boxSessions, "  container box:" + box},
 		{"the config's command as a string", userFile("string.json", map[string]any{"command": quoted(a)}), nil, boxSessions, "  container box:" + box},
 		{"the config's command as an array", userFile("array.json", map[string]any{"command": a}), nil, boxSessions, "  container box:" + box},
-		{"--executor \"\" clears the config's", userFile("cleared.json", map[string]any{"command": a}), str(""), sorted(local, oldHere), ""},
+		{"--executor \"\" clears the config's", userFile("cleared.json", map[string]any{"command": a}), str(""), sorted(local, oldHere, placed), ""},
 		{"the latest session at an address decides", "", str(quoted(d)), []string{dNew}, "  container box:" + box2},
 		{"an executor whose root is this path", "", str(quoted([]string{bin, "addr-c"})), []string{sameRoot}, "  container box:" + here},
 		{"a command no session used", "", str("sh -c 'touch " + mark + "'"), nil, ""},
@@ -171,8 +185,17 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 				t.Errorf("listed %v, want %v\n%s", got, tc.want, out)
 			}
 			for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-				if line != "" && !strings.HasSuffix(line, filepath.Join(r.root, "sessions", strings.Fields(line)[2])+tc.at) {
-					t.Errorf("line %q, want it to end with the session's path and %q", line, tc.at)
+				if line == "" {
+					continue
+				}
+				id := strings.Fields(line)[2]
+				// The --box session over here says where its tools acted.
+				at := tc.at
+				if id == placed {
+					at = placedAt
+				}
+				if !strings.HasSuffix(line, filepath.Join(r.root, "sessions", id)+at) {
+					t.Errorf("line %q, want it to end with the session's path and %q", line, at)
 				}
 			}
 			if slices.Contains(got, oldBox) {

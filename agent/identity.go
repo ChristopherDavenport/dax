@@ -14,6 +14,7 @@ import (
 	"github.com/ChristopherDavenport/agentsession/cas"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 
+	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
 
@@ -435,17 +436,62 @@ func where(d workspace.Descriptor) string {
 }
 
 // List returns the sessions recorded under root whose tools acted in
-// dir on this machine, newest first: those whose header records that
-// workspace, and those recorded before dax wrote one whose cwd is dir.
-// A session whose tools ran in an executor is not one of them, even
-// when the executor's root is the same path; ListExecutor finds those.
-// An empty dir lists every session.
+// dir, newest first: those whose header records that workspace on this
+// machine, those recorded before dax wrote one whose cwd is dir, and
+// those whose tools acted in the box place made over dir (the --box
+// place, which records the project's box name as its ref; see
+// boxPlaceName). A session whose tools ran in another executor is not
+// one of them, even when the executor's root is the same path;
+// ListExecutor finds those. An empty dir lists every session.
 func List(ctx context.Context, root, dir string) ([]agentsession.Summary, error) {
-	if dir == "" {
-		return list(ctx, root, agentsession.ListFilter{}, nil)
+	listed, err := ListWorkspaces(ctx, root, dir)
+	var sums []agentsession.Summary
+	for _, l := range listed {
+		sums = append(sums, l.Summary)
 	}
+	return sums, err
+}
+
+// Listed is a session List found, with the workspace it is listed by:
+// its own, or its parent's for a sub-session.
+type Listed struct {
+	agentsession.Summary
+	Workspace workspace.Descriptor
+}
+
+// ListWorkspaces is List, each session with the workspace it is listed
+// by, so a caller can say where a session's tools acted.
+func ListWorkspaces(ctx context.Context, root, dir string) ([]Listed, error) {
+	if !cas.IsStore(root) {
+		return nil, nil
+	}
+	store, err := readOnly(root)
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	if dir == "" {
+		return listKept(ctx, store, agentsession.ListFilter{}, nil)
+	}
+	// The store's CWD filter is not used: a --box session's header cwd
+	// is its place's root, not dir, so the workspace decides alone.
 	here := workspace.Descriptor{Kind: workspace.KindLocal, Root: dir}
-	return list(ctx, root, agentsession.ListFilter{CWD: dir}, &here)
+	place := boxPlaceName(dir)
+	return listKept(ctx, store, agentsession.ListFilter{}, func(d workspace.Descriptor) bool {
+		return sameProject(d, here) || (place != "" && d.Kind == workspace.KindContainer && d.Ref == place)
+	})
+}
+
+// boxPlaceName is the ref of the box place a --box session over dir
+// records: the project's box name (internal/box's NameFor of dir's
+// project directory, which the session adopts as the place's ref). It
+// is "" when dir has no project directory.
+func boxPlaceName(dir string) string {
+	pd, err := box.ProjectDir(dir)
+	if err != nil {
+		return ""
+	}
+	return box.NameFor(pd)
 }
 
 // ListExecutor returns the sessions of the project an executor started
@@ -556,25 +602,30 @@ func listExecutor(ctx context.Context, root, id string) (workspace.Descriptor, [
 	return ws, sums, errors.Join(scanErr, err)
 }
 
-// list opens the store under root for reading and lists it.
-func list(ctx context.Context, root string, f agentsession.ListFilter, in *workspace.Descriptor) ([]agentsession.Summary, error) {
-	if !cas.IsStore(root) {
-		return nil, nil
-	}
-	store, err := readOnly(root)
-	if err != nil {
-		return nil, err
-	}
-	defer store.Close()
-	return listIn(ctx, store, f, in)
-}
-
 // listIn is the sessions f keeps, and of those, when in is not nil,
 // the ones whose workspace is in. A sub-agent's session records only
 // its parent's cwd, so it is in its parent's workspace when its parent
 // is listed beside it, as it always is, since the two share the cwd.
 // It stops at the first error, with what it listed.
 func listIn(ctx context.Context, store agentsession.Store, f agentsession.ListFilter, in *workspace.Descriptor) ([]agentsession.Summary, error) {
+	var keep func(workspace.Descriptor) bool
+	if in != nil {
+		keep = func(d workspace.Descriptor) bool { return sameProject(d, *in) }
+	}
+	listed, err := listKept(ctx, store, f, keep)
+	var out []agentsession.Summary
+	for _, l := range listed {
+		out = append(out, l.Summary)
+	}
+	return out, err
+}
+
+// listKept is the sessions f keeps whose workspace keep accepts (every
+// session when keep is nil), each with that workspace. A session's
+// workspace is its header's, or, for a sub-session that records none,
+// its parent's, as far as the parents in the store reach. It stops at
+// the first error, with what it listed.
+func listKept(ctx context.Context, store agentsession.Store, f agentsession.ListFilter, keep func(workspace.Descriptor) bool) ([]Listed, error) {
 	var all []agentsession.Summary
 	var err error
 	// The listing shows each session's name (/name).
@@ -585,9 +636,6 @@ func listIn(ctx context.Context, store agentsession.Store, f agentsession.ListFi
 			break
 		}
 		all = append(all, sum)
-	}
-	if in == nil {
-		return all, err
 	}
 	byID := make(map[string]agentsession.Header, len(all))
 	for _, s := range all {
@@ -607,10 +655,11 @@ func listIn(ctx context.Context, store agentsession.Store, f agentsession.ListFi
 		}
 		return workspaceOf(h)
 	}
-	var out []agentsession.Summary
+	var out []Listed
 	for _, s := range all {
-		if sameProject(of(s.Header), *in) {
-			out = append(out, s)
+		d := of(s.Header)
+		if keep == nil || keep(d) {
+			out = append(out, Listed{Summary: s, Workspace: d})
 		}
 	}
 	return out, err
