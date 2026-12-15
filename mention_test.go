@@ -167,8 +167,9 @@ func TestSlashCompletesTheCommands(t *testing.T) {
 			t.Errorf("%q completes %+v", c.Before, got)
 		}
 	}
-	// Over dax attach the controls offer no templates and no prompts.
-	if got := commandCompletion(&fakeControls{})(ctx, console.Completing{Before: "/re", Word: "/re"}); len(got) != 1 || got[0].Text != "/resume " {
+	// Over dax attach the controls offer no templates and no prompts; the
+	// commands are the same list, /return among them.
+	if got := commandCompletion(&fakeControls{})(ctx, console.Completing{Before: "/re", Word: "/re"}); len(got) != 2 || got[0].Text != "/resume " || got[1].Text != "/return" {
 		t.Errorf("over attach /re completes %+v", got)
 	}
 	// Every command the list completes is one dax runs.
