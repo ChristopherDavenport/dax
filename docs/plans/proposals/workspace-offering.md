@@ -1236,7 +1236,9 @@ executor connection stays and the relay goes.
 in clone mode; rw is the opt-in. A place lives for the session by
 default; a persistent option keeps one place per project across
 sessions until it is returned or abandoned. Native stays the tools
-working on the machine, as today.
+working on the machine, as today. The box itself stays behind the flag
+for now: `--box` or the config's `box` turns it on, and a session with
+neither runs native.
 
 **The harness's automation.**
 - Session start: `sweep` (finishes or reruns what a crash left; a
