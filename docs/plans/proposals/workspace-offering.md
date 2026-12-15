@@ -1279,6 +1279,37 @@ working on the machine, as today.
   `Sweep` keeps a running persistent place; a way to find a project's
   running persistent place by location.
 
+**Build parts in dax** (after a survey of `place-statement`):
+1. agentworkspace: `DockerMaker.Take(ctx, id)`, the recorded `Made` of
+   any live place, so a resumed session reattaches to its own place
+   before the start's sweep would return it.
+2. dax branch off `place-statement`: a new package for the maker wiring
+   (it imports `checkout`, `container`, `ecosystem`), with AGENTS.md's
+   import rule for it; `internal/box` keeps its own rule and shrinks.
+   dax uses `checkout`'s `DockerMaker` through the root `Maker`
+   interface directly in process (the same API `connect.Maker` gives
+   over a wire, so stage 4's ssh host swaps it); `ExecArgv` through a
+   small interface the docker maker satisfies.
+3. Config: `box.mode` (`clone` default, `rw`), `box.lifetime`
+   (`session` default, `persistent`); a profile's image, runtime and
+   limits map onto `MakeRequest`, the host config's limits onto
+   `MaxLimits`, `internet` onto `Network` (`on` is `allow` with `*`),
+   the state directory under dax's own state.
+4. `dax box proxy` serves `container.ProxyMain` with rules written by
+   `WriteProxyRules`, as the place's and the fetch's sidecar.
+5. Session wiring: at start, reattach a resumed session's place
+   (`Take`), sweep, then reconnect a persistent place or make one; the
+   dax binary is the maker's `Offering`, mounted at
+   `/usr/local/bin/workspace-offer`, and the session dials
+   `ExecArgv(… workspace-offer execute --root <workdir> …)` through
+   `DialExecutor`; the place id goes in the session's env entry; at the
+   end of every front (TUI, `-p`, ACP, serve) a session place is
+   returned and the summary shown; `/return` and `/abandon` for a
+   persistent one.
+6. `box_fetch` from #283 (`ext/boxfetch`) over the maker's `fetch`.
+7. The old session path goes; units keep theirs until stage 4.
+8. README, CHANGELOG, a live run in clone and rw mode on runsc.
+
 **Releases, in order:** agentworkspace (root with `checkout` and the gaps),
 workspace-mcp (`maker`, `connect.Maker`, rw described as built), dax.
 
