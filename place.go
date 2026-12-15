@@ -185,7 +185,9 @@ func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSetting
 
 // endPlace ends a box session's place once the session has ended, through
 // lc, the box's lifecycle client over the connected executor: returned, or
-// abandoned when /abandon asked, and what the end brought back is said to w.
+// abandoned when /abandon asked. Before the call, w is told that the place is
+// being returned or abandoned and how long it may take; afterwards, what the
+// end brought back is said to w.
 // A persistent place no command ended is left running, and said so. lc's
 // return and abandon are bounded and not cut by ctx's cancellation.
 func endPlace(ctx context.Context, lc *boxplace.Lifecycle, id string, e *placeEnd, persistent bool, w io.Writer) {
@@ -194,10 +196,13 @@ func endPlace(ctx context.Context, lc *boxplace.Lifecycle, id string, e *placeEn
 		fmt.Fprintf(w, "place %s left running (persistent): /return or /abandon in a session over this project ends it\n", id)
 		return
 	}
-	verb, end := "returned", lc.Return
+	verb, doing, end := "returned", "returning", lc.Return
 	if how == "abandon" {
-		verb, end = "abandoned", lc.Abandon
+		verb, doing, end = "abandoned", "abandoning", lc.Abandon
 	}
+	// The end waits on the box's maker, up to ReturnTimeout; say so before the
+	// wait, so the person does not take the pause for a hang.
+	fmt.Fprintf(w, "%s place %s (gives up after %v; Ctrl-C leaves it for the next session's sweep)\n", doing, id, boxplace.ReturnTimeout)
 	r, err := end(ctx)
 	if err != nil {
 		fmt.Fprintf(w, "place %s: %s\n", id, view.Clean(err.Error()))

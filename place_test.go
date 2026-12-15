@@ -49,13 +49,15 @@ func TestEndPlace(t *testing.T) {
 		persistent bool
 		err        error
 		tool       string // the lifecycle tool called, "" for none
+		announce   string // said before the call, "" for none
 		out        string // in the output
 	}{
-		{name: "a session's place is returned", tool: "return", out: "place p1 returned:\n  the work landed"},
-		{name: "/abandon abandons it", how: "abandon", tool: "abandon", out: "place p1 abandoned:\n  the work landed"},
+		{name: "a session's place is returned", tool: "return", announce: "returning place p1 (gives up after 10m0s; Ctrl-C leaves it for the next session's sweep)", out: "place p1 returned:\n  the work landed"},
+		{name: "/abandon abandons it", how: "abandon", tool: "abandon", announce: "abandoning place p1 (gives up after 10m0s; Ctrl-C leaves it for the next session's sweep)", out: "place p1 abandoned:\n  the work landed"},
 		{name: "a persistent place no command ended is left running", persistent: true, out: "place p1 left running (persistent)"},
-		{name: "a persistent place /return ended is returned", how: "return", persistent: true, tool: "return", out: "place p1 returned:"},
-		{name: "a failed return is said", tool: "return", err: errors.New("the box is gone"), out: "place p1: the box is gone"},
+		{name: "a persistent place /return ended is returned", how: "return", persistent: true, tool: "return", announce: "returning place p1 (gives up after 10m0s;", out: "place p1 returned:"},
+		{name: "a failed return is said", tool: "return", announce: "returning place p1 (gives up after 10m0s;", err: errors.New("the box is gone"), out: "place p1: the box is gone"},
+		{name: "a failed abandon is said", how: "abandon", tool: "abandon", announce: "abandoning place p1 (gives up after 10m0s;", err: errors.New("the box is gone"), out: "place p1: the box is gone"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeBox{res: map[string]agenttool.Result{"return": returned, "abandon": returned}, err: c.err}
@@ -72,6 +74,21 @@ func TestEndPlace(t *testing.T) {
 			}
 			if !strings.Contains(out.String(), c.out) {
 				t.Errorf("output %q, want it to have %q", out.String(), c.out)
+			}
+			if c.announce == "" {
+				if got := out.String(); strings.Contains(got, "gives up after") {
+					t.Errorf("output %q, want no announce line", got)
+				}
+				return
+			}
+			// The announce line comes before the result: the wait it names is
+			// the call's, and the result is the call's end.
+			at := strings.Index(out.String(), c.announce)
+			if at < 0 {
+				t.Fatalf("output %q, want it to have the announce line %q", out.String(), c.announce)
+			}
+			if res := strings.Index(out.String(), c.out); res < at+len(c.announce) {
+				t.Errorf("output %q: the result %q comes before the announce line %q", out.String(), c.out, c.announce)
 			}
 		})
 	}
