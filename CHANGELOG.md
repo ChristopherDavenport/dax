@@ -130,6 +130,13 @@ versions may break flags and the config file.
 - Security: a hook defined in configuration (`hook.<name>.command`, from
   git 2.54) is a reason to ask. Turning off `core.hooksPath` does not turn
   it off, so a diff's index write could run one (#290).
+- Security: a box's egress proxy refuses a host that is neither a host
+  name nor an address without a zone. An IPv6 address with a zone such
+  as `%25x.allowed.test` ended in an allowed suffix, so under `allow` a
+  box could reach any address the box's internet reaches; a zoned
+  address is also refused when dialled. NAT64 addresses (`64:ff9b::/96`,
+  `64:ff9b:1::/48`), which carry an IPv4 address a translator would
+  reach, are refused as private ones are.
 
 ## v0.0.75 - 2026-12-13
 
