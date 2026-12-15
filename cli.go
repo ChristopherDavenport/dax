@@ -462,6 +462,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// served in process; nil unless the place runs in one.
 		boxT   mcp.Transport
 		wsLine string
+		// boxProject is the box's project name, the identity its place's
+		// session goes by once the place is made (Executor.Adopt).
+		boxProject string
 		// hosted is the hub workspace.hub hosts, nil without one.
 		hosted *hostedHub
 		// dialed are the workspaces dialed at a URL, the session's and the
@@ -492,7 +495,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// The place is workspace-mcp's box server, served in process: the
 			// executor connects to it below, and the session's end returns the
 			// place through the box's lifecycle tools.
-			srv, err := p.openBox(ctx, *settings.Box, dir, hc, settings.MaxReadBytes, os.Stderr)
+			srv, project, err := p.openBox(ctx, *settings.Box, dir, hc, settings.MaxReadBytes, os.Stderr)
 			if err != nil {
 				return fmt.Errorf("--box: %w", err)
 			}
@@ -502,9 +505,14 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 				return fmt.Errorf("--box: %w", err)
 			}
 			// Registered before the executor's Close below, so the server
-			// closes after the executor has closed.
-			defer srv.Close()
-			boxT, from = ct, "--box"
+			// closes after the executor has closed. Its close errors say a
+			// place was left behind or not returned, so they are said.
+			defer func() {
+				if err := srv.Close(); err != nil {
+					fmt.Fprintln(os.Stderr, view.Clean("box: "+err.Error()))
+				}
+			}()
+			boxT, from, boxProject = ct, "--box", project
 		} else {
 			argv, req, err := boxLauncher(*settings.Box, dir)
 			if err != nil {
@@ -540,12 +548,16 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// workspace. Its end is registered after the executor's Close,
 			// so it runs while the executor is still open.
 			lc := boxplace.NewLifecycle(ex)
-			id, err := startPlace(ctx, lc, *settings.Box, os.Stderr)
+			made, err := startPlace(ctx, lc, *settings.Box, os.Stderr)
 			if err != nil {
 				return fmt.Errorf("--box: %w", err)
 			}
+			// The session goes by the place's identity from here on, as it
+			// did when dax execute served the place: the box named only
+			// "box" before it made one.
+			ex.Adopt(placeDescriptor(made), boxProject)
 			pe := &placeEnd{}
-			defer endPlace(ctx, lc, id, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr)
+			defer endPlace(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr)
 			ctx = withPlaceEnd(ctx, pe)
 		}
 		if settings, err = executorSettings(ex.Workspace(), user, flags); err != nil {

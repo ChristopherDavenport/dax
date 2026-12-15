@@ -86,32 +86,33 @@ func boxPath(s config.BoxSettings, hc box.HostConfig) (bool, error) {
 // says. Its offering is dax execute in the place, serving the sets execute
 // serves at the read limit maxRead; its progress goes to w. The server is
 // connected by the caller, which makes and returns the place through
-// boxplace.Lifecycle.
-func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, hc box.HostConfig, maxRead int64, w io.Writer) (*wsbox.Server, error) {
+// boxplace.Lifecycle. It returns the project's name beside the server, which
+// is the identity the session goes by once the place is made (Adopt).
+func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, hc box.HostConfig, maxRead int64, w io.Writer) (*wsbox.Server, string, error) {
 	b, err := projectBox(dir)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	here, err := box.ProjectDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
+		return nil, "", fmt.Errorf("box: %w", err)
 	}
 	workdir, err := filepath.Rel(b.Dir, here)
 	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
+		return nil, "", fmt.Errorf("box: %w", err)
 	}
 	if workdir == ".." || strings.HasPrefix(workdir, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("box: the session's directory %s is outside its project %s", here, b.Dir)
+		return nil, "", fmt.Errorf("box: the session's directory %s is outside its project %s", here, b.Dir)
 	}
 	self, err := box.Self()
 	if err != nil {
-		return nil, fmt.Errorf("box: this dax: %w", err)
+		return nil, "", fmt.Errorf("box: this dax: %w", err)
 	}
 	sets, err := agent.ServedSets(p.servedExtensions, nil)
 	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
+		return nil, "", fmt.Errorf("box: %w", err)
 	}
-	return boxplace.NewServer(ctx, boxplace.Options{
+	srv, err := boxplace.NewServer(ctx, boxplace.Options{
 		Host:       hc,
 		Request:    s.Request,
 		Mode:       workspace.MakeMode(s.Mode),
@@ -122,13 +123,25 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 		Project:    b.Name,
 		Say:        func(line string) { fmt.Fprintln(w, view.Clean(line)) },
 	}, boxplace.ServerSettings{Name: p.name, Version: p.version, Sets: sets, MaxReadBytes: maxRead})
+	if err != nil {
+		return nil, "", err
+	}
+	return srv, b.Name, nil
+}
+
+// placeDescriptor is the descriptor of the made place, the one serverOfferArgs
+// passes dax execute for it (its kind, ref, instance, root and host), so the
+// session's identity is the one the offering it replaces served. The project
+// beside it is the ref the session goes by (Executor.Adopt), as it was
+// with --project.
+func placeDescriptor(made workspace.Made) workspace.Descriptor {
+	return made.Descriptor
 }
 
 // startPlace sweeps the places left behind through lc, then makes the
 // session's place as the box config s says, and says each step to w. A sweep
-// that fails is said and does not stop the make. It returns the made place's
-// ID.
-func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSettings, w io.Writer) (string, error) {
+// that fails is said and does not stop the make. It returns the made place.
+func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSettings, w io.Writer) (workspace.Made, error) {
 	say := func(line string) { fmt.Fprintln(w, view.Clean(line)) }
 	swept, err := lc.Sweep(ctx)
 	for _, sw := range swept {
@@ -146,7 +159,7 @@ func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSetting
 	}
 	made, err := lc.Make(ctx, workspace.MakeMode(s.Mode), s.Lifetime == config.BoxLifetimePersistent)
 	if err != nil {
-		return "", fmt.Errorf("make place: %w", err)
+		return workspace.Made{}, fmt.Errorf("make place: %w", err)
 	}
 	network := ""
 	if made.Place.Network != nil {
@@ -165,7 +178,7 @@ func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSetting
 	for _, n := range made.Notes {
 		say(n)
 	}
-	return made.ID, nil
+	return made, nil
 }
 
 // endPlace ends a box session's place once the session has ended, through

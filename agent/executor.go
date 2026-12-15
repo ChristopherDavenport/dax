@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/ChristopherDavenport/agenttool"
@@ -83,7 +84,8 @@ type Executor struct {
 	// reached by DialExecutor or DialExecutorURL.
 	addr string
 	// hide are ExecutorOptions.Hide, the sets the session keeps out of
-	// its tools; trustPlace is ExecutorOptions.TrustPlace.
+	// its tools; trustPlace is ExecutorOptions.TrustPlace, set only by
+	// ConnectExecutor.
 	hide       []string
 	trustPlace bool
 }
@@ -135,7 +137,9 @@ type ExecutorOptions struct {
 	// session's place whole, its made members included, where otherwise
 	// the session keeps only its toolchains and ecosystems. It is for an
 	// executor the program serves itself in process, whose made part is
-	// the maker's. With no served statement the place is as without it.
+	// the maker's, so only ConnectExecutor honours it: DialExecutor and
+	// DialExecutorURL refuse it. With no served statement the place is
+	// as without it.
 	TrustPlace bool
 }
 
@@ -163,6 +167,9 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 		return nil, errors.New("executor: empty command")
 	}
 	if err := checkHide(o.Hide); err != nil {
+		return nil, err
+	}
+	if err := checkDialed(o); err != nil {
 		return nil, err
 	}
 	env, err := launcherEnv(os.Environ(), o)
@@ -205,6 +212,9 @@ func DialExecutorURL(ctx context.Context, endpoint string, o ExecutorOptions) (*
 	if err := checkHide(o.Hide); err != nil {
 		return nil, err
 	}
+	if err := checkDialed(o); err != nil {
+		return nil, err
+	}
 	dial := func(context.Context) (mcp.Transport, error) { return connect.HTTPTransport(endpoint), nil }
 	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{Name: o.Name, Version: o.Version, KeepAlive: connect.KeepAlive, MaxReadBytes: o.MaxReadBytes, Box: o.Box})
 	if err != nil {
@@ -213,6 +223,16 @@ func DialExecutorURL(ctx context.Context, endpoint string, o ExecutorOptions) (*
 	ex.addr = executorURLID(endpoint)
 	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
 	return ex, nil
+}
+
+// checkDialed refuses TrustPlace on an executor a dialer starts or reaches:
+// a served place statement is trusted only from a server this program
+// serves in process (ConnectExecutor).
+func checkDialed(o ExecutorOptions) error {
+	if o.TrustPlace {
+		return errors.New("executor: TrustPlace is for a server this program serves in process (ConnectExecutor)")
+	}
+	return nil
 }
 
 // launcherEnv is base, this machine's environment, as the command that
@@ -275,11 +295,18 @@ func connectExecutor(ctx context.Context, dial connect.Dialer, o connect.Connect
 	// memory, trust and grants go by: the ref, or the project the
 	// executor names beside it (a box's name beside its image's
 	// digest). The env entry records the descriptor as served.
-	d := r.Descriptor()
-	if p := r.Project(); p != "" {
-		d.Ref = p
-	}
+	d := named(r.Descriptor(), r.Project())
 	return &Executor{r: r, view: &executorView{d: d, fsys: r.FS(), r: r}}, nil
+}
+
+// named is d with project as its ref when project is set: the project is the
+// identity beside the image digest a container's ref holds. connectExecutor
+// names the served descriptor so, and Adopt names the place's.
+func named(d workspace.Descriptor, project string) workspace.Descriptor {
+	if project != "" {
+		d.Ref = project
+	}
+	return d
 }
 
 // Server is the name and version the executor gave, its program's.
@@ -301,6 +328,17 @@ func (e *Executor) Server() (name, version string) { return e.r.Server() }
 // nothing starts on this machine in its place.
 func (e *Executor) Workspace() workspace.Workspace { return e.view }
 
+// Adopt sets the descriptor the executor's workspace reports from now on, and
+// project beside it as its ref (named, as connectExecutor names the served
+// one). It is for an executor whose server makes its place after connecting:
+// a box names only a fixed "box" descriptor until it has made one. Call it
+// after the place is made and before the session is built, which records the
+// descriptor when it starts; the lock makes a read from another goroutine
+// safe, but a session built before the call keeps the descriptor it read.
+func (e *Executor) Adopt(d workspace.Descriptor, project string) {
+	e.view.setDescriptor(named(d, project))
+}
+
 // Close ends the calls in flight and the connection, which stops the
 // executor's process.
 func (e *Executor) Close() error { return e.r.Close() }
@@ -320,7 +358,7 @@ func (e *Executor) Call(ctx context.Context, c connect.Call) (agenttool.Result, 
 func (e *Executor) String() string {
 	name, version := e.Server()
 	// The project's identity: a box by its name, not its image's digest.
-	d := e.view.d
+	d := e.view.descriptor()
 	where := d.Kind
 	if d.Ref != "" {
 		where += " " + d.Ref
@@ -349,6 +387,8 @@ var errViewOnly = fmt.Errorf("the tools act in the executor, not through this vi
 // reads through the executor, the commands it runs there (Exec) and the
 // processes it starts there; nothing it can write.
 type executorView struct {
+	// mu guards d, which Executor.Adopt sets once a box has made its place.
+	mu   sync.Mutex
 	d    workspace.Descriptor
 	fsys fs.FS
 	r    *connect.Remote
@@ -360,10 +400,24 @@ var (
 	_ workspace.ServerProvider = (*executorView)(nil)
 )
 
-func (v *executorView) Root() string                     { return v.d.Root }
+// descriptor is the descriptor the view reports now.
+func (v *executorView) descriptor() workspace.Descriptor {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.d
+}
+
+// setDescriptor sets the descriptor the view reports from now on.
+func (v *executorView) setDescriptor(d workspace.Descriptor) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.d = d
+}
+
+func (v *executorView) Root() string                     { return v.descriptor().Root }
 func (v *executorView) FS() fs.FS                        { return v.fsys }
 func (v *executorView) Env() []string                    { return nil }
-func (v *executorView) Descriptor() workspace.Descriptor { return v.d }
+func (v *executorView) Descriptor() workspace.Descriptor { return v.descriptor() }
 func (v *executorView) Close() error                     { return nil }
 
 func (v *executorView) WriteFile(context.Context, string, []byte, fs.FileMode) error {

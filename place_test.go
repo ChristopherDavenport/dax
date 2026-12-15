@@ -86,12 +86,12 @@ func TestStartPlace(t *testing.T) {
 	}{agentworkspace.Made{ID: "p2", Place: agentworkspace.Place{Network: &agentworkspace.Network{Mode: agentworkspace.NetworkNone}}}})
 	f := &fakeBox{res: map[string]agenttool.Result{"sweep": swept, "make": made}}
 	var out bytes.Buffer
-	id, err := startPlace(context.Background(), boxplace.NewLifecycle(f), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: config.BoxLifetimeSession}, &out)
+	placed, err := startPlace(context.Background(), boxplace.NewLifecycle(f), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: config.BoxLifetimeSession}, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != "p2" {
-		t.Errorf("made place %q, want p2", id)
+	if placed.ID != "p2" {
+		t.Errorf("made place %q, want p2", placed.ID)
 	}
 	if want := []string{"sweep", "make"}; !slices.Equal(f.tools, want) {
 		t.Errorf("lifecycle tools called %v, want %v", f.tools, want)
