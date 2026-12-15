@@ -36,6 +36,12 @@ type listRig struct {
 // executor, so argv's words past the first only make another address
 // to the same box.
 func (r listRig) record(dir string, argv []string, box string) string {
+	return r.recordNamed(dir, argv, box, "")
+}
+
+// recordNamed is record, and the session is named (/name) first when
+// name is not empty.
+func (r listRig) recordNamed(dir string, argv []string, box, name string) string {
 	t := r.t
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -55,6 +61,11 @@ func (r listRig) record(dir string, argv []string, box string) string {
 	s, err := agent.New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if name != "" {
+		if err := s.SetName(ctx, name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	id := s.ID()
 	s.Close()
@@ -216,7 +227,7 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 	h := home(t)
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
 	here := t.TempDir()
-	local := r.record(here, nil, "")
+	local := r.recordNamed(here, nil, "", "the local one")
 	pb, err := projectBox(here)
 	if err != nil {
 		t.Fatal(err)
@@ -234,6 +245,10 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	placed := ps.Header().ID
+	// The place's session is named as /name names one: an info entry.
+	if _, err := st.Append(context.Background(), placed, &agentsession.InfoEntry{Name: "the place one"}); err != nil {
+		t.Fatal(err)
+	}
 	st.Close()
 
 	// The box host config as the box file names it: a workspace unit only, or
@@ -267,6 +282,16 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 			}
 			if slices.Contains(got, placed) && !strings.Contains(out, "  container "+pb.Name+":"+placeRoot) {
 				t.Errorf("the place's session does not say where its tools acted:\n%s", out)
+			}
+			// Each listed session's name is on its own line, the place's
+			// too: the names are read for the kept sessions (fillNames).
+			named := map[string]string{local: "the local one", placed: "the place one"}
+			for _, line := range strings.Split(out, "\n") {
+				for id, name := range named {
+					if strings.Contains(line, id) && !strings.Contains(line, `"`+name+`"`) {
+						t.Errorf("session %s is listed without its name %q: %q", id, name, line)
+					}
+				}
 			}
 		})
 	}
