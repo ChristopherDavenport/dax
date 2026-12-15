@@ -1232,9 +1232,17 @@ executor connection stays and the relay goes.
   to the maker offering: the argv names the host's docker, so it stays
   in process.
 
+**Decided by the user (2026-12-15):** a box defaults to the container
+in clone mode; rw is the opt-in. A place lives for the session by
+default; a persistent option keeps one place per project across
+sessions until it is returned or abandoned. Native stays the tools
+working on the machine, as today.
+
 **The harness's automation.**
-- Session start: `sweep` (finishes or reruns what a crash left), then
-  `make` with the project's location, mode and ecosystems.
+- Session start: `sweep` (finishes or reruns what a crash left; a
+  persistent place that is running is left alone), then `make` with the
+  project's location, mode and ecosystems, or, with the persistent
+  option, reconnect to the project's running persistent place.
 - The session records the place id (the place header). A resumed session
   reconnects to a running place by id; a gone one is swept and a new
   place is made, saying so.
@@ -1267,6 +1275,9 @@ executor connection stays and the relay goes.
   hosts), over `container`'s `allow`, so `box.internet` and its allow
   list carry over; exfiltration acceptance stays dax's config.
 - Ceilings: the maker's limits as ceilings, not only defaults.
+- Persistent places: `MakeRequest.Persistent`, recorded in the manifest;
+  `Sweep` keeps a running persistent place; a way to find a project's
+  running persistent place by location.
 
 **Releases, in order:** agentworkspace (root with `checkout` and the gaps),
 workspace-mcp (`maker`, `connect.Maker`, rw described as built), dax.
