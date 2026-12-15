@@ -392,11 +392,6 @@ func (p *Place) Abandon(ctx context.Context) (agentworkspace.Returned, error) {
 	return p.maker.Abandon(ctx, p.made.ID)
 }
 
-// Fetch brings files from outside into the place, as the maker does for req.
-func (p *Place) Fetch(ctx context.Context, req agentworkspace.FetchRequest) (agentworkspace.FetchResult, error) {
-	return p.maker.Fetch(ctx, p.made.ID, req)
-}
-
 // Summary is what a return or abandon carried back, a few plain lines: each
 // repository's landing or failure, the discards, the lost worktrees, the
 // review items and the notes. "nothing to return" when there is none.

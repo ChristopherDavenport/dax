@@ -606,15 +606,6 @@ type Env interface {
 	// An extension that offers a fork refuses them in the fork's
 	// BeforeToolCall, ahead of ChildPolicy, and names them to the fork.
 	ForkRefused() []string
-	// BoxFetcher is what box_fetch fetches packages through: the place the
-	// session's box runs in, which has no network, so it is the only way
-	// its packages come. Nil otherwise, and the tool is not offered.
-	// dax-box builds box_fetch from it.
-	//
-	// Interim: a box workspace will offer fetch among its own tools, as an
-	// MCP tool like bash, and this method, the BoxFetch types and dax-box
-	// go then.
-	BoxFetcher() BoxFetcher
 	// SubagentDepth is how many levels of sub-agents may nest below the
 	// ones the main agent starts, the user's max_subagent_depth: 0 is
 	// none, so only the main agent starts one. An extension whose
