@@ -81,6 +81,43 @@ func boxPath(s config.BoxSettings, hc box.HostConfig) (bool, error) {
 	return false, nil
 }
 
+// boxPlaceRoot is the root a --box place's descriptor names, so the header
+// cwd of its sessions: the directory the place mounts the project at. The
+// place statement names that mount (its project mount, /work, as
+// workspace-mcp's place rendering and docs/sandbox.md show it); no shared
+// constant in agentworkspace or workspace-mcp defines it, so dax sessions
+// list names it here.
+const boxPlaceRoot = "/work"
+
+// boxPlaceRef is the ref of the box place a --box session over dir records:
+// the project's box name, which projectBox gives without running docker. It
+// is "" when dir has no project directory.
+func boxPlaceRef(dir string) string {
+	b, err := projectBox(dir)
+	if err != nil {
+		return ""
+	}
+	return b.Name
+}
+
+// listsPlace is whether a box config's sessions run in a place the place maker
+// makes, so dax sessions list lists them with the place's sessions over the
+// directory, not under the box host's address. It is boxPath's answer for the
+// config, with the host config loaded as a run loads it. A config boxPath
+// refuses, or a host config that does not load, keeps the box host's listing.
+func listsPlace(s config.BoxSettings) bool {
+	var hc box.HostConfig
+	if s.SSH == nil {
+		h, err := loadHostConfig(s.HostConfig)
+		if err != nil {
+			return false
+		}
+		hc = h
+	}
+	maker, err := boxPath(s, hc)
+	return err == nil && maker
+}
+
 // openBox is the box server that makes a session's place in process, for a
 // session started in dir, under the project dir holds, as the box config s
 // says. Its offering is dax execute in the place, serving the sets execute

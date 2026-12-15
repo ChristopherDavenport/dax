@@ -207,3 +207,64 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 		t.Errorf("dax sessions list ran the executor's command: %v", err)
 	}
 }
+
+// A box whose profile has no MCP units runs its sessions in a place the place
+// maker makes, so dax sessions list shows the project's --box sessions beside
+// this machine's, as with no box config. A box whose profile has an MCP unit
+// runs on the box host, whose address lists its own sessions, not the place's.
+func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
+	h := home(t)
+	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
+	here := t.TempDir()
+	local := r.record(here, nil, "")
+	pb, err := projectBox(here)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := cas.Open(r.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	placeWS := json.RawMessage(`{"kind":"container","ref":"` + pb.Name + `","root":"` + boxPlaceRoot + `","instance":"abc"}`)
+	ps, err := st.Create(context.Background(), agentsession.Header{CWD: boxPlaceRoot, Extra: map[string]json.RawMessage{"dax:workspace": placeWS}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	placed := ps.Header().ID
+	st.Close()
+
+	// The box host config as the box file names it: a workspace unit only, or
+	// one more unit that the profile runs as an MCP server.
+	hostOf := func(name, body string) string {
+		p := filepath.Join(t.TempDir(), name)
+		write(t, p, body)
+		return p
+	}
+	plainHost := hostOf("box-host.json", `{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"}},"profiles":{"default":{"workspace":"workspace"}}}`)
+	mcpHost := hostOf("box-host-mcp.json", `{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"},"gh":{"kind":"mcp","image":"node:24","command":["gh-mcp"]}},"profiles":{"default":{"workspace":"workspace","mcp":["gh"]}}}`)
+	boxCfg := func(name, hostPath string) string {
+		p := filepath.Join(h, name)
+		write(t, p, `{"box":{"host_config":"`+hostPath+`"}}`)
+		return p
+	}
+	for _, tc := range []struct {
+		name string
+		cfg  string
+		want []string
+	}{
+		{"a place maker box lists the place's session", boxCfg("place.json", plainHost), []string{local, placed}},
+		{"a box with an MCP unit lists the box host's sessions", boxCfg("mcp.json", mcpHost), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r.t = t
+			slices.Sort(tc.want)
+			got, out := r.list(here, tc.cfg, nil)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("listed %v, want %v\n%s", got, tc.want, out)
+			}
+			if slices.Contains(got, placed) && !strings.Contains(out, "  container "+pb.Name+":"+boxPlaceRoot) {
+				t.Errorf("the place's session does not say where its tools acted:\n%s", out)
+			}
+		})
+	}
+}

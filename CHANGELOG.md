@@ -11,7 +11,7 @@ versions may break flags and the config file.
 - Changed: a `--box` session says it is returning or abandoning its place before it waits, and that the wait gives up after 10 minutes.
 - Fixed: `/return` and `/abandon` in `dax attach` end the served `--box` session with that choice, instead of saying there is no place.
 - Fixed: `dax sessions list` lists `--box` sessions of the project again (v0.0.78 recorded their place, which the listing did not match).
-- Changed: `agent.ListWorkspaces` and its `agent.Listed` give each listed session with the workspace it is listed by; `agent.List` also lists the sessions of a `--box` place made over its directory.
+- Changed: `agent.ListWorkspaces(ctx, root, dir, placeRef, placeRoot string) ([]agent.Listed, error)` gives each listed session with the workspace it is listed by, and lists the sessions of the `--box` place whose ref is `placeRef` (with header cwd `placeRoot`) beside `dir`'s; `agent.List(ctx, root, dir)` is unchanged and names no place.
 
 ## v0.0.78 - 2026-12-15
 

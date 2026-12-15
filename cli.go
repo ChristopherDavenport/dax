@@ -1016,10 +1016,12 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 	// the directory alone make: the one a session in it was reached by.
 	// An older dax spelled that command's flags with one dash, so the
 	// sessions it ran in the box are under that spelling's address.
+	// A box whose sessions run in a place the place maker makes (listsPlace)
+	// is not one: its sessions are the place's, listed over dir below.
 	var older []string
 	if bs, err := config.BoxOf(user, f); err != nil {
 		return err
-	} else if bs != nil {
+	} else if bs != nil && !listsPlace(*bs) {
 		if argv, _, err = boxLauncher(*bs, dir); err != nil {
 			return err
 		}
@@ -1048,7 +1050,7 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 		ws, sums, err = agent.ListExecutor(ctx, root, argv)
 	default:
 		var listed []agent.Listed
-		listed, err = agent.ListWorkspaces(ctx, root, dir)
+		listed, err = agent.ListWorkspaces(ctx, root, dir, boxPlaceRef(dir), boxPlaceRoot)
 		for _, l := range listed {
 			sums = append(sums, l.Summary)
 			ats = append(ats, workspaceAt(l.Workspace))

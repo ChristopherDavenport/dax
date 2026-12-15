@@ -14,7 +14,6 @@ import (
 	"github.com/ChristopherDavenport/agentsession/cas"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 
-	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
 
@@ -437,14 +436,13 @@ func where(d workspace.Descriptor) string {
 
 // List returns the sessions recorded under root whose tools acted in
 // dir, newest first: those whose header records that workspace on this
-// machine, those recorded before dax wrote one whose cwd is dir, and
-// those whose tools acted in the box place made over dir (the --box
-// place, which records the project's box name as its ref; see
-// boxPlaceName). A session whose tools ran in another executor is not
-// one of them, even when the executor's root is the same path;
-// ListExecutor finds those. An empty dir lists every session.
+// machine, and those recorded before dax wrote one whose cwd is dir. A
+// session whose tools ran in another executor is not one of them, even
+// when the executor's root is the same path; ListExecutor finds those.
+// A --box place's sessions are not among them: ListWorkspaces, given the
+// place's ref, lists those. An empty dir lists every session.
 func List(ctx context.Context, root, dir string) ([]agentsession.Summary, error) {
-	listed, err := ListWorkspaces(ctx, root, dir)
+	listed, err := ListWorkspaces(ctx, root, dir, "", "")
 	var sums []agentsession.Summary
 	for _, l := range listed {
 		sums = append(sums, l.Summary)
@@ -460,8 +458,14 @@ type Listed struct {
 }
 
 // ListWorkspaces is List, each session with the workspace it is listed
-// by, so a caller can say where a session's tools acted.
-func ListWorkspaces(ctx context.Context, root, dir string) ([]Listed, error) {
+// by, so a caller can say where a session's tools acted. With placeRef,
+// the ref of the --box place made over dir (its project's box name,
+// which the caller computes), it also lists the sessions whose workspace
+// is that place: a container with that ref, whose header cwd is
+// placeRoot, the place's root in the box (not dir). The two listings are
+// merged newest first, each session once. An empty placeRef or placeRoot
+// lists no place; an empty dir lists every session and ignores both.
+func ListWorkspaces(ctx context.Context, root, dir, placeRef, placeRoot string) ([]Listed, error) {
 	if !cas.IsStore(root) {
 		return nil, nil
 	}
@@ -473,25 +477,37 @@ func ListWorkspaces(ctx context.Context, root, dir string) ([]Listed, error) {
 	if dir == "" {
 		return listKept(ctx, store, agentsession.ListFilter{}, nil)
 	}
-	// The store's CWD filter is not used: a --box session's header cwd
-	// is its place's root, not dir, so the workspace decides alone.
 	here := workspace.Descriptor{Kind: workspace.KindLocal, Root: dir}
-	place := boxPlaceName(dir)
-	return listKept(ctx, store, agentsession.ListFilter{}, func(d workspace.Descriptor) bool {
-		return sameProject(d, here) || (place != "" && d.Kind == workspace.KindContainer && d.Ref == place)
+	mine, err := listKept(ctx, store, agentsession.ListFilter{CWD: dir}, func(d workspace.Descriptor) bool {
+		return sameProject(d, here)
 	})
+	if placeRef == "" || placeRoot == "" {
+		return mine, err
+	}
+	placed, placedErr := listKept(ctx, store, agentsession.ListFilter{CWD: placeRoot}, func(d workspace.Descriptor) bool {
+		return d.Kind == workspace.KindContainer && d.Ref == placeRef
+	})
+	return mergeListed(mine, placed), errors.Join(err, placedErr)
 }
 
-// boxPlaceName is the ref of the box place a --box session over dir
-// records: the project's box name (internal/box's NameFor of dir's
-// project directory, which the session adopts as the place's ref). It
-// is "" when dir has no project directory.
-func boxPlaceName(dir string) string {
-	pd, err := box.ProjectDir(dir)
-	if err != nil {
-		return ""
+// mergeListed is the sessions of a and b, newest first, each once by ID.
+// Both lists are listings the store made, so each is newest first already;
+// a session in both keeps a's entry.
+func mergeListed(a, b []Listed) []Listed {
+	all := slices.Concat(a, b)
+	slices.SortStableFunc(all, func(x, y Listed) int {
+		return y.Header.CreatedAt.Compare(x.Header.CreatedAt)
+	})
+	seen := make(map[string]bool, len(all))
+	var out []Listed
+	for _, l := range all {
+		if seen[l.Header.ID] {
+			continue
+		}
+		seen[l.Header.ID] = true
+		out = append(out, l)
 	}
-	return box.NameFor(pd)
+	return out
 }
 
 // ListExecutor returns the sessions of the project an executor started

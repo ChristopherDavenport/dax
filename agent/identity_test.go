@@ -16,7 +16,6 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
@@ -228,21 +227,17 @@ func TestAListingKeepsTheSessionsOfItsWorkspace(t *testing.T) {
 // A --box session's tools act in the place made over its project's
 // directory: the place records the project's box name as its ref, and
 // the session's header cwd is the place's root, not that directory. A
-// listing of the directory lists the place's sessions (its sub-sessions
-// with them) and this machine's there, and no other: another
-// directory's place, its sessions, and a container named otherwise.
+// listing of the directory with that ref lists the place's sessions (its
+// sub-sessions with them) and this machine's there, and no other: another
+// directory's place, its sessions, and a container named otherwise. A
+// listing with no ref lists no place.
 func TestAListingKeepsTheBoxPlaceMadeOverItsDir(t *testing.T) {
 	ctx := context.Background()
-	projDir, err := box.ProjectDir(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherDir, err := box.ProjectDir(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	place := func(dir string) recordedWorkspace {
-		return recordedWorkspace{Kind: workspace.KindContainer, Ref: box.NameFor(dir), Root: "/work", Instance: "abc"}
+	const placeRoot = "/work"
+	projDir, otherDir := t.TempDir(), t.TempDir()
+	projRef, otherRef := "dax-proj-1a2b3c4d", "dax-proj-5e6f7a8b"
+	place := func(ref string) recordedWorkspace {
+		return recordedWorkspace{Kind: workspace.KindContainer, Ref: ref, Root: placeRoot, Instance: "abc"}
 	}
 	raw := func(w recordedWorkspace) map[string]json.RawMessage {
 		data, _ := json.Marshal(w)
@@ -261,27 +256,29 @@ func TestAListingKeepsTheBoxPlaceMadeOverItsDir(t *testing.T) {
 		}
 		return s.Header().ID
 	}
-	inPlace := create(agentsession.Header{CWD: "/work", Extra: raw(place(projDir))})
-	child := create(agentsession.Header{CWD: "/work", ParentSession: inPlace, SpawnedBy: "call_1"})
-	inOther := create(agentsession.Header{CWD: "/work", Extra: raw(place(otherDir))})
+	inPlace := create(agentsession.Header{CWD: placeRoot, Extra: raw(place(projRef))})
+	child := create(agentsession.Header{CWD: placeRoot, ParentSession: inPlace, SpawnedBy: "call_1"})
+	inOther := create(agentsession.Header{CWD: placeRoot, Extra: raw(place(otherRef))})
 	local := create(agentsession.Header{CWD: projDir, Extra: raw(recordedWorkspace{Kind: workspace.KindLocal, Root: projDir})})
 	old := create(agentsession.Header{CWD: projDir})
 	localOther := create(agentsession.Header{CWD: otherDir, Extra: raw(recordedWorkspace{Kind: workspace.KindLocal, Root: otherDir})})
-	named := create(agentsession.Header{CWD: "/work", Extra: raw(recordedWorkspace{Kind: workspace.KindContainer, Ref: "dax-other-00000000", Root: "/work"})})
+	named := create(agentsession.Header{CWD: placeRoot, Extra: raw(recordedWorkspace{Kind: workspace.KindContainer, Ref: "dax-other-00000000", Root: placeRoot})})
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name string
-		dir  string
-		want []string
+		name     string
+		dir      string
+		placeRef string
+		want     []string // ListWorkspaces with the place's ref
+		plain    []string // List, which names no place
 	}{
-		{"the directory of the place: its sub-session, this machine's sessions there", projDir, []string{inPlace, child, local, old}},
-		{"another directory: its own place and its own sessions", otherDir, []string{inOther, localOther}},
-		{"a directory with no session", t.TempDir(), nil},
+		{"the directory of the place: its sub-session, this machine's sessions there", projDir, projRef, []string{inPlace, child, local, old}, []string{local, old}},
+		{"another directory: its own place and its own sessions", otherDir, otherRef, []string{inOther, localOther}, []string{localOther}},
+		{"a directory with no session", t.TempDir(), "dax-proj-00000000", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			listed, err := ListWorkspaces(ctx, root, tc.dir)
+			listed, err := ListWorkspaces(ctx, root, tc.dir, tc.placeRef, placeRoot)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -296,23 +293,31 @@ func TestAListingKeepsTheBoxPlaceMadeOverItsDir(t *testing.T) {
 			for _, s := range sums {
 				viaList = append(viaList, s.Header.ID)
 			}
+			// Newest first: the store's order, merged.
+			for i := 1; i < len(listed); i++ {
+				if listed[i].Header.CreatedAt.After(listed[i-1].Header.CreatedAt) {
+					t.Errorf("ListWorkspaces(%s) is not newest first at %d", tc.dir, i)
+				}
+			}
 			slices.Sort(got)
 			slices.Sort(viaList)
 			want := slices.Clone(tc.want)
 			slices.Sort(want)
+			plain := slices.Clone(tc.plain)
+			slices.Sort(plain)
 			if !slices.Equal(got, want) {
-				t.Errorf("ListWorkspaces(%s) = %v, want %v", tc.dir, got, want)
+				t.Errorf("ListWorkspaces(%s, %s) = %v, want %v", tc.dir, tc.placeRef, got, want)
 			}
-			if !slices.Equal(viaList, want) {
-				t.Errorf("List(%s) = %v, want %v", tc.dir, viaList, want)
+			if !slices.Equal(viaList, plain) {
+				t.Errorf("List(%s) = %v, want %v", tc.dir, viaList, plain)
 			}
 			if slices.Contains(got, named) {
 				t.Errorf("ListWorkspaces(%s) lists the container named otherwise", tc.dir)
 			}
 			// A sub-session is listed in its parent's workspace, the place.
 			for _, l := range listed {
-				if l.Header.ID == child && (l.Workspace.Kind != workspace.KindContainer || l.Workspace.Ref != box.NameFor(projDir)) {
-					t.Errorf("the sub-session's workspace is %+v, want the place over %s", l.Workspace, projDir)
+				if l.Header.ID == child && (l.Workspace.Kind != workspace.KindContainer || l.Workspace.Ref != projRef) {
+					t.Errorf("the sub-session's workspace is %+v, want the place %s", l.Workspace, projRef)
 				}
 			}
 		})
