@@ -10,10 +10,10 @@ versions may break flags and the config file.
 - Changed: a local box whose profile has no MCP units runs in a place
   agentworkspace's place maker makes: a clone of the project by default
   (its work lands as `workspace/<id>/…` branches at the session's end), the
-  project itself with `box.mode` `rw`, kept across sessions with
-  `box.lifetime` `persistent`. An ssh box host, `box.checkout` and MCP
-  units keep the box host, which refuses `rw` and `persistent` where it
-  runs the box.
+  project itself with `box.mode` `rw` (its commits land on the branch you
+  started on when that is a fast-forward), kept across sessions with
+  `box.lifetime` `persistent`. An ssh box host and MCP units keep the box
+  host, which refuses `rw` and `persistent` where it runs the box.
 - Added: `/return` and `/abandon`: end the session and return its box's
   place (its work lands as branches) or abandon it (its work is dropped).
 - Added: `box_fetch`, for a box with no network: the person is asked
@@ -71,6 +71,52 @@ versions may break flags and the config file.
   runs, served by agentworkspace's `container.ProxyMain` with the
   arguments it reads (`--listen`, `--rules`, `--check`). `dax box proxy`
   is unchanged.
+- Security: box host checkouts are withdrawn. `box.checkout`, `dax box
+  serve --checkout` and `--ref`, and the box host config's `checkouts`
+  section are refused, and `dax box pull` is withdrawn: a box could write
+  a checkout's `.git` and plant git config (`core.fsmonitor`, filters,
+  hooks) that the box host's git then ran outside the box. `dax box
+  status` no longer reports git. If you used a box host checkout, delete
+  it and clone it again, and check `.git/config` and the hooks of any
+  project a box has used, since either may hold a planted command (#286).
+- Changed: the box's git guard is on by default. The box holds the
+  repository's `.git`, submodules' `.git`, an in-project `core.hooksPath`
+  and `.husky` read-only, so commit outside the box. `box.guard: false` in
+  your own config gives the box full access as before, and every start
+  warns. A project that is not a git repository gets a warning that
+  nothing in it is held read-only. `dax box up` takes `--guard`, or else
+  `box.guard` of your config when it is set, else on (#286).
+- Changed: boxes made before this release were made without the git
+  guard, so their next start is refused with the command that remakes
+  them: run `dax box down` in the project (on the box host, for an ssh
+  box host) and start again, or set `box.guard` false in your config to
+  keep full access (#286).
+- Security: the guard's own git calls run with `core.fsmonitor` and
+  `core.untrackedCache` off, and read submodules from the index, rather
+  than through `git submodule status` (#286).
+- Security: the guard also holds a read-write MCP unit's project as the
+  box does; the directories between the project and each guard path,
+  read-write, so none can be moved aside; each checked-out submodule's
+  `.husky`, `core.hooksPath` and `include.path` files in the project; and
+  a submodule the index lists with no directory refuses the guard. An
+  older client's box request, which sends no `guard`, is guarded. The
+  guard's git calls drop the `GIT_DIR`, `GIT_CONFIG_*` and related
+  variables (#286).
+- Changed: under Kata a guarded box or unit that would mount a single
+  file (a linked worktree's or submodule's `.git` file, an included
+  config file) is refused, since Kata empties such a file on this
+  machine; use runsc for that project, or `box.guard: false`. Guarded
+  containers set `GIT_DISCOVERY_ACROSS_FILESYSTEM=1`, so git works in
+  subdirectories across the guard's mounts. A box or unit whose guarded
+  paths were replaced on this machine since it was made is made again (#286).
+- Fixed: a box's and an MCP unit's internal network has no gateway
+  address on the box host's machine (`gateway_mode_ipv4=isolated`), so
+  nothing on it reaches a service the machine listens on at all its
+  addresses; before, a container on it could. A box kept from before
+  is made again by the new dax, with a new network. A box with MCP units
+  is refused for its units' old networks until `dax box down` in the
+  project removes them; then start again. A Docker Engine not known to
+  be 28 or newer is refused, since it may ignore the option (#287).
 - Added: tasks work over the executor wire on stdio connections (a box,
   and a command given as `--executor`): a `background` call served by
   `dax execute` becomes an MCP task, so it starts, lists, cancels and
@@ -146,6 +192,65 @@ versions may break flags and the config file.
   to 64 letters, digits, `_` or `-`, or the session does not start (#292).
 - Dependencies: workspace-mcp v0.0.1, the new home of dax's coding tools
   and its executor's offering (#292).
+- Security: release note: check `.git/config`, includes and submodule
+  configs of any repository you worked in with dax for planted filters
+  or helpers; v0.0.75 and earlier ran them unasked in nested
+  repositories (#290).
+- Security: the git configuration check now reads the repositories git
+  enters below a checkout as well: its submodules (the tracked gitlinks)
+  and its untracked nested repositories, recursively, with what each
+  one's configuration includes. It finds them by asking git, not by a
+  script of its own: for each one it runs `git config --list` and
+  `git rev-parse --show-toplevel` in that directory; the top must name
+  the directory itself, and a linked worktree's git directory must be
+  the one git's `--absolute-git-dir` names. A nested repository whose
+  configuration names a program (a clean filter, say) withholds the read
+  of the checkout, as the checkout's own configuration does, and the bash
+  analyzer no longer auto-allows `git status` or `git diff` there. The
+  walk is bounded: more than 256 nested repositories, one nested deeper
+  than 8 levels, or more than 200 submodules' configurations withholds
+  the read too. The check and the read are not atomic: a process still
+  writing the project, such as a running box, could change a
+  configuration between them. Before, a filter in a nested repository's
+  configuration ran when the status line, snapshots or checkout following
+  read that checkout, or when the diff did. Submodule work trees are not
+  entered: status and diff pass `--ignore-submodules=dirty`, so git does
+  not read a submodule's changes inside its own work tree, and a
+  submodule whose commit moved is a change to the checkout, shown as its
+  commit (the diff passes `--submodule=short`, so `diff.submodule` does
+  not start git in the submodule) (#290).
+- Security: auto-allowed git in a partial clone can no longer fetch a
+  missing object. A promisor remote whose URL is a helper that git runs
+  as a command, such as `ext::`, could be reached by a lazy fetch the
+  analyzer had allowed, since the auto-allow environment did not clear
+  `GIT_ALLOW_PROTOCOL`. The environment now sets it empty, and the check
+  asks about any `protocol.*.allow` other than `never`, where it asked
+  before only about `always` (#290).
+- Security: a linked worktree's own included configuration is checked.
+  Its `includeIf` sections (on its git directory or on its branch) bring
+  in configuration that git reads for the worktree and the main
+  repository's check did not see, so a filter they set ran in the
+  checkout's status read and in the diff. The checkout's check now reads
+  the worktree's configuration as git reads it (#290).
+- Security: the diff checks the submodules of the base commit's tree.
+  Its index rebuild, which runs when `git add` fails, brings back the
+  submodules the index lacks, and a filter in one of their configurations
+  ran. The check reads the repositories at the base tree's gitlinks as
+  well as the index's (#290).
+- Security: a failure to run git for the check now refuses rather than
+  passes. The check read a failure to run `git rev-parse` as "not a
+  repository", so the command ran; it is now a reason to ask, as a failed
+  `git config` already was (#290).
+- Security: a hook defined in configuration (`hook.<name>.command`, from
+  git 2.54) is a reason to ask. Turning off `core.hooksPath` does not turn
+  it off, so a diff's index write could run one (#290).
+- Security: a box's egress proxy refuses a host that is neither a host
+  name nor an address without a zone. An IPv6 address with a zone such
+  as `%25x.allowed.test` ended in an allowed suffix, so under `allow` a
+  box could reach any address the box's internet reaches; a zoned
+  address is also refused when dialled. NAT64 addresses (`64:ff9b::/96`,
+  `64:ff9b:1::/48`), which carry an IPv4 address a translator would
+  reach, are refused as private ones are.
 
 ## v0.0.75 - 2026-12-13
 

@@ -63,12 +63,11 @@ func placeEndFrom(ctx context.Context) *placeEnd {
 
 // boxPath is whether a session's box runs in a place the place maker makes
 // (true) or through the box host (false). The place maker runs no MCP unit,
-// so a profile with one, an ssh box host and a box.checkout keep the box
-// host; box.mode rw and box.lifetime persistent are the place's alone, so
+// so a profile with one and an ssh box host keep the box host; box.mode rw and box.lifetime persistent are the place's alone, so
 // the box host path refuses them. hc is the box host config, loaded only for
 // a local box (ssh's is not read here).
 func boxPath(s config.BoxSettings, hc box.HostConfig) (bool, error) {
-	if s.SSH == nil && s.Checkout == nil {
+	if s.SSH == nil {
 		units, err := boxplace.HasUnits(hc, s.Request)
 		if err != nil {
 			return false, err

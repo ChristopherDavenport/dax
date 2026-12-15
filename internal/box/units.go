@@ -45,6 +45,14 @@ func (c *Client) EnsureUnit(ctx context.Context, spec Spec) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A read-write unit is held by the box's guard (unitSpec), so it is
+	// refused under Kata as the box is, with its own runtime.
+	if err := checkKataFiles(spec); err != nil {
+		return "", err
+	}
+	if spec.GuardFiles, err = guardFiles(spec); err != nil {
+		return "", err
+	}
 	if err := c.prepare(ctx, &spec); err != nil {
 		return "", err
 	}
@@ -58,6 +66,17 @@ func (c *Client) ensureUnit(ctx context.Context, spec Spec, bin string, again bo
 	}
 	if found && have.spec != unitSpecLabel(spec) {
 		return fmt.Errorf("unit %s of box %s was made with other settings (its declaration, image or user) than these; remove the box with `dax box down %s` and start again", spec.Unit, spec.Of, spec.Of)
+	}
+	if found && (have.guard != guardTag(spec) || have.files != spec.GuardFiles) {
+		// The guard changed on this machine (its paths, or a path
+		// replaced): the unit mounts what it held, so it is made again.
+		c.notice(fmt.Sprintf("unit %s of box %s: its git guard changed on this machine, so the unit is made again", spec.Unit, spec.Of))
+		for _, n := range []string{spec.Name, ProxyName(spec.Name)} {
+			if _, err := c.Runner.Docker(ctx, "rm", "-f", n); err != nil {
+				return err
+			}
+		}
+		found = false
 	}
 	if err := c.setRules(spec); err != nil {
 		return err
@@ -74,6 +93,9 @@ func (c *Client) ensureUnit(ctx context.Context, spec Spec, bin string, again bo
 		if err != nil {
 			return err
 		}
+		if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Of); err != nil {
+			return err
+		}
 		if err := c.upSidecar(ctx, spec, bin, ip); err != nil {
 			return err
 		}
@@ -81,6 +103,11 @@ func (c *Client) ensureUnit(ctx context.Context, spec Spec, bin string, again bo
 			return err
 		}
 		return c.checkUnit(ctx, spec, ip)
+	}
+	// Every path checks the network before anything runs on it: a unit
+	// made before the gateway was checked keeps its gateway, running or not.
+	if err := c.checkIsolated(ctx, NetworkName(spec.Name), spec.Of); err != nil {
+		return err
 	}
 	state, sbin, err := c.sidecar(ctx, spec.Name)
 	if err != nil {
@@ -161,11 +188,11 @@ func (c *Client) checkSidecar(ctx context.Context, spec Spec, ip string) error {
 	return nil
 }
 
-// findUnit is the state and spec label of the MCP unit's container
-// name; false when there is none.
+// findUnit is the state, spec label, guard tag and guard files of the MCP
+// unit's container name; false when there is none.
 func (c *Client) findUnit(ctx context.Context, name string) (found, bool, error) {
 	out, err := c.Runner.Docker(ctx, "ps", "-a", "--filter", "label="+labelOf, "--filter", "name=^"+name+"$", "--format",
-		`{{.State}}\t{{.Label "`+labelSpec+`"}}`)
+		`{{.State}}\t{{.Label "`+labelSpec+`"}}\t{{.Label "`+labelGuard+`"}}\t{{.Label "`+labelGuardFiles+`"}}`)
 	if err != nil {
 		return found{}, false, err
 	}
@@ -173,8 +200,11 @@ func (c *Client) findUnit(ctx context.Context, name string) (found, bool, error)
 	if len(ls) == 0 {
 		return found{}, false, nil
 	}
-	state, spec, _ := strings.Cut(ls[0], "\t")
-	return found{state: state, spec: spec}, true, nil
+	f := strings.Split(ls[0], "\t")
+	for len(f) < 4 {
+		f = append(f, "")
+	}
+	return found{state: f[0], spec: f[1], guard: guardOf(f[2]), files: f[3]}, true, nil
 }
 
 // resolveSecrets is spec's secrets as NAME=value entries for docker's

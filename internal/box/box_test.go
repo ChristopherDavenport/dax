@@ -48,6 +48,9 @@ func verb(args []string) string {
 		return "image " + args[1]
 	case args[0] == "network" && has(EgressNetwork):
 		return "network " + args[1] + " egress"
+	case args[0] == "network" && args[1] == "inspect" && slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "gateway_mode_ipv4") }):
+		// A network's gateway option, told apart from its subnet.
+		return "network inspect gateway"
 	case args[0] == "network":
 		return "network " + args[1]
 	case args[0] == "exec" && has("--check"):
@@ -63,13 +66,26 @@ func (f *fake) Docker(_ context.Context, args ...string) ([]byte, error) {
 	v := verb(args)
 	q := f.answers[v]
 	if len(q) == 0 {
-		return nil, nil
+		return f.defaultAnswer(v), nil
 	}
 	a := q[0]
 	if len(q) > 1 {
 		f.answers[v] = q[1:]
 	}
 	return []byte(a.out), a.err
+}
+
+// Unless a test answers them, a network's gateway option is isolated, as a
+// docker 28 reports it for a network the box made, and the Docker Engine is
+// 29.9.2.
+func (f *fake) defaultAnswer(v string) []byte {
+	switch v {
+	case "network inspect gateway":
+		return []byte("isolated\n")
+	case "version":
+		return []byte("29.9.2\n")
+	}
+	return nil
 }
 
 // DockerCall is Docker, with the call's environment and input kept.
@@ -82,10 +98,16 @@ func (f *fake) DockerCall(ctx context.Context, c Call) ([]byte, error) {
 	return f.Docker(ctx, c.Args...)
 }
 
-// verbs is each call's verb.
+// verbs is each call's verb, except the gateway check of a network and the
+// Docker Engine's version, which the tests that need them look for in calls:
+// the first follows every network the box reuses or makes, the second is
+// asked once per client, so the lists of the other paths leave them out.
 func (f *fake) verbs() []string {
 	var v []string
 	for _, c := range f.calls {
+		if verb(c) == "network inspect gateway" || verb(c) == "version" {
+			continue
+		}
 		v = append(v, verb(c))
 	}
 	return v
@@ -301,6 +323,12 @@ func TestEnsure(t *testing.T) {
 			verbs:   []string{"ps", "ps proxy", "network inspect", "ps proxy", "start proxy", "exec check"},
 		},
 		{
+			name:    "running, its network not isolated: refused before its sidecar is looked at",
+			answers: map[string][]answer{"ps": {row("running", same, bin)}, "network inspect gateway": {{out: "bridge\n"}}},
+			verbs:   []string{"ps"},
+			err:     "does not isolate its gateway",
+		},
+		{
 			name:    "running, sidecar gone: sidecar made and checked",
 			answers: map[string][]answer{"ps": {row("running", same, bin)}, "network inspect": {subnet}},
 			verbs:   []string{"ps", "ps proxy", "network inspect", "ps proxy", "network inspect egress", "run proxy", "exec check"},
@@ -325,7 +353,7 @@ func TestEnsure(t *testing.T) {
 		{
 			name:    "dax changed: box and sidecar made again with a warning",
 			answers: map[string][]answer{"ps": {row("running", same, "old"), row("running", same, bin)}, "network inspect": {subnet}},
-			verbs:   append([]string{"ps", "rm", "rm proxy", "network inspect"}, made...),
+			verbs:   append([]string{"ps", "rm", "rm proxy", "network rm", "network inspect"}, made...),
 			warned:  true,
 			ip:      "172.30.0.2",
 		},
@@ -403,6 +431,9 @@ func TestEnsure(t *testing.T) {
 				if verb(call) == "network create" && !slices.Contains(call, "--internal") {
 					t.Errorf("the box's network is not internal: %q", call)
 				}
+				if verb(call) == "network create" && !slices.Contains(call, isolatedGateway) {
+					t.Errorf("the box's network has a gateway on this machine: %q", call)
+				}
 			}
 			if tc.ip != "" {
 				if run := strings.Join(f.call("run"), " "); !strings.Contains(run, "HTTPS_PROXY=http://"+tc.ip+":3128") {
@@ -475,7 +506,15 @@ func TestEnsureRules(t *testing.T) {
 		if step.warn == "" && len(warns) > 0 || step.warn != "" && (len(warns) != 1 || !strings.Contains(warns[0], step.warn) || !strings.Contains(warns[0], "every session")) {
 			t.Errorf("rules %v: warnings %q, want one naming %q", step.rules, warns, step.warn)
 		}
-		if (len(notices) == 1) != step.notice {
+		// Only the internet notice: the unguarded spec's guard notice is
+		// said at every start too.
+		internet := 0
+		for _, n := range notices {
+			if strings.Contains(n, "has no internet") {
+				internet++
+			}
+		}
+		if (internet == 1) != step.notice {
 			t.Errorf("rules %v: notices %q", step.rules, notices)
 		}
 	}

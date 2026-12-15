@@ -91,7 +91,6 @@ func TestBoxPath(t *testing.T) {
 		Profiles: map[string]box.Profile{"default": {Workspace: "workspace", MCP: []string{"gh"}}},
 	}
 	ssh := &config.SSHTarget{Host: "box.example"}
-	checkout := &config.BoxCheckout{URL: "https://example.com/repo.git"}
 	clone := config.BoxModeClone
 	rw := config.BoxModeRW
 	session := config.BoxLifetimeSession
@@ -112,8 +111,6 @@ func TestBoxPath(t *testing.T) {
 		{name: "an ssh box host stays on the box host", s: config.BoxSettings{SSH: ssh, Mode: clone, Lifetime: session}},
 		{name: "rw over ssh is refused", s: config.BoxSettings{SSH: ssh, Mode: rw, Lifetime: session}, err: `box.mode "rw" needs`},
 		{name: "persistent over ssh is refused", s: config.BoxSettings{SSH: ssh, Mode: clone, Lifetime: persistent}, err: `box.lifetime "persistent" needs`},
-		{name: "a checkout stays on the box host", s: config.BoxSettings{Checkout: checkout, Mode: clone, Lifetime: session}},
-		{name: "rw with a checkout is refused", s: config.BoxSettings{Checkout: checkout, Mode: rw, Lifetime: session}, err: `box.mode "rw" needs`},
 		{name: "a profile that is not there is an error", s: config.BoxSettings{Request: box.Request{Profile: "nope"}, Mode: clone, Lifetime: session}, hc: mcp, err: "box:"},
 	} {
 		got, err := boxPath(c.s, c.hc)

@@ -237,6 +237,54 @@ func TestEnsureUnit(t *testing.T) {
 	}
 }
 
+// TestEnsureUnitRefusesANonIsolatedNetwork: a unit whose network reports no
+// isolated gateway is refused on every path, a running one with its sidecar
+// there or not, and a stopped one; nothing is started or run on it.
+func TestEnsureUnitRefusesANonIsolatedNetwork(t *testing.T) {
+	bridge := answer{out: "bridge\n"}
+	running := func(s Spec) answer { return answer{out: "running\t" + unitSpecLabel(s) + "\n"} }
+	exited := func(s Spec) answer { return answer{out: "exited\t" + unitSpecLabel(s) + "\n"} }
+	for _, tc := range []struct {
+		name    string
+		answers func(Spec) map[string][]answer
+	}{
+		// The sidecar's label is the current dax's, so the current-sidecar path
+		// is taken: a check placed after it would find nothing to refuse.
+		{name: "running, sidecar running", answers: func(s Spec) map[string][]answer {
+			bin, err := binaryLabel(s.Binary)
+			if err != nil {
+				panic(err)
+			}
+			return map[string][]answer{"ps unit": {running(s)}, "ps proxy": {{out: "running\t" + bin + "\n"}}, "network inspect": {{out: "172.31.0.0/16 \n"}}, "network inspect gateway": {bridge}}
+		}},
+		{name: "running, sidecar missing", answers: func(s Spec) map[string][]answer {
+			return map[string][]answer{"ps unit": {running(s)}, "ps proxy": {{}}, "network inspect": {{out: "172.31.0.0/16 \n"}}, "network inspect gateway": {bridge}}
+		}},
+		{name: "stopped", answers: func(s Spec) map[string][]answer {
+			return map[string][]answer{"ps unit": {exited(s)}, "network inspect": {{out: "172.31.0.0/16 \n"}}, "network inspect gateway": {bridge}}
+		}},
+		{name: "stopped, sidecar missing", answers: func(s Spec) map[string][]answer {
+			return map[string][]answer{"ps unit": {exited(s)}, "ps proxy": {{}}, "network inspect": {{out: "172.31.0.0/16 \n"}}, "network inspect gateway": {bridge}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := testUnitSpec(t)
+			f := &fake{answers: tc.answers(spec)}
+			dir := t.TempDir()
+			c := &Client{Runner: f, StateDir: filepath.Join(dir, "rules"), DataDir: filepath.Join(dir, "data")}
+			_, err := c.EnsureUnit(context.Background(), spec)
+			if err == nil || !strings.Contains(err.Error(), "does not isolate its gateway") || !strings.Contains(err.Error(), "dax box down "+spec.Of) {
+				t.Fatalf("EnsureUnit = %v, want a refusal that says the gateway is not isolated and names dax box down", err)
+			}
+			for _, v := range []string{"start", "start proxy", "run proxy", "run unit", "network create"} {
+				if slices.Contains(f.verbs(), v) {
+					t.Errorf("%q ran on a network without the gateway option: %q", v, f.verbs())
+				}
+			}
+		})
+	}
+}
+
 func TestEnsureUnitRefusesAName(t *testing.T) {
 	spec := testUnitSpec(t)
 	spec.Name = "elsewhere"

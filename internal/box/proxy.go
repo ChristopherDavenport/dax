@@ -146,12 +146,42 @@ var errBlocked = errors.New("not a public address")
 // unicast.
 func blocked(ip netip.Addr) bool {
 	ip = ip.Unmap()
-	return !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+	return !ip.IsValid() || ip.Zone() != "" || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() || ip.IsMulticast() ||
-		ip.IsUnspecified() || !ip.IsGlobalUnicast() || cgnat.Contains(ip)
+		ip.IsUnspecified() || !ip.IsGlobalUnicast() || cgnat.Contains(ip) ||
+		nat64.Contains(ip) || nat64Local.Contains(ip)
 }
 
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+// cgnat is carrier-grade NAT's shared space; nat64 and nat64Local are the
+// NAT64 prefixes, whose addresses carry an IPv4 address (a private or a
+// metadata one among them) that a translator on the way would reach.
+var (
+	cgnat      = netip.MustParsePrefix("100.64.0.0/10")
+	nat64      = netip.MustParsePrefix("64:ff9b::/96")
+	nat64Local = netip.MustParsePrefix("64:ff9b:1::/48")
+)
+
+// validHost reports whether host, lower case and without its brackets, is a
+// host name (letters, digits, '-', '_' and '.') or an IP address with no
+// zone. Anything else is refused before the allow list is asked: a zone
+// such as "%25x.allowed.test" after an IPv6 address would otherwise end in
+// an allowed suffix, and a zoned address is never in a prefix, so the
+// address check would not see it either.
+func validHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Zone() == ""
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
 
 // checkDial is a net.Dialer's Control: it refuses a connection to an
 // address blocked names, on the address dialed, after the name was
@@ -265,6 +295,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	rules := p.current()
 	switch {
+	case !validHost(host):
+		p.refuse(w, hostport, fmt.Sprintf("dax box: %q is not a host name or an address", host))
+		return
 	case rules.Internet == InternetOff:
 		p.refuse(w, hostport, fmt.Sprintf("dax box: %s is not allowed: the box has no internet (the box host profile's internet; --box-internet)", host))
 		return
