@@ -485,17 +485,48 @@ func (c *Client) prepare(ctx context.Context, spec *Spec) error {
 	return nil
 }
 
+// PrepareImage makes image ready to run: with build set, it is built from
+// build unless docker has it (ensureImage); otherwise it is pulled unless
+// docker has it. Starting is told before a pull or a build.
+func (c *Client) PrepareImage(ctx context.Context, image string, build *Build) error {
+	if build != nil {
+		return c.ensureImage(ctx, "", *build, image)
+	}
+	if _, err := c.Runner.Docker(ctx, "image", "inspect", "--format", "{{.Id}}", image); err == nil {
+		return nil
+	}
+	if c.Starting != nil {
+		c.Starting(fmt.Sprintf("pulling %s", image))
+	}
+	if _, err := c.call(ctx, Call{Args: []string{"pull", image}}); err != nil {
+		return fmt.Errorf("pull %s: %w", image, err)
+	}
+	return nil
+}
+
 // ensureImage builds tag from b for unit unless docker has it: the
 // tag is a hash of the declaration, so an image docker has is this
-// declaration's.
+// declaration's. A unit of "" (PrepareImage's) labels nothing.
 func (c *Client) ensureImage(ctx context.Context, unit string, b Build, tag string) error {
 	if _, err := c.Runner.Docker(ctx, "image", "inspect", "--format", "{{.Id}}", tag); err == nil {
 		return nil
 	}
 	if c.Starting != nil {
-		c.Starting(fmt.Sprintf("building %s for unit %s from %s; it is built once", tag, unit, b.Base))
+		who := ""
+		if unit != "" {
+			who = " for unit " + unit
+		}
+		c.Starting(fmt.Sprintf("building %s%s from %s; it is built once", tag, who, b.Base))
 	}
-	if _, err := c.call(ctx, Call{Args: []string{"build", "--label", labelUnit + "=" + unit, "-t", tag, "-"}, Stdin: []byte(b.Dockerfile())}); err != nil {
+	args := []string{"build"}
+	if unit != "" {
+		args = append(args, "--label", labelUnit+"="+unit)
+	}
+	args = append(args, "-t", tag, "-")
+	if _, err := c.call(ctx, Call{Args: args, Stdin: []byte(b.Dockerfile())}); err != nil {
+		if unit == "" {
+			return fmt.Errorf("build %s: %w", tag, err)
+		}
 		return fmt.Errorf("unit %s: build: %w", unit, err)
 	}
 	return nil
