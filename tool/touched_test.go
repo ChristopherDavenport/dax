@@ -3,7 +3,6 @@ package tool
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +20,7 @@ import (
 func stampedBy(t *testing.T, tl agenttool.Tool, args string) string {
 	t.Helper()
 	d, err := factspolicy.Hook([]agenttool.Tool{tl})(context.Background(), hookInfo(tl.Name(), args))
-	if err != nil || d == nil || !strings.Contains(string(d.Args), "dax_stamp") {
+	if err != nil || d == nil || !strings.Contains(string(d.Args), "stamp") {
 		t.Fatalf("%s %s not stamped: %+v %v", tl.Name(), args, d, err)
 	}
 	return string(d.Args)
@@ -93,8 +92,8 @@ func TestAFileToolRunsOnlyOnTheFactsItWasAllowedOn(t *testing.T) {
 			dir, f = setup(t)
 			stamped := stampedBy(t, tc.tool(f), tc.args)
 			swap(t, dir)
-			if out, err := call(ctx, tc.tool(f), stamped); !errors.Is(err, errTouched) {
-				t.Errorf("after the swap = %q, %v; want errTouched", out, err)
+			if out, err := call(ctx, tc.tool(f), stamped); !isStale(err) {
+				t.Errorf("after the swap = %q, %v; want a stale call", out, err)
 			}
 			if b, _ := os.ReadFile(filepath.Join(dir, ".env")); string(b) != "SECRET=1\n" {
 				t.Errorf(".env changed: %q", b)
@@ -103,10 +102,10 @@ func TestAFileToolRunsOnlyOnTheFactsItWasAllowedOn(t *testing.T) {
 			// A stamp the model supplied is no stamp of these facts.
 			var m map[string]any
 			json.Unmarshal([]byte(tc.args), &m)
-			m["dax_stamp"] = "forged"
+			m["stamp"] = "forged"
 			forged, _ := json.Marshal(m)
 			_, f = setup(t)
-			if _, err := call(ctx, tc.tool(f), string(forged)); !errors.Is(err, errTouched) {
+			if _, err := call(ctx, tc.tool(f), string(forged)); !isStale(err) {
 				t.Errorf("a forged stamp ran: %v", err)
 			}
 			if got := stampedBy(t, tc.tool(f), string(forged)); strings.Contains(got, "forged") {
@@ -117,7 +116,7 @@ func TestAFileToolRunsOnlyOnTheFactsItWasAllowedOn(t *testing.T) {
 			// link is followed inside the workspace as before.
 			dir, f = setup(t)
 			swap(t, dir)
-			if _, err := call(ctx, tc.tool(f), tc.args); errors.Is(err, errTouched) {
+			if _, err := call(ctx, tc.tool(f), tc.args); isStale(err) {
 				t.Errorf("an unstamped call was checked: %v", err)
 			}
 		})
@@ -185,8 +184,8 @@ func TestABashLineRunsOnlyOnTheFactsItWasAllowedOn(t *testing.T) {
 			stamped := stampedBy(t, Bash(f), string(args))
 			tc.swap(t, dir)
 			out, err = call(ctx, Bash(f), stamped)
-			if !errors.Is(err, errChanged) || !strings.Contains(err.Error(), "ask again") {
-				t.Errorf("after the swap = %q, %v; want errChanged", out, err)
+			if !isStale(err) || !strings.Contains(err.Error(), "ask again") {
+				t.Errorf("after the swap = %q, %v; want a stale call", out, err)
 			}
 			if strings.Contains(out, "SECRET") {
 				t.Errorf("the secret reached the output: %q", out)
@@ -194,8 +193,8 @@ func TestABashLineRunsOnlyOnTheFactsItWasAllowedOn(t *testing.T) {
 
 			// A stamp the model supplied is no stamp of this line.
 			_, f = setup(t)
-			forged, _ := json.Marshal(map[string]string{"command": tc.cmd, "dax_stamp": "forged"})
-			if out, err := call(ctx, Bash(f), string(forged)); !errors.Is(err, errChanged) {
+			forged, _ := json.Marshal(map[string]string{"command": tc.cmd, "stamp": "forged"})
+			if out, err := call(ctx, Bash(f), string(forged)); !isStale(err) {
 				t.Errorf("a forged stamp ran: %q, %v", out, err)
 			}
 
@@ -292,23 +291,23 @@ func TestABashLineThatWritesRunsOnlyWhereItWasAllowedToWrite(t *testing.T) {
 			stamped := stampedBy(t, Bash(f), string(args))
 			tc.swap(t, dir)
 			out, err = call(ctx, Bash(f), stamped)
-			if !errors.Is(err, errChanged) || !strings.Contains(err.Error(), "ask again") {
-				t.Errorf("after the swap = %q, %v; want errChanged", out, err)
+			if !isStale(err) || !strings.Contains(err.Error(), "ask again") {
+				t.Errorf("after the swap = %q, %v; want a stale call", out, err)
 			}
 			untouched(t, dir)
 
 			// A stamp the model supplied, or the stamp of another line, is
 			// no stamp of this line.
 			_, f = setup(t)
-			forged, _ := json.Marshal(map[string]string{"command": tc.cmd, "dax_stamp": "forged"})
-			if out, err := call(ctx, Bash(f), string(forged)); !errors.Is(err, errChanged) {
+			forged, _ := json.Marshal(map[string]string{"command": tc.cmd, "stamp": "forged"})
+			if out, err := call(ctx, Bash(f), string(forged)); !isStale(err) {
 				t.Errorf("a forged stamp ran: %q, %v", out, err)
 			}
 			var other map[string]string
 			json.Unmarshal([]byte(stampedBy(t, Bash(f), `{"command":"echo other > notes.txt"}`)), &other)
 			other["command"] = tc.cmd
 			borrowed, _ := json.Marshal(other)
-			if out, err := call(ctx, Bash(f), string(borrowed)); !errors.Is(err, errChanged) {
+			if out, err := call(ctx, Bash(f), string(borrowed)); !isStale(err) {
 				t.Errorf("another line's stamp ran: %q, %v", out, err)
 			}
 
@@ -328,12 +327,12 @@ func TestABashLineThatWritesRunsOnlyWhereItWasAllowedToWrite(t *testing.T) {
 func TestABashLineThatDoesNotWriteIsNotStamped(t *testing.T) {
 	f := newWS(t, t.TempDir())
 	for _, cmd := range []string{"make check", "echo x > /dev/null; true", "git status 2>&1 | tee", "echo x >&2"} {
-		args, _ := json.Marshal(map[string]string{"command": cmd, "dax_stamp": "forged"})
+		args, _ := json.Marshal(map[string]string{"command": cmd, "stamp": "forged"})
 		fx, _, err := agenttool.FactsOf(context.Background(), Bash(f), args)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(fx.Rewrite), "dax_stamp") {
+		if strings.Contains(string(fx.Rewrite), "stamp") {
 			t.Errorf("%q was stamped: %s", cmd, fx.Rewrite)
 		}
 	}

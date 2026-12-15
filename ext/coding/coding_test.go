@@ -117,7 +117,7 @@ func TestTheStampBindsEveryClaimingCall(t *testing.T) {
 		return d
 	}
 	for _, tc := range []struct{ name, args string }{
-		{"read", `{"path":"x","dax_stamp":"deadbeef"}`},
+		{"read", `{"path":"x","stamp":"deadbeef"}`},
 		{"write", `{"path":"x","content":"y"}`},
 	} {
 		d := call(tc.name, tc.args)
@@ -125,17 +125,17 @@ func TestTheStampBindsEveryClaimingCall(t *testing.T) {
 		if d != nil {
 			json.Unmarshal(d.Args, &got)
 		}
-		if d == nil || d.Action != agentturn.Allow || got["dax_stamp"] == nil || got["dax_stamp"] == "deadbeef" || got["path"] != "x" {
+		if d == nil || d.Action != agentturn.Allow || got["stamp"] == nil || got["stamp"] == "deadbeef" || got["path"] != "x" {
 			t.Errorf("%s: not stamped with its facts' stamp: %+v", tc.name, d)
 		}
 	}
 	if d := call("deploy", `{"command":"pwd"}`); d != nil {
 		t.Errorf("a tool that makes no claim: the stamp decided %+v", d)
 	}
-	if d := call("bash", `{"command":"pwd"}`); d == nil || d.Action != agentturn.Allow || !strings.Contains(string(d.Args), "dax_stamp") {
+	if d := call("bash", `{"command":"pwd"}`); d == nil || d.Action != agentturn.Allow || !strings.Contains(string(d.Args), `"stamp"`) {
 		t.Errorf("a read-only bash line is not stamped: %+v", d)
 	}
-	if d := call("bash", `{"command":"touch x","dax_stamp":"deadbeef"}`); d == nil || strings.Contains(string(d.Args), "dax_stamp") {
+	if d := call("bash", `{"command":"touch x","stamp":"deadbeef"}`); d == nil || strings.Contains(string(d.Args), "deadbeef") {
 		t.Errorf("a stamp the model made is not taken off: %+v", d)
 	}
 	// A call nothing can be said about never runs on the model's own

@@ -16,7 +16,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/executor"
+	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
 // headerOf is the session's header as the store lists it, and the
@@ -80,7 +80,7 @@ func TestTheHeaderRecordsTheWorkspaceAndTheExecutor(t *testing.T) {
 		{"a URL", func(t *testing.T) made {
 			b := newRemoteBox(t)
 			done := make(chan struct{})
-			ts := httptest.NewServer(executor.Handler(b.srv, done))
+			ts := httptest.NewServer(offer.Handler(b.srv, done))
 			t.Cleanup(func() {
 				close(done)
 				ts.CloseClientConnections()

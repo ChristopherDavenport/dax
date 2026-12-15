@@ -276,10 +276,13 @@ leave the box host; the box host knows only those.
 
 The box host tells the session what it resolved, in its answer to the
 handshake: the profile and each unit's envelope (its image, runtime,
-files, internet and hosts, and its secrets' names). The session's
-header records the same (`dax:box`), so a session file says what each
-unit could reach; dax writes no secret's value in it, and a server's
-own output is redacted of its values (above). The executor's line
+files, internet and hosts, its secrets' names, and the unit's place
+statement when it sends one). The session's environment entry records the workspace's place statement, which says
+what the box's workspace may reach (its isolation, network and files);
+the header keeps no copy of the envelopes. dax writes no secret's value
+in a session file, and a server's own output is redacted of its values
+(above). A session recorded before this change still carries the
+envelopes in its header, as `dax:box`. The executor's line
 at the start names the profile and the units:
 
 ```
@@ -299,7 +302,7 @@ What the box is made with:
 | `--network <box>-net` | the box's own internal network, with no route out; its sidecar is the only other thing on it (see [The box's internet](#the-boxs-internet)) |
 | `-e HTTP_PROXY=…`, `HTTPS_PROXY`, lower case too | the sidecar's proxy, at a fixed address on that network; `NO_PROXY` is localhost |
 | `-v DIR:DIR`, `-w DIR` | the project at its own path, the one mount you can write |
-| `-v <the box host's dax>:/usr/local/bin/dax:ro` | the box host's dax, so the executor is its version |
+| `-v <the box host's dax>:/usr/local/bin/dax:ro` | the box host's dax, so the executor (workspace-mcp's `offer`, served by `dax execute`) is its version |
 
 The container's own process is `sleep infinity`; the tools run in the
 `dax execute` each session's `docker exec` starts. A workspace unit
@@ -593,7 +596,11 @@ change how often you are asked. `box.confine` in your config (or
   `project ro`, its own `state`), no internet, no secrets, and a
   runtime with a kernel of its own (not `runc`). A unit with internet
   or a secret keeps asking: the box keeps its token in, not what an
-  API call does with it.
+  API call does with it. When the box host gives the unit a place
+  statement, the envelope and the place must both say the unit runs
+  sandboxed, and the place must name its isolation runtime `runsc` or
+  `kata`. So a unit under another runtime (sysbox, youki, Firecracker)
+  keeps asking, and dax warns of it when the session starts.
 - `workspace`: those, and the workspace's `bash`, `write` and `edit`
   when the workspace unit has no internet and runs under gVisor or
   Kata. It needs the git guard, which is on by default (see [The git
@@ -777,9 +784,10 @@ token.
 ## Getting dax into the sandbox
 
 Releases are tags with notes, not binaries, so build it with `go
-install`. The sandbox needs dax v0.0.9 or later for MCP servers (an
-older one fails the session with "update dax execute where it runs"),
-and at least v0.0.7 to connect at all. The tools need `bash`, `sh` and `git` there.
+install`. The sandbox needs the dax that carries workspace-mcp's offering
+for MCP servers and to connect at all: an older one is refused when the
+session connects, with a message to upgrade it. The tools need `bash`,
+`sh` and `git` there.
 
 ## Docker
 
@@ -1026,9 +1034,9 @@ When it fails:
 | What you see | What it means |
 |---|---|
 | `--executor: executor: ...` and the launcher's own error above it | the command did not start `dax execute`: the container is not running, `dax` is not on the sandbox's `PATH`, ssh could not log in, or `--root` does not exist there |
-| `... not a dax executor: ...` | the command started something else that speaks MCP, or a dax whose protocol this one does not read; the rest of the line says what is missing |
-| `... it does not serve its workspace's files ...; update dax execute where it runs` | the sandbox has dax v0.0.6 |
-| `... cannot start a process ...; update dax execute where it runs` | the sandbox has dax v0.0.8 or older and the session has an MCP server |
+| `... not a workspace-mcp server: ...` | the command started something else that speaks MCP, or an older dax whose offering this one does not read (its message says to upgrade it); the rest of the line says what is missing |
+| `... not a workspace-mcp server: ... it does not serve the files of its workspace ...; update the server where it runs` | the sandbox's dax is too old to serve the files the session reads its project through |
+| `... cannot start a process: the server offers no processes ...` | the sandbox's server offers no processes, and the session has an MCP server; start it with processes enabled, or update it |
 | `the executor's workspace cannot be read: ...` | it connected, then did not answer a read of its root within 30 seconds, or went away |
 | `--executor: config <root>/.dax/config.json: ...` | the sandbox's project config is invalid or sets a field a project may not; fix it there. dax will not start without it, since it can only tighten |
 | a call blocked mid-session | the executor did not answer within 30 seconds or is gone; quit, bring it back, `dax --resume <id>` |

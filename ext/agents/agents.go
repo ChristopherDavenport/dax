@@ -37,9 +37,9 @@ import (
 	childagent "github.com/ChristopherDavenport/agentturn/tools/agent"
 
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/taskguide"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/toolrender"
+	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 // Name is the extension's name, and so its rules' source:

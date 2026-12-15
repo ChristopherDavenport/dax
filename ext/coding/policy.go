@@ -85,9 +85,9 @@ func askRules() string {
 // mode: what changes what runs or is trusted beyond the project's
 // source (git's hooks and config, dax's project config, an environment
 // file a shell or tool loads, CI, editor tasks), as a box's
-// confinement takes them (tool/confine.go's protectedNames). A name has
-// a form for the workspace root and one below it, each the name and
-// what is under it.
+// confinement takes them (workspace-mcp's tools/confine.go,
+// protectedNames). A name has a form for the workspace root and one
+// below it, each the name and what is under it.
 var protectedPaths = []string{
 	".git", ".dax", ".github", ".circleci", ".husky", ".vscode", ".idea", ".gitlab-ci.yml", ".pre-commit-config.yaml",
 }

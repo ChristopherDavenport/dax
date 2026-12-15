@@ -23,6 +23,8 @@ import (
 	"github.com/ChristopherDavenport/agentturn/session"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
+	wstools "github.com/ChristopherDavenport/workspace-mcp/tools"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
 	"github.com/ChristopherDavenport/dax/extension"
 )
@@ -406,7 +408,7 @@ func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttoo
 		q.Message = call.Decision.Reason
 		// The fronts show the call as the sub-agent made it: the stamp
 		// its facts claim added for the run is dax's, not the call's.
-		call.Args = unstamped(call.Args)
+		call.Args = s.unstamped(call.Name, call.Args)
 		ctx = agentturn.ContextWithAskedCall(ctx, call)
 	case !asked || call.Parent != "":
 		q.Message = "a tool asks: " + q.Message
@@ -757,26 +759,51 @@ func PermissionsOf(c agentturn.Control, end *agentturn.RunEnd) []Permission {
 	return out
 }
 
-// unstamped is args without dax's stamp (dax_stamp), the rewrite a
-// file tool's or bash's facts claim adds for the call to run with; args
-// as they are when they hold none or are not an object.
-func unstamped(args json.RawMessage) json.RawMessage { return Unstamped(args) }
+// Unstamped is the arguments of a call of the tool name as the model
+// made them, for a front that shows the call (ACP's tool_call): without
+// the stamp a tool's facts claim added for the run.
+func (s *Session) Unstamped(name string, args json.RawMessage) json.RawMessage {
+	return s.unstamped(name, args)
+}
 
-// Unstamped is a call's arguments as the model made them: without the
-// stamp a tool's facts claim added for the run (dax's, not the call's),
-// for a front that shows the call (ACP's tool_call).
-func Unstamped(args json.RawMessage) json.RawMessage {
+// unstamped is args without the stamp a facts claim added for the run
+// of the tool name, for the person. The standard set's tools are
+// workspace-mcp's, which stamp in tools.StampField, so that is the one
+// field taken out, and only for them. Another tool's stamp argument is
+// the model's own and stays. args is returned as it is when it holds no
+// stamp or is not an object.
+func (s *Session) unstamped(name string, args json.RawMessage) json.RawMessage {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(args, &m) != nil {
 		return args
 	}
-	if _, ok := m["dax_stamp"]; !ok {
+	var fields []string
+	if s.standard(name) {
+		fields = []string{wstools.StampField}
+	}
+	changed := false
+	for _, f := range fields {
+		if _, ok := m[f]; ok {
+			delete(m, f)
+			changed = true
+		}
+	}
+	if !changed {
 		return args
 	}
-	delete(m, "dax_stamp")
 	out, err := json.Marshal(m)
 	if err != nil {
 		return args
 	}
 	return out
+}
+
+// standard reports whether the session binds the tool name from the
+// standard set (toolset.StandardID).
+func (s *Session) standard(name string) bool {
+	if s.set == nil {
+		return false
+	}
+	b, ok := s.set.ByName(name)
+	return ok && b.Set == toolset.StandardID
 }

@@ -6,6 +6,7 @@ package dax
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,8 +23,12 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
+	"github.com/ChristopherDavenport/workspace-mcp/offer"
+	wsplace "github.com/ChristopherDavenport/workspace-mcp/place"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
+
+	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
@@ -37,8 +42,9 @@ var executeKinds = []string{workspace.KindLocal, workspace.KindContainer, worksp
 // executeFlags are dax execute's.
 type executeFlags struct {
 	root, passEnv, kind, ref, host, project, instance, listen string
+	placeJSON                                                 string
 	maxRead                                                   int64
-	insecure                                                  bool
+	insecure, observe                                         bool
 }
 
 func (f *executeFlags) defs() []flagDef {
@@ -53,6 +59,8 @@ func (f *executeFlags) defs() []flagDef {
 		flagOf(&f.instance, "instance", "", "the file system's instance as the session records it (workspace.instance): a container's ID, set when a restart gives a new file system; default none"),
 		flagOf(&f.listen, "listen", "", "serve over HTTP at this address (127.0.0.1:7777) instead of on standard input and output; a loopback address unless --insecure-no-auth"),
 		flagOf(&f.insecure, "insecure-no-auth", false, "with --listen, take an address that is not loopback: nothing authenticates a client, so anyone who can reach it can run commands here"),
+		flagOf(&f.placeJSON, "place-json", "", "the made part of the place statement, as JSON (agentworkspace's Place with only made members and items): the box host's word on what the place is, served as workspace:///place; checked, and a refused one exits 2; default none"),
+		flagOf(&f.observe, "observe", false, "serve the place's observed members too: the ecosystems the project declares and the toolchains on the place's path, found in the workspace"),
 	}
 }
 
@@ -115,6 +123,10 @@ func runExecute(ctx context.Context, f *executeFlags, p program) error {
 	if f.maxRead < 0 {
 		return errors.New("execute: --max-read-bytes: want a positive number of bytes")
 	}
+	made, err := executePlace(f.placeJSON)
+	if err != nil {
+		return &statusError{status: 2, err: err}
+	}
 	pass, err := splitPassEnv("execute", f.passEnv)
 	if err != nil {
 		return err
@@ -159,15 +171,24 @@ func runExecute(ctx context.Context, f *executeFlags, p program) error {
 	defer ws.Close()
 	ctx, stop := signal.NotifyContext(ctx, stopSignals...)
 	defer stop()
+	// The extensions' tools are the sets the server serves, its sessions'
+	// files one lock; the processes are served with them.
+	sets, err := agent.ServedSets(exts, tool.NewFiles(ws))
+	if err != nil {
+		return err
+	}
 	// The processes started for the session end at a signal before
 	// the session's close waits for the requests reading them.
-	srv, err := executor.NewServer(executor.ServeOptions{
+	srv, err := offer.NewServer(offer.ServeOptions{
 		Name: p.name, Version: p.version,
 		Descriptor:   workspace.Descriptor{Kind: f.kind, Ref: descRef, Host: f.host, Instance: f.instance, Root: ws.Root()},
 		Project:      f.project,
 		Done:         ctx.Done(),
 		MaxReadBytes: f.maxRead,
-	}, exts, extension.ToolEnv{Workspace: ws, Files: tool.NewFiles(ws)})
+		Processes:    true,
+		Place:        made,
+		Observe:      f.observe,
+	}, toolset.Env{Workspace: ws}, sets...)
 	if err != nil {
 		return err
 	}
@@ -185,6 +206,27 @@ func runExecute(ctx context.Context, f *executeFlags, p program) error {
 		return nil
 	}
 	return err
+}
+
+// executePlace is --place-json's made part of the place statement: decoded,
+// validated and checked by workspace-mcp's place.CheckMade, so a statement
+// that names an observed or declared member is refused as the box host's
+// word. The empty string is none.
+func executePlace(data string) (*workspace.Place, error) {
+	if data == "" {
+		return nil, nil
+	}
+	var made workspace.Place
+	if err := json.Unmarshal([]byte(data), &made); err != nil {
+		return nil, fmt.Errorf("execute: --place-json: %w", err)
+	}
+	if err := made.Validate(); err != nil {
+		return nil, fmt.Errorf("execute: --place-json: %w", err)
+	}
+	if err := wsplace.CheckMade(made); err != nil {
+		return nil, fmt.Errorf("execute: --place-json: %w", err)
+	}
+	return &made, nil
 }
 
 // splitPassEnv is a --pass-env list, the variables separated by commas,
@@ -233,8 +275,8 @@ func executeListen(addr string, insecure bool) (net.Listener, error) {
 // standard error where, which the user connects --executor to. srv's
 // processes end with ctx (ServeOptions.Done) before the server shuts
 // down.
-func serveExecute(ctx context.Context, ln net.Listener, srv *executor.Server, root string, insecure bool) error {
-	hs := &http.Server{Handler: executor.Handler(srv, ctx.Done()), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: serveIdle}
+func serveExecute(ctx context.Context, ln net.Listener, srv *offer.Server, root string, insecure bool) error {
+	hs := &http.Server{Handler: offer.Handler(srv, ctx.Done()), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: serveIdle}
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 	url := "http://" + servedHost(ln.Addr())

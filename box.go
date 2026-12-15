@@ -20,10 +20,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ChristopherDavenport/agentworkspace/container"
 	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
 
 // boxConfineOf is the session's box.confine, ConfineOff without a box:
@@ -213,7 +214,7 @@ func newBoxCmd(p program, d boxDeps) *cobra.Command {
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(newBoxServeCmd(p, d), newBoxStatusCmd(d), newBoxDownCmd(d), newBoxPullCmd(d),
-		newBoxUpCmd(p, d), newBoxLsCmd(d), newBoxProxyCmd(p))
+		newBoxUpCmd(p, d), newBoxLsCmd(d), newBoxProxyCmd(p), newBoxEgressCmd())
 	return cmd
 }
 
@@ -390,7 +391,7 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 	admin := func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		return boxAdmin(ctx, c, proj, method, params)
 	}
-	return box.Relay(ctx, in, out, executor.CapabilityKey, func(ctx context.Context, req box.Request) (box.Hosted, error) {
+	return box.Relay(ctx, in, out, handshake.Key, func(ctx context.Context, req box.Request) (box.Hosted, error) {
 		r, err := h.Resolve(req)
 		if err != nil {
 			return box.Hosted{}, err
@@ -423,7 +424,15 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 		// The session records the image the box runs, its container and
 		// this machine, with the box's name as the project.
 		host, _ := os.Hostname()
-		argv, err := b.HostedCommand(host)
+		place, err := r.Workspace.Place(b.Where)
+		if err != nil {
+			return box.Hosted{}, err
+		}
+		info, err := r.BoxInfo(b.Where)
+		if err != nil {
+			return box.Hosted{}, err
+		}
+		argv, err := b.HostedCommand(host, place)
 		if err != nil {
 			return box.Hosted{}, err
 		}
@@ -431,7 +440,6 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 		if err != nil {
 			return box.Hosted{}, err
 		}
-		info := r.BoxInfo()
 		for i := range info.Units {
 			if info.Units[i].Kind == box.KindWorkspace {
 				// What the box was made with, which the session's claim
@@ -695,7 +703,11 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 			// and the box's name as the project, as the box host starts it:
 			// dax execute refuses a container named by anything but its
 			// image's digest (#203).
-			argv, err := b.HostedCommand("")
+			place, err := r.Workspace.Place(b.Where)
+			if err != nil {
+				return err
+			}
+			argv, err := b.HostedCommand("", place)
 			if err != nil {
 				return err
 			}
@@ -774,6 +786,22 @@ func newBoxProxyCmd(p program) *cobra.Command {
 		flagOf(&check, "check", "", "ask the proxy at this address whether it is up, and exit"),
 	})
 	return cmd
+}
+
+// newBoxEgressCmd is dax box egress, the hidden subcommand a place's
+// sidecar runs: the egress proxy agentworkspace's container package
+// serves, with the arguments it reads (--listen, --rules, --check). Its
+// flags are not parsed here, so they are that package's to define.
+func newBoxEgressCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:                "egress",
+		Short:              "the egress proxy a place's sidecar runs",
+		Hidden:             true,
+		DisableFlagParsing: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return container.ProxyMain(cmd.Context(), args, cmd.ErrOrStderr())
+		},
+	}
 }
 
 // printStatus writes st as dax box status shows it.

@@ -45,7 +45,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/taskguide"
+	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 const (

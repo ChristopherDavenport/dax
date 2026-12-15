@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,8 +15,8 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 )
 
 // elsewhere is an executor that is not this process, as the session
@@ -26,21 +27,21 @@ type elsewhere struct {
 	ext string // the extension its tool names
 
 	mu     sync.Mutex
-	facts  []executor.Call
-	calls  []executor.Call
+	facts  []connect.Call
+	calls  []connect.Call
 	closed int
 }
 
-func (x *elsewhere) Tools(context.Context) ([]executor.Tool, error) {
-	return []executor.Tool{{
-		Extension:  x.ext,
+func (x *elsewhere) Tools(context.Context) ([]connect.Tool, error) {
+	return []connect.Tool{{
+		Set:        setID(x.ext),
 		Definition: openresponses.NewFunctionTool("deploy", "Deploy, elsewhere.", json.RawMessage(`{"type":"object","properties":{"target":{"type":"string"}}}`)),
 		ReadOnly:   true,
 		Factual:    true,
 	}}, nil
 }
 
-func (x *elsewhere) Facts(_ context.Context, c executor.Call) (agenttool.Facts, error) {
+func (x *elsewhere) Facts(_ context.Context, c connect.Call) (agenttool.Facts, error) {
 	x.mu.Lock()
 	x.facts = append(x.facts, c)
 	x.mu.Unlock()
@@ -59,11 +60,11 @@ func (x *elsewhere) Facts(_ context.Context, c executor.Call) (agenttool.Facts, 
 	return agenttool.Facts{Calls: []agenttool.FactCall{{Args: subject}}, Rewrite: rewrite}, nil
 }
 
-func (x *elsewhere) Replay(context.Context, executor.Call) agenttool.Replay {
+func (x *elsewhere) Replay(context.Context, connect.Call) agenttool.Replay {
 	return agenttool.ReplayUnknown
 }
 
-func (x *elsewhere) Call(_ context.Context, c executor.Call) (agenttool.Result, error) {
+func (x *elsewhere) Call(_ context.Context, c connect.Call) (agenttool.Result, error) {
 	x.mu.Lock()
 	x.calls = append(x.calls, c)
 	x.mu.Unlock()
@@ -198,20 +199,73 @@ func TestTheSessionRunsTheExtensionsToolsThroughItsExecutor(t *testing.T) {
 	}
 }
 
-// A tool an executor says is of an extension the session does not have
-// fails New, and the executor is closed.
-func TestAToolOfNoExtensionInTheSessionFailsNew(t *testing.T) {
+// A tool an executor says is of a set no extension of the session claims
+// is offered under its set's prefix, dax_nobody__deploy, and the session
+// starts (it used to fail New, naming the set, and close the executor).
+// The executor is closed with the session.
+func TestAToolOfNoExtensionIsOfferedUnderItsPrefix(t *testing.T) {
 	x := &elsewhere{ext: "nobody"}
 	o := options(t, &scripted{})
 	o.executor = x
 	o.Extensions = []extension.Extension{{Name: "acme"}}
-	if s, err := New(context.Background(), o); err == nil || !strings.Contains(err.Error(), `names extension "nobody"`) {
-		if s != nil {
-			s.Close()
-		}
+	s, err := New(context.Background(), o)
+	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
+	if names := toolNames(s); !slices.Contains(names, "dax_nobody__deploy") || slices.Contains(names, "deploy") {
+		t.Errorf("the session offers %v, want dax_nobody__deploy and not deploy", names)
+	}
+	s.Close()
 	if x.closed != 1 {
 		t.Errorf("closed %d times, want once", x.closed)
+	}
+}
+
+// executorWarning says the library's read-ceiling cap with the flag that
+// lifts it, and a reconnect that reached another executor with the advice
+// to restart in place of the library's "start the session again"; neither
+// line gets the other's words. The lines are the library's texts (the
+// capped one, connect's redial warning and the reconnect line) with
+// realistic details.
+func TestExecutorWarningsNameTheFlagOnlyForACeilingCap(t *testing.T) {
+	const capped = "the session's read limit is 3145728, but the executor (dax box) caps it at 1048576 bytes, the server's read ceiling, so its tools read no more of a file than that; to allow more, raise the server's read ceiling to 3145728 bytes"
+	const changed = "executor: the connection was lost, and the executor that answered is not the one this session started with: the executor changed: its tools read up to 2048 bytes of a file, not 4096 (the server's read ceiling changed); start the session again to resume it"
+	const refused = "executor: the connection was lost, and the executor that answered is not the one this session started with: the executor changed: executor (dax box 0.0.9): not a workspace-mcp server: it gives no capabilities; start the session again to resume it"
+	const lost = "executor connection lost; reconnected to dax box 0.0.9 · coding, acting in /work"
+	const advice = "restart dax and resume it (--resume)"
+	const library = "; start the session again to resume it"
+	for _, tc := range []struct {
+		name, line  string
+		flag, again bool
+	}{
+		{"a ceiling cap names the flag", capped, true, false},
+		{"a ceiling changed on reconnect gets the restart, not the flag", changed, false, true},
+		{"a reconnect refused gets the restart", refused, false, true},
+		{"a reconnect's own line names neither", lost, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := executorWarning(tc.line)
+			// The library's line keeps its words, less the suffix a restart
+			// replaces.
+			if kept := strings.TrimSuffix(tc.line, library); !strings.HasPrefix(got, kept) {
+				t.Errorf("warning %q does not keep the library's line", got)
+			}
+			if flag := strings.Contains(got, "(for dax execute, its read ceiling is --max-read-bytes)"); flag != tc.flag {
+				t.Errorf("names the flag %v, want %v: %q", flag, tc.flag, got)
+			}
+			if again := strings.HasSuffix(got, "; "+advice); again != tc.again {
+				t.Errorf("advises a restart %v, want %v: %q", again, tc.again, got)
+			}
+			wantAdvice := 0
+			if tc.again {
+				wantAdvice = 1
+			}
+			if n := strings.Count(got, advice); n != wantAdvice {
+				t.Errorf("the advice appears %d times, want %d: %q", n, wantAdvice, got)
+			}
+			if strings.Contains(got, "start the session again") {
+				t.Errorf("the library's advice is still there: %q", got)
+			}
+		})
 	}
 }

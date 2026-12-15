@@ -24,6 +24,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 )
 
 // The built-in unit and profile: a box host with no config makes the
@@ -307,6 +309,8 @@ type Envelope struct {
 	// ("on: .git read-only"), or why there is none ("none: not a git
 	// repository").
 	Guard string `json:"guard,omitempty"`
+	// Place is the unit's made place statement (place.go).
+	Place *workspace.Place `json:"place,omitempty"`
 }
 
 // BoxInfo is what the box host tells the session it resolved, in its
@@ -317,23 +321,39 @@ type BoxInfo struct {
 	Units   []Envelope `json:"units"`
 }
 
-// BoxInfo is r as the session is told it.
-func (r Resolved) BoxInfo() BoxInfo {
+// BoxInfo is r as the session is told it, made under w: the workspace
+// unit's guard is w's, and an MCP unit is made with none.
+func (r Resolved) BoxInfo(w Where) (BoxInfo, error) {
 	info := BoxInfo{Profile: r.Profile}
-	for _, s := range append([]Settings{r.Workspace}, r.Units...) {
-		info.Units = append(info.Units, s.Envelope())
+	ws, err := r.Workspace.Envelope(w)
+	if err != nil {
+		return BoxInfo{}, err
 	}
-	return info
+	info.Units = append(info.Units, ws)
+	w.Guard = nil
+	for _, s := range r.Units {
+		e, err := s.Envelope(w)
+		if err != nil {
+			return BoxInfo{}, err
+		}
+		info.Units = append(info.Units, e)
+	}
+	return info, nil
 }
 
-// Envelope is s as the session sees it.
-func (s Settings) Envelope() Envelope {
+// Envelope is s as the session sees it, made under w.
+func (s Settings) Envelope(w Where) (Envelope, error) {
 	e := Envelope{Name: s.Unit, Kind: s.Kind, Image: s.Image, Runtime: s.Runtime, Files: s.Files.String(), Internet: s.Rules.Internet, Allow: s.Rules.Allow}
 	e.Secrets = sortedNames(s.Secrets)
 	if len(e.Secrets) == 0 {
 		e.Secrets = nil
 	}
-	return e
+	p, err := s.Place(w)
+	if err != nil {
+		return Envelope{}, err
+	}
+	e.Place = &p
+	return e, nil
 }
 
 // LoadHostConfig reads the box host config at path. A file that is not

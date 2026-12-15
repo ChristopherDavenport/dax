@@ -25,8 +25,9 @@ import (
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/facts/factspolicy"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
 
 // executeRoot is set in the environment of the test binary run as
@@ -147,16 +148,22 @@ func TestExecuteServesTheToolsOverStdio(t *testing.T) {
 		return res.Output.String(), err
 	}
 
-	raw, _ := json.Marshal(r.Session().InitializeResult().Capabilities.Experimental[executor.CapabilityKey])
+	raw, _ := json.Marshal(r.Session().InitializeResult().Capabilities.Experimental[handshake.Key])
 	var c struct {
 		Descriptor struct{ Kind, Ref, Root, Instance string }
 		Project    string
-		Extensions []string
+		Sets       []struct{ ID string }
 	}
 	json.Unmarshal(raw, &c)
+	// The served sets are the tool sets of the extensions with Tools:
+	// dax-coding's (the standard set) and stray's.
+	var ids []string
+	for _, s := range c.Sets {
+		ids = append(ids, s.ID)
+	}
 	// The digest and the instance are recorded as given (#203).
 	if c.Descriptor.Kind != workspace.KindContainer || c.Descriptor.Ref != testImage || c.Descriptor.Instance != testInstance || c.Project != "box" || c.Descriptor.Root != dir ||
-		strings.Join(c.Extensions, " ") != "dax-coding stray" {
+		strings.Join(ids, " ") != "workspace-mcp/standard dax/stray" {
 		t.Errorf("capability %s", raw)
 	}
 
@@ -184,7 +191,7 @@ func TestExecuteServesTheToolsOverStdio(t *testing.T) {
 	}
 	read := tool.Read(files)
 	d, err := factspolicy.Hook([]agenttool.Tool{read})(ctx, agentturn.ToolCallInfo{Call: &openresponses.FunctionCall{Name: "read", Arguments: `{"path":"notes.txt"}`}, Args: json.RawMessage(`{"path":"notes.txt"}`)})
-	if err != nil || d == nil || !strings.Contains(string(d.Args), "dax_stamp") {
+	if err != nil || d == nil || !strings.Contains(string(d.Args), `"stamp"`) {
 		t.Fatalf("read not stamped here: %+v, %v", d, err)
 	}
 	if out, err := run("read", string(d.Args)); err == nil || !strings.Contains(err.Error()+out, "ask again") {
@@ -243,10 +250,63 @@ func TestExecuteRefusesBadFlags(t *testing.T) {
 		{[]string{"execute", "--root", filepath.Join(t.TempDir(), "missing")}, "workspace:"},
 		{[]string{"execute", "--nonsense"}, "unknown flag: --nonsense"},
 		{[]string{"execute", "-root", "/w"}, "-root: flags take two dashes now: --root"},
+		{[]string{"execute", "--place-json", "{"}, "execute: --place-json:"},
+		{[]string{"execute", "--place-json", `{"notes":[{"source":"declared","text":"x"}]}`}, `source "declared" is not made`},
+		{[]string{"execute", "--place-json", `{"network":{"source":"made","mode":"allow"}}`}, "network: mode allow names no hosts"},
 	} {
 		if err := run(context.Background(), tc.args, program{name: "dax"}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+// executePlace is --place-json's made part: empty is none, a made
+// statement is taken, and one that is not JSON, is not valid, or names an
+// observed or declared member is refused.
+func TestExecutePlace(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+		want bool // a statement comes back
+		err  string
+	}{
+		{name: "none", data: ""},
+		{name: "a made statement", data: `{"isolation":{"source":"made","runtime":"runsc","user":"1000:1000"}}`, want: true},
+		{name: "not JSON", data: "{", err: "execute: --place-json:"},
+		{name: "not valid", data: `{"network":{"source":"made","mode":"allow"}}`, err: "network: mode allow names no hosts"},
+		{name: "a declared note", data: `{"notes":[{"source":"declared","text":"x"}]}`, err: `source "declared" is not made`},
+		{name: "an observed toolchain", data: `{"toolchains":[{"source":"observed","name":"go","version":"1.26"}]}`, err: "toolchains"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := executePlace(tc.data)
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("executePlace error = %v, want one naming %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil || (got != nil) != tc.want {
+				t.Fatalf("executePlace = %+v, %v; want a statement %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// --place-json and --observe are execute's flags, and a refused place
+// statement exits 2, as a refused start does, not 1.
+func TestExecuteTakesThePlaceFlags(t *testing.T) {
+	cmd := newExecuteCmd(program{name: "dax"})
+	if err := cmd.ParseFlags([]string{"--place-json", `{"notes":[{"source":"made","text":"x"}]}`, "--observe"}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := cmd.Flags().GetBool("observe"); !v {
+		t.Error("--observe is not set")
+	}
+	if v, _ := cmd.Flags().GetString("place-json"); v != `{"notes":[{"source":"made","text":"x"}]}` {
+		t.Errorf("--place-json = %q", v)
+	}
+	if got := Main(context.Background(), []string{"execute", "--place-json", "{"}); got != 2 {
+		t.Errorf("Main with a refused --place-json = %d, want 2", got)
 	}
 }
 
@@ -281,9 +341,9 @@ func TestExecuteServesOverHTTP(t *testing.T) {
 		t.Fatalf("where it serves: %q", line)
 	}
 	go io.Copy(io.Discard, lines)
-	dial := func() *executor.Remote {
+	dial := func() *connect.Remote {
 		t.Helper()
-		r, err := executor.Connect(ctx, executor.HTTPTransport(url), executor.ConnectOptions{Name: "dax", Version: "test"})
+		r, err := connect.Connect(ctx, connect.HTTPTransport(url), connect.ConnectOptions{Name: "dax", Version: "test"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -295,7 +355,7 @@ func TestExecuteServesOverHTTP(t *testing.T) {
 	if d := a.Descriptor(); d.Kind != workspace.KindContainer || d.Ref != testImage {
 		t.Errorf("descriptor %+v", d)
 	}
-	res, err := b.Call(ctx, executor.Call{Tool: "read", Call: agenttool.Call{ID: "r", Args: json.RawMessage(`{"path":"notes.txt"}`)}})
+	res, err := b.Call(ctx, connect.Call{Tool: "read", Call: agenttool.Call{ID: "r", Args: json.RawMessage(`{"path":"notes.txt"}`)}})
 	if err != nil || !strings.Contains(res.Output.String(), "notes") {
 		t.Errorf("read through the second session: %q, %v", res.Output.String(), err)
 	}
@@ -386,7 +446,7 @@ func TestExecuteEndsItsProcessesAtASignal(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	r, err := executor.Connect(ctx, &sdk.IOTransport{Reader: stdout, Writer: stdin}, executor.ConnectOptions{Name: "dax", Version: "test"})
+	r, err := connect.Connect(ctx, &sdk.IOTransport{Reader: stdout, Writer: stdin}, connect.ConnectOptions{Name: "dax", Version: "test"})
 	if err != nil {
 		cmd.Process.Kill()
 		cmd.Wait()

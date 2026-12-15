@@ -10,9 +10,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/ext/memory"
-	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
 // projectExecutor is an executor over dir that says its workspace is
@@ -24,8 +24,8 @@ func projectExecutor(t *testing.T, dir string, d workspace.Descriptor, p string)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ws.Close() })
-	srv, err := executor.NewServer(executor.ServeOptions{Name: "dax", Version: "box", Descriptor: d, Project: p},
-		codingWith(acme()), extension.ToolEnv{Workspace: ws, Files: tool.NewFiles(ws)})
+	srv, err := serveOver(offer.ServeOptions{Name: "dax", Version: "box", Descriptor: d, Project: p},
+		codingWith(acme()), ws, ws)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func projectExecutor(t *testing.T, dir string, d workspace.Descriptor, p string)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ss.Close() })
-	ex, err := connectExecutor(ctx, dialOnce(ct), executor.ConnectOptions{Name: "dax", Version: "test"})
+	ex, err := connectExecutor(ctx, dialOnce(ct), connect.ConnectOptions{Name: "dax", Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

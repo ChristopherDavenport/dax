@@ -39,7 +39,7 @@ const outside = "dax:outside-its-extension"
 // deadline; a cancelled context is the claim's error and blocks the
 // call. The session's tools are the executor's stand-ins, which answer
 // every reading made under a decision's context from its model
-// response's one reading (internal/executor's Set.PinBatch), so the
+// response's one reading (connect.Set.PinBatch), so the
 // engine's several readings of one call, and its readings of the
 // call's siblings, are one; a call no batch holds is read under the
 // context given here.

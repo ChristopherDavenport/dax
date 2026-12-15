@@ -17,12 +17,14 @@ import (
 	"testing"
 	"time"
 
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/cmdline"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/executor"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
 
 // boxDocker answers docker by its first argument, each answer once and
@@ -159,6 +161,7 @@ func TestBoxCommand(t *testing.T) {
 		{name: "up --profile the box host does not have", args: []string{"up", "--profile", "big"}, err: `profile "big"`},
 		{name: "up --config that is not there", args: []string{"up", "--config", "/nonexistent/box-host.json"}, err: "box host config"},
 		{name: "proxy takes no name", args: []string{"proxy", "x"}, err: "unexpected argument"},
+		{name: "egress with no arguments asks for its rules", args: []string{"egress"}, err: "--rules is required"},
 		{name: "no verb", args: nil, out: "dax box [command]"},
 		{name: "another verb", args: []string{"rm"}, err: `unknown command "rm" for "dax box"`},
 		{name: "down NAME takes no config", args: []string{"down", "--config", "/x.json", "a"}, err: "--config goes without NAME"},
@@ -300,7 +303,18 @@ func TestBoxUpPrintsTheBoxsCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Image, b.ID = testImage, testInstance
-	want, err := b.HostedCommand("")
+	// The box up makes is the built-in profile's workspace unit, under
+	// no guard, as the box host would make it.
+	b.Where = box.Where{Dir: b.Dir, UID: os.Getuid(), GID: os.Getgid()}
+	r, err := (box.HostConfig{}).Resolve(box.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	place, err := r.Workspace.Place(b.Where)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := b.HostedCommand("", place)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,7 +661,7 @@ func TestBoxServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	init := func(box string) string {
-		return `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + executor.CapabilityKey + `":{"maxReadBytes":1024` + box + `}}}}}` + "\n"
+		return `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"` + handshake.Key + `":{"maxReadBytes":1024` + box + `}}}}}` + "\n"
 	}
 	p := program{name: "dax", version: "test"}
 	for _, tc := range []struct {
@@ -658,13 +672,16 @@ func TestBoxServe(t *testing.T) {
 		rules    string   // the box's internet after it
 		runWith  []string // words next to each other in the box's docker run
 		noDigest bool     // docker reports no image digest
+		// The place statement execute is given: its isolation and memory.
+		isolation workspace.Runtime
+		memory    int64
 	}{
-		{name: "the default profile", args: []string{"--config", hostCfg, "--project", dir}, first: init(""), rules: "allow proxy.golang.org", runWith: []string{"--runtime", "runsc"}},
-		{name: "a profile by name", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"profile":"vm"}`), rules: "off", runWith: []string{"--runtime", "io.containerd.kata.v2"}},
-		{name: "a tightening", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"tighten":{"internet":"off","memory":"1g"}}`), rules: "off", runWith: []string{"--memory", "1g"}},
+		{name: "the default profile", args: []string{"--config", hostCfg, "--project", dir}, first: init(""), rules: "allow proxy.golang.org", runWith: []string{"--runtime", "runsc"}, isolation: workspace.RuntimeRunsc, memory: 4 << 30},
+		{name: "a profile by name", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"profile":"vm"}`), rules: "off", runWith: []string{"--runtime", "io.containerd.kata.v2"}, isolation: workspace.RuntimeKata, memory: 4 << 30},
+		{name: "a tightening", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"tighten":{"internet":"off","memory":"1g"}}`), rules: "off", runWith: []string{"--memory", "1g"}, isolation: workspace.RuntimeRunsc, memory: 1 << 30},
 		{name: "a widening", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"tighten":{"internet":"on"}}`), err: "more than profile go's allow"},
 		{name: "an MCP server", args: []string{"--config", hostCfg, "--project", dir}, first: init(`,"box":{"mcp":["github"]}`), err: "not one of profile go's MCP units (none)"},
-		{name: "no box host config: the built-in", args: []string{"--project", dir}, first: init(""), rules: "off", runWith: []string{"golang:1.26-bookworm", "sleep", "infinity"}},
+		{name: "no box host config: the built-in", args: []string{"--project", dir}, first: init(""), rules: "off", runWith: []string{"golang:1.26-bookworm", "sleep", "infinity"}, isolation: workspace.RuntimeRunsc, memory: 4 << 30},
 		{name: "a box host config that is not there", args: []string{"--config", "/nonexistent.json", "--project", dir}, first: init(""), err: "box host config"},
 		{name: "a project that is not there", args: []string{"--project", "/nonexistent/project"}, first: init(""), err: "nonexistent"},
 		{name: "an argument", args: []string{"x"}, err: "unexpected argument"},
@@ -705,7 +722,12 @@ func TestBoxServe(t *testing.T) {
 			hb := b
 			hb.Image, hb.ID = testImage, testInstance
 			host, _ := os.Hostname()
-			want, err := hb.HostedCommand(host)
+			// The place the box host gave execute is the case's unit.
+			place := placeArg(t, started)
+			if place.Isolation == nil || place.Isolation.Runtime != tc.isolation || place.Limits == nil || place.Limits.MemoryBytes != tc.memory {
+				t.Errorf("the executor's place = %+v, want runtime %s and %d bytes of memory", place, tc.isolation, tc.memory)
+			}
+			want, err := hb.HostedCommand(host, place)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -729,6 +751,21 @@ func TestBoxServe(t *testing.T) {
 			}
 		})
 	}
+}
+
+// placeArg is the place statement an argv's --place-json carries,
+// decoded; the test fails when the argv has none.
+func placeArg(t *testing.T, argv []string) workspace.Place {
+	t.Helper()
+	i := slices.Index(argv, "--place-json")
+	if i < 0 || i+1 >= len(argv) {
+		t.Fatalf("the executor's command %q has no --place-json", argv)
+	}
+	var p workspace.Place
+	if err := json.Unmarshal([]byte(argv[i+1]), &p); err != nil {
+		t.Fatalf("--place-json: %v", err)
+	}
+	return p
 }
 
 // A real session's handshake goes through the box host: the executor
@@ -783,7 +820,7 @@ func TestBoxServeRelaysARealSession(t *testing.T) {
 			dial := func(context.Context) (sdk.Transport, error) {
 				return &sdk.IOTransport{Reader: toSession, Writer: fromSession}, nil
 			}
-			r, err := executor.Dial(ctx, dial, executor.ConnectOptions{Name: "dax", Version: "test", Box: tc.box})
+			r, err := connect.Dial(ctx, dial, connect.ConnectOptions{Name: "dax", Version: "test", Box: tc.box})
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), strings.ReplaceAll(tc.err, `\"`, `"`)) {
 					t.Fatalf("Dial error = %v, want the box host's reason %q", err, tc.err)
@@ -812,9 +849,11 @@ func TestBoxServeRelaysARealSession(t *testing.T) {
 			// The executor in the box is told the image the box runs, its
 			// container and this machine, the box's name its project (#155).
 			name := box.NameFor(dir)
-			want := []string{"--ref", img, "--instance", id, "--project", name, "--host"}
-			if a := strings.Join(started, " "); !strings.Contains(a, strings.Join(want, " ")) {
-				t.Errorf("the box host started %q, want %q in it", a, want)
+			// Its place statement (--place-json) sits between the project
+			// and the host, and --observe after it.
+			want := []string{"--ref", img, "--instance", id, "--project", name, "--place-json"}
+			if a := strings.Join(started, " "); !strings.Contains(a, strings.Join(want, " ")) || !strings.Contains(a, " --observe --host ") {
+				t.Errorf("the box host started %q, want %q in it, then --observe and --host", a, want)
 			}
 			r.Close()
 			fromSession.Close()
@@ -891,7 +930,7 @@ func TestBoxServeUnit(t *testing.T) {
 	}
 	// The unit's container is made on its first start (boxDocker answers
 	// its ps from the run the box host gave).
-	io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"`+executor.CapabilityKey+`":{"box":{}}}}}}`+"\n")
+	io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"`+handshake.Key+`":{"box":{}}}}}}`+"\n")
 	// The fake executor answers the initialize when its input ends; the
 	// box host's own answers come first.
 	io.WriteString(inW, `{"jsonrpc":"2.0","id":5,"method":"agentworkspace/servers.list","params":{}}`+"\n")
@@ -986,5 +1025,14 @@ func TestTheBoxLauncherLosesTheCredentials(t *testing.T) {
 	}
 	if !strings.Contains(joined, "PLAIN_SETTING=kept") {
 		t.Error("the launcher lost a plain variable")
+	}
+}
+
+// internal/box spells the older key itself, since it does not import
+// handshake; the two must stay the same, or an older client is served the
+// default box rather than refused.
+func TestTheBoxHostsOldKeyIsTheHandshakesOldKey(t *testing.T) {
+	if box.OldKey != handshake.OldKey {
+		t.Errorf("box.OldKey = %q, handshake.OldKey = %q", box.OldKey, handshake.OldKey)
 	}
 }

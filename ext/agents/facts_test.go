@@ -147,10 +147,10 @@ func TestAForgedStampIsReplacedOnAnApprovedCall(t *testing.T) {
 			call [2]string
 			ran  func(dir, seen string) bool
 		}{
-			{"read", [2]string{"read", `{"path":"notes.txt","dax_stamp":"forged"}`}, func(_, seen string) bool {
+			{"read", [2]string{"read", `{"path":"notes.txt","stamp":"forged"}`}, func(_, seen string) bool {
 				return strings.Contains(seen, "1\tnotes")
 			}},
-			{"bash", [2]string{"bash", `{"command":"touch made.txt","dax_stamp":"forged"}`}, func(dir, _ string) bool {
+			{"bash", [2]string{"bash", `{"command":"touch made.txt","stamp":"forged"}`}, func(dir, _ string) bool {
 				_, err := os.Stat(filepath.Join(dir, "made.txt"))
 				return err == nil
 			}},

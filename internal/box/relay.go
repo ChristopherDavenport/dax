@@ -88,6 +88,13 @@ const maxFirstLine = 1 << 20
 // at most 1 MiB raw, and room.
 const maxLine = 4 << 20
 
+// OldKey is the key a dax before workspace-mcp asks a box under, which
+// is handshake.OldKey, spelled here because this package does not import
+// handshake (its standard library and agentworkspace's wire only). A
+// client that asks under OldKey alone is an older dax, which Relay
+// refuses before a box is made. A test in package dax pins the two equal.
+const OldKey = "io.github.christopherdavenport.dax/executor"
+
 // clientCapabilitiesMeta is where server/discover carries the client's
 // capabilities: in its parameters' _meta, under MCP's key.
 const clientCapabilitiesMeta = "io.modelcontextprotocol/clientCapabilities"
@@ -148,6 +155,16 @@ func Relay(ctx context.Context, in io.Reader, out io.Writer, key string, start S
 	}
 	if (msg.Method != "initialize" && msg.Method != "server/discover") || len(msg.ID) == 0 {
 		return refuseAll(br, out, msg.ID, fmt.Errorf("box host: the session's first message is %q, not initialize or server/discover", msg.Method))
+	}
+	// An older client asks under OldKey, which this host does not read:
+	// it is refused here, before the box is made, rather than given the
+	// default box it did not ask for.
+	if caps != nil {
+		_, old := caps.Experimental[OldKey]
+		_, now := caps.Experimental[key]
+		if old && !now {
+			return refuseAll(br, out, msg.ID, errors.New("box host: the client's dax is older than the box host and must be upgraded"))
+		}
 	}
 	var asked struct {
 		Box *Request `json:"box"`

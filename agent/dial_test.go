@@ -26,9 +26,11 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/offer"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 )
 
 // executorRoot is set in the environment of the test binary run as an
@@ -44,8 +46,8 @@ func serveExecutor(dir string) error {
 		return err
 	}
 	defer ws.Close()
-	srv, err := executor.NewServer(executor.ServeOptions{Name: "dax", Version: "child", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: ws.Root()}},
-		codingWith(), extension.ToolEnv{Workspace: ws, Files: tool.NewFiles(ws)})
+	srv, err := serveOver(offer.ServeOptions{Name: "dax", Version: "child", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: ws.Root()}},
+		codingWith(), ws, ws)
 	if err != nil {
 		return err
 	}
@@ -53,9 +55,22 @@ func serveExecutor(dir string) error {
 	return srv.Run(context.Background(), &mcp.StdioTransport{})
 }
 
+// serveOver is the MCP server dax execute serves, over env's workspace,
+// with the extensions' tools as ServedSets builds them over files's, the
+// one lock a session's writes share. It serves the process methods, as
+// dax execute does; a test of a server without them sets Processes off.
+func serveOver(o offer.ServeOptions, exts func(int64) ([]extension.Extension, error), env, files workspace.Workspace) (*offer.Server, error) {
+	o.Processes = true
+	sets, err := ServedSets(exts, tool.NewFiles(files))
+	if err != nil {
+		return nil, err
+	}
+	return offer.NewServer(o, toolset.Env{Workspace: env}, sets...)
+}
+
 // codingWith is the extensions an executor serves: dax-coding at the
 // session's read limit, then exts.
-func codingWith(exts ...extension.Extension) executor.Extensions {
+func codingWith(exts ...extension.Extension) func(int64) ([]extension.Extension, error) {
 	return func(maxRead int64) ([]extension.Extension, error) {
 		return append([]extension.Extension{coding.New(maxRead)}, exts...), nil
 	}
@@ -99,7 +114,7 @@ func acme() extension.Extension {
 // directory, with what it was sent counted.
 type remoteBox struct {
 	dir string
-	srv *executor.Server
+	srv *offer.Server
 
 	mu       sync.Mutex
 	requests int      // the facts requests
@@ -148,8 +163,14 @@ func newRemoteBoxAt(t *testing.T, dir string, d workspace.Descriptor) *remoteBox
 // d.
 func newRemoteBoxOver(t *testing.T, dir string, ws workspace.Starter, d workspace.Descriptor) *remoteBox {
 	t.Helper()
-	srv, err := executor.NewServer(executor.ServeOptions{Name: "dax", Version: "box", Descriptor: d},
-		codingWith(acme()), extension.ToolEnv{Workspace: ws, Files: tool.NewFiles(ws)})
+	return newRemoteBoxServed(t, dir, ws, offer.ServeOptions{Name: "dax", Version: "box", Descriptor: d})
+}
+
+// newRemoteBoxServed is newRemoteBoxOver serving o: the same box, with
+// what o says of it, such as the place statement the server serves.
+func newRemoteBoxServed(t *testing.T, dir string, ws workspace.Starter, o offer.ServeOptions) *remoteBox {
+	t.Helper()
+	srv, err := serveOver(o, codingWith(acme()), ws, ws)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +220,7 @@ func newRemoteBoxOver(t *testing.T, dir string, ws workspace.Starter, d workspac
 
 // dialOnce is a Dialer of t, once: a redial after t is lost fails,
 // as one to an executor that is gone does.
-func dialOnce(t mcp.Transport) executor.Dialer {
+func dialOnce(t mcp.Transport) connect.Dialer {
 	var used atomic.Bool
 	return func(context.Context) (mcp.Transport, error) {
 		if used.Swap(true) {
@@ -220,7 +241,7 @@ func (b *remoteBox) dial(t *testing.T) (*Executor, *mcp.ServerSession) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ss.Close() })
-	ex, err := connectExecutor(ctx, dialOnce(ct), executor.ConnectOptions{Name: "dax", Version: "test"})
+	ex, err := connectExecutor(ctx, dialOnce(ct), connect.ConnectOptions{Name: "dax", Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +355,7 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 		t.Fatalf("the executor ran %v, want the main agent's read and the sub-agent's", calls)
 	}
 	for _, c := range calls {
-		if !strings.HasPrefix(c, "read ") || !strings.Contains(c, "dax_stamp") {
+		if !strings.HasPrefix(c, "read ") || !strings.Contains(c, `"stamp"`) {
 			t.Errorf("the executor ran %s, want read with its stamp", c)
 		}
 	}
@@ -346,7 +367,7 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 		switch {
 		case f == "read "+read[1]:
 			own++
-		case strings.HasPrefix(f, "read ") && strings.Contains(f, "dax_stamp"):
+		case strings.HasPrefix(f, "read ") && strings.Contains(f, `"stamp"`):
 			stamped++
 		default:
 			t.Errorf("a facts request for %s", f)
@@ -533,10 +554,10 @@ func TestProgressQuestionsAndReplayCrossFromTheExecutor(t *testing.T) {
 	if len(questions) != 1 || !strings.Contains(questions[0], "Ship it?") {
 		t.Errorf("questions %q", questions)
 	}
-	if got := s.x.Replay(ctx, executor.Call{Tool: "status", Call: agenttool.Call{Args: json.RawMessage(`{}`)}}); got != agenttool.ReplaySafe {
+	if got := s.x.Replay(ctx, connect.Call{Tool: "status", Call: agenttool.Call{Args: json.RawMessage(`{}`)}}); got != agenttool.ReplaySafe {
 		t.Errorf("status replay %v", got)
 	}
-	if got := s.x.Replay(ctx, executor.Call{Tool: "read", Call: agenttool.Call{Args: json.RawMessage(`{"path":"x"}`)}}); got != agenttool.ReplayUnknown {
+	if got := s.x.Replay(ctx, connect.Call{Tool: "read", Call: agenttool.Call{Args: json.RawMessage(`{"path":"x"}`)}}); got != agenttool.ReplayUnknown {
 		t.Errorf("read replay %v", got)
 	}
 }
@@ -670,8 +691,51 @@ func TestASessionWithAnExecutorRefuses(t *testing.T) {
 	if _, err := ex.r.Tools(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.r.Facts(ctx, executor.Call{Tool: "read", Call: agenttool.Call{Args: json.RawMessage(`{"path":"x"}`)}}); err != nil {
+	if _, err := ex.r.Facts(ctx, connect.Call{Tool: "read", Call: agenttool.Call{Args: json.RawMessage(`{"path":"x"}`)}}); err != nil {
 		t.Errorf("the executor was closed with the session: %v", err)
+	}
+}
+
+// An executor serving a tool set at another version than the session
+// runs is refused, and the refusal names both versions: the coding set
+// is workspace-mcp's standard set, at the version dax was built for.
+func TestAnExecutorsSetAtAnotherVersionIsRefused(t *testing.T) {
+	ctx := context.Background()
+	ws, err := workspace.NewLocal(t.TempDir(), tool.DefaultEnv(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.Close() })
+	at2 := func(e toolset.Env) (toolset.Set, error) {
+		set, err := toolset.Standard()(e)
+		set.Version = "2"
+		return set, err
+	}
+	srv, err := offer.NewServer(offer.ServeOptions{Name: "workspace-mcp", Version: "test", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"}, Processes: true},
+		toolset.Env{Workspace: ws}, at2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ss.Close() })
+	ex, err := connectExecutor(ctx, dialOnce(ct), connect.ConnectOptions{Name: "dax", Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ex.Close() })
+	_, err = New(ctx, remoteOptions(t, &scripted{}, ex))
+	if err == nil {
+		t.Fatal("a session ran against an executor serving the standard set at version 2")
+	}
+	for _, want := range []string{"workspace-mcp/standard", "version 2", "version 1", "dax-coding"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to name %q", err, want)
+		}
 	}
 }
 
@@ -698,7 +762,7 @@ func TestDialExecutorKeepsTheKeyHere(t *testing.T) {
 	if d := ex.Workspace().Descriptor(); d.Kind != workspace.KindContainer || d.Ref != "box" {
 		t.Errorf("descriptor %+v", d)
 	}
-	res, err := ex.r.Call(ctx, executor.Call{Tool: "bash", Call: agenttool.Call{ID: "b", Args: json.RawMessage(`{"command":"echo key=[$DAXMODELVAR] token=[$MY_TOKEN] plain=[$PLAINVAR]"}`)}})
+	res, err := ex.r.Call(ctx, connect.Call{Tool: "bash", Call: agenttool.Call{ID: "b", Args: json.RawMessage(`{"command":"echo key=[$DAXMODELVAR] token=[$MY_TOKEN] plain=[$PLAINVAR]"}`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -708,7 +772,7 @@ func TestDialExecutorKeepsTheKeyHere(t *testing.T) {
 
 	t.Setenv(executorRoot, "")
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	if ex, err := DialExecutor(ctx, []string{os.Args[0]}, ExecutorOptions{}); err == nil || !strings.Contains(err.Error(), "not a dax executor") {
+	if ex, err := DialExecutor(ctx, []string{os.Args[0]}, ExecutorOptions{}); err == nil || !strings.Contains(err.Error(), "not a workspace-mcp server") {
 		if ex != nil {
 			ex.Close()
 		}
@@ -820,7 +884,7 @@ exec "$0"`
 	if r := ex.Workspace().Root(); r != root {
 		t.Errorf("the executor's root %q, want %q", r, root)
 	}
-	res, err := ex.r.Call(ctx, executor.Call{Tool: "bash", Call: agenttool.Call{ID: "b", Args: json.RawMessage(`{"command":"echo sock=[$SSH_AUTH_SOCK] token=[$MY_TOKEN] key=[$DAXMODELVAR]"}`)}})
+	res, err := ex.r.Call(ctx, connect.Call{Tool: "bash", Call: agenttool.Call{ID: "b", Args: json.RawMessage(`{"command":"echo sock=[$SSH_AUTH_SOCK] token=[$MY_TOKEN] key=[$DAXMODELVAR]"}`)}})
 	if err != nil {
 		t.Fatal(err)
 	}

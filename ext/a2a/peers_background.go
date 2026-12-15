@@ -41,7 +41,7 @@ import (
 	"github.com/a2aproject/a2a-go/a2a"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
-	"github.com/ChristopherDavenport/dax/internal/taskguide"
+	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 // maxBackground is the most messages that run in the background at

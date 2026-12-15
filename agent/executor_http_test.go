@@ -14,8 +14,9 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
 // DialExecutorURL reaches `dax execute --listen` over HTTP and checks it
@@ -27,7 +28,7 @@ func TestDialExecutorURL(t *testing.T) {
 	b := newRemoteBox(t)
 	os.WriteFile(filepath.Join(b.dir, "notes.txt"), []byte("notes\n"), 0o644)
 	done := make(chan struct{})
-	ts := httptest.NewServer(executor.Handler(b.srv, done))
+	ts := httptest.NewServer(offer.Handler(b.srv, done))
 	t.Cleanup(func() {
 		close(done)
 		ts.CloseClientConnections()
@@ -68,7 +69,7 @@ func TestTheExecutorsToolsReadTheSessionsLimit(t *testing.T) {
 	}{
 		{"below the default", 4096, 4096, ""},
 		{"the default", 0, tool.DefaultMaxRead, ""},
-		{"above the box's ceiling", 3 << 20, tool.DefaultMaxRead, "pass `dax execute --max-read-bytes 3145728` where it runs"},
+		{"above the box's ceiling", 3 << 20, tool.DefaultMaxRead, "(for dax execute, its read ceiling is --max-read-bytes)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got syncBuffer
@@ -79,7 +80,7 @@ func TestTheExecutorsToolsReadTheSessionsLimit(t *testing.T) {
 			const size = 3 << 20 // a multiple of the line's 64 bytes
 			os.WriteFile(filepath.Join(b.dir, "big.txt"), []byte(strings.Repeat(strings.Repeat("x", 63)+"\n", size/64)), 0o644)
 			done := make(chan struct{})
-			ts := httptest.NewServer(executor.Handler(b.srv, done))
+			ts := httptest.NewServer(offer.Handler(b.srv, done))
 			t.Cleanup(func() {
 				close(done)
 				ts.CloseClientConnections()
@@ -90,7 +91,7 @@ func TestTheExecutorsToolsReadTheSessionsLimit(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer ex.Close()
-			res, err := ex.r.Call(ctx, executor.Call{Tool: "read", Call: agenttool.Call{Args: json.RawMessage(`{"path":"big.txt"}`)}})
+			res, err := ex.r.Call(ctx, connect.Call{Tool: "read", Call: agenttool.Call{Args: json.RawMessage(`{"path":"big.txt"}`)}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -100,7 +101,7 @@ func TestTheExecutorsToolsReadTheSessionsLimit(t *testing.T) {
 			switch w := got.String(); {
 			case tc.warns == "" && w != "":
 				t.Errorf("warned %q", w)
-			case tc.warns != "" && (!strings.HasPrefix(w, "dax: max_read_bytes is 3145728, but the executor (dax box) caps it at") || !strings.Contains(w, tc.warns)):
+			case tc.warns != "" && (!strings.HasPrefix(w, "dax: the session's read limit is 3145728, but the executor (dax box) caps it at") || !strings.Contains(w, tc.warns)):
 				t.Errorf("warned %q, want it to say %q", w, tc.warns)
 			}
 		})

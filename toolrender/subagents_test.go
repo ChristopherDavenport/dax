@@ -1,7 +1,7 @@
 package toolrender
 
 import (
-	"github.com/ChristopherDavenport/dax/internal/taskguide"
+	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 	"slices"
 	"strings"
 	"testing"

@@ -11,6 +11,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,11 +54,11 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/cmdline"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/internal/offer"
 	"github.com/ChristopherDavenport/dax/internal/render"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 )
 
 // Version is what the session header names as the harness version.
@@ -245,6 +246,25 @@ type Options struct {
 	// ask rule for them does not ask. Empty or config.ConfineOff, and
 	// any value without a box host's envelope, claims nothing.
 	BoxConfine string
+	// Place is the made place statement of the place Executor runs in,
+	// when the program made that place itself (dax's place maker, an
+	// agentworkspace maker), in place of the box host's answer. It is
+	// checked as the box host's made part is (place.Statement), and a
+	// refused one is left out with a warning, the box's answer then
+	// not used either. The executor's own statement still adds only its
+	// toolchains and ecosystems. It requires Executor: New refuses it
+	// without one. Nil takes the box host's answer, as before.
+	//
+	// Interim: once a box is a workspace served as one offering, its
+	// statement comes with it, and this goes.
+	Place *workspace.Place
+	// BoxFetcher fetches packages into the place the program made (Place):
+	// box_fetch is offered only with one, and runs through it. Nil: none.
+	// The fetcher is the place's own (boxplace's Place.Fetcher), which
+	// checks each fetch against the place's ecosystems.
+	//
+	// Interim: a box workspace will offer fetch among its own tools, and this goes then.
+	BoxFetcher extension.BoxFetcher
 	// Store records the session: a store the caller opened, which it
 	// closes after the session; a remote one (agentsession RFC 0003)
 	// fits here as a local one does. Nil opens the content-addressed
@@ -443,7 +463,7 @@ type Options struct {
 	// in-process one, which builds them over the workspace; the session
 	// closes it. It is the seam the tests use to stand in for an
 	// executor elsewhere.
-	executor executor.Executor
+	executor connect.Executor
 }
 
 // MCPServer is an MCP server to connect: a command's stdio server, or
@@ -623,6 +643,10 @@ type Session struct {
 	// base is the Options the session was opened with, as the caller
 	// gave them, which Reopen opens another over.
 	base Options
+	// place is the place statement the session works in (place.go),
+	// computed once when it opens; empty when the session has none.
+	place workspace.Place
+
 	live live
 	// switching is held for the whole of a switch of model or of
 	// reasoning (setModel, SetThink), so two at once, a served /model
@@ -654,8 +678,8 @@ type Session struct {
 	ws      workspace.Workspace
 	ownWS   bool // the session opened ws, and closes it
 	files   *tool.Files
-	x       executor.Executor // runs the extensions' tools; the session closes it
-	set     *executor.Set     // x's tools as the kit has them
+	x       connect.Executor // runs the extensions' tools; the session closes it
+	set     *connect.Set     // x's tools as the kit has them
 	store   agentsession.Store
 	own     bool // the session opened store, and closes it
 	// recorded is false when the store is one the session made in
@@ -794,7 +818,7 @@ func Describe(p agentturn.PendingCall) string {
 
 // withPinnedFacts is the session's adjustment to the agent's
 // configuration. The facts of the model response's calls are held for
-// their decisions (executor.Set.PinBatch), so the policy's subjects, the
+// their decisions (connect.Set.PinBatch), so the policy's subjects, the
 // rewrite a call runs with, the decision about that rewrite and the
 // batch hold's reading of each sibling come from one reading of the
 // response, two requests to an executor elsewhere. What a deferred
@@ -964,6 +988,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	}
 	base := o
 	ws, ownWS := o.Workspace, false
+	if o.Place != nil && o.Executor == nil {
+		return nil, errors.New("a place statement with no executor: the place is the one the executor runs in")
+	}
 	if o.Executor != nil {
 		if ws != nil {
 			return nil, errors.New("both an executor and a workspace: the executor's tools act in its own")
@@ -1012,6 +1039,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// sees, here (images.go).
 	o.Streamer, o.SubagentStreamer = textOnly(o.TakesImages, o.Streamer), textOnly(o.TakesImages, o.SubagentStreamer)
 	s := &Session{opts: o, base: base, store: store, own: own, ws: ws, ownWS: ownWS, files: tool.NewFiles(ws)}
+	s.place = sessionPlace(ctx, o, ws)
 	// A servers-only workspace's project config was not read either
 	// (the program reading it leaves it out the same way); say so, as
 	// for its AGENTS.md.
@@ -1064,7 +1092,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		s.x = keepOpen{o.Executor.r}
 	}
 	if s.x == nil {
-		x, err := executor.InProcess(o.Extensions, te)
+		x, err := inProcess(o.Extensions, ws, o.MaxReadBytes, sessionTools{files: s.files, deliver: s.deliver, inMotion: s.track})
 		if err != nil {
 			return nil, err
 		}
@@ -1137,7 +1165,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		s.nestedMD = nestedAgentsMD(s.files, nestedOpts, start, tool.BashSubjects(s.files, o.MaxReadBytes))
 		kopts = append(kopts, agentkit.WithBeforeTurn(s.nestedMD))
 	}
-	kopts = append(kopts, agentkit.WithTools(a.tools...))
+	kopts = append(kopts, agentkit.WithTools(a.allTools()...))
 	// An A2A caller's request leaves out what is the person's own
 	// (caller.go); the person's go as the kit makes them. A request's
 	// images are said to a model that does not take them here, before
@@ -1619,7 +1647,7 @@ func newHeader(o Options, root string, extra map[string]json.RawMessage) agentse
 // asked for, and the vcs is then the one of the checkout holding the
 // root, read with them.
 func (s *Session) envOption() session.Option {
-	base := envOf(s.x, s.snap.vcs)
+	base := envOf(s.x, s.snap.vcs, s.place)
 	return session.WithEnv(func(ctx context.Context) (*agentsession.EnvEntry, error) {
 		e, err := base(ctx)
 		if err != nil || e == nil {
@@ -1636,8 +1664,11 @@ func (s *Session) envOption() session.Option {
 }
 
 // envOf is the environment entry of the workspace x's tools act in,
-// with vcs's answer as its vcs when vcs is set.
-func envOf(x executor.Executor, vcs func() *agentsession.VCS) func(context.Context) (*agentsession.EnvEntry, error) {
+// with vcs's answer as its vcs when vcs is set, and the session's place
+// statement p as its place when p says anything (agentsession's place
+// member, which a substitution does not compare). p is the statement
+// sessionPlace computed when the session opened.
+func envOf(x connect.Executor, vcs func() *agentsession.VCS, p workspace.Place) func(context.Context) (*agentsession.EnvEntry, error) {
 	return func(context.Context) (*agentsession.EnvEntry, error) {
 		d := x.Descriptor()
 		e := agentsession.NewEnvEntry(d.Root)
@@ -1648,8 +1679,42 @@ func envOf(x executor.Executor, vcs func() *agentsession.VCS) func(context.Conte
 		if vcs != nil {
 			e.VCS = vcs()
 		}
+		raw, err := canonicalPlace(p)
+		if err != nil {
+			return nil, fmt.Errorf("the place statement: %w", err)
+		}
+		if string(raw) != "{}" {
+			if err := e.SetPlace(raw); err != nil {
+				return nil, fmt.Errorf("the place statement: %w", err)
+			}
+		}
 		return e, nil
 	}
+}
+
+// canonicalPlace is the place statement p as the store hands it back:
+// its keys sorted, as encoding/json sorts a map's, its numbers as they
+// were and no HTML escaping. agentsession's env entry compares its place
+// as written, so a resume's entry is the recorded one only when both are
+// written this way; a struct's field order is not the store's.
+func canonicalPlace(p workspace.Place) (json.RawMessage, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // New starts a fresh session.
@@ -2952,12 +3017,12 @@ func splitCommand(command string) ([]string, error) {
 // is refused. A policy that is off governs nothing, the child included.
 //
 // The facts of the sub-agent's model response are held in set for the
-// decisions about its calls (executor.Set.PinBatch), so a call's
+// decisions about its calls (connect.Set.PinBatch), so a call's
 // verdict, the hooks' rewrite and the decision about that rewrite come
 // from one reading of the response. The batch is let go before a
 // question, so a person's slow answer holds no reading open; the next
 // call of the response is read in a batch of its own.
-func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engine], hook func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error), set *executor.Set) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engine], hook func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error), set *connect.Set) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 	return func(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 		e := eng.Load()
 		if e == nil {

@@ -231,7 +231,7 @@ func TestAnEditorDrivesDaxOverACP(t *testing.T) {
 	}
 	us := e.updates()
 	asked := e.askedCalls()
-	if len(asked) != 1 || asked[0].ToolCall.ToolCallID == "" || !has(us, acp.UpdateToolCall, `"kind":"edit"`) || !has(us, acp.UpdateAgentMessage, "all done") || !has(us, acp.UpdateAvailableCommands, "") || has(us, acp.UpdateToolCall, "dax_stamp") {
+	if len(asked) != 1 || asked[0].ToolCall.ToolCallID == "" || !has(us, acp.UpdateToolCall, `"kind":"edit"`) || !has(us, acp.UpdateAgentMessage, "all done") || !has(us, acp.UpdateAvailableCommands, "") || has(us, acp.UpdateToolCall, `"stamp"`) {
 		t.Errorf("asked %d, updates %+v", len(asked), us)
 	}
 

@@ -876,7 +876,7 @@ names the file and the field.
 | `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |
 | `executor` | `{"command": "docker exec -i box dax execute --root /work"}`: run the tools, and the MCP servers, in `dax execute` started by that command (see below), or `{"url": "http://127.0.0.1:7777"}` in `dax execute --listen` already serving there; one or the other. `command` is a command line, split as a shell splits words (`'…'`, `"…"`, `\`) with nothing expanded (no `$VAR`, `~` or globs), or an array, `["docker", "exec", "-i", "box", "dax", "execute", "--root", "/my work"]`, used exactly; no shell runs either |
-| `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, which a box host (`dax box serve`, here or over ssh) makes from its own config, `~/.config/dax/box-host.json` on its machine, and relays the session to (see below); `{}` is a local box host's default profile. `host` is `local` or `ssh://[user@]host[:port]`; `profile` names one of the box host's; `mcp` which of its MCP units (each an MCP server the box host runs in a container of its own, with its own files, internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. With `local`, `host_config` names another box host config; with ssh, `project` (the path there), `remote_dax` (dax there) and `ssh` (more ssh arguments). `checkout` is withdrawn and refused: a box host ran git in a directory the box writes. The image, runtime and internet's ceiling are the box host's. `confine` (`off`, `units`, `workspace`) has the policy take the box's tools as confined where their envelope allows, so a bare ask for them does not ask; `workspace` needs the git guard, which is on by default (`box.guard`, below): the box host holds the repository's `.git` read-only in the box, so git that writes there fails (commit outside it), and `box.guard` false refuses `workspace` (docs/sandbox.md, "Fewer questions in a box"). Not with `executor` (its `pass_env` alone may stay, for the box host's launcher) |
+| `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, which a box host (`dax box serve`, here or over ssh) makes from its own config, `~/.config/dax/box-host.json` on its machine, and relays the session to (see below); `{}` is a local box host's default profile. `host` is `local` or `ssh://[user@]host[:port]`; `profile` names one of the box host's; `mcp` which of its MCP units (each an MCP server the box host runs in a container of its own, with its own files, internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. With `local`, `host_config` names another box host config; with ssh, `project` (the path there), `remote_dax` (dax there) and `ssh` (more ssh arguments). `checkout` is withdrawn and refused: a box host ran git in a directory the box writes. The image, runtime and internet's ceiling are the box host's. `confine` (`off`, `units`, `workspace`) has the policy take the box's tools as confined where their envelope allows, so a bare ask for them does not ask; `workspace` needs the git guard, which is on by default (`box.guard`, below): the box host holds the repository's `.git` read-only in the box, so git that writes there fails (commit outside it), and `box.guard` false refuses `workspace` (docs/sandbox.md, "Fewer questions in a box"). `mode` (`clone`, the default, or `rw`) is how the project is given to the box: `clone` has it work on clones, its work coming back as branches; `rw` has it work on the project's own files. `lifetime` (`session`, the default, or `persistent`) is how long the box's place lasts: `session` makes it at the session's start and returns it at its end; `persistent` keeps one place per project running across sessions, until it is returned or abandoned. Both are for a local box host alone (refused with an ssh `host` for now), and a project's file may not set a `box` at all. Not with `executor` (its `pass_env` alone may stay, for the box host's launcher) |
 | `box.guard` | `false` turns off the box's git guard, which is on by default: the box host holds read-only in the box what git on this machine trusts in the project (the repository's `.git`, each checked-out submodule's `.git`, an in-project `core.hooksPath`, `.husky` and the `include.path` files your config names, and the directories between them and the project, mounted onto themselves read-write so none can be moved aside; a read-write MCP unit is held the same way), so git that writes there fails and nothing in the box can plant config or hooks that git on this machine runs. A repository the box creates under the project, or at the root of a project that is not one, is not covered. With `false` the box has full access to the repository, as before, so it can commit there and git you run here may run what the box wrote; every start says so. Only your own config may set it; `confine` `workspace` needs the guard, so refuses `false` (docs/sandbox.md, "The git guard") |
 | `workspace` | `{"url": "https://box.example:7779", "token_env": "DAX_WORKSPACE_TOKEN", "tls_ca": "ca.pem"}`: run the tools here, in a workspace `dax workspace` serves there (see [A served workspace](#a-served-workspace-dax-workspace)). `url` is https, or http to a loopback host, with no user, password, query or fragment; `token_env` names the variable holding its token (default `DAX_WORKSPACE_TOKEN`), which only the workspace is sent and `pass_env` may not name; `tls_ca`, for https, a CA certificate to verify its certificate against in place of the system's. Your file only; not with `executor` or `box` |
 | `workspace.hub` | `{"listen": ":7780", "name": "build", "token_env": "DAX_TUNNEL_TOKEN", "tls_cert": "hub.pem", "tls_key": "hub-key.pem", "wait": "60s"}`, in place of `workspace.url`: host a hub for a workspace that dials in (`dax workspace --connect`, see [A workspace that dials in](#a-workspace-that-dials-in-dax-workspace---connect)), and act in it once it does. `listen` is a loopback address unless `tls_cert` and `tls_key` are given; the upgrade path is `/tunnel`. `name` is the workspace's name and identity, a DNS label; `token_env` the variable holding the one token that enrolls it (default `DAX_TUNNEL_TOKEN`, at least 32 bytes, taken out of the environment before any process starts, and no other credential's variable); `wait` how long to wait for it (default `60s`). Your file only; not with `url`, `executor` or `box` |
@@ -972,6 +972,7 @@ no other account could have written it.
 | `grep` | a regular expression over files: `path`, `include` (a glob), `ignore_case`, `max_results`; prints `path:line:text` |
 | `ls` | one directory, sorted, directories with `/`, files with their size |
 | `bash` | a command in the working directory with a timeout; runs one at a time, its output reported as progress while it runs. A command that exits while a job it started still holds its output ends the call with the command's own exit status and a note that the job runs on; a workspace with no bash says so as the call's output, on this machine and over a served workspace alike |
+| `box_fetch` | in a box whose place can fetch: an ecosystem's packages for a directory of the project (`ecosystem`, `dir`, `add`). The person is asked first, and the question shows the hosts the fetch reaches. A container that reaches only those hosts then runs the ecosystem's fetch in a copy of the project; the files it changes and the caches it fills come back into the box, and the offline step (`go mod tidy`, `npm ci`, `cargo build --offline`) runs there. Offered only where the session has such a place; a user's allow rule lets it run unasked |
 | `read_output` | the whole of a result that was cut to `bash_max_output` or `mcp_max_output`, by the output id (`out_…`) it names: numbered lines from an offset, or the lines matching a pattern. It reads only an output this session kept, never a blob by its hash or another session's, where the session runs |
 | `background` | a long-lived command (a dev server, a watcher) started in the background (`start`), listed (`list`), its new output read (`output`, the last 16 KiB of what came since the last read) and stopped (`stop`); at most 8 running, each ended with the session. A start is decided as `bash`'s call of its line (the same rules, the same stamp), so `git status` starts unasked and `npm run dev` asks; `list`, `output` and `stop` of the session's own processes run. In a workspace that cannot start a process, run the command with `bash` |
 
@@ -1043,6 +1044,21 @@ docker exec -i box dax execute --root /work --kind container --ref sha256:<image
 ssh build-host dax execute --root /home/me/src/app
 kubectl exec -i pod/agent -- dax execute --root /work --kind container --ref sha256:<image digest> --instance <pod UID> --project pod/agent
 ```
+
+A tool of a set that no extension of your session claims is offered under
+its set's prefix: `check` from the set `acme/lint` is `acme_lint__check`,
+the set's ID with each character outside letters, digits, `_` and `-`
+replaced by `_`, then `__` and the tool's name. The policy asks about it,
+as it asks about an MCP server's tool. To let it run without asking, allow
+it by its exact name in your own `policy`: `"allow": ["acme_lint__check"]`.
+The policy refuses an allow glob over these names, and that stops the
+session from starting, so allow each tool by its exact name. A deny or ask
+glob over them works. A tool's name, its prefix included, must be 1 to 64
+letters, digits, `_` or `-`, or the session does not start. Set IDs that
+differ only in punctuation, such as `acme/lint` and `acme.lint`, share a
+prefix, so their tools have the same names: an allow of `acme_lint__check`
+covers `check` from either set, and a name that both sets offer stops the
+session from starting.
 
 `--box` does all of that for one project. It starts a box host, `dax
 box serve`: this dax as a child, or the dax on another machine over
@@ -1120,6 +1136,8 @@ closed. A signal stops it, and every session's processes with it.
 | Flag | Default | |
 |---|---|---|
 | `--root` | the current directory | where the tools act |
+| `--place-json <json>` | none | the made part of the place statement, as the box host passes it: checked, and refused with status 2 when it is not a valid made part |
+| `--observe` | off | serve the toolchains and the ecosystems the project declares that the server observes in the place, found in the workspace |
 | `--max-read-bytes` | 2 MiB | the most a session's `max_read_bytes` may be: each session's tools read what its config says, up to this; a dax older than the setting sends none and gets this |
 | `--pass-env` | none | comma-separated variables to pass to commands though they look like credentials, as `pass_env` |
 | `--kind` | `remote` | the workspace's kind as the session records it: `local`, `container` or `remote` |
@@ -1145,7 +1163,7 @@ stamp made anywhere else is refused, and a file tool's path that
 became a link since the decision is caught where the file is. What MCP has no field for
 crosses beside the tools: agenttool's `_meta` (facts and replay claims,
 sequential, barrier, resource), its `execution/facts` method, and the
-experimental capability `io.github.christopherdavenport.dax/executor`
+experimental capability `io.github.christopherdavenport.workspace/offering`
 with the descriptor, the extensions, each tool in order with its
 extension, read-only, facts and strict, and where its files are read. A
 running command's output arrives as progress, and a tool's question
@@ -1189,12 +1207,14 @@ environment less its credentials, but those `pass_env` and
 key stays here. What the command and `dax execute` write to standard
 error is cleaned; while the terminal client has the screen it is held
 with dax's other warnings and printed when the client exits. It refuses a
-program that is not a dax executor (no facts method, no capability, a
-capability of another version, or tools the capability does not name),
-and checks the tools against what it would have built: every extension
-with tools must be one the executor runs. Each call is decided here, on
-what the executor says it would touch; when the executor cannot say (its
-claim fails, a reading takes longer than 30 seconds, the executor is
+program that is not a workspace-mcp server, with a message that starts
+"not a workspace-mcp server" and says what is missing (no facts method, no
+offering capability, an offering of another version, or tools the offering
+does not name), and checks the tools against what it would have built:
+every extension with tools must be one the executor runs. Each call is
+decided here, on what the executor says it would touch; when the executor
+cannot say (its claim fails, a reading takes longer than 30 seconds, the
+executor is
 gone) the call is blocked, never allowed. The banner and the record name
 the executor's workspace, and the model is told its root.
 
@@ -1209,10 +1229,9 @@ no config, a box host offers its units, and a project's
 name under your rules (they ask by default; an MCP server's tools make
 no claim of what they would touch), and recorded here. Their standard
 error comes back cleaned, and `/mcp remove`, the session's end or the
-executor's end stops them. An executor too old to start a process (dax
-v0.0.8 or earlier) fails a session that has an MCP server, and `/mcp
-add`, with "update dax execute where it runs"; the server is not started
-here in its place.
+executor's end stops them. An executor whose server offers no processes
+fails a session that has an MCP server, and `/mcp add`, with "the server
+offers no processes"; the server is not started here in its place.
 
 The project's files are the executor's, read through it and not from
 this directory: the root's `AGENTS.md`, `.dax/skills` and

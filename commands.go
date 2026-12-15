@@ -107,6 +107,8 @@ var commandList = []commandSpec{
 	{name: "/port", args: "<port>", help: "reach a port where the tools act from this machine's loopback"},
 	{name: "/follow", args: "<text>", help: "a follow-up, taken when the model would stop"},
 	{name: "/abort", help: "abort the run"},
+	{name: "/return", help: "end the session and return its box's place: its work lands as branches"},
+	{name: "/abandon", help: "end the session and abandon its box's place: its work is dropped"},
 	{name: "/quit", help: "leave"},
 	{name: "/exit", help: "the same as /quit"},
 	{name: "!<command>", help: "run a command yourself; its output goes with the next prompt"},
@@ -229,6 +231,22 @@ func runCommand(ctx context.Context, t agentturn.Control, ctl agent.Controls, li
 		return commandResult{out: commandHelp + templateHelp(ctx, ctl)}, nil
 	case "/quit", "/exit":
 		return commandResult{quit: true}, nil
+	case "/return", "/abandon":
+		// The session's end does the return or the abandon (place.go): the
+		// command names it and ends the session.
+		pe := placeEndFrom(ctx)
+		if pe == nil {
+			return commandResult{out: "this session has no box place: its tools run on this machine"}, nil
+		}
+		if err := idle(); err != nil {
+			return commandResult{}, err
+		}
+		if name == "/return" {
+			pe.set("return")
+			return commandResult{quit: true, out: "the place is returned when the session ends"}, nil
+		}
+		pe.set("abandon")
+		return commandResult{quit: true, out: "the place is abandoned when the session ends"}, nil
 	case "/abort":
 		if !running {
 			return commandResult{}, errors.New("no run to abort")

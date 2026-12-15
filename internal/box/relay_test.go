@@ -770,3 +770,55 @@ func TestRelayAdmin(t *testing.T) {
 		})
 	}
 }
+
+// An older client asks for its box under OldKey, which this host does
+// not read. Alone, it is refused before a box is made, with the reason,
+// as an answer to its first request; under the current key, or under
+// both, it is served as before.
+func TestRelayRefusesAnOlderClientBeforeTheBoxIsMade(t *testing.T) {
+	box := map[string]any{"box": map[string]any{}}
+	for _, tc := range []struct {
+		name    string
+		exp     map[string]any
+		refused bool
+	}{
+		{"the older key alone", map[string]any{OldKey: box}, true},
+		{"the current key", map[string]any{testKey: box}, false},
+		{"both keys", map[string]any{OldKey: box, testKey: box}, false},
+		{"no key", map[string]any{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+				"params": map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"experimental": tc.exp}}})
+			in := string(b) + "\n" + `{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n"
+			var out bytes.Buffer
+			started := false
+			err := Relay(context.Background(), strings.NewReader(in), &out, testKey, func(context.Context, Request) (Hosted, error) {
+				started = true
+				return Hosted{}, errors.New("stop here")
+			})
+			if started == tc.refused {
+				t.Errorf("a box was made = %v for %s, want %v", started, tc.name, !tc.refused)
+			}
+			if !tc.refused {
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "the client's dax is older than the box host and must be upgraded") {
+				t.Errorf("Relay error = %v, want the older client's refusal", err)
+			}
+			var answer struct {
+				ID    int `json:"id"`
+				Error struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			first, _, _ := strings.Cut(out.String(), "\n")
+			if json.Unmarshal([]byte(first), &answer) != nil || answer.ID != 1 || !strings.Contains(answer.Error.Message, "must be upgraded") {
+				t.Errorf("the session was sent %q, want the refusal as the answer to its first request", out.String())
+			}
+			if strings.Count(out.String(), `"error"`) != 2 {
+				t.Errorf("the session was sent %q, want an error for each request after the first too", out.String())
+			}
+		})
+	}
+}

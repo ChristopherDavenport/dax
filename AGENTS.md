@@ -70,21 +70,27 @@ package's shape.
 - `ext/hooks` (dax-hooks): the user's PreToolUse and PostToolUse hooks.
 - `ext/a2a` (dax-a2a): peers: the tool set over the user's configured
   A2A peers and those the main agent creates in process.
+- `ext/boxfetch` (dax-box): `box_fetch`, a box place's fetch through
+  the place maker, asked of the person first.
 - `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
   over the agent's open tasks (agenttool RFC 0002).
 - `ext/toolsearch` (dax-toolsearch): large MCP servers' tools held
   back until `tool_search` loads them (agentkit's `WithToolSearch`
   over `Env.DeferMCP`, `agent/mcpdefer.go`).
-- `tool`: dax-coding's tools, `Files` (the tools' view of a
-  workspace) and the analysis their facts claims make.
+- `tool`: aliases of workspace-mcp's `tools`: dax-coding's tools, `Files`
+  (the tools' view of a workspace) and the analysis their facts claims
+  make, each a name, constant, variable or function that forwards to the
+  library.
 - `facts/factspolicy`: a tool's facts claim as the policy's subjects
   and the session's one rewrite hook.
 - `toolrender`: the terminal client's renderers of dax's tool calls,
   from the record alone.
-- `internal/executor`: the execution plane: `InProcess`, `Set`, the
-  MCP server `dax execute` serves, and `Remote`, its client.
+- The execution plane is workspace-mcp's: `offer`, the MCP server
+  `dax execute` serves, and `connect`, its client (`agent/executor.go`,
+  `agent.Executor`). dax's tool sets for them are `agent/toolsets.go`.
 - `internal/box`: a project's box over docker, the box host and its
   relay (`docs/plans/proposals/box-host.md`).
+- `internal/boxplace`: a box session's place through agentworkspace's `checkout` maker: the box host config as the maker's options and request.
 - `internal/config`: the JSON config layers, validation, `Resolve`.
 - `internal/offer`: MCP servers that hold secrets, and those `dax
   workspace --servers` offers.
@@ -116,6 +122,9 @@ an `Unreleased` changelog line:
   over MCP, which the executor serves and the session reaches; and
   `tunnel`, `remote` through a connection the workspace dials, which
   `dax workspace --connect` and `workspace.hub` use.
+- `../workspace-mcp`: the standard workspace tools as a library, and the
+  offering `dax execute` serves and its client `connect`, which dax uses
+  for the execution plane.
 
 ## Conventions
 
@@ -134,9 +143,14 @@ an `Unreleased` changelog line:
 - Keys come from the environment and are never printed, logged or
   written to a config file.
 - A bash command is auto-allowed only through the Analyzer's safe
-  subset, package tool's unexported `safeWords` and `readOnlyArgs`;
-  widening either needs a test with the review's exploit strings
-  (ext/coding/exploit_test.go) and a reason.
+  subset, workspace-mcp's unexported `safeWords` and `readOnlyArgs` (in
+  its `tools` package, where the Analyzer and its `Check` live too, a
+  change there being that repository's, under its own test rules).
+  Widening either is tested by the library's `diff_test.go`, which runs
+  the words through real bash, and needs a reason here. ext/coding's
+  exploit tests (`ext/coding/exploit_test.go`) run against the library
+  when dax bumps it, and a widening needs a test with the review's
+  exploit strings there.
 - A secret stays on the machine whose environment holds it, and its
   server runs and is filtered there: a session's `secret_env` server
   is `"in": "host"` alone (refused in validation, `Resolve` and
@@ -155,9 +169,11 @@ an `Unreleased` changelog line:
   `Stat`, `ReadDir`) and its `Exec`; never `os` or `os/exec` on a
   model-supplied path or command, so the tool runs on any workspace. A
   read-modify-write uses `Update`, which holds the lock dax's `write`
-  and `edit` hold. A new file tool, or a new exported `Files` method,
-  gets a case in the confinement test; `workspace.Local`'s own
-  confinement is agentworkspace's, whose tables every backend runs.
+  and `edit` hold. `Files` and its methods are workspace-mcp's
+  `tools.Files`, so a new file tool, or a new exported `Files` method,
+  gets a case in the library's confinement test (`tools/confine_test.go`).
+  `workspace.Local`'s own confinement is agentworkspace's, whose tables
+  every backend runs.
 - A check the policy makes of a call is the tool's facts claim
   (`agenttool.Factual`, set with `agenttool.WithFacts`): the tool says what the call would touch, and the
   policy decides on that and reads no machine itself. The claim
@@ -171,11 +187,13 @@ an `Unreleased` changelog line:
   claiming tool to it: then that tool's asks and denies apply, never
   its allows), and so does a matcher's own subjects. A claim that reads a field of the arguments
   refuses a key that is that field in another case, which the tool's
-  decoder would take (package tool's `exactKeys`), and the tool refuses
-  it again when it runs. The cross-workspace table in
-  `tool/remote_test.go` runs a new check on `Local`, on a stand-in
-  container, and on that container served over `remote` and through a
-  tunnel.
+  decoder would take (workspace-mcp's `tools` `exactKeys`), and the tool refuses
+  it again when it runs. A check is the library's (`Check`, and the facts
+  claims in `tools`), so a new one is tested there, and its
+  cross-workspace cases are `tools/helpers_test.go`'s `served` and
+  `tunneled`. dax's own `tool/remote_test.go` runs its tools on `Local`,
+  on a stand-in container, and on that container served over `remote`
+  and through a tunnel.
 - Nothing is special: a capability dax ships is an extension built only
   from what package `extension` offers any extension. If dax's own needs
   something more, add it to `extension` for everyone.
@@ -192,6 +210,6 @@ an `Unreleased` changelog line:
   (`--executor`, MCP servers, the key command) goes through
   `internal/cmdline`'s `Split`. `internal/authn` and `internal/acp` are
   standard library only, and `internal/box` is too but for
-  agentworkspace's `mcpworkspace/wire` and agentredact's `secrets`, so
-  it can move to agentworkspace. Bearer tokens are `internal/authn`'s:
+  agentworkspace's root (the place statement's types), its `mcpworkspace/wire` and agentredact's `secrets`, so
+  it can move to agentworkspace. `internal/boxplace` may import agentworkspace's `checkout`, `container` and `ecosystem`, `internal/box` and `extension` (its `BoxFetcher`), and `internal/box` never imports it. Bearer tokens are `internal/authn`'s:
   no dax code uses a library's `BearerTokens` or `WithBearerToken`.

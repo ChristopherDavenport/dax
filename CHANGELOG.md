@@ -5,6 +5,124 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Dependencies: workspace-mcp v0.0.2 (the place statement, the maker offering, and the `background` tool's close no longer races a start), agentworkspace v0.0.16 with mcpworkspace and tunnel (the place types, `Maker`, `checkout`, `container`, `ecosystem`; an rw return fast-forwards the branch it started on), agentsession v0.0.46 (the env entry's `place`), agenttool v0.0.38 with mcpclient and mcpserver (a completed task keeps its work's error), agentredact v0.0.8.
+- Changed: a local box whose profile has no MCP units runs in a place
+  agentworkspace's place maker makes: a clone of the project by default
+  (its work lands as `workspace/<id>/…` branches at the session's end), the
+  project itself with `box.mode` `rw` (its commits land on the branch you
+  started on when that is a fast-forward), kept across sessions with
+  `box.lifetime` `persistent`. An ssh box host and MCP units keep the box
+  host, which refuses `rw` and `persistent` where it runs the box.
+- Added: `/return` and `/abandon`: end the session and return its box's
+  place (its work lands as branches) or abandon it (its work is dropped).
+- Added: `box_fetch`, for a box with no network: the person is asked
+  first, with the hosts the fetch reaches; a fetch container that reaches
+  only the ecosystem's hosts then runs the place's fetch, and the files it
+  changes and the caches it fills come back into the box, so the offline
+  step (a build, an install) runs there. Offered only where the session's
+  place can fetch (dax-box, `ext/boxfetch`).
+- Changed (interim, to be replaced when a box workspace offers `fetch`
+  among its own tools): `extension.Env` gains `BoxFetcher` (breaking for another `Env`
+  implementation, which must add it); `agent.Options.BoxFetcher`, the
+  fetcher of the place the program made, nil for none.
+- Changed (interim, to go when a box workspace brings its own statement):
+  `agent.Options.Place`: the made place statement of a place the program
+  made itself, recorded in place of the box host's.
+- Changed: a session's header no longer records `dax:box`, the box host's
+  answer of its units. The environment entry records the session's place
+  statement instead (agentsession's `place` member), which says what the
+  box's workspace may reach; a session recorded before this keeps its
+  `dax:box` member.
+- Added: the system prompt states the session's place statement after the
+  working directory: where the tools act, its isolation, network, files,
+  secrets' names and limits, and the languages the project declares, each
+  with its source. Over a box it is the box host's made part, merged with
+  what the box's offering observes inside the box (its toolchains); on
+  this machine it is runtime none, your own network and the project read
+  and written, with the languages the project declares, and no program is
+  run to find them. Text a project or a server writes is one capped line,
+  and the whole statement is bounded. On this machine the statement says
+  nothing is isolated. From an executor's own statement only its
+  toolchains and, of its ecosystems, their names, sources and what
+  detected them are kept. With a plain `--executor` (including `dax box
+  up`'s line) the statement has only those, and `--workspace` gives none.
+  The box's network is stated as none, which holds once the box networks'
+  gateway is isolated (#287).
+- Added: the box host's answer gives each unit's made place statement
+  (`place` in its envelope): runtime, user, network (`none`, `allow` with
+  its hosts, and internet `on` as `allow` to `*` with a note that only
+  public addresses on ports 80 and 443 are reachable through the proxy),
+  mounts, secrets' names and limits. `dax execute` takes it as
+  `--place-json`, checked and refused with status 2 when it is not a
+  valid made part, and `--observe`, and serves it to the session; the box
+  host passes both.
+- Changed: `box.confine` reads a unit's made place statement when the box
+  host gives one: the runtime, the network, the secrets and the mounts
+  decide, and a statement that is not valid claims nothing for its unit.
+  The git guard still comes from the envelope. An older box host's
+  envelope decides as before.
+- Added: `box.mode` (`clone`, the default, or `rw`) and `box.lifetime`
+  (`session`, the default, or `persistent`), for a local box host: how the
+  project is given to the box, and how long the box's place lasts. The
+  place maker reads them in a following change; a project's file may not
+  set them.
+- Added: a hidden `dax box egress`, the egress proxy a place's sidecar
+  runs, served by agentworkspace's `container.ProxyMain` with the
+  arguments it reads (`--listen`, `--rules`, `--check`). `dax box proxy`
+  is unchanged.
+- Changed: a background task's message shows its last output line (#292).
+- Security: unasked git commands (`git status`, `git diff`) and the
+  harness's own git reads now check nested repositories and submodules
+  for config that runs a program (a filter and the like), and ask instead
+  of running it (#292).
+- Changed: `git status` and `git diff` ignore changes inside a submodule's
+  work tree; a moved submodule commit is still a change (#292).
+- Changed: dax's executor is workspace-mcp's offering. `dax execute` and
+  its client speak the handshake key `io.github.christopherdavenport.workspace/offering`
+  (was `io.github.christopherdavenport.dax/executor`). To upgrade, install
+  the new dax in the image or on the host that `--executor` reaches, and
+  restart any `dax execute --listen` running there. A remote box host is
+  upgraded together with its clients; local boxes are remade when the
+  binary changes. An older client refuses the new executor with "not a
+  dax executor: no …dax/executor capability", and a new client that
+  reaches an older `dax execute` is told to upgrade it (#292).
+- Changed: a client of an older dax that connects to a newer box host is
+  told that its dax is older (#292).
+- Changed: `agent.ServedSets` is new: the extensions' tools as tool sets
+  for `dax execute` to serve, built over one shared file tool (#292).
+- Changed: the stamp field a coding tool call carries is now `stamp` (was
+  `dax_stamp`), workspace-mcp's stamp field, which the standard tools
+  declare. A `dax_stamp` a model sends is no longer taken out for the
+  person (#292).
+- Changed: package `tool` is now aliases of workspace-mcp's `tools`: each
+  name forwards to the library, and no identifier was removed.
+  `ConfinablePath` and `ConfinableBash` take the protected names beside
+  the library's own; dax passes `.dax`, its project directory. It also
+  adds `StampField`, `LinksUnknown` and `WithOneShot`, which forward to the
+  library (#292).
+- Changed: dax's coding tools are workspace-mcp's standard tools, so
+  `dax execute` serves the library's tools (#292).
+- Added: a session may use any workspace-mcp offering (such as `workspace-mcp
+  serve`) as its executor (#292).
+- Changed: `agent.Unstamped` is now `(*agent.Session).Unstamped`, which takes
+  the tool's name too, since the stamp it removes depends on the tool's set (#292).
+- Changed: a tool of a set no extension of the session claims is offered
+  under its set's prefix: `check` of the set `acme/lint` is
+  `acme_lint__check`. The policy asks about it by default, and only your
+  own rules decide it, an allow naming it exactly. A session refuses to
+  start when such a name is an extension's, another such set's, or
+  begins `mcp__`, or breaks the name rule; before, any such tool refused the start.
+  A program built
+  without the dax-coding extension now gets the standard tools under the
+  prefix `workspace-mcp_standard__` (`workspace-mcp_standard__read` and the
+  rest), where it was refused before; rules on `read`, `bash` and the rest
+  do not cover those names. A tool's name, its prefix included, must be 1
+  to 64 letters, digits, `_` or `-`, or the session does not start (#292).
+- Dependencies: workspace-mcp v0.0.1, the new home of dax's coding tools
+  and its executor's offering (#292).
+
 ## v0.0.76 - 2026-12-15
 
 - Fixed: a session closed while the `background` tool was starting a

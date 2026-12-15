@@ -225,7 +225,9 @@ func creating() [2]string {
 // agent holds a task for the rest, whose end, the peer's last answer,
 // reaches it as the call's late result in a run of its own.
 func TestACreatedPeersBackgroundWorkIsHeldAndMirrored(t *testing.T) {
-	model := &heldScript{command: "sleep 1.5; echo DONE-P"}
+	// The command outlasts both runs, so the second send finds the task
+	// still working even on a loaded runner.
+	model := &heldScript{command: "sleep 4; echo DONE-P"}
 	model.calls = [][2]string{creating(), {daxa2a.SendTool, `{"peer":"builder","input":"go"}`}}
 	store := agentsession.NewMemoryStore()
 	sess := heldSession(t, model, store)
@@ -397,7 +399,9 @@ func TestACreatedPeersHeldTaskIsCancelled(t *testing.T) {
 // task: the call returns at once, and what the message asked for is in
 // the task's late result.
 func TestAMessageToAWorkingPeerIsDeliveredIntoItsTask(t *testing.T) {
-	model := &heldScript{command: "sleep 1.5; echo DONE-P"}
+	// The command outlasts both runs, so the second send finds the task
+	// still working even on a loaded runner.
+	model := &heldScript{command: "sleep 4; echo DONE-P"}
 	model.calls = [][2]string{creating(), {daxa2a.SendTool, `{"peer":"builder","input":"go"}`}}
 	sess := heldSession(t, model, agentsession.NewMemoryStore())
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)

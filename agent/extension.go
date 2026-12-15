@@ -22,21 +22,27 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/facts/factspolicy"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/executor"
 	"github.com/ChristopherDavenport/dax/internal/prompt"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/place"
 )
 
 // assembly is a session's extensions, built: their tools in order, as
 // the executor's adapters, and what the policy and the sub-agents need
 // of them.
 type assembly struct {
-	set             *executor.Set
+	set             *connect.Set
 	tools, readOnly []agenttool.Tool
-	matchers        map[string]agentpolicy.ToolMatcher
-	aliases         map[string][]string
-	shipped         []policy.Shipped
-	hooks           []func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)
+	// unclaimed are the tools of a set no extension claims, offered under
+	// their prefixed names (unclaimed.go). They are the kit's and the
+	// policy's, not the extensions' (Env.Tools), and no rule of an
+	// extension names them.
+	unclaimed []agenttool.Tool
+	matchers  map[string]agentpolicy.ToolMatcher
+	aliases   map[string][]string
+	shipped   []policy.Shipped
+	hooks     []func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)
 	// kit is the session's kit once agentkit.New has built it, which
 	// is after the policy's matchers are: a tool an extension Owns is
 	// the kit's (skill), and whether its calls are decided on a facts
@@ -72,7 +78,7 @@ const mcpPrefixLower = "mcp__"
 // checks what each claims (buildFrom). On an error the tools built are
 // closed.
 func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error) {
-	x, err := executor.InProcess(exts, env)
+	x, err := inProcess(exts, env.Workspace, env.MaxReadBytes, sessionTools{files: env.Files, deliver: env.Deliver, inMotion: env.InMotion})
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +105,15 @@ func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error)
 // which would read env, is refused: what a served call touches is the
 // executor's to say, through the tool's facts claim. It closes nothing:
 // x is the caller's.
-func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x executor.Executor, remote bool) (*assembly, error) {
-	set, err := executor.Bind(ctx, x)
+func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x connect.Executor, remote bool) (*assembly, error) {
+	// setIDs are the IDs of the sets the session's extensions' tools are
+	// in. The tools of any other set are bound under their prefixed names
+	// (renaming, unclaimed.go), so the binding needs them first.
+	setIDs := map[string]bool{}
+	for _, e := range exts {
+		setIDs[setID(e.Name)] = true
+	}
+	set, err := connect.Bind(ctx, newRenaming(x, setIDs))
 	if err != nil {
 		return nil, err
 	}
@@ -132,9 +145,9 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		}
 		extNames[e.Name] = true
 		own := map[string]bool{}
-		var tools []executor.Bound
+		var tools []connect.Bound
 		for _, t := range set.Tools() {
-			if t.Extension != e.Name {
+			if t.Set != setID(e.Name) {
 				continue
 			}
 			tools = append(tools, t)
@@ -155,7 +168,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			}
 		}
 		listed := map[string]bool{}
-		readOnly := func(t executor.Bound) error {
+		readOnly := func(t connect.Bound) error {
 			// The annotations are hints, never enough to allow; they
 			// may make a decision stricter, as refusing this one does.
 			if an := t.Annotations; !an.ReadOnly && an.Destructive {
@@ -166,7 +179,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			return nil
 		}
 		for _, n := range e.ReadOnly {
-			i := slices.IndexFunc(tools, func(t executor.Bound) bool { return t.Name() == n })
+			i := slices.IndexFunc(tools, func(t connect.Bound) bool { return t.Name() == n })
 			if i < 0 {
 				return nil, fmt.Errorf("extension %s: read-only %q is not one of its tools", e.Name, n)
 			}
@@ -210,7 +223,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			if !own[name] {
 				return nil, fmt.Errorf("extension %s: matcher for %q, which is not one of its tools", e.Name, name)
 			}
-			if remote && m.Subjects != nil && slices.ContainsFunc(tools, func(t executor.Bound) bool { return t.Name() == name }) {
+			if remote && m.Subjects != nil && slices.ContainsFunc(tools, func(t connect.Bound) bool { return t.Name() == name }) {
 				return nil, fmt.Errorf("extension %s: the matcher for %q gives its subjects, which would read this machine; with an executor a served tool's subjects come from its facts claim", e.Name, name)
 			}
 		}
@@ -280,14 +293,22 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			}
 		}
 	}
+	// The tools of a set no extension claims are offered under their
+	// prefixed names, and refused where a name is taken (unclaimed.go).
+	seen := map[string]string{}
 	for _, t := range set.Tools() {
-		if !extNames[t.Extension] {
-			return nil, fmt.Errorf("tool %q names extension %q, which the session does not have", t.Name(), t.Extension)
+		if setIDs[t.Set] {
+			continue
 		}
+		if err := checkUnclaimed(claimed, seen, t); err != nil {
+			return nil, err
+		}
+		a.unclaimed = append(a.unclaimed, t.Adapter)
 	}
 	// The rewrite a call runs with if allowed comes from its tool's facts
-	// claim, as its subjects do, a tool an extension owns included.
-	if factspolicy.Hook(a.tools) != nil || len(a.owned) > 0 {
+	// claim, as its subjects do, a tool an extension owns included, and
+	// one of an unclaimed set too.
+	if factspolicy.Hook(a.allTools()) != nil || len(a.owned) > 0 {
 		h := factspolicy.HookFor(a.lookup)
 		a.hooks = append([]func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error){h}, a.hooks...)
 	}
@@ -328,12 +349,18 @@ func (a *assembly) ownedSubjects(name string, own, held []string, inner agentpol
 // lookup finds a tool whose claim's rewrite the facts hook applies:
 // one of the extensions' Tools, or a name they own, in the kit.
 func (a *assembly) lookup(name string) (agenttool.Tool, bool) {
-	for _, t := range a.tools {
+	for _, t := range a.allTools() {
 		if t.Name() == name {
 			return t, true
 		}
 	}
 	return a.kitTool(name)
+}
+
+// allTools are the tools the kit offers from the assembly: the
+// extensions' in order, then those of the unclaimed sets.
+func (a *assembly) allTools() []agenttool.Tool {
+	return append(slices.Clone(a.tools), a.unclaimed...)
 }
 
 // bind gives the assembly the session's kit, and checks what the
@@ -523,6 +550,10 @@ func (e *sessionEnv) Priced(model string) error { return e.s.priced(model) }
 // SubagentLive implements extension.Env.
 func (e *sessionEnv) SubagentLive() string { return e.s.SubagentModel() }
 
+// BoxFetcher implements extension.Env: the fetcher the program gave the
+// session's place (Options.BoxFetcher), nil when it gave none.
+func (e *sessionEnv) BoxFetcher() extension.BoxFetcher { return e.s.opts.BoxFetcher }
+
 // SubagentDepth implements extension.Env.
 func (e *sessionEnv) SubagentDepth() int {
 	if d := e.s.opts.MaxSubagentDepth; d != nil {
@@ -562,8 +593,8 @@ func (e *sessionEnv) ChildPolicy(name string) func(context.Context, agentturn.To
 
 // systemPrompt is the main agent's part of the system prompt: dax's
 // role line, the instructions of every extension but those named in
-// except, in order, the user's own, and the workspace's root as the
-// working directory.
+// except, in order, the user's own, the workspace's root as the
+// working directory, and the session's place statement after it.
 func (s *Session) systemPrompt(except ...string) string {
 	o := s.opts
 	var extra []string
@@ -572,7 +603,7 @@ func (s *Session) systemPrompt(except ...string) string {
 			extra = append(extra, e.Instructions)
 		}
 	}
-	return prompt.Build(o.Name, s.ws.Root(), append(extra, o.Instructions)...)
+	return prompt.Build(o.Name, s.ws.Root(), place.Render(s.place), append(extra, o.Instructions)...)
 }
 
 // logText is an extension's note as the session prints it: cleaned of

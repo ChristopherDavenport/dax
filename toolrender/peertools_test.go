@@ -6,7 +6,7 @@ import (
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 
-	"github.com/ChristopherDavenport/dax/internal/taskguide"
+	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 // dax-a2a's peer tools drawn from what the record holds. ext/a2a
