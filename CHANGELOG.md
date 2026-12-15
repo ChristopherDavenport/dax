@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.78 - 2026-12-15
 
 - Dependencies: workspace-mcp v0.0.4 (package `box`, a made place as one MCP server; its relay at the box's read limit).
 - Added: agent.ConnectExecutor (an executor over a transport, for a server the program serves in process), Executor.Call (the program's own call of an executor's tool), ExecutorOptions.Hide (sets kept out of the model's tools) and ExecutorOptions.TrustPlace (the served statement taken whole), Executor.Adopt (the place's identity once a box has made it).
