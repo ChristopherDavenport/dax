@@ -70,10 +70,21 @@ func startServeWith(t *testing.T, m *steps, rules policy.Rules, tweak func(*agen
 // before it runs: its address, its certificate.
 func startServeFront(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.Options), front func(*serveFront)) *served {
 	t.Helper()
+	return startServeIn(t, m, rules, tweak, front, nil)
+}
+
+// startServeIn is startServeFront with the served session's context
+// carrying place, when given: the place end a --box session's context
+// carries (runSession), so the serving has one.
+func startServeIn(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.Options), front func(*serveFront), place *placeEnd) *served {
+	t.Helper()
 	t.Setenv(serveTokenEnv, "")
 	t.Setenv(a2aTokenEnv, "")
 	rig := startRig(t, m, rules, tweak, nil, false)
 	ctx, cancel := context.WithCancel(context.Background())
+	if place != nil {
+		ctx = withPlaceEnd(ctx, place)
+	}
 	s := &served{t: t, rig: rig, out: &syncBuf{}, done: make(chan error, 1), stop: cancel, dir: t.TempDir()}
 	ready := make(chan string, 1)
 	f := &serveFront{
@@ -258,7 +269,7 @@ func TestAnAttachedViewDoesNotSayNoneOfAnOlderServe(t *testing.T) {
 		{"none", `{"info":{"ID":"s1","MCP":[]},"dir":"/"}`, "mcp servers: none"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			cmds := serveCommands(s.rig.sess, s.rig.sess, s.rig.dir)
+			cmds := serveCommands(s.rig.sess, s.rig.sess, s.rig.dir, sessionEnd{})
 			info := cmds[cmdInfo]
 			info.Run = func(context.Context, json.RawMessage) (json.RawMessage, error) {
 				return json.RawMessage(c.info), nil
@@ -286,7 +297,7 @@ func TestAnAttachedViewDoesNotSayNoneOfAnOlderServe(t *testing.T) {
 		})
 	}
 	// The session's own info sends an empty list for none, never null.
-	raw, err := serveCommands(s.rig.sess, s.rig.sess, s.rig.dir)[cmdInfo].Run(t.Context(), nil)
+	raw, err := serveCommands(s.rig.sess, s.rig.sess, s.rig.dir, sessionEnd{})[cmdInfo].Run(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -929,7 +940,7 @@ func TestAControlPrincipalWithoutTheScopeRunsAsControl(t *testing.T) {
 	const token = "a-token-without-the-typed-scope"
 	srv := httptest.NewServer(serveControl(s.rig.sess, s.rig.dir, map[string]control.Principal{
 		token: {Name: "bot", Scopes: control.AllScopes},
-	}))
+	}, sessionEnd{}))
 	defer srv.Close()
 	ctl, err := control.Dial(t.Context(), srv.URL, control.WithHTTPClient(bearerClient(t, srv.URL, token)))
 	if err != nil {

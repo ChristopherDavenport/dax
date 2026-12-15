@@ -80,7 +80,7 @@ func serveA2A(t *testing.T, rig *tuiRig, escalate bool, dir string) *a2aServed {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, closeStore := serveHandler(rig.sess, rig.dir, serveTok, peers, func(error) {})
+	h, closeStore := serveHandler(rig.sess, rig.dir, serveTok, peers, func(error) {}, sessionEnd{})
 	srv.Config.Handler = h
 	srv.Start()
 	answering := rig.sess.Answering()

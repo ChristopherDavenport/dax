@@ -185,6 +185,13 @@ func learnedSkills(_ context.Context, ctl agent.Controls) []commandValue {
 	return out
 }
 
+// placeEnder is a control whose session is served elsewhere: it ends that
+// session's box place with how ("return" or "abandon"), and the served
+// session ends with it (remoteControls.EndPlace).
+type placeEnder interface {
+	EndPlace(ctx context.Context, how string) error
+}
+
 // commandResult is what a command did: out is what it says, quit
 // whether the front should end.
 type commandResult struct {
@@ -232,6 +239,22 @@ func runCommand(ctx context.Context, t agentturn.Control, ctl agent.Controls, li
 	case "/quit", "/exit":
 		return commandResult{quit: true}, nil
 	case "/return", "/abandon":
+		// A served session (an attached view's) ends its own place: it is
+		// asked to, and this view leaves once it has.
+		if pl, ok := ctl.(placeEnder); ok {
+			if err := idle(); err != nil {
+				return commandResult{}, err
+			}
+			how := strings.TrimPrefix(name, "/")
+			if err := pl.EndPlace(ctx, how); err != nil {
+				return commandResult{}, err
+			}
+			out := "the served session ends and returns its place"
+			if how == "abandon" {
+				out = "the served session ends and abandons its place"
+			}
+			return commandResult{quit: true, out: out}, nil
+		}
 		// The session's end does the return or the abandon (place.go): the
 		// command names it and ends the session.
 		pe := placeEndFrom(ctx)

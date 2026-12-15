@@ -173,9 +173,13 @@ func (f *serveFront) Run(ctx context.Context, sess *agent.Session) error {
 			return err
 		}
 	}
+	// A served /return or /abandon ends the serving the way ctx's end
+	// does; its box place, when the session has one, is ctx's.
+	stopCtx, endServing := context.WithCancel(ctx)
+	defer endServing()
 	h, closeStore := serveHandler(sess, f.info.Dir, token, peers, func(err error) {
 		fmt.Fprintln(out, view.Clean("dax serve: "+err.Error()))
-	})
+	}, sessionEnd{place: placeEndFrom(ctx), stop: endServing})
 	// Questions and held calls wait for whoever attaches, for as long
 	// as the session is served.
 	defer sess.Answering()()
@@ -221,10 +225,10 @@ func (f *serveFront) Run(ctx context.Context, sess *agent.Session) error {
 		f.ready(url)
 	}
 
-	stop := ctx
+	stop := stopCtx
 	if f.signals {
 		var cancel context.CancelFunc
-		stop, cancel = signal.NotifyContext(ctx, stopSignals...)
+		stop, cancel = signal.NotifyContext(stopCtx, stopSignals...)
 		defer cancel()
 	}
 	var serveErr error
@@ -446,10 +450,10 @@ func makeToken(env, dir, name string) (token, file string, cleanup func(), err e
 // record under storePrefix, both behind token, and with peers front/a2a
 // under a2aPath and its card, behind the A2A token peers takes, which
 // is not token. closeStore ends the record's follows.
-func serveHandler(sess *agent.Session, dir, token string, peers *a2aPeers, logf func(error)) (h http.Handler, closeStore func()) {
+func serveHandler(sess *agent.Session, dir, token string, peers *a2aPeers, logf func(error), end sessionEnd) (h http.Handler, closeStore func()) {
 	ctl := serveControl(sess, dir, map[string]control.Principal{
 		token: {Name: servePrincipal, Scopes: append(slices.Clone(control.AllScopes), scopeTyped)},
-	})
+	}, end)
 	store := remote.NewHandler(sess.Recorder().Store(),
 		remote.WithAuthenticator(authn.New(map[string]remote.Principal{
 			token: {Name: servePrincipal, Scopes: []remote.Scope{remote.ScopeRead}},
@@ -479,11 +483,11 @@ const scopeTyped control.Scope = "dax.typed"
 // serveControl is the session's control behind principals: agentturn's
 // front/control over the session as it is viewed, with dax's commands,
 // a principal holding scopeTyped claiming its own trigger.
-func serveControl(sess *agent.Session, dir string, principals map[string]control.Principal) http.Handler {
+func serveControl(sess *agent.Session, dir string, principals map[string]control.Principal, end sessionEnd) http.Handler {
 	return control.Handler(viewed{sess},
 		control.WithAuthenticator(authn.New(principals).Authenticator(control.ErrUnauthenticated)),
 		control.WithChallenge(authn.Challenge),
-		control.WithCommands(serveCommands(sess, sess, dir)),
+		control.WithCommands(serveCommands(sess, sess, dir, end)),
 		control.WithTriggerClaims(scopeTyped),
 	)
 }
@@ -511,7 +515,28 @@ const (
 	// cmdContinueFrom moves the session's head: the tree of an attached
 	// view continues from an entry, as a local view's does.
 	cmdContinueFrom = "continue-from"
+	// cmdPlaceEnd is /return and /abandon from an attached view: the
+	// served session ends with its box place's choice, as the person's
+	// own /return or /abandon ends a session in the serving process.
+	cmdPlaceEnd = "place-end"
 )
+
+// sessionEnd is what the place-end command needs of the serving: the
+// session's box place (nil when it has none) and stop, which ends the
+// serving as the context serveFront.Run was given does.
+type sessionEnd struct {
+	place *placeEnd
+	stop  func()
+}
+
+// stater is a session that reports whether a run is in flight.
+type stater interface {
+	State() agentturn.State
+}
+
+type placeEndArgs struct {
+	How string `json:"how"`
+}
 
 type modelArgs struct {
 	Name string `json:"name"`
@@ -563,8 +588,9 @@ type headMover interface {
 }
 
 // serveCommands are ctl's operations, and head's move, as
-// front/control's named commands.
-func serveCommands(ctl agent.Controls, head headMover, dir string) map[string]control.Command {
+// front/control's named commands. end is the serving's place end and stop
+// (cmdPlaceEnd); a zero end has no place.
+func serveCommands(ctl agent.Controls, head headMover, dir string, end sessionEnd) map[string]control.Command {
 	decode := func(raw json.RawMessage, v any) error {
 		if len(raw) == 0 {
 			return errors.New("arguments required")
@@ -690,6 +716,30 @@ func serveCommands(ctl agent.Controls, head headMover, dir string) map[string]co
 				}
 				st.Mode, st.Pending = m.Mode()
 				return json.Marshal(st)
+			},
+		},
+		cmdPlaceEnd: {
+			Description: "end the session with its box place's choice, return or abandon: the session ends and its place is returned or abandoned on the way out; refused with no box place, and while a run is in flight",
+			Schema:      json.RawMessage(`{"type":"object","properties":{"how":{"type":"string","enum":["return","abandon"]}},"required":["how"]}`),
+			Run: func(_ context.Context, raw json.RawMessage) (json.RawMessage, error) {
+				var a placeEndArgs
+				if err := decode(raw, &a); err != nil {
+					return nil, err
+				}
+				if a.How != "return" && a.How != "abandon" {
+					return nil, fmt.Errorf("how %q: want return or abandon", a.How)
+				}
+				if end.place == nil {
+					return nil, errors.New("this session has no box place: its tools run on this machine")
+				}
+				if s, ok := ctl.(stater); ok && s.State().Running {
+					return nil, fmt.Errorf("/%s waits for the run to end", a.How)
+				}
+				end.place.set(a.How)
+				if end.stop != nil {
+					end.stop()
+				}
+				return nil, nil
 			},
 		},
 		cmdMCPRemove: {

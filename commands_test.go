@@ -302,7 +302,7 @@ func TestAttachRefusesAUserCommand(t *testing.T) {
 // dax serve offers /compact as a named command, so dax attach sends it.
 func TestServedCompact(t *testing.T) {
 	ctl := &fakeControls{}
-	cmd, ok := serveCommands(ctl, nil, "")[cmdCompact]
+	cmd, ok := serveCommands(ctl, nil, "", sessionEnd{})[cmdCompact]
 	if !ok {
 		t.Fatal("no compact command served")
 	}
