@@ -7,7 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
-- Dependencies: workspace-mcp v0.0.3 (package `box`, a made place as one MCP server).
+- Dependencies: workspace-mcp v0.0.4 (package `box`, a made place as one MCP server; its relay at the box's read limit).
 - Added: agent.ConnectExecutor (an executor over a transport, for a server the program serves in process), Executor.Call (the program's own call of an executor's tool), ExecutorOptions.Hide (sets kept out of the model's tools) and ExecutorOptions.TrustPlace (the served statement taken whole), Executor.Adopt (the place's identity once a box has made it).
 - Added: `extension.Extension.Set`, the tool set an executor serves an extension's tools as; dax-coding names the standard set through it.
 - Changed: `box_fetch` is now the box's own fetch tool, claimed by dax-box as `fetch`; `extension.BoxFetcher`, `BoxFetch`, `BoxFetchPlan`, `Env.BoxFetcher` and `agent.Options.BoxFetcher` are removed.
