@@ -255,6 +255,11 @@ type Options struct {
 	// toolchains and ecosystems. It requires Executor: New refuses it
 	// without one. Nil takes the box host's answer, as before.
 	Place *workspace.Place
+	// BoxFetcher fetches packages into the place the program made (Place):
+	// box_fetch is offered only with one, and runs through it. Nil: none.
+	// The fetcher is the place's own (boxplace's Place.Fetcher), which
+	// checks each fetch against the place's ecosystems.
+	BoxFetcher extension.BoxFetcher
 	// Store records the session: a store the caller opened, which it
 	// closes after the session; a remote one (agentsession RFC 0003)
 	// fits here as a local one does. Nil opens the content-addressed

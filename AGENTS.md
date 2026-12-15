@@ -70,6 +70,8 @@ package's shape.
 - `ext/hooks` (dax-hooks): the user's PreToolUse and PostToolUse hooks.
 - `ext/a2a` (dax-a2a): peers: the tool set over the user's configured
   A2A peers and those the main agent creates in process.
+- `ext/boxfetch` (dax-box): `box_fetch`, a box place's fetch through
+  the place maker, asked of the person first.
 - `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
   over the agent's open tasks (agenttool RFC 0002).
 - `ext/toolsearch` (dax-toolsearch): large MCP servers' tools held
@@ -209,5 +211,5 @@ an `Unreleased` changelog line:
   `internal/cmdline`'s `Split`. `internal/authn` and `internal/acp` are
   standard library only, and `internal/box` is too but for
   agentworkspace's root (the place statement's types), its `mcpworkspace/wire` and agentredact's `secrets`, so
-  it can move to agentworkspace. `internal/boxplace` may import agentworkspace's `checkout`, `container` and `ecosystem` and `internal/box`, and `internal/box` never imports it. Bearer tokens are `internal/authn`'s:
+  it can move to agentworkspace. `internal/boxplace` may import agentworkspace's `checkout`, `container` and `ecosystem`, `internal/box` and `extension` (its `BoxFetcher`), and `internal/box` never imports it. Bearer tokens are `internal/authn`'s:
   no dax code uses a library's `BearerTokens` or `WithBearerToken`.

@@ -457,8 +457,10 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		boxRequest json.RawMessage
 		// place is the box session's made place statement, nil on the box
 		// host's path.
-		place  *workspace.Place
-		wsLine string
+		place *workspace.Place
+		// fetcher is that place's box_fetch, nil on the box host's path.
+		fetcher extension.BoxFetcher
+		wsLine  string
 		// hosted is the hub workspace.hub hosts, nil without one.
 		hosted *hostedHub
 		// dialed are the workspaces dialed at a URL, the session's and the
@@ -500,7 +502,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 				return fmt.Errorf("--box: %w", err)
 			}
 			made := bp.Made().Place
-			place = &made
+			place, fetcher = &made, bp.Fetcher()
 			settings.Executor, from = argv, "--box"
 		} else {
 			argv, req, err := boxLauncher(*settings.Box, dir)
@@ -625,7 +627,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// A resumed session goes on with the model its record last ran,
 		// unless this command line names one.
 		ModelGiven: given("model"), Provider: settings.Provider,
-		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Place: place, Root: s.sessions, Sync: policyMode,
+		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Place: place, BoxFetcher: fetcher, Root: s.sessions, Sync: policyMode,
 		BoxConfine:     boxConfineOf(settings.Box),
 		UserDir:        agent.DefaultUserDir(),
 		MemoryDir:      settings.MemoryDir,

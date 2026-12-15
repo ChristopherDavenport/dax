@@ -550,6 +550,10 @@ func (e *sessionEnv) Priced(model string) error { return e.s.priced(model) }
 // SubagentLive implements extension.Env.
 func (e *sessionEnv) SubagentLive() string { return e.s.SubagentModel() }
 
+// BoxFetcher implements extension.Env: the fetcher the program gave the
+// session's place (Options.BoxFetcher), nil when it gave none.
+func (e *sessionEnv) BoxFetcher() extension.BoxFetcher { return e.s.opts.BoxFetcher }
+
 // SubagentDepth implements extension.Env.
 func (e *sessionEnv) SubagentDepth() int {
 	if d := e.s.opts.MaxSubagentDepth; d != nil {
