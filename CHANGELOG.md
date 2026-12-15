@@ -7,6 +7,15 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: a local box whose profile has no MCP units runs in a place
+  agentworkspace's place maker makes: a clone of the project by default
+  (its work lands as `workspace/<id>/…` branches at the session's end), the
+  project itself with `box.mode` `rw`, kept across sessions with
+  `box.lifetime` `persistent`. An ssh box host, `box.checkout` and MCP
+  units keep the box host, which refuses `rw` and `persistent` where it
+  runs the box.
+- Added: `/return` and `/abandon`: end the session and return its box's
+  place (its work lands as branches) or abandon it (its work is dropped).
 - Changed: `agent.Options.Place`: the made place statement of a place the program made itself, recorded in place of the box host's.
 - Changed: a session's header no longer records `dax:box`, the box host's
   answer of its units. The environment entry records the session's place
