@@ -372,7 +372,12 @@ func TestSummary(t *testing.T) {
 		{
 			name: "a short head is shown whole",
 			r:    agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: ".", Branch: "b", Head: "abc", Commits: 1}}},
-			want: ".: landed on b at abc (1 commits)",
+			want: ".: landed on b at abc (1 commit)",
+		},
+		{
+			name: "a repository with no new work",
+			r:    agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: ".", Head: head}}},
+			want: ".: no new work (at 0123456789ab)",
 		},
 		{
 			name: "a repository not landed, retryable, its bundle kept",

@@ -379,7 +379,15 @@ func Summary(r agentworkspace.Returned) string {
 			if len(head) > 12 {
 				head = head[:12]
 			}
-			line = fmt.Sprintf("%s: landed on %s at %s (%d commits)", rp.Path, rp.Branch, head, rp.Commits)
+			switch {
+			case rp.Branch == "":
+				// Nothing landed: the repository's work is where it began.
+				line = fmt.Sprintf("%s: no new work (at %s)", rp.Path, head)
+			case rp.Commits == 1:
+				line = fmt.Sprintf("%s: landed on %s at %s (1 commit)", rp.Path, rp.Branch, head)
+			default:
+				line = fmt.Sprintf("%s: landed on %s at %s (%d commits)", rp.Path, rp.Branch, head, rp.Commits)
+			}
 		} else {
 			line = fmt.Sprintf("%s: not landed: %s", rp.Path, rp.Err)
 			if rp.Retryable {
