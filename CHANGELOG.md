@@ -71,6 +71,9 @@ versions may break flags and the config file.
   runs, served by agentworkspace's `container.ProxyMain` with the
   arguments it reads (`--listen`, `--rules`, `--check`). `dax box proxy`
   is unchanged.
+- Fixed: a session closed while the `background` tool was starting a
+  process raced with that start (the race detector failed
+  `TestTheBackgroundToolsRecordsAreOnTheRecord` on Go 1.27).
 - Security: box host checkouts are withdrawn. `box.checkout`, `dax box
   serve --checkout` and `--ref`, and the box host config's `checkouts`
   section are refused, and `dax box pull` is withdrawn: a box could write
