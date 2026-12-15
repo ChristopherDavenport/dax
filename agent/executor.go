@@ -196,8 +196,10 @@ func (e *Executor) Server() (name, version string) { return e.r.Server() }
 // confined to its workspace as its tools' reads are. The session reads
 // the project's AGENTS.md and .dax/skills through it, and a program
 // reads the project's .dax/config.json through it as dax's command
-// line does. It cannot write, remove or run a command; the tools do
-// that in the executor. It is a workspace.Starter whose Start starts
+// line does. It cannot write or remove; a command runs in the executor
+// through Exec, which the harness's own git reads (snapshots, the
+// status line, checkouts) and a "!" line the person types use, and the
+// tools run theirs there. It is a workspace.Starter whose Start starts
 // the process in the executor (`dax execute`'s process methods), so
 // the session's MCP servers run there, where the tools act; an
 // executor that cannot start one (an older dax execute) refuses, and
@@ -238,8 +240,8 @@ var errViewOnly = fmt.Errorf("the tools act in the executor, not through this vi
 
 // executorView is an executor's workspace as the session holds it:
 // the root and descriptor it records and tells the model, the files it
-// reads through the executor, and processes it starts there; nothing
-// else to act with.
+// reads through the executor, the commands it runs there (Exec) and the
+// processes it starts there; nothing it can write.
 type executorView struct {
 	d    workspace.Descriptor
 	fsys fs.FS
@@ -264,8 +266,12 @@ func (v *executorView) WriteFile(context.Context, string, []byte, fs.FileMode) e
 
 func (v *executorView) Remove(context.Context, string) error { return errViewOnly }
 
-func (v *executorView) Exec(context.Context, workspace.Command) (*workspace.Output, error) {
-	return nil, errViewOnly
+// Exec runs cmd in the executor's workspace, over the connection
+// (executor.Remote.Exec), at the start capability's bounds. An executor
+// without the process methods refuses it as unsupported, and nothing is
+// run on this machine in its place.
+func (v *executorView) Exec(ctx context.Context, cmd workspace.Command) (*workspace.Output, error) {
+	return v.r.Exec(ctx, cmd)
 }
 
 // Start starts cmd in the executor, at its root, with its environment
