@@ -152,7 +152,16 @@ func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSetting
 	if made.Place.Network != nil {
 		network = string(made.Place.Network.Mode)
 	}
-	say(fmt.Sprintf("place %s made (%s, network %s)", made.ID, s.Mode, network))
+	mode := s.Mode
+	if mode == "" {
+		mode = config.BoxModeClone
+	}
+	say(fmt.Sprintf("place %s made (%s, network %s)", made.ID, mode, network))
+	if made.Persistent {
+		// The box's make takes a running persistent place when there is
+		// one, and does not say which it did.
+		say("persistent: a place found running keeps the image, mode and network it was made with; /return or /abandon it to take a changed config")
+	}
 	for _, n := range made.Notes {
 		say(n)
 	}
