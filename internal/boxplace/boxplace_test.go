@@ -1,6 +1,7 @@
 package boxplace
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -250,9 +251,14 @@ func TestPlan(t *testing.T) {
 			err:  "the workspace unit's command",
 		},
 		{
-			name: "a unit's build is refused",
+			name: "a unit's build is planned: its tag is the image",
 			host: withWorkspace(box.Unit{Build: &box.Build{Base: box.DefaultImage, Run: []string{"go version"}}}),
-			err:  "the workspace unit's build",
+			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
+				b := box.Build{Base: box.DefaultImage, Run: []string{"go version"}}
+				if req.Image != b.Tag("workspace") {
+					t.Errorf("image %q, want the build's tag %q", req.Image, b.Tag("workspace"))
+				}
+			},
 		},
 		{
 			name: "a unit's state directory is refused",
@@ -344,6 +350,113 @@ func TestHasUnits(t *testing.T) {
 			}
 			if got != tc.want {
 				t.Errorf("HasUnits = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSummary is what a return carried back, in the lines a session shows.
+func TestSummary(t *testing.T) {
+	const head = "0123456789abcdef0123"
+	for _, tc := range []struct {
+		name string
+		r    agentworkspace.Returned
+		want string
+	}{
+		{name: "nothing", want: "nothing to return"},
+		{
+			name: "a repository landed",
+			r:    agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: "app", Branch: "workspace/abc/main", Head: head, Commits: 3}}},
+			want: "app: landed on workspace/abc/main at 0123456789ab (3 commits)",
+		},
+		{
+			name: "a short head is shown whole",
+			r:    agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: ".", Branch: "b", Head: "abc", Commits: 1}}},
+			want: ".: landed on b at abc (1 commits)",
+		},
+		{
+			name: "a repository not landed, retryable, its bundle kept",
+			r:    agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: "app", Err: "ref moved", Retryable: true, Bundle: "/state/app.bundle"}}},
+			want: "app: not landed: ref moved (retryable) bundle kept at /state/app.bundle",
+		},
+		{
+			name: "a repository not landed, its clone kept",
+			r:    agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: "app", Err: "pack failed", Clone: "/state/app"}}},
+			want: "app: not landed: pack failed clone kept at /state/app",
+		},
+		{
+			name: "discards",
+			r:    agentworkspace.Returned{Discards: agentworkspace.DiscardList{Total: 2, Bytes: 4096}},
+			want: "discarded 2 files outside the repositories (4096 bytes)",
+		},
+		{
+			name: "no discards is not said",
+			r:    agentworkspace.Returned{Discards: agentworkspace.DiscardList{Items: []agentworkspace.Discard{{Path: "x"}}}},
+			want: "nothing to return",
+		},
+		{
+			name: "lost worktrees, review and notes in order",
+			r: agentworkspace.Returned{
+				LostWorktrees: []string{"a", "b"},
+				Review:        []agentworkspace.ReviewItem{{Path: ".gitmodules", Reason: "a gitlink"}},
+				Notes:         []string{"the resume branch is gone"},
+			},
+			want: "lost worktrees: a, b\nreview: .gitmodules: a gitlink\nthe resume branch is gone",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Summary(tc.r); got != tc.want {
+				t.Errorf("Summary = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestOfferArgs is the command a place runs: the offering's execute with the
+// descriptor, the project and the host only when given.
+func TestOfferArgs(t *testing.T) {
+	place := agentworkspace.Place{}
+	placeJSON, err := json.Marshal(place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := agentworkspace.Made{
+		Descriptor: agentworkspace.Descriptor{Kind: "container", Ref: "sha256:abc", Instance: "c1", Root: "/home/me/app"},
+		Place:      place,
+	}
+	withHost := base
+	withHost.Descriptor.Host = "box.example"
+	for _, tc := range []struct {
+		name    string
+		made    agentworkspace.Made
+		project string
+		want    []string
+	}{
+		{
+			name: "no host, no project",
+			made: base,
+			want: []string{OfferPath, "execute", "--root", "/home/me/app", "--kind", "container", "--ref", "sha256:abc", "--instance", "c1", "--place-json", string(placeJSON), "--observe"},
+		},
+		{
+			name:    "a project",
+			made:    base,
+			project: "app",
+			want:    []string{OfferPath, "execute", "--root", "/home/me/app", "--kind", "container", "--ref", "sha256:abc", "--instance", "c1", "--project", "app", "--place-json", string(placeJSON), "--observe"},
+		},
+		{
+			name:    "a host and a project",
+			made:    withHost,
+			project: "app",
+			want:    []string{OfferPath, "execute", "--root", "/home/me/app", "--kind", "container", "--ref", "sha256:abc", "--instance", "c1", "--host", "box.example", "--project", "app", "--place-json", string(placeJSON), "--observe"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := offerArgs(tc.made, tc.project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("offerArgs =\n%q\nwant\n%q", got, tc.want)
 			}
 		})
 	}

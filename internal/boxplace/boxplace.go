@@ -1,10 +1,13 @@
 // Package boxplace wires dax's box config to agentworkspace's checkout maker:
-// a box session's place is made, entered and returned through it. Plan turns
-// the box host's config and a session's request into the maker's options and
-// the place's request; making the place is the next part.
+// a box session's place is made, found, entered and returned through it. Plan
+// turns the box host's config and a session's request into the maker's options
+// and the place's request; Open makes or finds the place, and a Place enters
+// it (Argv) and returns or abandons it.
 package boxplace
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,6 +23,10 @@ import (
 	"github.com/ChristopherDavenport/dax/internal/box"
 )
 
+// OfferPath is the offering binary's path in a place: the maker mounts
+// Options.Dax there (checkout's offeringPath, unexported).
+const OfferPath = "/usr/local/bin/workspace-offer"
+
 // Options are what a session's place is made from.
 type Options struct {
 	Host       box.HostConfig          // the loaded box host config
@@ -30,11 +37,20 @@ type Options struct {
 	Workdir    string           // the directory the session started in, relative to Location ("" or ".")
 	Dax        string           // absolute path of this dax binary
 	Docker     container.Docker // nil: the real CLI
+	// Client is the box client that makes the image ready (PrepareImage).
+	// nil: &box.Client{Runner: box.CLI{}}. A nil Starting is set to Say.
+	Client *box.Client
+	// Project is the session's project name, passed to execute's --project;
+	// "" omits it.
+	Project string
+	// Say is told each progress line: what the sweep did, the place made or
+	// found, and its notes. nil says nothing.
+	Say func(string)
 }
 
 // Plan resolves o into the maker's options and the place's request. It
 // refuses what the place maker does not run yet: a profile with MCP units, and
-// a workspace unit with secrets, a command, a build or a state directory.
+// a workspace unit with secrets, a command or a state directory.
 func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error) {
 	if !filepath.IsAbs(o.Location) || filepath.Clean(o.Location) != o.Location {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: location %q is not an absolute, clean path", o.Location)
@@ -112,12 +128,11 @@ func HasUnits(h box.HostConfig, r box.Request) (bool, error) {
 // checkWorkspace refuses a workspace unit the place maker cannot make. A
 // workspace unit always mounts the project read-write, so only a state
 // directory, which a place has none of, and any other project mount are refused.
+// A build is no refusal: Resolve gives its tag as the image, and Open makes it.
 func checkWorkspace(w box.Settings) error {
 	switch {
 	case w.Image == "":
 		return fmt.Errorf("box: the workspace unit has no image")
-	case w.Build != nil:
-		return fmt.Errorf("box: the workspace unit's build: the place maker runs an image it is given, not one it builds")
 	case len(w.Secrets) > 0:
 		return fmt.Errorf("box: the workspace unit's secrets: a place is given none")
 	case len(w.Command) > 0:
@@ -202,4 +217,195 @@ func parseMemory(s string) (int64, error) {
 		return 0, fmt.Errorf("memory %q: too large", s)
 	}
 	return n << shift, nil
+}
+
+// Place is a box session's place, made or found again, held by this process.
+type Place struct {
+	maker   *checkout.DockerMaker
+	made    agentworkspace.Made
+	found   bool
+	project string
+}
+
+// Made is the place as the maker made it.
+func (p *Place) Made() agentworkspace.Made { return p.made }
+
+// Found is whether the place is a persistent one found running, not made now.
+func (p *Place) Found() bool { return p.found }
+
+// Open makes the session's place, or finds a persistent one still running. It
+// plans o, makes the workspace unit's image ready, refuses a location at or
+// above home, sweeps the places left behind (said, not returned as an error)
+// and then finds or makes the place. Progress is said through o.Say.
+func Open(ctx context.Context, o Options) (*Place, error) {
+	opts, req, err := Plan(o)
+	if err != nil {
+		return nil, err
+	}
+	say := o.Say
+	if say == nil {
+		say = func(string) {}
+	}
+	client := o.Client
+	if client == nil {
+		client = &box.Client{Runner: box.CLI{}}
+	}
+	if client.Starting == nil {
+		client.Starting = say
+	}
+	r, err := o.Host.Resolve(o.Request)
+	if err != nil {
+		return nil, fmt.Errorf("box: %w", err)
+	}
+	if err := client.PrepareImage(ctx, r.Workspace.Image, r.Workspace.Build); err != nil {
+		return nil, fmt.Errorf("box: %w", err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("box: %w", err)
+	}
+	if h, err := filepath.EvalSymlinks(home); err == nil {
+		home = h
+	}
+	if err := box.CheckMounts(box.Spec{Dir: o.Location, Binary: o.Dax}, home); err != nil {
+		return nil, err
+	}
+	m, err := checkout.NewDocker(opts)
+	if err != nil {
+		return nil, fmt.Errorf("box: place maker: %w", err)
+	}
+	swept, err := m.Sweep(ctx)
+	for _, s := range swept {
+		line := fmt.Sprintf("place %s: %s", s.ID, s.Action)
+		if s.Err != "" {
+			line += " (" + s.Err + ")"
+		}
+		say(line)
+		if s.Returned != nil {
+			say(indent(Summary(*s.Returned)))
+		}
+	}
+	if err != nil {
+		say("sweep: " + err.Error())
+	}
+	if req.Persistent {
+		made, ok, err := m.Persistent(ctx, o.Location)
+		if err != nil {
+			return nil, fmt.Errorf("box: %w", err)
+		}
+		if ok {
+			say(fmt.Sprintf("place %s found running (persistent); it keeps the image, mode and network it was made with: /return or /abandon it to take a changed config", made.ID))
+			return &Place{maker: m, made: made, found: true, project: o.Project}, nil
+		}
+	}
+	made, err := m.Make(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("box: make place: %w", err)
+	}
+	say(fmt.Sprintf("place %s made over %s (%s, %s, network %s)", made.ID, o.Location, req.Mode, req.Runtime, networkMode(req.Network)))
+	for _, n := range made.Notes {
+		say(n)
+	}
+	return &Place{maker: m, made: made, project: o.Project}, nil
+}
+
+// networkMode is a place network's mode, "" when it names none.
+func networkMode(n *agentworkspace.PlaceNetwork) string {
+	if n == nil {
+		return ""
+	}
+	return n.Mode
+}
+
+// indent puts two spaces before each line of s.
+func indent(s string) string {
+	return "  " + strings.ReplaceAll(s, "\n", "\n  ")
+}
+
+// Argv is the docker command line that runs the offering's execute in the
+// place's live container, interactive, from its workdir: what a session's
+// tools reach the place through.
+func (p *Place) Argv(ctx context.Context) ([]string, error) {
+	argv, err := offerArgs(p.made, p.project)
+	if err != nil {
+		return nil, err
+	}
+	return p.maker.ExecArgv(ctx, p.made.ID, checkout.ExecRequest{Interactive: true, Argv: argv})
+}
+
+// offerArgs is the command the place runs: the offering's execute for the
+// place's descriptor and statement. --host is given only for a descriptor with
+// a host, and --project only for a project name.
+func offerArgs(made agentworkspace.Made, project string) ([]string, error) {
+	place, err := json.Marshal(made.Place)
+	if err != nil {
+		return nil, fmt.Errorf("box: the place statement: %w", err)
+	}
+	d := made.Descriptor
+	args := []string{OfferPath, "execute", "--root", d.Root, "--kind", d.Kind, "--ref", d.Ref, "--instance", d.Instance}
+	if d.Host != "" {
+		args = append(args, "--host", d.Host)
+	}
+	if project != "" {
+		args = append(args, "--project", project)
+	}
+	return append(args, "--place-json", string(place), "--observe"), nil
+}
+
+// Return brings the place's work back to its location.
+func (p *Place) Return(ctx context.Context) (agentworkspace.Returned, error) {
+	return p.maker.Return(ctx, p.made.ID)
+}
+
+// Abandon ends the place and brings back what its return can.
+func (p *Place) Abandon(ctx context.Context) (agentworkspace.Returned, error) {
+	return p.maker.Abandon(ctx, p.made.ID)
+}
+
+// Fetch brings files from outside into the place, as the maker does for req.
+func (p *Place) Fetch(ctx context.Context, req agentworkspace.FetchRequest) (agentworkspace.FetchResult, error) {
+	return p.maker.Fetch(ctx, p.made.ID, req)
+}
+
+// Summary is what a return or abandon carried back, a few plain lines: each
+// repository's landing or failure, the discards, the lost worktrees, the
+// review items and the notes. "nothing to return" when there is none.
+func Summary(r agentworkspace.Returned) string {
+	var lines []string
+	for _, rp := range r.Repos {
+		var line string
+		if rp.Err == "" {
+			head := rp.Head
+			if len(head) > 12 {
+				head = head[:12]
+			}
+			line = fmt.Sprintf("%s: landed on %s at %s (%d commits)", rp.Path, rp.Branch, head, rp.Commits)
+		} else {
+			line = fmt.Sprintf("%s: not landed: %s", rp.Path, rp.Err)
+			if rp.Retryable {
+				line += " (retryable)"
+			}
+		}
+		if rp.Bundle != "" {
+			line += " bundle kept at " + rp.Bundle
+		}
+		if rp.Clone != "" {
+			line += " clone kept at " + rp.Clone
+		}
+		lines = append(lines, line)
+	}
+	if r.Discards.Total > 0 {
+		lines = append(lines, fmt.Sprintf("discarded %d files outside the repositories (%d bytes)", r.Discards.Total, r.Discards.Bytes))
+	}
+	if len(r.LostWorktrees) > 0 {
+		lines = append(lines, "lost worktrees: "+strings.Join(r.LostWorktrees, ", "))
+	}
+	for _, item := range r.Review {
+		lines = append(lines, fmt.Sprintf("review: %s: %s", item.Path, item.Reason))
+	}
+	lines = append(lines, r.Notes...)
+	if len(lines) == 0 {
+		return "nothing to return"
+	}
+	return strings.Join(lines, "\n")
 }
