@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.77 - 2026-12-15
 
 - Dependencies: workspace-mcp v0.0.2 (the place statement, the maker offering, and the `background` tool's close no longer races a start), agentworkspace v0.0.16 with mcpworkspace and tunnel (the place types, `Maker`, `checkout`, `container`, `ecosystem`; an rw return fast-forwards the branch it started on), agentsession v0.0.46 (the env entry's `place`), agenttool v0.0.38 with mcpclient and mcpserver (a completed task keeps its work's error), agentredact v0.0.8.
 - Changed: a local box whose profile has no MCP units runs in a place
