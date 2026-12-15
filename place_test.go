@@ -77,29 +77,84 @@ func TestEndPlace(t *testing.T) {
 	}
 }
 
+// placeP2 is the place a make answers with, persistent or not, with no network
+// beyond none.
+func placeP2(persistent bool) agentworkspace.Made {
+	return agentworkspace.Made{ID: "p2", Persistent: persistent, Place: agentworkspace.Place{Network: &agentworkspace.Network{Mode: agentworkspace.NetworkNone}}}
+}
+
 // startPlace sweeps first, says what the sweep did, then makes the place and
-// says it, with its network.
+// says what the make did: a made place with its network (and, persistent, that
+// it outlives the session), or a found running persistent place. A box that
+// sends no found reads as made.
 func TestStartPlace(t *testing.T) {
+	const foundLine = "place p2 found running (persistent); it keeps the image, mode and network it was made with; /return or /abandon it to take a changed config"
+	const madeLine = "place p2 made (clone, network none)"
+	const persistentLine = "persistent: the place outlives this session; /return or /abandon ends it"
 	swept := answerJSON(t, []agentworkspace.Swept{{ID: "old", Action: "returned"}})
-	made := answerJSON(t, struct {
-		Made agentworkspace.Made `json:"made"`
-	}{agentworkspace.Made{ID: "p2", Place: agentworkspace.Place{Network: &agentworkspace.Network{Mode: agentworkspace.NetworkNone}}}})
-	f := &fakeBox{res: map[string]agenttool.Result{"sweep": swept, "make": made}}
-	var out bytes.Buffer
-	placed, err := startPlace(context.Background(), boxplace.NewLifecycle(f), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: config.BoxLifetimeSession}, &out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if placed.ID != "p2" {
-		t.Errorf("made place %q, want p2", placed.ID)
-	}
-	if want := []string{"sweep", "make"}; !slices.Equal(f.tools, want) {
-		t.Errorf("lifecycle tools called %v, want %v", f.tools, want)
-	}
-	for _, want := range []string{"place old: returned", "place p2 made (clone, network none)"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("output %q, want it to have %q", out.String(), want)
-		}
+	for _, c := range []struct {
+		name     string
+		lifetime string
+		answer   map[string]any // the make's answer
+		want     []string       // in the output
+		notWant  []string       // not in the output
+	}{
+		{
+			name:     "a session place is made, with no persistent line",
+			lifetime: config.BoxLifetimeSession,
+			answer:   map[string]any{"made": placeP2(false)},
+			want:     []string{madeLine},
+			notWant:  []string{foundLine, persistentLine},
+		},
+		{
+			name:     "a persistent place the box does not say it found is made",
+			lifetime: config.BoxLifetimePersistent,
+			answer:   map[string]any{"made": placeP2(true)},
+			want:     []string{madeLine, persistentLine},
+			notWant:  []string{foundLine},
+		},
+		{
+			name:     "found false is made",
+			lifetime: config.BoxLifetimePersistent,
+			answer:   map[string]any{"made": placeP2(true), "found": false},
+			want:     []string{madeLine, persistentLine},
+			notWant:  []string{foundLine},
+		},
+		{
+			name:     "found true says the place was found running, not made",
+			lifetime: config.BoxLifetimePersistent,
+			answer:   map[string]any{"made": placeP2(true), "found": true},
+			want:     []string{foundLine},
+			notWant:  []string{madeLine, persistentLine},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeBox{res: map[string]agenttool.Result{"sweep": swept, "make": answerJSON(t, c.answer)}}
+			var out bytes.Buffer
+			placed, err := startPlace(context.Background(), boxplace.NewLifecycle(f), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: c.lifetime}, &out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if placed.ID != "p2" {
+				t.Errorf("made place %q, want p2", placed.ID)
+			}
+			if want := []string{"sweep", "make"}; !slices.Equal(f.tools, want) {
+				t.Errorf("lifecycle tools called %v, want %v", f.tools, want)
+			}
+			if want := "place old: returned"; !strings.Contains(out.String(), want) {
+				t.Errorf("output %q, want it to have %q", out.String(), want)
+			}
+			for _, want := range c.want {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("output %q, want it to have %q", out.String(), want)
+				}
+			}
+			for _, notWant := range c.notWant {
+				if strings.Contains(out.String(), notWant) {
+					t.Errorf("output %q, want it not to have %q", out.String(), notWant)
+				}
+			}
+		})
 	}
 }
 

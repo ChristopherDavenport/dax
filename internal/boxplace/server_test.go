@@ -235,7 +235,7 @@ func TestTheLifecycleClientDrivesABoxServer(t *testing.T) {
 	if _, err := l.Sweep(ctx); err != nil {
 		t.Fatalf("Sweep: %v", err)
 	}
-	made, err := l.Make(ctx, agentworkspace.ModeClone, false)
+	made, _, err := l.Make(ctx, agentworkspace.ModeClone, false)
 	if err != nil {
 		t.Fatalf("Make: %v", err)
 	}

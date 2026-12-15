@@ -5,6 +5,10 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: dax again says when `--box` found a running persistent place, once the box answers `found` (workspace-mcp's next release).
+
 ## v0.0.78 - 2026-12-15
 
 - Dependencies: workspace-mcp v0.0.4 (package `box`, a made place as one MCP server; its relay at the box's read limit).

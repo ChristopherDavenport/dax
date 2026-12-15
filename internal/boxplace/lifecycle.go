@@ -56,17 +56,20 @@ func (l *Lifecycle) Sweep(ctx context.Context) ([]agentworkspace.Swept, error) {
 }
 
 // Make makes the session's place in mode, persistent or not, when the box
-// server allows them. On an error, the place the make left behind, if any, comes
-// back beside it.
-func (l *Lifecycle) Make(ctx context.Context, mode agentworkspace.MakeMode, persistent bool) (agentworkspace.Made, error) {
+// server allows them. found reports whether the box took the location's running
+// persistent place rather than making one; a box that does not say reads as
+// made. On an error, the place the make left behind, if any, comes back beside
+// it.
+func (l *Lifecycle) Make(ctx context.Context, mode agentworkspace.MakeMode, persistent bool) (agentworkspace.Made, bool, error) {
 	var ans struct {
-		Made agentworkspace.Made `json:"made"`
+		Made  agentworkspace.Made `json:"made"`
+		Found bool                `json:"found"`
 	}
 	var partial agentworkspace.Made
 	if err := l.call(ctx, toolMake, makeArgs{Mode: mode, Persistent: persistent}, &ans, &partial); err != nil {
-		return partial, err
+		return partial, false, err
 	}
-	return ans.Made, nil
+	return ans.Made, ans.Found, nil
 }
 
 // Return brings the session's place's work back to its location. The call is

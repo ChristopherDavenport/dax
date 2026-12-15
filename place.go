@@ -157,23 +157,25 @@ func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSetting
 	if err != nil {
 		say("sweep: " + err.Error())
 	}
-	made, err := lc.Make(ctx, workspace.MakeMode(s.Mode), s.Lifetime == config.BoxLifetimePersistent)
+	made, found, err := lc.Make(ctx, workspace.MakeMode(s.Mode), s.Lifetime == config.BoxLifetimePersistent)
 	if err != nil {
 		return workspace.Made{}, fmt.Errorf("make place: %w", err)
 	}
-	network := ""
-	if made.Place.Network != nil {
-		network = string(made.Place.Network.Mode)
-	}
-	mode := s.Mode
-	if mode == "" {
-		mode = config.BoxModeClone
-	}
-	say(fmt.Sprintf("place %s made (%s, network %s)", made.ID, mode, network))
-	if made.Persistent {
-		// The box's make takes a running persistent place when there is
-		// one, and does not say which it did.
-		say("persistent: a place found running keeps the image, mode and network it was made with; /return or /abandon it to take a changed config")
+	if found {
+		say(fmt.Sprintf("place %s found running (persistent); it keeps the image, mode and network it was made with; /return or /abandon it to take a changed config", made.ID))
+	} else {
+		network := ""
+		if made.Place.Network != nil {
+			network = string(made.Place.Network.Mode)
+		}
+		mode := s.Mode
+		if mode == "" {
+			mode = config.BoxModeClone
+		}
+		say(fmt.Sprintf("place %s made (%s, network %s)", made.ID, mode, network))
+		if made.Persistent {
+			say("persistent: the place outlives this session; /return or /abandon ends it")
+		}
 	}
 	for _, n := range made.Notes {
 		say(n)
