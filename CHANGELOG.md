@@ -40,6 +40,15 @@ versions may break flags and the config file.
   decide, and a statement that is not valid claims nothing for its unit.
   The git guard still comes from the envelope. An older box host's
   envelope decides as before.
+- Added: `box.mode` (`clone`, the default, or `rw`) and `box.lifetime`
+  (`session`, the default, or `persistent`), for a local box host: how the
+  project is given to the box, and how long the box's place lasts. The
+  place maker reads them in a following change; a project's file may not
+  set them.
+- Added: a hidden `dax box egress`, the egress proxy a place's sidecar
+  runs, served by agentworkspace's `container.ProxyMain` with the
+  arguments it reads (`--listen`, `--rules`, `--check`). `dax box proxy`
+  is unchanged.
 - Added: tasks work over the executor wire on stdio connections (a box,
   and a command given as `--executor`): a `background` call served by
   `dax execute` becomes an MCP task, so it starts, lists, cancels and

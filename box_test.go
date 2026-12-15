@@ -152,6 +152,7 @@ func TestBoxCommand(t *testing.T) {
 		{name: "up --profile the box host does not have", args: []string{"up", "--profile", "big"}, err: `profile "big"`},
 		{name: "up --config that is not there", args: []string{"up", "--config", "/nonexistent/box-host.json"}, err: "box host config"},
 		{name: "proxy takes no name", args: []string{"proxy", "x"}, err: "unexpected argument"},
+		{name: "egress with no arguments asks for its rules", args: []string{"egress"}, err: "--rules is required"},
 		{name: "no verb", args: nil, out: "dax box [command]"},
 		{name: "another verb", args: []string{"rm"}, err: `unknown command "rm" for "dax box"`},
 		{name: "down NAME takes no config", args: []string{"down", "--config", "/x.json", "a"}, err: "--config goes without NAME"},

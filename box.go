@@ -21,6 +21,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ChristopherDavenport/agentworkspace/container"
 	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/tool"
@@ -215,7 +216,7 @@ func newBoxCmd(p program, d boxDeps) *cobra.Command {
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(newBoxServeCmd(p, d), newBoxStatusCmd(d), newBoxDownCmd(d), newBoxPullCmd(d),
-		newBoxUpCmd(p, d), newBoxLsCmd(d), newBoxProxyCmd(p))
+		newBoxUpCmd(p, d), newBoxLsCmd(d), newBoxProxyCmd(p), newBoxEgressCmd())
 	return cmd
 }
 
@@ -890,6 +891,22 @@ func newBoxProxyCmd(p program) *cobra.Command {
 		flagOf(&check, "check", "", "ask the proxy at this address whether it is up, and exit"),
 	})
 	return cmd
+}
+
+// newBoxEgressCmd is dax box egress, the hidden subcommand a place's
+// sidecar runs: the egress proxy agentworkspace's container package
+// serves, with the arguments it reads (--listen, --rules, --check). Its
+// flags are not parsed here, so they are that package's to define.
+func newBoxEgressCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:                "egress",
+		Short:              "the egress proxy a place's sidecar runs",
+		Hidden:             true,
+		DisableFlagParsing: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return container.ProxyMain(cmd.Context(), args, cmd.ErrOrStderr())
+		},
+	}
 }
 
 // printStatus writes st as dax box status shows it.
