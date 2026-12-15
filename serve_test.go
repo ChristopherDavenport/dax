@@ -210,7 +210,8 @@ func TestASlashCommandRunsAgainstTheServedSession(t *testing.T) {
 	s := startServeWith(t, &steps{}, policy.Rules{}, func(o *agent.Options) { o.SubagentModel = "echo" })
 	r := s.attach()
 	r.type_("/model other-model\r")
-	r.waitOutput("[model other-model from the next request]")
+	// No leading "[": the renderer sends only changed cells.
+	r.waitOutput("model other-model from the next request]")
 	if got := s.rig.sess.Agent().Config().ModelName; got != "other-model" {
 		t.Errorf("the served session's model is %q, want other-model", got)
 	}
