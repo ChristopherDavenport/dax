@@ -1,0 +1,257 @@
+package boxplace
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ChristopherDavenport/agenttool"
+	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/maker"
+)
+
+// The lifecycle client is a box's client over any Caller, and a connected
+// executor is one.
+var _ Caller = (*connect.Remote)(nil)
+
+// fakeCaller answers every call with res and err, and records the call and the
+// context it was made with. The context's state is read while the call is in
+// flight: the lifecycle client cancels its own timeout once the call returns.
+type fakeCaller struct {
+	res  agenttool.Result
+	err  error
+	call connect.Call
+	ctx  context.Context
+
+	ctxErr      error
+	deadline    time.Time
+	hasDeadline bool
+}
+
+func (f *fakeCaller) Call(ctx context.Context, c connect.Call) (agenttool.Result, error) {
+	f.ctx, f.call = ctx, c
+	f.ctxErr = ctx.Err()
+	f.deadline, f.hasDeadline = ctx.Deadline()
+	return f.res, f.err
+}
+
+// fakeTask is a task answer. The lifecycle client only checks that one is there.
+type fakeTask struct{ agenttool.Task }
+
+// recordedFailure is the failure record a box's error result carries, in
+// maker's namespace, with the partial result beside the error.
+type recordedFailure struct {
+	Partial json.RawMessage `json:"partial,omitempty"`
+}
+
+func (recordedFailure) RecordNS() string { return maker.RecordNS }
+
+// answer is the text result of v as JSON, the way the box answers.
+func answer(t *testing.T, v any) agenttool.Result {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return agenttool.Text(string(b))
+}
+
+// failedWith is an error result whose record carries partial.
+func failedWith(t *testing.T, partial any) agenttool.Result {
+	t.Helper()
+	b, err := json.Marshal(partial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := agenttool.Text("the tool failed")
+	res.Details = recordedFailure{Partial: b}
+	return res
+}
+
+// expectInline fails the test when the call's context carries a task store:
+// the lifecycle client runs its calls inline.
+func expectInline(t *testing.T, f *fakeCaller) {
+	t.Helper()
+	if _, ok := agenttool.TasksFrom(f.ctx); ok {
+		t.Error("the call's context carries a task store; a lifecycle call must run inline")
+	}
+}
+
+func TestLifecycleMake(t *testing.T) {
+	made := agentworkspace.Made{ID: "place-1", Workdir: "/work", Persistent: true}
+	for _, tc := range []struct {
+		name     string
+		mode     agentworkspace.MakeMode
+		persist  bool
+		res      agenttool.Result
+		err      error
+		wantArgs string
+		want     agentworkspace.Made
+		wantErr  string
+	}{
+		{
+			name:     "the answer's made",
+			mode:     agentworkspace.ModeRW,
+			persist:  true,
+			res:      answer(t, map[string]any{"made": made}),
+			wantArgs: fmt.Sprintf(`{"mode":%q,"persistent":true}`, agentworkspace.ModeRW),
+			want:     made,
+		},
+		{
+			name:     "the defaults are not sent",
+			res:      answer(t, map[string]any{"made": made}),
+			wantArgs: `{}`,
+			want:     made,
+		},
+		{
+			name:    "a failure's partial is the place it left behind",
+			res:     failedWith(t, made),
+			err:     errors.New("docker run failed"),
+			want:    made,
+			wantErr: "docker run failed",
+		},
+		{
+			name:    "a failure with no record has no partial",
+			res:     agenttool.Text("make refused"),
+			err:     errors.New("make refused"),
+			wantErr: "make refused",
+		},
+		{
+			name:    "a task answer is an error",
+			res:     agenttool.Result{Task: fakeTask{}},
+			wantErr: "ran as a task",
+		},
+		{
+			name:    "an answer that is not the result",
+			res:     agenttool.Text("not json"),
+			wantErr: "is not its result",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeCaller{res: tc.res, err: tc.err}
+			got, err := NewLifecycle(f).Make(context.Background(), tc.mode, tc.persist)
+			expectInline(t, f)
+			if f.call.Tool != "make" {
+				t.Errorf("tool = %q, want make", f.call.Tool)
+			}
+			if tc.wantArgs != "" && string(f.call.Args) != tc.wantArgs {
+				t.Errorf("args = %s, want %s", f.call.Args, tc.wantArgs)
+			}
+			checkErr(t, err, tc.wantErr)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("Make = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLifecycleReturnAndAbandon(t *testing.T) {
+	back := agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: "app", Branch: "workspace/x/main", Head: "abc", Commits: 2}}}
+	for _, tc := range []struct {
+		name    string
+		end     func(*Lifecycle, context.Context) (agentworkspace.Returned, error)
+		tool    string
+		res     agenttool.Result
+		err     error
+		want    agentworkspace.Returned
+		wantErr string
+	}{
+		{
+			name: "return's answer",
+			end:  (*Lifecycle).Return,
+			tool: "return",
+			res:  answer(t, back),
+			want: back,
+		},
+		{
+			name: "abandon's answer",
+			end:  (*Lifecycle).Abandon,
+			tool: "abandon",
+			res:  answer(t, back),
+			want: back,
+		},
+		{
+			name:    "return's partial beside its error",
+			end:     (*Lifecycle).Return,
+			tool:    "return",
+			res:     failedWith(t, agentworkspace.Returned{Notes: []string{"kept"}}),
+			err:     errors.New("app not landed"),
+			want:    agentworkspace.Returned{Notes: []string{"kept"}},
+			wantErr: "app not landed",
+		},
+		{
+			name:    "return as a task is an error",
+			end:     (*Lifecycle).Return,
+			tool:    "return",
+			res:     agenttool.Result{Task: fakeTask{}},
+			wantErr: "ran as a task",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeCaller{res: tc.res, err: tc.err}
+			got, err := tc.end(NewLifecycle(f), context.Background())
+			expectInline(t, f)
+			if f.call.Tool != tc.tool {
+				t.Errorf("tool = %q, want %q", f.call.Tool, tc.tool)
+			}
+			checkErr(t, err, tc.wantErr)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("result = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestEndIsNotCutByTheCallersCancel: a return the harness calls with its turn
+// cancelled still runs, under the return timeout.
+func TestEndIsNotCutByTheCallersCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f := &fakeCaller{res: answer(t, agentworkspace.Returned{})}
+	if _, err := NewLifecycle(f).Return(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.ctxErr != nil {
+		t.Errorf("the call's context was done (%v); the caller's cancel reached the return", f.ctxErr)
+	}
+	if !f.hasDeadline {
+		t.Fatal("the return has no deadline")
+	}
+	if left := time.Until(f.deadline); left > ReturnTimeout || left < ReturnTimeout-time.Minute {
+		t.Errorf("the return's deadline is %v away, want about %v", left, ReturnTimeout)
+	}
+}
+
+func TestLifecycleSweep(t *testing.T) {
+	swept := []agentworkspace.Swept{{ID: "place-0"}}
+	f := &fakeCaller{res: answer(t, swept)}
+	got, err := NewLifecycle(f).Sweep(context.Background())
+	expectInline(t, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.call.Tool != "sweep" {
+		t.Errorf("tool = %q, want sweep", f.call.Tool)
+	}
+	if len(got) != 1 || got[0].ID != "place-0" {
+		t.Errorf("Sweep = %+v, want the place-0 swept", got)
+	}
+}
+
+// checkErr fails the test unless err is nil when want is "", and otherwise an
+// error whose text contains want.
+func checkErr(t *testing.T, err error, want string) {
+	t.Helper()
+	switch {
+	case want == "" && err != nil:
+		t.Fatalf("unexpected error: %v", err)
+	case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
+		t.Fatalf("error = %v, want one containing %q", err, want)
+	}
+}

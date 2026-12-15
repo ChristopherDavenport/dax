@@ -238,41 +238,10 @@ func (p *Place) Found() bool { return p.found }
 // above home, sweeps the places left behind (said, not returned as an error)
 // and then finds or makes the place. Progress is said through o.Say.
 func Open(ctx context.Context, o Options) (*Place, error) {
-	opts, req, err := Plan(o)
+	say := sayOf(o)
+	m, req, err := prepare(ctx, o, say)
 	if err != nil {
 		return nil, err
-	}
-	say := o.Say
-	if say == nil {
-		say = func(string) {}
-	}
-	client := o.Client
-	if client == nil {
-		client = &box.Client{Runner: box.CLI{}}
-	}
-	if client.Starting == nil {
-		client.Starting = say
-	}
-	r, err := o.Host.Resolve(o.Request)
-	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
-	}
-	if err := client.PrepareImage(ctx, r.Workspace.Image, r.Workspace.Build); err != nil {
-		return nil, fmt.Errorf("box: %w", err)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
-	}
-	if h, err := filepath.EvalSymlinks(home); err == nil {
-		home = h
-	}
-	if err := box.CheckMounts(box.Spec{Dir: o.Location, Binary: o.Dax}, home); err != nil {
-		return nil, err
-	}
-	m, err := checkout.NewDocker(opts)
-	if err != nil {
-		return nil, fmt.Errorf("box: place maker: %w", err)
 	}
 	swept, err := m.Sweep(ctx)
 	for _, s := range swept {
@@ -309,6 +278,54 @@ func Open(ctx context.Context, o Options) (*Place, error) {
 	return &Place{maker: m, made: made, project: o.Project}, nil
 }
 
+// prepare is what a session's place is made or found over, before any place is
+// swept, found or made: o planned, the workspace unit's image made ready (its
+// progress said through say), the location checked against the home directory
+// and the mounts, and the place maker over it. Open and NewServer both run it.
+func prepare(ctx context.Context, o Options, say func(string)) (*checkout.DockerMaker, agentworkspace.MakeRequest, error) {
+	opts, req, err := Plan(o)
+	if err != nil {
+		return nil, agentworkspace.MakeRequest{}, err
+	}
+	client := o.Client
+	if client == nil {
+		client = &box.Client{Runner: box.CLI{}}
+	}
+	if client.Starting == nil {
+		client.Starting = say
+	}
+	r, err := o.Host.Resolve(o.Request)
+	if err != nil {
+		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
+	}
+	if err := client.PrepareImage(ctx, r.Workspace.Image, r.Workspace.Build); err != nil {
+		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
+	}
+	if h, err := filepath.EvalSymlinks(home); err == nil {
+		home = h
+	}
+	if err := box.CheckMounts(box.Spec{Dir: o.Location, Binary: o.Dax}, home); err != nil {
+		return nil, agentworkspace.MakeRequest{}, err
+	}
+	m, err := checkout.NewDocker(opts)
+	if err != nil {
+		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: place maker: %w", err)
+	}
+	return m, req, nil
+}
+
+// sayOf is o.Say, or a function that says nothing when it is nil.
+func sayOf(o Options) func(string) {
+	if o.Say == nil {
+		return func(string) {}
+	}
+	return o.Say
+}
+
 // networkMode is a place network's mode, "" when it names none.
 func networkMode(n *agentworkspace.PlaceNetwork) string {
 	if n == nil {
@@ -341,6 +358,19 @@ func offerArgs(made agentworkspace.Made, project string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("box: the place statement: %w", err)
 	}
+	return append(execArgs(made, project), "--place-json", string(place), "--observe"), nil
+}
+
+// serverOfferArgs is the command the box server runs the place's offering by:
+// offerArgs without --place-json, because the box serves the made part of the
+// statement itself. It cannot fail: nothing in it is marshalled.
+func serverOfferArgs(made agentworkspace.Made, project string) []string {
+	return append(execArgs(made, project), "--observe")
+}
+
+// execArgs is the offering's execute for the place's descriptor, with --host
+// only for a descriptor with a host and --project only for a project name.
+func execArgs(made agentworkspace.Made, project string) []string {
 	d := made.Descriptor
 	args := []string{OfferPath, "execute", "--root", d.Root, "--kind", d.Kind, "--ref", d.Ref, "--instance", d.Instance}
 	if d.Host != "" {
@@ -349,7 +379,7 @@ func offerArgs(made agentworkspace.Made, project string) ([]string, error) {
 	if project != "" {
 		args = append(args, "--project", project)
 	}
-	return append(args, "--place-json", string(place), "--observe"), nil
+	return args
 }
 
 // Return brings the place's work back to its location.

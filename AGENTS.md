@@ -211,5 +211,5 @@ an `Unreleased` changelog line:
   `internal/cmdline`'s `Split`. `internal/authn` and `internal/acp` are
   standard library only, and `internal/box` is too but for
   agentworkspace's root (the place statement's types), its `mcpworkspace/wire` and agentredact's `secrets`, so
-  it can move to agentworkspace. `internal/boxplace` may import agentworkspace's `checkout`, `container` and `ecosystem`, `internal/box` and `extension` (its `BoxFetcher`), and `internal/box` never imports it. Bearer tokens are `internal/authn`'s:
+  it can move to agentworkspace. `internal/boxplace` may import agentworkspace's root, `checkout`, `container` and `ecosystem`, `agenttool`, workspace-mcp's `box`, `connect`, `maker`, `tools` and `toolset` (the box server and its lifecycle client), `internal/box` and `extension` (its `BoxFetcher`), and `internal/box` never imports it. Bearer tokens are `internal/authn`'s:
   no dax code uses a library's `BearerTokens` or `WithBearerToken`.
