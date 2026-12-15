@@ -246,25 +246,6 @@ type Options struct {
 	// ask rule for them does not ask. Empty or config.ConfineOff, and
 	// any value without a box host's envelope, claims nothing.
 	BoxConfine string
-	// Place is the made place statement of the place Executor runs in,
-	// when the program made that place itself (dax's place maker, an
-	// agentworkspace maker), in place of the box host's answer. It is
-	// checked as the box host's made part is (place.Statement), and a
-	// refused one is left out with a warning, the box's answer then
-	// not used either. The executor's own statement still adds only its
-	// toolchains and ecosystems. It requires Executor: New refuses it
-	// without one. Nil takes the box host's answer, as before.
-	//
-	// Interim: once a box is a workspace served as one offering, its
-	// statement comes with it, and this goes.
-	Place *workspace.Place
-	// BoxFetcher fetches packages into the place the program made (Place):
-	// box_fetch is offered only with one, and runs through it. Nil: none.
-	// The fetcher is the place's own (boxplace's Place.Fetcher), which
-	// checks each fetch against the place's ecosystems.
-	//
-	// Interim: a box workspace will offer fetch among its own tools, and this goes then.
-	BoxFetcher extension.BoxFetcher
 	// Store records the session: a store the caller opened, which it
 	// closes after the session; a remote one (agentsession RFC 0003)
 	// fits here as a local one does. Nil opens the content-addressed
@@ -988,9 +969,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	}
 	base := o
 	ws, ownWS := o.Workspace, false
-	if o.Place != nil && o.Executor == nil {
-		return nil, errors.New("a place statement with no executor: the place is the one the executor runs in")
-	}
 	if o.Executor != nil {
 		if ws != nil {
 			return nil, errors.New("both an executor and a workspace: the executor's tools act in its own")
@@ -1098,7 +1076,11 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		s.x = x
 	}
-	a, err := buildFrom(ctx, o.Extensions, te, s.x, o.Executor != nil)
+	var hide []string
+	if o.Executor != nil {
+		hide = o.Executor.hide
+	}
+	a, err := buildFrom(ctx, o.Extensions, te, s.x, o.Executor != nil, hide)
 	if err != nil {
 		return nil, err
 	}

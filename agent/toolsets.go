@@ -17,22 +17,20 @@ import (
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
-// setID is the ID of the tool set an extension's tools are. dax-coding's
-// is the standard set's ID, since its tools are the standard tools; any
-// other extension's is "dax/" and its name.
-func setID(ext string) string {
-	if ext == codingExtension {
-		return toolset.StandardID
+// setID is the ID of the tool set an extension's tools are: the one its
+// Set names, or "dax/" and its name when it names none.
+func setID(e extension.Extension) string {
+	if e.Set.ID != "" {
+		return e.Set.ID
 	}
-	return "dax/" + ext
+	return "dax/" + e.Name
 }
 
 // setVersionOf is the version of the tool set an extension's tools are:
-// the standard set's for dax-coding, whose revision workspace-mcp names,
-// and "1" for every other extension's set.
-func setVersionOf(ext string) string {
-	if ext == codingExtension {
-		return toolset.StandardVersion
+// the one its Set names, and "1" when it names none.
+func setVersionOf(e extension.Extension) string {
+	if e.Set.Version != "" {
+		return e.Set.Version
 	}
 	return "1"
 }
@@ -60,16 +58,23 @@ func inProcess(exts []extension.Extension, ws workspace.Workspace, maxRead int64
 }
 
 // distinctNames is an error naming the first extension in list whose
-// name an earlier one has. A set is named for its extension, so two
-// extensions of one name would be two sets of one ID, which an offering
-// may not name twice.
+// name an earlier one has, or whose tool set an earlier one has. A set
+// is named for its extension unless the extension names one, so two
+// extensions of one name, or two naming one set, would be two sets of one
+// ID, which an offering may not name twice.
 func distinctNames(list []extension.Extension) error {
 	seen := map[string]bool{}
+	sets := map[string]bool{}
 	for _, e := range list {
 		if seen[e.Name] {
 			return fmt.Errorf("two extensions named %s", e.Name)
 		}
 		seen[e.Name] = true
+		id := setID(e)
+		if sets[id] {
+			return fmt.Errorf("two extensions name the tool set %s", id)
+		}
+		sets[id] = true
 	}
 	return nil
 }
@@ -113,9 +118,15 @@ func toolSets(exts func(maxRead int64) ([]extension.Extension, error), t session
 // gives them: the session's files and hooks, and env's workspace, read
 // limit and served and task settings.
 func setOf(e extension.Extension, t sessionTools, env toolset.Env) toolset.Set {
+	files := t.files
+	if files == nil {
+		// No session files (ServedSets with nil): the set's tools act over
+		// the environment's own workspace, as a served session's do.
+		files = tool.NewFiles(env.Workspace)
+	}
 	te := extension.ToolEnv{
 		Workspace:    env.Workspace,
-		Files:        t.files,
+		Files:        files,
 		MaxReadBytes: env.MaxReadBytes,
 		Served:       env.Served,
 		NoTasks:      env.NoTasks,
@@ -123,8 +134,8 @@ func setOf(e extension.Extension, t sessionTools, env toolset.Env) toolset.Set {
 		InMotion:     t.inMotion,
 	}
 	return toolset.Set{
-		ID:       setID(e.Name),
-		Version:  setVersionOf(e.Name),
+		ID:       setID(e),
+		Version:  setVersionOf(e),
 		Tools:    e.Tools(te),
 		ReadOnly: slices.Clone(e.ReadOnly),
 	}
@@ -136,6 +147,12 @@ func setOf(e extension.Extension, t sessionTools, env toolset.Env) toolset.Set {
 // writes share one lock. The served sets have no hooks to the session
 // (toolSets), and the caller serves them with Served set. It is exported
 // for package dax's execute (execute.go), which serves them.
+//
+// With files nil, each set's Files is built over the workspace its
+// environment gives it. That is for the box's relay (workspace-mcp's box
+// server), which builds the sets over its own throwaway workspace only to
+// read their definitions, and the place's offering then serves them over
+// the place's workspace.
 func ServedSets(exts func(maxRead int64) ([]extension.Extension, error), files *tool.Files) ([]toolset.Builder, error) {
 	return toolSets(exts, sessionTools{files: files})
 }

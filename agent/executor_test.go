@@ -34,7 +34,7 @@ type elsewhere struct {
 
 func (x *elsewhere) Tools(context.Context) ([]connect.Tool, error) {
 	return []connect.Tool{{
-		Set:        setID(x.ext),
+		Set:        setID(extension.Extension{Name: x.ext}),
 		Definition: openresponses.NewFunctionTool("deploy", "Deploy, elsewhere.", json.RawMessage(`{"type":"object","properties":{"target":{"type":"string"}}}`)),
 		ReadOnly:   true,
 		Factual:    true,

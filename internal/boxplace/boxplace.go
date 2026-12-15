@@ -1,13 +1,13 @@
-// Package boxplace wires dax's box config to agentworkspace's checkout maker:
-// a box session's place is made, found, entered and returned through it. Plan
+// Package boxplace is a box session's place through agentworkspace's checkout
+// maker, as workspace-mcp's box server (NewServer) makes it in process: Plan
 // turns the box host's config and a session's request into the maker's options
-// and the place's request; Open makes or finds the place, and a Place enters
-// it (Argv) and returns or abandons it.
+// and the place's request, prepare checks the place can be made over the
+// project, and Lifecycle is the harness's client of the box's sweep, make,
+// return and abandon tools.
 package boxplace
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -219,32 +219,14 @@ func parseMemory(s string) (int64, error) {
 	return n << shift, nil
 }
 
-// Place is a box session's place, made or found again, held by this process.
-type Place struct {
-	maker   *checkout.DockerMaker
-	made    agentworkspace.Made
-	found   bool
-	project string
-}
-
-// Made is the place as the maker made it.
-func (p *Place) Made() agentworkspace.Made { return p.made }
-
-// Found is whether the place is a persistent one found running, not made now.
-func (p *Place) Found() bool { return p.found }
-
-// Open makes the session's place, or finds a persistent one still running. It
-// plans o, makes the workspace unit's image ready, refuses a location at or
-// above home, sweeps the places left behind (said, not returned as an error)
-// and then finds or makes the place. Progress is said through o.Say.
-func Open(ctx context.Context, o Options) (*Place, error) {
+// prepare is what a session's place is made or found over, before any place is
+// swept, found or made: o planned, the workspace unit's image made ready (its
+// progress said through say), the location checked against the home directory
+// and the mounts, and the place maker over it. Open and NewServer both run it.
+func prepare(ctx context.Context, o Options, say func(string)) (*checkout.DockerMaker, agentworkspace.MakeRequest, error) {
 	opts, req, err := Plan(o)
 	if err != nil {
-		return nil, err
-	}
-	say := o.Say
-	if say == nil {
-		say = func(string) {}
+		return nil, agentworkspace.MakeRequest{}, err
 	}
 	client := o.Client
 	if client == nil {
@@ -255,92 +237,47 @@ func Open(ctx context.Context, o Options) (*Place, error) {
 	}
 	r, err := o.Host.Resolve(o.Request)
 	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
+		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
 	}
 	if err := client.PrepareImage(ctx, r.Workspace.Image, r.Workspace.Build); err != nil {
-		return nil, fmt.Errorf("box: %w", err)
+		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
+		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
 	}
 	if h, err := filepath.EvalSymlinks(home); err == nil {
 		home = h
 	}
 	if err := box.CheckMounts(box.Spec{Dir: o.Location, Binary: o.Dax}, home); err != nil {
-		return nil, err
+		return nil, agentworkspace.MakeRequest{}, err
 	}
 	m, err := checkout.NewDocker(opts)
 	if err != nil {
-		return nil, fmt.Errorf("box: place maker: %w", err)
+		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: place maker: %w", err)
 	}
-	swept, err := m.Sweep(ctx)
-	for _, s := range swept {
-		line := fmt.Sprintf("place %s: %s", s.ID, s.Action)
-		if s.Err != "" {
-			line += " (" + s.Err + ")"
-		}
-		say(line)
-		if s.Returned != nil {
-			say(indent(Summary(*s.Returned)))
-		}
-	}
-	if err != nil {
-		say("sweep: " + err.Error())
-	}
-	if req.Persistent {
-		made, ok, err := m.Persistent(ctx, o.Location)
-		if err != nil {
-			return nil, fmt.Errorf("box: %w", err)
-		}
-		if ok {
-			say(fmt.Sprintf("place %s found running (persistent); it keeps the image, mode and network it was made with: /return or /abandon it to take a changed config", made.ID))
-			return &Place{maker: m, made: made, found: true, project: o.Project}, nil
-		}
-	}
-	made, err := m.Make(ctx, req)
-	if err != nil {
-		return nil, fmt.Errorf("box: make place: %w", err)
-	}
-	say(fmt.Sprintf("place %s made over %s (%s, %s, network %s)", made.ID, o.Location, req.Mode, req.Runtime, networkMode(req.Network)))
-	for _, n := range made.Notes {
-		say(n)
-	}
-	return &Place{maker: m, made: made, project: o.Project}, nil
+	return m, req, nil
 }
 
-// networkMode is a place network's mode, "" when it names none.
-func networkMode(n *agentworkspace.PlaceNetwork) string {
-	if n == nil {
-		return ""
+// sayOf is o.Say, or a function that says nothing when it is nil.
+func sayOf(o Options) func(string) {
+	if o.Say == nil {
+		return func(string) {}
 	}
-	return n.Mode
+	return o.Say
 }
 
-// indent puts two spaces before each line of s.
-func indent(s string) string {
-	return "  " + strings.ReplaceAll(s, "\n", "\n  ")
+// serverOfferArgs is the command the box server runs the place's offering by:
+// the offering's execute for the made place's descriptor, with --observe and
+// no --place-json, because the box serves the made part of the statement
+// itself. It cannot fail: nothing in it is marshalled.
+func serverOfferArgs(made agentworkspace.Made, project string) []string {
+	return append(execArgs(made, project), "--observe")
 }
 
-// Argv is the docker command line that runs the offering's execute in the
-// place's live container, interactive, from its workdir: what a session's
-// tools reach the place through.
-func (p *Place) Argv(ctx context.Context) ([]string, error) {
-	argv, err := offerArgs(p.made, p.project)
-	if err != nil {
-		return nil, err
-	}
-	return p.maker.ExecArgv(ctx, p.made.ID, checkout.ExecRequest{Interactive: true, Argv: argv})
-}
-
-// offerArgs is the command the place runs: the offering's execute for the
-// place's descriptor and statement. --host is given only for a descriptor with
-// a host, and --project only for a project name.
-func offerArgs(made agentworkspace.Made, project string) ([]string, error) {
-	place, err := json.Marshal(made.Place)
-	if err != nil {
-		return nil, fmt.Errorf("box: the place statement: %w", err)
-	}
+// execArgs is the offering's execute for the place's descriptor, with --host
+// only for a descriptor with a host and --project only for a project name.
+func execArgs(made agentworkspace.Made, project string) []string {
 	d := made.Descriptor
 	args := []string{OfferPath, "execute", "--root", d.Root, "--kind", d.Kind, "--ref", d.Ref, "--instance", d.Instance}
 	if d.Host != "" {
@@ -349,22 +286,7 @@ func offerArgs(made agentworkspace.Made, project string) ([]string, error) {
 	if project != "" {
 		args = append(args, "--project", project)
 	}
-	return append(args, "--place-json", string(place), "--observe"), nil
-}
-
-// Return brings the place's work back to its location.
-func (p *Place) Return(ctx context.Context) (agentworkspace.Returned, error) {
-	return p.maker.Return(ctx, p.made.ID)
-}
-
-// Abandon ends the place and brings back what its return can.
-func (p *Place) Abandon(ctx context.Context) (agentworkspace.Returned, error) {
-	return p.maker.Abandon(ctx, p.made.ID)
-}
-
-// Fetch brings files from outside into the place, as the maker does for req.
-func (p *Place) Fetch(ctx context.Context, req agentworkspace.FetchRequest) (agentworkspace.FetchResult, error) {
-	return p.maker.Fetch(ctx, p.made.ID, req)
+	return args
 }
 
 // Summary is what a return or abandon carried back, a few plain lines: each

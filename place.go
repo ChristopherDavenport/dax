@@ -12,20 +12,16 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
+	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
 
+	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
-
-// placeEndTimeout bounds a return or an abandon at the session's end. It
-// runs under no deadline of the session's own, so a cancelled session still
-// gives its place this long.
-const placeEndTimeout = 10 * time.Minute
 
 // placeEnd is how a box session's place ends when the session does: "" (the
 // lifetime's way), "return" or "abandon", set by /return and /abandon.
@@ -85,29 +81,38 @@ func boxPath(s config.BoxSettings, hc box.HostConfig) (bool, error) {
 	return false, nil
 }
 
-// openBoxPlace makes or finds the place of a session started in dir, under
-// the project dir holds, as the box config s says. Its progress goes to w.
-func openBoxPlace(ctx context.Context, s config.BoxSettings, dir string, hc box.HostConfig, w io.Writer) (*boxplace.Place, error) {
+// openBox is the box server that makes a session's place in process, for a
+// session started in dir, under the project dir holds, as the box config s
+// says. Its offering is dax execute in the place, serving the sets execute
+// serves at the read limit maxRead; its progress goes to w. The server is
+// connected by the caller, which makes and returns the place through
+// boxplace.Lifecycle. It returns the project's name beside the server, which
+// is the identity the session goes by once the place is made (Adopt).
+func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, hc box.HostConfig, maxRead int64, w io.Writer) (*wsbox.Server, string, error) {
 	b, err := projectBox(dir)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	here, err := box.ProjectDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
+		return nil, "", fmt.Errorf("box: %w", err)
 	}
 	workdir, err := filepath.Rel(b.Dir, here)
 	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
+		return nil, "", fmt.Errorf("box: %w", err)
 	}
 	if workdir == ".." || strings.HasPrefix(workdir, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("box: the session's directory %s is outside its project %s", here, b.Dir)
+		return nil, "", fmt.Errorf("box: the session's directory %s is outside its project %s", here, b.Dir)
 	}
 	self, err := box.Self()
 	if err != nil {
-		return nil, fmt.Errorf("box: this dax: %w", err)
+		return nil, "", fmt.Errorf("box: this dax: %w", err)
 	}
-	return boxplace.Open(ctx, boxplace.Options{
+	sets, err := agent.ServedSets(p.servedExtensions, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("box: %w", err)
+	}
+	srv, err := boxplace.NewServer(ctx, boxplace.Options{
 		Host:       hc,
 		Request:    s.Request,
 		Mode:       workspace.MakeMode(s.Mode),
@@ -117,25 +122,79 @@ func openBoxPlace(ctx context.Context, s config.BoxSettings, dir string, hc box.
 		Dax:        self,
 		Project:    b.Name,
 		Say:        func(line string) { fmt.Fprintln(w, view.Clean(line)) },
-	})
+	}, boxplace.ServerSettings{Name: p.name, Version: p.version, Sets: sets, MaxReadBytes: maxRead})
+	if err != nil {
+		return nil, "", err
+	}
+	return srv, b.Name, nil
 }
 
-// endPlace ends a box session's place once the session has ended: returned,
-// or abandoned when /abandon asked, and what the end brought back is said
-// to w. A persistent place no command ended is left running, and said so.
-// It runs under ctx's values, not its cancellation.
-func endPlace(ctx context.Context, bp *boxplace.Place, e *placeEnd, persistent bool, w io.Writer) {
+// placeDescriptor is the descriptor of the made place, the one serverOfferArgs
+// passes dax execute for it (its kind, ref, instance, root and host), so the
+// session's identity is the one the offering it replaces served. The project
+// beside it is the ref the session goes by (Executor.Adopt), as it was
+// with --project.
+func placeDescriptor(made workspace.Made) workspace.Descriptor {
+	return made.Descriptor
+}
+
+// startPlace sweeps the places left behind through lc, then makes the
+// session's place as the box config s says, and says each step to w. A sweep
+// that fails is said and does not stop the make. It returns the made place.
+func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSettings, w io.Writer) (workspace.Made, error) {
+	say := func(line string) { fmt.Fprintln(w, view.Clean(line)) }
+	swept, err := lc.Sweep(ctx)
+	for _, sw := range swept {
+		line := fmt.Sprintf("place %s: %s", sw.ID, sw.Action)
+		if sw.Err != "" {
+			line += " (" + sw.Err + ")"
+		}
+		say(line)
+		if sw.Returned != nil {
+			say(placeIndent(boxplace.Summary(*sw.Returned)))
+		}
+	}
+	if err != nil {
+		say("sweep: " + err.Error())
+	}
+	made, err := lc.Make(ctx, workspace.MakeMode(s.Mode), s.Lifetime == config.BoxLifetimePersistent)
+	if err != nil {
+		return workspace.Made{}, fmt.Errorf("make place: %w", err)
+	}
+	network := ""
+	if made.Place.Network != nil {
+		network = string(made.Place.Network.Mode)
+	}
+	mode := s.Mode
+	if mode == "" {
+		mode = config.BoxModeClone
+	}
+	say(fmt.Sprintf("place %s made (%s, network %s)", made.ID, mode, network))
+	if made.Persistent {
+		// The box's make takes a running persistent place when there is
+		// one, and does not say which it did.
+		say("persistent: a place found running keeps the image, mode and network it was made with; /return or /abandon it to take a changed config")
+	}
+	for _, n := range made.Notes {
+		say(n)
+	}
+	return made, nil
+}
+
+// endPlace ends a box session's place once the session has ended, through
+// lc, the box's lifecycle client over the connected executor: returned, or
+// abandoned when /abandon asked, and what the end brought back is said to w.
+// A persistent place no command ended is left running, and said so. lc's
+// return and abandon are bounded and not cut by ctx's cancellation.
+func endPlace(ctx context.Context, lc *boxplace.Lifecycle, id string, e *placeEnd, persistent bool, w io.Writer) {
 	how := e.get()
-	id := bp.Made().ID
 	if how == "" && persistent {
 		fmt.Fprintf(w, "place %s left running (persistent): /return or /abandon in a session over this project ends it\n", id)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), placeEndTimeout)
-	defer cancel()
-	verb, end := "returned", bp.Return
+	verb, end := "returned", lc.Return
 	if how == "abandon" {
-		verb, end = "abandoned", bp.Abandon
+		verb, end = "abandoned", lc.Abandon
 	}
 	r, err := end(ctx)
 	if err != nil {

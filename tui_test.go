@@ -1019,7 +1019,9 @@ func TestASlashLineInTheTUIIsDaxsCommand(t *testing.T) {
 	r.type_("/nope\r")
 	r.waitOutput("submit: unknown command /nope")
 	r.type_("\x15/think on\r") // ctrl+u clears the line given back
-	r.waitOutput("[reasoning on from the next request]")
+	// No leading "[": the renderer sends only changed cells, so a "[" already
+	// in that cell is not sent again.
+	r.waitOutput("reasoning on from the next request]")
 	if n := len(r.sess.State().Transcript); n != 0 {
 		t.Fatalf("a command reached the model: %d transcript items", n)
 	}
@@ -1048,7 +1050,9 @@ func TestASlashInTheTUIListsTheCommands(t *testing.T) {
 	r.waitOutput("tab: complete, esc: close")
 	r.type_("\x1b[B\x1b[B\t")
 	r.type_("on\r")
-	r.waitOutput("[reasoning on from the next request]")
+	// No leading "[": the renderer sends only changed cells, so a "[" already
+	// in that cell is not sent again.
+	r.waitOutput("reasoning on from the next request]")
 	r.type_("/quit\r")
 	select {
 	case err := <-r.done:

@@ -1,7 +1,6 @@
 package boxplace
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -412,56 +411,6 @@ func TestSummary(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Summary(tc.r); got != tc.want {
 				t.Errorf("Summary = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-// TestOfferArgs is the command a place runs: the offering's execute with the
-// descriptor, the project and the host only when given.
-func TestOfferArgs(t *testing.T) {
-	place := agentworkspace.Place{}
-	placeJSON, err := json.Marshal(place)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := agentworkspace.Made{
-		Descriptor: agentworkspace.Descriptor{Kind: "container", Ref: "sha256:abc", Instance: "c1", Root: "/home/me/app"},
-		Place:      place,
-	}
-	withHost := base
-	withHost.Descriptor.Host = "box.example"
-	for _, tc := range []struct {
-		name    string
-		made    agentworkspace.Made
-		project string
-		want    []string
-	}{
-		{
-			name: "no host, no project",
-			made: base,
-			want: []string{OfferPath, "execute", "--root", "/home/me/app", "--kind", "container", "--ref", "sha256:abc", "--instance", "c1", "--place-json", string(placeJSON), "--observe"},
-		},
-		{
-			name:    "a project",
-			made:    base,
-			project: "app",
-			want:    []string{OfferPath, "execute", "--root", "/home/me/app", "--kind", "container", "--ref", "sha256:abc", "--instance", "c1", "--project", "app", "--place-json", string(placeJSON), "--observe"},
-		},
-		{
-			name:    "a host and a project",
-			made:    withHost,
-			project: "app",
-			want:    []string{OfferPath, "execute", "--root", "/home/me/app", "--kind", "container", "--ref", "sha256:abc", "--instance", "c1", "--host", "box.example", "--project", "app", "--place-json", string(placeJSON), "--observe"},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := offerArgs(tc.made, tc.project)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("offerArgs =\n%q\nwant\n%q", got, tc.want)
 			}
 		})
 	}

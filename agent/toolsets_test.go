@@ -2,6 +2,8 @@ package agent
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,14 +15,22 @@ import (
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
-func TestSetIDNamesCodingAsTheStandardSet(t *testing.T) {
-	for _, tc := range []struct{ ext, want string }{
-		{codingExtension, toolset.StandardID},
-		{"dax-agents", "dax/dax-agents"},
-		{"program", "dax/program"},
+// An extension's set is the one its Set names, and "dax/" and its name
+// with version "1" when it names none.
+func TestSetIDNamesTheSetAnExtensionNamesOrItsOwn(t *testing.T) {
+	for _, tc := range []struct {
+		ext                 extension.Extension
+		wantID, wantVersion string
+	}{
+		{extension.Extension{Name: "dax-coding", Set: extension.ToolSet{ID: toolset.StandardID, Version: toolset.StandardVersion}}, toolset.StandardID, toolset.StandardVersion},
+		{extension.Extension{Name: "dax-agents"}, "dax/dax-agents", "1"},
+		{extension.Extension{Name: "dax-box", Set: extension.ToolSet{ID: "workspace-mcp/fetch", Version: "1"}}, "workspace-mcp/fetch", "1"},
 	} {
-		if got := setID(tc.ext); got != tc.want {
-			t.Errorf("setID(%q) = %q, want %q", tc.ext, got, tc.want)
+		if got := setID(tc.ext); got != tc.wantID {
+			t.Errorf("setID(%s) = %q, want %q", tc.ext.Name, got, tc.wantID)
+		}
+		if got := setVersionOf(tc.ext); got != tc.wantVersion {
+			t.Errorf("setVersionOf(%s) = %q, want %q", tc.ext.Name, got, tc.wantVersion)
 		}
 	}
 }
@@ -37,7 +47,7 @@ func TestToolSetsBuildTheirToolsOverTheLibrarysEnv(t *testing.T) {
 		return nil
 	}
 	exts := []extension.Extension{
-		{Name: codingExtension, Tools: record, ReadOnly: []string{"read"}},
+		{Name: "dax-coding", Set: extension.ToolSet{ID: toolset.StandardID, Version: toolset.StandardVersion}, Tools: record, ReadOnly: []string{"read"}},
 		{Name: "dax-agents"},
 		{Name: "program", Tools: record},
 	}
@@ -139,5 +149,40 @@ func TestTwoExtensionsOfOneNameFailTheSets(t *testing.T) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// With no files, a served set's tools act over the environment's workspace:
+// the box's relay builds the sets over a throwaway one to read their
+// definitions, and the place's offering serves them over its own.
+func TestServedSetsWithNoFilesActOverTheEnvWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var got *tool.Files
+	exts := func(int64) ([]extension.Extension, error) {
+		return []extension.Extension{{Name: "program", Tools: func(te extension.ToolEnv) []agenttool.Tool {
+			got = te.Files
+			return nil
+		}}}, nil
+	}
+	builders, err := ServedSets(exts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := localWorkspace(t, dir)
+	if _, err := builders[0](toolset.Env{Workspace: ws, MaxReadBytes: 1024, Served: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got == nil {
+		t.Fatal("the set's tools got no Files")
+	}
+	if got.Workspace() != ws {
+		t.Errorf("the tools' Files is over %v, want the environment's workspace", got.Workspace())
+	}
+	b, err := got.ReadFile("a.txt", 1024)
+	if err != nil || string(b) != "hello" {
+		t.Errorf("ReadFile = %q, %v; want hello", b, err)
 	}
 }

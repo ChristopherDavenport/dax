@@ -70,8 +70,7 @@ package's shape.
 - `ext/hooks` (dax-hooks): the user's PreToolUse and PostToolUse hooks.
 - `ext/a2a` (dax-a2a): peers: the tool set over the user's configured
   A2A peers and those the main agent creates in process.
-- `ext/boxfetch` (dax-box): `box_fetch`, a box place's fetch through
-  the place maker, asked of the person first.
+- `ext/boxfetch` (dax-box): claims a box's `fetch` (set workspace-mcp/fetch), asked of the person by default.
 - `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
   over the agent's open tasks (agenttool RFC 0002).
 - `ext/toolsearch` (dax-toolsearch): large MCP servers' tools held
@@ -90,7 +89,7 @@ package's shape.
   `agent.Executor`). dax's tool sets for them are `agent/toolsets.go`.
 - `internal/box`: a project's box over docker, the box host and its
   relay (`docs/plans/proposals/box-host.md`).
-- `internal/boxplace`: a box session's place through agentworkspace's `checkout` maker: the box host config as the maker's options and request.
+- `internal/boxplace`: a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options, and the harness's lifecycle client.
 - `internal/config`: the JSON config layers, validation, `Resolve`.
 - `internal/offer`: MCP servers that hold secrets, and those `dax
   workspace --servers` offers.
@@ -211,5 +210,5 @@ an `Unreleased` changelog line:
   `internal/cmdline`'s `Split`. `internal/authn` and `internal/acp` are
   standard library only, and `internal/box` is too but for
   agentworkspace's root (the place statement's types), its `mcpworkspace/wire` and agentredact's `secrets`, so
-  it can move to agentworkspace. `internal/boxplace` may import agentworkspace's `checkout`, `container` and `ecosystem`, `internal/box` and `extension` (its `BoxFetcher`), and `internal/box` never imports it. Bearer tokens are `internal/authn`'s:
+  it can move to agentworkspace. `internal/boxplace` may import agentworkspace's root, `checkout`, `container` and `ecosystem`, `agenttool`, workspace-mcp's `box`, `connect`, `maker`, `tools` and `toolset` (the box server and its lifecycle client) and `internal/box`, and `internal/box` never imports it. Bearer tokens are `internal/authn`'s:
   no dax code uses a library's `BearerTokens` or `WithBearerToken`.
