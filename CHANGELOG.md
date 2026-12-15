@@ -12,6 +12,7 @@ versions may break flags and the config file.
 - Added: `extension.Extension.Set`, the tool set an executor serves an extension's tools as; dax-coding names the standard set through it.
 - Changed: `box_fetch` is now the box's own fetch tool, claimed by dax-box as `fetch`; `extension.BoxFetcher`, `BoxFetch`, `BoxFetchPlan`, `Env.BoxFetcher` and `agent.Options.BoxFetcher` are removed.
 - Changed: a --box place runs as workspace-mcp's box server in process: dax calls its make at start and its return or abandon at the end, the place's lifecycle tools are hidden from the model, and the made part of the place statement is the box's. agent.Options.Place is removed.
+- Changed: a --box place's session records no `dax:executor` (it has no launch command), so `dax sessions --executor` no longer finds it; its workspace descriptor is the place's, as before.
 
 ## v0.0.77 - 2026-12-15
 
