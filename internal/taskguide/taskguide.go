@@ -39,6 +39,18 @@ func Started(what, id string) string {
 		what, id, OutputTool, CancelTool)
 }
 
+// StartedNoOutput is Started for work whose task keeps no output the
+// model can read: a task served over MCP, which has no channel for its
+// output (agenttool RFC 0002). It names only the stop tool, so the model
+// is not told to read output that is not there.
+func StartedNoOutput(what, id string) string {
+	return fmt.Sprintf("%s is running as task %s. "+
+		"Its result comes to you by itself as a message when it ends, and wakes you if your turn has ended. "+
+		"Go on with other work; when what is left needs the result, say so and end your turn: that is how you wait, so do not poll it or sleep. "+
+		"Only to stop it: %s.",
+		what, id, CancelTool)
+}
+
 // shared ends every task tool's description.
 const shared = " Results of tasks arrive by themselves as messages when they end, whatever you do, and wake you if your turn has ended; " +
 	"to wait for one, end your turn. Use this only to look early or to stop one. Never call it in a loop."

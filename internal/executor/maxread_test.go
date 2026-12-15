@@ -191,7 +191,7 @@ func TestAnOlderExecutorIsWarnedOfWhenTheSessionSetALimit(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { srv.Close() })
-			x, c, err := srv.build(srv.ceiling)
+			x, c, err := srv.build(srv.ceiling, false)
 			if err != nil {
 				t.Fatal(err)
 			}
