@@ -44,10 +44,11 @@ colon.
   files and your `.git` are not the box's to write.
 - `rw`: the box works on the project's own files. The place holds the
   repository's `.git` config and hooks out of the box's reach, but not
-  a hook file beside them in your tree: husky's `core.hooksPath` is
-  `.husky/_`, and `.husky/pre-commit`, which your next commit runs on
-  your machine, is beside it. Read what a box changed before you
-  commit.
+  a hook file beside the configured hooks path in your tree: husky's
+  `core.hooksPath` is `.husky/_`, and `.husky/pre-commit` is beside it.
+  A program in the box can change the hook files in `.husky`, and your
+  next git command may run them on your machine. `clone` does not have
+  this. Read what a box changed before you run git.
 
 ### How long the place lasts
 

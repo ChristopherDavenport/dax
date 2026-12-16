@@ -497,7 +497,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			return fmt.Errorf("--box: %w", err)
 		}
 		if settings.Box.GuardIgnored {
-			fmt.Fprintln(os.Stderr, "box: box.guard is ignored: a box protects the repository itself now; remove it from your config")
+			fmt.Fprintln(os.Stderr, "box: box.guard is ignored: a box protects the repository itself now. In box.mode rw a program in the box can change the hook files in .husky, and your next git command may run them; clone does not have this. Remove box.guard from your config")
 		}
 		// A box is a place the place maker makes (boxplace): the session's tools
 		// run in it, the profile's MCP units beside it, and its end returns or

@@ -2156,7 +2156,7 @@ func (b Box) check(field string) error {
 		return fmt.Errorf("%s.checkout is withdrawn: dax ran git in a directory the box writes, which let a box run commands outside it; remove it", field)
 	}
 	if b.Guard != nil && !*b.Guard {
-		return fmt.Errorf("%s.guard false is gone: a box protects the repository itself (%s.mode clone works on clones; rw keeps .git's hooks and config out of reach); remove %s.guard", field, field, field)
+		return fmt.Errorf("%[1]s.guard false is gone: a box protects the repository itself. %[1]s.mode clone works on clones. rw keeps .git's hooks and config out of reach, but a program in the box can change the hook files in .husky, and your next git command may run them; clone does not have this. Remove %[1]s.guard", field)
 	}
 	switch {
 	case IsSSHURL(b.Host):
