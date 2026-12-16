@@ -34,11 +34,18 @@ import (
 )
 
 // notStarted is the state of a server offered to a session and not started
-// yet (MCPServerInfo.State), and stateConnected that of one that has.
+// yet (MCPServerInfo.State), stateConnected that of one that has, and
+// stateChanged that of one whose start was refused (errRedeclared).
 const (
 	notStarted     = "not started"
 	stateConnected = "connected"
+	stateChanged   = "changed"
 )
+
+// errRedeclared is a start refused since the workspace no longer lists the
+// server as it did when the session opened, which loading it again does not
+// mend: a new start of dax reads the list and asks for its trust.
+var errRedeclared = errors.New("restart dax, and trust the list again")
 
 // errMoved is a start the session makes of itself, on a resume, of a server
 // whose name meant another one when its tools were loaded (movedNames).
@@ -76,9 +83,9 @@ func stillDeclared(ctx context.Context, m MCPServer) error {
 	i := slices.IndexFunc(list, func(u workspace.Server) bool { return u.Name == m.declared })
 	switch {
 	case i < 0:
-		return errors.New("its workspace offers it no longer")
+		return fmt.Errorf("its workspace offers it no longer; %w", errRedeclared)
 	case list[i].Description != m.Description || list[i].Secrets != m.offeredSecrets:
-		return errors.New("its declaration changed since this session opened; start dax again to see what it is now")
+		return fmt.Errorf("its declaration changed since this session opened; %w", errRedeclared)
 	}
 	return nil
 }
@@ -148,20 +155,24 @@ func (s *Session) firstStarted(name string, err error) {
 	if s.shut.Load() || errors.Is(err, errMoved) {
 		return
 	}
+	state, again := notStarted, "; loading it again tries again"
+	if errors.Is(err, errRedeclared) {
+		state, again = stateChanged, ""
+	}
 	s.serversMu.Lock()
 	for i := range s.servers {
 		if s.servers[i].Name != name {
 			continue
 		}
 		if err != nil {
-			s.servers[i].State, s.servers[i].Failure = notStarted, view.CleanLine(err.Error())
+			s.servers[i].State, s.servers[i].Failure = state, view.CleanLine(err.Error())
 		} else {
 			s.servers[i].State, s.servers[i].Failure = stateConnected, ""
 		}
 	}
 	s.serversMu.Unlock()
 	if err != nil {
-		fmt.Fprintf(warnings{}, "dax: MCP server %s did not start: %s; loading it again tries again\n", name, view.CleanLine(err.Error()))
+		fmt.Fprintf(warnings{}, "dax: MCP server %s did not start: %s%s\n", name, view.CleanLine(err.Error()), again)
 		return
 	}
 	s.holdStarted()
@@ -256,7 +267,7 @@ func (s *Session) noteResumed(before resumedRecord, left []workspaceServers) {
 	for _, n := range s.serverNames {
 		offered[n.final] = true
 	}
-	s.untrusted = map[string]bool{}
+	s.untrusted, s.unmapped = map[string]bool{}, before.names == nil
 	for _, l := range left {
 		for _, m := range l.servers {
 			name, ok := before.names[offeredKey{l.from, m.declared}]
@@ -298,7 +309,10 @@ func (s *Session) missingTools(ctx context.Context) {
 		s.serversMu.Unlock()
 		_, runs := s.Kit.MCP("mcp:" + server)
 		reason := "its server has no such tool now"
+		offeredNow := slices.ContainsFunc(s.serverNames, func(n offeredName) bool { return n.final == server })
 		switch {
+		case slices.Contains(s.moved, server) && s.unmapped && offeredNow:
+			reason = "the record does not say which server it was; load it again"
 		case slices.Contains(s.moved, server):
 			reason = "its server's name is another server's now"
 		case s.untrusted[server]:

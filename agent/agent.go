@@ -582,7 +582,9 @@ type MCPServerInfo struct {
 	Added string
 	// State is where the server's session is when Info is read: "not
 	// started", for an offered server until its first use, with Failure
-	// when a start failed; and then mcpclient's Remote.State: live, ended (its process exited or its
+	// when a start failed; "changed", with Failure, when a start was
+	// refused because its workspace no longer lists it as it did; and
+	// then mcpclient's Remote.State: live, ended (its process exited or its
 	// connection dropped; the next call to one of its tools starts it
 	// again), restarting, failed (its last restart, with Failure, the
 	// error; the next call tries again) or closed. Empty from a dax
@@ -678,6 +680,9 @@ type Session struct {
 	// the user has not trusted (missingTools).
 	wasLoaded []string
 	untrusted map[string]bool
+	// unmapped says the resumed record holds no map of the offered
+	// servers' names, so it does not say which server a name was.
+	unmapped bool
 	// firstUse are the offered servers started at their first use, by
 	// name, under serversMu (firstuse.go). ready is closed once the
 	// session is open or closed, and shut says which.

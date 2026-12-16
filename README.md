@@ -1563,7 +1563,8 @@ A2A caller's conversation, that had loaded one. From then its tools are
 loaded on request, a small server's all at once, and its prompts and
 resources are there. A start that fails is said, and loading it again
 tries again. A server its workspace no longer lists as it did when the
-session opened is not started; a served workspace says no digest of what
+session opened is not started: restart dax, and trust the list again. A
+served workspace says no digest of what
 it runs, so only the name, the description and whether it has secrets are
 compared, and a command changed under them goes unseen. A resume that
 cannot give the session a tool it had loaded says which and why. Without
@@ -1580,12 +1581,16 @@ new name is taken too, or is longer than 32, the session does not open,
 and the error names both servers. A session records the offered servers'
 names and resumes with them, also when a clash is gone, so a tool does not
 move to another server; a resume that names one anew records them again.
-Resuming it with a server of your own under one of those names is refused.
+Resuming it with a server of your own under a name dax made up, such as
+`gh-ws`, is refused. Where the name is one an offered server declares
+itself, yours takes it and the offered one is renamed.
 A grant you gave for the session comes back on a resume only while the
 server's name still means the server it did: where the name is now another
 one's, the grant is left out, one line says which, and you are asked again.
 A session recorded before dax kept the names has its grants for offered
-servers left out once. Rules you kept for the project ("yes, always") and
+servers left out once, and the tools it had loaded from them are not
+loaded again by the resume: one line says the record does not say which
+server each was, and you load them again. Rules you kept for the project ("yes, always") and
 your own rules go by the name alone.
 
 #### Trusting offered servers
