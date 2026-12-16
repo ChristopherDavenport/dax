@@ -118,6 +118,15 @@ func New(o Options) extension.Extension {
 	if len(o.PreToolUse) > 0 {
 		e.PolicyHooks = func(env extension.Env) (extension.PolicyHooks, error) {
 			r := &runner{env: env, matchers: o.PreToolUse, memo: map[string]preResult{}}
+			if r.overSSH() {
+				// The one line a start over ssh has about the hooks, of
+				// both kinds when there are both.
+				line := "over ssh, PreToolUse hooks run on this machine and are given paths on the remote"
+				if len(o.PostToolUse) > 0 {
+					line += ", and PostToolUse hooks do not run"
+				}
+				env.Log("[%s]", line)
+			}
 			return extension.PolicyHooks{Decide: r.decide, Answer: r.answer}, nil
 		}
 	}
@@ -130,7 +139,9 @@ func New(o Options) extension.Extension {
 				// A PostToolUse hook acts on what the call touched, a
 				// formatter on the file written: here that would be this
 				// machine's file of the same path.
-				env.Log("[PostToolUse hooks do not run over ssh: the files they would act on are on another machine]")
+				if len(o.PreToolUse) == 0 {
+					env.Log("[over ssh, PostToolUse hooks do not run: the files they would act on are on the remote]")
+				}
 				return nil, nil
 			}
 			return r.after, nil

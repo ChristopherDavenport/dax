@@ -262,9 +262,57 @@ func TestAHookIsToldTheWorkspaceAndNoneRunsAfterACallOverSSH(t *testing.T) {
 					t.Errorf("the %s hook read %s (%v), want %s", name, b, err, want)
 				}
 			}
-			said := env.said()
-			if tc.after != (said == "") || !tc.after && (strings.Contains(said, "\n") || !strings.Contains(said, "PostToolUse hooks do not run over ssh")) {
+			// Only over ssh is there anything to say at start.
+			if said := env.said(); tc.after != (said == "") {
 				t.Errorf("the user was told %q", said)
+			}
+		})
+	}
+}
+
+// A session over ssh starts with one line about the hooks it has: that
+// PreToolUse hooks run here and are given paths on the remote, and that
+// PostToolUse hooks do not run.
+func TestTheStartLineOverSSHSaysWhatTheHooksDo(t *testing.T) {
+	const (
+		pre  = "PreToolUse hooks run on this machine and are given paths on the remote"
+		post = "PostToolUse hooks do not run"
+	)
+	one := []Matcher{{Commands: []Command{{Shell: "true"}}}}
+	for _, tc := range []struct {
+		name   string
+		o      Options
+		saysIt []string
+		not    string
+	}{
+		{"PreToolUse alone", Options{PreToolUse: one}, []string{pre}, "PostToolUse"},
+		{"PostToolUse alone", Options{PostToolUse: one}, []string{post}, "PreToolUse"},
+		{"both", Options{PreToolUse: one, PostToolUse: one}, []string{pre, post}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newEnv(t)
+			env.ws = elsewhere{d: workspace.Descriptor{Kind: workspace.KindLocal, Ref: "ssh://box", Root: "/srv/app"}}
+			ext := New(tc.o)
+			if ext.PolicyHooks != nil {
+				if _, err := ext.PolicyHooks(env); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ext.AfterToolCall != nil {
+				if _, err := ext.AfterToolCall(env); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(env.logs) != 1 || strings.Contains(env.logs[0], "\n") {
+				t.Fatalf("the user was told %q, want one line", env.logs)
+			}
+			for _, want := range tc.saysIt {
+				if !strings.Contains(env.logs[0], want) {
+					t.Errorf("%q does not say %q", env.logs[0], want)
+				}
+			}
+			if tc.not != "" && strings.Contains(env.logs[0], tc.not) {
+				t.Errorf("%q says of %s, which the session has none of", env.logs[0], tc.not)
 			}
 		})
 	}

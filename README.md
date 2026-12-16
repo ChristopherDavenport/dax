@@ -1408,10 +1408,11 @@ to (`SendEnv`). The tools get that machine's environment, without the
 variables that look like credentials. `pass_env` does not reach them.
 
 **Hooks run here.** Your hooks run on this machine, not there. A
-`PreToolUse` hook still runs for each call it matches. `PostToolUse` hooks
-do not run over ssh, and one line at start says so. Each hook is told the
-workspace (`kind`, `host`, `ref`, `root`), so it can tell a path there from
-one here.
+`PreToolUse` hook still runs for each call it matches, and is given paths
+on the remote. `PostToolUse` hooks do not run over ssh. One line at start
+says which of this applies to your hooks. Each hook is told the workspace
+(`kind`, `host`, `ref`, `root`), so it can tell a path there from one
+here.
 
 **What is read and run there.** The project's `AGENTS.md`,
 `.dax/config.json` (which can only tighten) and `.dax/skills` are read
@@ -1421,7 +1422,11 @@ there, unless they say `"in": "host"`. A project's server with `"in":
 "host"` or a `url` runs on, or is called from, this machine once you
 trust it, and the lines about that trust name such servers. Servers that
 machine declares in `~/.config/workspace-mcp/servers.json` are not
-started over ssh yet: one line at start names them. `follow_links` and
+started over ssh yet: one line at start names them. That file is still
+checked by the server there, so one it refuses (a file others can write, a
+program that is not there or is inside the directory, or the file itself
+inside it, as when the directory is your home) stops the session from
+starting until the file is mended or moved. `follow_links` and
 `allowed.read_roots` do not apply there.
 
 **Read limit.** A file is read up to 2 MiB there. A larger
@@ -2028,7 +2033,9 @@ reaches it on standard input alone, never in its command line.
 - **PostToolUse** runs after each call it matches, the main agent's
   and every sub-agent's (a peer's, a fork's, the memory pass). It does
   not run over `--workspace ssh://`, where the files it would act on are
-  another machine's, and one line at start says so.
+  another machine's, and one line at start says so. PreToolUse hooks do
+  run there, on this machine, with paths on the remote, which that line
+  says too.
   Exit 2 (its stderr), `"decision": "block"` (its `reason`) and
   `additionalContext` are said to the model after the result.
 - A PreToolUse hook that cannot answer refuses the call, with the
