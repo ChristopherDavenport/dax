@@ -63,6 +63,7 @@ type steps struct {
 	parent, child [][2]string
 	mu            sync.Mutex
 	childSaw      map[string]string
+	childAsked    int // the requests a child made
 }
 
 func (m *steps) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
@@ -75,6 +76,9 @@ func (m *steps) CreateStream(_ context.Context, req openresponses.Request, sink 
 	m.mu.Lock()
 	if m.childSaw == nil {
 		m.childSaw = map[string]string{}
+	}
+	if isChild {
+		m.childAsked++
 	}
 	m.mu.Unlock()
 	// A user message right after the outputs is a note a person gave
