@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +20,7 @@ import (
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
 	"github.com/ChristopherDavenport/agentworkspace/container"
 	"github.com/ChristopherDavenport/agentworkspace/ecosystem"
-	"github.com/ChristopherDavenport/dax/internal/box"
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 )
 
 // OfferPath is the offering binary's path in a place: the maker mounts
@@ -35,17 +34,17 @@ const Word = "workspace-mcp"
 
 // Options are what a session's place is made from.
 type Options struct {
-	Host       box.HostConfig          // the loaded box host config
-	Request    box.Request             // the session's profile and tighten
+	Host       boxconfig.HostConfig    // the loaded box host config
+	Request    boxconfig.Request       // the session's profile and tighten
 	Mode       agentworkspace.MakeMode // clone or rw
 	Persistent bool
 	Location   string           // the project's directory, absolute and clean
 	Workdir    string           // the directory the session started in, relative to Location ("" or ".")
 	Dax        string           // absolute path of this dax binary
 	Docker     container.Docker // nil: the real CLI
-	// Client is the box client that makes the image ready (PrepareImage).
-	// nil: &box.Client{Runner: box.CLI{}}. A nil Starting is set to Say.
-	Client *box.Client
+	// Images makes the images ready (PrepareImage).
+	// nil: &Images{Runner: CLI{}}. A nil Starting is set to Say.
+	Images *Images
 	// Environ is this machine's environment, nil for this process's, which a
 	// unit's secrets are resolved in: without its credentials but those
 	// PassEnv names, and without Never's whatever names them (the model's key's
@@ -146,7 +145,7 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 // workspace unit always mounts the project read-write, so only a state
 // directory, which a place has none of, and any other project mount are refused.
 // A build is no refusal: Resolve gives its tag as the image, and Open makes it.
-func checkWorkspace(w box.Settings) error {
+func checkWorkspace(w boxconfig.Settings) error {
 	switch {
 	case w.Image == "":
 		return fmt.Errorf("box: the workspace unit has no image")
@@ -156,7 +155,7 @@ func checkWorkspace(w box.Settings) error {
 		return fmt.Errorf("box: the workspace unit's command: a workspace unit runs dax's own tools, not a command")
 	case w.Files.State != "":
 		return fmt.Errorf("box: the workspace unit's files.state: a place has no state directory")
-	case w.Files.Project != "" && w.Files.Project != box.FilesRW:
+	case w.Files.Project != "" && w.Files.Project != boxconfig.FilesRW:
 		return fmt.Errorf("box: the workspace unit's files.project %q: a place mounts the project read-write", w.Files.Project)
 	}
 	return nil
@@ -165,15 +164,15 @@ func checkWorkspace(w box.Settings) error {
 // egressNetwork is the place's network for w's internet, the networks the
 // maker lists for it, and the egress sidecar an allow network goes through.
 // Off, and no internet named, is a network with no route out and no sidecar.
-func egressNetwork(w box.Settings, sidecar *container.ProxySidecar) (*agentworkspace.PlaceNetwork, []string, *container.ProxySidecar, error) {
+func egressNetwork(w boxconfig.Settings, sidecar *container.ProxySidecar) (*agentworkspace.PlaceNetwork, []string, *container.ProxySidecar, error) {
 	none := string(container.NetworkNone)
 	allow := string(container.NetworkAllow)
 	switch w.Rules.Internet {
-	case "", box.InternetOff:
+	case "", boxconfig.InternetOff:
 		return &agentworkspace.PlaceNetwork{Mode: none}, []string{none}, nil, nil
-	case box.InternetAllow:
+	case boxconfig.InternetAllow:
 		return &agentworkspace.PlaceNetwork{Mode: allow, Hosts: slices.Clone(w.Rules.Allow)}, []string{none, allow}, sidecar, nil
-	case box.InternetOn:
+	case boxconfig.InternetOn:
 		return &agentworkspace.PlaceNetwork{Mode: allow, Hosts: []string{"*"}}, []string{none, allow}, sidecar, nil
 	}
 	return nil, nil, nil, fmt.Errorf("box: the workspace unit's internet %q: want off, on or allow", w.Rules.Internet)
@@ -208,32 +207,17 @@ func makeLimits(cpus float64, memory string, pids int64) (agentworkspace.MakeLim
 	return agentworkspace.MakeLimits{CPUs: cpus, MemoryBytes: mem, PIDs: int(pids)}, nil
 }
 
-// sizeRef is a size as docker takes it: decimal digits and an optional unit.
-var sizeRef = regexp.MustCompile(`^([0-9]+)([bkmgBKMG]?)$`)
-
-// parseMemory is a docker memory size in bytes: "" is 0, and a decimal
-// integer with an optional b, k, m or g (either case, base 1024) is the
-// number of those units. Anything else is an error.
-//
-// internal/box's parseSize does the same and is unexported; this copy keeps
-// the change to this package.
+// parseMemory is a docker memory size in bytes, as boxconfig.ParseSize reads
+// it: "" is 0.
 func parseMemory(s string) (int64, error) {
 	if s == "" {
 		return 0, nil
 	}
-	m := sizeRef.FindStringSubmatch(s)
-	if m == nil {
+	n, err := boxconfig.ParseSize(s)
+	if err != nil {
 		return 0, fmt.Errorf("memory %q: want a size as docker takes it (4g, 512m)", s)
 	}
-	n, err := strconv.ParseInt(m[1], 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("memory %q: %w", s, err)
-	}
-	shift := map[string]uint{"": 0, "b": 0, "k": 10, "m": 20, "g": 30}[strings.ToLower(m[2])]
-	if n > (1<<62)>>shift {
-		return 0, fmt.Errorf("memory %q: too large", s)
-	}
-	return n << shift, nil
+	return n, nil
 }
 
 // prepare is what a session's place is made or found over, before any place is
@@ -245,12 +229,12 @@ func prepare(ctx context.Context, o Options, say func(string)) (*checkout.Docker
 	if err != nil {
 		return nil, agentworkspace.MakeRequest{}, err
 	}
-	client := clientOf(o, say)
+	images := imagesOf(o, say)
 	r, err := o.Host.Resolve(o.Request)
 	if err != nil {
 		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
 	}
-	if err := client.PrepareImage(ctx, r.Workspace.Image, r.Workspace.Build); err != nil {
+	if err := images.PrepareImage(ctx, r.Workspace.Image, r.Workspace.Build); err != nil {
 		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
 	}
 	home, err := os.UserHomeDir()
@@ -260,7 +244,7 @@ func prepare(ctx context.Context, o Options, say func(string)) (*checkout.Docker
 	if h, err := filepath.EvalSymlinks(home); err == nil {
 		home = h
 	}
-	if err := box.CheckMounts(box.Spec{Dir: o.Location, Binary: o.Dax}, home); err != nil {
+	if err := CheckMounts(o.Location, o.Dax, home); err != nil {
 		return nil, agentworkspace.MakeRequest{}, err
 	}
 	m, err := checkout.NewDocker(opts)
@@ -270,17 +254,17 @@ func prepare(ctx context.Context, o Options, say func(string)) (*checkout.Docker
 	return m, req, nil
 }
 
-// clientOf is o's box client, which makes images ready, with say told of a
+// imagesOf is what makes o's images ready, with say told of a
 // pull or a build when it names no other.
-func clientOf(o Options, say func(string)) *box.Client {
-	client := o.Client
-	if client == nil {
-		client = &box.Client{Runner: box.CLI{}}
+func imagesOf(o Options, say func(string)) *Images {
+	images := o.Images
+	if images == nil {
+		images = &Images{Runner: CLI{}}
 	}
-	if client.Starting == nil {
-		client.Starting = say
+	if images.Starting == nil {
+		images.Starting = say
 	}
-	return client
+	return images
 }
 
 // sayOf is o.Say, or a function that says nothing when it is nil.

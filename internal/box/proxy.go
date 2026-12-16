@@ -20,16 +20,6 @@ import (
 	"time"
 )
 
-// The modes of a box's internet.
-const (
-	// InternetOff refuses every request: the box has no internet.
-	InternetOff = "off"
-	// InternetAllow takes requests to the hosts Rules.Allow names.
-	InternetAllow = "allow"
-	// InternetOn takes requests to any host.
-	InternetOn = "on"
-)
-
 // ProxyPort is the port the sidecar's proxy listens on.
 const ProxyPort = "3128"
 
@@ -39,57 +29,6 @@ const (
 	RulesFile  = "egress.json"
 	RulesMount = "/etc/dax-box"
 )
-
-// Rules are what a box's internet is held to. Whatever the mode, a
-// destination that is this machine, a private network, a link-local
-// address (a cloud's metadata service among them) or not a public
-// unicast address is refused, and only ports 80 and 443 are reached.
-type Rules struct {
-	Internet string `json:"internet"`
-	// Allow, in mode allow, are the hosts taken: a host name, or *.domain
-	// for every name below domain (not domain itself).
-	Allow []string `json:"allow,omitempty"`
-}
-
-// allows reports whether r takes host, a name or an address, lower case.
-func (r Rules) allows(host string) bool {
-	switch r.Internet {
-	case InternetOn:
-		return true
-	case InternetAllow:
-		for _, a := range r.Allow {
-			a = strings.ToLower(a)
-			if d, ok := strings.CutPrefix(a, "*."); ok {
-				if strings.HasSuffix(host, "."+d) {
-					return true
-				}
-			} else if host == a {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// Same reports whether r and o take the same requests.
-func (r Rules) Same(o Rules) bool {
-	if r.Internet != o.Internet {
-		return false
-	}
-	if r.Internet != InternetAllow {
-		return true
-	}
-	return strings.Join(r.Allow, "\n") == strings.Join(o.Allow, "\n")
-}
-
-// String is r as a status line names it: off, on, or allow and its
-// hosts.
-func (r Rules) String() string {
-	if r.Internet == InternetAllow {
-		return "allow " + strings.Join(r.Allow, ",")
-	}
-	return r.Internet
-}
 
 // ReadRules reads the rules file at path. A file that is not there, or
 // that does not parse, is no internet: the proxy fails closed.
@@ -301,7 +240,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case rules.Internet == InternetOff:
 		p.refuse(w, hostport, fmt.Sprintf("dax box: %s is not allowed: the box has no internet (the box host profile's internet; --box-internet)", host))
 		return
-	case !rules.allows(host):
+	case !rules.Allows(host):
 		p.refuse(w, hostport, fmt.Sprintf("dax box: %s is not allowed (the box host profile's allow; box.tighten; --box-internet)", host))
 		return
 	case !p.ports[port]:

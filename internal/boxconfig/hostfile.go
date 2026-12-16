@@ -1,4 +1,4 @@
-package box
+package boxconfig
 
 // This file is what a box host config's file must be. A box writes its
 // project, so a config there is refused wherever a box is made, started or

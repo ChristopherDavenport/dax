@@ -1,4 +1,4 @@
-package box
+package boxconfig
 
 import (
 	"io/fs"

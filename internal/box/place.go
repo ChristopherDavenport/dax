@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	workspace "github.com/ChristopherDavenport/agentworkspace"
+
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 )
 
 // Where is what a unit's place statement is made from on the box host's
@@ -31,7 +33,7 @@ const internetOnNote = "The internet is reachable only at public addresses on po
 // under w. It is validated, so a statement the box host would send is one
 // dax execute accepts. An error names a unit whose settings do not make
 // a valid statement.
-func (s Settings) Place(w Where) (workspace.Place, error) {
+func PlaceOf(s Settings, w Where) (workspace.Place, error) {
 	made := workspace.SourceMade
 	var p workspace.Place
 	if r, ok := placeRuntime(s.Runtime); ok {
@@ -74,7 +76,7 @@ func (s Settings) Place(w Where) (workspace.Place, error) {
 		p.Secrets = &workspace.Secrets{Source: made, Names: names}
 	}
 
-	mem, err := parseSize(s.Memory)
+	mem, err := boxconfig.ParseSize(s.Memory)
 	if err != nil {
 		return workspace.Place{}, fmt.Errorf("unit %s: its place statement: memory: %w", s.Unit, err)
 	}

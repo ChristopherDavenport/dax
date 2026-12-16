@@ -39,7 +39,7 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
 	"github.com/ChristopherDavenport/dax/ext/a2a"
-	"github.com/ChristopherDavenport/dax/internal/box"
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 	"github.com/ChristopherDavenport/dax/internal/cmdline"
 	"github.com/ChristopherDavenport/dax/policy"
 )
@@ -586,7 +586,7 @@ type Box struct {
 	MCP []string `json:"mcp,omitempty"`
 	// Tighten narrows the profile: less memory, CPUs or processes, less
 	// internet, fewer hosts. The box host refuses a widening.
-	Tighten *box.Tighten `json:"tighten,omitempty"`
+	Tighten *boxconfig.Tighten `json:"tighten,omitempty"`
 	// HostConfig, with host local, is the box host config the local box
 	// host reads in place of ~/.config/dax/box-host.json.
 	HostConfig string `json:"host_config,omitempty"`
@@ -689,7 +689,7 @@ type BoxSettings struct {
 	// SSH is Host parsed, nil when local.
 	SSH *SSHTarget
 	// Request is what the session asks of the box host.
-	Request box.Request
+	Request boxconfig.Request
 	// HostConfig, Project, RemoteDax and SSHArgs are Box's.
 	HostConfig, Project, RemoteDax string
 	SSHArgs                        []string
@@ -2148,23 +2148,23 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 		b.Host = *f.BoxHost
 	}
 	if f.BoxProfile != nil {
-		if err := box.CheckName("--box-profile", *f.BoxProfile); err != nil {
+		if err := boxconfig.CheckName("--box-profile", *f.BoxProfile); err != nil {
 			return nil, err
 		}
 		b.Profile = *f.BoxProfile
 	}
 	if f.BoxInternet != nil {
-		t := box.Tighten{}
+		t := boxconfig.Tighten{}
 		if b.Tighten != nil {
 			t = *b.Tighten
 		}
 		switch *f.BoxInternet {
-		case box.InternetOff, box.InternetOn:
+		case boxconfig.InternetOff, boxconfig.InternetOn:
 			// A mode for this run in place of the config's: its hosts go
 			// with allow alone.
 			t.Internet, t.Allow = *f.BoxInternet, nil
-		case box.InternetAllow:
-			t.Internet = box.InternetAllow
+		case boxconfig.InternetAllow:
+			t.Internet = boxconfig.InternetAllow
 		default:
 			return nil, fmt.Errorf("--box-internet %q: want off, on or allow", *f.BoxInternet)
 		}
@@ -2189,7 +2189,7 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 	if s.SSH != nil {
 		s.Host = b.Host
 	}
-	s.Request = box.Request{Profile: b.Profile, MCP: b.MCP}
+	s.Request = boxconfig.Request{Profile: b.Profile, MCP: b.MCP}
 	s.Confine = b.Confine
 	if s.Confine == "" {
 		s.Confine = ConfineOff
@@ -2231,7 +2231,7 @@ func (b Box) check(field string) error {
 		return sshBoxGone(field+".ssh", "")
 	}
 	if b.Profile != "" {
-		if err := box.CheckName(field+".profile", b.Profile); err != nil {
+		if err := boxconfig.CheckName(field+".profile", b.Profile); err != nil {
 			return err
 		}
 	}
@@ -2241,7 +2241,7 @@ func (b Box) check(field string) error {
 		}
 	}
 	if b.Tighten != nil {
-		if err := box.CheckTighten(field+".tighten", *b.Tighten); err != nil {
+		if err := boxconfig.CheckTighten(field+".tighten", *b.Tighten); err != nil {
 			return err
 		}
 	}

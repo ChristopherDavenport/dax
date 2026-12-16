@@ -523,32 +523,6 @@ func TestEnsureRules(t *testing.T) {
 	}
 }
 
-func TestCheckMounts(t *testing.T) {
-	const home = "/home/me"
-	for _, tc := range []struct {
-		dir, bin string
-		err      string
-	}{
-		{dir: "/home/me/src/app", bin: "/home/me/go/bin/dax"},
-		{dir: "/srv/app", bin: "/usr/local/bin/dax"},
-		{dir: "/home/meow", bin: "/usr/bin/dax"},
-		{dir: "/", bin: "/usr/bin/dax", err: "home directory"},
-		{dir: "/home", bin: "/usr/bin/dax", err: "home directory"},
-		{dir: "/home/me", bin: "/usr/bin/dax", err: "home directory"},
-		{dir: "/home/me/", bin: "/usr/bin/dax", err: "home directory"},
-		{dir: "/home/me/a:b", bin: "/usr/bin/dax", err: "colon"},
-		{dir: "/home/me/src/app", bin: "/opt/x:y/dax", err: "colon"},
-	} {
-		err := CheckMounts(Spec{Dir: tc.dir, Binary: tc.bin}, home)
-		if tc.err == "" && err != nil {
-			t.Errorf("CheckMounts(%q, %q) = %v", tc.dir, tc.bin, err)
-		}
-		if tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
-			t.Errorf("CheckMounts(%q, %q) = %v, want one naming %q", tc.dir, tc.bin, err, tc.err)
-		}
-	}
-}
-
 func TestEnsureRefusesHome(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {

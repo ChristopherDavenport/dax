@@ -103,7 +103,6 @@ func checkMounts(args []string, p workspace.Place) error {
 // unit (UnitRunArgs).
 func TestPlaceArgsMounts(t *testing.T) {
 	const dir = "/home/me/src/app"
-	h := HostConfig{}
 	guard := []string{dir + "/.git", dir + "/.husky"}
 	for _, tc := range []struct {
 		name  string
@@ -113,26 +112,26 @@ func TestPlaceArgsMounts(t *testing.T) {
 	}{
 		{
 			name:  "the workspace: project rw, state rw, the git guard over the project",
-			s:     h.filled(DefaultUnit, Unit{Files: &Files{Project: FilesRW, State: FilesRW}}),
+			s:     filled(t, DefaultUnit, Unit{Files: &Files{Project: FilesRW, State: FilesRW}}),
 			guard: guard,
 		},
 		{
 			name: "the workspace: project rw, no state, no guard",
-			s:    h.filled(DefaultUnit, Unit{}),
+			s:    filled(t, DefaultUnit, Unit{}),
 		},
 		{
 			name: "an MCP unit: project ro and state rw",
-			s:    h.filled("gh", Unit{Image: "node:24", Command: []string{"gh"}, Files: &Files{Project: FilesRO, State: FilesRW}}),
+			s:    filled(t, "gh", Unit{Image: "node:24", Command: []string{"gh"}, Files: &Files{Project: FilesRO, State: FilesRW}}),
 			unit: true,
 		},
 		{
 			name: "an MCP unit: project rw",
-			s:    h.filled("gh", Unit{Image: "node:24", Command: []string{"gh"}, Files: &Files{Project: FilesRW}}),
+			s:    filled(t, "gh", Unit{Image: "node:24", Command: []string{"gh"}, Files: &Files{Project: FilesRW}}),
 			unit: true,
 		},
 		{
 			name: "an MCP unit: no files",
-			s:    h.filled("gh", Unit{Image: "node:24", Command: []string{"gh"}}),
+			s:    filled(t, "gh", Unit{Image: "node:24", Command: []string{"gh"}}),
 			unit: true,
 		},
 	} {
@@ -164,7 +163,7 @@ func TestPlaceArgsMounts(t *testing.T) {
 				}
 			}
 
-			p, err := tc.s.Place(Where{Dir: dir, UID: spec.UID, GID: spec.GID, Guard: tc.guard})
+			p, err := PlaceOf(tc.s, Where{Dir: dir, UID: spec.UID, GID: spec.GID, Guard: tc.guard})
 			if err != nil {
 				t.Fatalf("Place: %v", err)
 			}

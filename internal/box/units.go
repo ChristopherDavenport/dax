@@ -9,10 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
+
+	"github.com/ChristopherDavenport/dax/internal/boxplace"
 )
 
 // EnsureUnit gives the container of an MCP unit, spec, running with its
@@ -226,71 +226,8 @@ func (c *Client) resolveSecrets(ctx context.Context, spec Spec) ([]string, error
 	return env, nil
 }
 
-// ResolveSecret is the value of the secret reference ref, env:, command: or
-// file:, resolved on this machine as a box host resolves a unit's. An error
-// holds no value.
-func (c *Client) ResolveSecret(ctx context.Context, ref string) (string, error) {
-	return c.resolveSecret(ctx, ref)
-}
-
 func (c *Client) resolveSecret(ctx context.Context, ref string) (string, error) {
-	kind, rest, _ := strings.Cut(ref, ":")
-	switch kind {
-	case "env":
-		lookup := c.LookupEnv
-		if lookup == nil {
-			lookup = os.LookupEnv
-		}
-		v, ok := lookup(rest)
-		if !ok || v == "" {
-			return "", errors.New("not set where the box host runs; for a local box host name it in executor.pass_env")
-		}
-		return v, nil
-	case "command":
-		// A shell is found on this process's PATH, which may name a directory
-		// a box writes: a caller that gives the line its own environment gets
-		// the system's.
-		shell := "sh"
-		if c.CommandEnv != nil {
-			shell = "/bin/sh"
-		}
-		cmd := exec.CommandContext(ctx, shell, "-c", rest)
-		cmd.Env, cmd.Dir = c.CommandEnv, c.CommandDir
-		// What the line leaves running, holding its output, is not waited for.
-		cmd.WaitDelay = 10 * time.Second
-		out, err := cmd.Output()
-		if errors.Is(err, exec.ErrWaitDelay) {
-			err = nil
-		}
-		if err != nil {
-			// Its standard error may hold what it was resolving: only the
-			// status is said.
-			var ee *exec.ExitError
-			if errors.As(err, &ee) {
-				return "", fmt.Errorf("the command failed (exit %d)", ee.ExitCode())
-			}
-			return "", errors.New("the command could not run")
-		}
-		v := strings.TrimSpace(string(out))
-		if v == "" {
-			return "", errors.New("the command gave nothing")
-		}
-		return v, nil
-	case "file":
-		b, err := os.ReadFile(rest)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return "", errors.New("no such file")
-			}
-			return "", errors.New("the file cannot be read")
-		}
-		v := strings.TrimRight(string(b), "\r\n")
-		if v == "" {
-			return "", errors.New("the file is empty")
-		}
-		return v, nil
-	}
-	return "", errors.New("not a reference")
+	return boxplace.SecretResolver{LookupEnv: c.LookupEnv, CommandEnv: c.CommandEnv, CommandDir: c.CommandDir}.Resolve(ctx, ref)
 }
 
 // listUnits is every MCP unit's container, running or not.

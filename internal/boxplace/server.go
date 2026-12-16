@@ -59,7 +59,7 @@ func NewServer(ctx context.Context, o Options, s ServerSettings) (*Server, error
 	opts := serverOptions(m, req, o, s)
 	srv := &Server{swept: make(chan struct{}), stateDir: placeStateDir(o)}
 	if len(r.Units) > 0 {
-		if srv.units, err = newUnits(ctx, o, r.Units, r.Workspace.Image, s.Name, clientOf(o, sayOf(o))); err != nil {
+		if srv.units, err = newUnits(ctx, o, r.Units, r.Workspace.Image, s.Name, imagesOf(o, sayOf(o))); err != nil {
 			return nil, err
 		}
 		// Set only with units: a nil pointer in the interface would offer

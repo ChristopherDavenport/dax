@@ -306,48 +306,6 @@ func TestEnsureUnitRefusesAName(t *testing.T) {
 	}
 }
 
-func TestResolveSecret(t *testing.T) {
-	dir := t.TempDir()
-	token := filepath.Join(dir, "token")
-	if err := os.WriteFile(token, []byte("from-a-file\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	empty := filepath.Join(dir, "empty")
-	if err := os.WriteFile(empty, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c := &Client{LookupEnv: func(k string) (string, bool) {
-		if k == "SET" {
-			return "from-env", true
-		}
-		return "", false
-	}}
-	for _, tc := range []struct{ ref, want, err string }{
-		{ref: "env:SET", want: "from-env"},
-		{ref: "env:UNSET", err: "executor.pass_env"},
-		{ref: "command:printf '  from-a-command\\n'", want: "from-a-command"},
-		{ref: "command:echo leaked-output >&2; exit 3", err: "exit 3"},
-		{ref: "command:true", err: "gave nothing"},
-		{ref: "file:" + token, want: "from-a-file"},
-		{ref: "file:" + filepath.Join(dir, "none"), err: "no such file"},
-		{ref: "file:" + empty, err: "empty"},
-	} {
-		got, err := c.resolveSecret(context.Background(), tc.ref)
-		if tc.err != "" {
-			if err == nil || !strings.Contains(err.Error(), tc.err) {
-				t.Errorf("%s: err = %v, want %q", tc.ref, err, tc.err)
-			}
-			if err != nil && strings.Contains(err.Error(), "leaked-output") {
-				t.Errorf("%s: a command's output in the error: %v", tc.ref, err)
-			}
-			continue
-		}
-		if err != nil || got != tc.want {
-			t.Errorf("%s = %q, %v; want %q", tc.ref, got, err, tc.want)
-		}
-	}
-}
-
 func TestListWithUnits(t *testing.T) {
 	dir := t.TempDir()
 	if err := WriteRules(filepath.Join(dir, "dax-a-1-gh", RulesFile), Rules{Internet: InternetAllow, Allow: []string{"api.github.com"}}); err != nil {

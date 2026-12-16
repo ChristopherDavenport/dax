@@ -38,7 +38,7 @@ func TestRulesAllows(t *testing.T) {
 		{allow, "github.com", true},
 		{Rules{Internet: "bogus", Allow: []string{"x.test"}}, "x.test", false},
 	} {
-		if got := tc.rules.allows(tc.host); got != tc.want {
+		if got := tc.rules.Allows(tc.host); got != tc.want {
 			t.Errorf("%v allows %q = %v, want %v", tc.rules, tc.host, got, tc.want)
 		}
 	}

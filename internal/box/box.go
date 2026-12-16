@@ -28,7 +28,6 @@
 package box
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -37,7 +36,6 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -46,6 +44,8 @@ import (
 	"sync"
 
 	workspace "github.com/ChristopherDavenport/agentworkspace"
+
+	"github.com/ChristopherDavenport/dax/internal/boxplace"
 )
 
 // The labels a box carries. Label marks a container as a box, so List
@@ -199,30 +199,6 @@ func (b Box) HostedCommand(host string, place workspace.Place) ([]string, error)
 	return argv, nil
 }
 
-// NameFor is the box name of the project in dir: dax-, the directory's
-// base as a container name may spell it, and the first eight hex digits
-// of the SHA-256 of dir, so two projects with one base differ.
-func NameFor(dir string) string {
-	sum := sha256.Sum256([]byte(dir))
-	base := strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
-			return r
-		case r >= 'A' && r <= 'Z':
-			return r + ('a' - 'A')
-		}
-		return '-'
-	}, filepath.Base(dir))
-	if len(base) > 32 {
-		base = base[:32]
-	}
-	base = strings.Trim(base, "-._")
-	if base == "" {
-		base = "root"
-	}
-	return "dax-" + base + "-" + hex.EncodeToString(sum[:4])
-}
-
 // UnitName is the container of box's MCP unit unit; its network and its
 // sidecar are named from it, as a box's are.
 func UnitName(box, unit string) string { return box + "-" + unit }
@@ -232,88 +208,6 @@ func ProxyName(name string) string { return name + "-proxy" }
 
 // NetworkName is box name's internal network.
 func NetworkName(name string) string { return name + "-net" }
-
-// ProjectDir is dir as boxes name it: absolute with its links
-// resolved, so a project reached through a link is one box.
-func ProjectDir(dir string) (string, error) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(abs)
-}
-
-// Self is this program's executable with its links resolved, the dax
-// a box mounts.
-func Self() (string, error) {
-	p, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(p)
-}
-
-// Runner runs docker with args and returns what it wrote on standard
-// output; its error carries what it wrote on standard error.
-type Runner interface {
-	Docker(ctx context.Context, args ...string) ([]byte, error)
-}
-
-// Call is a docker command with more than arguments: variables for
-// docker's own environment, beside this process's, which its arguments
-// name without their values (a unit's secrets, `-e NAME`), and its
-// standard input (a Dockerfile).
-type Call struct {
-	Args  []string
-	Env   []string
-	Stdin []byte
-}
-
-// CallRunner is a Runner that also runs a Call. CLI is one; a unit with
-// secrets or a build needs one.
-type CallRunner interface {
-	Runner
-	DockerCall(ctx context.Context, c Call) ([]byte, error)
-}
-
-// CLI is the docker command on PATH.
-type CLI struct{}
-
-// Docker runs docker.
-func (c CLI) Docker(ctx context.Context, args ...string) ([]byte, error) {
-	return c.DockerCall(ctx, Call{Args: args})
-}
-
-// DockerCall runs docker with c's environment and input. What docker
-// says on standard error is the error's, and never a value from Env:
-// docker does not print a variable `-e NAME` takes from its own.
-func (CLI) DockerCall(ctx context.Context, c Call) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "docker", c.Args...)
-	if len(c.Env) > 0 {
-		cmd.Env = append(os.Environ(), c.Env...)
-	}
-	if c.Stdin != nil {
-		cmd.Stdin = bytes.NewReader(c.Stdin)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return out, fmt.Errorf("docker %s: %s", c.Args[0], tail(msg, 2000))
-		}
-		return out, fmt.Errorf("docker %s: %w", c.Args[0], err)
-	}
-	return out, nil
-}
-
-// tail is the last n bytes of s, a build's last lines.
-func tail(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return "…" + s[len(s)-n:]
-}
 
 // Client keeps boxes through a Runner. Warn, when set, is told what
 // Ensure does that the caller did not ask for: making a box again, or
@@ -518,23 +412,9 @@ func (c *Client) prepare(ctx context.Context, spec *Spec) error {
 	return nil
 }
 
-// PrepareImage makes image ready to run: with build set, it is built from
-// build unless docker has it (ensureImage); otherwise it is pulled unless
-// docker has it. Starting is told before a pull or a build.
+// PrepareImage makes image ready to run, as a place does (boxplace.Images).
 func (c *Client) PrepareImage(ctx context.Context, image string, build *Build) error {
-	if build != nil {
-		return c.ensureImage(ctx, "", *build, image)
-	}
-	if _, err := c.Runner.Docker(ctx, "image", "inspect", "--format", "{{.Id}}", image); err == nil {
-		return nil
-	}
-	if c.Starting != nil {
-		c.Starting(fmt.Sprintf("pulling %s", image))
-	}
-	if _, err := c.call(ctx, Call{Args: []string{"pull", image}}); err != nil {
-		return fmt.Errorf("pull %s: %w", image, err)
-	}
-	return nil
+	return (&boxplace.Images{Runner: c.Runner, Starting: c.Starting}).PrepareImage(ctx, image, build)
 }
 
 // ensureImage builds tag from b for unit unless docker has it: the
@@ -705,20 +585,9 @@ func (c *Client) setRules(spec Spec) error {
 }
 
 // CheckMounts refuses a spec whose mounts would defeat the box or that
-// docker would misread: a project at the root, at home or above it,
-// whose mount would hand the tools every key and config there (dax's
-// own among them), and a path with a colon, where docker's -v splits.
+// docker would misread (boxplace.CheckMounts).
 func CheckMounts(spec Spec, home string) error {
-	for _, p := range []string{spec.Dir, spec.Binary} {
-		if strings.Contains(p, ":") {
-			return fmt.Errorf("box: %s: a path with a colon cannot be mounted", p)
-		}
-	}
-	dir := filepath.Clean(spec.Dir)
-	if dir == "/" || (home != "" && (dir == home || strings.HasPrefix(home, dir+"/"))) {
-		return fmt.Errorf("box: %s holds your home directory, which the box would mount with every key and config in it; start dax in the project's directory", spec.Dir)
-	}
-	return nil
+	return boxplace.CheckMounts(spec.Dir, spec.Binary, home)
 }
 
 // List is every box and every MCP unit's container, running or not: a

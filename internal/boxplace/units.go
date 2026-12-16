@@ -20,7 +20,7 @@ import (
 
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/container"
-	"github.com/ChristopherDavenport/dax/internal/box"
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
 	"github.com/ChristopherDavenport/workspace-mcp/tools"
 	"github.com/ChristopherDavenport/workspace-mcp/unit"
@@ -45,7 +45,7 @@ const unresolved = "unresolved"
 // MountingUnits are the names of the MCP units of the session's profile, as h
 // resolves r, that mount files: the project or a state directory. A unit
 // beside a place has no mount, so a profile with one runs on the box host.
-func MountingUnits(h box.HostConfig, r box.Request) ([]string, error) {
+func MountingUnits(h boxconfig.HostConfig, r boxconfig.Request) ([]string, error) {
 	res, err := h.Resolve(r)
 	if err != nil {
 		return nil, fmt.Errorf("box: %w", err)
@@ -53,10 +53,10 @@ func MountingUnits(h box.HostConfig, r box.Request) ([]string, error) {
 	return mounting(res.Units), nil
 }
 
-func mounting(units []box.Settings) []string {
+func mounting(units []boxconfig.Settings) []string {
 	var out []string
 	for _, u := range units {
-		if u.Files != (box.Files{}) {
+		if u.Files != (boxconfig.Files{}) {
 			out = append(out, u.Unit)
 		}
 	}
@@ -67,8 +67,8 @@ func mounting(units []box.Settings) []string {
 // from image with the secret values: its command and description, its
 // runtime, its limits and its internet. It mounts nothing, so a unit with
 // files is refused.
-func mapUnit(s box.Settings, image string, secrets map[string]string) (unit.Unit, error) {
-	if s.Files != (box.Files{}) {
+func mapUnit(s boxconfig.Settings, image string, secrets map[string]string) (unit.Unit, error) {
+	if s.Files != (boxconfig.Files{}) {
 		return unit.Unit{}, fmt.Errorf("box: unit %s mounts files (%s), which a unit beside a place cannot", s.Unit, s.Files)
 	}
 	memory, err := parseMemory(s.Memory)
@@ -77,10 +77,10 @@ func mapUnit(s box.Settings, image string, secrets map[string]string) (unit.Unit
 	}
 	var hosts []string
 	switch s.Rules.Internet {
-	case "", box.InternetOff:
-	case box.InternetAllow:
+	case "", boxconfig.InternetOff:
+	case boxconfig.InternetAllow:
 		hosts = slices.Clone(s.Rules.Allow)
-	case box.InternetOn:
+	case boxconfig.InternetOn:
 		hosts = []string{"*"}
 	default:
 		return unit.Unit{}, fmt.Errorf("box: unit %s: internet %q: want off, on or allow", s.Unit, s.Rules.Internet)
@@ -123,7 +123,7 @@ type units struct {
 	declared *unit.Set
 	// secret are the units with secrets, by name, and images each one's image
 	// by content id.
-	secret map[string]box.Settings
+	secret map[string]boxconfig.Settings
 	images map[string]string
 	opts   unit.Options
 	// resolve is the value of the secret reference ref.
@@ -157,16 +157,16 @@ type withValues struct {
 var _ wsbox.Units = (*units)(nil)
 
 // newUnits are the units of resolved, the profile's MCP units, each image made
-// ready through client and named by its content id. A unit with hosts goes
+// ready through images and named by its content id. A unit with hosts goes
 // out through a sidecar of this dax in sidecarImage, the workspace's image,
 // which has what the binary needs. Nothing is started and no secret is read.
-func newUnits(ctx context.Context, o Options, resolved []box.Settings, sidecarImage, program string, client *box.Client) (*units, error) {
+func newUnits(ctx context.Context, o Options, resolved []boxconfig.Settings, sidecarImage, program string, images *Images) (*units, error) {
 	sidecar, err := container.ImageDigest(ctx, o.Docker, sidecarImage)
 	if err != nil {
 		return nil, fmt.Errorf("box: %w", err)
 	}
 	u := &units{
-		secret: map[string]box.Settings{},
+		secret: map[string]boxconfig.Settings{},
 		images: map[string]string{},
 		made:   map[string]withValues{},
 		failed: map[string]error{},
@@ -181,7 +181,7 @@ func newUnits(ctx context.Context, o Options, resolved []box.Settings, sidecarIm
 	}
 	var declared []unit.Unit
 	for _, s := range resolved {
-		if err := client.PrepareImage(ctx, s.Image, s.Build); err != nil {
+		if err := images.PrepareImage(ctx, s.Image, s.Build); err != nil {
 			return nil, fmt.Errorf("box: unit %s: %w", s.Unit, err)
 		}
 		id, err := container.ImageDigest(ctx, o.Docker, s.Image)
@@ -228,7 +228,7 @@ func resolver(o Options) func(context.Context, string) (string, error) {
 	if err != nil || !filepath.IsAbs(home) || within(resolved(home), resolved(o.Location)) {
 		home = "/"
 	}
-	c := &box.Client{
+	c := SecretResolver{
 		LookupEnv: func(name string) (string, bool) {
 			for _, kv := range env {
 				if n, v, ok := strings.Cut(kv, "="); ok && n == name {
@@ -240,7 +240,7 @@ func resolver(o Options) func(context.Context, string) (string, error) {
 		CommandEnv: commandEnviron(env, o.Location),
 		CommandDir: home,
 	}
-	return c.ResolveSecret
+	return c.Resolve
 }
 
 // commandEnviron is the environment a command: line runs with: env without the
@@ -355,7 +355,7 @@ func within(p, dir string) bool {
 // values are the values of s's secrets, resolved now. An error names the
 // secret and the kind of its reference, never a value, and not the line of a
 // command.
-func (u *units) values(ctx context.Context, s box.Settings) (map[string]string, error) {
+func (u *units) values(ctx context.Context, s boxconfig.Settings) (map[string]string, error) {
 	// The start's own context is not the request's (the server's process
 	// table is held while it runs), so a command that waits is bounded here.
 	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
@@ -383,7 +383,7 @@ func (u *units) values(ctx context.Context, s box.Settings) (map[string]string, 
 
 // withSecrets is the set that runs s with its secrets as they resolve now: the
 // last one when they are the same, so its starter is kept.
-func (u *units) withSecrets(ctx context.Context, s box.Settings) (*unit.Set, map[string]string, error) {
+func (u *units) withSecrets(ctx context.Context, s boxconfig.Settings) (*unit.Set, map[string]string, error) {
 	values, err := u.values(ctx, s)
 	if err != nil {
 		return nil, nil, err

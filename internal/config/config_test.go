@@ -12,7 +12,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
-	"github.com/ChristopherDavenport/dax/internal/box"
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 )
 
 func parse(t *testing.T, json string, project bool) Layer {
@@ -1229,29 +1229,29 @@ func TestExecutorOfIsResolves(t *testing.T) {
 
 func TestBoxPrecedence(t *testing.T) {
 	// The git guard is on by default: every box asks for it.
-	local := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
-	unguarded := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(false)}}
+	local := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Guard: ptr(true)}}
+	unguarded := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Guard: ptr(false)}}
 	user := parse(t, `{"box":{"profile":"go","tighten":{"memory":"2g","allow":["proxy.golang.org"]}}}`, false)
 	rwPersistent := parse(t, `{"box":{"mode":"rw","lifetime":"persistent"}}`, false)
-	fromMode := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeRW, Lifetime: BoxLifetimePersistent, Request: box.Request{Guard: ptr(true)}}
+	fromMode := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeRW, Lifetime: BoxLifetimePersistent, Request: boxconfig.Request{Guard: ptr(true)}}
 	empty := parse(t, `{"box":{}}`, false)
 	executor := parse(t, `{"executor":{"command":"ssh host dax execute"}}`, false)
 	envOnly := parse(t, `{"box":{},"executor":{"pass_env":["SSH_AUTH_SOCK"]}}`, false)
-	fromFile := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true), Profile: "go", Tighten: box.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
+	fromFile := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Guard: ptr(true), Profile: "go", Tighten: boxconfig.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
 	flagProfile := fromFile
 	flagProfile.Request.Profile = "big"
 	flagOn := fromFile
-	flagOn.Request.Tighten = box.Tighten{Memory: "2g", Internet: "on"}
+	flagOn.Request.Tighten = boxconfig.Tighten{Memory: "2g", Internet: "on"}
 	flagAllow := fromFile
-	flagAllow.Request.Tighten = box.Tighten{Memory: "2g", Internet: "allow", Allow: []string{"proxy.golang.org"}}
+	flagAllow.Request.Tighten = boxconfig.Tighten{Memory: "2g", Internet: "allow", Allow: []string{"proxy.golang.org"}}
 	confined := parse(t, `{"box":{"confine":"units"}}`, false)
-	fromConfined := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
-	flagConfine := BoxSettings{Host: BoxLocal, Confine: ConfineWorkspace, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
-	flagConfineOff := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
+	fromConfined := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Guard: ptr(true)}}
+	flagConfine := BoxSettings{Host: BoxLocal, Confine: ConfineWorkspace, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Guard: ptr(true)}}
+	flagConfineOff := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Guard: ptr(true)}}
 	guardOff := parse(t, `{"box":{"guard":false}}`, false)
 	guardOn := parse(t, `{"box":{"guard":true}}`, false)
 	confinedUnguarded := parse(t, `{"box":{"confine":"units","guard":false}}`, false)
-	confinedUnguardedWant := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(false)}}
+	confinedUnguardedWant := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Guard: ptr(false)}}
 	for _, tc := range []struct {
 		name  string
 		user  Layer

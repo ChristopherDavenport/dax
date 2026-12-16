@@ -1,4 +1,4 @@
-package box
+package boxconfig
 
 // This file is the box host's config: the units `dax box serve` makes
 // on its machine, each an envelope of files, connectivity and secrets,
@@ -25,8 +25,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	workspace "github.com/ChristopherDavenport/agentworkspace"
 )
 
 // The built-in unit and profile: a box host with no config makes the
@@ -297,69 +295,6 @@ type Resolved struct {
 	// Guard is the request's: the workspace box is made with its git
 	// guard.
 	Guard bool
-}
-
-// Envelope is a unit as the session and its record see it: what it
-// runs, what files it has and what it can reach, and the names of its
-// secrets, never their values.
-type Envelope struct {
-	Name     string   `json:"name"`
-	Kind     string   `json:"kind"`
-	Image    string   `json:"image"`
-	Runtime  string   `json:"runtime"`
-	Files    string   `json:"files"`
-	Internet string   `json:"internet"`
-	Allow    []string `json:"allow,omitempty"`
-	Secrets  []string `json:"secrets,omitempty"`
-	// Guard is the workspace's git guard when one was asked for: GuardOn
-	// ("on: .git read-only"), or why there is none ("none: not a git
-	// repository").
-	Guard string `json:"guard,omitempty"`
-	// Place is the unit's made place statement (place.go).
-	Place *workspace.Place `json:"place,omitempty"`
-}
-
-// BoxInfo is what the box host tells the session it resolved, in its
-// answer to the handshake, under the executor's capability as "box":
-// the profile and each unit's envelope.
-type BoxInfo struct {
-	Profile string     `json:"profile"`
-	Units   []Envelope `json:"units"`
-}
-
-// BoxInfo is r as the session is told it, made under w: the workspace
-// unit's guard is w's, and an MCP unit is made with none.
-func (r Resolved) BoxInfo(w Where) (BoxInfo, error) {
-	info := BoxInfo{Profile: r.Profile}
-	ws, err := r.Workspace.Envelope(w)
-	if err != nil {
-		return BoxInfo{}, err
-	}
-	info.Units = append(info.Units, ws)
-	w.Guard = nil
-	for _, s := range r.Units {
-		e, err := s.Envelope(w)
-		if err != nil {
-			return BoxInfo{}, err
-		}
-		info.Units = append(info.Units, e)
-	}
-	return info, nil
-}
-
-// Envelope is s as the session sees it, made under w.
-func (s Settings) Envelope(w Where) (Envelope, error) {
-	e := Envelope{Name: s.Unit, Kind: s.Kind, Image: s.Image, Runtime: s.Runtime, Files: s.Files.String(), Internet: s.Rules.Internet, Allow: s.Rules.Allow}
-	e.Secrets = sortedNames(s.Secrets)
-	if len(e.Secrets) == 0 {
-		e.Secrets = nil
-	}
-	p, err := s.Place(w)
-	if err != nil {
-		return Envelope{}, err
-	}
-	e.Place = &p
-	return e, nil
 }
 
 // LoadHostConfig reads the box host config at path. A file that is not
@@ -790,8 +725,8 @@ func (h HostConfig) checkImage(field, image string) error {
 func (h HostConfig) withinLimits(field string, s Settings) error {
 	l := h.Limits
 	if l.Memory != "" {
-		have, _ := parseSize(s.Memory)
-		ceiling, _ := parseSize(l.Memory)
+		have, _ := ParseSize(s.Memory)
+		ceiling, _ := ParseSize(l.Memory)
 		if have > ceiling {
 			return fmt.Errorf("%s: memory %s is more than the limit, %s", field, s.Memory, l.Memory)
 		}
@@ -827,8 +762,8 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 		return Resolved{}, err
 	}
 	if t.Memory != "" {
-		want, _ := parseSize(t.Memory)
-		have, _ := parseSize(s.Memory)
+		want, _ := ParseSize(t.Memory)
+		have, _ := ParseSize(s.Memory)
 		if want > have {
 			return Resolved{}, fmt.Errorf("tighten.memory %s is more than profile %s's %s; a session only narrows", t.Memory, name, s.Memory)
 		}
@@ -967,7 +902,7 @@ func CheckName(field, name string) error {
 
 // CheckMemory refuses a size docker does not take.
 func CheckMemory(field, size string) error {
-	if _, err := parseSize(size); err != nil {
+	if _, err := ParseSize(size); err != nil {
 		return fmt.Errorf("%s %q: want a size as docker takes it (4g, 512m)", field, size)
 	}
 	return nil
@@ -1035,8 +970,8 @@ func checkLimits(field string, l Limits) error {
 	return nil
 }
 
-// parseSize is a size as docker takes it, in bytes.
-func parseSize(s string) (int64, error) {
+// ParseSize is a size as docker takes it, in bytes.
+func ParseSize(s string) (int64, error) {
 	m := sizeRef.FindStringSubmatch(s)
 	if m == nil {
 		return 0, fmt.Errorf("size %q", s)

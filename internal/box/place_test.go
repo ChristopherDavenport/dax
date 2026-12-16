@@ -18,9 +18,8 @@ func TestSettingsPlace(t *testing.T) {
 	tmp := workspace.Mount{Path: "/tmp", Access: workspace.AccessRW, Role: workspace.RoleTmp}
 	home := workspace.Mount{Path: Home, Access: workspace.AccessRW, Role: workspace.RoleTmp}
 	project := workspace.Mount{Path: dir, Access: workspace.AccessRW, Role: workspace.RoleProject}
-	h := HostConfig{}
-	ws := h.filled(DefaultUnit, Unit{})
-	mcp := h.filled("gh", Unit{Image: "node:24", Command: []string{"gh"}, Allow: []string{"api.github.com"}, Secrets: map[string]string{"GITHUB_TOKEN": "env:GH_SECRET_SOURCE"}})
+	ws := filled(t, DefaultUnit, Unit{})
+	mcp := filled(t, "gh", Unit{Image: "node:24", Command: []string{"gh"}, Allow: []string{"api.github.com"}, Secrets: map[string]string{"GITHUB_TOKEN": "env:GH_SECRET_SOURCE"}})
 	wsCPUs := &workspace.Limits{Source: made, CPUs: 2, MemoryBytes: 4 << 30, PIDs: 512}
 	noNetwork := &workspace.Network{Source: made, Mode: workspace.NetworkNone}
 	runsc := &workspace.Isolation{Source: made, Runtime: workspace.RuntimeRunsc, User: "1000:1000"}
@@ -135,7 +134,7 @@ func TestSettingsPlace(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := tc.s.Place(tc.w)
+			p, err := PlaceOf(tc.s, tc.w)
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) {
 					t.Fatalf("Place error = %v, want one naming %q", err, tc.err)

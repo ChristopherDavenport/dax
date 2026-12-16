@@ -310,7 +310,7 @@ func TestBoxUpPrintsTheBoxsCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	place, err := r.Workspace.Place(b.Where)
+	place, err := box.PlaceOf(r.Workspace, b.Where)
 	if err != nil {
 		t.Fatal(err)
 	}

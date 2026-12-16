@@ -18,7 +18,7 @@ import (
 
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/container"
-	"github.com/ChristopherDavenport/dax/internal/box"
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 	"github.com/ChristopherDavenport/workspace-mcp/unit"
@@ -210,7 +210,7 @@ func (d *unitDocker) RunEnv(ctx context.Context, env, args []string, _ io.Reader
 	return fail("unitDocker: unknown command " + strings.Join(args, " "))
 }
 
-// hasImages is a box.Runner that holds every image.
+// hasImages is a Runner that holds every image.
 type hasImages struct{}
 
 func (hasImages) Docker(context.Context, ...string) ([]byte, error) { return []byte(testImage), nil }
@@ -224,13 +224,13 @@ func unitOptions(t *testing.T, d container.Docker) Options {
 	}
 	o := options(t)
 	o.Dax, o.Docker, o.LockDir = self, d, t.TempDir()
-	o.Client = &box.Client{Runner: hasImages{}}
+	o.Images = &Images{Runner: hasImages{}}
 	o.Environ = []string{"PATH=" + os.Getenv("PATH")}
 	return o
 }
 
 // resolvedUnit is the MCP unit "gh" of a box host that gives it u.
-func resolvedUnit(t *testing.T, u box.Unit) []box.Settings {
+func resolvedUnit(t *testing.T, u boxconfig.Unit) []boxconfig.Settings {
 	t.Helper()
 	if u.Image == "" {
 		u.Image = "node:24"
@@ -238,17 +238,17 @@ func resolvedUnit(t *testing.T, u box.Unit) []box.Settings {
 	if u.Command == nil {
 		u.Command = []string{"serve"}
 	}
-	h := box.HostConfig{Units: map[string]box.Unit{"workspace": {}, "gh": u}, Profiles: map[string]box.Profile{"default": {Workspace: "workspace", MCP: []string{"gh"}}}}
-	r, err := h.Resolve(box.Request{})
+	h := boxconfig.HostConfig{Units: map[string]boxconfig.Unit{"workspace": {}, "gh": u}, Profiles: map[string]boxconfig.Profile{"default": {Workspace: "workspace", MCP: []string{"gh"}}}}
+	r, err := h.Resolve(boxconfig.Request{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r.Units
 }
 
-func unitsOf(t *testing.T, o Options, u box.Unit) (*units, error) {
+func unitsOf(t *testing.T, o Options, u boxconfig.Unit) (*units, error) {
 	t.Helper()
-	got, err := newUnits(context.Background(), o, resolvedUnit(t, u), "golang:1.26", "dax", clientOf(o, func(string) {}))
+	got, err := newUnits(context.Background(), o, resolvedUnit(t, u), "golang:1.26", "dax", imagesOf(o, func(string) {}))
 	if got != nil {
 		t.Cleanup(func() { got.Close() })
 	}
@@ -256,8 +256,8 @@ func unitsOf(t *testing.T, o Options, u box.Unit) (*units, error) {
 }
 
 func TestMapUnit(t *testing.T) {
-	base := func(edit func(*box.Settings)) box.Settings {
-		s := box.Settings{Unit: "gh", Description: "the tracker", Command: []string{"serve", "--all"}, Runtime: "runsc", Memory: "512m", CPUs: 1.5, Pids: 64, Rules: box.Rules{Internet: box.InternetOff}}
+	base := func(edit func(*boxconfig.Settings)) boxconfig.Settings {
+		s := boxconfig.Settings{Unit: "gh", Description: "the tracker", Command: []string{"serve", "--all"}, Runtime: "runsc", Memory: "512m", CPUs: 1.5, Pids: 64, Rules: boxconfig.Rules{Internet: boxconfig.InternetOff}}
 		if edit != nil {
 			edit(&s)
 		}
@@ -270,25 +270,25 @@ func TestMapUnit(t *testing.T) {
 		}
 		return u
 	}
-	runtime := func(name string, r container.Runtime, by string) (box.Settings, unit.Unit) {
-		return base(func(s *box.Settings) { s.Runtime = name }), want(func(u *unit.Unit) { u.Runtime, u.RuntimeName = r, by })
+	runtime := func(name string, r container.Runtime, by string) (boxconfig.Settings, unit.Unit) {
+		return base(func(s *boxconfig.Settings) { s.Runtime = name }), want(func(u *unit.Unit) { u.Runtime, u.RuntimeName = r, by })
 	}
 	type row struct {
 		name string
-		in   box.Settings
+		in   boxconfig.Settings
 		want unit.Unit
 		err  string
 	}
 	rows := []row{
 		{name: "internet off is no network", in: base(nil), want: want(nil)},
-		{name: "allow is its hosts", in: base(func(s *box.Settings) {
-			s.Rules = box.Rules{Internet: box.InternetAllow, Allow: []string{"api.github.com", "*.example.com"}}
+		{name: "allow is its hosts", in: base(func(s *boxconfig.Settings) {
+			s.Rules = boxconfig.Rules{Internet: boxconfig.InternetAllow, Allow: []string{"api.github.com", "*.example.com"}}
 		}), want: want(func(u *unit.Unit) { u.Hosts = []string{"api.github.com", "*.example.com"} })},
-		{name: "on is every host", in: base(func(s *box.Settings) { s.Rules.Internet = box.InternetOn }), want: want(func(u *unit.Unit) { u.Hosts = []string{"*"} })},
-		{name: "an internet of no kind", in: base(func(s *box.Settings) { s.Rules.Internet = "some" }), err: `internet "some"`},
-		{name: "a bad memory", in: base(func(s *box.Settings) { s.Memory = "lots" }), err: `memory "lots"`},
-		{name: "a project mount", in: base(func(s *box.Settings) { s.Files = box.Files{Project: box.FilesRO} }), err: "mounts files (project ro)"},
-		{name: "a state directory", in: base(func(s *box.Settings) { s.Files = box.Files{State: box.FilesRW} }), err: "mounts files (state rw)"},
+		{name: "on is every host", in: base(func(s *boxconfig.Settings) { s.Rules.Internet = boxconfig.InternetOn }), want: want(func(u *unit.Unit) { u.Hosts = []string{"*"} })},
+		{name: "an internet of no kind", in: base(func(s *boxconfig.Settings) { s.Rules.Internet = "some" }), err: `internet "some"`},
+		{name: "a bad memory", in: base(func(s *boxconfig.Settings) { s.Memory = "lots" }), err: `memory "lots"`},
+		{name: "a project mount", in: base(func(s *boxconfig.Settings) { s.Files = boxconfig.Files{Project: boxconfig.FilesRO} }), err: "mounts files (project ro)"},
+		{name: "a state directory", in: base(func(s *boxconfig.Settings) { s.Files = boxconfig.Files{State: boxconfig.FilesRW} }), err: "mounts files (state rw)"},
 	}
 	for _, rt := range []struct {
 		name string
@@ -329,12 +329,12 @@ func TestMapUnit(t *testing.T) {
 func TestNewUnitsRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		unit box.Unit
+		unit boxconfig.Unit
 		err  string
 	}{
-		{name: "a secret and no network", unit: box.Unit{Secrets: map[string]string{"TOKEN": "env:T"}}, err: "a secret and no network"},
-		{name: "a secret and every host", unit: box.Unit{Internet: box.InternetOn, Secrets: map[string]string{"TOKEN": "env:T"}}, err: `the host "*"`},
-		{name: "a variable docker reads", unit: box.Unit{Allow: []string{"api.github.com"}, Secrets: map[string]string{"DOCKER_HOST": "env:T"}}, err: "DOCKER_HOST"},
+		{name: "a secret and no network", unit: boxconfig.Unit{Secrets: map[string]string{"TOKEN": "env:T"}}, err: "a secret and no network"},
+		{name: "a secret and every host", unit: boxconfig.Unit{Internet: boxconfig.InternetOn, Secrets: map[string]string{"TOKEN": "env:T"}}, err: `the host "*"`},
+		{name: "a variable docker reads", unit: boxconfig.Unit{Allow: []string{"api.github.com"}, Secrets: map[string]string{"DOCKER_HOST": "env:T"}}, err: "DOCKER_HOST"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &unitDocker{}
@@ -367,7 +367,7 @@ func TestAUnitsSecretsAreReadAtItsStart(t *testing.T) {
 	o.Environ = append(o.Environ, "UNIT_TOKEN=env-value", "ANTHROPIC_API_KEY=the-models-key", "PLAIN=plain")
 	o.PassEnv = []string{"UNIT_TOKEN", "ANTHROPIC_API_KEY"}
 	o.Never = []string{"ANTHROPIC_API_KEY"}
-	u, err := unitsOf(t, o, box.Unit{Allow: []string{"api.github.com"}, Secrets: map[string]string{
+	u, err := unitsOf(t, o, boxconfig.Unit{Allow: []string{"api.github.com"}, Secrets: map[string]string{
 		"FROM_ENV":     "env:UNIT_TOKEN",
 		"FROM_FILE":    "file:" + token,
 		"FROM_COMMAND": `command:touch ` + marker + `; printf %s "key=${ANTHROPIC_API_KEY:-none},$PLAIN"`,
@@ -474,7 +474,7 @@ func TestAUnitThatCannotStartSaysWhy(t *testing.T) {
 			o := unitOptions(t, d)
 			o.Environ = append(o.Environ, tc.env...)
 			o.PassEnv, o.Never = tc.pass, []string{"ANTHROPIC_API_KEY"}
-			u, err := unitsOf(t, o, box.Unit{Allow: []string{"api.github.com"}, Secrets: map[string]string{"TOKEN": tc.ref}})
+			u, err := unitsOf(t, o, boxconfig.Unit{Allow: []string{"api.github.com"}, Secrets: map[string]string{"TOKEN": tc.ref}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -505,7 +505,7 @@ func TestAUnitThatCannotStartSaysWhy(t *testing.T) {
 // An earlier start's cause, never taken, is not there once another begins.
 func TestAStartDropsTheCauseBeforeIt(t *testing.T) {
 	d := &unitDocker{failCreate: "the first cause"}
-	u, err := unitsOf(t, unitOptions(t, d), box.Unit{})
+	u, err := unitsOf(t, unitOptions(t, d), boxconfig.Unit{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -708,10 +708,10 @@ func TestTheServerOffersTheUnitsBesideThePlace(t *testing.T) {
 	o := unitOptions(t, d)
 	o.Environ = append(o.Environ, "UNIT_TOKEN=s3cr3t-value")
 	o.PassEnv = []string{"UNIT_TOKEN"}
-	o.Host = box.HostConfig{
-		Units: map[string]box.Unit{"workspace": {}, "gh": {Image: "node:24", Command: []string{"serve"}, Description: "the tracker",
+	o.Host = boxconfig.HostConfig{
+		Units: map[string]boxconfig.Unit{"workspace": {}, "gh": {Image: "node:24", Command: []string{"serve"}, Description: "the tracker",
 			Allow: []string{"api.github.com"}, Secrets: map[string]string{"TOKEN": "env:UNIT_TOKEN"}}},
-		Profiles: map[string]box.Profile{"default": {Workspace: "workspace", MCP: []string{"gh"}}},
+		Profiles: map[string]boxconfig.Profile{"default": {Workspace: "workspace", MCP: []string{"gh"}}},
 	}
 	srv, err := NewServer(ctx, o, ServerSettings{Name: "dax", Version: "test", Sets: []toolset.Builder{toolset.Standard()}})
 	if err != nil {

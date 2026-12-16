@@ -458,11 +458,11 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 		// The session records the image the box runs, its container and
 		// this machine, with the box's name as the project.
 		host, _ := os.Hostname()
-		place, err := r.Workspace.Place(b.Where)
+		place, err := box.PlaceOf(r.Workspace, b.Where)
 		if err != nil {
 			return box.Hosted{}, err
 		}
-		info, err := r.BoxInfo(b.Where)
+		info, err := box.InfoOf(r, b.Where)
 		if err != nil {
 			return box.Hosted{}, err
 		}
@@ -737,7 +737,7 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 			// and the box's name as the project, as the box host starts it:
 			// dax execute refuses a container named by anything but its
 			// image's digest (#203).
-			place, err := r.Workspace.Place(b.Where)
+			place, err := box.PlaceOf(r.Workspace, b.Where)
 			if err != nil {
 				return err
 			}
