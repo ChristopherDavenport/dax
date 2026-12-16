@@ -784,11 +784,11 @@ what it waits on.
 
 ### Who may use them
 
-`peer_create` and `peer_send` are the main conversation's. They are
-refused to an A2A caller's conversation, to a peer's own run, to a
-sub-agent and to a fork, and the last three are told to say in their
-answer what they need of a peer; a fork may call `peers`. Peers run where the session
-runs, never in an executor.
+A created peer may be given `peer_create`, `peer_send` and `peers` by
+naming them in `tools` (none is in the default set), and then creates
+and uses peers of its own. `peer_create` and `peer_send` are refused to
+a sub-agent and to a fork; a fork may call `peers`. Peers run where the
+session runs, never in an executor.
 
 ## Config
 

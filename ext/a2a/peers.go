@@ -106,7 +106,7 @@ type createArgs struct {
 	Description  string   `json:"description" desc:"What the peer is for, in one line of at most 200 bytes"`
 	Instructions string   `json:"instructions,omitempty" desc:"The peer's instructions, written by you: who it is and how it works. Given, they stand in place of the default sub-agent preamble and prompt; the project's AGENTS.md still follows them. Leave out and the peer has the default"`
 	Model        string   `json:"model,omitempty" desc:"The model the peer runs: an entry's name, or a model id as the provider spells it, which asks the user first. Leave out for the sub-agent default"`
-	Tools        []string `json:"tools,omitempty" desc:"The tools the peer is given, by name, any of your own. Leave out for the default set, the coding tools. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours"`
+	Tools        []string `json:"tools,omitempty" desc:"The tools the peer is given, by name, any of your own. Leave out for the default set, the coding tools. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours. A peer given peer_create, peer_send and peers creates and uses peers of its own; none of the three is in the default set"`
 }
 
 type sendArgs struct {
