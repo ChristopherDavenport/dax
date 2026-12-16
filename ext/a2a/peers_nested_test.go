@@ -596,7 +596,7 @@ func TestBackgroundMessagesAreSixteenOverTheSession(t *testing.T) {
 	for a := 1; a <= 4; a++ {
 		name, role := fmt.Sprintf("a%d", a), fmt.Sprintf("A%d", a)
 		main = append(main, [2]string{daxa2a.CreateTool, create(name, role)}, [2]string{daxa2a.SendTool, sendTo(name, "go")})
-		roles[role] = [][2]string{{daxa2a.CreateTool, createPlain("w", "W")}}
+		roles[role] = [][2]string{{daxa2a.CreateTool, create("w", "W")}}
 		for c := 1; c <= 4; c++ {
 			input := fmt.Sprintf("hold-%d-%d", a, c)
 			gates[input] = make(chan struct{})
