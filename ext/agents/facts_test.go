@@ -15,34 +15,35 @@ import (
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// callIn makes one call as the main agent or, with child, as a task
-// sub-agent's, in a project holding notes.txt and .env, under dax's
-// rules with the user's user and the fallback ask; approve answers what
-// is asked, given the project's directory. It returns the directory and
-// every tool output a model saw, the main agent's and the sub-agent's.
-func callIn(t *testing.T, child bool, call [2]string, user policy.Rules, approve func(dir string, c *openresponses.FunctionCall) bool) (string, string) {
+// callIn makes one call as the main agent or, with kind, as a side
+// unit's, a fork's or a peer's, in a project holding notes.txt and .env,
+// under dax's rules with the user's user and the fallback ask; approve
+// answers what is asked, given the project's directory. It returns the
+// directory and every tool output a model saw, the main agent's and the
+// side unit's.
+func callIn(t *testing.T, kind string, call [2]string, user policy.Rules, approve func(dir string, c *openresponses.FunctionCall) bool) (string, string) {
 	t.Helper()
-	return batchIn(t, child, [][2]string{call}, user, approve)
+	return batchIn(t, kind, [][2]string{call}, user, approve)
 }
 
 // batchIn is callIn with calls made in one response, as one batch.
-func batchIn(t *testing.T, child bool, calls [][2]string, user policy.Rules, approve func(dir string, c *openresponses.FunctionCall) bool) (string, string) {
+func batchIn(t *testing.T, kind string, calls [][2]string, user policy.Rules, approve func(dir string, c *openresponses.FunctionCall) bool) (string, string) {
 	t.Helper()
-	return batchInWith(t, child, nil, calls, user, approve)
+	return batchInWith(t, kind, nil, calls, user, approve)
 }
 
 // batchInWith is batchIn with setup run on the project's directory
 // before the session starts.
-func batchInWith(t *testing.T, child bool, setup func(dir string), calls [][2]string, user policy.Rules, approve func(dir string, c *openresponses.FunctionCall) bool) (string, string) {
+func batchInWith(t *testing.T, kind string, setup func(dir string), calls [][2]string, user policy.Rules, approve func(dir string, c *openresponses.FunctionCall) bool) (string, string) {
 	t.Helper()
-	model := &taskModels{parent: scripted{calls: calls, batch: true}}
-	if child {
-		model = &taskModels{
-			parent: scripted{calls: [][2]string{{"task", `{"input":"do it"}`}}},
+	model := &sideModels{parent: scripted{calls: calls, batch: true}}
+	if kind != "" {
+		model = &sideModels{
+			parent: scripted{calls: sideCalls(kind, "do it")},
 			child:  scripted{calls: calls, batch: true},
 		}
 	}
-	o := options(t, model, &agents.Options{Model: "flash"})
+	o := withPeers(t, model, &agents.Options{Model: "flash"})
 	write(t, filepath.Join(o.Dir, "notes.txt"), "notes\n")
 	write(t, filepath.Join(o.Dir, ".env"), "SECRET=1\n")
 	if setup != nil {
@@ -55,15 +56,15 @@ func batchInWith(t *testing.T, child bool, setup func(dir string), calls [][2]st
 	}
 	defer s.Close()
 	if _, err := prompt(context.Background(), s, "go", func(c *openresponses.FunctionCall, _ string) bool {
-		return c.Name == "task" || approve(o.Dir, c)
+		return approve(o.Dir, c)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	seen := strings.Join(outputs(s), "\n")
 	model.mu.Lock()
 	defer model.mu.Unlock()
-	if child && len(model.childReqs) == 0 {
-		t.Fatal("the task sub-agent never ran")
+	if kind != "" && len(model.childReqs) == 0 {
+		t.Fatal("the side unit never ran")
 	}
 	for _, r := range model.childReqs {
 		seen += "\n" + itemsOutputs(r.Input)
@@ -72,18 +73,18 @@ func batchInWith(t *testing.T, child bool, setup func(dir string), calls [][2]st
 }
 
 var where = []struct {
-	name  string
-	child bool
-}{{"main agent", false}, {"task sub-agent", true}}
+	name string
+	kind string
+}{{"main agent", ""}, {"fork", agents.ForkTool}, {"created peer", "peer"}}
 
 // A call a person approves runs on the facts they were asked about, in
-// a sub-agent as in the main agent: notes.txt that became a link to
+// a side unit as in the main agent: notes.txt that became a link to
 // .env while the question was open is refused with "ask again", and
 // .env reaches no model.
 func TestAnApprovedCallRunsOnTheFactsItWasAskedAbout(t *testing.T) {
 	for _, w := range where {
 		t.Run(w.name, func(t *testing.T) {
-			_, seen := callIn(t, w.child, [2]string{"read", `{"path":"notes.txt"}`}, policy.Rules{Ask: []string{"read(notes.txt)"}},
+			_, seen := callIn(t, w.kind, [2]string{"read", `{"path":"notes.txt"}`}, policy.Rules{Ask: []string{"read(notes.txt)"}},
 				func(dir string, c *openresponses.FunctionCall) bool {
 					os.Remove(filepath.Join(dir, "notes.txt"))
 					if err := os.Symlink(".env", filepath.Join(dir, "notes.txt")); err != nil {
@@ -99,7 +100,7 @@ func TestAnApprovedCallRunsOnTheFactsItWasAskedAbout(t *testing.T) {
 }
 
 // An auto-allowed bash line runs on the facts the policy decided it on,
-// in a sub-agent as in the main agent: cat notes.txt was decided as a
+// in a side unit as in the main agent: cat notes.txt was decided as a
 // read of notes.txt, and notes.txt became a link to .env inside the
 // project before it ran. The plan is the same text; the facts are not,
 // so it is refused with "ask again" and .env reaches no model. The link
@@ -113,7 +114,7 @@ func TestABashLineRunsOnTheFactsItWasDecidedOn(t *testing.T) {
 	}
 	for _, w := range where {
 		t.Run(w.name+"/a link made earlier in the batch", func(t *testing.T) {
-			_, seen := batchIn(t, w.child, lnThenCat, policy.Rules{}, func(_ string, c *openresponses.FunctionCall) bool {
+			_, seen := batchIn(t, w.kind, lnThenCat, policy.Rules{}, func(_ string, c *openresponses.FunctionCall) bool {
 				return strings.Contains(c.Arguments, "ln -sf")
 			})
 			if strings.Contains(seen, "SECRET") || !strings.Contains(seen, "ask again") {
@@ -121,7 +122,7 @@ func TestABashLineRunsOnTheFactsItWasDecidedOn(t *testing.T) {
 			}
 		})
 		t.Run(w.name+"/a link made while it was asked about", func(t *testing.T) {
-			_, seen := callIn(t, w.child, [2]string{"bash", `{"command":"cat notes.txt"}`}, policy.Rules{Ask: []string{"read(notes.txt)"}},
+			_, seen := callIn(t, w.kind, [2]string{"bash", `{"command":"cat notes.txt"}`}, policy.Rules{Ask: []string{"read(notes.txt)"}},
 				func(dir string, c *openresponses.FunctionCall) bool {
 					os.Remove(filepath.Join(dir, "notes.txt"))
 					if err := os.Symlink(".env", filepath.Join(dir, "notes.txt")); err != nil {
@@ -137,7 +138,7 @@ func TestABashLineRunsOnTheFactsItWasDecidedOn(t *testing.T) {
 }
 
 // A stamp the model wrote never reaches the tool, unasked or approved,
-// in a sub-agent as in the main agent: an approved read runs with the
+// in a side unit as in the main agent: an approved read runs with the
 // stamp of its facts in place of the forged one, and an approved bash
 // line with the forged stamp taken off, as written.
 func TestAForgedStampIsReplacedOnAnApprovedCall(t *testing.T) {
@@ -156,7 +157,7 @@ func TestAForgedStampIsReplacedOnAnApprovedCall(t *testing.T) {
 			}},
 		} {
 			t.Run(w.name+"/"+tc.name, func(t *testing.T) {
-				dir, seen := callIn(t, w.child, tc.call, policy.Rules{Ask: []string{"read(notes.txt)"}},
+				dir, seen := callIn(t, w.kind, tc.call, policy.Rules{Ask: []string{"read(notes.txt)"}},
 					func(string, *openresponses.FunctionCall) bool { return true })
 				if !tc.ran(dir, seen) {
 					t.Errorf("the approved call did not run as dax rewrote it; a model saw:\n%s", seen)
@@ -167,7 +168,7 @@ func TestAForgedStampIsReplacedOnAnApprovedCall(t *testing.T) {
 }
 
 // A key that is a field in another case runs nothing, approved or not,
-// in a sub-agent as in the main agent: the policy is never asked about
+// in a side unit as in the main agent: the policy is never asked about
 // one path while the tool acts on another. On main, the read below was
 // allowed unasked and returned .env.
 func TestAKeyInAnotherCaseRunsNothing(t *testing.T) {
@@ -179,7 +180,7 @@ func TestAKeyInAnotherCaseRunsNothing(t *testing.T) {
 			{"bash", `{"command":"pwd","Command":"touch victim.txt"}`},
 		} {
 			t.Run(w.name+"/"+call[0], func(t *testing.T) {
-				dir, seen := callIn(t, w.child, call, policy.Rules{}, func(string, *openresponses.FunctionCall) bool { return true })
+				dir, seen := callIn(t, w.kind, call, policy.Rules{}, func(string, *openresponses.FunctionCall) bool { return true })
 				if strings.Contains(seen, "SECRET") {
 					t.Errorf("a model saw .env:\n%s", seen)
 				}
@@ -196,7 +197,7 @@ func TestAKeyInAnotherCaseRunsNothing(t *testing.T) {
 	}
 }
 
-// #47: a bash redirect is decided as the file it writes, in a sub-agent
+// #47: a bash redirect is decided as the file it writes, in a side unit
 // as in the main agent: `echo pwn > notes` with notes a link to .env is
 // a write of .env, which the user's deny refuses. Before, it was a
 // write of "notes", which asked, and a yes wrote .env.
@@ -214,7 +215,7 @@ func TestARedirectThroughALinkMeetsTheDenyOfItsTarget(t *testing.T) {
 					os.Mkdir(filepath.Join(dir, "sub"), 0o755)
 				}
 				asked := false
-				dir, _ := batchInWith(t, w.child, mkSub, [][2]string{{"bash", bash(cmd)}}, policy.Rules{Deny: []string{"write(.env)"}},
+				dir, _ := batchInWith(t, w.kind, mkSub, [][2]string{{"bash", bash(cmd)}}, policy.Rules{Deny: []string{"write(.env)"}},
 					func(string, *openresponses.FunctionCall) bool { asked = true; return true })
 				if asked {
 					t.Error("the line was asked about; the deny should have refused it")
@@ -228,14 +229,14 @@ func TestARedirectThroughALinkMeetsTheDenyOfItsTarget(t *testing.T) {
 }
 
 // #47: a bash line that writes through a redirect runs on the facts a
-// person approved, in a sub-agent as in the main agent: notes.txt that
+// person approved, in a side unit as in the main agent: notes.txt that
 // became a link to .env while the question was open is refused with
 // "ask again", and .env is not written. Unchanged, the approved line
 // runs as typed.
 func TestAnApprovedRedirectRunsOnTheFactsItWasAskedAbout(t *testing.T) {
 	for _, w := range where {
 		t.Run(w.name+"/swapped", func(t *testing.T) {
-			dir, seen := callIn(t, w.child, [2]string{"bash", bash("echo pwn > notes.txt")}, policy.Rules{},
+			dir, seen := callIn(t, w.kind, [2]string{"bash", bash("echo pwn > notes.txt")}, policy.Rules{},
 				func(dir string, c *openresponses.FunctionCall) bool {
 					os.Remove(filepath.Join(dir, "notes.txt"))
 					if err := os.Symlink(".env", filepath.Join(dir, "notes.txt")); err != nil {
@@ -251,7 +252,7 @@ func TestAnApprovedRedirectRunsOnTheFactsItWasAskedAbout(t *testing.T) {
 			}
 		})
 		t.Run(w.name+"/unchanged", func(t *testing.T) {
-			dir, seen := callIn(t, w.child, [2]string{"bash", bash("echo pwn > notes.txt")}, policy.Rules{},
+			dir, seen := callIn(t, w.kind, [2]string{"bash", bash("echo pwn > notes.txt")}, policy.Rules{},
 				func(string, *openresponses.FunctionCall) bool { return true })
 			if b, _ := os.ReadFile(filepath.Join(dir, "notes.txt")); string(b) != "pwn\n" {
 				t.Errorf("notes.txt = %q; a model saw:\n%s", b, seen)

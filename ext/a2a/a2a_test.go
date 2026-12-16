@@ -81,9 +81,12 @@ func TestTheExtension(t *testing.T) {
 	// a user's rule lifts them. No remote is a tool of its own; the
 	// renderers of the tools they were are kept, for a session recorded
 	// then. A fork may list the peers and do nothing else with them.
+	// task_model, the removed task tool's claim, is owned too, so a rule
+	// naming it still builds; it is no tool, and is not named to a fork
+	// as refused.
 	tools := []string{daxa2a.CreateTool, daxa2a.SendTool, daxa2a.ListTool}
 	claims := []string{daxa2a.PeerCall, daxa2a.ModelCall}
-	owns := append(slices.Clone(tools), claims...)
+	owns := append(append(slices.Clone(tools), claims...), "task_model")
 	none := daxa2a.New(daxa2a.Options{Subagent: scriptedSub})
 	if none.Name != "dax-a2a" || !slices.Equal(none.Owns, owns) || none.Kit == nil || none.Tools != nil {
 		t.Errorf("with no peers: %+v", none)
@@ -92,7 +95,7 @@ func TestTheExtension(t *testing.T) {
 	if !slices.Equal(e.Owns, owns) || e.Tools != nil || e.Kit == nil {
 		t.Errorf("with peers: %+v", e)
 	}
-	if !slices.Equal(e.ForkTools, []string{daxa2a.ListTool}) {
+	if !slices.Equal(e.ForkTools, []string{daxa2a.ListTool, "task_model"}) {
 		t.Errorf("a fork may call %v, want the listing alone", e.ForkTools)
 	}
 	if p := e.Policy; !slices.Equal(p.Allow, tools) || !slices.Equal(p.Ask, claims) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, claims) {

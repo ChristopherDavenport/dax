@@ -10,6 +10,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/policy"
 )
@@ -63,30 +64,30 @@ func catalogue(withDefault bool) []agents.ModelEntry {
 	}
 }
 
-// A task call names an entry of the catalogue by name, which runs its
+// A peer_create names an entry of the catalogue by name, which runs its
 // model id at its effort, unasked; an entry's id is unasked too; any
 // other id, the primary's among them, asks; the roles are refused,
 // naming the entries; naming none runs the default entry.
-func TestATaskNamesACatalogueEntry(t *testing.T) {
+func TestAPeerNamesACatalogueEntry(t *testing.T) {
 	for _, tc := range []struct {
-		name, args string
-		asks       int
-		ran        string
-		effort     string
-		output     string
+		name, model string
+		asks        int
+		ran         string
+		effort      string
+		output      string
 	}{
-		{name: "no model runs the default entry", args: `{"input":"x"}`, ran: "x-1", effort: "high"},
-		{name: "an entry by name runs its id and effort", args: `{"input":"x","model":"fast"}`, ran: "x-1", effort: "high"},
-		{name: "another entry by name", args: `{"input":"x","model":"big"}`, ran: "x-9"},
-		{name: "an entry's id is not asked about", args: `{"input":"x","model":"x-9"}`, ran: "x-9"},
-		{name: "a raw id asks", args: `{"input":"x","model":"opus-9"}`, asks: 1, ran: "opus-9"},
-		{name: "the primary's id asks, being unlisted", args: `{"input":"x","model":"pro"}`, asks: 1, ran: "pro"},
-		{name: "main is refused naming the entries", args: `{"input":"x","model":"main"}`, output: "name one of the entries big, fast"},
-		{name: "subagent is refused naming the entries", args: `{"input":"x","model":"subagent"}`, output: "name one of the entries big, fast"},
+		{name: "no model runs the default entry", ran: "x-1", effort: "high"},
+		{name: "an entry by name runs its id and effort", model: "fast", ran: "x-1", effort: "high"},
+		{name: "another entry by name", model: "big", ran: "x-9"},
+		{name: "an entry's id is not asked about", model: "x-9", ran: "x-9"},
+		{name: "a raw id asks", model: "opus-9", asks: 1, ran: "opus-9"},
+		{name: "the primary's id asks, being unlisted", model: "pro", asks: 1, ran: "pro"},
+		{name: "main is refused naming the entries", model: "main", output: "name one of the entries big, fast"},
+		{name: "subagent is refused naming the entries", model: "subagent", output: "name one of the entries big, fast"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			model := &picking{parent: scripted{calls: [][2]string{{"task", tc.args}}}}
-			o := options(t, model, &agents.Options{Models: catalogue(true)})
+			model := &picking{parent: scripted{calls: onModel(tc.model, nil, false)}}
+			o := withPeers(t, model, &agents.Options{Models: catalogue(true)})
 			o.Model = "pro"
 			o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
 			s, err := agent.New(context.Background(), o)
@@ -107,11 +108,11 @@ func TestATaskNamesACatalogueEntry(t *testing.T) {
 			ran := model.models()
 			switch {
 			case tc.ran == "" && len(ran) != 0:
-				t.Errorf("a sub-agent ran on %q, want none", ran)
+				t.Errorf("a peer ran on %q, want none", ran)
 			case tc.ran != "" && (len(ran) == 0 || ran[0] != tc.ran):
-				t.Errorf("the sub-agent ran on %q, want %q", ran, tc.ran)
+				t.Errorf("the peer ran on %q, want %q", ran, tc.ran)
 			case tc.ran != "" && model.efforts[0] != tc.effort && tc.effort != "":
-				t.Errorf("the sub-agent ran at effort %q, want %q", model.efforts[0], tc.effort)
+				t.Errorf("the peer ran at effort %q, want %q", model.efforts[0], tc.effort)
 			}
 			if tc.output != "" {
 				if out := outputs(s); len(out) == 0 || !strings.Contains(out[0], tc.output) {
@@ -122,24 +123,26 @@ func TestATaskNamesACatalogueEntry(t *testing.T) {
 	}
 }
 
-// task's model argument lists the entries sorted by name, the default
-// marked; with no sub-agent default task is not offered, and fork is.
-func TestTheCatalogueShapesTheTaskTool(t *testing.T) {
+// fork is offered with or without a sub-agent default, and its guide
+// speaks of preferring a peer only with one; peer_create is offered with
+// one, its model argument listing the entries sorted by name, the default
+// marked.
+func TestForkIsOfferedWithOrWithoutASubagentDefault(t *testing.T) {
 	const listed = "The model the sub-agent runs, by the name of one of these entries: big (q): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"
 	for _, tc := range []struct {
 		name   string
 		sub    agents.Options
-		task   bool
+		create bool
 		listed string
 	}{
-		{name: "a catalogue with a default", sub: agents.Options{Models: catalogue(true)}, task: true, listed: listed},
+		{name: "a catalogue with a default", sub: agents.Options{Models: catalogue(true)}, create: true, listed: listed},
 		{name: "a catalogue with no default", sub: agents.Options{Models: catalogue(false)}},
 		{name: "no catalogue and no sub-agent model", sub: agents.Options{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model := &picking{}
 			o := options(t, model, nil)
-			o.Extensions = append(o.Extensions, agents.New(tc.sub))
+			o.Extensions = append(o.Extensions, agents.New(tc.sub), daxa2a.New(daxa2a.Options{Subagent: tc.sub}))
 			s, err := agent.New(context.Background(), o)
 			if err != nil {
 				t.Fatal(err)
@@ -149,12 +152,16 @@ func TestTheCatalogueShapesTheTaskTool(t *testing.T) {
 				t.Fatal(err)
 			}
 			names := fnNames(model.lastTools())
-			if slices.Contains(names, "task") != tc.task || !slices.Contains(names, agents.ForkTool) {
-				t.Errorf("tools %q: want task %v, and fork", names, tc.task)
+			if slices.Contains(names, daxa2a.CreateTool) != tc.create || !slices.Contains(names, agents.ForkTool) || slices.Contains(names, "task") {
+				t.Errorf("tools %q: want peer_create %v, fork and no task", names, tc.create)
+			}
+			instr := s.Agent().Config().Instructions
+			if !strings.Contains(instr, "fork: work that depends") || strings.Contains(instr, "prefer a peer") != tc.create {
+				t.Errorf("the guide to fork, want the peer clause %v:\n%s", tc.create, instr)
 			}
 			if tc.listed != "" {
-				if got := modelArgDesc(t, model.lastTools(), "task"); got != tc.listed {
-					t.Errorf("task's model argument says %q, want %q", got, tc.listed)
+				if got := modelArgDesc(t, model.lastTools(), daxa2a.CreateTool); got != tc.listed {
+					t.Errorf("peer_create's model argument says %q, want %q", got, tc.listed)
 				}
 			}
 		})

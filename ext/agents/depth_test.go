@@ -1,7 +1,6 @@
 package agents_test
 
-// The nesting limit counts
-// task inside task whatever engine runs a task.
+// The nesting limit counts peers that create peers.
 
 import (
 	"context"
@@ -9,14 +8,15 @@ import (
 	"testing"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// A task the main agent starts may start its own to max_subagent_depth
-// levels below it, and a task call past that is refused with the
+// A peer the main agent creates may create its own to max_subagent_depth
+// levels below it, and a peer_create past that is refused with the
 // setting's name.
-func TestTasksNestToTheSessionsDepth(t *testing.T) {
+func TestPeersNestToTheSessionsDepth(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		depth int
@@ -27,11 +27,11 @@ func TestTasksNestToTheSessionsDepth(t *testing.T) {
 		{"two levels", 2, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// Every task starts another, handing task on, until one is
-			// refused.
-			again := [][2]string{{"task", `{"input":"again","tools":["read","task"]}`}}
-			model := &taskModels{parent: scripted{calls: again}, child: scripted{calls: again}}
-			o := options(t, model, &agents.Options{})
+			// Every peer creates another, handing the peer tools on, until
+			// one is refused.
+			again := peerCalls("again", "again", map[string]any{"tools": []string{"read", daxa2a.CreateTool, daxa2a.SendTool}})
+			model := &sideModels{parent: scripted{calls: again}, child: scripted{calls: again}}
+			o := withPeers(t, model, &agents.Options{})
 			o.MaxSubagentDepth = &tc.depth
 			o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
 			s, err := agent.New(context.Background(), o)
@@ -55,11 +55,11 @@ func TestTasksNestToTheSessionsDepth(t *testing.T) {
 				}
 			}
 			if started != tc.want {
-				t.Errorf("%d tasks ran, want %d", started, tc.want)
+				t.Errorf("%d peers ran, want %d", started, tc.want)
 			}
-			want := "task: sub-agents nest at most " + string(rune('0'+tc.depth)) + " deep below the ones the main agent starts (max_subagent_depth); do this part yourself"
+			want := "peer_create: sub-agents nest at most " + string(rune('0'+tc.depth)) + " deep below the ones the main agent starts (max_subagent_depth); do this part yourself"
 			if !strings.Contains(refused, want) {
-				t.Errorf("the task past the limit read %q, want %q", refused, want)
+				t.Errorf("the creation past the limit read %q, want %q", refused, want)
 			}
 		})
 	}
