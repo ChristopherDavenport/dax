@@ -115,6 +115,15 @@ type Extension struct {
 	// (Env.PeerRefused names the rest). A name that is not in Owns is an
 	// error.
 	PeerTools []string
+	// Retired names tools the extension, or one before it, offered once
+	// and that no longer exist: dax-a2a's task and explore. A call of
+	// one is answered as an unknown tool's and nobody is asked about it,
+	// whether the model makes it now or a resumed session holds it for
+	// approval. A name the session has a tool for today, this
+	// extension's or another's, is not retired. It is for a tool that is
+	// gone, not for one an option of the session leaves out, whose held
+	// call is still the person's to decide.
+	Retired []string
 	// SubagentTools are tools of the extension's that the sub-agents
 	// other extensions build may take too (Env.SubagentTools): control
 	// tools that only read, such as dax-memory's memory_search over the

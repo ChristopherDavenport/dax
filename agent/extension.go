@@ -51,6 +51,9 @@ type assembly struct {
 	// owned are the names the extensions own: whose each is, and
 	// whether its matcher gives subjects of its own (bind).
 	owned map[string]ownedName
+	// retired are the names the extensions declare removed
+	// (extension.Extension.Retired).
+	retired map[string]bool
 	// grantRules are the extensions' GrantRule, by tool: the rule "yes,
 	// always" grants for a call of it. An extension's tool with none is
 	// offered its bare name.
@@ -142,7 +145,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	if err != nil {
 		return nil, err
 	}
-	a := &assembly{set: set, frames: map[string]eventFramer{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
+	a := &assembly{set: set, frames: map[string]eventFramer{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
 	extNames := map[string]bool{}
 	claimed := map[string]string{} // lower-case name -> the extension that has it
 	claim := func(ext, name, what string) error {
@@ -169,6 +172,10 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			return nil, fmt.Errorf("two extensions named %s", e.Name)
 		}
 		extNames[e.Name] = true
+		// Not claimed: a session may have a tool by a retired name today.
+		for _, n := range e.Retired {
+			a.retired[n] = true
+		}
 		own := map[string]bool{}
 		var tools []connect.Bound
 		for _, t := range set.Tools() {
@@ -587,7 +594,14 @@ func (e *sessionEnv) Rules() []extension.Rule {
 	path, saved := p.SavedPath, p.Saved
 	if f := e.s.opts.grantsFile(); f != "" {
 		kept, _ := readGrants(f, e.s.ws.Descriptor())
-		path, saved = f, append(slices.Clone(saved), kept...)
+		path, saved = f, slices.Clone(saved)
+		// The options may hold what the file does already, as a reopen's
+		// do: each rule is listed once.
+		for _, r := range kept {
+			if !slices.Contains(saved, r) {
+				saved = append(saved, r)
+			}
+		}
 	}
 	layer("saved", path, policy.Rules{Allow: saved})
 	return out

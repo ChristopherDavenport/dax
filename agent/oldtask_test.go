@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -219,9 +220,6 @@ func TestADispatchedTaskCallWaitingOnInputIsNotAskedAbout(t *testing.T) {
 	if len(pending) != 1 || pending[0].Reason != agentturn.PendingDeferred || !pending[0].Dispatched {
 		t.Fatalf("resumed pending = %+v, want the task call, held after its dispatch", pending)
 	}
-	if asked := HeldPermissions(r); len(asked) != 0 {
-		t.Errorf("the person would be asked about %+v", asked)
-	}
 	if _, err := Drive(ctx, r, Rules{Permit: func(c *openresponses.FunctionCall, reason string) PermitAnswer {
 		t.Errorf("asked about %s: %s", c.Name, reason)
 		return PermitAnswer{Allow: true}
@@ -233,8 +231,155 @@ func TestADispatchedTaskCallWaitingOnInputIsNotAskedAbout(t *testing.T) {
 	}
 }
 
+// leftHeld runs a session of o whose model makes one call, of name, which
+// is left held for the person, and closes it. It returns the session's ID
+// and the call's.
+func leftHeld(t *testing.T, o Options, name, args string) (id, call string) {
+	t.Helper()
+	o.Streamer = &scripted{calls: [][2]string{{name, args}}}
+	s, err := New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end, err := s.Prompt(context.Background(), openresponses.UserText("go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end.Reason != agentturn.ReasonInputRequired || len(end.Pending) != 1 {
+		t.Fatalf("the run ended %s with %d pending, want the %s call left pending", end.Reason, len(end.Pending), name)
+	}
+	id = s.ID()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return id, end.Pending[0].Call.CallID
+}
+
+// Prompt, which the REPL, -p and ACP use, does not wait on a person for a
+// held task call: the model is told the tool is unknown.
+func TestAPromptAnswersAHeldTaskCall(t *testing.T) {
+	ctx := context.Background()
+	o := Options{
+		Model: "scripted", Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
+		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
+		Extensions: []extension.Extension{coding.New(0), wasTask()},
+	}
+	id, call := leftHeld(t, o, "task", `{"input":"ask"}`)
+
+	model := &oldTaskSeen{}
+	sub := agents.Options{Model: "scripted"}
+	o.Streamer = model
+	o.Extensions = []extension.Extension{coding.New(0), agents.New(sub), daxa2a.New(daxa2a.Options{Subagent: sub})}
+	r, err := Resume(ctx, o, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, err := r.Prompt(ctx, openresponses.UserText("go on")); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	if got := outputOf(model.inputs, call); got != `Error: unknown tool "task"` {
+		t.Errorf("the model was told of the pending call %q", got)
+	}
+}
+
+// A tool a start only leaves out is not a removed one: a held fork,
+// resumed without dax-agents, is still the person's to decide.
+func TestAHeldForkWithAgentsOffIsStillAskedAbout(t *testing.T) {
+	ctx := context.Background()
+	sub := agents.Options{Model: "scripted"}
+	o := Options{
+		Model: "scripted", Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
+		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Ask: []string{agents.ForkTool}}},
+		Extensions: []extension.Extension{coding.New(0), agents.New(sub), daxa2a.New(daxa2a.Options{Subagent: sub})},
+	}
+	id, _ := leftHeld(t, o, agents.ForkTool, `{"input":"look"}`)
+
+	o.Streamer = &oldTaskSeen{}
+	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: sub, NoCreate: true})}
+	r, err := Resume(ctx, o, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if asked := HeldPermissions(r); len(asked) != 1 || asked[0].Call.Name != agents.ForkTool {
+		t.Errorf("the person is asked about %+v, want the fork call", asked)
+	}
+	if _, err := r.Prompt(ctx, openresponses.UserText("go on")); !errors.Is(err, ErrHeld) {
+		t.Errorf("Prompt: %v, want ErrHeld", err)
+	}
+}
+
+// A call of a removed tool the model makes now, as one that reads its old
+// calls in a resumed session may, asks nobody and is answered as any
+// unknown tool's, the main agent's and a peer's. A tool the session has by
+// the name today is decided as any other.
+func TestALiveCallOfARemovedToolAsksNobody(t *testing.T) {
+	ctx := context.Background()
+	session := func(t *testing.T, model openresponses.Streamer, ext ...extension.Extension) (*Session, *[]string) {
+		t.Helper()
+		o := withAgents(options(t, model), "")
+		o.Policy = &policy.Settings{Builtin: true, Fallback: "ask"}
+		o.Extensions = append(o.Extensions, ext...)
+		s, err := New(ctx, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		asked := new([]string)
+		if _, err := promptOn(ctx, s, "go", func(c *openresponses.FunctionCall, _ string) bool {
+			*asked = append(*asked, c.Name)
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return s, asked
+	}
+
+	for _, name := range []string{"task", "explore"} {
+		t.Run(name, func(t *testing.T) {
+			s, asked := session(t, &scripted{calls: [][2]string{{name, `{"input":"look"}`}}})
+			if len(*asked) != 0 {
+				t.Errorf("asked about %q", *asked)
+			}
+			want := fmt.Sprintf("Error: unknown tool %q", name)
+			if got := outputs(s); len(got) != 1 || got[0] != want {
+				t.Errorf("the model was told %q, want %q", got, want)
+			}
+		})
+	}
+
+	t.Run("a peer's call", func(t *testing.T) {
+		model := &twoModels{
+			parent: scripted{calls: askPeer("look around")},
+			child:  scripted{calls: [][2]string{{"task", `{"input":"look"}`}}},
+		}
+		_, asked := session(t, model)
+		if len(*asked) != 0 {
+			t.Errorf("asked about %q", *asked)
+		}
+		model.mu.Lock()
+		defer model.mu.Unlock()
+		var saw []string
+		for _, v := range model.seen {
+			saw = append(saw, v)
+		}
+		if len(saw) != 1 || saw[0] != `Error: unknown tool "task"` {
+			t.Errorf("the peer was told %q", saw)
+		}
+	})
+
+	t.Run("a task tool of the program's own", func(t *testing.T) {
+		_, asked := session(t, &scripted{calls: [][2]string{{"task", `{"input":"ask"}`}}}, wasTask())
+		if len(*asked) != 1 || (*asked)[0] != "task" {
+			t.Errorf("asked about %q, want the task call", *asked)
+		}
+	})
+}
+
 // A rule "yes, always" saved that names the task tool, or its model
-// claim, is told of at the start, with what to expect.
+// claim, is told of at the start, with what to expect, once, whether or
+// not the session's options hold it too.
 func TestASavedRuleOfTheTaskToolIsLogged(t *testing.T) {
 	ctx := context.Background()
 	userDir := t.TempDir()
@@ -281,5 +426,21 @@ func TestASavedRuleOfTheTaskToolIsLogged(t *testing.T) {
 	}
 	if strings.Join(logged, "\n") != strings.Join(want, "\n") {
 		t.Errorf("logged %q, want %q", logged, want)
+	}
+
+	// A reopen's options hold the file's rules already.
+	logged = nil
+	carried := *opts.Policy
+	carried.Saved = []string{"task_model(opus-9)", "task"}
+	opts.Policy = &carried
+	third, err := New(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := third.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(logged, "\n") != strings.Join(want, "\n") {
+		t.Errorf("with the options holding the rules, logged %q, want %q", logged, want)
 	}
 }

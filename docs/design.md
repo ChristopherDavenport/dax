@@ -580,11 +580,14 @@ fork ends input-required and its `fork` call fails naming the call
 (tools/agent's `WithAskParent`, agentturn RFC 0001 Composition; a
 created peer's call is escalated over A2A, below),
 never handed to the main agent to make under the conversation's
-grants. A call held for approval of a tool the session does not have is
-asked of nobody: `HeldPermissions` leaves it out and `Resume` answers it
-as an unknown tool's (`Session.noSuchTool`, which says so of no MCP
-tool's name and of none an extension gives a kit tool). A front that
-reads the record itself, the terminal client's, still asks.
+grants. A call of a removed tool is asked of nobody and answered as an
+unknown tool's. An extension declares the names
+(`extension.Extension.Retired`; dax-a2a's are `task` and `explore`), and
+a name the session has a tool for today is not one. A held call of one is
+left out by `HeldPermissions` and answered by `Resume`; a live one is
+blocked by a hook of the policy engine (`Session.retiredRefusal`), so no
+sibling is held for it. Any other tool the session lacks is asked about.
+A front that reads the record itself, the terminal client's, still asks.
 
 Images (`agent/images.go`): dax-coding's `read` returns an image file
 as an image part wherever it runs, since a tool cannot know the model;

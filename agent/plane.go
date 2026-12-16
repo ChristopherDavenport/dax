@@ -200,11 +200,11 @@ func (s *Session) resume(ctx context.Context, answers ...agentturn.Answer) (*age
 		case given[p.Call.CallID]:
 		case !held(p):
 			answers = append(answers, agentturn.Output(answerOf(p)))
-		case s.noSuchTool(p.Call.Name):
-			// A held call of a tool that is not there waits on nobody
+		case s.retired(p.Call.Name):
+			// A held call of a removed tool waits on nobody
 			// (HeldPermissions): the model is told what it is told of any
 			// unknown tool, in agentturn's words.
-			out := openresponses.NewFunctionCallOutput(p.Call.CallID, fmt.Sprintf("Error: unknown tool %q", p.Call.Name))
+			out := openresponses.NewFunctionCallOutput(p.Call.CallID, "Error: "+unknownTool(p.Call.Name))
 			answers = append(answers, agentturn.Output(out))
 		}
 	}
@@ -709,17 +709,14 @@ func Refusal(callID, note string, stop bool) agentturn.Answer {
 	return a
 }
 
-// noSuchTool reports whether the session has no tool called name and can
-// say so. It cannot of an MCP tool's name, since a server that did not
-// connect, or has not listed its tools, may have it; nor of a name an
-// extension gives a tool of the kit's, which may be offered only some of
-// the time. Any other name is a tool of the session's only if the kit has
-// it, or a deferred server holds it back.
-func (s *Session) noSuchTool(name string) bool {
-	if strings.HasPrefix(strings.ToLower(name), mcpPrefixLower) {
-		return false
-	}
-	if _, ok := s.owned[name]; ok || s.Kit == nil {
+// retired reports whether name is a removed tool's: one an extension
+// declares (extension.Extension.Retired) and the session has no tool for
+// today, in the kit or held back by a deferred server. A call of one is
+// answered as an unknown tool's and nobody is asked about it. A tool the
+// session lacks for any other reason, an option that leaves it out say,
+// is not one: a held call of it is still the person's to decide.
+func (s *Session) retired(name string) bool {
+	if !s.retiredNames[name] || s.Kit == nil {
 		return false
 	}
 	if _, ok := s.Kit.LookupTool(name); ok {
@@ -729,20 +726,35 @@ func (s *Session) noSuchTool(name string) bool {
 	return !ok
 }
 
+// retiredRefusal is retired for a call being decided: the policy's
+// question about one would be put to a person, though the call can only
+// fail, so it is blocked, the model told what agentturn tells it of an
+// unknown tool. A call that resolved to a tool is left alone.
+func (s *Session) retiredRefusal(_ context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+	if info.Call == nil || info.Tool != nil || !s.retired(info.Call.Name) {
+		return nil, nil
+	}
+	return &agentturn.ToolDecision{Action: agentturn.Block, Reason: unknownTool(info.Call.Name), By: agentpolicy.ByPolicy}, nil
+}
+
+// unknownTool is agentturn's words for a call no tool has the name of,
+// which its output gives after "Error: ".
+func unknownTool(name string) string { return fmt.Sprintf("unknown tool %q", name) }
+
 // HeldPermissions are the calls a stopped session left held for
 // approval that wait on a person, as PermissionsOf reads them from a
 // run's end: after a restart, each with the question and the part of
 // the call the restored decision is about, and not the calls held only
-// beside another's question, which Resume releases. A call of a tool the
-// session does not have (noSuchTool) is not among them either: there is
+// beside another's question, which Resume releases. A call of a removed
+// tool (extension.Extension.Retired) is not among them either: there is
 // nothing to approve, and Resume answers it. A call whose decision did
 // not survive is asked about as held when the session stopped.
 func HeldPermissions(c agentturn.Control) []Permission {
 	st := c.State()
 	end := &agentturn.RunEnd{RunID: st.RunID, Reason: agentturn.ReasonInputRequired}
-	has, _ := c.(interface{ noSuchTool(string) bool })
+	gone, _ := c.(interface{ retired(string) bool })
 	for _, p := range st.Pending {
-		if held(p) && (has == nil || !has.noSuchTool(p.Call.Name)) {
+		if held(p) && (gone == nil || !gone.retired(p.Call.Name)) {
 			end.Pending = append(end.Pending, p)
 		}
 	}

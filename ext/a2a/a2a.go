@@ -283,7 +283,9 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 // since none does anything the policy does not decide again: each call
 // a created peer makes is decided by the session's policy, and a
 // message to a configured peer claims PeerCall, which the rules ask
-// about and a user's rule allows by the peer's name, peer(staging).
+// about and a user's rule allows by the peer's name, peer(staging). It
+// declares the removed task and explore tools retired, so that a call of
+// one in an older session is asked of nobody.
 //
 // When the session starts, each remote's card is fetched, within
 // o.CardTimeout; a remote whose card cannot be fetched, or whose token
@@ -306,6 +308,10 @@ func New(o Options) extension.Extension {
 	e.Owns = append(peerTools(), PeerCall, ModelCall, retiredModelCall)
 	e.Policy = policy.Rules{Allow: peerTools(), Ask: []string{PeerCall, ModelCall}}
 	e.Matchers = extension.FixedMatchers(withModelMatchers(peerMatchers()))
+	// The sub-agent tools, task until v0.0.80 and explore until v0.0.69.
+	// Declared here since dax-a2a is in every session, with agents off
+	// too.
+	e.Retired = []string{retiredTask, "explore"}
 	// A user's allow of a peer by name, or of a created peer's model by
 	// id, is how the ask is lifted.
 	e.Lifts = []string{PeerCall, ModelCall}

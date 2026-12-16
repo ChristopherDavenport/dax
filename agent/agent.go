@@ -716,9 +716,9 @@ type Session struct {
 	// that the work reaches (nestedmd.go), main agent and sub-agents
 	// alike; nil with AGENTS.md off.
 	nestedMD func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error)
-	// owned are the names the extensions give the tools they add through
-	// the kit, offered or not (noSuchTool).
-	owned map[string]ownedName
+	// retiredNames are the names the extensions declare removed
+	// (extension.Extension.Retired), read through retired.
+	retiredNames map[string]bool
 	// callerMD is the AGENTS.md part without the person's own files, as
 	// an A2A caller's requests carry it (caller.go).
 	callerMD callerMD
@@ -1096,7 +1096,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if err != nil {
 		return nil, err
 	}
-	s.owned = a.owned
+	s.retiredNames = a.retired
 	s.set = a.set
 	s.grantRules = a.grantRules
 	s.personOnly = a.personOnly
@@ -1385,7 +1385,11 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		hooks := append([]agentpolicy.Option{
 			agentpolicy.WithAliases(a.aliases),
-			agentpolicy.WithHooks(s.peerFloor, s.personOnlyRefusal, s.dontAskRefusal),
+			// retiredRefusal is here, not ahead of the engine, so that the
+			// batch hold reads a sibling of a removed tool as refused and
+			// holds no call for a question nobody is asked; a child's
+			// calls pass it too (childPolicy's Would).
+			agentpolicy.WithHooks(s.retiredRefusal, s.peerFloor, s.personOnlyRefusal, s.dontAskRefusal),
 			agentpolicy.WithHooks(decide...),
 			agentpolicy.WithAnsweringHooks(notForCallers(answer)...),
 		}, confine...)
@@ -1398,6 +1402,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		// refused what is the person's own; the extensions' policy
 		// hooks still refuse or ask (Decide), with nothing to answer.
 		kopts = append(kopts, agentkit.WithBeforeToolCall(s.personOnlyRefusal))
+		// A Decide hook's question is not asked of a removed tool's call.
+		kopts = append(kopts, agentkit.WithBeforeToolCall(s.retiredRefusal))
 		for _, h := range decide {
 			kopts = append(kopts, agentkit.WithBeforeToolCall(h))
 		}
