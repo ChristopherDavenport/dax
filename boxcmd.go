@@ -265,6 +265,11 @@ func newBoxDownCmd(d boxDeps) *cobra.Command {
 			if p.Held {
 				return fmt.Errorf("box down: a running session holds place %s: use /return or /abandon there, or end that session first", p.ID)
 			}
+			// Nothing is known of such a place, its project and its mode
+			// among them, so neither end is asked for.
+			if p.State == boxplace.PlaceUnreadable {
+				return fmt.Errorf("box down: place %s: its record cannot be read (%s); nothing is removed", p.ID, view.Clean(p.Err))
+			}
 			how := ""
 			switch {
 			case ret:

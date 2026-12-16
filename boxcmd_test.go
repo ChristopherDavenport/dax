@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -234,6 +235,95 @@ func TestBoxCommand(t *testing.T) {
 				t.Errorf("printed %q, want no %q in it", got, tc.not)
 			}
 		})
+	}
+}
+
+// A place whose record is damaged is listed as unreadable, and down ends
+// neither it nor anything else; an ID that is a path names no place.
+func TestBoxDownRefusesADamagedPlaceAndAPath(t *testing.T) {
+	home(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	_, project, err := projectPlace(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := placeState(t, project, false)
+	damaged := filepath.Join(state, persistentID)
+	entries, err := os.ReadDir(damaged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every file of the record but its lock, whatever the maker names them.
+	for _, e := range entries {
+		if e.Name() != "lock" {
+			write(t, filepath.Join(damaged, e.Name()), "{damaged")
+		}
+	}
+	// A directory beside the state directory that a path as an ID would
+	// reach.
+	beside := filepath.Join(filepath.Dir(state), "beside")
+	write(t, filepath.Join(beside, "kept"), "kept")
+	files := func() []string {
+		t.Helper()
+		var out []string
+		for _, root := range []string{state, beside} {
+			err := filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+				if err != nil || e.IsDir() {
+					return err
+				}
+				data, err := os.ReadFile(path)
+				out = append(out, path+" "+string(data))
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+	before := files()
+
+	m := &fakeMaker{}
+	d := boxDeps{
+		maker:    func() (placeMaker, error) { return m, nil },
+		stateDir: func() string { return state },
+		terminal: func() bool { return true },
+	}
+	dax := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		err := runBoxCmd(context.Background(), append([]string{"box"}, args...), program{name: "dax", version: "test"}, d, strings.NewReader("abandon\n"), &out)
+		return strings.Join(strings.Fields(out.String()), " "), err
+	}
+	out, err := dax("ls")
+	if err != nil || !strings.Contains(out, persistentID+" ") || !strings.Contains(out, " unreadable") {
+		t.Errorf("ls printed %q (%v), want the damaged place listed as unreadable", out, err)
+	}
+	for _, tc := range []struct {
+		args []string
+		err  string
+	}{
+		{[]string{"down", persistentID}, "its record cannot be read"},
+		{[]string{"down", "--return", persistentID}, "its record cannot be read"},
+		{[]string{"down", "--abandon", persistentID}, "its record cannot be read"},
+		{[]string{"down", "--abandon", "../beside"}, `no place "../beside"`},
+		{[]string{"down", "--abandon", "../" + filepath.Base(state) + "/" + sessionID}, "no place"},
+		{[]string{"down", "--abandon", beside}, "no place"},
+		{[]string{"down", "--abandon", filepath.Join(state, sessionID)}, "no place"},
+	} {
+		out, err := dax(tc.args...)
+		if err == nil || !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.err)
+		}
+		if strings.Contains(out, "return/abandon") {
+			t.Errorf("%v: it asked: %q", tc.args, out)
+		}
+	}
+	if len(m.calls) != 0 {
+		t.Errorf("the maker was asked %q, want nothing", m.calls)
+	}
+	if after := files(); !slices.Equal(after, before) {
+		t.Errorf("the files changed from %q to %q", before, after)
 	}
 }
 
