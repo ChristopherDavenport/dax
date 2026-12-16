@@ -15,10 +15,17 @@ import (
 // oldHostTimeout bounds the look for the old box host's containers.
 const oldHostTimeout = 5 * time.Second
 
-// oldHostFormat lists each container's name and the labels the old box host
-// put on one: a box's own, its egress sidecar's and an MCP unit's. A place and
-// its units carry none of them.
-const oldHostFormat = `{{.Names}}\t{{.Label "dax.box"}}\t{{.Label "dax.box.proxy"}}\t{{.Label "dax.box.of"}}`
+// placeLabel is the docker label agentworkspace's container package puts on
+// every container it runs, a place and every egress sidecar among them. The
+// package exports no name for it; its OwnerLabel is this with ".owner".
+const placeLabel = "io.github.christopherdavenport.agentworkspace.container"
+
+// oldHostFormat lists each container's name, the labels the old box host put
+// on one (a box's own, its egress sidecar's and an MCP unit's), and the labels
+// of a place and of a unit beside one. A container's labels include its
+// image's, so an image committed from an old box carries the old labels into
+// every place and unit made from it: the last two tell those apart.
+const oldHostFormat = `{{.Names}}\t{{.Label "dax.box"}}\t{{.Label "dax.box.proxy"}}\t{{.Label "dax.box.of"}}\t{{.Label "` + placeLabel + `"}}\t{{.Label "` + unitLabel + `"}}`
 
 // oldHost says, in one line, the containers the old box host left, running or
 // not, and the docker command that removes them. It removes none. A docker
@@ -38,13 +45,22 @@ func oldHost(ctx context.Context, o Options, say func(string)) {
 	}
 	var names []string
 	for _, line := range strings.Split(out.String(), "\n") {
-		name, labels, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if ok && strings.TrimSpace(labels) != "" {
+		// The last fields of an old container are empty, so the line is not
+		// trimmed of its tabs.
+		f := strings.Split(strings.TrimRight(line, "\r"), "\t")
+		if len(f) != 6 {
+			continue
+		}
+		name, box, proxy, of, place, unit := f[0], f[1], f[2], f[3], f[4], f[5]
+		if place != "" || unit != "" {
+			continue
+		}
+		if box == "1" || proxy != "" || of != "" {
 			names = append(names, name)
 		}
 	}
 	if len(names) == 0 {
 		return
 	}
-	say("box: containers of an older dax's box host are still here, and dax does not remove them; to remove them: docker rm -f " + strings.Join(names, " "))
+	say("box: containers of an older dax's box host are still here, and dax does not remove them. The project's files are not in them, and dax's docs/sandbox.md says how to remove their networks and state directories. Once no older dax uses them, remove them with: docker rm -f " + strings.Join(names, " "))
 }
