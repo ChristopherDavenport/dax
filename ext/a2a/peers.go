@@ -124,12 +124,11 @@ type peerSet struct {
 	*hub
 	// key names the loop: "" for the main conversation, and for a peer's
 	// conversation the owner its runs carry (loopKey), which is unique
-	// down the tree. rec and sid are the recorder and the session a
-	// nested loop's records go to; the main loop's are the kit's
-	// (where).
+	// down the tree.
 	key string
-	rec *session.Recorder
-	sid string
+	// noted is what the loop's conversation gives it, when it is not the
+	// main conversation's (loopNote): guarded by the hub's setsMu.
+	noted loopNote
 	// loopCtx ends when the loop ends for good: its conversation's task
 	// was cancelled, or the session closed. A run of a peer this loop
 	// created is cut by it.
@@ -194,6 +193,11 @@ type peer struct {
 	// in this process.
 	cfg  agentturn.Config
 	exec *fronta2a.Executor
+	// given are the names of the tools a created peer was given, and level
+	// the sub-agent calls its runs are below the main agent's: what a
+	// conversation of it may hand on (loopNote).
+	given []string
+	level int
 
 	mu sync.Mutex
 	// tools are the peer's conversations, by label: one tools/a2a tool
@@ -313,7 +317,7 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	}
 	// A peer's loop is one level below its creator's: past
 	// max_subagent_depth it creates none, as a sub-agent starts none.
-	if err := agents.Deeper(ctx, CreateTool, c.env.SubagentDepth()); err != nil {
+	if err := agents.Deeper(c.holding(ctx), CreateTool, c.env.SubagentDepth()); err != nil {
 		return agenttool.Result{}, err
 	}
 	// The call's claim read the model from these arguments (createFacts):
@@ -480,7 +484,7 @@ func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*
 		if c.lost == nil {
 			c.lost = map[string]string{}
 		}
-		c.lost[name] = fmt.Sprintf("the peer %s could not be built again from its definition on the record: %v; create it again with %s", name, err, CreateTool)
+		c.lost[name] = fmt.Sprintf("the peer %s could not be built again from its definition on the record: %v; its conversations are kept: create it again with %s", name, err, CreateTool)
 		c.env.Log("peer %s: not built again from its definition: %v", name, err)
 		return nil, c.lost[name]
 	}
@@ -495,17 +499,25 @@ func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*
 // establish builds and serves the peer d defines, and runs nothing:
 // peer_create's work, and restore's for a definition on the record. ctx
 // is the context of the call that makes it, which says whose call it is
-// (agents.Options.PeerConfig).
+// (agents.Options.PeerConfig); what the loop may give the peer is the
+// loop's, whichever call that is (holding). A definition naming a tool
+// the loop does not hold is refused.
 func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition) (*peer, error) {
-	cfg, err := c.sub.PeerConfig(ctx, c.env, agents.PeerSpec{
+	cfg, err := c.sub.PeerConfig(c.holding(ctx), c.env, agents.PeerSpec{
 		Name: d.Name, Description: d.Description, Instructions: d.Instructions, Model: d.Model, Tools: d.Tools,
 	})
 	if err != nil {
 		return nil, err
 	}
+	// The tools the peer is given, before what serving adds of its own.
+	given := toolNames(cfg.ResolveTools(ctx))
 	p, err := c.serve(ctx, kit, d.Name, cfg)
 	if err != nil {
 		return nil, err
+	}
+	p.given, p.level = given, 1
+	if nestedKey(c.key) {
+		p.level = c.noteOf().level + 1
 	}
 	var names []string
 	for _, t := range p.cfg.ResolveTools(ctx) {

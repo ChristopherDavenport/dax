@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -33,6 +34,30 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
 )
+
+// loopNote is what a loop that is not the main conversation's is given
+// by the run of its conversation (peer.record, or the call of a caller's
+// conversation): for a created peer's conversation the names of the
+// tools the peer was given and the level its runs are at, which are what
+// it may hand on; and the recorder and session its records go to.
+type loopNote struct {
+	held  []string
+	level int
+	rec   *session.Recorder
+	sid   string
+}
+
+// errNoNote is what a peer tool gets in a created peer's conversation the
+// hub has no note of, which is none peer_send started: it is never taken
+// for the main conversation, whose rights it has not.
+var errNoNote = errors.New("the peer tools are not available here: there is no note of what this conversation was given")
+
+// nestedKey reports whether key is a created peer's conversation's: the
+// main conversation and an A2A caller's own hold what the session and the
+// caller do.
+func nestedKey(key string) bool {
+	return key != "" && (!strings.HasPrefix(key, callerPrefix) || strings.Contains(key, "/"))
+}
 
 // errLoopEnded is what a call gets in a conversation whose task was
 // cancelled: the peers it created ended with it.
@@ -66,13 +91,17 @@ type hub struct {
 	originMu sync.Mutex
 	origins  map[string]context.Context
 
+	// setsMu guards sets, notes, and each set's note.
 	setsMu sync.Mutex
 	sets   map[string]*peerSet
+	// notes are the loops of created peers' conversations, by key, as
+	// their last run left them.
+	notes map[string]loopNote
 }
 
 // newHub is the peers of the session env is, ending with it.
 func newHub(env extension.Env, sub agents.Options) *hub {
-	h := &hub{env: env, sub: sub, sets: map[string]*peerSet{}}
+	h := &hub{env: env, sub: sub, sets: map[string]*peerSet{}, notes: map[string]loopNote{}}
 	h.stop, h.end = context.WithCancel(context.Background())
 	env.OnClose(h.close)
 	// Gap three: the main agent's background note lists each mirrored
@@ -92,39 +121,52 @@ func newCreated(env extension.Env, sub agents.Options) *peerSet {
 func (h *hub) main() *peerSet {
 	h.setsMu.Lock()
 	defer h.setsMu.Unlock()
-	return h.setLocked("", nil, "")
+	return h.setLocked("", loopNote{})
 }
 
 // of is the set of the loop a call on ctx is made in.
-func (h *hub) of(ctx context.Context) *peerSet {
+func (h *hub) of(ctx context.Context) (*peerSet, error) {
 	key := extension.OwnerFrom(ctx)
+	var note loopNote
 	if who, ok := h.env.Caller(ctx); ok && key == "" {
 		// An A2A caller's conversation has a set of its own, apart from the
 		// person's. Its peers' runs carry who the caller is
 		// (Env.CarryCaller), so every check that reads the caller sees
 		// them as the caller's.
 		key = callerKey(who)
+		if rec := agentkit.RecorderFromContext(ctx); rec != nil {
+			note.rec, note.sid = rec, rec.SessionOf(ctx)
+		}
 	}
 	h.setsMu.Lock()
 	defer h.setsMu.Unlock()
-	if key == "" {
-		return h.setLocked("", nil, "")
+	if nestedKey(key) {
+		var ok bool
+		if note, ok = h.notes[key]; !ok {
+			return nil, errNoNote
+		}
 	}
-	rec := agentkit.RecorderFromContext(ctx)
-	sid := ""
-	if rec != nil {
-		sid = rec.SessionOf(ctx)
-	}
-	return h.setLocked(key, rec, sid)
+	return h.setLocked(key, note), nil
 }
 
-// setLocked is the set named key, made when there is none. The caller
-// holds h.setsMu.
-func (h *hub) setLocked(key string, rec *session.Recorder, sid string) *peerSet {
+// note keeps what a run of the conversation key says of its loop, and
+// gives it to the loop's set if there is one.
+func (h *hub) note(key string, n loopNote) {
+	h.setsMu.Lock()
+	defer h.setsMu.Unlock()
+	h.notes[key] = n
+	if c := h.sets[key]; c != nil {
+		c.noted = n
+	}
+}
+
+// setLocked is the set named key, made with note when there is none. The
+// caller holds h.setsMu.
+func (h *hub) setLocked(key string, note loopNote) *peerSet {
 	if c := h.sets[key]; c != nil {
 		return c
 	}
-	c := &peerSet{hub: h, key: key, rec: rec, sid: sid,
+	c := &peerSet{hub: h, key: key, noted: note,
 		peers: map[string]*peer{}, lost: map[string]string{}, reserved: map[string]bool{}}
 	parent := h.stop
 	if key != "" {
@@ -158,12 +200,31 @@ func (h *hub) setLocked(key string, rec *session.Recorder, sid string) *peerSet 
 	return c
 }
 
+// noteOf is the set's note.
+func (c *peerSet) noteOf() loopNote {
+	c.setsMu.Lock()
+	defer c.setsMu.Unlock()
+	return c.noted
+}
+
+// holding is ctx for building a peer of this loop, or counting its level:
+// in a created peer's conversation, with what the peer holds and the
+// level its runs are at (agents.Holding), whatever call ctx is of.
+func (c *peerSet) holding(ctx context.Context) context.Context {
+	if !nestedKey(c.key) {
+		return ctx
+	}
+	n := c.noteOf()
+	return agents.Holding(ctx, n.held, n.level)
+}
+
 // where is the recorder and the session the loop's records go to: the
-// kit's for the main conversation, the creating peer's own for a nested
-// loop. A nil recorder is a session that records nothing.
+// kit's for the main conversation, and the conversation's own for any
+// other loop. A nil recorder is a session that records nothing.
 func (c *peerSet) where(context.Context) (*session.Recorder, string) {
 	if c.key != "" {
-		return c.rec, c.sid
+		n := c.noteOf()
+		return n.rec, n.sid
 	}
 	kit := c.env.Kit()
 	if kit == nil {
@@ -242,23 +303,43 @@ func (p *peer) landed(label string, t agenttool.Task) {
 // context.
 
 func (h *hub) createCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	return h.of(ctx).create(ctx, call)
+	c, err := h.of(ctx)
+	if err != nil {
+		return agenttool.Result{}, err
+	}
+	return c.create(ctx, call)
 }
 
 func (h *hub) sendCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	return h.of(ctx).send(ctx, call)
+	c, err := h.of(ctx)
+	if err != nil {
+		return agenttool.Result{}, err
+	}
+	return c.send(ctx, call)
 }
 
 func (h *hub) listCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	return h.of(ctx).list(ctx, call)
+	c, err := h.of(ctx)
+	if err != nil {
+		return agenttool.Result{}, err
+	}
+	return c.list(ctx, call)
 }
 
 func (h *hub) factsCall(ctx context.Context, args json.RawMessage) (agenttool.Facts, error) {
-	return h.of(ctx).facts(ctx, args)
+	c, err := h.of(ctx)
+	if err != nil {
+		return agenttool.Facts{}, err
+	}
+	return c.facts(ctx, args)
 }
 
 func (h *hub) resumeCall(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
-	return h.of(ctx).resume(ctx, started)
+	c, err := h.of(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
+	}
+	return c.resume(ctx, started)
 }
 
 // startedBy notes the context of the call that sends to the

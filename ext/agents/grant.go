@@ -11,15 +11,22 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
-// PeerCreateTool is dax-a2a's peer_create, whose calls carry the names
-// and level of the peer that makes them as task's do.
-const PeerCreateTool = "peer_create"
-
 // grantKey carries, on the context of a task call a sub-agent makes,
 // the names of the tools that sub-agent was given: a sub-agent hands on
 // no more than it has. A call with none on its context is the main
 // agent's, or a fork's, whose tools are the main agent's.
 type grantKey struct{}
+
+// Holding is ctx as a call made by a conversation that holds only the
+// tools named, and whose runs are level sub-agent calls below the main
+// agent's: what grant and the depth check (Deeper) read of it, in place
+// of anything ctx carries. dax-a2a puts it on every call that builds a
+// created peer's own peer, or counts its level, since those follow from
+// what the creating conversation holds and not from the call that
+// happens to build it: the send that builds a recorded peer again is one.
+func Holding(ctx context.Context, names []string, level int) context.Context {
+	return context.WithValue(context.WithValue(ctx, grantKey{}, slices.Clone(names)), depthKey{}, level)
+}
 
 // grant is the tools a call gives its sub-agent, and whether they
 // differ from def, the tools the sub-agent has when the call names
@@ -82,7 +89,7 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 			return nil, false, fmt.Errorf("tools: %s is the main conversation's own and cannot be given to a %s", n, map[bool]string{false: "sub-agent", true: "peer"}[forPeer])
 		}
 		if nested && !slices.Contains(held, n) {
-			return nil, false, fmt.Errorf("tools: %s is not one of your tools; you can give a sub-agent only what you were given (%s)", n, strings.Join(held, ", "))
+			return nil, false, fmt.Errorf("tools: %s is not one of your tools; you can give a %s only what you were given (%s)", n, map[bool]string{false: "sub-agent", true: "peer"}[forPeer], strings.Join(held, ", "))
 		}
 		t := named(def, n)
 		if t == nil && caller {
@@ -120,12 +127,10 @@ func named(ts []agenttool.Tool, name string) agenttool.Tool {
 // level ctx, the context of the call the sub-agent is started by, is
 // at as well (deeper), closed over as the names are: a sub-agent's run
 // need not descend from its call's context (a peer's is served on a
-// fresh one), and the nesting limit counts all the same.
-//
-// peer_create is carried the same way, for a peer that holds it: a
-// peer's run is served on a fresh context, so the names it was given and
-// its level travel with the tool. forPeer says the run is a created
-// peer's, one level below the call that created it.
+// fresh one), and the nesting limit counts all the same. forPeer says
+// the run is a created peer's, one level below the call that created
+// it. dax-a2a's peer tools need no such wrapping: what a peer's
+// conversation holds is noted for its loop (Holding).
 func handing(ctx context.Context, ts []agenttool.Tool, forPeer bool) []agenttool.Tool {
 	names := make([]string, len(ts))
 	for i, t := range ts {
@@ -138,7 +143,7 @@ func handing(ctx context.Context, ts []agenttool.Tool, forPeer bool) []agenttool
 	}
 	out := slices.Clone(ts)
 	for i, t := range out {
-		if t.Name() != "task" && t.Name() != PeerCreateTool {
+		if t.Name() != "task" {
 			continue
 		}
 		out[i] = agenttool.Wrap(t, func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {

@@ -112,6 +112,9 @@ type Options struct {
 	// http.DefaultTransport. Only this package's tests set it, to trust
 	// a test server's certificate.
 	transport http.RoundTripper
+	// watch, when set, is given the session's hub of peers. Only this
+	// package's tests set it.
+	watch func(*hub)
 }
 
 var (
@@ -265,6 +268,9 @@ func New(o Options) extension.Extension {
 			h.remotes = append(h.remotes, remotePeer{r: r, l: links[i], err: errs[i]})
 		}
 		h.main()
+		if o.watch != nil {
+			o.watch(h)
+		}
 		c := h
 		offered, err := c.tools(len(o.Remotes) > 0)
 		if err != nil {

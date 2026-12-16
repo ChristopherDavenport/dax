@@ -263,6 +263,12 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	// The run is cut when the loop that created the peer ends (loopCtx),
 	// which the session's close ends too.
 	owner := p.c.ownerOf(contextID)
+	// What the conversation's own peer tools go by (loopNote).
+	note := loopNote{held: p.given, level: p.level}
+	if err == nil {
+		note.rec, note.sid = agentkit.RecorderFromContext(cctx), session.SessionIDFromContext(cctx)
+	}
+	p.c.note(owner, note)
 	rctx, cancel := context.WithCancel(extension.WithOwner(cctx, owner))
 	unhook := context.AfterFunc(p.c.loopCtx, cancel)
 	if p.stop != nil {
