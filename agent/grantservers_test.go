@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/policy"
 )
 
 // Two declarations are one server only when what identifies them agrees:
@@ -187,6 +188,16 @@ func TestAGrantRecordsItsServer(t *testing.T) {
 		return PermitAnswer{Allow: true, Grant: GrantSaved, Rule: g.Rule}
 	}}, openresponses.UserText("go")); err != nil {
 		t.Fatal(err)
+	}
+	// The session grant of the server with no identity is in force.
+	var granted []string
+	for _, g := range s.policyInfo().Grants {
+		if g.Source == policy.SourceSession {
+			granted = append(granted, g.Allow...)
+		}
+	}
+	if !slices.Equal(granted, []string{"mcp__ext__ping"}) {
+		t.Errorf("granted for the session: %v", granted)
 	}
 	want := map[string]bool{"mcp__p__ping": true, "mcp__added__ping": true, "mcp__ext__ping": false}
 	for name, saved := range want {

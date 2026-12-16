@@ -1586,16 +1586,17 @@ move to another server; a resume that names one anew records them again.
 Resuming it with a server of your own under a name dax made up, such as
 `gh-ws`, is refused. Where the name is one an offered server declares
 itself, yours takes it and the offered one is renamed.
-A grant you gave for the session comes back on a resume only while the
-server's name still means the server it did: where the name is now another
-one's, the grant is left out, one line says which, and you are asked again.
+A grant you gave for the session, or kept for the project, is its MCP
+server's alone (see [Yes, always](#yes-always)): a resume gives a session
+grant back only to that server, one line says which are left out, and you
+are asked again.
 An A2A caller's conversation likewise goes on without a tool it had loaded
 under such a name, until it loads it again.
 A session recorded before dax kept the names has its grants for offered
 servers left out once, and the tools it had loaded from them are not
 loaded again by the resume: one line says the record does not say which
-server each was, and you load them again. Rules you kept for the project ("yes, always") and
-your own rules go by the name alone.
+server each was, and you load them again. The rules of your config and the
+project's go by the name alone.
 
 #### Trusting offered servers
 
@@ -2092,6 +2093,35 @@ does not come back. A kept one is the
 source `dax:saved`; delete it from the file to take it back. `dax
 attach` offers once only.
 
+A grant of an MCP server's tool, for the session or kept, is for the
+server that had the name when you gave it, and is in force only while the
+server with that name is that one. `/mcp remove` takes it out of force,
+another server added under the name is asked about, and the same one
+added back has it again. Which server it is goes by who declares it:
+
+| declared by | the same server while these are unchanged |
+| --- | --- |
+| your config | its name, and its URL if it has one. Not its command, so a new version keeps the grant |
+| the project's config, `--mcp`, `/mcp add`, an editor | its name, command, URL and `in` |
+| a workspace's offer | the workspace (the session's own, or the servers workspace's name), the address dax reached it at, and the name it declares |
+| a `--box` session's units | the name |
+
+A declarer is part of it: your own `gh` and a project's `gh` are two
+servers. A server dax cannot identify, one a program built on dax connects
+over a transport of its own, is offered for the session only. In
+`grants.json` such a rule is in the project's `mcp` list with its server,
+the command, URL and address as hashes; other rules stay in `allow`.
+
+A rule of an MCP server's tool in `allow` records no server: one saved by
+an older dax, or one you wrote there, `mcp__gh__*` among them. It is held
+back and you are asked again; "yes, always" then keeps the tool's with its
+server and removes the old line. One line at start names what is held and
+why, no server recorded or another server has the name now; a rule whose
+server is only absent is not named. To allow by name whatever the server,
+write the rule in your config's `policy.allow`. An older dax ignores the
+`mcp` list, so it asks again, and drops the list when it saves a grant of
+its own.
+
 ### Hooks
 
 Your config's `hooks` (dax-hooks) run your own commands around each
@@ -2553,7 +2583,8 @@ model wrote.
   rule names gets, each source in turn with the file it came from (your
   config, the project's `.dax/config.json`, `~/.dax/grants.json` for the
   rules kept with `A`) and its rules, deny, ask and allow, as the engine
-  holds them (an alias such as `Read` expanded), the box's confinement
+  holds them, so a grant of an MCP server's tool shows only while its
+  [server](#yes-always) has the name (an alias such as `Read` expanded), the box's confinement
   claim, and the grant sets in force with their scope (a skill's, yours
   for the session, and the memory pass's own `a` under the pass's
   scope). `git push` ran unasked? This shows the `allow
