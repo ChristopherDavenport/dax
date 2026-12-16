@@ -351,13 +351,26 @@ func TestASessionIsNotResumedAcrossSSH(t *testing.T) {
 	}
 
 	// A refused /resume writes nothing, with a server of /mcp add's to
-	// start again in the session it would have been.
-	h, err := New(ctx, here)
+	// start again in the session it would have been, and a grant saved for
+	// its tool, which the server's coming puts in force and on the record.
+	kept := here
+	if kept.UserDir == "" {
+		kept.UserDir = t.TempDir()
+	}
+	h, err := New(ctx, kept)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer h.Close()
 	if _, err := h.AddMCP(ctx, "p", os.Args[0]); err != nil {
+		t.Fatal(err)
+	}
+	const rule = "mcp__p__where"
+	owner := h.ruleServer(rule)
+	if owner.state != serverIdentified {
+		t.Fatalf("the server of %s: %+v", rule, owner)
+	}
+	if err := saveGrant(kept.grantsFile(), h.ws.Descriptor(), rule, &owner.server); err != nil {
 		t.Fatal(err)
 	}
 	boxFiles := filepath.Join(here.Root, "sessions", boxID)
