@@ -206,14 +206,20 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 		Agent string `json:"agent"`
 		Task  string `json:"task"`
 		Text  string `json:"text"`
+		Last  bool   `json:"last"`
 	}
 	if err := json.Unmarshal(ev.Data, &d); err != nil || d.Agent == "" || d.Task == "" || d.Text == "" {
 		return extension.FramedEvent{}, false
 	}
 	// The task's ID is the remote server's text, and About is outside
 	// the untrusted markers: it is quoted, as the name is.
+	about := fmt.Sprintf("a further answer of the agent %q, on its task %q", d.Agent, d.Task)
+	if d.Last {
+		// First, since About is cut at its end.
+		about = lastReport + "; " + about
+	}
 	return extension.FramedEvent{
-		About:    fmt.Sprintf("a further answer of the agent %q, on its task %q", d.Agent, d.Task),
+		About:    about,
 		Text:     d.Text,
 		MaxBytes: a2atool.ReportTextBytes + reportMargin,
 	}, true
@@ -426,12 +432,16 @@ func (t exchanged) Execute(ctx context.Context, call agenttool.Call) (agenttool.
 	return res, err
 }
 
+// lastReport is what the last report a call may emit says of those after
+// it (reportCap).
+const lastReport = "this call's last report: later answers come only with the task's result, and cancelling the task loses them"
+
 // maxReports is the most reports (a2atool.ReportEvent) one call of a
 // configured peer's tool may emit. Each report may start a run of an
 // idle agent, and a remote server that keeps writing held statuses could
-// otherwise do so for ever. A refused report is not lost: tools/a2a
-// keeps the text of a report whose Emit failed for the task's final
-// result (its reportHeld).
+// otherwise do so for ever. tools/a2a keeps the text of a refused report
+// for the task's final result (its reportHeld), which a task that is
+// cancelled, or never ends, does not give: the last report says so.
 const maxReports = 32
 
 // capReports is ctx with its inbox, when it has one, taking at most
@@ -455,7 +465,8 @@ func capSink(sink agenttool.EventSink) agenttool.EventSink {
 }
 
 // reportCap passes the first maxReports reports to its sink and refuses
-// each later one. Other events and Gap pass through. It is safe for
+// each later one; the last it passes is marked as that (marked), for
+// frameReport. Other events and Gap pass through. It is safe for
 // concurrent use when its sink is.
 type reportCap struct {
 	agenttool.EventSink
@@ -464,10 +475,30 @@ type reportCap struct {
 
 // Emit implements agenttool.EventSink.
 func (c *reportCap) Emit(ctx context.Context, ev agenttool.EventOccurrence) error {
-	if ev.Name == a2atool.ReportEvent && c.reports.Add(1) > maxReports {
-		return fmt.Errorf("more than %d reports of one message", maxReports)
+	if ev.Name == a2atool.ReportEvent {
+		switch n := c.reports.Add(1); {
+		case n > maxReports:
+			return fmt.Errorf("more than %d reports of one call", maxReports)
+		case n == maxReports:
+			ev.Data = marked(ev.Data)
+		}
 	}
 	return c.EventSink.Emit(ctx, ev)
+}
+
+// marked is a report's data with the member "last" set, or data as it is
+// when it is no object.
+func marked(data json.RawMessage) json.RawMessage {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil || members == nil {
+		return data
+	}
+	members["last"] = json.RawMessage("true")
+	out, err := json.Marshal(members)
+	if err != nil {
+		return data
+	}
+	return out
 }
 
 // positionedCap is a reportCap over a sink that takes positions.

@@ -119,7 +119,7 @@ func (s *Session) frameEvent(de agentturn.DeliveredEvent) (openresponses.Item, e
 	var text string
 	switch {
 	case ev.ID == "" && ev.Name == "":
-		text = de.Note
+		text = toolEventFrame.note(de.Note)
 	case de.Origin.SourceID == "":
 		text = toolEventText(de.Origin, ev, de.Note, s.framed(de.Origin, ev))
 	default:

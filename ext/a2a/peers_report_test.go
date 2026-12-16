@@ -25,6 +25,7 @@ func TestOnlyAPeerSendReportIsWorded(t *testing.T) {
 		ok                      bool
 	}{
 		{"a report", daxa2a.SendTool, a2atool.ReportEvent, data, true},
+		{"the last report", daxa2a.SendTool, a2atool.ReportEvent, `{"agent":"builder","last":true,"task":"t-1","text":"one\ntwo"}`, true},
 		{"another tool's", daxa2a.ListTool, a2atool.ReportEvent, data, false},
 		{"another event", daxa2a.SendTool, "other", data, false},
 		{"not JSON", daxa2a.SendTool, a2atool.ReportEvent, "one two", false},
@@ -42,7 +43,11 @@ func TestOnlyAPeerSendReportIsWorded(t *testing.T) {
 			if !ok {
 				return
 			}
-			if got.Text != "one\ntwo" || got.About != `a further answer of the agent "builder", on its task "t-1"` {
+			about := `a further answer of the agent "builder", on its task "t-1"`
+			if c.name == "the last report" {
+				about = "this call's last report: later answers come only with the task's result, and cancelling the task loses them; " + about
+			}
+			if got.Text != "one\ntwo" || got.About != about {
 				t.Errorf("framed = %+v", got)
 			}
 			if got.MaxBytes <= a2atool.ReportTextBytes {

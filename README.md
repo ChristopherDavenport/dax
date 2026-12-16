@@ -762,8 +762,10 @@ A conversation may create at most 256 (an A2A caller's at most 16).
   peer's report reaches a peer that sent it the message the same way.
   An agent that does not say its task is held, any other A2A server,
   keeps the call waiting.
-- A configured peer's further answers wake the agent at most 32 times a
-  message; the rest come with its last answer. `--max-cost` and
+- A configured peer's further answers wake the agent at most 32 times for
+  one call of `peer_send`, a message steered into its task included. The
+  last of them says that later answers come only with the task's result,
+  which a task you cancel does not give. `--max-cost` and
   `--max-tokens` bound what the runs they wake spend here, not what the
   peer spends on its own server.
 - A created peer that stops on a question nobody answered is kept, with
