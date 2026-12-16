@@ -1,0 +1,285 @@
+package a2a
+
+// One set of peers a loop. A loop is a conversation that calls the peer
+// tools: the session's main conversation, and each conversation of a
+// created peer, which may hold the peer tools too (peer_create's tools
+// argument names them like any other). A peer a loop creates, its
+// conversations, flights, mirrored tasks and definitions are that loop's
+// alone: two loops may each have a peer of one name, a peer's peer is
+// recorded under the peer and found again when the peer is resumed, and
+// what ends a loop for good ends what it created.
+//
+// The hub is what the session shares: its env, the sub-agent options,
+// the configured peers (each loop has its own conversations with them),
+// and the ending of everything (peers_end.go). A loop is named by the
+// owner its runs carry (extension.OwnerFrom): "" for the main
+// conversation, and for a peer's conversation the owner chain down the
+// tree, so the conversation main of a peer x created by the peer a is
+// another loop than the one of an x the main agent created.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+
+	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn/session"
+
+	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/extension"
+)
+
+// errLoopEnded is what a call gets in a conversation whose task was
+// cancelled: the peers it created ended with it.
+var errLoopEnded = errors.New("this conversation was cancelled: the peers it created have ended")
+
+// remotePeer is a configured peer as the session started with it, which
+// each loop's set is given its own peer of: connected, or absent with the
+// reason.
+type remotePeer struct {
+	r   Remote
+	l   link
+	err error
+}
+
+// hub is what the loops' sets share.
+type hub struct {
+	env extension.Env
+	sub agents.Options
+	// bare serves a peer with no tasks and no task tools of its own
+	// (peers_unnamed.go).
+	bare bool
+
+	// ending is how the peers end with the session (peers_end.go).
+	ending
+
+	remotes []remotePeer
+
+	setsMu sync.Mutex
+	sets   map[string]*peerSet
+}
+
+// newHub is the peers of the session env is, ending with it.
+func newHub(env extension.Env, sub agents.Options) *hub {
+	h := &hub{env: env, sub: sub, sets: map[string]*peerSet{}}
+	h.stop, h.end = context.WithCancel(context.Background())
+	env.OnClose(h.close)
+	// Gap three: the main agent's background note lists each mirrored
+	// task as one item (peers_moving.go).
+	env.InMotion(h.moving)
+	return h
+}
+
+// newCreated is the main conversation's set of a hub of the session env
+// is, with no configured peer.
+func newCreated(env extension.Env, sub agents.Options) *peerSet {
+	return newHub(env, sub).main()
+}
+
+// main is the main conversation's set, made when first asked for. The
+// configured peers are known by then (a2a.go's New).
+func (h *hub) main() *peerSet {
+	h.setsMu.Lock()
+	defer h.setsMu.Unlock()
+	return h.setLocked("", nil, "")
+}
+
+// of is the set of the loop a call on ctx is made in.
+func (h *hub) of(ctx context.Context) *peerSet {
+	key := extension.OwnerFrom(ctx)
+	h.setsMu.Lock()
+	defer h.setsMu.Unlock()
+	if key == "" {
+		return h.setLocked("", nil, "")
+	}
+	rec := agentkit.RecorderFromContext(ctx)
+	sid := ""
+	if rec != nil {
+		sid = rec.SessionOf(ctx)
+	}
+	return h.setLocked(key, rec, sid)
+}
+
+// setLocked is the set named key, made when there is none. The caller
+// holds h.setsMu.
+func (h *hub) setLocked(key string, rec *session.Recorder, sid string) *peerSet {
+	if c := h.sets[key]; c != nil {
+		return c
+	}
+	c := &peerSet{hub: h, key: key, rec: rec, sid: sid,
+		peers: map[string]*peer{}, lost: map[string]string{}, reserved: map[string]bool{}}
+	parent := h.stop
+	if key != "" {
+		parentKey := ""
+		if i := strings.LastIndex(key, "/"); i >= 0 {
+			parentKey = key[:i]
+		}
+		if ps := h.sets[parentKey]; ps != nil {
+			parent = ps.loopCtx
+		} else {
+			// The creating loop ended: so does this one, at once.
+			var cancel context.CancelFunc
+			parent, cancel = context.WithCancel(h.stop)
+			cancel()
+		}
+	}
+	c.loopCtx, c.loopEnd = context.WithCancel(parent)
+	for _, r := range h.remotes {
+		if r.err != nil {
+			c.absent(r.r, r.err)
+		} else {
+			c.configure(r.r, r.l)
+		}
+	}
+	h.sets[key] = c
+	return c
+}
+
+// where is the recorder and the session the loop's records go to: the
+// kit's for the main conversation, the creating peer's own for a nested
+// loop. A nil recorder is a session that records nothing.
+func (c *peerSet) where(context.Context) (*session.Recorder, string) {
+	if c.key != "" {
+		return c.rec, c.sid
+	}
+	kit := c.env.Kit()
+	if kit == nil {
+		return nil, ""
+	}
+	return kit.Recorder(), kit.SessionID()
+}
+
+// ended is the error a peer_create or peer_send gets once the session
+// is closing, or the loop's conversation ended, and nil before.
+func (c *peerSet) ended() error {
+	if err := c.hub.ended(); err != nil {
+		return err
+	}
+	if c.loopCtx.Err() != nil {
+		return errLoopEnded
+	}
+	return nil
+}
+
+// ownerOf is the owner the runs of the conversation whose context ID is
+// contextID carry, which names the loop that conversation is: the chain
+// of the owners above it, so it is unique down the tree.
+func (c *peerSet) ownerOf(contextID string) string {
+	if c.key == "" {
+		return contextID
+	}
+	return c.key + "/" + contextID
+}
+
+// endLoop ends the loops under key: a conversation's task was cancelled,
+// so what it created ends, all the way down. A loop's set is dropped, and
+// built again from the conversation's record when it is next called; the
+// runs of its peers are cut, which ends their processes, and the tasks
+// they hold are cancelled.
+func (h *hub) endLoop(key string) {
+	if key == "" {
+		return
+	}
+	var ended []*peerSet
+	h.setsMu.Lock()
+	for k, c := range h.sets {
+		if k == key || strings.HasPrefix(k, key+"/") {
+			ended = append(ended, c)
+			delete(h.sets, k)
+		}
+	}
+	h.setsMu.Unlock()
+	for _, c := range ended {
+		c.loopEnd()
+	}
+	for _, m := range h.mirrored() {
+		if m.loop == key || strings.HasPrefix(m.loop, key+"/") {
+			ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+			_ = m.task.Cancel(ctx)
+			cancel()
+		}
+	}
+}
+
+// landed runs when the conversation label of p's task, t, ended: a task
+// cancelled ends the loop the conversation was, with the peers it
+// created.
+func (p *peer) landed(label string, t agenttool.Task) {
+	if p.choose == nil || p.outlives || t == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
+	if st, err := t.State(ctx); err == nil && st.Status == agenttool.TaskCancelled {
+		p.c.endLoop(p.c.ownerOf(SpawnID(p.name, label)))
+	}
+}
+
+// Routes: each peer tool is the loop's set's, picked by the call's
+// context.
+
+func (h *hub) createCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+	return h.of(ctx).create(ctx, call)
+}
+
+func (h *hub) sendCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+	return h.of(ctx).send(ctx, call)
+}
+
+func (h *hub) listCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+	return h.of(ctx).list(ctx, call)
+}
+
+func (h *hub) factsCall(ctx context.Context, args json.RawMessage) (agenttool.Facts, error) {
+	return h.of(ctx).facts(ctx, args)
+}
+
+func (h *hub) resumeCall(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
+	return h.of(ctx).resume(ctx, started)
+}
+
+// valuesOf is ctx, whose values, where it has none of a key, are from's:
+// the request a created peer's run is served on carries nothing of the
+// call that started it, and the conversation a nested peer's child
+// session is a child of is the creating peer's, which only the call's
+// context names (its run).
+type valuesOf struct {
+	context.Context
+	from context.Context
+}
+
+func (v valuesOf) Value(key any) any {
+	if x := v.Context.Value(key); x != nil {
+		return x
+	}
+	return v.from.Value(key)
+}
+
+// startedBy notes the context of the call that sends to the
+// conversation label, without its cancellation, for the run the message
+// starts (originOf): the main loop's runs need none.
+func (p *peer) startedBy(ctx context.Context, label string) {
+	if p.c.key == "" || p.choose == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.origin == nil {
+		p.origin = map[string]context.Context{}
+	}
+	p.origin[SpawnID(p.name, label)] = context.WithoutCancel(ctx)
+}
+
+// originOf is req with the values of the call that last sent to the
+// conversation contextID, if the peer is a nested loop's.
+func (p *peer) originOf(req context.Context, contextID string) context.Context {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if o := p.origin[contextID]; o != nil {
+		return valuesOf{Context: req, from: o}
+	}
+	return req
+}

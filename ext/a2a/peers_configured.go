@@ -127,12 +127,12 @@ func (p *peer) learn(ctx context.Context, label string, res agenttool.Result, er
 	p.contexts[label] = id
 	delete(p.tools, label)
 	p.mu.Unlock()
-	kit := p.c.env.Kit()
-	if kit == nil || kit.Recorder() == nil {
+	rec, _ := p.c.where(ctx)
+	if rec == nil {
 		return true
 	}
 	entry := Conversation{Peer: p.name, Conversation: label, Context: id, URL: p.remote.URL}
-	if _, aerr := kit.Recorder().Annotate(context.WithoutCancel(ctx), ConversationNS, entry); aerr != nil {
+	if _, aerr := rec.Annotate(context.WithoutCancel(ctx), ConversationNS, entry); aerr != nil {
 		p.c.env.Log("peer %s: recording the conversation %s: %v; it is kept until the session ends", p.name, label, aerr)
 	}
 	return true

@@ -44,7 +44,7 @@ const (
 // ModelCall of that id, asked about as task's task_model is, since it
 // can raise what the session spends. A key that is model in another
 // case is refused (agents.ModelOf), and the tool refuses it again.
-func (c *peerSet) createFacts(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
+func (c *hub) createFacts(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
 	id, err := agents.ModelOf(args)
 	if err != nil {
 		return agenttool.Facts{}, err
@@ -109,23 +109,12 @@ func checkDefinition(a createArgs) error {
 	return nil
 }
 
-// mainOnly refuses tool in a run that is not the session's main
-// conversation: an A2A caller's, a peer's own (its runs carry the
-// conversation as their owner, peers_end.go's record), a sub-agent's or
-// a fork's (agents.Nested). peer_create and peer_send are the main
-// conversation's: a created peer lasts for the session, a conversation
-// is one sequence the session keeps, and a held or background task is
-// mirrored by a task of the main agent's, which no child has.
-func (c *peerSet) mainOnly(ctx context.Context, tool string) error {
-	const why = "peers are the session's main conversation's to create and converse with"
+// allowed refuses tool in a run that may not create peers or converse
+// with them: an A2A caller's conversation. A peer's own run is a loop of
+// its own, with the peers it created (peers_loops.go).
+func (c *peerSet) allowed(ctx context.Context, tool string) error {
 	if _, caller := c.env.Caller(ctx); caller {
-		return fmt.Errorf("%s is refused to an A2A caller's conversation: %s", tool, why)
-	}
-	if extension.OwnerFrom(ctx) != "" {
-		return fmt.Errorf("%s is refused in a peer's own run: %s; say in your answer what you need of another peer", tool, why)
-	}
-	if agents.Nested(ctx) {
-		return fmt.Errorf("%s is refused to a sub-agent and a fork: %s; say in your answer what to send or create", tool, why)
+		return fmt.Errorf("%s is refused to an A2A caller's conversation: peers are the session's own conversations' to create and converse with", tool)
 	}
 	return nil
 }

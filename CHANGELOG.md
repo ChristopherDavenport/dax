@@ -7,6 +7,8 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: a created peer may be given the peer tools (`peer_create`, `peer_send`, `peers`), so it creates peers of its own and converses with them as the main agent does: each conversation that calls them has one set of peers (names, conversations, background messages and definitions are its own, two may each have a `worker`), the definitions and conversations are recorded in that conversation's session, its peers' sessions are children of its session, and a resumed session in which the peer is sent to again finds the peers it had. A peer creates past `max_subagent_depth` is refused as a sub-agent is. A created peer's runs now count one level for `task`'s depth.
+- Changed: breaking for other implementations: `extension.Env` has `PeerRefused`, and `extension.Extension` has `PeerTools` (of `Owns`, those a created peer may be given beyond `ForkTools`; dax-a2a names `peer_create` and `peer_send`).
 - Changed: `peer_create` and `peer_send` say what side work needs: the default tools, the looking tools for an investigation that should change nothing, that a peer sees only what it is sent, that several may work at once and that a report is reviewed before it is relied on; the peer guide says to create and send in one response.
 - Changed: `peers` lists the configured peers first, then the created ones that are working, then the other created ones most recently used first, at most 20, and says how many more there are; it takes an optional `name` to list one peer in full.
 - Changed: a session may create 256 peers, up from 16, and a resumed session builds a created peer when it is first sent to, not all at once when the session is read; `peers` lists the others as not built.

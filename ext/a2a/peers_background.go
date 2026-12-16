@@ -52,6 +52,9 @@ import (
 // count, which no other extension could reach.
 const maxBackground = 4
 
+// maxBackgroundAll is the most over the session, every loop's together.
+const maxBackgroundAll = 16
+
 // steerWait is how long a message to a working conversation waits for
 // the peer to name the task it is working on, which a background
 // message learns only once the peer answers its first request.
@@ -136,14 +139,20 @@ func observing(ctx context.Context, f *flight) context.Context {
 
 // room refuses a background message past maxBackground.
 func (c *peerSet) room() error {
-	n := 0
+	n, all := 0, 0
 	for _, m := range c.mirrored() {
 		if m.owned {
-			n++
+			all++
+			if m.loop == c.key {
+				n++
+			}
 		}
 	}
 	if n >= maxBackground {
 		return fmt.Errorf("%d messages to peers are running in the background, the most there may be; wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
+	}
+	if all >= maxBackgroundAll {
+		return fmt.Errorf("%d messages to peers are running in the background in this session, the most there may be; wait for one's answer", all)
 	}
 	return nil
 }
@@ -192,6 +201,14 @@ func (c *peerSet) background(ctx context.Context, call agenttool.Call, p *peer, 
 			// the call up and leaves a relation peer's, which task_cancel
 			// asked to stop too.
 			p.stopTask(tctx, f)
+		}
+		if tctx.Err() != nil && f.task != nil {
+			// A background message cancelled ends the conversation's loop:
+			// what the peer created ends with it.
+			go func(t agenttool.Task) {
+				<-t.Done()
+				p.landed(label, t)
+			}(f.task)
 		}
 		return agents.LateResult(what, call.ID, "send the message without background", started, res, err), nil
 	}, func(t agenttool.Task) agenttool.Result {
@@ -248,11 +265,11 @@ type PeerTask struct {
 
 // noteTask records k in the main session.
 func (c *peerSet) noteTask(ctx context.Context, k PeerTask) {
-	kit := c.env.Kit()
-	if kit == nil || kit.Recorder() == nil {
+	rec, _ := c.where(ctx)
+	if rec == nil {
 		return
 	}
-	if _, err := kit.Recorder().Annotate(context.WithoutCancel(ctx), TaskNS, k); err != nil {
+	if _, err := rec.Annotate(context.WithoutCancel(ctx), TaskNS, k); err != nil {
 		c.env.Log("peer %s: recording the task %s of its conversation %s: %v", k.Peer, k.Task, k.Conversation, err)
 	}
 }
@@ -265,11 +282,11 @@ func (c *peerSet) taskOf(ctx context.Context, started agenttool.Background) (k P
 		k.Task = started.ID
 		return k, true
 	}
-	kit := c.env.Kit()
-	if kit == nil || kit.Recorder() == nil {
+	rec, sid := c.where(ctx)
+	if rec == nil {
 		return k, false
 	}
-	sess, err := kit.Recorder().Store().Open(context.WithoutCancel(ctx), kit.SessionID())
+	sess, err := rec.Store().Open(context.WithoutCancel(ctx), sid)
 	if err != nil {
 		return k, false
 	}

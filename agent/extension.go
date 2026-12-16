@@ -61,6 +61,9 @@ type assembly struct {
 	// forkRefused are the names the extensions own and do not give a
 	// fork (extension.Extension.ForkTools), sorted.
 	forkRefused []string
+	// peerRefused are the names the extensions own and give neither a
+	// fork nor a created peer (ForkTools, PeerTools), sorted.
+	peerRefused []string
 }
 
 // ownedName is a name an extension owns: whose it is, and whether its
@@ -274,9 +277,17 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 				return nil, fmt.Errorf("extension %s: gives a fork %q, which is not a tool it owns", e.Name, n)
 			}
 		}
+		for _, n := range e.PeerTools {
+			if !slices.Contains(e.Owns, n) {
+				return nil, fmt.Errorf("extension %s: gives a created peer %q, which is not a tool it owns", e.Name, n)
+			}
+		}
 		for _, n := range e.Owns {
 			if !slices.Contains(e.ForkTools, n) {
 				a.forkRefused = append(a.forkRefused, n)
+				if !slices.Contains(e.PeerTools, n) {
+					a.peerRefused = append(a.peerRefused, n)
+				}
 			}
 		}
 		for _, n := range e.Owns {
@@ -578,6 +589,13 @@ func (e *sessionEnv) SubagentDepth() int {
 // ForkRefused implements extension.Env.
 func (e *sessionEnv) ForkRefused() []string {
 	out := slices.Clone(e.a.forkRefused)
+	slices.Sort(out)
+	return out
+}
+
+// PeerRefused implements extension.Env.
+func (e *sessionEnv) PeerRefused() []string {
+	out := slices.Clone(e.a.peerRefused)
 	slices.Sort(out)
 	return out
 }

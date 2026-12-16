@@ -107,6 +107,14 @@ type Extension struct {
 	// unless it is named here (Env.ForkRefused). A name that is not in
 	// Owns is an error.
 	ForkTools []string
+	// PeerTools names, of the tools in Owns, those beside ForkTools that
+	// the main agent, or a peer that holds them, may give a peer it
+	// creates (dax-a2a's peer_create, tools argument): a tool that acts
+	// on the conversation that calls it and on nothing of the session's
+	// main conversation, so a peer's call of it is that peer's own
+	// (Env.PeerRefused names the rest). A name that is not in Owns is an
+	// error.
+	PeerTools []string
 	// SubagentTools are tools of the extension's that the sub-agents
 	// other extensions build may take too (Env.SubagentTools): control
 	// tools that only read, such as dax-memory's memory_search over the
@@ -606,6 +614,10 @@ type Env interface {
 	// An extension that offers a fork refuses them in the fork's
 	// BeforeToolCall, ahead of ChildPolicy, and names them to the fork.
 	ForkRefused() []string
+	// PeerRefused names the tools a peer created by a conversation may
+	// not be given, sorted: every extension's Owns but its ForkTools and
+	// its PeerTools. A task's sub-agent is refused all of ForkRefused's.
+	PeerRefused() []string
 	// SubagentDepth is how many levels of sub-agents may nest below the
 	// ones the main agent starts, the user's max_subagent_depth: 0 is
 	// none, so only the main agent starts one. An extension whose

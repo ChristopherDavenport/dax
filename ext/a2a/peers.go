@@ -44,7 +44,6 @@ import (
 	"github.com/a2aproject/a2a-go/a2aclient"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
-	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
@@ -117,10 +116,25 @@ type sendArgs struct {
 	Background   bool   `json:"background,omitempty" desc:"Send the message in the background: the call returns at once with a task id and the peer's answer arrives later as a message, which wakes you if your turn has ended. Use it to go on with other work while the peer works; a message you send to the same conversation meanwhile is delivered into the work. Leave out to wait for the answer"`
 }
 
-// peerSet are a session's peers, configured and created.
+// peerSet are the peers of one loop: the main conversation's, or a
+// created peer's conversation's. A tool call picks its loop's set by the
+// owner its run carries (hub.of), so two loops may each have a peer of
+// one name, and what a loop creates is recorded in its own conversation.
 type peerSet struct {
-	env extension.Env
-	sub agents.Options
+	*hub
+	// key names the loop: "" for the main conversation, and for a peer's
+	// conversation the owner its runs carry (loopKey), which is unique
+	// down the tree. rec and sid are the recorder and the session a
+	// nested loop's records go to; the main loop's are the kit's
+	// (where).
+	key string
+	rec *session.Recorder
+	sid string
+	// loopCtx ends when the loop ends for good: its conversation's task
+	// was cancelled, or the session closed. A run of a peer this loop
+	// created is cut by it.
+	loopCtx context.Context
+	loopEnd context.CancelFunc
 
 	mu    sync.Mutex
 	peers map[string]*peer
@@ -143,12 +157,6 @@ type peerSet struct {
 	// reserved are the names the user's config gives a peer, connected
 	// or not, which no created peer takes.
 	reserved map[string]bool
-	// bare serves a peer with no tasks and no task tools of its own
-	// (peers_unnamed.go).
-	bare bool
-
-	// ending is how the peers end with the session (peers_end.go).
-	ending
 }
 
 // peer is one peer: the client that reaches it, and its conversations.
@@ -208,6 +216,10 @@ type peer struct {
 	// orders by. Guarded by the peer set's mu.
 	used time.Time
 
+	// origin is, for a peer of a nested loop, the context of the call that
+	// last sent to a conversation, by context ID (startedBy).
+	origin map[string]context.Context
+
 	// stop, set for an unnamed peer alone (peers_unnamed.go), ends the
 	// peer's runs when the task call it serves is over.
 	stop context.Context
@@ -227,8 +239,9 @@ func (c *peerSet) newPeer(name string) *peer {
 
 // tools are the peer tools over the session env is. open says a
 // message may reach an agent served elsewhere, whose answer may say
-// anything (extension.Run.OpenWorld): some peer is configured.
-func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
+// anything (extension.Run.OpenWorld): some peer is configured. Each
+// call is the set of the loop it is made in (hub.of).
+func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 	createSchema, err := agenttool.SchemaFor[createArgs]()
 	if err != nil {
 		return nil, err
@@ -258,7 +271,7 @@ func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
 				"Several peers may work at once; give them separate files. Review what a peer reports before relying on it.",
 			// The model argument lists the session's entries, as task's
 			// does.
-			withModelDesc(createSchema, c.sub.ModelDescription(c.env)), c.create,
+			withModelDesc(createSchema, c.sub.ModelDescription(c.env)), c.createCall,
 			// The state a send to the peer's default conversation names
 			// (conversationOf), so a create and that send written in one
 			// response run in that order.
@@ -272,7 +285,7 @@ func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
 			"Send a message to a peer and return its answer: a peer the user configured, or one you created with "+CreateTool+" ("+ListTool+" lists both). "+
 				"Messages of one conversation are seen in order by the peer; it sees nothing else of yours, so a message to a new conversation holds its whole brief. "+
 				"Review a peer's report before relying on it. Peers created for separate work run at once when you write their messages in one response.",
-			sendSchema, c.send,
+			sendSchema, c.sendCall,
 			// Two messages to one conversation in one response are
 			// delivered in the order the model wrote them: the executor
 			// chains a batch's calls by this name (agenttool's
@@ -282,13 +295,13 @@ func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
 			agenttool.WithCallResource(conversationOf),
 			// What a message claims to the policy is the peer's to say
 			// (peers_configured.go).
-			agenttool.WithFacts(c.facts),
-			agenttool.WithTaskResumer(c.resume),
+			agenttool.WithFacts(c.factsCall),
+			agenttool.WithTaskResumer(c.resumeCall),
 			agenttool.WithAnnotations(agenttool.Annotations{OpenWorld: open})),
 		agenttool.NewFunc(ListTool,
 			"List the peers you can send a message to with "+SendTool+": the ones the user configured and the ones you created, "+
 				"each with what it is for, where it runs and its conversations.",
-			listSchema, c.list),
+			listSchema, c.listCall),
 	), nil
 }
 
@@ -302,7 +315,12 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if !peerName.MatchString(a.Name) {
 		return agenttool.Result{}, fmt.Errorf("name %q: want lowercase letters, digits and hyphens, a letter first, at most 32", a.Name)
 	}
-	if err := c.mainOnly(ctx, CreateTool); err != nil {
+	if err := c.allowed(ctx, CreateTool); err != nil {
+		return agenttool.Result{}, err
+	}
+	// A peer's loop is one level below its creator's: past
+	// max_subagent_depth it creates none, as a sub-agent starts none.
+	if err := agents.Deeper(ctx, CreateTool, c.env.SubagentDepth()); err != nil {
 		return agenttool.Result{}, err
 	}
 	// The call's claim read the model from these arguments (createFacts):
@@ -340,11 +358,12 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	// The definition goes on the main session's record before the peer
-	// can be sent to, so a peer that answers is one a resume finds. A
-	// session that records nothing has the peer for this process alone.
+	// The definition goes on the creating conversation's record before
+	// the peer can be sent to, so a peer that answers is one a resume
+	// finds. A session that records nothing has the peer for this
+	// process alone.
 	def.ResolvedModel = p.cfg.ModelName
-	if rec := kit.Recorder(); rec != nil {
+	if rec, _ := c.where(ctx); rec != nil {
 		if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, def); err != nil {
 			return agenttool.Result{}, fmt.Errorf("recording the peer %s: %w", a.Name, err)
 		}
@@ -379,12 +398,12 @@ func (c *peerSet) restore(ctx context.Context, kit *agentkit.Kit) error {
 	if c.peers == nil {
 		c.peers = map[string]*peer{}
 	}
-	rec := kit.Recorder()
+	rec, sid := c.where(ctx)
 	if rec == nil {
 		c.restored = true
 		return nil
 	}
-	sess, err := rec.Store().Open(context.WithoutCancel(ctx), kit.SessionID())
+	sess, err := rec.Store().Open(context.WithoutCancel(ctx), sid)
 	if errors.Is(err, agentsession.ErrNoSession) {
 		c.restored = true
 		return nil
@@ -667,13 +686,12 @@ func (s *recordedConversations) Owner(ctx context.Context, key string) (string, 
 // ID (a conversation of a branch the session left), or the child has no
 // session yet.
 func (s *recordedConversations) recorded(ctx context.Context, contextID string) (agentturn.Transcript, error) {
-	kit := s.c.env.Kit()
-	if kit == nil || kit.Recorder() == nil {
+	rec, sid := s.c.where(ctx)
+	if rec == nil {
 		return nil, nil
 	}
-	rec := kit.Recorder()
 	ctx = context.WithoutCancel(ctx)
-	main, err := rec.Store().Open(ctx, kit.SessionID())
+	main, err := rec.Store().Open(ctx, sid)
 	if errors.Is(err, agentsession.ErrNoSession) {
 		return nil, nil
 	}
@@ -689,7 +707,7 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 	if !linked {
 		return nil, nil
 	}
-	child, err := rec.Store().Open(ctx, agentsession.SpawnedSessionID(kit.SessionID(), contextID))
+	child, err := rec.Store().Open(ctx, agentsession.SpawnedSessionID(sid, contextID))
 	if errors.Is(err, agentsession.ErrNoSession) {
 		return nil, nil
 	}
@@ -712,7 +730,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	if _, err := peerArg(call.Args); err != nil {
 		return agenttool.Result{}, err
 	}
-	if err := c.mainOnly(ctx, SendTool); err != nil {
+	if err := c.allowed(ctx, SendTool); err != nil {
 		return agenttool.Result{}, err
 	}
 	a, err := agenttool.Decode[sendArgs](call.Args)
@@ -787,6 +805,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		if flown {
 			continue
 		}
+		p.startedBy(ctx, label)
 		if a.Background {
 			return c.background(ctx, call, p, label, done)
 		}
@@ -809,6 +828,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			<-res.Task.Done()
 			p.land(label)
 			c.forget(m, false)
+			p.landed(label, res.Task)
 			done()
 		}()
 		return res, nil

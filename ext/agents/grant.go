@@ -11,6 +11,10 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
+// PeerCreateTool is dax-a2a's peer_create, whose calls carry the names
+// and level of the peer that makes them as task's do.
+const PeerCreateTool = "peer_create"
+
 // grantKey carries, on the context of a task call a sub-agent makes,
 // the names of the tools that sub-agent was given: a sub-agent hands on
 // no more than it has. A call with none on its context is the main
@@ -42,7 +46,12 @@ type grantKey struct{}
 //
 // A task among the tools carries the list on to the calls made of it
 // (grantKey), and counts a level (deeper).
-func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.Tool, names []string) ([]agenttool.Tool, bool, error) {
+//
+// forPeer is a created peer's grant, not a sub-agent's: the tools refused
+// are Env.PeerRefused's, which leave out the peer tools (a peer a
+// conversation creates is a loop of its own, and may create peers), and
+// the peer's own run is one level below its creator's.
+func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.Tool, names []string, forPeer bool) ([]agenttool.Tool, bool, error) {
 	held, nested := ctx.Value(grantKey{}).([]string)
 	if len(names) == 0 {
 		if !nested {
@@ -54,9 +63,12 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 				out = append(out, t)
 			}
 		}
-		return handing(ctx, out), true, nil
+		return handing(ctx, out, forPeer), true, nil
 	}
 	refused := env.ForkRefused()
+	if forPeer {
+		refused = env.PeerRefused()
+	}
 	_, caller := env.Caller(ctx)
 	var out []agenttool.Tool
 	seen := map[string]bool{}
@@ -67,7 +79,7 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 		}
 		seen[n] = true
 		if n == ForkTool || slices.Contains(refused, n) {
-			return nil, false, fmt.Errorf("tools: %s is the main conversation's own and cannot be given to a sub-agent", n)
+			return nil, false, fmt.Errorf("tools: %s is the main conversation's own and cannot be given to a %s", n, map[bool]string{false: "sub-agent", true: "peer"}[forPeer])
 		}
 		if nested && !slices.Contains(held, n) {
 			return nil, false, fmt.Errorf("tools: %s is not one of your tools; you can give a sub-agent only what you were given (%s)", n, strings.Join(held, ", "))
@@ -89,7 +101,7 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 	if len(out) == 0 {
 		return nil, false, fmt.Errorf("tools: name at least one tool, or leave tools out for the default")
 	}
-	return handing(ctx, out), true, nil
+	return handing(ctx, out, forPeer), true, nil
 }
 
 // named is the tool of ts called name, or nil.
@@ -109,15 +121,24 @@ func named(ts []agenttool.Tool, name string) agenttool.Tool {
 // at as well (deeper), closed over as the names are: a sub-agent's run
 // need not descend from its call's context (a peer's is served on a
 // fresh one), and the nesting limit counts all the same.
-func handing(ctx context.Context, ts []agenttool.Tool) []agenttool.Tool {
+//
+// peer_create is carried the same way, for a peer that holds it: a
+// peer's run is served on a fresh context, so the names it was given and
+// its level travel with the tool. forPeer says the run is a created
+// peer's, one level below the call that created it.
+func handing(ctx context.Context, ts []agenttool.Tool, forPeer bool) []agenttool.Tool {
 	names := make([]string, len(ts))
 	for i, t := range ts {
 		names[i] = t.Name()
 	}
 	level := ctx.Value(depthKey{})
+	if forPeer {
+		n, _ := level.(int)
+		level = n + 1
+	}
 	out := slices.Clone(ts)
 	for i, t := range out {
-		if t.Name() != "task" {
+		if t.Name() != "task" && t.Name() != PeerCreateTool {
 			continue
 		}
 		out[i] = agenttool.Wrap(t, func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {

@@ -219,6 +219,9 @@ func New(o Options) extension.Extension {
 	// message would enter it unseen by the main conversation, under a
 	// task (held or background) no fork keeps (peers_rules.go mainOnly).
 	e.ForkTools = []string{ListTool}
+	// A peer a conversation creates may be given the peer tools: they act
+	// on the loop that calls them (peers_loops.go).
+	e.PeerTools = []string{CreateTool, SendTool}
 	for _, r := range o.Remotes {
 		if r.TokenEnv != "" {
 			e.Secrets = append(e.Secrets, r.TokenEnv)
@@ -253,15 +256,15 @@ func New(o Options) extension.Extension {
 		wg.Wait()
 		// A rule naming a peer's tool of before v0.0.71 says so.
 		staleRules(env, names)
-		c := newCreated(env, o.Subagent)
+		h := newHub(env, o.Subagent)
 		for i, r := range o.Remotes {
 			if errs[i] != nil {
 				env.Log("[peer %s not offered: %v]", r.Name, errs[i])
-				c.absent(r, errs[i])
-				continue
 			}
-			c.configure(r, links[i])
+			h.remotes = append(h.remotes, remotePeer{r: r, l: links[i], err: errs[i]})
 		}
+		h.main()
+		c := h
 		offered, err := c.tools(len(o.Remotes) > 0)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", Name, err)

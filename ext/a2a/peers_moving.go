@@ -20,7 +20,7 @@ import (
 
 // moving lists the mirrored tasks still running, oldest first, for the
 // session's background note (extension.Env.InMotion).
-func (c *peerSet) moving() []extension.Moving {
+func (c *hub) moving() []extension.Moving {
 	mirrors := c.mirrored()
 	slices.SortFunc(mirrors, func(a, b *mirror) int {
 		if n := a.started.Compare(b.started); n != 0 {
@@ -32,7 +32,7 @@ func (c *peerSet) moving() []extension.Moving {
 	for _, m := range mirrors {
 		out = append(out, extension.Moving{
 			Kind: "peer", ID: m.task.ID(), What: m.peer + "/" + m.label,
-			Started: m.started, State: "running", Task: true,
+			Started: m.started, State: "running", Task: true, Owner: m.loop,
 		})
 	}
 	return out
