@@ -336,7 +336,8 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		if wsToken, err = takeTunnelToken("workspace.hub", w.Hub.TokenEnv); err != nil {
 			return err
 		}
-	} else if w != nil {
+	} else if w != nil && w.SSH == nil {
+		// An ssh workspace has no token: ssh signs in.
 		if wsToken, err = takeWorkspaceToken("--workspace", w.TokenEnv); err != nil {
 			return err
 		}
@@ -523,9 +524,19 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			settings.Executor, boxRequest, from = argv, req, "--box"
 		}
 	}
-	if len(settings.Executor) > 0 || settings.ExecutorURL != "" || boxT != nil {
+	// A directory over ssh is an executor too: this program's binary there.
+	var overSSH *config.WorkspaceSettings
+	if w := settings.Workspace; w != nil && w.SSH != nil {
+		overSSH, from = w, "--workspace"
+	}
+	if len(settings.Executor) > 0 || settings.ExecutorURL != "" || boxT != nil || overSSH != nil {
 		xo := agent.ExecutorOptions{Name: p.name, Version: p.version, PassEnv: settings.PassEnv, KeyEnv: m.KeyEnv, Secrets: secrets, LauncherEnv: settings.ExecutorPassEnv, MaxReadBytes: settings.MaxReadBytes, Box: boxRequest}
-		if boxT != nil {
+		if overSSH != nil {
+			// The local ssh is given workspace.ssh_env's variables,
+			// and executor.pass_env's are not: no executor command runs.
+			xo.LauncherEnv = overSSH.SSHEnv
+			ex, err = agent.DialSSH(ctx, *overSSH.SSH, xo)
+		} else if boxT != nil {
 			// The box server's lifecycle tools are the harness's, not the
 			// model's, and its place statement is the session's whole.
 			xo.Hide, xo.TrustPlace = []string{wsbox.PlaceSetID}, true
@@ -562,7 +573,13 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			defer endPlace(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr)
 			ctx = withPlaceEnd(ctx, pe)
 		}
-		if settings, err = executorSettings(ex.Workspace(), user, flags); err != nil {
+		if overSSH != nil {
+			settings, err = projectSettings(from, ex.Workspace(), user, flags)
+			wsLine = sshLine(ex.Workspace())
+		} else {
+			settings, err = executorSettings(ex.Workspace(), user, flags)
+		}
+		if err != nil {
 			return err
 		}
 		wsRoot = ex.Workspace().Root()
@@ -817,12 +834,18 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		return err
 	}
 
+	// A directory over ssh is a workspace to the person (sshLine).
+	shownExecutor := ex
+	if overSSH != nil {
+		shownExecutor = nil
+	}
+
 	// The front is chosen here: -p prints one answer, otherwise --front
 	// names the interactive one. A new front implements the front
 	// interface in front.go and gets a case in selectFront.
 	fi := frontInfo{
 		Name: p.name, Version: p.version, Renderers: renderers, Summarizers: summarizers, Origin: origin,
-		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Connection: connectionOf(settings), Model: modelNames(m, peers), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(ex, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
+		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Connection: connectionOf(settings), Model: modelNames(m, peers), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(shownExecutor, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
 		Policy: policySummary(settings.Policy, exts), Cost: cost, Price: opts.Price, Verbose: fr.verbose,
 		Status: settings.Status, Colors: settings.Colors, Windows: windowsOf(userWindows, m.Name, opts.Window),
 		UserConfig: user.Path,
@@ -1049,6 +1072,10 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 		ats []string
 	)
 	switch {
+	case served != nil && served.SSH != nil:
+		// Over ssh the sessions are those reached at this URL, listed
+		// without running ssh.
+		ws, sums, err = agent.ListExecutorSSH(ctx, root, *served.SSH)
 	case served != nil:
 		// A hub's workspace is listed by the ref its tunnel records,
 		// and nothing listens.
@@ -1099,6 +1126,9 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 func workspaceAt(ws workspace.Descriptor) string {
 	if ws.Kind == workspace.KindLocal && ws.Ref == "" {
 		return ""
+	}
+	if config.IsSSHRef(ws.Ref) {
+		return "  " + ws.Ref + ":" + ws.Root
 	}
 	at := "  " + ws.Kind
 	if ws.Ref != "" {

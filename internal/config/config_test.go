@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/dax/ext/a2a"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+
 	"github.com/ChristopherDavenport/dax/internal/box"
 )
 
@@ -2050,5 +2052,93 @@ func TestHerdrPrecedence(t *testing.T) {
 				t.Fatalf("herdr %q, want %q", s.Herdr, tc.want)
 			}
 		})
+	}
+}
+
+// An ssh URL is the session's workspace: in the user's file or the flag,
+// with no token, tls_ca or hub, and never a project's or a servers
+// workspace's. It is known by the host and port without the user.
+func TestSSHWorkspaceValidation(t *testing.T) {
+	for _, tc := range []struct{ file, want string }{
+		{`{"workspace":{"url":"ssh://box"}}`, "it names no path"},
+		{`{"workspace":{"url":"ssh://me:pw@box/srv"}}`, "it holds a password"},
+		{`{"workspace":{"url":"ssh://-oProxyCommand=x/srv"}}`, "which ssh would read as an option"},
+		{`{"workspace":{"url":"ssh://box/~other/x"}}`, "only your own home"},
+		{`{"workspace":{"url":"ssh://box/srv","token_env":"T"}}`, "workspace.token_env is for an https url"},
+		{`{"workspace":{"url":"ssh://box/srv","tls_ca":"/u/ca.pem"}}`, "workspace.tls_ca is for an https url"},
+		{`{"workspace":{"url":"ssh://box/srv","hub":{"listen":"127.0.0.1:1","name":"b"}}}`, "give url (dax dials the workspace) or hub"},
+		{`{"workspace":{"url":"ssh://box/srv","ssh_env":["A-B"]}}`, `workspace.ssh_env: "A-B" is not a variable name`},
+		{`{"api_key_env":"MY_KEY","workspace":{"url":"ssh://box/srv","ssh_env":["MY_KEY"]}}`, "workspace.ssh_env: MY_KEY holds the model's key"},
+		{`{"workspace":{"url":"https://box.example","ssh_env":["A"]}}`, "workspace.ssh_env is for an ssh url"},
+		{`{"workspace":{"hub":{"listen":"127.0.0.1:1","name":"b"},"ssh_env":["A"]}}`, "workspace.ssh_env is for an ssh url"},
+		{`{"servers_workspace":{"url":"ssh://me:pw@box/srv"}}`, "servers_workspace.url: an ssh URL is for the session's workspace"},
+		{`{"servers_workspaces":{"a":{"url":"ssh://box/srv"}}}`, "servers_workspaces.a.url: an ssh URL is for the session's workspace"},
+	} {
+		_, err := Parse([]byte(tc.file), "/u/config.json", false)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.file, err, tc.want)
+		} else if strings.Contains(err.Error(), "pw") {
+			t.Errorf("%s: the password is repeated: %v", tc.file, err)
+		}
+	}
+	for _, file := range []string{`{"workspace":{"url":"ssh://box/~/src"}}`, `{"workspace":{"url":"ssh://me@box.example:2222/srv/app","ssh_env":["AWS_PROFILE"]}}`} {
+		if _, err := Parse([]byte(file), "/u/config.json", false); err != nil {
+			t.Errorf("%s: %v", file, err)
+		}
+		if _, err := Parse([]byte(file), "/work/proj/.dax/config.json", true); err == nil || !strings.Contains(err.Error(), "workspace: a project file may only tighten") {
+			t.Errorf("a project's workspace %s: %v", file, err)
+		}
+	}
+}
+
+// The flag's ssh URL replaces the file's workspace and reads no token;
+// its ssh_env is the file's, as token_env is for an https URL.
+func TestSSHWorkspacePrecedence(t *testing.T) {
+	ssh := parse(t, `{"workspace":{"url":"ssh://me@box:2222/srv/app","ssh_env":["AWS_PROFILE"]}}`, false)
+	https := parse(t, `{"workspace":{"url":"https://box.example","token_env":"BOX_TOKEN"}}`, false)
+	want := &WorkspaceSettings{URL: "ssh://me@box:2222/srv/app", SSH: &connect.SSHTarget{User: "me", Host: "box", Port: "2222", Path: "/srv/app"}, SSHEnv: []string{"AWS_PROFILE"}}
+	s, err := Resolve([]Layer{ssh}, Flags{}, "")
+	if err != nil || !reflect.DeepEqual(s.Workspace, want) {
+		t.Fatalf("file: %+v, %v", s.Workspace, err)
+	}
+	if got := s.Workspace.Ref(); got != "ssh://box:2222" {
+		t.Errorf("Ref() = %q", got)
+	}
+	if !HasWorkspace(ssh, Flags{}) || HasExecutor(ssh, Flags{}) {
+		t.Error("HasWorkspace or HasExecutor of the file's ssh workspace")
+	}
+	s, err = Resolve([]Layer{ssh}, Flags{Workspace: ptr(" ssh://other/~/x ")}, "")
+	other := &WorkspaceSettings{URL: "ssh://other/~/x", SSH: &connect.SSHTarget{Host: "other", Path: "x", Home: true}, SSHEnv: []string{"AWS_PROFILE"}}
+	if err != nil || !reflect.DeepEqual(s.Workspace, other) {
+		t.Fatalf("the flag over an ssh file: %+v, %v", s.Workspace, err)
+	}
+	s, err = Resolve([]Layer{https}, Flags{Workspace: ptr("ssh://[::1]/srv")}, "")
+	six := &WorkspaceSettings{URL: "ssh://[::1]/srv", SSH: &connect.SSHTarget{Host: "::1", Path: "/srv"}}
+	if err != nil || !reflect.DeepEqual(s.Workspace, six) || s.Workspace.Ref() != "ssh://[::1]" {
+		t.Fatalf("an ssh flag over an https file: %+v, %v", s.Workspace, err)
+	}
+	for _, tc := range []struct {
+		name  string
+		user  Layer
+		flags Flags
+		err   string
+	}{
+		{"an https flag over ssh_env", ssh, Flags{Workspace: ptr("https://box.example")}, "your config's workspace.ssh_env is for an ssh URL"},
+		{"an ssh flag over tls_ca", parse(t, `{"workspace":{"url":"https://box.example","tls_ca":"/u/ca.pem"}}`, false), Flags{Workspace: ptr("ssh://box/srv")}, "your config's workspace.tls_ca is for an https URL"},
+		{"a bad ssh flag", Layer{}, Flags{Workspace: ptr("ssh://box")}, "--workspace: ssh URL"},
+		{"an ssh servers workspace flag", Layer{}, Flags{ServersWorkspace: ptr("ssh://box/srv")}, "--servers-workspace: an ssh URL is for the session's workspace"},
+		{"ssh and a box", parse(t, `{"box":{}}`, false), Flags{Workspace: ptr("ssh://box/srv")}, "your config's box"},
+		{"ssh and --executor", Layer{}, Flags{Workspace: ptr("ssh://box/srv"), Executor: ptr("x y")}, "--executor and --workspace both"},
+		{"the key in ssh_env, by a layer of its own", parse(t, `{"provider":"openresponses","base_url":"https://x","api_key_env":"AWS_PROFILE"}`, false), Flags{}, "workspace.ssh_env: AWS_PROFILE holds the model's key"},
+		{"a peer's token in ssh_env", parse(t, `{"peers":{"p":{"url":"https://p.example","token_env":"AWS_PROFILE"}}}`, false), Flags{}, "workspace.ssh_env: AWS_PROFILE holds peer p's token"},
+		{"a server's secret in ssh_env", parse(t, `{"mcp_servers":{"m":{"command":"m","in":"host","secret_env":["AWS_PROFILE"]}}}`, false), Flags{}, "workspace.ssh_env: AWS_PROFILE is MCP server m's secret"},
+	} {
+		layers := []Layer{tc.user}
+		if strings.Contains(tc.err, "workspace.ssh_env: AWS_PROFILE") {
+			layers = []Layer{tc.user, ssh}
+		}
+		if _, err := Resolve(layers, tc.flags, ""); err == nil || !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.err)
+		}
 	}
 }

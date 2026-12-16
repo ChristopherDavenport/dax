@@ -7,6 +7,8 @@ versions may break flags and the config file.
 
 ## v0.0.80 - 2026-12-16
 
+- Added: `--workspace ssh://[user@]host[:port]/path` (and `workspace.url`), a directory on another machine reached with your `ssh`: dax copies its own binary there when it is not there, runs it as `dax workspace-mcp serve`, and the session's tools act in that directory. `workspace.ssh_env` names variables the local `ssh` is given. The session records the host, and a directory there never shares sessions, memory, saved grants or MCP trust with one of the same path here; a session is not resumed across the two. `token_env`, `tls_ca` and `hub` do not go with an ssh URL, a servers workspace does not take one, and a file is read up to 2 MiB there whatever `max_read_bytes` says.
+- Added: `agent.DialSSH` and `agent.ListExecutorSSH`, for a program built on dax.
 - Added: a hidden `dax workspace-mcp`, workspace-mcp's command (`serve`, `box`, `box egress`, `box export-skill`) run by this dax, serving dax's tool sets.
 - Changed: a box's place runs `dax workspace-mcp serve`, and its egress sidecar `dax workspace-mcp box egress`. A persistent place made by an older dax, which keeps that dax mounted, is refused: return or abandon it with the dax that made it. `dax box egress` stays for such a place's sidecar.
 - Fixed: a box whose session has `max_read_bytes` over the default makes its place, which it refused as the place's `read` tool not being the one relayed.

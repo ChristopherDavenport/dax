@@ -427,6 +427,9 @@ func where(d workspace.Descriptor) string {
 	if d.Kind == workspace.KindLocal && d.Ref == "" {
 		return d.Root
 	}
+	if config.IsSSHRef(d.Ref) {
+		return d.Ref + ":" + d.Root
+	}
 	w := d.Kind
 	if d.Ref != "" {
 		w += " " + d.Ref

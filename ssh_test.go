@@ -1,0 +1,197 @@
+package dax
+
+// --workspace ssh:// on the command line. The "remote" is this machine: a
+// fake ssh on PATH runs what it is given here, with a home of its own, and
+// the copy it makes of this test binary runs as dax does (TestMain).
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	workspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/openresponses"
+	"github.com/ChristopherDavenport/openresponses/echo"
+
+	"github.com/ChristopherDavenport/dax/internal/config"
+)
+
+// fakeSSH puts a program called ssh on PATH for the test and returns the
+// directory holding what it saw: "calls", its arguments, and "env", its
+// environment.
+func fakeSSH(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	script := strings.ReplaceAll(`#!/bin/sh
+d='@DIR@'
+env > "$d/env"
+printf '%s\n' "$*" >> "$d/calls"
+while [ $# -gt 0 ]; do
+  case $1 in
+    --) shift; break;;
+    -o|-p) shift 2;;
+    *) shift;;
+  esac
+done
+shift
+cd "$d/home" || exit 255
+HOME="$d/home" PATH=/usr/bin:/bin exec sh -c "$1"
+`, "@DIR@", dir)
+	write(t, filepath.Join(dir, "home", ".keep"), "")
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return dir
+}
+
+// writer asks once for the file "made" to be written, then answers, and
+// keeps the first request's instructions.
+type writer struct {
+	echo.Adapter
+	mu           sync.Mutex
+	instructions string
+}
+
+func (w *writer) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	w.mu.Lock()
+	if w.instructions == "" {
+		w.instructions = req.Instructions
+	}
+	w.mu.Unlock()
+	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	for _, it := range req.Input {
+		if _, ok := it.(*openresponses.FunctionCallOutput); ok {
+			msg, err := em.Message(openresponses.PhaseFinalAnswer)
+			if err != nil {
+				return err
+			}
+			if err := msg.Text("done"); err != nil {
+				return err
+			}
+			if err := msg.Close(); err != nil {
+				return err
+			}
+			return em.Complete()
+		}
+	}
+	call, err := em.FunctionCall("", "write")
+	if err != nil {
+		return err
+	}
+	if err := call.Arguments(`{"path":"made","content":"over ssh\n"}`); err != nil {
+		return err
+	}
+	if err := call.Close(); err != nil {
+		return err
+	}
+	return em.Complete()
+}
+
+// A run with --workspace ssh:// acts in the directory there under its
+// config and its AGENTS.md, needs no token, records the host, and is listed
+// by that URL without ssh, and not by this directory.
+func TestTheWorkspaceOverSSHOnTheCommandLine(t *testing.T) {
+	h := home(t)
+	here := t.TempDir()
+	t.Chdir(here)
+	fake := fakeSSH(t)
+	there, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(there, "AGENTS.md"), "This is the remote's AGENTS.md.\n")
+	write(t, filepath.Join(here, "AGENTS.md"), "This is the local AGENTS.md.\n")
+	root := filepath.Join(t.TempDir(), "sessions")
+	model := &writer{}
+	server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
+	defer server.Close()
+	url := "ssh://me@box" + there
+	args := []string{
+		"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
+		"--sessions", root, "--mode", "bypassPermissions", "--workspace", url, "-p", "write it",
+	}
+	if err := run(context.Background(), args, program{name: "dax", version: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(there, "made")); err != nil || string(b) != "over ssh\n" {
+		t.Fatalf("made there = %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(here, "made")); err == nil {
+		t.Error("the file was written here")
+	}
+	if !strings.Contains(model.instructions, "remote's AGENTS.md") || strings.Contains(model.instructions, "local AGENTS.md") {
+		t.Errorf("the instructions:\n%s", model.instructions)
+	}
+
+	calls, err := os.ReadFile(filepath.Join(fake, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Listing runs no ssh.
+	list := func(cfg string, f config.Flags) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := runList(context.Background(), &out, root, here, cfg, f); err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out.String())
+	}
+	at := "  ssh://box:" + there
+	if out := list("", config.Flags{Workspace: str(url)}); out == "" || strings.Contains(out, "\n") || !strings.HasSuffix(out, at) {
+		t.Errorf("dax sessions list --workspace %s: %q, want one session ending %q", url, out, at)
+	}
+	cfg := filepath.Join(h, "ssh.json")
+	write(t, cfg, `{"workspace":{"url":"`+url+`"}}`)
+	if out := list(cfg, config.Flags{}); !strings.HasSuffix(out, at) {
+		t.Errorf("dax sessions list with the config's ssh workspace: %q", out)
+	}
+	if out := list(cfg, config.Flags{Workspace: str("")}); out != "" {
+		t.Errorf("this directory lists %q", out)
+	}
+	if after, err := os.ReadFile(filepath.Join(fake, "calls")); err != nil || !bytes.Equal(after, calls) {
+		t.Errorf("listing ran ssh: %v\n%s", err, after[len(calls):])
+	}
+
+	// The same session is not resumed here.
+	id := strings.Fields(list("", config.Flags{Workspace: str(url)}))[2]
+	err = run(context.Background(), []string{
+		"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
+		"--sessions", root, "--resume", id, "-p", "hi",
+	}, program{name: "dax", version: "test"})
+	if err == nil || !strings.Contains(err.Error(), "is not continued in") {
+		t.Errorf("--resume here of a session over ssh: %v", err)
+	}
+	err = run(context.Background(), []string{"--workspace", "ssh://box/x", "--servers-workspace", "ssh://box/y", "--sessions", "", "-p", "hi"}, program{name: "dax", version: "test"})
+	if err == nil || !strings.Contains(err.Error(), "--servers-workspace: an ssh URL is for the session's workspace") {
+		t.Errorf("an ssh servers workspace: %v", err)
+	}
+}
+
+// The banner of a run over ssh names the host, with its port, and the
+// directory.
+func TestTheSSHBanner(t *testing.T) {
+	ws, err := workspace.NewLocal(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	got := sshLine(described{ws, workspace.Descriptor{Kind: workspace.KindLocal, Ref: "ssh://box:2222", Root: "/srv/app"}})
+	if want := "ssh box:2222 · /srv/app"; got != want || elsewhereBanner(frontInfo{Workspace: got}) != "workspace: "+want {
+		t.Errorf("sshLine = %q, want %q", got, want)
+	}
+}
+
+// described is a workspace under another descriptor.
+type described struct {
+	workspace.Workspace
+	d workspace.Descriptor
+}
+
+func (w described) Descriptor() workspace.Descriptor { return w.d }

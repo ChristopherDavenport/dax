@@ -1815,6 +1815,11 @@ func (s *Session) resumed(id string) error {
 	if err := sess.RaiseRefused(agentsession.Format); err != nil {
 		return fmt.Errorf("session %s cannot be continued: %w", id, err)
 	}
+	// A session of this machine's is not continued over ssh, nor one over
+	// ssh here or on another host; refused before anything is written.
+	if err := acrossSSH(id, workspaceOf(sess.Header()), s.identity()); err != nil {
+		return err
+	}
 	// The model its record last ran is the one it goes on with, before
 	// anything is written (recorded.go).
 	if err := s.resumedModel(sess, id); err != nil {
