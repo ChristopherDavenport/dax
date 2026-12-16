@@ -664,6 +664,9 @@ type Session struct {
 	// serverNames are the offered servers' two names (finalNames), which
 	// the header records when one differs.
 	serverNames []offeredName
+	// newNames is the map a resume has to record (changedNames); nil for
+	// none.
+	newNames []offeredName
 	// beside are the servers workspaces, by name, each with its
 	// descriptor and the MCP servers it offered, connected at open.
 	beside []ServersBeside
@@ -1332,6 +1335,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if s.serverNames, err = nameOffered(servers, lists, recorded); err != nil {
 		return nil, err
 	}
+	if resume != "" {
+		s.newNames = changedNames(recorded, s.serverNames)
+	}
 	var offered []MCPServer
 	for _, l := range lists {
 		for _, m := range l.servers {
@@ -1864,6 +1870,9 @@ func (s *Session) resumed(id string) error {
 	if sub := s.SubagentModel(); sub != recordedSubagentModel(sess, sess.Leaf()) {
 		s.recordSubagentModel(context.Background(), sub)
 	}
+	// The offered servers' names, where this resume decided one the record
+	// did not hold (offerednames.go).
+	s.recordServerNames(context.Background(), s.newNames)
 	// Background work its calls started ended with the dax that ran it.
 	s.endLostBackground(context.Background())
 	return nil

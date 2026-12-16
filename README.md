@@ -1561,7 +1561,9 @@ tools are `mcp__<new name>__<tool>`, which your rules then match. If the
 new name is taken too, or is longer than 32, the session does not open,
 and the error names both servers. A session that renamed one records the
 names in its header and resumes with them, also when the clash is gone,
-so a tool does not move to another server. Resuming it with a server of
+so a tool does not move to another server; a resume that renames one anew,
+or finds a server not offered before beside renamed ones, records the
+names again. Resuming it with a server of
 your own under one of those names is refused.
 
 #### Trusting offered servers

@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/ChristopherDavenport/agentsession"
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/remote"
+	"github.com/ChristopherDavenport/openresponses"
 )
 
 // unrenamed are the two names of the session workspace's servers of names,
@@ -171,11 +173,11 @@ func TestServerNamesRecord(t *testing.T) {
 		t.Errorf("recorded %s, want %s", raw, want)
 	}
 	h := agentsession.Header{}
-	if got, err := recordedNames(h); got != nil || err != nil {
+	if got, err := recordedNames(h, nil); got != nil || err != nil {
 		t.Errorf("a header with none: %v, %v", got, err)
 	}
 	h.Extra = map[string]json.RawMessage{headerServerNames: raw}
-	got, err := recordedNames(h)
+	got, err := recordedNames(h, nil)
 	if want := map[offeredKey]string{{"", "a"}: "a", {"s", "a"}: "a-s"}; err != nil || !maps.Equal(got, want) {
 		t.Errorf("read back %v, %v; want %v", got, err, want)
 	}
@@ -234,11 +236,11 @@ func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 	}
 	h, _ := headerOf(t, o.Root, s)
 	want := map[offeredKey]string{{"", "p"}: "p-ws", {"servers", "p"}: "p-servers"}
-	if got, err := recordedNames(h); err != nil || !maps.Equal(got, want) {
+	if got, err := recordedNames(h, nil); err != nil || !maps.Equal(got, want) {
 		t.Errorf("the header records %s, %v; want %v", h.Extra[headerServerNames], err, want)
 	}
 	// HeaderOf, which a runner's recorder is opened with, says the same.
-	if got, err := recordedNames(HeaderOf(o)); err != nil || !maps.Equal(got, want) {
+	if got, err := recordedNames(HeaderOf(o), nil); err != nil || !maps.Equal(got, want) {
 		t.Errorf("HeaderOf records %v, %v", got, err)
 	}
 	// The record names the servers its workspaces offered as they know them.
@@ -291,5 +293,87 @@ func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 	defer s3.Close()
 	if h, _ := headerOf(t, plain.Root, s3); h.Extra[headerServerNames] != nil {
 		t.Errorf("with no clash the header holds %s", h.Extra[headerServerNames])
+	}
+}
+
+// A resume that decides a name the record does not hold writes the whole
+// map, which the next resume goes by; one that decides nothing new writes
+// nothing.
+func TestAResumeRecordsTheNamesItDecides(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o := options(t, &scripted{})
+	o.TrustMCP = true
+	one := serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeServers)
+	two := serveWS(t, offeringOf(t, t.TempDir(), serversFileNamed(t, "q")), remote.ScopeServers)
+	config := func(names ...string) []MCPServer {
+		var out []MCPServer
+		for _, n := range names {
+			out = append(out, MCPServer{Name: n, Command: os.Args[0], Host: true})
+		}
+		return out
+	}
+	o.ServersWorkspace = one
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Prompt(t.Context(), openresponses.UserText("hello")); err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID()
+	s.Close()
+
+	both := map[string]workspace.Workspace{"b": two}
+	for _, step := range []struct {
+		name    string
+		config  []MCPServer
+		besides map[string]workspace.Workspace
+		// want are the servers' names the session holds, entries how many
+		// maps its record holds after, and refused what New's error holds.
+		want    []string
+		entries int
+		refused string
+	}{
+		{name: "a new clash renames", config: config("p"), want: []string{"p", "p-servers"}, entries: 1},
+		{name: "and the next resume keeps the name", want: []string{"p-servers"}, entries: 1},
+		{name: "a server not offered before is recorded", besides: both, want: []string{"p-servers", "q"}, entries: 2},
+		{name: "once", besides: both, want: []string{"p-servers", "q"}, entries: 2},
+		{name: "the latest map holds it", config: config("q"), besides: both, refused: "your config's server q has it now", entries: 2},
+		{name: "and keeps what it held", config: config("p-servers"), refused: "your config's server p-servers has it now", entries: 2},
+	} {
+		o.MCP, o.ServersWorkspaces = step.config, step.besides
+		r, err := Resume(t.Context(), o, id)
+		if step.refused != "" {
+			if err == nil || !strings.Contains(err.Error(), step.refused) {
+				t.Errorf("%s: err = %v, want %q", step.name, err, step.refused)
+			}
+			if err == nil {
+				r.Close()
+			}
+		} else {
+			if err != nil {
+				t.Fatalf("%s: %v", step.name, err)
+			}
+			var got []string
+			for _, m := range r.Info().MCP {
+				got = append(got, m.Name)
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, step.want) {
+				t.Errorf("%s: servers %v, want %v", step.name, got, step.want)
+			}
+			r.Close()
+		}
+		path, err := Project(t.Context(), o.Root, id, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(record), `"`+headerServerNames+`"`); got != step.entries {
+			t.Errorf("%s: the record holds %d maps, want %d", step.name, got, step.entries)
+		}
 	}
 }
