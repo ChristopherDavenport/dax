@@ -620,13 +620,9 @@ type Box struct {
 	// persistent keeps one place per project running across sessions,
 	// until it is returned or abandoned. Local box host only.
 	Lifetime string `json:"lifetime,omitempty"`
-	// Guard holds the repository's .git read-only in the box, with what git
-	// trusts in the project (submodules' .git, an in-project core.hooksPath
-	// and .husky), so nothing in the box can plant config or hooks that git
-	// on this machine runs. Default true. false gives the box full access
-	// to the repository, as before: it can commit in the box, and every
-	// start says so. Only your own config may set it; confine workspace
-	// needs the guard and refuses false.
+	// Guard was the box host's git guard. A box protects the repository
+	// itself now (mode), so false is refused and true is ignored, with a line
+	// that says so. The field stays so the refusal names it.
 	Guard *bool `json:"guard,omitempty"`
 }
 
@@ -698,6 +694,9 @@ type BoxSettings struct {
 	// Mode and Lifetime are Box's, BoxModeClone and BoxLifetimeSession
 	// when it says nothing.
 	Mode, Lifetime string
+	// GuardIgnored says box.guard was set, to the default: the session says
+	// once that it does nothing.
+	GuardIgnored bool
 }
 
 // SSHTarget is an ssh box host.
@@ -2201,11 +2200,7 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 	if s.Lifetime == "" {
 		s.Lifetime = BoxLifetimeSession
 	}
-	// The git guard is on unless box.guard is false: the box host holds the
-	// repository's .git read-only and says so. The workspace's claim needs
-	// it, and check refuses false beside confine workspace.
-	guard := b.Guard == nil || *b.Guard
-	s.Request.Guard = &guard
+	s.GuardIgnored = b.Guard != nil
 	if b.Tighten != nil {
 		s.Request.Tighten = *b.Tighten
 	}
@@ -2217,6 +2212,9 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 func (b Box) check(field string) error {
 	if b.Checkout != nil {
 		return fmt.Errorf("%s.checkout is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it", field)
+	}
+	if b.Guard != nil && !*b.Guard {
+		return fmt.Errorf("%s.guard false is gone: a box protects the repository itself (%s.mode clone works on clones; rw keeps .git's hooks and config out of reach); remove %s.guard", field, field, field)
 	}
 	switch {
 	case IsSSHURL(b.Host):
@@ -2253,9 +2251,6 @@ func (b Box) check(field string) error {
 	}
 	if err := CheckBoxLifetime(field+".lifetime", b.Lifetime); err != nil {
 		return err
-	}
-	if b.Guard != nil && !*b.Guard && b.Confine == ConfineWorkspace {
-		return fmt.Errorf("%s.guard false goes against %s.confine workspace, which needs the guard", field, field)
 	}
 	if b.HostConfig != "" && !filepath.IsAbs(b.HostConfig) {
 		return fmt.Errorf("%s.host_config %q: want an absolute path", field, b.HostConfig)

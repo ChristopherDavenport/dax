@@ -20,10 +20,8 @@ func TestBoxUpGuard(t *testing.T) {
 		want   bool
 	}{
 		{name: "no flag, no config: on", want: true},
-		{name: "no flag, box.guard false in the config", config: `{"box":{"guard":false}}`, want: false},
 		{name: "no flag, box.guard true in the config", config: `{"box":{"guard":true}}`, want: true},
 		{name: "no flag, no box.guard in the config", config: `{"box":{}}`, want: true},
-		{name: "--guard=true beside box.guard false", config: `{"box":{"guard":false}}`, args: []string{"--guard=true"}, want: true},
 		{name: "--guard=false beside box.guard true", config: `{"box":{"guard":true}}`, args: []string{"--guard=false"}, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
