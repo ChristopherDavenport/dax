@@ -458,7 +458,7 @@ func TestHooksOverSSH(t *testing.T) {
 	if _, err := os.Stat(post); err == nil {
 		t.Error("a PostToolUse hook ran over ssh")
 	}
-	if n := strings.Count(strings.Join(said, "\n"), "PostToolUse hooks do not run over ssh"); n != 1 {
+	if n := strings.Count(strings.Join(said, "\n"), "PostToolUse hooks do not run"); n != 1 {
 		t.Errorf("said %d times in %q, want once", n, said)
 	}
 }
@@ -487,6 +487,8 @@ func TestTheRootARemoteReports(t *testing.T) {
 		{name: "a link, resolved there", url: link, rewrite: says(link, real), root: real, moved: true},
 		{name: "relative", url: real, rewrite: says(real, "srv/app"), refused: `"srv/app", which is not an absolute, clean path`},
 		{name: "not clean", url: real, rewrite: says(real, real+"/../real"), refused: "which is not an absolute, clean path"},
+		// sed writes the JSON escape, which decodes to the character.
+		{name: "a control character", url: real, rewrite: says(real, real+`\\u001b[2J`), refused: `\x1b[2J", which holds a control character`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := fakeSSH(t)
@@ -526,6 +528,15 @@ func TestTheRootARemoteReports(t *testing.T) {
 				t.Errorf("said %q", said)
 			}
 		})
+	}
+
+	// What a remote's JSON cannot carry here, and the rest of what is a
+	// control character: refused, and never printed as it is.
+	for _, root := range []string{"/srv/a\nb", "/srv/a\x00", "/srv/a\x7f", "/srv/a\u009b2J", "/srv/\xff"} {
+		_, err := checkRemoteRoot(connect.SSHTarget{Host: "box", Path: "/srv"}, root)
+		if err == nil || !strings.Contains(err.Error(), "holds a control character or is not UTF-8") || strings.Contains(err.Error(), root) {
+			t.Errorf("checkRemoteRoot(%q): %v", root, err)
+		}
 	}
 }
 

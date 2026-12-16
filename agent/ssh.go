@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agentsession"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
@@ -115,11 +117,15 @@ func DialSSH(ctx context.Context, target connect.SSHTarget, o ExecutorOptions) (
 }
 
 // checkRemoteRoot holds root, what the remote reached at t reports as its
-// directory, to an absolute, cleaned path, since the session is recorded,
-// trusted and remembered under it. A root that is not the URL's path, one a
-// remote that resolves a link reports, is gone on with, and moved says both.
-// A /~/ URL names no path to hold it to.
+// directory, to an absolute, cleaned path of UTF-8 with no control
+// character, since the session is recorded, trusted and remembered under
+// it, and it is printed. A root that is not the URL's path, one a remote
+// that resolves a link reports, is gone on with, and moved says both. A
+// /~/ URL names no path to hold it to.
 func checkRemoteRoot(t connect.SSHTarget, root string) (moved string, err error) {
+	if !utf8.ValidString(root) || strings.ContainsFunc(root, unicode.IsControl) {
+		return "", fmt.Errorf("ssh: the remote reports its directory as %q, which holds a control character or is not UTF-8", root)
+	}
 	if !path.IsAbs(root) || path.Clean(root) != root {
 		return "", fmt.Errorf("ssh: the remote reports its directory as %q, which is not an absolute, clean path", root)
 	}
