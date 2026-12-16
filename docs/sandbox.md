@@ -1345,7 +1345,8 @@ one that offers
 none, one that is its own workspace, and one token for both
 connections. Its
 servers' names are held to the same rules as the workspace's offered
-ones, and they start without `--trust-mcp`, as those do, since only your
+ones (one that is taken is renamed `<name>-<servers workspace>`, README
+"Names of offered servers"), and they start without `--trust-mcp`, as those do, since only your
 config and the flags name it. A drop of it is a server that stopped:
 the next call tries to start it again, with the same warning and
 restart entry, and the session goes on in its own workspace; at exit,

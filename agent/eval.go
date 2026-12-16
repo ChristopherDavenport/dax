@@ -65,8 +65,15 @@ func headerUnder(ctx context.Context, o Options) agentsession.Header {
 	defer done()
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
-	beside, _ := besideOf(ctx, o, ws)
-	return newHeader(o, ws.Root(), extrasOf(o, ws.Descriptor(), beside))
+	// What fails here fails Build's New, which says why.
+	var names []offeredName
+	lists, beside, err := offeringsOf(ctx, o, ws)
+	if err == nil {
+		_, starts := ws.(workspace.Starter)
+		servers := startedServers(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP)
+		names, _ = nameOffered(servers, lists, nil)
+	}
+	return newHeader(o, ws.Root(), extrasOf(o, ws.Descriptor(), beside, names))
 }
 
 // sessionWorkspace is the workspace a session under o acts in, as open
@@ -83,33 +90,6 @@ func sessionWorkspace(o Options) (workspace.Workspace, func(), error) {
 		return nil, nil, fmt.Errorf("workspace: %w", err)
 	}
 	return local, func() { local.Close() }, nil
-}
-
-// besideOf is the servers workspaces beside ws as the header records
-// them, each with the servers it offers.
-func besideOf(ctx context.Context, o Options, ws workspace.Workspace) ([]ServersBeside, error) {
-	named, err := serversWorkspaces(o)
-	if err != nil {
-		return nil, err
-	}
-	var out []ServersBeside
-	for _, b := range named {
-		sp, err := checkServersWorkspace(b.ws, ws)
-		if err != nil {
-			return nil, err
-		}
-		d := b.ws.Descriptor()
-		list, err := offeredServers(ctx, sp, "the servers workspace "+b.name, PlacedServersWorkspace, where(d))
-		if err != nil {
-			return nil, err
-		}
-		rec := ServersBeside{Name: b.name, Workspace: workspace.Descriptor{Kind: d.Kind, Ref: d.Ref, Root: d.Root}, Servers: []string{}}
-		for _, m := range list {
-			rec.Servers = append(rec.Servers, m.Name)
-		}
-		out = append(out, rec)
-	}
-	return out, nil
 }
 
 // evalBound is the session Build opened over each recorder whose

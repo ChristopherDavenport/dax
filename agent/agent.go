@@ -214,7 +214,8 @@ type Options struct {
 	// secret of another machine's is used while the tools act in the
 	// session's own workspace. Its servers are connected as the
 	// workspace's offered ones are, through mcpStart, under the same
-	// names, collisions, rules and restarts; no tool acts in it, no file
+	// names, rules and restarts (one whose name is taken is renamed, as
+	// the workspace's are); no tool acts in it, no file
 	// of it is read, and its servers are recorded under its identity in
 	// the session's header. One that offers none, that is the
 	// workspace, or that grants more than servers (exec, which reads a
@@ -224,8 +225,9 @@ type Options struct {
 	// ServersWorkspaces are more servers workspaces, by name (config's
 	// servers_workspaces), each held to ServersWorkspace's rules, which
 	// is named ServersName beside them: and across them, no two are one
-	// workspace and no server name is offered by two. A name is a DNS
-	// label. Each is the caller's to close, after the session.
+	// workspace. A server name two of them offer is one's and, renamed
+	// name-<workspace>, the other's. A name is a DNS label. Each is the
+	// caller's to close, after the session.
 	ServersWorkspaces map[string]workspace.Workspace
 	// Executor runs the extensions' tools elsewhere, in `dax execute`
 	// (DialExecutor), in place of building them in this process over a
@@ -367,7 +369,8 @@ type Options struct {
 	// this machine whatever the workspace, and one at a URL is called
 	// from this machine. The servers the workspace offers of its own
 	// (workspace.ServerProvider: a box host's units) are connected
-	// beside these. A project's servers start only when TrustMCP is set
+	// beside these; one whose name is a server's here is renamed
+	// <name>-ws. A project's servers start only when TrustMCP is set
 	// or the trust file holds their set for this workspace. Their stderr
 	// is dax's, cleaned.
 	MCP []MCPServer
@@ -479,6 +482,10 @@ type MCPServer struct {
 	// never a caller. offeredAs and offeredAt are that placement as
 	// Info.MCP lists it.
 	offeredBy workspace.ServerProvider
+	// declared is the name the offering workspace knows the server by,
+	// which starts it there; Name is then the session's for it
+	// (finalNames).
+	declared  string
 	offeredAs Placement
 	offeredAt string
 	// offeredSecrets is the offering's mark that it gives the server
@@ -644,12 +651,16 @@ type Session struct {
 	// (personOnlyRefusal).
 	personOnly map[string]bool
 	env        []string // what an MCP server outside the workspace starts with
-	offered    []string // the MCP servers the workspace offers, connected at open
+	offered    []string // the MCP servers the workspace offers, by their final names
+	// serverNames are the offered servers' two names (finalNames), which
+	// the header records when one differs.
+	serverNames []offeredName
 	// beside are the servers workspaces, by name, each with its
 	// descriptor and the MCP servers it offered, connected at open.
 	beside []ServersBeside
 	// reserved are the names no other server may take: the offered
-	// servers' and a box host's units'.
+	// servers' final names, a box host's units' among them, and those a
+	// resumed session recorded.
 	reserved []string
 	mcpNames []string // the configured servers connected at open
 	// added are the servers AddMCP started, by label, in the order they
@@ -1265,13 +1276,12 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		kopts = append(kopts, agentkit.WithBeforeTurn(m.beforeTurn))
 	}
 	// The servers the workspace offers of its own, a box host's units
-	// among them, each connected below as the config's are. Behind a box
-	// host, every MCP unit its handshake names must be one: an older box
-	// host passes servers.list through to the executor, which offers
-	// none, so its units would not start, and a server of another kind
-	// could take a unit's name and the confinement box.confine claims
-	// for it.
-	var offered []MCPServer
+	// among them, and the servers workspaces', each connected below as the
+	// config's are. Behind a box host, every MCP unit its handshake names
+	// must be one: an older box host passes servers.list through to the
+	// executor, which offers none, so its units would not start, and a
+	// server of another kind could take a unit's name and the confinement
+	// box.confine claims for it.
 	if sp, ok := ws.(workspace.ServerProvider); ok {
 		if d := ws.Descriptor(); config.IsSSHRef(d.Ref) {
 			// Over ssh they are the remote's own to declare, and none is
@@ -1279,73 +1289,56 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			if err := leaveOffered(ctx, sp, where(d)); err != nil {
 				return nil, err
 			}
-		} else {
-			list, err := offeredServers(ctx, sp, "the workspace", PlacedOffered, where(d))
-			if err != nil {
-				return nil, err
-			}
-			for _, m := range list {
-				s.offered = append(s.offered, m.Name)
-			}
-			offered = append(offered, list...)
 		}
 	}
-	s.reserved = slices.Clone(s.offered)
-	if o.Executor != nil {
-		for _, u := range boxUnits(o.Executor.r.Box()) {
-			if !slices.Contains(s.offered, u) {
-				return nil, fmt.Errorf("the box host offers no server for unit %s; it is older than this dax, update it", u)
-			}
-			if !slices.Contains(s.reserved, u) {
-				s.reserved = append(s.reserved, u)
-			}
-		}
-	}
-	// The servers workspace's, beside them under the same rules: a name
-	// the workspace offers, or a box host's unit, is refused, since the
-	// two servers' tools would be one name and box.confine claims a
-	// unit's by its name.
-	besides, err := serversWorkspaces(o)
+	lists, beside, err := offeringsOf(ctx, o, ws)
 	if err != nil {
 		return nil, err
 	}
-	// Who offered each reserved name, for a collision's message.
-	by := map[string]string{}
-	for _, r := range s.reserved {
-		by[r] = "the workspace"
+	s.beside = beside
+	var units []string
+	if o.Executor != nil {
+		units = boxUnits(o.Executor.r.Box())
 	}
-	for _, b := range besides {
-		sp, err := checkServersWorkspace(b.ws, ws)
-		if err != nil {
+	for _, u := range units {
+		offers := slices.ContainsFunc(lists, func(l workspaceServers) bool {
+			return l.from == "" && slices.ContainsFunc(l.servers, func(m MCPServer) bool { return m.declared == u })
+		})
+		if !offers {
+			return nil, fmt.Errorf("the box host offers no server for unit %s; it is older than this dax, update it", u)
+		}
+	}
+	// The config's servers, which keep their names, and then the offered
+	// ones', decided before anything goes by one (offerednames.go).
+	_, starts := ws.(workspace.Starter)
+	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP)
+	var recorded map[offeredKey]string
+	if resume != "" && store != nil {
+		// A header that cannot be read fails the resume below, in the
+		// kit's words, unless there are offered servers to name by it.
+		recorded, err = resumedNames(ctx, store, resume)
+		if err != nil && slices.ContainsFunc(lists, func(l workspaceServers) bool { return len(l.servers) > 0 }) {
 			return nil, err
 		}
-		d := b.ws.Descriptor()
-		this := "the servers workspace " + where(d)
-		if b.name != config.ServersName || len(besides) > 1 {
-			this = "the servers workspace " + b.name + " (" + where(d) + ")"
-		}
-		for _, o := range s.beside {
-			if o.Workspace.Kind == d.Kind && o.Workspace.Ref == d.Ref {
-				return nil, fmt.Errorf("%s is the servers workspace %s too; name each once", this, o.Name)
+	}
+	if s.serverNames, err = nameOffered(servers, lists, recorded); err != nil {
+		return nil, err
+	}
+	var offered []MCPServer
+	for _, l := range lists {
+		for _, m := range l.servers {
+			s.reserved = append(s.reserved, m.Name)
+			if l.from == "" {
+				s.offered = append(s.offered, m.Name)
 			}
+			offered = append(offered, m)
 		}
-		list, err := offeredServers(ctx, sp, this, PlacedServersWorkspace, where(d))
-		if err != nil {
-			return nil, err
+	}
+	// A recorded name stays its server's, offered now or not.
+	for _, final := range slices.Sorted(maps.Values(recorded)) {
+		if !slices.Contains(s.reserved, final) {
+			s.reserved = append(s.reserved, final)
 		}
-		rec := ServersBeside{Name: b.name, Workspace: workspace.Descriptor{Kind: d.Kind, Ref: d.Ref, Root: d.Root}, Servers: []string{}}
-		for _, m := range list {
-			if i := slices.IndexFunc(s.reserved, func(r string) bool { return config.MCPNamesCollide(r, m.Name) }); i >= 0 {
-				return nil, fmt.Errorf("mcp %s: %s and %s both offer a server by that name; offer it from one", m.Name, by[s.reserved[i]], this)
-			}
-			rec.Servers = append(rec.Servers, m.Name)
-		}
-		for _, n := range rec.Servers {
-			s.reserved = append(s.reserved, n)
-			by[n] = this
-		}
-		s.beside = append(s.beside, rec)
-		offered = append(offered, list...)
 	}
 	if o.Policy != nil {
 		settings := *o.Policy
@@ -1361,7 +1354,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		// box.confine: the box's tools the policy takes as confined, and
 		// the rules that make that matter (confine.go).
-		confine, err := confineBox(o, a.set, &settings, a.matchers, a.aliases, s.offered)
+		confine, err := confineBox(o, a.set, &settings, a.matchers, a.aliases, sessionNames(s.serverNames))
 		if err != nil {
 			return nil, err
 		}
@@ -1421,25 +1414,15 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	kopts = append(kopts, agentkit.WithToolElicitor(agentpolicy.ByHuman, s.elicit))
 	// Set whether or not a server is configured, since /mcp may add one.
 	kopts = append(kopts, agentkit.WithMCPStderr(os.Stderr))
-	_, starts := ws.(workspace.Starter)
-	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP)
 	// Two servers whose tools would be named alike are refused: a rule
 	// for one's tools would be the other's (the --mcp flag's "cli"
-	// beside a configured "cli" among them).
+	// beside a configured "cli" among them). An offered server's name is
+	// never one of theirs (nameOffered).
 	for i, a := range servers {
 		for _, b := range servers[i+1:] {
 			if config.MCPNamesCollide(a.Name, b.Name) {
 				return nil, fmt.Errorf("mcp %s and %s: their tools would be named alike; rename one", a.Name, b.Name)
 			}
-		}
-	}
-	// A configured server whose tools would be named as a reserved one's
-	// (one the workspace offers, or a box host's unit) is refused: their
-	// tools' names would be one, and box.confine claims a unit's tools by
-	// their name.
-	for _, r := range s.reserved {
-		if slices.ContainsFunc(servers, func(m MCPServer) bool { return collidesWithOffered(m.Name, r) }) {
-			return nil, fmt.Errorf("mcp %s: a server your config names and one the workspace offers have the name; rename the server", r)
 		}
 	}
 	if err := checkEvents(servers); err != nil {
@@ -2584,7 +2567,7 @@ func offeredServers(ctx context.Context, sp workspace.ServerProvider, by string,
 		if slices.ContainsFunc(out, func(m MCPServer) bool { return m.Name == u.Name }) {
 			return nil, fmt.Errorf("%s offers two MCP servers called %s", by, u.Name)
 		}
-		out = append(out, MCPServer{Name: u.Name, Description: u.Description, offeredBy: sp, offeredAs: placed, offeredAt: at, offeredSecrets: u.Secrets})
+		out = append(out, MCPServer{Name: u.Name, declared: u.Name, Description: u.Description, offeredBy: sp, offeredAs: placed, offeredAt: at, offeredSecrets: u.Secrets})
 	}
 	return out, nil
 }
@@ -2708,7 +2691,7 @@ func (s *Session) mcpDialOf(m MCPServer) (mcpDial, MCPServerInfo, error) {
 	}
 	switch {
 	case m.offeredBy != nil:
-		return placed(m.offeredAs, m.offeredAt, mcpOffered(m.offeredBy, m.Name), nil)
+		return placed(m.offeredAs, m.offeredAt, mcpOffered(m.offeredBy, m.declared), nil)
 	case m.URL != "":
 		dial, err := s.mcpURL(context.Background(), m)
 		return placed(PlacedURL, urlPlace(m.URL), dial, err)

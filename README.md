@@ -1535,14 +1535,28 @@ connects each one it is granted (`servers`) beside its own, as
 `mcp__<name>__<tool>`, under your rules, restarted when it ends, its
 standard error among the session's warnings: the same server, with the
 same interface, as one your config names with a `command`. A name is 1
-to 32 lowercase letters, digits and inner hyphens, and no name of yours
-may be one the workspace offers. Your rules match an offered server by
-its name, whatever workspace offers it: an allow rule for
+to 32 lowercase letters, digits and inner hyphens (see
+[Names of offered servers](#names-of-offered-servers) for one that
+clashes). Your rules match an offered server by
+the name its tools have, whatever workspace offers it: an allow rule for
 `mcp__gh__*` covers the `gh` a served workspace or a hub's workspace
 offers, so allow an offered server's tools only for a workspace you
 trust to name its servers. An entry with a `url` or `"in":
 "host"` is refused: neither is the workspace's to run. The start line
 names each offered server and the variables it is given, never a value.
+
+#### Names of offered servers
+
+A server your config names keeps its name. An offered one whose name is
+taken, by one of yours or by a server offered before it (the session's
+workspace first, then the servers workspaces in the order of their
+names), is renamed `<name>-ws`, or `<name>-<servers workspace>`, and its
+tools are `mcp__<new name>__<tool>`, which your rules then match. If the
+new name is taken too, or is longer than 32, the session does not open,
+and the error names both servers. A session that renamed one records the
+names in its header and resumes with them, also when the clash is gone,
+so a tool does not move to another server. Resuming it with a server of
+your own under one of those names is refused.
 
 A server that holds a token names it in `secret_env`. A secret stays on
 the machine whose environment holds it: `dax workspace` gives the
@@ -1613,8 +1627,10 @@ project's config and `AGENTS.md` are not the session's.
   session's own workspace. It refuses one token for both connections,
   whatever their kinds: the servers workspace's host holds its token.
 - **Names.** A name it offers that your config gives, that the
-  session's workspace offers or that is a box host's unit is refused, as
-  between any two servers; `/mcp add` cannot take one either.
+  session's workspace offers or that is a box host's unit is renamed
+  `<name>-<servers workspace>` (see [Names of offered
+  servers](#names-of-offered-servers)); `/mcp add` cannot take an offered
+  server's name.
 - **Trust.** Like the servers the session's own workspace offers, its
   servers start without `--trust-mcp`: that trust is for servers a
   project's config names, and only your config and the flags name a
@@ -1655,9 +1671,9 @@ project's config and `AGENTS.md` are not the session's.
   A name is a DNS label, the one the record, `dax sessions list` and messages give
   it (`servers_workspace` goes by `servers` beside them). Each names its
   own `token_env` (a hub's `hub.token_env`): no default variable is
-  shared, and no two connections may hold one token or one variable. No
-  server name may be offered by two, no workspace given twice, and no
-  two hubs take one port. The header records them under
+  shared, and no two connections may hold one token or one variable. A
+  server name two of them offer is renamed for the second, no workspace
+  may be given twice, and no two hubs take one port. The header records them under
   `dax:servers_workspaces` as an object by name, and
   `servers_workspace` beside them keeps its own form under
   `dax:servers_workspace`, which a dax that knows only one reads; `dax sessions list` ends a line with `servers

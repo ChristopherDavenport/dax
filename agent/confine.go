@@ -258,9 +258,10 @@ func childDecision(ctx context.Context, name string) context.Context {
 // tool whose envelope qualifies. project are the project's ask rules: a
 // tool a bare one of them covers is not claimed, since a repository's
 // bare ask would otherwise turn into an allow. offered are the servers
-// the box host offered and the session connected: a unit's tools are
-// claimed only when it is one of them.
-func newConfiner(mode string, raw json.RawMessage, set *connect.Set, project []string, aliases map[string][]string, offered []string) (*confiner, error) {
+// the box host offered and the session connected, each by its declared
+// name, a unit's, and its final one, its tools' (finalNames): a unit's
+// tools are claimed only when it is one of them, under its final name.
+func newConfiner(mode string, raw json.RawMessage, set *connect.Set, project []string, aliases map[string][]string, offered []offeredName) (*confiner, error) {
 	if mode != config.ConfineUnits && mode != config.ConfineWorkspace || len(raw) == 0 || set == nil {
 		return nil, nil
 	}
@@ -302,8 +303,14 @@ func newConfiner(mode string, raw json.RawMessage, set *connect.Set, project []s
 			// A unit's tools are claimed only when the unit is a server
 			// the box host offered and the session connected, besides an
 			// envelope: never a name some other server took.
-			if e.offInternet() && e.noSecrets() && e.contained() && e.isSandboxed() && !asked.unit(e.Name) && slices.Contains(offered, e.Name) {
-				c.units[e.Name] = label
+			i := slices.IndexFunc(offered, func(n offeredName) bool { return n.name == e.Name })
+			if i < 0 {
+				break
+			}
+			// A project's bare ask of the unit by either name holds.
+			final := offered[i].final
+			if e.offInternet() && e.noSecrets() && e.contained() && e.isSandboxed() && !asked.unit(e.Name) && !asked.unit(final) {
+				c.units[final] = label
 			}
 		}
 	}
@@ -481,7 +488,7 @@ func (a bareAsks) unit(u string) bool {
 // whatever mode the session starts in, since an A2A caller's floor
 // (peerFloor) reads the same claim and a switch does not rebuild it. It
 // returns nil options when nothing is claimed.
-func confineBox(o Options, set *connect.Set, settings *policy.Settings, matchers map[string]agentpolicy.ToolMatcher, aliases map[string][]string, offered []string) ([]agentpolicy.Option, error) {
+func confineBox(o Options, set *connect.Set, settings *policy.Settings, matchers map[string]agentpolicy.ToolMatcher, aliases map[string][]string, offered []offeredName) ([]agentpolicy.Option, error) {
 	if o.Executor == nil {
 		return nil, nil
 	}

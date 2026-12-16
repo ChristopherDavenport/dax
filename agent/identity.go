@@ -230,12 +230,13 @@ type recordedProfile struct {
 // extras are the header members dax records of a new session: its
 // workspace, and the address of the executor its tools run through.
 func (s *Session) extras() map[string]json.RawMessage {
-	return extrasOf(s.opts, s.identity(), s.beside)
+	return extrasOf(s.opts, s.identity(), s.beside, s.serverNames)
 }
 
 // extrasOf are the header members of a session under o whose project
-// is d, with the servers workspaces beside it.
-func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside) map[string]json.RawMessage {
+// is d, with the servers workspaces beside it and the names of the offered
+// servers.
+func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside, names []offeredName) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
 	if ws, err := json.Marshal(recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root, Host: d.Host, Instance: d.Instance}); err == nil {
 		out[headerWorkspace] = ws
@@ -284,6 +285,9 @@ func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside) map[str
 	}
 	if named != nil {
 		out[headerServersNamed] = named
+	}
+	if raw := serverNamesRecord(names); raw != nil {
+		out[headerServerNames] = raw
 	}
 	return out
 }

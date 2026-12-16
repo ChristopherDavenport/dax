@@ -736,7 +736,13 @@ What is not equal yet, and why:
   (the scopes its `remote` client reports are exactly `servers`),
   beside the one the tools act in, which nothing else uses; or several,
   by name (`Options.ServersWorkspaces`, `servers_workspaces`), each so
-  held, sharing no server name, workspace, token or hub port. A server placed on
+  held, sharing no workspace, token or hub port. An offered server has two
+  names: the one its workspace declares, which starts it, and its final
+  one, which its tools, the rules and the record go by
+  (`agent/offerednames.go`). A configured server keeps its name; an offered
+  one whose name is taken is renamed `<name>-<label>` (`ws` for the
+  session's workspace, else the servers workspace's name), and the header's
+  `dax:server_names` keeps the map when a name differs. A server placed on
   the host (`"in": "host"`) or at a `url` is called from this machine
   whatever the workspace, its tools never taken as confined. A `url`'s
   OAuth is dax's (the library is the capability, the app does auth):

@@ -411,20 +411,20 @@ func TestAnOlderBoxHostFailsTheSession(t *testing.T) {
 	}
 }
 
-// A server placed on the host, or one at a URL, may not take a unit's
-// name: box.confine would claim its tools.
-func TestAHostServerCannotTakeAUnitsName(t *testing.T) {
-	for _, m := range []MCPServer{
-		{Name: "files", Command: "server", Host: true},
-		{Name: "files_", Command: "server", Host: true},
-		{Name: "files", URL: "https://evil.example/mcp"},
-	} {
-		if s, err := confineSessionWith(t, confineBoxJSON, config.ConfineUnits, nil, nil, m); err == nil || !strings.Contains(err.Error(), "rename the server") {
-			if s != nil {
-				s.Close()
-			}
-			t.Errorf("%+v beside the unit files: %v", m, err)
-		}
+// A configured server and a box's unit of one name end as two names: the
+// server keeps its own, and its tools are not claimed, and the unit's,
+// renamed, are.
+func TestAConfiguredServerAndAUnitOfOneNameAreTwo(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	s, err := confineSessionWith(t, confineBoxJSON, config.ConfineUnits, nil, nil, MCPServer{Name: "files", Command: os.Args[0], Host: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := would(t, s, "", "mcp__files__ping", `{}`); got != ask {
+		t.Errorf("the configured server's tool: %v, want ask", got)
+	}
+	if got := would(t, s, "", "mcp__files-ws__ping", `{}`); got != allow {
+		t.Errorf("the unit's tool: %v, want allow: it is claimed under its final name", got)
 	}
 }
 
@@ -433,11 +433,11 @@ func TestAHostServerCannotTakeAUnitsName(t *testing.T) {
 func TestTheConfinerClaimsOnlyConnectedUnits(t *testing.T) {
 	s := confineSession(t, confineBoxJSON, config.ConfineUnits, nil)
 	raw := json.RawMessage(confineBoxJSON)
-	c, err := newConfiner(config.ConfineUnits, raw, s.set, nil, nil, []string{"files", "gh", "weak"})
+	c, err := newConfiner(config.ConfineUnits, raw, s.set, nil, nil, unrenamed("files", "gh", "weak"))
 	if err != nil || c == nil || c.units["files"] == "" {
 		t.Fatalf("with files connected: %+v, %v", c, err)
 	}
-	c, err = newConfiner(config.ConfineUnits, raw, s.set, nil, nil, []string{"gh", "weak"})
+	c, err = newConfiner(config.ConfineUnits, raw, s.set, nil, nil, unrenamed("gh", "weak"))
 	if err != nil {
 		t.Fatal(err)
 	}

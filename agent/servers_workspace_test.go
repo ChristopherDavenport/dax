@@ -106,8 +106,7 @@ func TestAServersWorkspaceBesideTheSessions(t *testing.T) {
 // is the point of it: with exec the session reads a running server's
 // environment, with write it changes the server, with read it reads
 // what the server keeps. So are one that offers
-// no servers, one that is the session's own workspace, and one offering
-// a name the session's workspace offers or the user's config names.
+// no servers and one that is the session's own workspace.
 func TestAServersWorkspaceIsRefused(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	offered := func(t *testing.T, scopes ...remote.Scope) remote.Workspace {
@@ -140,14 +139,6 @@ func TestAServersWorkspaceIsRefused(t *testing.T) {
 			ws := offered(t, remote.ScopeServers)
 			o.Workspace, o.ServersWorkspace = ws, ws
 		}, "is the session's workspace"},
-		{"a name the workspace offers", func(t *testing.T, o *Options) {
-			o.Workspace = offered(t, remote.ScopeServers)
-			o.ServersWorkspace = offered(t, remote.ScopeServers)
-		}, "mcp p: the workspace and the servers workspace remote"},
-		{"a name the config gives", func(t *testing.T, o *Options) {
-			o.ServersWorkspace = offered(t, remote.ScopeServers)
-			o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true}}
-		}, "mcp p: a server your config names and one the workspace offers have the name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := options(t, &scripted{})
@@ -379,8 +370,8 @@ func serversFileNamed(t *testing.T, name string) string {
 
 // #123: two servers workspaces by name connect beside the session's
 // own, each its servers under its name in the header, which reads back
-// in name order; a server name both offer, one workspace given twice
-// and a name that is no DNS label are refused.
+// in name order; a server name both offer is renamed for one, and one
+// workspace given twice and a name that is no DNS label are refused.
 func TestSeveralServersWorkspaces(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	offered := func(t *testing.T, name string) remote.Workspace {
@@ -447,18 +438,28 @@ func TestSeveralServersWorkspaces(t *testing.T) {
 		t.Errorf("the single form reads %+v", l)
 	}
 
+	// A name two of them offer is the first's, by the workspaces' names,
+	// and renamed after its own for the second.
+	o3 := options(t, &scripted{})
+	o3.ServersWorkspaces = map[string]workspace.Workspace{"a": offered(t, "p"), "b": offered(t, "p")}
+	s3, err := New(t.Context(), o3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var both []string
+	for _, m := range s3.Info().MCP {
+		both = append(both, m.Name)
+	}
+	s3.Close()
+	if !slices.Equal(both, []string{"p", "p-b"}) {
+		t.Errorf("two workspaces offering p give %v, want p and p-b", both)
+	}
+
 	for _, tc := range []struct {
 		name string
 		set  func(t *testing.T, o *Options)
 		want string
 	}{
-		{"a server both offer", func(t *testing.T, o *Options) {
-			o.ServersWorkspaces = map[string]workspace.Workspace{"a": offered(t, "p"), "b": offered(t, "p")}
-		}, "mcp p: the servers workspace a (remote"},
-		{"a server servers_workspace offers too", func(t *testing.T, o *Options) {
-			o.ServersWorkspace = offered(t, "p")
-			o.ServersWorkspaces = map[string]workspace.Workspace{"b": offered(t, "p")}
-		}, "both offer a server by that name"},
 		{"one workspace twice", func(t *testing.T, o *Options) {
 			w := offered(t, "p")
 			o.ServersWorkspaces = map[string]workspace.Workspace{"a": w, "b": w}

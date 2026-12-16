@@ -152,8 +152,9 @@ func TestAHostServerRunsHereBesideAnExecutor(t *testing.T) {
 }
 
 // The servers a workspace offers of its own are connected with the
-// session, named after themselves, and a configured server with one's
-// name is refused, at open and on /mcp add.
+// session, named after themselves. A configured server with one's name
+// keeps it and the offered one is renamed, and /mcp add takes no offered
+// server's name.
 func TestTheWorkspacesOwnServers(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -183,11 +184,13 @@ func TestTheWorkspacesOwnServers(t *testing.T) {
 	o2 := options(t, &scripted{})
 	o2.Dir, o2.Workspace = "", ws
 	o2.MCP = []MCPServer{{Name: "offered", Command: os.Args[0]}}
-	if s2, err := New(ctx, o2); err == nil || !strings.Contains(err.Error(), "rename the server") {
-		if s2 != nil {
-			s2.Close()
-		}
-		t.Errorf("a configured server with an offered one's name: %v", err)
+	s2, err := New(ctx, o2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if d, _ := parseWhere(t, leak(t, s2, "mcp__offered-ws__where")); !inDir(d, dir) {
+		t.Errorf("the renamed server ran in %s, want the workspace's %s", d, dir)
 	}
 }
 
