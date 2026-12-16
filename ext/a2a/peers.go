@@ -552,6 +552,12 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg
 	// the question names the peer and the call. So no ToolElicitor.
 	main := kit.Config()
 	cfg.ToolRecorder, cfg.ToolElicitor, cfg.RedeliverLate = main.ToolRecorder, nil, nil
+	if !c.bare {
+		// A question a call of the peer's puts up (a peer_send of its own,
+		// which relays the questions of the peers it created) goes to the
+		// call that sent it its message (peers_loops.go, asking).
+		cfg.ToolElicitor = c.asking
+	}
 	// Step four: the peer has tasks of its own, as the session's agent
 	// has them (a served dax's conversations run under the session's
 	// configuration, which carries both): a call of the peer's may leave

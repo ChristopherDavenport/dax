@@ -26,6 +26,7 @@ import (
 
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/session"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
@@ -57,6 +58,12 @@ type hub struct {
 	ending
 
 	remotes []remotePeer
+
+	// origins are the contexts of the calls that last sent to each
+	// created peer's conversation, by the owner its runs carry
+	// (startedBy): where a question a peer's own call asks is put.
+	originMu sync.Mutex
+	origins  map[string]context.Context
 
 	setsMu sync.Mutex
 	sets   map[string]*peerSet
@@ -260,26 +267,62 @@ func (v valuesOf) Value(key any) any {
 
 // startedBy notes the context of the call that sends to the
 // conversation label, without its cancellation, for the run the message
-// starts (originOf): the main loop's runs need none.
+// starts (originOf) and for the questions the peer's calls put up
+// (asking).
 func (p *peer) startedBy(ctx context.Context, label string) {
-	if p.c.key == "" || p.choose == nil {
+	if p.choose == nil || p.outlives {
 		return
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.origin == nil {
-		p.origin = map[string]context.Context{}
+	o := context.WithoutCancel(ctx)
+	p.c.originMu.Lock()
+	if p.c.origins == nil {
+		p.c.origins = map[string]context.Context{}
 	}
-	p.origin[SpawnID(p.name, label)] = context.WithoutCancel(ctx)
+	p.c.origins[p.c.ownerOf(SpawnID(p.name, label))] = o
+	p.c.originMu.Unlock()
 }
 
 // originOf is req with the values of the call that last sent to the
 // conversation contextID, if the peer is a nested loop's.
 func (p *peer) originOf(req context.Context, contextID string) context.Context {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if o := p.origin[contextID]; o != nil {
+	if p.c.key == "" {
+		return req
+	}
+	if o := p.c.originCtx(p.c.ownerOf(contextID)); o != nil {
 		return valuesOf{Context: req, from: o}
 	}
 	return req
+}
+
+// originCtx is the context of the call that last sent to the
+// conversation whose runs carry owner, or nil.
+func (h *hub) originCtx(owner string) context.Context {
+	h.originMu.Lock()
+	defer h.originMu.Unlock()
+	return h.origins[owner]
+}
+
+// asking is the elicitor of a created peer's runs: a question a call
+// of the peer's puts up (a peer's own peer_send, relaying what a peer of
+// its asks of the person) goes to the elicitor of the call that sent the
+// message the run answers, and so up through each level to the person.
+// The question keeps the call it is about (agentturn.AskedCall), which
+// names the peer that asks.
+func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.Answer, error) {
+	origin := h.originCtx(extension.OwnerFrom(ctx))
+	if origin == nil {
+		return agenttool.Answer{Action: agenttool.ActionCancel}, errors.New("no call is waiting for this peer's question")
+	}
+	elicit, ok := agenttool.ElicitorFrom(origin)
+	if !ok {
+		return agenttool.Answer{Action: agenttool.ActionCancel}, errors.New("nobody can be asked: the call that sent the message has no one to put a question to")
+	}
+	if asked, ok := agentturn.AskedCallFrom(ctx); ok {
+		origin = agentturn.ContextWithAskedCall(origin, asked)
+	}
+	octx, cancel := context.WithCancel(origin)
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	return elicit(octx, q)
 }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -18,14 +19,17 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
+	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/plan"
 	"github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/ext/toolsearch"
+	"github.com/ChristopherDavenport/dax/extension"
 )
 
 // roleMark finds the role a request's instructions name: ROLE-<name>.
@@ -559,4 +563,173 @@ func TestAPeerHandsOnOnlyWhatItHoldsAndTheDefaultHoldsNoPeerTool(t *testing.T) {
 func newSessionFor(t *testing.T, model *nestScript) *agent.Session {
 	t.Helper()
 	return newSession(t, model, agentsession.NewMemoryStore())
+}
+
+// A call of a nested peer is decided by the session's policy, and a
+// question it asks is put to the person through each level, naming the
+// peer that asks: allowed, it runs; declined, it does not, and the nested
+// peer reads the refusal; "yes, always" is the grant of the call that
+// asked, so its second asks nothing.
+func TestANestedPeersAskedCallReachesThePersonNamingThePeer(t *testing.T) {
+	for _, how := range []string{"allowed", "declined", "always"} {
+		t.Run(how, func(t *testing.T) {
+			model := &nestScript{calls: map[string][][2]string{
+				"main": {
+					{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","bash"]}`},
+					{daxa2a.SendTool, sendTo("ay", "go")},
+				},
+				"A": {
+					{daxa2a.CreateTool, `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["bash"]}`},
+					{daxa2a.SendTool, sendTo("bee", "make x")},
+				},
+				"B": {{"bash", `{"command":"touch x"}`}, {"bash", `{"command":"touch x"}`}},
+			}, answers: map[string]func([]string) string{
+				"B": func(outs []string) string { return "B read: " + strings.Join(outs, " || ") },
+			}}
+			dir := t.TempDir()
+			sess := newSessionIn(t, model, agentsession.NewMemoryStore(), dir)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			var mu sync.Mutex
+			var asked []agentturn.Question
+			end, err := agent.Drive(ctx, sess, agent.Rules{
+				Permit: func(call *openresponses.FunctionCall, reason string) agent.PermitAnswer {
+					t.Logf("permit asked of the main agent's own call %s: %q", call.Name, reason)
+					return agent.PermitAnswer{}
+				},
+				Reply: func(q agentturn.Question) agenttool.Answer {
+					mu.Lock()
+					asked = append(asked, q)
+					mu.Unlock()
+					t.Logf("QUESTION: %q call=%+v", q.Elicitation.Message, q.Call)
+					switch how {
+					case "declined":
+						return agenttool.Answer{Action: agenttool.ActionDecline, Note: "not now"}
+					case "always":
+						if o := sess.QuestionOffer(ctx, q); o.Rule != "" {
+							if err := sess.GrantQuestion(ctx, q, o.Rule); err != nil {
+								t.Errorf("granting %s: %v", o.Rule, err)
+							}
+						} else {
+							t.Errorf("no grant is offered with the question %q", q.Elicitation.Message)
+						}
+					}
+					return agenttool.Answer{Action: agenttool.ActionAccept}
+				},
+			}, openresponses.UserText("go"))
+			if err != nil || end.Reason != agentturn.ReasonDone {
+				t.Fatalf("the run: %+v, %v", end, err)
+			}
+			out := outputs(end)
+			t.Logf("outputs: %q", out)
+			mu.Lock()
+			defer mu.Unlock()
+			// B makes two calls of one command: each is asked about, unless
+			// the person's "yes, always" granted the first.
+			want := 2
+			if how == "always" {
+				want = 1
+			}
+			if len(asked) != want {
+				t.Errorf("the person was asked %d questions, want %d", len(asked), want)
+			}
+			for _, q := range asked {
+				if q.Call == nil || q.Call.Name != "bash" || !strings.Contains(q.Elicitation.Message, "bee") {
+					t.Errorf("the question = %q (call %+v), want one about bee's bash call", q.Elicitation.Message, q.Call)
+				}
+			}
+			_, statErr := os.Stat(filepath.Join(dir, "x"))
+			if how == "declined" {
+				if statErr == nil {
+					t.Errorf("the declined command ran")
+				}
+				if !strings.Contains(out[1], "not now") {
+					t.Errorf("the outputs %q do not carry the refusal to the nested peer", out)
+				}
+			} else if statErr != nil {
+				t.Errorf("the allowed command did not run: %v", statErr)
+			}
+		})
+	}
+}
+
+// nestedPolicySession is a session over model with the user's rules
+// allow and a configured peer, staging, at up.
+func nestedPolicySession(t *testing.T, model *nestScript, up *remote, allow []string) *agent.Session {
+	t.Helper()
+	opts := daxa2a.Options{Subagent: scriptedSub, CardTimeout: 2 * time.Second}
+	if up != nil {
+		opts.Remotes = []daxa2a.Remote{{Name: "staging", URL: up.URL}}
+	}
+	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+	o.Policy.User.Allow = append(o.Policy.User.Allow, allow...)
+	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(opts)}
+	sess, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	return sess
+}
+
+// The rules of the session decide a nested peer's calls as the main
+// agent's: a message to a configured peer asks the person unless
+// peer(<name>) allows it, and a created peer on a model outside the
+// session's asks unless peer_model(<glob>) allows it.
+func TestARuleOfThePersonDecidesANestedPeersCalls(t *testing.T) {
+	up := serve(t, echoing{})
+	for _, tc := range []struct {
+		name   string
+		allow  []string
+		call   [2]string
+		asked  int
+		reason string
+		output string
+	}{
+		{"a configured peer asks", nil, [2]string{daxa2a.SendTool, `{"peer":"staging","input":"hi"}`}, 1, "approval required by peer", ""},
+		{"peer(name) allows it", []string{"peer(staging)"}, [2]string{daxa2a.SendTool, `{"peer":"staging","input":"hi"}`}, 0, "", "echo: hi"},
+		{"a model outside the session's asks", nil, [2]string{daxa2a.CreateTool, `{"name":"far","description":"d","model":"other-model"}`}, 1, "approval required by peer_model", ""},
+		{"peer_model(glob) allows it", []string{"peer_model(other-*)"}, [2]string{daxa2a.CreateTool, `{"name":"far","description":"d","model":"other-model"}`}, 0, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := &nestScript{calls: map[string][][2]string{
+				"main": {
+					{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","peers"]}`},
+					{daxa2a.SendTool, sendTo("ay", "go")},
+				},
+				"A": {tc.call},
+			}}
+			sess := nestedPolicySession(t, model, up, tc.allow)
+			var mu sync.Mutex
+			var asked []string
+			end, err := agent.Drive(t.Context(), sess, agent.Rules{
+				Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
+					t.Logf("asked of the main agent's own call %s: %s", c.Name, reason)
+					return agent.PermitAnswer{}
+				},
+				Reply: func(q agentturn.Question) agenttool.Answer {
+					mu.Lock()
+					asked = append(asked, q.Elicitation.Message)
+					mu.Unlock()
+					return agenttool.Answer{Action: agenttool.ActionDecline, Note: "no"}
+				},
+			}, openresponses.UserText("go"))
+			if err != nil || end.Reason != agentturn.ReasonDone {
+				t.Fatalf("the run: %+v, %v", end, err)
+			}
+			out := outputs(end)
+			t.Logf("outputs: %q; asked %q", out, asked)
+			mu.Lock()
+			defer mu.Unlock()
+			if len(asked) != tc.asked {
+				t.Fatalf("the person was asked %d questions %q, want %d", len(asked), asked, tc.asked)
+			}
+			if tc.asked > 0 && (!strings.Contains(asked[0], tc.reason) || !strings.Contains(asked[0], "ay")) {
+				t.Errorf("the question %q lacks %q or the peer that asks", asked[0], tc.reason)
+			}
+			if tc.output != "" && !strings.Contains(out[len(out)-1], tc.output) {
+				t.Errorf("the last output %q lacks %q", out[len(out)-1], tc.output)
+			}
+		})
+	}
 }
