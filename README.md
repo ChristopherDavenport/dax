@@ -1587,6 +1587,8 @@ itself, yours takes it and the offered one is renamed.
 A grant you gave for the session comes back on a resume only while the
 server's name still means the server it did: where the name is now another
 one's, the grant is left out, one line says which, and you are asked again.
+An A2A caller's conversation likewise goes on without a tool it had loaded
+under such a name, until it loads it again.
 A session recorded before dax kept the names has its grants for offered
 servers left out once, and the tools it had loaded from them are not
 loaded again by the resume: one line says the record does not say which
