@@ -42,27 +42,6 @@ const (
 // value, and no unit of that set with a secret is ever started.
 const unresolved = "unresolved"
 
-// MountingUnits are the names of the MCP units of the session's profile, as h
-// resolves r, that mount files: the project or a state directory. A unit
-// beside a place has no mount, so a profile with one runs on the box host.
-func MountingUnits(h boxconfig.HostConfig, r boxconfig.Request) ([]string, error) {
-	res, err := h.Resolve(r)
-	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
-	}
-	return mounting(res.Units), nil
-}
-
-func mounting(units []boxconfig.Settings) []string {
-	var out []string
-	for _, u := range units {
-		if u.Files != (boxconfig.Files{}) {
-			out = append(out, u.Unit)
-		}
-	}
-	return out
-}
-
 // mapUnit is the unit that runs s, a resolved unit of the box host config,
 // from image with the secret values: its command and description, its
 // runtime, its limits and its internet. It mounts nothing, so a unit with

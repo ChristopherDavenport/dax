@@ -1,8 +1,6 @@
 package dax
 
-// This file is --box and `dax box`: a session's box, made by a box host
-// (`dax box serve`, on this machine) whose relay is the session's
-// executor; and the box host itself.
+// This file is the old box host's half of `dax box`: nothing in dax starts it.
 
 import (
 	"bytes"
@@ -27,23 +25,14 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
 
-// boxConfineOf is the session's box.confine, ConfineOff without a box:
-// a plain executor's tools are never taken as confined.
-func boxConfineOf(b *config.BoxSettings) string {
-	if b == nil {
-		return config.ConfineOff
-	}
-	return b.Confine
-}
-
 // projectBox is the box of the project in dir, by name and directory
 // alone, without running docker.
 func projectBox(dir string) (box.Box, error) {
-	pd, err := box.ProjectDir(dir)
+	name, pd, err := projectPlace(dir)
 	if err != nil {
-		return box.Box{}, fmt.Errorf("box: %w", err)
+		return box.Box{}, err
 	}
-	return box.Box{Name: box.NameFor(pd), Dir: pd}, nil
+	return box.Box{Name: name, Dir: pd}, nil
 }
 
 // boxLauncher is the command that starts s's box host for the project
@@ -62,14 +51,6 @@ func boxLauncher(s config.BoxSettings, dir string) (argv []string, request json.
 		return nil, nil, err
 	}
 	return argv, request, nil
-}
-
-// olderBoxLauncher is boxLauncher's command as a dax before the GNU
-// command line spelled it, one dash a flag (`box serve -project DIR`).
-// A session such a dax ran in the box was reached by it, so its
-// address is the one dax sessions list also looks under for the box.
-func olderBoxLauncher(s config.BoxSettings, dir string) ([]string, error) {
-	return boxHostCommand(s, dir, "-")
 }
 
 // boxHostCommand is boxLauncher's command with dash before each of box
@@ -174,46 +155,6 @@ func unitSpec(b box.Box, r box.Resolved, u box.Settings) (box.Spec, error) {
 		spec.Guard, spec.GuardState, spec.GuardMounts = true, b.Guard, b.GuardMounts
 	}
 	return spec, nil
-}
-
-// loadHostConfig is the box host config at path, or at its default
-// place when path is empty.
-func loadHostConfig(path string) (box.HostConfig, error) {
-	return hostConfigAt(path, box.LoadHostConfig)
-}
-
-// lookHostConfig is loadHostConfig for a command that only looks
-// (box.ReadHostConfig).
-func lookHostConfig(path string) (box.HostConfig, error) {
-	return hostConfigAt(path, box.ReadHostConfig)
-}
-
-func hostConfigAt(path string, load func(string, bool) (box.HostConfig, error)) (box.HostConfig, error) {
-	if path != "" {
-		return load(path, true)
-	}
-	def, err := box.HostConfigPath()
-	if err != nil {
-		return box.HostConfig{}, err
-	}
-	return load(def, false)
-}
-
-// loadProjectHostConfig is loadHostConfig for a box over the project of dir,
-// which the config may not lie in (box.HostConfig.CheckOutside).
-func loadProjectHostConfig(path, dir string) (box.HostConfig, error) {
-	h, err := loadHostConfig(path)
-	if err != nil {
-		return box.HostConfig{}, err
-	}
-	project, err := box.ProjectDir(dir)
-	if err != nil {
-		return box.HostConfig{}, fmt.Errorf("box: %w", err)
-	}
-	if err := h.CheckOutside(project); err != nil {
-		return box.HostConfig{}, err
-	}
-	return h, nil
 }
 
 // boxDeps are what dax box acts through: docker (client), the box host

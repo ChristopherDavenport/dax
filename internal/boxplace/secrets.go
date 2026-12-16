@@ -36,7 +36,7 @@ func (s SecretResolver) Resolve(ctx context.Context, ref string) (string, error)
 		}
 		v, ok := lookup(rest)
 		if !ok || v == "" {
-			return "", errors.New("not set where the box host runs; for a local box host name it in executor.pass_env")
+			return "", errors.New("not set, or a credential dax does not pass on; name it in executor.pass_env")
 		}
 		return v, nil
 	case "command":

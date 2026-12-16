@@ -74,7 +74,8 @@ type Options struct {
 // Plan resolves o into the maker's options and the place's request. It
 // refuses what a place cannot be: an MCP unit that mounts files, and a
 // workspace unit with secrets, a command or a state directory. The other MCP
-// units run beside the place (NewServer).
+// units run beside the place (NewServer). The error names the unit, the
+// field and what to do instead.
 func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error) {
 	if !filepath.IsAbs(o.Location) || filepath.Clean(o.Location) != o.Location {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: location %q is not an absolute, clean path", o.Location)
@@ -86,11 +87,11 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 	if err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
 	}
-	if files := mounting(r.Units); len(files) > 0 {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: profile %q: the MCP units %s mount files, which a unit beside a place cannot; they run on the box host", r.Profile, strings.Join(files, ", "))
+	if err := refuseMounts(r.Profile, r.Units); err != nil {
+		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
 	}
 	w := r.Workspace
-	if err := checkWorkspace(w); err != nil {
+	if err := checkWorkspace(r.Profile, w); err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
 	}
 	sidecar := &container.ProxySidecar{Binary: o.Dax, Args: []string{Word, "box", "egress"}}
@@ -141,22 +142,40 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 	return opts, req, nil
 }
 
+// refuseMounts refuses MCP units that mount files: a unit beside a place
+// mounts nothing.
+func refuseMounts(profile string, units []boxconfig.Settings) error {
+	var fields []string
+	for _, u := range units {
+		if u.Files != (boxconfig.Files{}) {
+			fields = append(fields, fmt.Sprintf("units.%s.files (%s)", u.Unit, u.Files))
+		}
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	return fmt.Errorf(`box: profile %q: %s: a unit mounts nothing now; remove "files" from the unit and give its work to the place's own tools, or run its server as a user server on this machine (mcp_servers in your config) and take the unit out of the profile`, profile, strings.Join(fields, ", "))
+}
+
 // checkWorkspace refuses a workspace unit the place maker cannot make. A
 // workspace unit always mounts the project read-write, so only a state
 // directory, which a place has none of, and any other project mount are refused.
 // A build is no refusal: Resolve gives its tag as the image, and Open makes it.
-func checkWorkspace(w boxconfig.Settings) error {
+func checkWorkspace(profile string, w boxconfig.Settings) error {
+	refuse := func(field, why string) error {
+		return fmt.Errorf("box: profile %q: units.%s.%s: %s", profile, w.Unit, field, why)
+	}
 	switch {
 	case w.Image == "":
-		return fmt.Errorf("box: the workspace unit has no image")
+		return refuse("image", `the workspace unit has no image; give it "image" or "build"`)
 	case len(w.Secrets) > 0:
-		return fmt.Errorf("box: the workspace unit's secrets: a place is given none")
+		return refuse("secrets", "a place is given no secrets; move them to an MCP unit of the profile, or to a user server on this machine")
 	case len(w.Command) > 0:
-		return fmt.Errorf("box: the workspace unit's command: a workspace unit runs dax's own tools, not a command")
+		return refuse("command", `a workspace unit runs dax's own tools; remove "command", and give the server an MCP unit of its own`)
 	case w.Files.State != "":
-		return fmt.Errorf("box: the workspace unit's files.state: a place has no state directory")
+		return refuse("files.state", `a place has no state directory; remove "state" from the unit's files and keep what must last in the project`)
 	case w.Files.Project != "" && w.Files.Project != boxconfig.FilesRW:
-		return fmt.Errorf("box: the workspace unit's files.project %q: a place mounts the project read-write", w.Files.Project)
+		return refuse(fmt.Sprintf("files.project %q", w.Files.Project), `a place mounts the project read-write; remove "files" from the unit`)
 	}
 	return nil
 }

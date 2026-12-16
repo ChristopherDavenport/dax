@@ -134,7 +134,7 @@ func TestEnsureUnit(t *testing.T) {
 				return map[string][]answer{"ps unit": {{}}}
 			},
 			verbs: []string{"ps unit"},
-			err:   "unit gh: secret GITHUB_TOKEN: env:GH_TEST_TOKEN: not set where the box host runs; for a local box host name it in executor.pass_env",
+			err:   "unit gh: secret GITHUB_TOKEN: env:GH_TEST_TOKEN: not set, or a credential dax does not pass on; name it in executor.pass_env",
 		},
 		{
 			name: "built: the image made first",

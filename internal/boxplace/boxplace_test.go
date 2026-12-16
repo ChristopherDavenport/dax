@@ -243,17 +243,17 @@ func TestPlan(t *testing.T) {
 				Units:    map[string]boxconfig.Unit{"workspace": {}, "rag": {Image: "node:24", Command: []string{"rag"}, Files: &boxconfig.Files{Project: boxconfig.FilesRO}}},
 				Profiles: map[string]boxconfig.Profile{"default": {Workspace: "workspace", MCP: []string{"rag"}}},
 			},
-			err: "the MCP units rag mount files",
+			err: "units.rag.files (project ro): a unit mounts nothing now",
 		},
 		{
 			name: "a unit's secrets are refused",
 			host: withWorkspace(boxconfig.Unit{Kind: boxconfig.KindWorkspace, Secrets: map[string]string{"T": "env:T"}}),
-			err:  "the workspace unit's secrets",
+			err:  "units.workspace.secrets: a place is given no secrets",
 		},
 		{
 			name: "a unit's command is refused",
 			host: withWorkspace(boxconfig.Unit{Kind: boxconfig.KindWorkspace, Command: []string{"x"}}),
-			err:  "the workspace unit's command",
+			err:  "units.workspace.command: a workspace unit runs",
 		},
 		{
 			name: "a unit's build is planned: its tag is the image",
@@ -268,12 +268,12 @@ func TestPlan(t *testing.T) {
 		{
 			name: "a unit's state directory is refused",
 			host: withWorkspace(boxconfig.Unit{Files: &boxconfig.Files{Project: boxconfig.FilesRW, State: boxconfig.FilesRW}}),
-			err:  "the workspace unit's files.state",
+			err:  "units.workspace.files.state: a place has no state directory",
 		},
 		{
 			name: "a unit's project read-only is refused",
 			host: withWorkspace(boxconfig.Unit{Files: &boxconfig.Files{Project: boxconfig.FilesRO}}),
-			err:  "the workspace unit's files.project",
+			err:  "units.workspace.files.project \"ro\": a place mounts",
 		},
 		{
 			name: "no such profile",
@@ -319,49 +319,6 @@ func TestPlan(t *testing.T) {
 				t.Fatalf("Plan: %v", err)
 			}
 			tc.check(t, opts, req)
-		})
-	}
-}
-
-func TestMountingUnits(t *testing.T) {
-	mcp := func(f *boxconfig.Files) boxconfig.Unit {
-		return boxconfig.Unit{Image: "node:24", Command: []string{"x"}, Files: f}
-	}
-	h := boxconfig.HostConfig{
-		Units: map[string]boxconfig.Unit{
-			"workspace": {}, "gh": mcp(nil), "none": mcp(&boxconfig.Files{}),
-			"rag": mcp(&boxconfig.Files{Project: boxconfig.FilesRO}), "db": mcp(&boxconfig.Files{State: boxconfig.FilesRW}),
-		},
-		Profiles: map[string]boxconfig.Profile{
-			"default": {Workspace: "workspace", MCP: []string{"gh", "rag", "db", "none"}},
-			"plain":   {Workspace: "workspace"},
-		},
-	}
-	for _, tc := range []struct {
-		name string
-		r    boxconfig.Request
-		want []string
-		err  string
-	}{
-		{name: "a project or a state directory is a mount", want: []string{"rag", "db"}},
-		{name: "a unit that mounts nothing", r: boxconfig.Request{MCP: []string{"gh", "none"}}},
-		{name: "a profile with no units", r: boxconfig.Request{Profile: "plain"}},
-		{name: "no such profile", r: boxconfig.Request{Profile: "big"}, err: `profile "big"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := MountingUnits(h, tc.r)
-			if tc.err != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.err) {
-					t.Fatalf("MountingUnits error = %v, want one naming %q", err, tc.err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("MountingUnits = %v, want %v", got, tc.want)
-			}
 		})
 	}
 }
