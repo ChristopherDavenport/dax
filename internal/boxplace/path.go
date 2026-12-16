@@ -5,6 +5,7 @@ package boxplace
 
 import (
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,10 +29,13 @@ func OSEnvironment() Environment {
 // LeaveProjects takes out of env what would have this process, or a program it
 // starts, run something of projects, the directories a box may write: the PATH
 // entries CleanPath drops, DOCKER_CONFIG when its way passes one (docker runs
-// its plugins from it), and each LD_* and DYLD_* variable that names one or
-// the working directory. dir is that directory, where a relative DOCKER_CONFIG
-// leads. A PATH with nothing left is systemPath. Every other variable is kept.
-// It returns the line that says what was left out, "" when nothing was.
+// its plugins from it), from each of the loader's search paths (searchPath) the
+// entries that are empty, relative or a project's, and each other LD_* and
+// DYLD_* variable that names a project or a relative path. dir is the working
+// directory, where a relative DOCKER_CONFIG leads. A PATH with nothing left is
+// systemPath, and a search path with nothing left is unset. Every other
+// variable is kept. It returns the line that says what was left out, "" when
+// nothing was.
 //
 // A project that is / or holds the home directory is not one: no box is made
 // over it, and most of the PATH is in it.
@@ -66,11 +70,7 @@ func LeaveProjects(env Environment, dir string, projects ...string) (string, err
 			return "", err
 		}
 		if len(left) > 0 {
-			quoted := make([]string, len(left))
-			for i, entry := range left {
-				quoted[i] = strconv.Quote(entry)
-			}
-			said = append(said, "left out of PATH "+strings.Join(quoted, ", "))
+			said = append(said, "left out of PATH "+quoted(left))
 		}
 		if none {
 			said = append(said, "nothing is left of PATH, so it is "+systemPath)
@@ -78,7 +78,8 @@ func LeaveProjects(env Environment, dir string, projects ...string) (string, err
 	}
 
 	var unset []string
-	for name, value := range vars {
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		value := vars[name]
 		var leads bool
 		switch {
 		case name == "DOCKER_CONFIG" && value != "":
@@ -88,14 +89,33 @@ func LeaveProjects(env Environment, dir string, projects ...string) (string, err
 				at = dir + string(filepath.Separator) + at
 			}
 			leads = passes(at, of)
-		case strings.HasPrefix(name, "LD_"), strings.HasPrefix(name, "DYLD_"):
-			leads = loadsHere(name, value) || namesDir(value, of)
+		case !strings.HasPrefix(name, "LD_") && !strings.HasPrefix(name, "DYLD_"):
+		case searchPath(name):
+			if value == "" {
+				continue
+			}
+			entries := strings.Split(strings.ReplaceAll(value, ";", ":"), ":")
+			kept, left := keepOut(entries, of)
+			switch {
+			case len(left) == 0:
+			case len(kept) == 0:
+				leads = true
+			default:
+				if err := env.Setenv(name, strings.Join(kept, ":")); err != nil {
+					return "", err
+				}
+				said = append(said, "left out of "+name+" "+quoted(left))
+			}
+		case name == "LD_RUN_PATH" || name == "LD_DEBUG_OUTPUT":
+			// A linker's list and a log's name: nothing is loaded by them.
+			leads = namesDir(value, of)
+		default:
+			leads = loadsHere(value) || namesDir(value, of)
 		}
 		if leads {
 			unset = append(unset, name)
 		}
 	}
-	slices.Sort(unset)
 	for _, name := range unset {
 		if err := env.Unsetenv(name); err != nil {
 			return "", err
@@ -114,18 +134,25 @@ func LeaveProjects(env Environment, dir string, projects ...string) (string, err
 // systemPath is the PATH in place of one with nothing left.
 const systemPath = "/usr/bin:/bin"
 
-// loadsHere reports whether the loader's variable name, at value, has it load
-// from the working directory: a relative path, or in a search path an entry
-// that is empty or a bare name. A bare name elsewhere (LD_PRELOAD=x.so) is
-// looked up in the search path.
-func loadsHere(name, value string) bool {
-	if value == "" {
-		return false
+// quoted is entries as the line says them.
+func quoted(entries []string) string {
+	out := make([]string, len(entries))
+	for i, entry := range entries {
+		out[i] = strconv.Quote(entry)
 	}
-	if strings.HasSuffix(name, "_PATH") {
-		entries := strings.Split(strings.ReplaceAll(value, ";", ":"), ":")
-		return slices.ContainsFunc(entries, func(e string) bool { return !filepath.IsAbs(e) })
-	}
+	return strings.Join(out, ", ")
+}
+
+// searchPath reports whether the loader's variable name lists directories it
+// looks for libraries in. LD_RUN_PATH is a linker's.
+func searchPath(name string) bool {
+	return strings.HasSuffix(name, "_PATH") && name != "LD_RUN_PATH"
+}
+
+// loadsHere reports whether value, of a loader's variable that is no search
+// path, has it load a relative path, which leads to the working directory. A
+// bare name (LD_PRELOAD=x.so) is looked up in the search path.
+func loadsHere(value string) bool {
 	return slices.ContainsFunc(strings.FieldsFunc(value, func(r rune) bool { return r == ':' || r == ' ' }), func(e string) bool {
 		return strings.Contains(e, "/") && !filepath.IsAbs(e)
 	})
@@ -138,16 +165,21 @@ func loadsHere(name, value string) bool {
 // entries dropped for being empty, relative or a project's. kept is "" with
 // none left.
 func CleanPath(path string, projects ...string) (kept string, left []string) {
-	of := projectsAt(projects)
-	var keep []string
-	for _, entry := range filepath.SplitList(path) {
-		if !filepath.IsAbs(entry) || passes(entry, of) {
+	keep, left := keepOut(filepath.SplitList(path), projectsAt(projects))
+	return strings.Join(keep, string(filepath.ListSeparator)), left
+}
+
+// keepOut parts the entries of a search path: left are those that are empty,
+// relative or whose way passes one of projects, and keep the others.
+func keepOut(entries []string, projects []project) (keep, left []string) {
+	for _, entry := range entries {
+		if !filepath.IsAbs(entry) || passes(entry, projects) {
 			left = append(left, entry)
 			continue
 		}
 		keep = append(keep, entry)
 	}
-	return strings.Join(keep, string(filepath.ListSeparator)), left
+	return keep, left
 }
 
 // A project is a directory a box may write: named as it was given, followed
