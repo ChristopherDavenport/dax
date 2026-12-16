@@ -501,4 +501,11 @@ func TestTheStartLineNamesWhatIsHeld(t *testing.T) {
 			t.Errorf("the line names %q: %s", not, got[0])
 		}
 	}
+	// A rule the session's options allow is not held from it.
+	allowed := *o.Policy
+	allowed.Saved = []string{"mcp__p__*"}
+	o.Policy = &allowed
+	if got := held(); len(got) != 1 || strings.Contains(got[0], "mcp__p__*") {
+		t.Errorf("with the options allowing it: %q", got)
+	}
 }
