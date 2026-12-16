@@ -13,6 +13,7 @@ versions may break flags and the config file.
 - Added: `extension.Restoring` and `extension.IsRestoring`, which mark a context that resolves again the tool names a record holds. `StartTool` refuses there a tool of a server whose name is another server's now, so a created peer defined with one is not built again, and an A2A caller's conversation goes on without such a tool.
 - Changed: breaking for other implementations: `extension.Env` has `StartTool`, `Tool` that first starts an offered server not running yet; `peer_create`'s `tools` may name such a server's tool.
 - Changed: with `tool_search`, the servers a workspace offers start at their first use, not when the session opens: each is listed as not started until the model loads it or a tool of it, a peer is given one, or a resumed session had loaded one. A server its workspace no longer lists as it did is not started, and a resume says which loaded tools it goes on without. Their prompts and resources are there once they run.
+- Dependencies: agentturn v0.0.55 with front/a2a, tools/a2a and session: an answer sent the moment a peer or a served agent asks, as a rule or a program sends it, is served; it could be refused with "a working task takes text and files only", and the approval in it was lost.
 
 ## v0.0.81 - 2026-12-16
 
