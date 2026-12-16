@@ -14,6 +14,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -172,6 +173,10 @@ type resumedRecord struct {
 	loaded []string
 }
 
+// errUnread is a resumed session that could not be read, which the kit says
+// in its own words when nothing here needs its record.
+var errUnread = errors.New("the session cannot be read")
+
 func readResumed(ctx context.Context, store agentsession.Store, id string) (resumedRecord, error) {
 	var (
 		sess *agentsession.Session
@@ -183,7 +188,7 @@ func readResumed(ctx context.Context, store agentsession.Store, id string) (resu
 		sess, err = store.Open(ctx, id)
 	}
 	if err != nil {
-		return resumedRecord{}, fmt.Errorf("session %s: %w", id, err)
+		return resumedRecord{}, fmt.Errorf("session %s: %w: %w", id, errUnread, err)
 	}
 	path := sess.Path(sess.Leaf())
 	names, err := recordedNames(sess.Header(), path)
@@ -225,7 +230,7 @@ func finalNames(config []string, lists []offeredList, recorded map[offeredKey]st
 		if from == "" {
 			return "the workspace"
 		}
-		return "the servers workspace " + from
+		return fmt.Sprintf("the servers workspace %q", from)
 	}
 	of := func(k offeredKey) string { return fmt.Sprintf("%s's server %s", origin(k.from), k.name) }
 
@@ -356,6 +361,11 @@ func recordedNames(h agentsession.Header, path []agentsession.Entry) (map[offere
 	}
 	out := make(map[offeredKey]string, len(rec))
 	for _, r := range rec {
+		for _, name := range []string{r.Name, r.As} {
+			if !workspace.ValidServerName(name) {
+				return nil, fmt.Errorf("the session's record of its servers' names (%s) holds %q, of the origin %q, which is not a server's name", headerServerNames, name, r.From)
+			}
+		}
 		out[offeredKey{r.From, r.Name}] = r.As
 	}
 	return out, nil

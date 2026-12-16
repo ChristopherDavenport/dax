@@ -89,12 +89,18 @@ func (o Options) trustFile() string {
 	return DefaultMCPTrustFile(DefaultUserDir())
 }
 
+// said is the opening's, so a file that cannot be read is said once.
+//
 // file "" is no trust file: nothing is read or recorded, and only
 // trust starts the project's servers. Over ssh the project is another
 // machine's, and the lines, that of a set left out and that of one being
 // trusted, name its servers that are this machine's all the same: those
 // placed on the host and those at a URL.
-func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string, trust bool) []MCPServer {
+func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string, trust bool, said ...*unreadTrust) []MCPServer {
+	var unread *unreadTrust
+	if len(said) > 0 {
+		unread = said[0]
+	}
 	mine, project := splitProject(servers)
 	if len(project) == 0 {
 		return servers
@@ -116,7 +122,7 @@ func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string
 		return servers
 	}
 	if trust {
-		if err := recordTrust(file, key, h); err != nil {
+		if err := recordTrust(file, key, h, unread); err != nil {
 			fmt.Fprintf(warnings{}, "dax: the project's MCP servers are trusted for this session, but the trust could not be kept: %v\n", err)
 		}
 		return servers
@@ -125,7 +131,7 @@ func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string
 	if file != "" {
 		var err error
 		if t, err = readTrust(file); err != nil {
-			fmt.Fprintf(warnings{}, "dax: %v\n", err)
+			unread.say(err)
 		}
 	}
 	if slices.Contains(t.Projects, trustedProject{Workspace: key, Servers: h}) {
@@ -191,18 +197,33 @@ func readTrust(file string) (mcpTrustFile, error) {
 	return t, nil
 }
 
+// unreadTrust says, once in an opening, that the trust file cannot be read,
+// however many read it. A nil one says it each time.
+type unreadTrust struct{ said bool }
+
+func (u *unreadTrust) say(err error) {
+	if u != nil {
+		if u.said {
+			return
+		}
+		u.said = true
+	}
+	fmt.Fprintf(warnings{}, "dax: %v\n", err)
+}
+
 // recordTrust keeps h as the set trusted for the project key in file,
 // in place of any set before.
-func recordTrust(file string, key recordedWorkspace, h string) error {
-	return updateTrust(file, func(t *mcpTrustFile) {
+func recordTrust(file string, key recordedWorkspace, h string, said *unreadTrust) error {
+	return updateTrust(file, said, func(t *mcpTrustFile) {
 		t.Projects = slices.DeleteFunc(t.Projects, func(p trustedProject) bool { return p.Workspace == key })
 		t.Projects = append(t.Projects, trustedProject{Workspace: key, Servers: h})
 	})
 }
 
 // updateTrust rewrites file as edit leaves its contents, in a private
-// directory, the file replaced whole.
-func updateTrust(file string, edit func(*mcpTrustFile)) error {
+// directory, the file replaced whole. One that cannot be read is written
+// anew, which is said.
+func updateTrust(file string, said *unreadTrust, edit func(*mcpTrustFile)) error {
 	if err := private.SecureDir(filepath.Dir(file)); err != nil {
 		return err
 	}
@@ -210,6 +231,8 @@ func updateTrust(file string, edit func(*mcpTrustFile)) error {
 	// trust alone: what it held was untrusted anyway.
 	t, err := readTrust(file)
 	if err != nil {
+		said.say(err)
+		fmt.Fprintf(warnings{}, "dax: the MCP trust file %s is written anew, and the trust it held is gone\n", file)
 		t = mcpTrustFile{}
 	}
 	edit(&t)

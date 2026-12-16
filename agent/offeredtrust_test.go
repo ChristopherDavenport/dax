@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agentsession"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/remote"
 )
@@ -40,7 +42,7 @@ func TestOfferedListsNeedTrust(t *testing.T) {
 	// connected are the servers trust leaves of lists, from/name.
 	connected := func(o Options, d workspace.Descriptor, lists ...workspaceServers) string {
 		var out []string
-		for _, l := range trustOffered(o, d, lists).lists {
+		for _, l := range trustOffered(o, d, lists, &unreadTrust{}).lists {
 			for _, m := range l.servers {
 				out = append(out, l.from+"/"+m.declared)
 			}
@@ -87,7 +89,7 @@ func TestOfferedListsNeedTrust(t *testing.T) {
 	// them, nor are they evicted.
 	connected(trust, project, b)
 	key := recordedWorkspace{Kind: project.Kind, Ref: project.Ref, Root: project.Root}
-	if err := recordTrust(file, key, "project-hash"); err != nil {
+	if err := recordTrust(file, key, "project-hash", nil); err != nil {
 		t.Fatal(err)
 	}
 	connected(trust, project, own)
@@ -474,6 +476,144 @@ func TestAFarSidesRootIsCleanedInLinesAndErrors(t *testing.T) {
 		}
 		if strings.Contains(said, "\x1b") {
 			t.Errorf("%s holds an escape: %q", c.name, said)
+		}
+	}
+}
+
+// --trust-mcp says each list it trusts: its servers, who offers them and
+// for which project.
+func TestTrustMCPSaysWhatItTrusts(t *testing.T) {
+	var warned syncBuffer
+	defer CaptureWarnings(&warned)()
+	project := workspace.Descriptor{Kind: workspace.KindLocal, Root: "/src/p"}
+	lists := []workspaceServers{
+		{by: "the workspace", address: "a", hash: "h", servers: []MCPServer{{declared: "x"}, {declared: "w"}}},
+		{from: "s", by: "the servers workspace s", address: "b", hash: "i", servers: []MCPServer{{declared: "y"}}},
+	}
+	file := filepath.Join(t.TempDir(), "dax", "mcp-trust.json")
+	trustOffered(Options{MCPTrustFile: file, TrustMCP: true}, project, lists, &unreadTrust{})
+	want := "dax: --trust-mcp trusts the MCP servers the workspace offers (w, x) for /src/p\n" +
+		"dax: --trust-mcp trusts the MCP servers the servers workspace s offers (y) for /src/p\n"
+	if got := warned.String(); got != want {
+		t.Errorf("said %q, want %q", got, want)
+	}
+	warned.Reset()
+	trustOffered(Options{NoMCPTrustFile: true, TrustMCP: true}, project, lists[1:], &unreadTrust{})
+	if got := warned.String(); got != "dax: --trust-mcp trusts the MCP servers the servers workspace s offers (y) for this session\n" {
+		t.Errorf("--bare said %q", got)
+	}
+}
+
+// A trust file that is corrupt, or that another account could have written,
+// trusts no offered list; --trust-mcp trusts the lists as they are, writes
+// the file anew, and says the file's trust is gone. Either way the trouble is
+// said once.
+func TestATrustFileThatCannotBeReadTrustsNoOfferedList(t *testing.T) {
+	project := workspace.Descriptor{Kind: workspace.KindLocal, Root: "/src/p"}
+	list := workspaceServers{by: "the workspace", address: "a", hash: "h", servers: []MCPServer{{declared: "x"}}}
+	entry := func(root, hash string) trustedOffered {
+		return trustedOffered{Workspace: recordedWorkspace{Kind: workspace.KindLocal, Root: root}, Address: "a", Servers: hash}
+	}
+	for _, c := range []struct {
+		name  string
+		spoil func(t *testing.T, file string)
+		said  string
+	}{
+		{"corrupt", func(t *testing.T, file string) { write(t, file, "{") }, "trusting nothing in it"},
+		{"writable by others", func(t *testing.T, file string) {
+			if err := os.Chmod(file, 0o666); err != nil {
+				t.Fatal(err)
+			}
+		}, "writable by other users"},
+	} {
+		for _, trust := range []bool{false, true} {
+			t.Run(c.name+map[bool]string{false: "", true: ", --trust-mcp"}[trust], func(t *testing.T) {
+				var warned syncBuffer
+				defer CaptureWarnings(&warned)()
+				file := filepath.Join(t.TempDir(), "dax", "mcp-trust.json")
+				if err := recordOffered(file, []trustedOffered{entry("/src/p", "h"), entry("/src/q", "h")}, nil); err != nil {
+					t.Fatal(err)
+				}
+				c.spoil(t, file)
+				o := Options{MCPTrustFile: file, TrustMCP: trust}
+				// A project's servers beside it read the same file.
+				var unread unreadTrust
+				got := trustOffered(o, project, []workspaceServers{list}, &unread).lists[0].servers
+				trusted([]MCPServer{{Name: "lint", Command: "lint", Project: true}}, project, false, file, trust, &unread)
+				said := warned.String()
+				if (len(got) == 1) != trust {
+					t.Errorf("connected %v", got)
+				}
+				if n := strings.Count(said, c.said); n != 1 {
+					t.Errorf("said %d times: %q", n, said)
+				}
+				if got := strings.Contains(said, "the trust it held is gone"); got != trust {
+					t.Errorf("said %q", said)
+				}
+				if trust {
+					kept, err := readTrust(file)
+					if err != nil || len(kept.Offered) != 1 || kept.Offered[0] != entry("/src/p", "h") {
+						t.Errorf("written anew as %+v, %v", kept, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Two entries of one project and workspace in a file each trust their list,
+// and recording one replaces both.
+func TestTwoEntriesOfOneKey(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "dax", "mcp-trust.json")
+	project := workspace.Descriptor{Kind: workspace.KindLocal, Root: "/src/p"}
+	entry := func(hash string) trustedOffered {
+		return trustedOffered{Workspace: recordedWorkspace{Kind: project.Kind, Root: project.Root}, Address: "a", Servers: hash}
+	}
+	if err := updateTrust(file, nil, func(t *mcpTrustFile) { t.Offered = []trustedOffered{entry("h"), entry("i")} }); err != nil {
+		t.Fatal(err)
+	}
+	for _, hash := range []string{"h", "i", "j"} {
+		list := workspaceServers{by: "the workspace", address: "a", hash: hash, servers: []MCPServer{{declared: "x"}}}
+		a, err := admitOffered(Options{MCPTrustFile: file}, project, []workspaceServers{list})
+		if err != nil || (len(a.left) == 0) != (hash != "j") {
+			t.Errorf("%s: left %v, %v", hash, a.left, err)
+		}
+	}
+	if err := recordOffered(file, []trustedOffered{entry("j")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := readTrust(file); err != nil || len(kept.Offered) != 1 || kept.Offered[0] != entry("j") {
+		t.Errorf("the trust file: %+v, %v", kept, err)
+	}
+}
+
+// A server a box host offers that is none of its units needs trust, as any
+// other workspace's does.
+func TestABoxHostsOtherServersNeedTrust(t *testing.T) {
+	var warned syncBuffer
+	defer CaptureWarnings(&warned)()
+	offer := append(boxUnits(json.RawMessage(confineBoxJSON)), "extra")
+	o := confineOptions(t, confineBoxJSON, "", nil, offer)
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	names := toolNames(s)
+	if !slices.Contains(names, "mcp__files__ping") || slices.Contains(names, "mcp__extra__ping") {
+		t.Errorf("tools %v", names)
+	}
+	if said := warned.String(); !strings.Contains(said, "offers (extra), since you have not trusted this list") {
+		t.Errorf("said %q", said)
+	}
+}
+
+// A record that holds a name that is no server's is refused.
+func TestARecordedNameThatIsNoServersIsAnError(t *testing.T) {
+	for _, raw := range []string{`[{"from":"","name":"p","as":"p__x"}]`, `[{"from":"a b","name":"P","as":"p"}]`} {
+		h := agentsession.Header{Extra: map[string]json.RawMessage{headerServerNames: json.RawMessage(raw)}}
+		if got, err := recordedNames(h, nil); err == nil || !strings.Contains(err.Error(), "not a server's name") || !strings.Contains(err.Error(), "of the origin ") {
+			t.Errorf("%s: %v, %v", raw, got, err)
 		}
 	}
 }

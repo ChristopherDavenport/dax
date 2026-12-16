@@ -661,7 +661,6 @@ type Session struct {
 	// (personOnlyRefusal).
 	personOnly map[string]bool
 	env        []string // what an MCP server outside the workspace starts with
-	offered    []string // the MCP servers the workspace offers, by their final names
 	// serverNames are the offered servers' two names (finalNames), which
 	// the header records when one differs.
 	serverNames []offeredName
@@ -1332,7 +1331,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	}
 	// What the workspaces offer starts only once the user trusts it
 	// (offeredtrust.go); a box's units are the user's own.
-	admitted := trustOffered(o, ws.Descriptor(), lists)
+	var unread unreadTrust
+	admitted := trustOffered(o, ws.Descriptor(), lists, &unread)
 	lists = admitted.lists
 	// --trust-mcp trusts the lists as they are at this start: one that has
 	// changed by a /new or a /resume needs it again.
@@ -1341,13 +1341,13 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// The config's servers, which keep their names, and then the offered
 	// ones', decided before anything goes by one (offerednames.go).
 	_, starts := ws.(workspace.Starter)
-	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP)
+	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP, &unread)
 	var before resumedRecord
 	if resume != "" && store != nil {
 		// A header that cannot be read fails the resume below, in the
 		// kit's words, unless there are offered servers to name by it.
 		before, err = readResumed(ctx, store, resume)
-		if err != nil && slices.ContainsFunc(lists, func(l workspaceServers) bool { return len(l.servers) > 0 }) {
+		if err != nil && (!errors.Is(err, errUnread) || slices.ContainsFunc(lists, func(l workspaceServers) bool { return len(l.servers) > 0 })) {
 			return nil, err
 		}
 	}
@@ -1364,9 +1364,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	for _, l := range lists {
 		for _, m := range l.servers {
 			s.reserved = append(s.reserved, m.Name)
-			if l.from == "" {
-				s.offered = append(s.offered, m.Name)
-			}
 			offered = append(offered, m)
 		}
 	}

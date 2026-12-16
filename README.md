@@ -1608,8 +1608,11 @@ commands included, where the workspace gives one (an executor, a
 directory over ssh), and otherwise by what it lists: names, descriptions
 and whether they have secrets. A list that changes is untrusted again.
 `--trust-mcp` trusts the lists as they are when dax starts: a `/new` or
-`/resume` that finds a changed one drops it. `--bare` keeps nothing, so
-the flag is for that run.
+`/resume` that finds a changed one drops it. It says what it trusts, a
+line each list. `--bare` keeps nothing, so the flag is for that run.
+
+Trust covers the list, not the programs it names: a command that points
+at a file the model can write runs whatever that file holds later.
 
 The units of your own box (`--box`) are in your config and need no trust.
 
@@ -2659,6 +2662,8 @@ a failed call marked failed; one already open in this dax is refused,
 since two sessions would then record one conversation. The editor's working directory must be
 given, and be the one dax started in or below it: start dax there (the
 editor does).
+An editor's server may not take the name of a server your config or a
+workspace gives: it is refused, not renamed.
 The editor's MCP servers start only under `--trust-mcp` (`"args":
 ["--front", "acp", "--trust-mcp"]`), stdio ones alone, on this machine
 whatever the workspace, with the `env` the editor gives handed to that

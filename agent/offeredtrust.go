@@ -112,8 +112,10 @@ type offeredAdmission struct {
 	// left are those given whose list is not trusted, each with the
 	// servers left out of it.
 	left []workspaceServers
-	// now are the lists --trust-mcp trusts at this start.
-	now []trustedOffered
+	// now are the lists --trust-mcp trusts at this start, and trusting
+	// those same, each with the servers it trusts, in now's order.
+	now      []trustedOffered
+	trusting []workspaceServers
 }
 
 // admitOffered is what o trusts of lists, for the project in d: a box's
@@ -140,7 +142,9 @@ func admitOffered(o Options, d workspace.Descriptor, lists []workspaceServers) (
 		switch {
 		case len(others) == 0:
 		case o.TrustMCP && !o.offeredSpent:
-			a.now = append(a.now, entry)
+			trusting := l
+			trusting.servers = others
+			a.now, a.trusting = append(a.now, entry), append(a.trusting, trusting)
 		case slices.Contains(o.offeredTrust, entry), entry.Address != "" && slices.Contains(kept.Offered, entry):
 		default:
 			out := l
@@ -153,18 +157,27 @@ func admitOffered(o Options, d workspace.Descriptor, lists []workspaceServers) (
 	return a, err
 }
 
-// trustOffered is admitOffered, with what it left out said and what
-// --trust-mcp trusts at this start recorded.
-func trustOffered(o Options, d workspace.Descriptor, lists []workspaceServers) offeredAdmission {
+// trustOffered is admitOffered, with what it left out said, what
+// --trust-mcp trusts at this start said, a line each list, and recorded, and
+// a trust file that cannot be read said through said.
+func trustOffered(o Options, d workspace.Descriptor, lists []workspaceServers, said *unreadTrust) offeredAdmission {
 	a, err := admitOffered(o, d, lists)
 	if err != nil {
-		fmt.Fprintf(warnings{}, "dax: %v\n", err)
+		said.say(err)
 	}
 	for _, l := range a.left {
 		fmt.Fprintf(warnings{}, "dax: %s\n", leftOut(l, d))
 	}
-	if file := o.trustFile(); file != "" && len(a.now) > 0 {
-		if err := recordOffered(file, a.now); err != nil {
+	file := o.trustFile()
+	for i, l := range a.trusting {
+		keep := "for " + where(d)
+		if file == "" || a.now[i].Address == "" {
+			keep = "for this session"
+		}
+		fmt.Fprintf(warnings{}, "dax: --trust-mcp trusts the MCP servers %s offers (%s) %s\n", l.by, serverNames(l.servers), keep)
+	}
+	if file != "" && len(a.now) > 0 {
+		if err := recordOffered(file, a.now, said); err != nil {
 			fmt.Fprintf(warnings{}, "dax: the offered MCP servers are trusted for this session, but the trust could not be kept: %v\n", err)
 		}
 	}
@@ -174,12 +187,12 @@ func trustOffered(o Options, d workspace.Descriptor, lists []workspaceServers) o
 // recordOffered keeps each of entries in file as the list trusted for its
 // project and workspace, in place of any before. One with no address would
 // trust nothing, and is not kept.
-func recordOffered(file string, entries []trustedOffered) error {
+func recordOffered(file string, entries []trustedOffered, said *unreadTrust) error {
 	entries = slices.DeleteFunc(slices.Clone(entries), func(e trustedOffered) bool { return e.Address == "" })
 	if len(entries) == 0 {
 		return nil
 	}
-	return updateTrust(file, func(t *mcpTrustFile) {
+	return updateTrust(file, said, func(t *mcpTrustFile) {
 		for _, e := range entries {
 			t.Offered = slices.DeleteFunc(t.Offered, func(o trustedOffered) bool { return o.Workspace == e.Workspace && o.From == e.From })
 			t.Offered = append(t.Offered, e)
@@ -190,12 +203,7 @@ func recordOffered(file string, entries []trustedOffered) error {
 // leftOut is the line that says l's servers are not started in the project
 // in d, and how to trust them.
 func leftOut(l workspaceServers, d workspace.Descriptor) string {
-	names := make([]string, len(l.servers))
-	for i, m := range l.servers {
-		names[i] = m.declared
-	}
-	slices.Sort(names)
-	list := strings.Join(names, ", ")
+	list := serverNames(l.servers)
 	switch {
 	case l.from != "":
 		return fmt.Sprintf("not starting the MCP servers %s offers (%s), since you have not trusted this list for %s; they run there; run with --trust-mcp to start them", l.by, list, where(d))
@@ -203,4 +211,15 @@ func leftOut(l workspaceServers, d workspace.Descriptor) string {
 		return fmt.Sprintf("not starting the MCP servers %s declares in its ~/.config/workspace-mcp/servers.json (%s), since you have not trusted this list; they run on that machine; read them there and run with --trust-mcp to start them", where(d), list)
 	}
 	return fmt.Sprintf("not starting the MCP servers the workspace %s offers (%s), since you have not trusted this list; they run there; run with --trust-mcp to start them", where(d), list)
+}
+
+// serverNames are the declared names of servers, sorted, for a line: each a
+// server's name (offeredServers refuses one that is not).
+func serverNames(servers []MCPServer) string {
+	names := make([]string, len(servers))
+	for i, m := range servers {
+		names[i] = m.declared
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
 }
