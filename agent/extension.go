@@ -591,7 +591,7 @@ func (e *sessionEnv) SystemPrompt(except ...string) string { return e.s.systemPr
 
 // Rules implements extension.Env: the user's, the project's and the
 // saved rules, those of the session's options and those the user kept for
-// this project.
+// this project that are in force now (grantsInForce).
 func (e *sessionEnv) Rules() []extension.Rule {
 	p := e.s.opts.Policy
 	if p == nil {
@@ -616,19 +616,8 @@ func (e *sessionEnv) Rules() []extension.Rule {
 	// it is read here too. What is wrong with it is said then.
 	path, saved := p.SavedPath, p.Saved
 	if f := e.s.opts.grantsFile(); f != "" {
-		file, _ := readGrants(f, e.s.ws.Descriptor())
-		kept := file.allow
-		for _, g := range file.mcp {
-			kept = append(kept, g.Rule)
-		}
-		path, saved = f, slices.Clone(saved)
-		// The options may hold what the file does already, as a reopen's
-		// do: each rule is listed once.
-		for _, r := range kept {
-			if !slices.Contains(saved, r) {
-				saved = append(saved, r)
-			}
-		}
+		kept, _ := readGrants(f, e.s.ws.Descriptor())
+		path, saved = f, e.s.savedRules(saved, kept)
 	}
 	layer("saved", path, policy.Rules{Allow: saved})
 	return out

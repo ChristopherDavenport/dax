@@ -72,6 +72,9 @@ func (s *Session) AddEditorMCP(ctx context.Context, name, program string, args [
 	s.serversMu.Lock()
 	s.servers = append(s.servers, info)
 	s.serversMu.Unlock()
+	if err := s.serversChanged(ctx, "the MCP server "+name+" added"); err != nil {
+		return "", errors.Join(err, s.RemoveMCP(label))
+	}
 	return label, nil
 }
 

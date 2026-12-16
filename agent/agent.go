@@ -1261,6 +1261,65 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		// (taskguidewrap.go).
 		return withTaskGuide(s.capTool(s.imageGate(t)))
 	}))
+	// The session's MCP servers are decided before the extensions' Kit,
+	// whose Env.Rules says which saved grants are in force with them.
+	// The servers the workspace offers of its own, a box's units among
+	// them, and the servers workspaces', each connected below as the
+	// config's are.
+	lists, beside, err := offeringsOf(ctx, o, ws)
+	if err != nil {
+		return nil, err
+	}
+	s.beside = beside
+	// What the workspaces offer starts only once the user trusts it
+	// (offeredtrust.go); a box's units are the user's own.
+	var unread unreadTrust
+	admitted := trustOffered(o, ws.Descriptor(), lists, &unread)
+	lists = admitted.lists
+	// --trust-mcp trusts the lists as they are at this start: one that has
+	// changed by a /new or a /resume needs it again.
+	s.base.offeredTrust = append(slices.Clone(o.offeredTrust), admitted.now...)
+	s.base.offeredSpent = o.offeredSpent || o.TrustMCP
+	// The config's servers, which keep their names, and then the offered
+	// ones', decided before anything goes by one (offerednames.go).
+	_, starts := ws.(workspace.Starter)
+	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP, &unread)
+	s.configured = servers
+	var before resumedRecord
+	if resume != "" && store != nil {
+		// A header that cannot be read fails the resume below, in the
+		// kit's words, unless there are offered servers to name by it.
+		before, err = readResumed(ctx, store, resume)
+		if err != nil && (!errors.Is(err, errUnread) || slices.ContainsFunc(lists, func(l workspaceServers) bool { return len(l.servers) > 0 })) {
+			return nil, err
+		}
+	}
+	recorded := before.names
+	if s.serverNames, err = nameOffered(servers, lists, recorded); err != nil {
+		return nil, err
+	}
+	if resume != "" {
+		s.newNames, s.namesChanged = changedNames(recorded, s.serverNames, servers)
+		s.moved = movedNames(recorded, before.was, s.serverNames, servers)
+		s.noteResumed(before, admitted.left)
+	}
+	var offered []MCPServer
+	for _, l := range lists {
+		for _, m := range l.servers {
+			s.reserved = append(s.reserved, m.Name)
+			offered = append(offered, m)
+		}
+	}
+	// Which server has each name, which a saved grant goes by.
+	for _, m := range slices.Concat(servers, offered) {
+		s.setMCPIdentity(m)
+	}
+	// A recorded name stays its server's, offered now or not.
+	for _, final := range slices.Sorted(maps.Values(recorded)) {
+		if !slices.Contains(s.reserved, final) {
+			s.reserved = append(s.reserved, final)
+		}
+	}
 	if err := xenv.buildSubagentTools(o.Extensions); err != nil {
 		return nil, err
 	}
@@ -1325,63 +1384,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if m != nil {
 		kopts = append(kopts, agentkit.WithBeforeTurn(m.beforeTurn))
 	}
-	// The servers the workspace offers of its own, a box's units among
-	// them, and the servers workspaces', each connected below as the
-	// config's are.
-	lists, beside, err := offeringsOf(ctx, o, ws)
-	if err != nil {
-		return nil, err
-	}
-	s.beside = beside
-	// What the workspaces offer starts only once the user trusts it
-	// (offeredtrust.go); a box's units are the user's own.
-	var unread unreadTrust
-	admitted := trustOffered(o, ws.Descriptor(), lists, &unread)
-	lists = admitted.lists
-	// --trust-mcp trusts the lists as they are at this start: one that has
-	// changed by a /new or a /resume needs it again.
-	s.base.offeredTrust = append(slices.Clone(o.offeredTrust), admitted.now...)
-	s.base.offeredSpent = o.offeredSpent || o.TrustMCP
-	// The config's servers, which keep their names, and then the offered
-	// ones', decided before anything goes by one (offerednames.go).
-	_, starts := ws.(workspace.Starter)
-	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP, &unread)
-	s.configured = servers
-	var before resumedRecord
-	if resume != "" && store != nil {
-		// A header that cannot be read fails the resume below, in the
-		// kit's words, unless there are offered servers to name by it.
-		before, err = readResumed(ctx, store, resume)
-		if err != nil && (!errors.Is(err, errUnread) || slices.ContainsFunc(lists, func(l workspaceServers) bool { return len(l.servers) > 0 })) {
-			return nil, err
-		}
-	}
-	recorded := before.names
-	if s.serverNames, err = nameOffered(servers, lists, recorded); err != nil {
-		return nil, err
-	}
-	if resume != "" {
-		s.newNames, s.namesChanged = changedNames(recorded, s.serverNames, servers)
-		s.moved = movedNames(recorded, before.was, s.serverNames, servers)
-		s.noteResumed(before, admitted.left)
-	}
-	var offered []MCPServer
-	for _, l := range lists {
-		for _, m := range l.servers {
-			s.reserved = append(s.reserved, m.Name)
-			offered = append(offered, m)
-		}
-	}
-	// Which server has each name, which a saved grant goes by.
-	for _, m := range slices.Concat(servers, offered) {
-		s.setMCPIdentity(m)
-	}
-	// A recorded name stays its server's, offered now or not.
-	for _, final := range slices.Sorted(maps.Values(recorded)) {
-		if !slices.Contains(s.reserved, final) {
-			s.reserved = append(s.reserved, final)
-		}
-	}
 	if o.Policy != nil {
 		settings := *o.Policy
 		settings.Shipped = append(slices.Clone(settings.Shipped), a.shipped...)
@@ -1392,10 +1394,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			if err != nil {
 				fmt.Fprintf(warnings{}, "dax: %v\n", err)
 			}
-			settings.Saved = append(slices.Clone(settings.Saved), kept.allow...)
-			for _, g := range kept.mcp {
-				settings.Saved = append(settings.Saved, g.Rule)
-			}
+			s.modes.given, s.modes.kept = settings.Saved, kept
+			settings.Saved = s.savedRules(settings.Saved, kept)
 		}
 		// box.confine: the box's tools the policy takes as confined, and
 		// the rules that make that matter (confine.go).
@@ -2234,6 +2234,9 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 	s.servers = append(s.servers, info)
 	s.added = append(s.added, addedMCP{label: label, server: MCPServer{Name: name, Command: command}})
 	s.serversMu.Unlock()
+	if err := s.serversChanged(ctx, "the MCP server "+name+" added"); err != nil {
+		return "", errors.Join(err, s.RemoveMCP(label))
+	}
 	return label, nil
 }
 
@@ -2252,7 +2255,7 @@ func (s *Session) RemoveMCP(label string) error {
 	s.servers = slices.DeleteFunc(s.servers, func(m MCPServerInfo) bool { return m.Added == label })
 	s.added = slices.DeleteFunc(s.added, func(a addedMCP) bool { return a.label == label })
 	s.serversMu.Unlock()
-	return err
+	return errors.Join(err, s.serversChanged(context.Background(), "an MCP server removed"))
 }
 
 // mcpServers are the MCP servers connected, as Info.MCP lists them:

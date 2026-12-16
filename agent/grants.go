@@ -135,29 +135,11 @@ func (s *Session) Grant(ctx context.Context, callID string, kind GrantKind, rule
 		}
 		s.modes.mu.Lock()
 		defer s.modes.mu.Unlock()
-		st := s.modes.settings
-		if st == nil {
+		if s.modes.settings == nil {
 			return ErrNoPolicy
 		}
-		if !slices.Contains(st.Saved, rule) {
-			st.Saved = append(slices.Clone(st.Saved), rule)
-		}
-		p, err := policy.Build(*st)
-		if err != nil {
-			return err
-		}
-		if err := eng.SetPolicy(ctx, p, "kept "+rule+" for the project"); err != nil {
-			return err
-		}
-		// The A2A callers' floor reads the user's saved rules too.
-		if peers := s.modes.peers; peers != nil {
-			pp, err := peerPolicy(*st)
-			if err != nil {
-				return err
-			}
-			return peers.SetPolicy(ctx, pp, "kept "+rule+" for the project")
-		}
-		return nil
+		s.modes.kept.add(rule, server)
+		return s.applySaved(ctx, eng, "kept "+rule+" for the project")
 	}
 	return fmt.Errorf("grant %q: want session or saved", kind)
 }
@@ -479,6 +461,21 @@ type keptGrants struct {
 	mcp   []mcpGrant
 }
 
+// add keeps rule, with server for a rule of an MCP server's tool, which
+// takes the place of the same rule saved with none.
+func (k *keptGrants) add(rule string, server *grantServer) {
+	if server == nil {
+		if !slices.Contains(k.allow, rule) {
+			k.allow = append(k.allow, rule)
+		}
+		return
+	}
+	k.allow = slices.DeleteFunc(k.allow, func(r string) bool { return r == rule })
+	if m := (mcpGrant{Rule: rule, Server: *server}); !slices.Contains(k.mcp, m) {
+		k.mcp = append(k.mcp, m)
+	}
+}
+
 // readGrants is what file keeps for the project in d; a missing file
 // keeps none, and so does one another account could have written, with an
 // error that says so. A rule that does not parse is left out.
@@ -551,16 +548,9 @@ func saveGrant(file string, d workspace.Descriptor, rule string, server *grantSe
 		i = len(g.Projects) - 1
 	}
 	p := &g.Projects[i]
-	if server == nil {
-		if !slices.Contains(p.Allow, rule) {
-			p.Allow = append(p.Allow, rule)
-		}
-	} else {
-		p.Allow = slices.DeleteFunc(p.Allow, func(r string) bool { return r == rule })
-		if m := (mcpGrant{Rule: rule, Server: *server}); !slices.Contains(p.MCP, m) {
-			p.MCP = append(p.MCP, m)
-		}
-	}
+	k := keptGrants{allow: p.Allow, mcp: p.MCP}
+	k.add(rule, server)
+	p.Allow, p.MCP = k.allow, k.mcp
 	if p.Allow == nil {
 		p.Allow = []string{}
 	}
