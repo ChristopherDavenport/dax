@@ -7,6 +7,8 @@ versions may break flags and the config file.
 
 ## v0.0.80 - 2026-12-16
 
+- Added: a hidden `dax workspace-mcp`, workspace-mcp's command (`serve`, `box`, `box egress`, `box export-skill`) run by this dax, serving dax's tool sets.
+- Changed: `dax execute` is hidden, and kept for `executor` configs until `workspace-mcp serve` has HTTP; its flags are unchanged.
 - Dependencies: workspace-mcp v0.0.6 (package `command`, the `workspace-mcp` command as a library, and `connect.SSH`) and agentworkspace v0.0.17 with mcpworkspace and tunnel.
 - Dependencies: agentkit v0.0.31 (`WithDeferredMCP`, MCP servers started at their first use, which dax does not use yet).
 - Dependencies: agentturn v0.0.54 with front/a2a, tools/a2a and session: a served agent's running processes and tasks outlive a question it stops on (its agent is parked until the answer), an agent whose task is held answers again as each job ends and the caller gets that answer at once as an `agent.report` event, and a task found again after a restart gives the answer its artifacts hold.

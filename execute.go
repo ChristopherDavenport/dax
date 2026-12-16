@@ -70,10 +70,12 @@ var executeRelations = relations{goesWith: []rule{{"insecure-no-auth", "listen",
 func newExecuteCmd(p program) *cobra.Command {
 	f := &executeFlags{}
 	cmd := &cobra.Command{
-		Use:   "execute",
-		Short: "serve the tools over MCP, on stdio or with --listen over HTTP",
+		Use:    "execute",
+		Short:  "serve the tools over MCP, on stdio or with --listen over HTTP",
+		Hidden: true,
 		Long: "Serves the tools over MCP on standard input and output, or over HTTP with --listen, " +
-			"for a session started with its executor here; reads no config file.",
+			"for a session started with its executor here; reads no config file.\n\n" +
+			"Kept for `executor` configs until `workspace-mcp serve` has HTTP.",
 		Args:    argsAtMost(0),
 		PreRunE: executeRelations.preRun,
 		RunE:    func(cmd *cobra.Command, _ []string) error { return runExecute(cmd.Context(), f, p) },
