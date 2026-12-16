@@ -388,6 +388,14 @@ func (u *units) withSecrets(ctx context.Context, s boxconfig.Settings) (*unit.Se
 	return set, values, nil
 }
 
+// UnitSecrets is what a unit of s started under o would be given, read as a
+// start reads it, with nothing started. The tests of dax's command line check
+// by it that the Options it builds keep dax's own keys from every unit.
+func UnitSecrets(ctx context.Context, o Options, s boxconfig.Settings) (map[string]string, error) {
+	u := &units{base: context.Background(), never: o.Never, resolve: resolver(o)}
+	return u.values(ctx, s)
+}
+
 // Servers lists the units.
 func (u *units) Servers(ctx context.Context) ([]agentworkspace.Server, error) {
 	return u.declared.Servers(ctx)

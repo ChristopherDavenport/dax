@@ -164,7 +164,11 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 	if err != nil {
 		return nil, "", fmt.Errorf("box: %w", err)
 	}
-	srv, err := boxplace.NewServer(ctx, boxplace.Options{
+	newServer := p.boxServer
+	if newServer == nil {
+		newServer = boxplace.NewServer
+	}
+	srv, err := newServer(ctx, boxplace.Options{
 		Host:       hc,
 		Request:    s.Request,
 		Mode:       workspace.MakeMode(s.Mode),

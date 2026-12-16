@@ -54,6 +54,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/ext/toolsearch"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/render"
 )
 
@@ -100,6 +101,10 @@ type program struct {
 	// args is the command line after the program's name, which the
 	// command that resumes a session in a herdr pane repeats.
 	args []string
+	// boxServer makes a --box session's box server; nil is
+	// boxplace.NewServer. A test sets it to see the options the command
+	// line gives a box, with no docker.
+	boxServer func(context.Context, boxplace.Options, boxplace.ServerSettings) (*boxplace.Server, error)
 }
 
 // Main runs dax with args, the command line after the program's name,
