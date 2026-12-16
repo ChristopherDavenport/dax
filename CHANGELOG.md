@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Dependencies: agentkit v0.0.31 (`WithDeferredMCP`, MCP servers started at their first use, which dax does not use yet).
 - Dependencies: agentturn v0.0.54 with front/a2a, tools/a2a and session: a served agent's running processes and tasks outlive a question it stops on (its agent is parked until the answer), an agent whose task is held answers again as each job ends and the caller gets that answer at once as an `agent.report` event, and a task found again after a restart gives the answer its artifacts hold.
 - Changed: a peer's report, the answer it gives while its other work goes on, wakes an idle main agent and is read whole: the answer itself, up to 16 KiB, under a header naming the peer and its task, not the JSON it arrives in cut at 4096 bytes. The rules dax-a2a ships now count as consent for its tools' events, as the user's own rules do.
 - Changed: `extension.Extension` has `FrameEvent`, with which an extension words the events its own tools emit (`extension.FramedEvent`), and `EventConsent`, with which the rules it ships are consent for its tools' events to start runs.
