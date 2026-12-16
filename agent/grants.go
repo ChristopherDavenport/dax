@@ -492,13 +492,16 @@ type grantsFileData struct {
 }
 
 // savedGrants are one project's: Allow the rules of no MCP server's
-// tools, and MCP those of an MCP server's, each with the server it was
-// granted for. A dax older than mcp ignores it, so asks again rather
-// than apply such a grant by name, and drops it when it saves.
+// tools, MCP those of an MCP server's, each with the server it was
+// granted for, and Held those of an MCP server's saved by name, which
+// are in force nowhere and kept for /permissions to list. A dax older
+// than mcp ignores it and held, so asks again rather than apply such a
+// grant by name, and drops them when it saves.
 type savedGrants struct {
 	Workspace recordedWorkspace `json:"workspace"`
 	Allow     []string          `json:"allow"`
 	MCP       []mcpGrant        `json:"mcp,omitempty"`
+	Held      []string          `json:"held,omitempty"`
 }
 
 // mcpGrant is a rule of an MCP server's tool and the server it was
@@ -510,15 +513,18 @@ type mcpGrant struct {
 
 // keptGrants is what the grants file keeps for one project. A rule in
 // allow that names an MCP server's tool is one saved before grants
-// recorded the server, or one written there by hand.
+// recorded the server, or one written there by hand; a start moves it to
+// held.
 type keptGrants struct {
 	allow []string
 	mcp   []mcpGrant
+	held  []string
 }
 
 // add keeps rule, with server for a rule of an MCP server's tool, which
-// takes the place of the same rule saved with none.
+// takes the place of the same rule saved with none, one in held too.
 func (k *keptGrants) add(rule string, server *grantServer) {
+	k.held = slices.DeleteFunc(k.held, func(r string) bool { return r == rule })
 	if server == nil {
 		if !slices.Contains(k.allow, rule) {
 			k.allow = append(k.allow, rule)
@@ -531,6 +537,31 @@ func (k *keptGrants) add(rule string, server *grantServer) {
 	}
 }
 
+// savedByName says whether allow holds a rule of an MCP server's tool,
+// saved with no server.
+func (k keptGrants) savedByName() bool {
+	return slices.ContainsFunc(k.allow, func(r string) bool { return granting(r) && namesMCPTool(r) })
+}
+
+// retire moves the rules of allow saved by name to held.
+func (k *keptGrants) retire() {
+	k.allow = slices.DeleteFunc(k.allow, func(r string) bool {
+		if !granting(r) || !namesMCPTool(r) {
+			return false
+		}
+		if !slices.Contains(k.held, r) {
+			k.held = append(k.held, r)
+		}
+		return true
+	})
+}
+
+// granting says whether r is one rule that can allow something.
+func granting(r string) bool {
+	parsed, err := agentpolicy.ParseRules(r)
+	return err == nil && len(parsed) == 1 && !strings.HasPrefix(parsed[0].Spec, "!")
+}
+
 // readGrants is what file keeps for the project in d; a missing file
 // keeps none, and so does one another account could have written, with an
 // error that says so. A rule that does not parse is left out.
@@ -541,10 +572,6 @@ func readGrants(file string, d workspace.Descriptor) (keptGrants, error) {
 		return out, err
 	}
 	key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
-	granting := func(r string) bool {
-		parsed, err := agentpolicy.ParseRules(r)
-		return err == nil && len(parsed) == 1 && !strings.HasPrefix(parsed[0].Spec, "!")
-	}
 	for _, p := range g.Projects {
 		if p.Workspace != key {
 			continue
@@ -557,6 +584,11 @@ func readGrants(file string, d workspace.Descriptor) (keptGrants, error) {
 		for _, m := range p.MCP {
 			if granting(m.Rule) {
 				out.mcp = append(out.mcp, m)
+			}
+		}
+		for _, r := range p.Held {
+			if granting(r) {
+				out.held = append(out.held, r)
 			}
 		}
 	}
@@ -581,33 +613,82 @@ func readGrantsFile(file string) (grantsFileData, error) {
 	return g, nil
 }
 
-// saveGrant adds rule to what file keeps for the project in d, in a
-// private directory, the file replaced whole. A rule of an MCP server's
-// tool is kept with server, which it then needs, and takes the place of
-// the same rule saved with none.
+// saveGrant adds rule to what file keeps for the project in d. A rule of
+// an MCP server's tool is kept with server, which it then needs, and
+// takes the place of the same rule saved with none.
 func saveGrant(file string, d workspace.Descriptor, rule string, server *grantServer) error {
 	if namesMCPTool(rule) != (server != nil) {
 		return fmt.Errorf("%s: a rule of an MCP server's tool, and no other, is kept with its server", rule)
 	}
+	key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
+	return updateGrants(file, func(g *grantsFileData) bool {
+		if !slices.ContainsFunc(g.Projects, func(p savedGrants) bool { return p.Workspace == key }) {
+			g.Projects = append(g.Projects, savedGrants{Workspace: key})
+		}
+		first := true
+		for i := range g.Projects {
+			p := &g.Projects[i]
+			if p.Workspace != key {
+				continue
+			}
+			// The first of the project's entries keeps the rule, and every
+			// one drops the same rule saved by name.
+			k := keptGrants{allow: p.Allow, mcp: p.MCP, held: p.Held}
+			if first {
+				k.add(rule, server)
+				first = false
+			} else if server != nil {
+				same := func(r string) bool { return r == rule }
+				k.allow, k.held = slices.DeleteFunc(k.allow, same), slices.DeleteFunc(k.held, same)
+			}
+			p.Allow, p.MCP, p.Held = k.allow, k.mcp, k.held
+		}
+		return true
+	})
+}
+
+// retireGrants moves the rules file keeps by name for the project in d's
+// MCP servers' tools to held, where they are told of no more.
+func retireGrants(file string, d workspace.Descriptor) error {
+	key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
+	return updateGrants(file, func(g *grantsFileData) bool {
+		changed := false
+		for i := range g.Projects {
+			p := &g.Projects[i]
+			k := keptGrants{allow: p.Allow, held: p.Held}
+			if p.Workspace != key || !k.savedByName() {
+				continue
+			}
+			k.retire()
+			p.Allow, p.Held, changed = k.allow, k.held, true
+		}
+		return changed
+	})
+}
+
+// updateGrants has change edit what file keeps, under the file's lock,
+// in a private directory, and replaces the file whole when change says
+// it changed something.
+func updateGrants(file string, change func(*grantsFileData) bool) error {
 	if err := private.SecureDir(filepath.Dir(file)); err != nil {
 		return err
 	}
+	unlock, err := lockBeside(file)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	g, err := readGrantsFile(file)
 	if err != nil {
 		return err
 	}
-	key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
-	i := slices.IndexFunc(g.Projects, func(p savedGrants) bool { return p.Workspace == key })
-	if i < 0 {
-		g.Projects = append(g.Projects, savedGrants{Workspace: key})
-		i = len(g.Projects) - 1
+	if !change(&g) {
+		return nil
 	}
-	p := &g.Projects[i]
-	k := keptGrants{allow: p.Allow, mcp: p.MCP}
-	k.add(rule, server)
-	p.Allow, p.MCP = k.allow, k.mcp
-	if p.Allow == nil {
-		p.Allow = []string{}
+	for i := range g.Projects {
+		if g.Projects[i].Allow == nil {
+			g.Projects[i].Allow = []string{}
+		}
 	}
 	b, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {

@@ -1402,7 +1402,16 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			if line := heldLine(held, settings.Saved, f); line != "" {
 				fmt.Fprintf(warnings{}, "dax: %s\n", line)
 			}
-			settings.Saved = s.savedRules(settings.Saved, kept)
+			// A rule saved by name is told of once: it is moved aside,
+			// where /permissions lists it.
+			if kept.savedByName() {
+				if err := retireGrants(f, ws.Descriptor()); err != nil {
+					fmt.Fprintf(warnings{}, "dax: the grants file %s could not be changed, so its rules saved by name are told of again at the next start: %v\n", f, err)
+				} else {
+					s.modes.kept.retire()
+				}
+			}
+			settings.Saved = s.savedRules(settings.Saved, s.modes.kept)
 		}
 		// box.confine: the box's tools the policy takes as confined, and
 		// the rules that make that matter (confine.go).

@@ -102,7 +102,7 @@ func heldLine(held []heldGrant, given []string, file string) string {
 	if why == nil {
 		return ""
 	}
-	return view.CleanLine("saved grants held back, so you will be asked (" + strings.Join(why, "; ") + "). \"Yes, always\" keeps a tool's for the server that has the name; to allow a rule by name, as before, write it in policy.allow of your config. They are in " + file)
+	return view.CleanLine("saved grants held back, so you will be asked (" + strings.Join(why, "; ") + "). \"Yes, always\" keeps a tool's for the server that has the name; to allow a rule by name, as before, write it in policy.allow of your config. They are in " + file + ", and /permissions lists those with no server")
 }
 
 // savedRules are the saved rules in force now: given, the session's

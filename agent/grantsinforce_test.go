@@ -415,8 +415,108 @@ func TestAnOlderGrantsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"bash(echo hello)", "mcp__p__*"}; !slices.Equal(kept.allow, want) || len(kept.mcp) != 1 {
-		t.Errorf("kept %v and %+v, want %v and one", kept.allow, kept.mcp, want)
+	// The start moved both aside, and saving one anew removed it.
+	if !slices.Equal(kept.allow, []string{"bash(echo hello)"}) || !slices.Equal(kept.held, []string{"mcp__p__*"}) || len(kept.mcp) != 1 {
+		t.Errorf("kept %v, held %v and %+v, want the bash rule, the glob held and one with its server", kept.allow, kept.held, kept.mcp)
+	}
+}
+
+// A rule saved by name is told of at the first start and no later one,
+// is listed as held back until it is saved anew, and is told of again
+// where the file cannot be changed.
+func TestARuleSavedByNameIsToldOnce(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o := options(t, &scripted{})
+	o.Policy = confirmPolicy(t)
+	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true}}
+	var warned syncBuffer
+	defer CaptureWarnings(&warned)()
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := s.ws.Descriptor()
+	s.Close()
+	file := DefaultGrantsFile(o.UserDir)
+	if err := saveGrant(file, d, "bash(echo hello)", nil); err != nil {
+		t.Fatal(err)
+	}
+	byHand := func() {
+		t.Helper()
+		g, err := readGrantsFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Two of the project's entries hold the one rule.
+		g.Projects = g.Projects[:1]
+		g.Projects[0].Allow, g.Projects[0].Held = []string{"bash(echo hello)", "mcp__p__ping"}, nil
+		g.Projects = append(g.Projects, savedGrants{Workspace: g.Projects[0].Workspace, Allow: []string{"mcp__p__ping"}})
+		writeGrantsFile(t, file, g)
+	}
+	// start opens a session, and returns how often it named the rule and
+	// what /permissions lists as held back.
+	start := func() (int, []string) {
+		t.Helper()
+		warned.Reset()
+		s, err := New(t.Context(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		return strings.Count(warned.String(), "mcp__p__ping"), s.policyInfo().Held
+	}
+	held := []string{"mcp__p__ping"}
+
+	byHand()
+	if told, listed := start(); told != 1 || !slices.Equal(listed, held) {
+		t.Errorf("the first start: told %d times, listed %v", told, listed)
+	}
+	if told, listed := start(); told != 0 || !slices.Equal(listed, held) {
+		t.Errorf("the second start: told %d times, listed %v", told, listed)
+	}
+	kept, err := readGrants(file, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(kept.allow, []string{"bash(echo hello)"}) || !slices.Equal(kept.held, []string{"mcp__p__ping", "mcp__p__ping"}) {
+		t.Errorf("after a start: allow %v, held %v", kept.allow, kept.held)
+	}
+
+	// Saved anew, it is held back nowhere.
+	server := declaredServer(o.MCP[0])
+	if err := saveGrant(file, d, "mcp__p__ping", &server); err != nil {
+		t.Fatal(err)
+	}
+	if told, listed := start(); told != 0 || listed != nil {
+		t.Errorf("saved anew: told %d times, listed %v", told, listed)
+	}
+	if kept, err = readGrants(file, d); err != nil || kept.held != nil || len(kept.mcp) != 1 {
+		t.Errorf("saved anew: held %v, with servers %+v, %v", kept.held, kept.mcp, err)
+	}
+
+	// A directory where the lock goes: the file cannot be changed.
+	byHand()
+	g, err := readGrantsFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range g.Projects {
+		g.Projects[i].MCP = nil
+	}
+	writeGrantsFile(t, file, g)
+	if err := os.RemoveAll(file + ".lock"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file+".lock", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if told, listed := start(); told != 1 || !slices.Equal(listed, held) {
+			t.Errorf("a file that cannot be changed: told %d times, listed %v", told, listed)
+		}
+		if !strings.Contains(warned.String(), "could not be changed") {
+			t.Errorf("not said that the file was not changed: %q", warned.String())
+		}
 	}
 }
 
@@ -502,6 +602,12 @@ func TestTheStartLineNamesWhatIsHeld(t *testing.T) {
 		}
 	}
 	// A rule the session's options allow is not held from it.
+	g, err = readGrantsFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Projects[0].Allow = append(g.Projects[0].Allow, "mcp__p__*")
+	writeGrantsFile(t, file, g)
 	allowed := *o.Policy
 	allowed.Saved = []string{"mcp__p__*"}
 	o.Policy = &allowed

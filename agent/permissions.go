@@ -25,6 +25,10 @@ type PolicyInfo struct {
 	// "" for none.
 	Confined string        `json:"confined,omitempty"`
 	Grants   []PolicyGrant `json:"grants,omitempty"`
+	// Held are the rules of MCP servers' tools the project's grants file
+	// keeps by name, saved before a grant recorded its server, which are
+	// held back: the call they name is asked about.
+	Held []string `json:"held,omitempty"`
 }
 
 // PolicySource is one source the policy was merged from and its rules
@@ -82,8 +86,16 @@ func (s *Session) policyInfo() *PolicyInfo {
 		info.Sources = append(info.Sources, PolicySource{Name: "(granted)", Trusted: true, Allow: a, Ask: k, Deny: d})
 	}
 	s.modes.mu.Lock()
-	if st := s.modes.settings; st != nil && len(st.Box) > 0 {
-		info.Confined = "box.confine " + s.opts.BoxConfine + ": " + strings.Join(st.Box, ", ") + " ask unless the call runs confined in the box"
+	if st := s.modes.settings; st != nil {
+		if len(st.Box) > 0 {
+			info.Confined = "box.confine " + s.opts.BoxConfine + ": " + strings.Join(st.Box, ", ") + " ask unless the call runs confined in the box"
+		}
+		// Those in allow still, where the file could not be changed.
+		for _, r := range slices.Concat(s.modes.kept.held, s.modes.kept.allow) {
+			if namesMCPTool(r) && !slices.Contains(st.Saved, r) && !slices.Contains(info.Held, r) {
+				info.Held = append(info.Held, r)
+			}
+		}
 	}
 	s.modes.mu.Unlock()
 	ctx := context.Background()
