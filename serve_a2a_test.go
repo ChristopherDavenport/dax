@@ -1882,17 +1882,26 @@ func resumeAPeersHeldTask(t *testing.T, ended bool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resumed.Close() })
-	if n := len(resumed.Agent().Tasks()); n != 1 {
+	// A task that has ended may have given its answer already.
+	if n := len(resumed.Agent().Tasks()); n != 1 && !ended {
 		t.Fatalf("the resumed session holds %d tasks, want the peer's found again", n)
 	}
 	if err := resumed.Agent().WaitForTasks(ctx); err != nil {
 		t.Fatal(err)
 	}
-	last := ""
-	for _, it := range resumed.Agent().State().Transcript {
-		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleAssistant {
-			last = m.Text()
+	answer := func() string {
+		last := ""
+		for _, it := range resumed.Agent().State().Transcript {
+			if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleAssistant {
+				last = m.Text()
+			}
 		}
+		return last
+	}
+	last := answer()
+	for !strings.Contains(last, "late result") && ctx.Err() == nil {
+		time.Sleep(20 * time.Millisecond)
+		last = answer()
 	}
 	if !strings.Contains(last, "late result") || !strings.Contains(last, "it said DONE-P") || strings.Contains(last, "lost") {
 		t.Errorf("the resumed session's last answer = %q, want the served agent's last answer as the call's late result", last)

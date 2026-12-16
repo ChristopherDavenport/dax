@@ -17,9 +17,10 @@ static:
 install:
 	$(GO) install ./cmd/dax
 
-# Race detector on, as CI runs it.
+# Race detector on, as CI runs it. The agent package alone takes up to nine
+# minutes there, too near go test's own limit of ten.
 test:
-	$(GO) test -race ./...
+	$(GO) test -race -timeout 20m ./...
 
 vet:
 	$(GO) vet ./...

@@ -107,11 +107,11 @@ func TestATasksEventsStartARunOnlyWithTheConsentOfItsCall(t *testing.T) {
 
 			close(emit)
 			if tc.consent != "" {
-				waitCond(t, "the run the event started", func() bool { return transcriptHas(s, "id ev-1") })
+				waitCond(t, "the run the event started", func() bool { return transcriptHas(s, `id "ev-1"`) })
 				return
 			}
 			time.Sleep(200 * time.Millisecond)
-			if transcriptHas(s, "id ev-1") || s.State().Running {
+			if transcriptHas(s, `id "ev-1"`) || s.State().Running {
 				t.Error("an event of a call without consent started a run")
 			}
 		})
