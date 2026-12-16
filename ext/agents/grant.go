@@ -70,6 +70,11 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 				out = append(out, t)
 			}
 		}
+		// A peer with no tools could do nothing it is sent; a creator
+		// holding none of the default tools names what it gives.
+		if forPeer && len(out) == 0 {
+			return nil, false, fmt.Errorf("tools: you hold none of the default tools, so name the tools the peer is given (you can give: %s)", strings.Join(held, ", "))
+		}
 		return handing(ctx, out, forPeer), true, nil
 	}
 	refused := env.ForkRefused()

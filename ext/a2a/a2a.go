@@ -28,6 +28,7 @@ package a2a
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -40,6 +41,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -183,8 +185,45 @@ const guide = "Peers are agents you hold a conversation with; use one for an age
 	"- Create a peer and send it its first message in one response: " + CreateTool + ", then " + SendTool + " to its default conversation.\n" +
 	"- A peer given " + CreateTool + ", " + SendTool + " and " + ListTool + " in " + CreateTool + "'s tools creates and uses peers of its own; they are not in the default set, and only the main agent and a peer that holds them can hand them on. A peer's default tools are those of the creating conversation's: a peer that creates one hands on what it holds of them.\n" +
 	"- A message to a conversation that is still working is delivered into that work.\n" +
+	"- A peer whose work goes on after it answered reports as it goes: each further answer arrives by itself, so do not ask for it.\n" +
 	"- When a peer asks you a question, your next message to it is the answer.\n" +
 	"- Name the conversation when you keep several with one peer; left out, it is " + DefaultConversation + "."
+
+// reportMargin is what a framed report may take past a2atool's
+// ReportTextBytes: the line saying it was cut, and the bytes that
+// neutralising the frame's markers adds.
+const reportMargin = 4 << 10
+
+// frameReport words a held peer's further answer (a2atool.ReportEvent)
+// to a message peer_send sent: the header names the peer and its task,
+// and the text is the answer itself, not the JSON that carries it, whole.
+// Data that is not that object is left to the session's frame.
+func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEvent, bool) {
+	if tool != SendTool || ev.Name != a2atool.ReportEvent {
+		return extension.FramedEvent{}, false
+	}
+	var d struct {
+		Agent string `json:"agent"`
+		Task  string `json:"task"`
+		Text  string `json:"text"`
+		Last  bool   `json:"last"`
+	}
+	if err := json.Unmarshal(ev.Data, &d); err != nil || d.Agent == "" || d.Task == "" || d.Text == "" {
+		return extension.FramedEvent{}, false
+	}
+	// The task's ID is the remote server's text, and About is outside
+	// the untrusted markers: it is quoted, as the name is.
+	about := fmt.Sprintf("a further answer of the agent %q, on its task %q", d.Agent, d.Task)
+	if d.Last {
+		// First, since About is cut at its end.
+		about = lastReport + "; " + about
+	}
+	return extension.FramedEvent{
+		About:    about,
+		Text:     d.Text,
+		MaxBytes: a2atool.ReportTextBytes + reportMargin,
+	}, true
+}
 
 // taskTool is dax-agents' sub-agent tool, which the guide compares a
 // peer with.
@@ -226,6 +265,12 @@ func New(o Options) extension.Extension {
 	// A peer a conversation creates may be given the peer tools: they act
 	// on the loop that calls them (peers_loops.go).
 	e.PeerTools = []string{CreateTool, SendTool}
+	// A configured peer is in the user's own config and a created one is
+	// the session's, so the rules that allow sending to them consent to
+	// their reports waking the agent; a report is read in frameReport's
+	// words.
+	e.EventConsent = true
+	e.FrameEvent = frameReport
 	for _, r := range o.Remotes {
 		if r.TokenEnv != "" {
 			e.Secrets = append(e.Secrets, r.TokenEnv)
@@ -342,7 +387,12 @@ func connect(ctx context.Context, r Remote, timeout time.Duration, rt http.Round
 // was answered in the person's name, so the model knows what the agent
 // was told. It is the call's result, not a note: a note the person
 // gave is said once, by the loop, in their voice.
-type exchanged struct{ agenttool.Tool }
+type exchanged struct {
+	agenttool.Tool
+	// capsReports is set for a configured peer's tool, whose calls take
+	// at most maxReports reports each (capReports).
+	capsReports bool
+}
 
 // Annotations implements agenttool.Annotated: a remote agent is an
 // open world, whose answer may say anything (extension.Run.OpenWorld).
@@ -357,10 +407,16 @@ func (t exchanged) Annotations() agenttool.Annotations {
 // (a served agent's task held open for work it left running), which
 // the wrapper would otherwise hide.
 func (t exchanged) ResumeTask(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
+	if t.capsReports {
+		ctx = capReports(ctx)
+	}
 	return agenttool.ResumeTaskOf(ctx, t.Tool, started)
 }
 
 func (t exchanged) Execute(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+	if t.capsReports {
+		ctx = capReports(ctx)
+	}
 	x := &exchange{}
 	res, err := t.Tool.Execute(context.WithValue(ctx, exchangeKey{}, x), call)
 	said := x.text()
@@ -374,6 +430,81 @@ func (t exchanged) Execute(ctx context.Context, call agenttool.Call) (agenttool.
 		res.Output.Text += "\n\n" + said
 	}
 	return res, err
+}
+
+// lastReport is what the last report a call may emit says of those after
+// it (reportCap).
+const lastReport = "this call's last report: later answers come only with the task's result, and cancelling the task loses them"
+
+// maxReports is the most reports (a2atool.ReportEvent) one call of a
+// configured peer's tool may emit. Each report may start a run of an
+// idle agent, and a remote server that keeps writing held statuses could
+// otherwise do so for ever. tools/a2a keeps the text of a refused report
+// for the task's final result (its reportHeld), which a task that is
+// cancelled, or never ends, does not give: the last report says so.
+const maxReports = 32
+
+// capReports is ctx with its inbox, when it has one, taking at most
+// maxReports reports, counted for the one call ctx is.
+func capReports(ctx context.Context) context.Context {
+	sink, ok := agenttool.EventsFrom(ctx)
+	if !ok {
+		return ctx
+	}
+	return agenttool.ContextWithEvents(ctx, capSink(sink))
+}
+
+// capSink is sink behind a reportCap, an agenttool.EventPositioner only
+// when sink is one.
+func capSink(sink agenttool.EventSink) agenttool.EventSink {
+	c := &reportCap{EventSink: sink}
+	if p, ok := sink.(agenttool.EventPositioner); ok {
+		return positionedCap{reportCap: c, EventPositioner: p}
+	}
+	return c
+}
+
+// reportCap passes the first maxReports reports to its sink and refuses
+// each later one; the last it passes is marked as that (marked), for
+// frameReport. Other events and Gap pass through. It is safe for
+// concurrent use when its sink is.
+type reportCap struct {
+	agenttool.EventSink
+	reports atomic.Int64
+}
+
+// Emit implements agenttool.EventSink.
+func (c *reportCap) Emit(ctx context.Context, ev agenttool.EventOccurrence) error {
+	if ev.Name == a2atool.ReportEvent {
+		switch n := c.reports.Add(1); {
+		case n > maxReports:
+			return fmt.Errorf("more than %d reports of one call", maxReports)
+		case n == maxReports:
+			ev.Data = marked(ev.Data)
+		}
+	}
+	return c.EventSink.Emit(ctx, ev)
+}
+
+// marked is a report's data with the member "last" set, or data as it is
+// when it is no object.
+func marked(data json.RawMessage) json.RawMessage {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil || members == nil {
+		return data
+	}
+	members["last"] = json.RawMessage("true")
+	out, err := json.Marshal(members)
+	if err != nil {
+		return data
+	}
+	return out
+}
+
+// positionedCap is a reportCap over a sink that takes positions.
+type positionedCap struct {
+	*reportCap
+	agenttool.EventPositioner
 }
 
 type exchangeKey struct{}

@@ -746,6 +746,15 @@ type Session struct {
 	// sources names the MCP server of each watched subscription, for
 	// its events' frame (eventframe.go).
 	sources sourceServers
+	// frames are the extensions' words for their tools' events
+	// (extension.Extension.FrameEvent), by tool name, set at start.
+	frames map[string]eventFramer
+	// childObserve is told the verdicts of the sub-agents' calls
+	// (childPolicy), from which childConsent gives a served sub-agent's
+	// events the consent the main agent's calls would have
+	// (Env.ChildConsent).
+	childObserve func(context.Context, agentpolicy.Verdict)
+	childConsent func(context.Context, agentturn.ConsentCall) string
 	// onClose are the functions extensions asked to run when the session
 	// closes (Env.OnClose).
 	closeMu sync.Mutex
@@ -1157,6 +1166,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// child agent's among them, in every placement (outputcap.go).
 	// A read's image is shown only to a model that takes images (images.go).
 	xenv := &sessionEnv{s: s, a: a, te: te, agentsMD: agentsText, eng: &engine}
+	s.frames = a.frames
 	// An extension may replace or drop a tool it owns first
 	// (Env.WrapOwned, from its Kit).
 	s.wraps = map[string]func(agenttool.Tool) agenttool.Tool{}
@@ -1169,9 +1179,12 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// MCP servers' subscriptions (agenttool RFC 0002, experimental). An
 	// allow of the person's own, theirs at the prompt or a rule of their
 	// config, a grant of the session or a saved one, is consent for the
-	// call's tasks' events to start runs; with the policy off nothing
-	// consents (eventframe.go).
-	kopts = append(kopts, agentkit.WithEvents(policy.SourceUser, policy.SourceSession, policy.SourceSaved),
+	// call's tasks' events to start runs, and so is an allow of a rule
+	// shipped by an extension that says so (EventConsent); with the
+	// policy off nothing consents (eventframe.go).
+	consented := append([]string{policy.SourceUser, policy.SourceSession, policy.SourceSaved}, a.consenting...)
+	s.childObserve, s.childConsent = agentkit.VerdictConsent(consented...)
+	kopts = append(kopts, agentkit.WithEvents(consented...),
 		agentkit.WithEventFrame(s.frameEvent))
 	kopts = append(kopts, agentkit.WithToolWrap(func(_ string, t agenttool.Tool) agenttool.Tool {
 		if w := s.wraps[t.Name()]; w != nil {
@@ -3024,6 +3037,7 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 		}
 		v = s.sessionGrantFor(bctx, e, info, v)
 		s.recordVerdict(ctx, v)
+		s.childObserve(ctx, v)
 		var h *agentturn.ToolDecision
 		if hook != nil {
 			h, err = hook(bctx, info)

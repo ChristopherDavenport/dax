@@ -107,13 +107,15 @@ var eventFrame = frame{
 }
 
 // text is header, the notice, and payload between the markers, whole.
-// The note, when not empty, comes first.
+// The note, when not empty, comes first. A header may carry an ID or a
+// name a remote server chose, so the markers are neutralised in it too,
+// and in the note, which may name a task by its ID.
 func (f frame) text(note, header, payload string) string {
 	var b strings.Builder
 	if note != "" {
-		b.WriteString(note + "\n")
+		b.WriteString(f.note(note) + "\n")
 	}
-	b.WriteString(header + "\n")
+	b.WriteString(f.neutral(header) + "\n")
 	b.WriteString(f.notice + "\n")
 	b.WriteString(f.open + "\n")
 	b.WriteString(payload)
@@ -121,11 +123,30 @@ func (f frame) text(note, header, payload string) string {
 	return b.String()
 }
 
+// noteLineBytes is the most of one line of a note.
+const noteLineBytes = 1024
+
+// note is a note of agentturn's or the session's own, a line a thing it
+// says, as text outside the markers.
+func (f frame) note(note string) string {
+	lines := strings.Split(note, "\n")
+	for i, l := range lines {
+		lines[i] = f.neutral(clipLine(l, noteLineBytes))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// neutral is text with the frame's markers broken by a space, so it can
+// neither open nor close the frame.
+func (f frame) neutral(text string) string {
+	text = strings.ReplaceAll(text, f.close, strings.TrimSuffix(f.close, ">>>")+"> >>")
+	return strings.ReplaceAll(text, f.open, "<<< "+strings.TrimPrefix(f.open, "<<<"))
+}
+
 // payload is text with the frame's markers neutralised, cut to max
 // bytes at a character.
 func (f frame) payload(text string, max int) string {
-	text = strings.ReplaceAll(text, f.close, strings.TrimSuffix(f.close, ">>>")+"> >>")
-	text = strings.ReplaceAll(text, f.open, "<<< "+strings.TrimPrefix(f.open, "<<<"))
+	text = f.neutral(text)
 	if len(text) <= max {
 		return text
 	}
@@ -169,7 +190,7 @@ func oneLine(s string) string { return clipLine(s, 128) }
 // most max bytes.
 func clipLine(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 			return ' '
 		}
 		return r

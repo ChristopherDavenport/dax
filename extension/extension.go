@@ -260,6 +260,28 @@ type Extension struct {
 	// policy is off is an error at start.
 	Kit func(Env) ([]agentkit.Option, error)
 
+	// FrameEvent, when set, words an event that a call or a task of one
+	// of this extension's tools emitted, for the model, in place of the
+	// session's frame of a tool's event, which shows the event's data as
+	// JSON cut at 4096 bytes. The session asks it only of an event whose
+	// origin names a tool of this extension, and frames what it returns
+	// as every such event is framed: a header, the line saying it is
+	// data and not instructions, and the text between fixed markers,
+	// which are neutralised in it. ok false leaves the event to the
+	// session's frame. The event is what the tool emitted, so its data
+	// may be another program's words.
+	FrameEvent func(tool string, ev agenttool.EventOccurrence) (f FramedEvent, ok bool)
+
+	// EventConsent says that an allow by a rule this extension ships is
+	// the user's consent for the events of the tasks its tools start, so
+	// they may start a run of an idle agent, as those of a call a rule
+	// of the user's own allowed may. Without it a shipped rule gives no
+	// such consent. It is for tools that reach only what the user's
+	// config or the session itself set up, as dax-a2a's peers, and it
+	// reaches this extension's tools alone, since its rules name no
+	// other's.
+	EventConsent bool
+
 	// Secrets name the environment variables the extension reads
 	// credentials from: dax-a2a's peers' token variables, say. The
 	// session takes them out of the environment its tools and MCP
@@ -419,6 +441,18 @@ type Delivery struct {
 	MaxBytes int
 }
 
+// FramedEvent is what an extension's FrameEvent says of an event.
+type FramedEvent struct {
+	// About is said in the header beside the event's origin, on one
+	// line: which agent, and which of its tasks, say.
+	About string
+	// Text is what the event says, untrusted.
+	Text string
+	// MaxBytes is the most of Text the model is sent; zero is 4096 and
+	// the session allows at most 65536. Cut at the end.
+	MaxBytes int
+}
+
 // Rule is one rule of the user's or the project's, as Env.Rules gives
 // them: the session's policy decides by them, and an extension reads
 // them only to say something of one, never to decide.
@@ -534,6 +568,13 @@ type Env interface {
 	// mode, the conversations a search may read) sees a caller's peer as
 	// the caller's, never as the person.
 	CarryCaller(from, to context.Context) context.Context
+	// ChildConsent is the Config.Consent of a sub-agent served as an
+	// agent of its own with Config.Events: a call of its that
+	// ChildPolicy decided gives its tasks' events the consent a call of
+	// the main agent's would, a person's approval, or an allow of the
+	// person's own rules or of an extension's that sets EventConsent. A
+	// sub-agent with no such hook is woken by no event.
+	ChildConsent() func(context.Context, agentturn.ConsentCall) string
 	// ReloadSkills asks the session to discover its skills again
 	// (agentkit's Kit.ReloadSkills) at the main agent's next turn,
 	// before its model call, when none of its calls is being decided:

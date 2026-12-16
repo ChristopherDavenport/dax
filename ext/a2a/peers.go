@@ -113,7 +113,7 @@ type sendArgs struct {
 	Peer         string `json:"peer" desc:"The peer's name: one the user configured or one you created, as peers lists them"`
 	Input        string `json:"input" desc:"The message. The peer sees it after the earlier messages of the same conversation and their answers, and nothing of your own conversation"`
 	Conversation string `json:"conversation,omitempty" desc:"A label for the conversation: lowercase letters, digits and hyphens. Leave out for the peer's default conversation. The same label continues that conversation; a new label starts another, which sees nothing of the others"`
-	Background   bool   `json:"background,omitempty" desc:"Send the message in the background: the call returns at once with a task id and the peer's answer arrives later as a message, which wakes you if your turn has ended. Use it to go on with other work while the peer works; a message you send to the same conversation meanwhile is delivered into the work. Leave out to wait for the answer"`
+	Background   bool   `json:"background,omitempty" desc:"Send the message in the background: the call returns at once with a task id and the peer's answer arrives later as a message, which wakes you if your turn has ended; an answer it gives while other work of its still runs arrives the same way as it gives it. Use it to go on with other work while the peer works; a message you send to the same conversation meanwhile is delivered into the work. Leave out to wait for the answer"`
 }
 
 // peerSet are the peers of one loop: the main conversation's, or a
@@ -594,6 +594,13 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg
 		// Gap two: with tasks of its own come the tools that list, read
 		// and cancel them, over the peer's own tasks alone (peers_own.go).
 		cfg = withOwnTasks(cfg)
+		// A peer the peer sends to may answer again while its own task is
+		// held: that report arrives as an event on the call's inbox, and
+		// wakes this peer as one wakes the main agent.
+		cfg.Events, cfg.FrameEvent = main.Events, main.FrameEvent
+		// The consent is from the verdicts of the peer's own calls
+		// (Env.ChildPolicy), not the main agent's observer.
+		cfg.Consent = peerConsent(c.env.ChildConsent())
 	}
 	p := c.newPeer(d.Name)
 	p.cfg = cfg
@@ -632,6 +639,25 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg
 		return nil, fmt.Errorf("serving %s: %w", d.Name, err)
 	}
 	return p, nil
+}
+
+// peerConsent is the consent a created peer's agent decides its calls'
+// events by: the session's for a sub-agent's calls (consent,
+// Env.ChildConsent), for the peer tools' calls alone, so
+// a report of a peer it sends to may wake it and no other tool's event
+// may. consent is asked of every call, since it forgets what it kept of
+// one only when asked. nil for a session with none.
+func peerConsent(consent func(context.Context, agentturn.ConsentCall) string) func(context.Context, agentturn.ConsentCall) string {
+	if consent == nil {
+		return nil
+	}
+	return func(ctx context.Context, call agentturn.ConsentCall) string {
+		c := consent(ctx, call)
+		if !slices.Contains(peerTools(), call.Tool) {
+			return ""
+		}
+		return c
+	}
 }
 
 // recordedConversations is a created peer's conversation store:
@@ -864,8 +890,9 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 // steer delivers input into the task f of the conversation label, which
 // is working: an A2A message naming the task, which the peer's run
 // takes before its next model request, or its held task wakes for. The
-// answer comes with the task's, as the late result of the call that
-// started it.
+// answer comes by itself: as a report on the call's inbox where the task
+// goes on (a2atool.ReportEvent), else with the task's, as the late result
+// of the call that started it.
 func (p *peer) steer(ctx context.Context, label string, f *flight, input string) (agenttool.Result, error) {
 	info, ok := f.named(ctx)
 	if !ok {
@@ -875,7 +902,7 @@ func (p *peer) steer(ctx context.Context, label string, f *flight, input string)
 	if err != nil {
 		return agenttool.Result{}, fmt.Errorf("delivering to the working conversation %s of %s: %w", label, p.name, err)
 	}
-	return text(fmt.Sprintf("[delivered to agent %q, which is still working on its task %s (%s) in the conversation %s. It reads the message before it goes on; its answer follows as the late result of the call that started the task.]",
+	return text(fmt.Sprintf("[delivered to agent %q, which is still working on its task %s (%s) in the conversation %s. It reads the message before it goes on; its answer arrives by itself, as a report if its work goes on after it and else as the late result of the call that started the task.]",
 		p.name, task.ID, task.Status.State, label)), nil
 }
 
@@ -982,7 +1009,9 @@ func (p *peer) build(name, contextID string) agenttool.Tool {
 	if contextID != "" {
 		opts = append(opts, a2atool.WithContextID(contextID))
 	}
-	return exchanged{a2atool.New(p.client, p.card, append(opts, p.opts...)...)}
+	// A configured peer (outlives) is a server elsewhere, whose reports
+	// are capped a call.
+	return exchanged{Tool: a2atool.New(p.client, p.card, append(opts, p.opts...)...), capsReports: p.outlives}
 }
 
 // The executor's RecorderFor, peer.record, is in peers_end.go.

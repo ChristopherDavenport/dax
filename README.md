@@ -754,10 +754,23 @@ A conversation may create at most 256 (an A2A caller's at most 16).
   [Serving peers](#serving-peers-dax-serve---a2a)), and the call
   mirrors it: the call returns with the agent's answer so far and
   becomes a task of this session, listed by `tasks` like a background
-  command. The model ends its turn, and the agent's last answer comes
-  to it when the work has ended, as the call's late result. An agent
-  that does not say its task is held, any other A2A server, keeps the
-  call waiting.
+  command. The model ends its turn. If the agent answers again while
+  other work of its still runs, as a check ends beside a server, that
+  answer reaches the model at once, as a message naming the peer and its
+  task that wakes it (a report, whole up to 16 KiB); the answers not
+  reported come when the work has ended, as the call's late result. A
+  peer's report reaches a peer that sent it the message the same way.
+  An agent that does not say its task is held, any other A2A server,
+  keeps the call waiting.
+- A configured peer's further answers wake the agent at most 32 times for
+  one call of `peer_send`, a message steered into its task included. The
+  last of them says that later answers come only with the task's result,
+  which a task you cancel does not give. `--max-cost` and
+  `--max-tokens` bound what the runs they wake spend here, not what the
+  peer spends on its own server.
+- A created peer that stops on a question nobody answered is kept, with
+  the work it left running, for up to an hour, or until the session
+  closes.
 - A message to a conversation whose task is working, a background
   message or a held task, is delivered into that work, as a message you
   type into a running session is.
@@ -2572,12 +2585,17 @@ dax serve --a2a --listen 127.0.0.1:7878
   the background work its runs started is in motion: a command started
   with `background`, a sub-agent run in the background. The end of each
   comes to the model as a message and starts a run of the same task, as
-  under `-p` and an editor's prompt, and the last run's answer is the
-  task's. When the task ends, by an answer, a cancel, a failure or a
-  question put to the caller, whatever is still running is cancelled
-  with it: the next message is another task. Work that never ends, a
-  server the model started and did not stop, holds the task working
-  until the caller cancels it. While it waits, the task's status says
+  under `-p` and an editor's prompt. An answer given while other work is
+  still running is sent on as it is given (a dax calling it reads it as a
+  report), and the task's result is what has not been sent on. When the
+  task ends, by an answer, a cancel or a failure, whatever is still
+  running is cancelled with it: the next message is another task. A
+  question put to the caller ends nothing: the task waits for the answer
+  with its work running, for up to an hour and for at most 64 tasks at
+  once, and a cancel, another task of the conversation or the stop of
+  `dax serve` ends it and the work. Work that never ends, a server the
+  model started and did not stop, holds the task working until the
+  caller cancels it. While it waits, the task's status says
   how many background tasks it waits on, so a caller can wait or
   cancel; a dax calling it stops waiting on its call there and holds a
   task of its own for the rest (see
@@ -2671,10 +2689,10 @@ dax serve --a2a --listen 127.0.0.1:7878
   attached view, by the same rule. A skill's grant lasts for the task
   that read it, so a call it would have let run after an approval
   resumes the task is asked again. A call the policy allows after an
-  asked call of the same response waits with it, runs in the model's
-  order when the caller approves, and is not run when the caller
-  refuses: its output says the caller refused the call it was held
-  beside. A dax calling with dax-a2a answers such a call: you are asked
+  asked call of the same response waits with it and runs in the model's
+  order once the caller has answered, whether it approved or refused:
+  a refusal refuses the asked call alone, and only an answer that ends
+  the turn refuses the calls held beside it. A dax calling with dax-a2a answers such a call: you are asked
   about the remote's call, naming the call, the remote's reason and the
   peer, and your approval, or your refusal with its note, goes back on
   the same task; when nobody there can answer, its call ends naming the
@@ -3045,6 +3063,8 @@ whatever the settings say (any other name is an error), and
 | `Instructions` | text in the main agent's system prompt, in extension order, before your `instructions_file` |
 | `Kit` | agentkit options for anything else (skills, memory, child agents, guards), given every extension's tools |
 | `Renderers` | how the terminal client draws its tools' calls (`toolview.Renderer`) |
+| `FrameEvent` | words an event its tools emit, for the model, in place of the event's data as JSON cut at 4096 bytes; the session still puts it between the untrusted-data markers |
+| `EventConsent` | an allow by one of its shipped rules is consent for its tools' events to start a run of an idle agent, as one of the user's own rules is |
 
 A session builds its extensions in two phases: every extension's tools,
 then each one's `Kit` options, so a sub-agent built in the second phase

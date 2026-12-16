@@ -6,7 +6,7 @@ require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.8
 	github.com/ChristopherDavenport/agentconsole v0.0.39
 	github.com/ChristopherDavenport/agenteval v0.0.21
-	github.com/ChristopherDavenport/agentkit v0.0.30
+	github.com/ChristopherDavenport/agentkit v0.0.31
 	github.com/ChristopherDavenport/agentmemory v0.0.15
 	github.com/ChristopherDavenport/agentpolicy v0.0.22
 	github.com/ChristopherDavenport/agentredact v0.0.8
@@ -17,10 +17,10 @@ require (
 	github.com/ChristopherDavenport/agenttool v0.0.38
 	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.38
 	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.38
-	github.com/ChristopherDavenport/agentturn v0.0.52
-	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.52
-	github.com/ChristopherDavenport/agentturn/session v0.0.52
-	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.52
+	github.com/ChristopherDavenport/agentturn v0.0.54
+	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.54
+	github.com/ChristopherDavenport/agentturn/session v0.0.54
+	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.54
 	github.com/ChristopherDavenport/agentworkspace v0.0.16
 	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.16
 	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.16

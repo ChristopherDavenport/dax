@@ -826,6 +826,19 @@ responses. A message to a conversation whose task is working is
 delivered into it (`tools/a2a`'s `Steer`, the served side's
 `WithDeliverWhileBusy`).
 
+A peer that answers again while its task is held reports it: `tools/a2a`
+emits `agent.report` on the inbox of the call that handed the task back,
+which agentturn keeps open for the task. dax-a2a words the event
+(`extension.Extension.FrameEvent`: the answer's text whole, under a
+header naming the peer and the task) and says that the rules it ships
+consent to it (`EventConsent`), so it wakes an idle agent. A created
+peer's configuration has `Events`, `FrameEvent` and a consent for the
+peer tools' calls, decided from the verdicts of its own calls
+(`Env.ChildConsent`), so a report from a peer of its wakes it too. An
+agent that stops to ask with work running is parked, with the work, until
+the answer (front/a2a, an hour at most); the session's close and `dax
+serve`'s end call `Executor.Close` before the record closes.
+
 A remote agent's question is put through the
 call's elicitor, the session's, as a question for text
 (`extension.TextQuestion`, dax's own marked form of one string field,
@@ -1211,7 +1224,9 @@ one. The harness decides who may start runs, and says so in the
 record: `agentkit.WithEvents(policy.SourceUser, policy.SourceSession,
 policy.SourceSaved)` takes an allow from the person, at the prompt or
 by a rule of their own config, a grant of this session or a saved one,
-as consent for the call's tasks' events, and the harness stamps that
+as consent for the call's tasks' events. The rules of an extension that
+sets `EventConsent` are added to those sources (dax-a2a's, so a peer's
+report wakes an idle agent). The harness stamps that
 consent into the task's started `agenttool.Background` record, so it
 holds across a resume. Only a task's events with consent, or a watched
 source's with consent, start a run when none is going; a call's own
@@ -1224,7 +1239,11 @@ How an event reads is dax's (`agent/eventframe.go`, set with
 `agentkit.WithEventFrame`): a user message in a fixed frame, a header
 naming the origin (the tool, call and task, or the MCP server), a line
 saying the payload is untrusted data and not instructions, and the
-payload between fixed markers, cut at 4 KiB. The record gets
+payload between fixed markers, cut at 4 KiB. A tool's extension may
+word an event of its own tools instead (`extension.Extension.FrameEvent`):
+a few words in the header and a text as the payload, in the same frame,
+cut at a limit of its own (`FramedEvent.MaxBytes`, at most 64 KiB) in
+place of the 4 KiB. The record gets
 agentturn's trigger, `tool-event` (source `tool:` and the tool's name,
 ref the emitting call) or `source-event` (below), and the `untrusted`
 label, so it never reads as the person's words

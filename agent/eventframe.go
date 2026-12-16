@@ -19,6 +19,8 @@ import (
 	"github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
+
+	"github.com/ChristopherDavenport/dax/extension"
 )
 
 // toolEventFrame is the frame of a tool's event: the same markers as an
@@ -31,22 +33,56 @@ var toolEventFrame = frame{
 
 // toolEventText is a tool's event as the model reads it: a header naming
 // its origin, the frame's notice, the payload between the markers, cut
-// at EventPayloadBytes. The note, when not empty, comes first.
-func toolEventText(o agentturn.EventOrigin, ev agenttool.EventOccurrence, note string) string {
+// at EventPayloadBytes. The note, when not empty, comes first. framed,
+// when set, is the words of the tool's extension for the event: its
+// About ends the header, and its Text is the payload, cut at its
+// MaxBytes, in place of the event's data.
+func toolEventText(o agentturn.EventOrigin, ev agenttool.EventOccurrence, note string, framed *extension.FramedEvent) string {
 	var h strings.Builder
 	fmt.Fprintf(&h, "[Event from tool %q, call %s", oneLine(o.Tool), oneLine(o.CallID))
+	// The header is outside the untrusted markers, and a task's ID, and
+	// an event's that is made from it, may be a remote server's text (a
+	// peer's task): both are quoted.
 	if o.TaskID != "" {
-		h.WriteString(", task " + oneLine(o.TaskID))
+		fmt.Fprintf(&h, ", task %q", oneLine(o.TaskID))
 	}
-	fmt.Fprintf(&h, ": type %s, id %s", oneLine(ev.Name), oneLine(ev.ID))
+	fmt.Fprintf(&h, ": type %s, id %q", oneLine(ev.Name), oneLine(ev.ID))
 	if !ev.Time.IsZero() {
 		fmt.Fprintf(&h, ", at %s", ev.Time.UTC().Format(time.RFC3339))
 	}
 	if ev.Cause != "" {
 		fmt.Fprintf(&h, ", caused by call %s", oneLine(ev.Cause))
 	}
+	if framed != nil && framed.About != "" {
+		h.WriteString("; " + clipLine(framed.About, eventAboutBytes))
+	}
 	h.WriteString("]")
-	return toolEventFrame.text(note, h.String(), eventPayload(orNull(ev.Data)))
+	if framed == nil {
+		return toolEventFrame.text(note, h.String(), eventPayload(orNull(ev.Data)))
+	}
+	max := framed.MaxBytes
+	if max <= 0 {
+		max = deliveryBytes
+	}
+	return toolEventFrame.text(note, h.String(), toolEventFrame.payload(framed.Text, min(max, deliveryMaxBytes)))
+}
+
+// eventAboutBytes is the most of an extension's words in an event's
+// header.
+const eventAboutBytes = 256
+
+// framed is what the extension of the event's tool says of it, nil for
+// an event it leaves to the session's frame.
+func (s *Session) framed(o agentturn.EventOrigin, ev agenttool.EventOccurrence) *extension.FramedEvent {
+	frame := s.frames[o.Tool]
+	if frame == nil {
+		return nil
+	}
+	f, ok := frame(o.Tool, ev)
+	if !ok {
+		return nil
+	}
+	return &f
 }
 
 // sourceServers maps a watched source's id to the MCP server whose
@@ -74,7 +110,8 @@ func (s *sourceServers) get(id string) (string, bool) {
 
 // frameEvent is the session's frame of a delivered event
 // (agentkit.WithEventFrame): a note alone as it is, a tool's event in
-// toolEventFrame, an MCP subscription's in eventFrame naming the server,
+// toolEventFrame, in its extension's words where it gives them
+// (extension.Extension.FrameEvent), an MCP subscription's in eventFrame naming the server,
 // and any other source's as agentturn frames it. The item is a user
 // message sourced to the delivery's trigger and labelled untrusted.
 func (s *Session) frameEvent(de agentturn.DeliveredEvent) (openresponses.Item, error) {
@@ -82,9 +119,9 @@ func (s *Session) frameEvent(de agentturn.DeliveredEvent) (openresponses.Item, e
 	var text string
 	switch {
 	case ev.ID == "" && ev.Name == "":
-		text = de.Note
+		text = toolEventFrame.note(de.Note)
 	case de.Origin.SourceID == "":
-		text = toolEventText(de.Origin, ev, de.Note)
+		text = toolEventText(de.Origin, ev, de.Note, s.framed(de.Origin, ev))
 	default:
 		server, ok := s.sources.get(de.Origin.SourceID)
 		if !ok {

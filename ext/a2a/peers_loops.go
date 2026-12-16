@@ -296,6 +296,10 @@ func (h *hub) setLocked(key string, note loopNote) *peerSet {
 		}
 	}
 	c.loopCtx, c.loopEnd = context.WithCancel(parent)
+	// configure and absent take c.mu while setsMu is held, the reverse of
+	// the order a call takes them in (of, then the set's mu). That cannot
+	// deadlock: c is not in h.sets yet, so nothing else can hold or wait
+	// for its mu.
 	for _, r := range h.remotes {
 		if strings.HasPrefix(key, callerPrefix) {
 			// A caller's peers are created ones: the person's configured
@@ -387,6 +391,13 @@ func (h *hub) endLoop(key string) {
 	h.setsMu.Unlock()
 	for _, c := range ended {
 		c.loopEnd()
+	}
+	if len(ended) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+		if err := closeExecutors(ctx, ended); err != nil {
+			h.env.Log("created peers: agents parked for an answer had not ended %v after their loop did: %v", closeWait, err)
+		}
+		cancel()
 	}
 	for _, m := range h.mirrored() {
 		if m.loop == key || strings.HasPrefix(m.loop, key+"/") {

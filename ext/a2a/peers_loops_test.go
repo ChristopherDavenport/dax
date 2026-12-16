@@ -205,3 +205,23 @@ func TestACallersPeerWithNoOriginDoesNotRun(t *testing.T) {
 		t.Errorf("record = %v", err)
 	}
 }
+
+// A nested peer of the main conversation's tree with no call that sent
+// its message does not run either.
+func TestANestedPeerWithNoOriginDoesNotRun(t *testing.T) {
+	h := newHub(loopEnv{}, agents.Options{})
+	h.main()
+	h.setsMu.Lock()
+	c := h.setLocked(SpawnID("ay", "main"), loopNote{})
+	h.setsMu.Unlock()
+	p := c.newPeer("scout")
+	p.choose = func(label string) string { return SpawnID("scout", label) }
+	_, release, err := p.record(t.Context(), SpawnID("scout", "main"), nil)
+	if err == nil {
+		release()
+		t.Fatal("the run started")
+	}
+	if !strings.Contains(err.Error(), "no call to carry the caller from") {
+		t.Errorf("record = %v", err)
+	}
+}

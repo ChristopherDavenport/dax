@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/session"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -162,6 +164,12 @@ func (c *hub) close() {
 		_ = m.task.Cancel(ctx)
 	}
 	c.end()
+	c.setsMu.Lock()
+	sets := slices.Collect(maps.Values(c.sets))
+	c.setsMu.Unlock()
+	if err := closeExecutors(ctx, sets); err != nil {
+		c.env.Log("created peers: agents parked for an answer had not ended %v after the session's close: %v", closeWait, err)
+	}
 	done := make(chan struct{})
 	go func() {
 		c.runs.Wait()
@@ -192,6 +200,31 @@ func (c *hub) close() {
 			c.tellClosed(m)
 		}
 	}
+}
+
+// closeExecutors ends the agents that the peers of sets have parked for
+// an answer (front/a2a's Executor.Close), with the work each left
+// running, and waits for them until ctx ends. A parked agent ends with
+// its run's context too, which has been cancelled by then; this waits for
+// the ending, and no agent is parked after it.
+func closeExecutors(ctx context.Context, sets []*peerSet) error {
+	var execs []*fronta2a.Executor
+	for _, c := range sets {
+		c.mu.Lock()
+		for _, p := range c.peers {
+			if p.exec != nil {
+				execs = append(execs, p.exec)
+			}
+		}
+		c.mu.Unlock()
+	}
+	errs := make([]error, len(execs))
+	var wg sync.WaitGroup
+	for i, e := range execs {
+		wg.Go(func() { errs[i] = e.Close(ctx) })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // tellClosed queues, for the resumed session's first run, that the task
@@ -251,9 +284,12 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 		ran()
 		counted()
 	}
-	// A caller's peer runs as the caller, which the call's context says:
-	// with none to say it, it would run as the person's.
-	if strings.HasPrefix(p.c.key, callerPrefix) && p.c.originCtx(owner) == nil {
+	// A peer of any loop but the main conversation's runs as the call that
+	// sent its message says: a caller's as the caller, and a nested one
+	// recorded under the peer that created it. With no call to say it, a
+	// caller's would run as the person's, and a nested one is refused the
+	// same way.
+	if p.c.key != "" && p.c.originCtx(owner) == nil {
 		release()
 		return nil, nil, fmt.Errorf("%s: no call to carry the caller from, so the peer does not run", p.name)
 	}

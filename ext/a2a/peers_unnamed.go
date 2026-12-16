@@ -66,8 +66,18 @@ func (c *peerSet) unnamed(ctx context.Context, cfg agentturn.Config, call agentt
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	stop, end := context.WithCancel(context.Background())
+	stop, cancel := context.WithCancel(context.Background())
 	p.stop = stop
+	// end cuts the peer's runs and ends an agent it has parked for an
+	// answer, which no later message can reach.
+	end := func() {
+		cancel()
+		ctx, done := context.WithTimeout(context.Background(), closeWait)
+		defer done()
+		if err := p.exec.Close(ctx); err != nil {
+			c.env.Log("peer %s: its parked agent had not ended: %v", p.name, err)
+		}
+	}
 	spawn := TaskSpawnID(call.ID)
 	send := p.build(cfg.Name, spawn)
 	inner, err := json.Marshal(a2atool.Args{Input: input})

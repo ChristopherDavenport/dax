@@ -48,6 +48,23 @@ type nestScript struct {
 
 	mu    sync.Mutex
 	asked []string
+	// users is, by role, the user messages the role's last request held.
+	users map[string][]string
+}
+
+// read reports whether a user message of role's last request holds every
+// one of words.
+func (s *nestScript) read(role string, words ...string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.users[role], func(u string) bool {
+		for _, w := range words {
+			if !strings.Contains(u, w) {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 func (s *nestScript) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
@@ -56,11 +73,12 @@ func (s *nestScript) CreateStream(_ context.Context, req openresponses.Request, 
 		role = m[1]
 	}
 	outputs, last, lastUser, task := 0, "", "", ""
-	var outs []string
+	var outs, users []string
 	for _, it := range req.Input {
 		switch it := it.(type) {
 		case *openresponses.Message:
 			if it.Role == openresponses.RoleUser {
+				users = append(users, it.Text())
 				outputs, last, outs, lastUser = 0, "", nil, it.Text()
 			}
 		case *openresponses.FunctionCallOutput:
@@ -79,9 +97,14 @@ func (s *nestScript) CreateStream(_ context.Context, req openresponses.Request, 
 	s.mu.Unlock()
 	s.mu.Lock()
 	s.asked = append(s.asked, role)
+	if s.users == nil {
+		s.users = map[string][]string{}
+	}
+	s.users[role] = users
 	s.mu.Unlock()
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
-	woken := strings.Contains(lastUser, "late result")
+	// A late result wakes an agent, and so does a peer's report.
+	woken := strings.Contains(lastUser, "late result") || strings.Contains(lastUser, "agent.report")
 	if outputs < len(calls) && !woken {
 		c, err := em.FunctionCall("", calls[outputs][0])
 		if err != nil {
@@ -397,6 +420,46 @@ func TestANestedPeersProcessWakesItAndTheAnswerTravelsUp(t *testing.T) {
 	}
 }
 
+// A nested peer's report reaches the peer that sent the message while
+// that peer's own task is held, as a peer's reaches the main agent: B
+// runs a check beside a server, A reads B's report of the check while B's
+// server runs, and A's own answer to it is reported to the main agent.
+// The default rules name no peer tool.
+func TestANestedPeersReportReachesThePeerThatSentTheMessage(t *testing.T) {
+	dir := t.TempDir()
+	pidfile, gate := filepath.Join(dir, "server.pid"), filepath.Join(dir, "gate")
+	check, _ := json.Marshal(map[string]string{"action": "start", "command": gatedCommand(gate, "NESTED-CHECK")})
+	server, _ := json.Marshal(map[string]string{"action": "start", "command": serverCommand(pidfile)})
+	model := &nestScript{calls: map[string][][2]string{
+		"main": {{daxa2a.CreateTool, createHolding("ay", "A")}, {daxa2a.SendTool, sendTo("ay", "go")}},
+		"A":    {{daxa2a.CreateTool, createPlain("bee", "B")}, {daxa2a.SendTool, sendTo("bee", "start")}},
+		"B":    {{"background", string(server)}, {"background", string(check)}},
+	}, answers: map[string]func([]string) string{
+		"B": func([]string) string { return "B started" },
+	}}
+	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+	defaultPeerRules(&o)
+	o.Policy.User.Allow = []string{"background", "write"}
+	o.Extensions = append(o.Extensions, tasks.New())
+	sess, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	ctx := startNested(t, sess)
+	pid := readPid(t, pidfile)
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	openGate(ctx, t, sess, gate)
+	waitUntil(t, "A to read B's report", func() bool { return model.read("A", "agent.report", `the agent "bee"`, "B woken:") })
+	if !alive(pid) {
+		t.Errorf("B's server (pid %d) is not running: B ended before A read its report", pid)
+	}
+	waitUntil(t, "the main agent to read A's report", func() bool { return model.read("main", "agent.report", `the agent "ay"`, "A woken:") })
+	if !alive(pid) {
+		t.Errorf("B's server (pid %d) is not running when the main agent reads A's report", pid)
+	}
+}
+
 // A nested peer's server dies with the session's close, and with the
 // task_cancel of the main agent's task for the peer that created it.
 func TestANestedPeersServerDiesWithTheSessionAndWithTheCancelOfItsCreatorsTask(t *testing.T) {
@@ -533,7 +596,7 @@ func TestBackgroundMessagesAreSixteenOverTheSession(t *testing.T) {
 	for a := 1; a <= 4; a++ {
 		name, role := fmt.Sprintf("a%d", a), fmt.Sprintf("A%d", a)
 		main = append(main, [2]string{daxa2a.CreateTool, create(name, role)}, [2]string{daxa2a.SendTool, sendTo(name, "go")})
-		roles[role] = [][2]string{{daxa2a.CreateTool, createPlain("w", "W")}}
+		roles[role] = [][2]string{{daxa2a.CreateTool, create("w", "W")}}
 		for c := 1; c <= 4; c++ {
 			input := fmt.Sprintf("hold-%d-%d", a, c)
 			gates[input] = make(chan struct{})
@@ -663,6 +726,8 @@ func TestAPeerHandsOnOnlyWhatItHoldsAndTheDefaultHoldsNoPeerTool(t *testing.T) {
 		"A": {
 			{daxa2a.CreateTool, `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["read"]}`},
 			{daxa2a.CreateTool, `{"name":"cee","description":"d","instructions":"You are ROLE-B.","tools":["peers"]}`},
+			// A holds none of the default tools.
+			{daxa2a.CreateTool, createPlain("dee", "B")},
 		},
 	}, answers: map[string]func([]string) string{"A": func(outs []string) string { return strings.Join(outs, "\n") }}}
 	sess := newSessionFor(t, model)
@@ -672,6 +737,9 @@ func TestAPeerHandsOnOnlyWhatItHoldsAndTheDefaultHoldsNoPeerTool(t *testing.T) {
 	}
 	if !strings.Contains(out[1], "is not one of your tools") || !strings.Contains(out[1], "Created the peer cee") {
 		t.Errorf("A's creations: %q", out[1])
+	}
+	if !strings.Contains(out[1], "you hold none of the default tools, so name the tools") || strings.Contains(out[1], "Created the peer dee") {
+		t.Errorf("A's creation with the default tools, of which it holds none: %q", out[1])
 	}
 	if strings.Contains(out[3], "peer_create") || strings.Contains(out[3], "peer_send") {
 		t.Errorf("a peer created with no tools has a peer tool: %q", out[3])
