@@ -975,7 +975,9 @@ send your credential where the repository says) or take a name your
 config gives a server. No server's name may begin or end with an
 underscore, or hold two, so no name and an underscore is another's
 (agentpolicy's server glob, `mcp__gh__*`, names one server alone). dax believes the trust file only while
-no other account could have written it.
+no other account could have written it. The servers a workspace offers
+need the same trust (see [Trusting offered
+servers](#trusting-offered-servers)).
 
 | flag | |
 |---|---|
@@ -1014,7 +1016,7 @@ no other account could have written it.
 | `--context-window N` | the start model's window for this run, over `context_window` and what the vendor says; a model `/model` or plan mode switches to takes its own window, the vendor's or `context_window`'s, and the start model this one again; under `dax serve --a2a` a caller's conversation runs the model it last ran while its prompt cache is warm and the session's model when it is new or cold, its budget sized for that model |
 | `--compact N`, `--compact-server` | fold the transcript above N estimated tokens, locally or through the server; without `--compact`, N is three quarters of the model's context window when the vendor reports the window, but no more than 250000 tokens (a 1M-token window folds at 250000, past which each request re-reads a costly context; give `--compact N` for more), and sized again from the new model's on a switch of model; with no window known nothing folds for its size until a switch to a model whose window is known, but `/compact` and a context-length refusal still fold. `--compact N` is kept through a switch, and `--compact 0` turns compaction off. Under `dax serve --a2a` the budget a switch sizes is held to the A2A callers' too (see [Serving peers](#serving-peers-dax-serve---a2a)). Every message the record holds as yours (a prompt, a steer, a note with an answer you typed; see [Sessions](#sessions)) up to 8 KiB is kept verbatim through every fold, after the summary, the newest of them up to a quarter of N in all, so the task's exact words outlive it; so is `-p`'s prompt, which claims nobody, and the request a prompt template or an MCP prompt sent, which is composed but is what you chose to send, after `--resume` or a head move too. The compaction entry records what it kept. A longer one, a pasted log, and any other message dax composed are folded like the rest |
 | `--mcp "cmd"` | one more stdio MCP server, as `mcp__cli__<tool>`; split as `--executor` is |
-| `--trust-mcp` | start the MCP servers the project's config names, and trust that set for the project from now on (`~/.dax/mcp-trust.json`) |
+| `--trust-mcp` | start the MCP servers the project's config names and those a workspace offers, and trust these lists for the project from now on (`~/.dax/mcp-trust.json`) |
 | `--agents` | offer `peer_create`, for agents the main agent creates, and `fork` (default on; `--agents=false` turns both off) |
 | `--sessions dir`, `--sync append\|response\|never` | the session store (`--sessions ""` disables recording) and when appends are durable |
 
@@ -1305,7 +1307,8 @@ commands get, never on this machine. A server with `"in": "host"` or a
 `url` is called independently of the sandbox, from this machine.
 Which servers start is said here: the executor keeps no list and reads
 no config, a box host offers its units, and a project's
-`.dax/config.json` names servers only you have trusted (`--trust-mcp`). Their tools are `mcp__<name>__<tool>` as anywhere, decided here by
+`.dax/config.json` names servers only you have trusted (`--trust-mcp`),
+as are [the servers an executor offers](#trusting-offered-servers). Their tools are `mcp__<name>__<tool>` as anywhere, decided here by
 name under your rules (they ask by default; an MCP server's tools make
 no claim of what they would touch), and recorded here. Their standard
 error comes back cleaned, and `/mcp remove`, the session's end or the
@@ -1423,9 +1426,12 @@ under `~/.dax` are read here. Your MCP servers with a `command` start
 there, unless they say `"in": "host"`. A project's server with `"in":
 "host"` or a `url` runs on, or is called from, this machine once you
 trust it, and the lines about that trust name such servers. Servers that
-machine declares in `~/.config/workspace-mcp/servers.json` are not
-started over ssh yet: one line at start names them. That file is still
-checked by the server there, so one it refuses (a file others can write, a
+machine declares in `~/.config/workspace-mcp/servers.json` run there,
+once you have trusted the list: your model's own commands there can write
+that file, so a new or changed one starts nothing until you have read it
+and run `--trust-mcp` again (see [Trusting offered
+servers](#trusting-offered-servers)). Trusted or not, that file is checked
+by the server there, so one it refuses (a file others can write, a
 program that is not there or is inside the directory, or the file itself
 inside it, as when the directory is your home) stops the session from
 starting until the file is mended or moved. `follow_links` and
@@ -1521,8 +1527,8 @@ its sessions without connecting. The project's `AGENTS.md`,
 through it; your MCP servers start there, through the workspace (a
 token without `exec` cannot start them, and then your own run here and
 the project's not at all). The servers the workspace offers of its
-own (`--servers`) are connected beside yours, as a box host's units
-are. A workspace that offers servers alone is better a servers
+own (`--servers`) are connected beside yours once you have [trusted the
+list](#trusting-offered-servers). A workspace that offers servers alone is better a servers
 workspace beside the session's own (`servers_workspace`, below).
 
 ### Offering MCP servers: `dax workspace --servers`
@@ -1557,6 +1563,27 @@ and the error names both servers. A session that renamed one records the
 names in its header and resumes with them, also when the clash is gone,
 so a tool does not move to another server. Resuming it with a server of
 your own under one of those names is refused.
+
+#### Trusting offered servers
+
+The far side chooses what a workspace offers, so dax connects a list only
+once you have trusted it: a served or tunnelled workspace's `--servers`,
+an executor's (`--executor`), the file a directory over ssh declares its
+servers in, and a servers workspace's. Until then none of that list
+starts, the session opens without it, and one line names the servers,
+where they run and `--trust-mcp`. An unattended `-p` run drops them the
+same way. `dax --trust-mcp` starts them and records the trust in
+`~/.dax/mcp-trust.json`, beside the projects' own, for this project (its
+workspace and machine) and that workspace, by the name of the servers
+workspace for one of those. It goes by the digest of the declaration,
+commands included, where the workspace gives one (an executor, a
+directory over ssh), and otherwise by what it lists: names, descriptions
+and whether they have secrets. A list that changes is untrusted again.
+`--trust-mcp` trusts the lists as they are when dax starts: a `/new` or
+`/resume` that finds a changed one drops it. `--bare` keeps nothing, so
+the flag is for that run.
+
+The units of your own box (`--box`) are in your config and need no trust.
 
 A server that holds a token names it in `secret_env`. A secret stays on
 the machine whose environment holds it: `dax workspace` gives the
@@ -1632,10 +1659,10 @@ project's config and `AGENTS.md` are not the session's.
   servers](#names-of-offered-servers)); `/mcp add` cannot take an offered
   server's name.
 - **Trust.** Like the servers the session's own workspace offers, its
-  servers start without `--trust-mcp`: that trust is for servers a
-  project's config names, and only your config and the flags name a
-  servers workspace. A project's trust stays keyed on the session's own
-  workspace, where its servers run.
+  list needs `--trust-mcp` once ([Trusting offered
+  servers](#trusting-offered-servers)). The trust is kept for the
+  session's own project under the servers workspace's name, so pointing
+  that name at another address that lists the same servers keeps it.
 - **The record.** The session's header records it as
   `dax:servers_workspace`, by its identity (a URL as `workspace`'s is
   normalised, a hub's workspace by its name) and the servers it

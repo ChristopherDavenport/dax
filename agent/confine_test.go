@@ -107,6 +107,18 @@ func confineSession(t *testing.T, raw string, mode string, edit func(*policy.Set
 // returns New's error.
 func confineSessionWith(t *testing.T, raw string, mode string, edit func(*policy.Settings), offer []string, servers ...MCPServer) (*Session, error) {
 	t.Helper()
+	o := confineOptions(t, raw, mode, edit, offer, servers...)
+	s, err := New(context.Background(), o)
+	if err != nil {
+		return nil, err
+	}
+	t.Cleanup(func() { s.Close() })
+	return s, nil
+}
+
+// confineOptions are confineSessionWith's session's options.
+func confineOptions(t *testing.T, raw string, mode string, edit func(*policy.Settings), offer []string, servers ...MCPServer) Options {
+	t.Helper()
 	ctx := context.Background()
 	// The units' servers are what the box offers (servers.list and
 	// servers.start, which a box host answers); here the box's workspace
@@ -147,18 +159,15 @@ func confineSessionWith(t *testing.T, raw string, mode string, edit func(*policy
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ex.Close() })
+	// A box host, as --box starts one, whose units need no trust.
+	ex.boxHost = raw != ""
 	o := remoteOptions(t, &scripted{}, ex)
 	o.BoxConfine = mode
 	o.MCP = servers
 	if edit != nil {
 		edit(o.Policy)
 	}
-	s, err := New(ctx, o)
-	if err != nil {
-		return nil, err
-	}
-	t.Cleanup(func() { s.Close() })
-	return s, nil
+	return o
 }
 
 // unitTool stands in for a unit's MCP tool: only its name matters to

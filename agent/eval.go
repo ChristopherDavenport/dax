@@ -69,6 +69,8 @@ func headerUnder(ctx context.Context, o Options) agentsession.Header {
 	var names []offeredName
 	lists, beside, err := offeringsOf(ctx, o, ws)
 	if err == nil {
+		admitted, _ := admitOffered(o, ws.Descriptor(), lists)
+		lists = admitted.lists
 		_, starts := ws.(workspace.Starter)
 		servers := startedServers(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP)
 		names, _ = nameOffered(servers, lists, nil)

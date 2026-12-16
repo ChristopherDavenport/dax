@@ -188,6 +188,7 @@ func TestServerNamesRecord(t *testing.T) {
 func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	o := options(t, &scripted{})
+	o.TrustMCP = true
 	o.Workspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeRead, remote.ScopeWrite, remote.ScopeExec, remote.ScopeServers)
 	o.ServersWorkspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeServers)
 	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true}}
@@ -247,8 +248,8 @@ func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 	id := s.ID()
 	s.Close()
 
-	// The clash gone, the names stay.
-	o.MCP = nil
+	// The clash gone, the names stay; the lists are trusted now.
+	o.MCP, o.TrustMCP = nil, false
 	r, err := Resume(t.Context(), o, id)
 	if err != nil {
 		t.Fatal(err)
@@ -281,6 +282,7 @@ func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 
 	// A session with no clash records no names.
 	plain := options(t, &scripted{})
+	plain.TrustMCP = true
 	plain.ServersWorkspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeServers)
 	s3, err := New(t.Context(), plain)
 	if err != nil {

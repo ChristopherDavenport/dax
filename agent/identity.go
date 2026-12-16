@@ -49,7 +49,7 @@ const (
 	// "servers"}, the form every dax reads; its identity (a served workspace's URL as
 	// config.WorkspaceRef writes it, a hub's workspace's
 	// config.TunnelRef of its name) and the names of the servers it
-	// offered, which the session connected. Its root is not kept: a
+	// offered, those the session did not trust among them. Its root is not kept: a
 	// servers-only grant is told the served directory's last name
 	// alone, and nothing of the session acts there.
 	headerServers = "dax:servers_workspace"
@@ -294,7 +294,8 @@ func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside, names [
 
 // ServersBeside is a servers workspace as a session's header records
 // it: its name (config.ServersName for servers_workspace), its identity
-// (kind and ref; the root is not kept) and the servers it offered.
+// (kind and ref; the root is not kept) and the servers it offered, trusted
+// or not, by the names it knows them by.
 type ServersBeside struct {
 	Name      string
 	Workspace workspace.Descriptor

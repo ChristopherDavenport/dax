@@ -221,7 +221,7 @@ func TestAWorkspaceOffersItsServers(t *testing.T) {
 			}
 			var warned syncBuffer
 			defer agent.CaptureWarnings(&warned)()
-			sess, err := agent.New(t.Context(), agent.Options{Streamer: &echo.Adapter{}, Model: "echo", Dir: t.TempDir(), Root: filepath.Join(t.TempDir(), "sessions"), UserDir: t.TempDir(), Workspace: ws})
+			sess, err := agent.New(t.Context(), agent.Options{Streamer: &echo.Adapter{}, Model: "echo", Dir: t.TempDir(), Root: filepath.Join(t.TempDir(), "sessions"), UserDir: t.TempDir(), Workspace: ws, TrustMCP: true, NoMCPTrustFile: true})
 			if err != nil {
 				t.Fatal(err)
 			}

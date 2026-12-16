@@ -43,7 +43,7 @@ func TestAServersWorkspaceBesideTheSessions(t *testing.T) {
 				{"mcp__p__secret", `{}`},
 			}}
 			o := options(t, model)
-			o.ServersWorkspace = sw
+			o.ServersWorkspace, o.TrustMCP = sw, true
 			o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
 			s, err := New(t.Context(), o)
 			if err != nil {
@@ -154,7 +154,7 @@ func TestAServersWorkspaceIsRefused(t *testing.T) {
 	}
 	// /mcp add takes no name the servers workspace offers.
 	o := options(t, &scripted{})
-	o.ServersWorkspace = offered(t, remote.ScopeServers)
+	o.ServersWorkspace, o.TrustMCP = offered(t, remote.ScopeServers), true
 	s, err := New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
@@ -189,7 +189,7 @@ func TestAServersWorkspaceThatDrops(t *testing.T) {
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	o := options(t, &scripted{})
-	o.ServersWorkspace = sw
+	o.ServersWorkspace, o.TrustMCP = sw, true
 	s, err := New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
@@ -379,7 +379,7 @@ func TestSeveralServersWorkspaces(t *testing.T) {
 	}
 	gh, slack := offered(t, "gh"), offered(t, "slack")
 	o := options(t, &scripted{})
-	o.ServersWorkspaces = map[string]workspace.Workspace{"slack": slack, "github": gh}
+	o.ServersWorkspaces, o.TrustMCP = map[string]workspace.Workspace{"slack": slack, "github": gh}, true
 	s, err := New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
@@ -411,7 +411,7 @@ func TestSeveralServersWorkspaces(t *testing.T) {
 	// single form every dax reads, and the named ones are a member of
 	// their own.
 	o2 := options(t, &scripted{})
-	o2.ServersWorkspace = offered(t, "p")
+	o2.ServersWorkspace, o2.TrustMCP = offered(t, "p"), true
 	o2.ServersWorkspaces = map[string]workspace.Workspace{"github": offered(t, "q")}
 	s2, err := New(t.Context(), o2)
 	if err != nil {
@@ -441,7 +441,7 @@ func TestSeveralServersWorkspaces(t *testing.T) {
 	// A name two of them offer is the first's, by the workspaces' names,
 	// and renamed after its own for the second.
 	o3 := options(t, &scripted{})
-	o3.ServersWorkspaces = map[string]workspace.Workspace{"a": offered(t, "p"), "b": offered(t, "p")}
+	o3.ServersWorkspaces, o3.TrustMCP = map[string]workspace.Workspace{"a": offered(t, "p"), "b": offered(t, "p")}, true
 	s3, err := New(t.Context(), o3)
 	if err != nil {
 		t.Fatal(err)

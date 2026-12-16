@@ -73,22 +73,23 @@ type offeredList struct {
 type workspaceServers struct {
 	from, by string
 	servers  []MCPServer
+	// hash identifies the list as the workspace gave it (offeredHash),
+	// which trust goes by.
+	hash string
 }
 
 // offeringsOf are the servers a session in ws is offered, in the order their
 // names are decided, ws's own and then each servers workspace's of o, and
-// those servers workspaces as the session's header records them. A directory
-// over ssh is offered none (leaveOffered).
+// those servers workspaces as the session's header records them, whether or
+// not the user trusts them (admitOffered).
 func offeringsOf(ctx context.Context, o Options, ws workspace.Workspace) ([]workspaceServers, []ServersBeside, error) {
 	var lists []workspaceServers
 	if sp, ok := ws.(workspace.ServerProvider); ok {
-		if d := ws.Descriptor(); !config.IsSSHRef(d.Ref) {
-			list, err := offeredServers(ctx, sp, "the workspace", PlacedOffered, where(d))
-			if err != nil {
-				return nil, nil, err
-			}
-			lists = append(lists, workspaceServers{by: "the workspace", servers: list})
+		list, err := offeredServers(ctx, sp, "the workspace", PlacedOffered, where(ws.Descriptor()))
+		if err != nil {
+			return nil, nil, err
 		}
+		lists = append(lists, workspaceServers{by: "the workspace", servers: list, hash: offeredHash(sp, list)})
 	}
 	// The servers workspaces', beside them.
 	named, err := serversWorkspaces(o)
@@ -120,7 +121,7 @@ func offeringsOf(ctx context.Context, o Options, ws workspace.Workspace) ([]work
 			rec.Servers = append(rec.Servers, m.declared)
 		}
 		beside = append(beside, rec)
-		lists = append(lists, workspaceServers{from: b.name, by: this, servers: list})
+		lists = append(lists, workspaceServers{from: b.name, by: this, servers: list, hash: offeredHash(sp, list)})
 	}
 	return lists, beside, nil
 }

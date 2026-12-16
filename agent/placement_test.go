@@ -168,7 +168,7 @@ func TestTheWorkspacesOwnServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := options(t, &scripted{})
-	o.Dir, o.Workspace = "", ws
+	o.Dir, o.Workspace, o.TrustMCP = "", ws, true
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +182,7 @@ func TestTheWorkspacesOwnServers(t *testing.T) {
 	}
 
 	o2 := options(t, &scripted{})
-	o2.Dir, o2.Workspace = "", ws
+	o2.Dir, o2.Workspace, o2.TrustMCP = "", ws, true
 	o2.MCP = []MCPServer{{Name: "offered", Command: os.Args[0]}}
 	s2, err := New(ctx, o2)
 	if err != nil {

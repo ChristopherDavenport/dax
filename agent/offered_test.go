@@ -280,6 +280,7 @@ func TestOneMCPServerInEveryPlacement(t *testing.T) {
 	for _, pl := range placements() {
 		t.Run(pl.name, func(t *testing.T) {
 			o := options(t, &scripted{})
+			o.TrustMCP = true
 			pl.set(t, &o)
 			s, err := New(t.Context(), o)
 			if err != nil {
@@ -341,6 +342,7 @@ func TestASecretHoldingServerIsRedactedInEveryPlacement(t *testing.T) {
 			var warned syncBuffer
 			defer CaptureWarnings(&warned)()
 			o := options(t, &scripted{})
+			o.TrustMCP = true
 			pl.set(t, &o)
 			s, err := New(t.Context(), o)
 			if err != nil {
@@ -374,6 +376,7 @@ func TestASecretSplitByAControlCharacterIsRedacted(t *testing.T) {
 			var warned syncBuffer
 			defer CaptureWarnings(&warned)()
 			o := options(t, &scripted{})
+			o.TrustMCP = true
 			pl.set(t, &o)
 			s, err := New(t.Context(), o)
 			if err != nil {
@@ -552,7 +555,7 @@ func TestAServersOnlyWorkspace(t *testing.T) {
 				{"bash", `{"command":"echo hi > ran.txt"}`},
 			}}
 			o := options(t, model)
-			o.Workspace = ws
+			o.Workspace, o.TrustMCP = ws, true
 			o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
 			s, err := New(t.Context(), o)
 			if err != nil {

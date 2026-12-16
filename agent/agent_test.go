@@ -121,7 +121,9 @@ func options(t *testing.T, model openresponses.Streamer) Options {
 		Dir:      dir,
 		Root:     filepath.Join(base, "sessions"),
 		UserDir:  filepath.Join(base, "user"),
-		AgentsMD: true,
+		// Never this machine's own trust file.
+		MCPTrustFile: filepath.Join(base, "user", "mcp-trust.json"),
+		AgentsMD:     true,
 		Extensions: []extension.Extension{
 			coding.New(0),
 			skills.New(skills.Options{}),

@@ -1,9 +1,11 @@
 package agent
 
-// The trust a project's MCP servers need before they start: a
-// repository's config may name servers, which run commands or reach
-// URLs the repository chose, so they start only once the user has
-// trusted that project's exact set (--trust-mcp), recorded here.
+// The trust MCP servers need before they start, when their list is not
+// the user's own: a repository's config may name servers, which run
+// commands or reach URLs the repository chose, and a workspace may offer
+// servers of its own, which whoever is on the far side chose. A list of
+// either kind starts only once the user has trusted that exact list
+// (--trust-mcp), recorded here.
 
 import (
 	"crypto/sha256"
@@ -29,9 +31,13 @@ import (
 func DefaultMCPTrustFile(dir string) string { return filepath.Join(dir, "mcp-trust.json") }
 
 // mcpTrustFile is the trust file's contents: one entry per project, the
-// set the user last trusted for it.
+// set of its config's servers the user last trusted for it, and one per
+// project and offering workspace, the list it offered that the user last
+// trusted. A dax from before offered lists needed trust rewrites the file
+// without Offered when it records a project's trust.
 type mcpTrustFile struct {
 	Projects []trustedProject `json:"projects"`
+	Offered  []trustedOffered `json:"offered,omitempty"`
 }
 
 // trustedProject is a project, by its workspace (its identity, as dax sessions list
@@ -186,9 +192,17 @@ func readTrust(file string) (mcpTrustFile, error) {
 }
 
 // recordTrust keeps h as the set trusted for the project key in file,
-// in place of any set before, in a private directory, the file
-// replaced whole.
+// in place of any set before.
 func recordTrust(file string, key recordedWorkspace, h string) error {
+	return updateTrust(file, func(t *mcpTrustFile) {
+		t.Projects = slices.DeleteFunc(t.Projects, func(p trustedProject) bool { return p.Workspace == key })
+		t.Projects = append(t.Projects, trustedProject{Workspace: key, Servers: h})
+	})
+}
+
+// updateTrust rewrites file as edit leaves its contents, in a private
+// directory, the file replaced whole.
+func updateTrust(file string, edit func(*mcpTrustFile)) error {
 	if err := private.SecureDir(filepath.Dir(file)); err != nil {
 		return err
 	}
@@ -198,8 +212,7 @@ func recordTrust(file string, key recordedWorkspace, h string) error {
 	if err != nil {
 		t = mcpTrustFile{}
 	}
-	t.Projects = slices.DeleteFunc(t.Projects, func(p trustedProject) bool { return p.Workspace == key })
-	t.Projects = append(t.Projects, trustedProject{Workspace: key, Servers: h})
+	edit(&t)
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return err

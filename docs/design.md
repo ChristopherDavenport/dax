@@ -726,8 +726,7 @@ What is not equal yet, and why:
   environment; in a workspace that cannot start a process, it runs on
   this machine, with this machine's environment scrubbed. An executor's
   view is a Starter, so with `--executor` this machine runs none of
-  these. Over `--workspace ssh://` the servers the remote declares of
-  its own are not started yet, and one line names them. The servers the
+  these. The servers the
   workspace offers of its own
   (`workspace.ServerProvider`: a box host's units) are connected beside
   them, by name (`mcpworkspace.ServerTransport`), and so are those a
@@ -742,7 +741,15 @@ What is not equal yet, and why:
   (`agent/offerednames.go`). A configured server keeps its name; an offered
   one whose name is taken is renamed `<name>-<label>` (`ws` for the
   session's workspace, else the servers workspace's name), and the header's
-  `dax:server_names` keeps the map when a name differs. A server placed on
+  `dax:server_names` keeps the map when a name differs. An offered list
+  is connected only once the user has trusted it (`agent/offeredtrust.go`):
+  the far side chose it, and over ssh it is a file the model's own bash can
+  write. The trust is kept in `mcp-trust.json`'s `offered`, by the
+  project's workspace and machine, the offering one's name and the
+  declaration's digest, or the listing's hash where there is none; a box's
+  units, which the user's box config names, need none, and a box is what
+  this program served or launched, never what an executor says of itself.
+  A server placed on
   the host (`"in": "host"`) or at a `url` is called from this machine
   whatever the workspace, its tools never taken as confined. A `url`'s
   OAuth is dax's (the library is the capability, the app does auth):
@@ -1033,8 +1040,8 @@ fails (the session, or the `/mcp add`), saying to update `dax execute`,
 rather than start on this machine. Only control says which servers
 start: the user's config, the flags and `/mcp add`, the project's
 config once the user has trusted its set (`--trust-mcp`), and the
-servers the workspace offers of its own (a box host's units), which the
-session connects to; the executor keeps no list. Their tools are
+servers the workspace offers of its own, trusted in the same way but for
+a box's units, which the session connects to; the executor keeps no list. Their tools are
 the kit's MCP client's, which takes no facts claims, so they are
 decided by name under the user's rules (they ask by default), make no
 facts request of the executor, and are recorded here as on this

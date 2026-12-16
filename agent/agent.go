@@ -370,20 +370,29 @@ type Options struct {
 	// from this machine. The servers the workspace offers of its own
 	// (workspace.ServerProvider: a box host's units) are connected
 	// beside these; one whose name is a server's here is renamed
-	// <name>-ws. A project's servers start only when TrustMCP is set
-	// or the trust file holds their set for this workspace. Their stderr
-	// is dax's, cleaned.
+	// <name>-ws. A project's servers, and the offered ones but a box's
+	// units, start only when TrustMCP is set or the trust file holds
+	// their set for this workspace. Their stderr is dax's, cleaned.
 	MCP []MCPServer
 	// TrustMCP trusts the set of MCP servers the project's config names
 	// for this workspace, starts them, and records the trust in
 	// MCPTrustFile, so a later session of the project with the same set
-	// starts them without it (--trust-mcp).
+	// starts them without it (--trust-mcp). It trusts in the same way the
+	// servers the workspace and the servers workspaces offer, but a box's
+	// units, which need no trust; a later Reopen of the session takes a
+	// list that has changed since as untrusted.
 	TrustMCP bool
+	// offeredTrust are the offered lists TrustMCP trusted in the session
+	// this one is reopened from, and offeredSpent says that it has been
+	// used on them (admitOffered).
+	offeredTrust []trustedOffered
+	offeredSpent bool
 	// MCPTrustFile is where the trusted sets are kept; empty is
 	// DefaultMCPTrustFile under DefaultUserDir.
 	MCPTrustFile string
 	// NoMCPTrustFile neither reads nor writes the trust file (dax --bare):
-	// a project's servers start only with TrustMCP, for this session.
+	// a project's servers, and offered ones, start only with TrustMCP, for
+	// this session.
 	NoMCPTrustFile bool
 	// MaxReadBytes is the most bytes of a file a tool should read,
 	// which extension.ToolEnv carries; zero is tool.DefaultMaxRead.
@@ -1282,15 +1291,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// executor, which offers none, so its units would not start, and a
 	// server of another kind could take a unit's name and the confinement
 	// box.confine claims for it.
-	if sp, ok := ws.(workspace.ServerProvider); ok {
-		if d := ws.Descriptor(); config.IsSSHRef(d.Ref) {
-			// Over ssh they are the remote's own to declare, and none is
-			// connected (ssh.go).
-			if err := leaveOffered(ctx, sp, where(d)); err != nil {
-				return nil, err
-			}
-		}
-	}
 	lists, beside, err := offeringsOf(ctx, o, ws)
 	if err != nil {
 		return nil, err
@@ -1308,6 +1308,14 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			return nil, fmt.Errorf("the box host offers no server for unit %s; it is older than this dax, update it", u)
 		}
 	}
+	// What the workspaces offer starts only once the user trusts it
+	// (offeredtrust.go); a box's units are the user's own.
+	admitted := trustOffered(o, ws.Descriptor(), lists)
+	lists = admitted.lists
+	// --trust-mcp trusts the lists as they are at this start: one that has
+	// changed by a /new or a /resume needs it again.
+	s.base.offeredTrust = append(slices.Clone(o.offeredTrust), admitted.now...)
+	s.base.offeredSpent = o.offeredSpent || o.TrustMCP
 	// The config's servers, which keep their names, and then the offered
 	// ones', decided before anything goes by one (offerednames.go).
 	_, starts := ws.(workspace.Starter)
