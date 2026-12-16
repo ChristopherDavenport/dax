@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.81 - 2026-12-16
 
 - Added: `--workspace ssh://[user@]host[:port]/path` (and `workspace.url`), a directory on another machine reached with your `ssh`: dax copies its own binary there when it is not there, runs it as `dax workspace-mcp serve`, and the session's tools act in that directory. `workspace.ssh_env` names variables the local `ssh` is given. The session records the host, and a directory there never shares sessions, memory, saved grants or MCP trust with one of the same path here; a session is not resumed across the two. `token_env`, `tls_ca` and `hub` do not go with an ssh URL, a servers workspace does not take one, and a file is read up to 2 MiB there whatever `max_read_bytes` says. The directory that machine reports must be an absolute, clean path, and one line says both when it is not the URL's.
 - Added: `dax sessions list --all`, every session of the store with its workspace.
