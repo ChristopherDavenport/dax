@@ -741,9 +741,10 @@ What is not equal yet, and why:
   (`agent/offerednames.go`). A configured server keeps its name; an offered
   one whose name is taken is renamed `<name>-<label>` (`ws` for the
   session's workspace, else the servers workspace's name), and the header's
-  `dax:server_names` keeps the map when a name differs; a resume that
+  `dax:server_names` keeps the map of the offered servers; a resume that
   decides a name the record does not hold writes it again as a `dax`
-  entry, and the last on the path holds. An offered list
+  entry, and the last on the path holds. A session grant whose server name
+  the map shows as another server's is not made again (`movedNames`). An offered list
   is connected only once the user has trusted it (`agent/offeredtrust.go`):
   the far side chose it, and over ssh it is a file the model's own bash can
   write. The trust is kept in `mcp-trust.json`'s `offered`, by the

@@ -1559,12 +1559,16 @@ workspace first, then the servers workspaces in the order of their
 names), is renamed `<name>-ws`, or `<name>-<servers workspace>`, and its
 tools are `mcp__<new name>__<tool>`, which your rules then match. If the
 new name is taken too, or is longer than 32, the session does not open,
-and the error names both servers. A session that renamed one records the
-names in its header and resumes with them, also when the clash is gone,
-so a tool does not move to another server; a resume that renames one anew,
-or finds a server not offered before beside renamed ones, records the
-names again. Resuming it with a server of
-your own under one of those names is refused.
+and the error names both servers. A session records the offered servers'
+names and resumes with them, also when a clash is gone, so a tool does not
+move to another server; a resume that names one anew records them again.
+Resuming it with a server of your own under one of those names is refused.
+A grant you gave for the session comes back on a resume only while the
+server's name still means the server it did: where the name is now another
+one's, the grant is left out, one line says which, and you are asked again.
+A session recorded before dax kept the names has its grants for offered
+servers left out once. Rules you kept for the project ("yes, always") and
+your own rules go by the name alone.
 
 #### Trusting offered servers
 

@@ -97,7 +97,20 @@ func TestFinalNames(t *testing.T) {
 			name:     "a recorded server keeps its own name against one placed before it",
 			lists:    []offeredList{ws("p"), from("s", "p")},
 			recorded: map[offeredKey]string{{"s", "p"}: "p"},
-			wantErr:  []string{"mcp p", "newly offered", "the servers workspace s's server p"},
+			want:     []string{"/p=p-ws", "s/p=p"},
+		},
+		{
+			name:     "a new server declares a name one was renamed to",
+			lists:    []offeredList{ws("p-s"), from("s", "p")},
+			recorded: map[offeredKey]string{{"s", "p"}: "p-s"},
+			wantErr:  []string{"mcp p-s", "newly offered", "the servers workspace s's server p"},
+		},
+		{
+			name:     "a declared name recorded, a config server's now",
+			config:   []string{"p"},
+			lists:    []offeredList{ws("p")},
+			recorded: map[offeredKey]string{{"", "p"}: "p"},
+			want:     []string{"/p=p-ws"},
 		},
 		{
 			name:     "a recorded name a config server now has",
@@ -161,11 +174,14 @@ func TestFinalNames(t *testing.T) {
 	}
 }
 
-// The header holds every offered server's names once one differs, and
-// nothing when none does.
+// The header holds every offered server's names, renamed or not, and
+// nothing for a session offered none.
 func TestServerNamesRecord(t *testing.T) {
-	if raw := serverNamesRecord(unrenamed("a", "b")); raw != nil {
-		t.Errorf("no server renamed, recorded %s", raw)
+	if raw := serverNamesRecord(nil); raw != nil {
+		t.Errorf("no server offered, recorded %s", raw)
+	}
+	if raw := serverNamesRecord(unrenamed("a")); string(raw) != `[{"from":"","name":"a","as":"a"}]` {
+		t.Errorf("an unrenamed server, recorded %s", raw)
 	}
 	names := []offeredName{{offeredKey{"", "a"}, "a"}, {offeredKey{"s", "a"}, "a-s"}}
 	raw := serverNamesRecord(names)
@@ -282,7 +298,7 @@ func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 		t.Error("/mcp add took the recorded name of a server not offered now")
 	}
 
-	// A session with no clash records no names.
+	// A session with no clash records the name it gave.
 	plain := options(t, &scripted{})
 	plain.TrustMCP = true
 	plain.ServersWorkspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeServers)
@@ -291,8 +307,9 @@ func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s3.Close()
-	if h, _ := headerOf(t, plain.Root, s3); h.Extra[headerServerNames] != nil {
-		t.Errorf("with no clash the header holds %s", h.Extra[headerServerNames])
+	h3, _ := headerOf(t, plain.Root, s3)
+	if got, err := recordedNames(h3, nil); err != nil || !maps.Equal(got, map[offeredKey]string{{"servers", "p"}: "p"}) {
+		t.Errorf("with no clash the header holds %s, %v", h3.Extra[headerServerNames], err)
 	}
 }
 
@@ -328,18 +345,20 @@ func TestAResumeRecordsTheNamesItDecides(t *testing.T) {
 		name    string
 		config  []MCPServer
 		besides map[string]workspace.Workspace
-		// want are the servers' names the session holds, entries how many
-		// maps its record holds after, and refused what New's error holds.
+		// want are the servers' names the session holds, maps how many
+		// maps its record holds after, the header's among them, and
+		// refused what New's error holds.
 		want    []string
-		entries int
+		maps    int
 		refused string
 	}{
-		{name: "a new clash renames", config: config("p"), want: []string{"p", "p-servers"}, entries: 1},
-		{name: "and the next resume keeps the name", want: []string{"p-servers"}, entries: 1},
-		{name: "a server not offered before is recorded", besides: both, want: []string{"p-servers", "q"}, entries: 2},
-		{name: "once", besides: both, want: []string{"p-servers", "q"}, entries: 2},
-		{name: "the latest map holds it", config: config("q"), besides: both, refused: "your config's server q has it now", entries: 2},
-		{name: "and keeps what it held", config: config("p-servers"), refused: "your config's server p-servers has it now", entries: 2},
+		{name: "a new clash renames", config: config("p"), want: []string{"p", "p-servers"}, maps: 2},
+		{name: "and the next resume keeps the name", want: []string{"p-servers"}, maps: 2},
+		{name: "a server not offered before is recorded", besides: both, want: []string{"p-servers", "q"}, maps: 3},
+		{name: "once", besides: both, want: []string{"p-servers", "q"}, maps: 3},
+		{name: "a recorded server whose declared name yours takes is renamed", config: config("q"), besides: both, want: []string{"p-servers", "q", "q-b"}, maps: 4},
+		{name: "the latest map holds it", besides: both, want: []string{"p-servers", "q-b"}, maps: 4},
+		{name: "a name it was renamed to is still refused yours", config: config("p-servers"), refused: "your config's server p-servers has it now", maps: 4},
 	} {
 		o.MCP, o.ServersWorkspaces = step.config, step.besides
 		r, err := Resume(t.Context(), o, id)
@@ -372,8 +391,8 @@ func TestAResumeRecordsTheNamesItDecides(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := strings.Count(string(record), `"`+headerServerNames+`"`); got != step.entries {
-			t.Errorf("%s: the record holds %d maps, want %d", step.name, got, step.entries)
+		if got := strings.Count(string(record), `"`+headerServerNames+`"`); got != step.maps {
+			t.Errorf("%s: the record holds %d maps, want %d", step.name, got, step.maps)
 		}
 	}
 }

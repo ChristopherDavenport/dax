@@ -6,8 +6,9 @@ package agent
 // after (mcp__<final>__<tool>). The two differ when the declared name is a
 // configured server's or another offered one's. finalNames decides every
 // offered server's final name, once, and the session's header records the
-// map when a name differs, so a resumed session names them as it did; a
-// resume that decides a name the record does not hold writes the map again.
+// map of them, so a resumed session names them as it did; a resume that
+// decides a name the record does not hold writes the map again. What a name
+// meant when a grant was given is read from the same map (movedNames).
 
 import (
 	"cmp"
@@ -29,9 +30,9 @@ import (
 const sessionLabel = "ws"
 
 // headerServerNames is the header member holding the final names of the
-// offered servers: [{"from", "name", "as"}], every offered server's, written
-// only when some "as" is not its "name". from is "" for the session's
-// workspace, else the servers workspace's name.
+// offered servers: [{"from", "name", "as"}], every offered server's the
+// session connects, and absent for a session with none. from is "" for the
+// session's workspace, else the servers workspace's name.
 const headerServerNames = "dax:server_names"
 
 // offeredKey is an offered server as the workspace that offers it knows it:
@@ -160,8 +161,9 @@ func nameOffered(configured []MCPServer, lists []workspaceServers, recorded map[
 }
 
 // resumedNames are the final names the record of the session id in store
-// holds (recordedNames).
-func resumedNames(ctx context.Context, store agentsession.Store, id string) (map[offeredKey]string, error) {
+// holds (recordedNames), and the servers workspaces its header records,
+// whose offered servers a record from before the names were kept names.
+func resumedNames(ctx context.Context, store agentsession.Store, id string) (map[offeredKey]string, []ServersBeside, error) {
 	var (
 		sess *agentsession.Session
 		err  error
@@ -172,9 +174,10 @@ func resumedNames(ctx context.Context, store agentsession.Store, id string) (map
 		sess, err = store.Open(ctx, id)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("session %s: %w", id, err)
+		return nil, nil, fmt.Errorf("session %s: %w", id, err)
 	}
-	return recordedNames(sess.Header(), sess.Path(sess.Leaf()))
+	names, err := recordedNames(sess.Header(), sess.Path(sess.Leaf()))
+	return names, ServersWorkspacesOf(sess.Header()), err
 }
 
 // finalNames is the final name of every server lists offer, in the order of
@@ -186,8 +189,11 @@ func resumedNames(ctx context.Context, store agentsession.Store, id string) (map
 // there, and is kept for its server even while that server is not offered.
 // An offered name that no config server has, and no server placed before it,
 // is kept; any other becomes <name>-<label>. A labelled name that is taken,
-// or that is no server's name, is an error, as is a recorded name a config
-// server now has, or one a newly offered server declares.
+// or that is no server's name, is an error. So is a name recorded in place
+// of a declared one that a config server now has, or that a newly offered
+// server declares. A server recorded under its declared name, which a config
+// server now has, is named anew, and what was granted under the name is
+// held back (movedNames).
 func finalNames(config []string, lists []offeredList, recorded map[offeredKey]string) ([]offeredName, error) {
 	configured := func(name string) (string, bool) {
 		i := slices.IndexFunc(config, func(c string) bool { return collidesWithOffered(c, name) })
@@ -209,7 +215,8 @@ func finalNames(config []string, lists []offeredList, recorded map[offeredKey]st
 	}
 	of := func(k offeredKey) string { return fmt.Sprintf("%s's server %s", origin(k.from), k.name) }
 
-	// taken is whose each final name is; held, the recorded ones.
+	// taken is whose each final name is; held, the recorded ones that are
+	// not their server's declared name.
 	taken, held := map[string]offeredKey{}, map[string]offeredKey{}
 	keys := make([]offeredKey, 0, len(recorded))
 	for k := range recorded {
@@ -221,13 +228,19 @@ func finalNames(config []string, lists []offeredList, recorded map[offeredKey]st
 		if !workspace.ValidServerName(final) {
 			return nil, fmt.Errorf("mcp: the session's record names %s %q, which is not a server's name", of(k), final)
 		}
-		if other, ok := held[final]; ok {
+		if other, ok := taken[final]; ok {
 			return nil, fmt.Errorf("mcp: the session's record names both %s and %s %s", of(other), of(k), final)
 		}
 		if c, ok := configured(final); ok {
+			if final == k.name {
+				continue
+			}
 			return nil, fmt.Errorf("mcp %s: the session recorded %s under this name, and your config's server %s has it now; rename yours", final, of(k), c)
 		}
-		taken[final], held[final] = k, k
+		taken[final] = k
+		if final != k.name {
+			held[final] = k
+		}
 	}
 
 	var out []offeredName
@@ -236,7 +249,7 @@ func finalNames(config []string, lists []offeredList, recorded map[offeredKey]st
 		slices.Sort(names)
 		for _, name := range names {
 			k := offeredKey{l.from, name}
-			if final, ok := recorded[k]; ok {
+			if final, ok := recorded[k]; ok && taken[final] == k {
 				out = append(out, offeredName{k, final})
 				continue
 			}
@@ -275,10 +288,9 @@ func finalNames(config []string, lists []offeredList, recorded map[offeredKey]st
 	return out, nil
 }
 
-// serverNamesRecord is the header member of names, nil when every server
-// keeps the name it declares.
+// serverNamesRecord is the header member of names, nil when there are none.
 func serverNamesRecord(names []offeredName) json.RawMessage {
-	if !slices.ContainsFunc(names, func(n offeredName) bool { return n.final != n.name }) {
+	if len(names) == 0 {
 		return nil
 	}
 	raw, err := json.Marshal(asRecorded(names))
@@ -304,7 +316,8 @@ func compareKeys(a, b offeredKey) int {
 
 // recordedNames are the final names a session records, those of its header
 // h, or of the last entry on path that a resume wrote (changedNames); nil
-// for a record with neither, whose session renamed no server.
+// for a record with neither: a session offered no server, or one recorded
+// before the names were kept.
 func recordedNames(h agentsession.Header, path []agentsession.Entry) (map[offeredKey]string, error) {
 	raw, _ := member(h, headerServerNames)
 	for _, e := range path {
@@ -334,37 +347,66 @@ func recordedNames(h agentsession.Header, path []agentsession.Entry) (map[offere
 	return out, nil
 }
 
-// changedNames is the map a resume records when it decided names, names,
-// that recorded does not hold: recorded's, those of servers not offered now
-// among them, with names'; nil when it decided none such. A record with no
-// map holds every server under its declared name.
-func changedNames(recorded map[offeredKey]string, names []offeredName) []offeredName {
-	if !slices.ContainsFunc(names, func(n offeredName) bool {
-		if recorded == nil {
-			return n.final != n.name
-		}
-		return recorded[n.offeredKey] != n.final
-	}) {
-		return nil
+// changedNames is the map a resume records when what it decided differs from
+// recorded, and whether it does: recorded's, those of servers not offered now
+// among them, with names'. A server recorded under its declared name, which a
+// configured server now has, is left out: that name is the config's.
+func changedNames(recorded map[offeredKey]string, names []offeredName, configured []MCPServer) ([]offeredName, bool) {
+	all := maps.Clone(recorded)
+	if all == nil {
+		all = map[offeredKey]string{}
 	}
-	all := map[offeredKey]string{}
-	maps.Copy(all, recorded)
+	maps.DeleteFunc(all, func(k offeredKey, final string) bool {
+		return final == k.name && slices.ContainsFunc(configured, func(m MCPServer) bool { return collidesWithOffered(m.Name, final) })
+	})
 	for _, n := range names {
 		all[n.offeredKey] = n.final
+	}
+	if maps.Equal(all, recorded) {
+		return nil, false
 	}
 	out := make([]offeredName, 0, len(all))
 	for k, final := range all {
 		out = append(out, offeredName{k, final})
 	}
 	slices.SortFunc(out, func(a, b offeredName) int { return compareKeys(a.offeredKey, b.offeredKey) })
-	return out
+	return out, true
+}
+
+// movedNames are the server names that mean another server now than in the
+// record a session is resumed from, whose map is recorded and whose servers
+// workspaces' were was: the final name of an offered server of names that the
+// record does not show under it from the same origin, and a configured
+// server's name that the record gave an offered one. A record with no map
+// shows no offered server, and names a servers workspace's by its declared
+// name. What was granted under such a name was another server's.
+func movedNames(recorded map[offeredKey]string, was []ServersBeside, names []offeredName, configured []MCPServer) []string {
+	var moved []string
+	for _, n := range names {
+		if recorded[n.offeredKey] != n.final {
+			moved = append(moved, n.final)
+		}
+	}
+	had := slices.Collect(maps.Values(recorded))
+	if recorded == nil {
+		for _, b := range was {
+			had = append(had, b.Servers...)
+		}
+	}
+	for _, m := range configured {
+		if slices.Contains(had, m.Name) {
+			moved = append(moved, m.Name)
+		}
+	}
+	slices.Sort(moved)
+	return slices.Compact(moved)
 }
 
 // recordServerNames writes names, the whole map, into the session's record,
 // where the next resume reads it in place of the map before.
 func (s *Session) recordServerNames(ctx context.Context, names []offeredName) {
 	rec := s.Kit.Recorder()
-	if rec == nil || len(names) == 0 {
+	if rec == nil {
 		return
 	}
 	if _, err := rec.Annotate(context.WithoutCancel(ctx), contextNS, map[string]any{headerServerNames: asRecorded(names)}); err != nil {

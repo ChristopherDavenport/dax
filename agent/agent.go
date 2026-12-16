@@ -664,9 +664,13 @@ type Session struct {
 	// serverNames are the offered servers' two names (finalNames), which
 	// the header records when one differs.
 	serverNames []offeredName
-	// newNames is the map a resume has to record (changedNames); nil for
-	// none.
-	newNames []offeredName
+	// newNames is the map a resume has to record when namesChanged
+	// (changedNames).
+	newNames     []offeredName
+	namesChanged bool
+	// moved are the server names that mean another server than in the
+	// record a resume goes on from (movedNames).
+	moved []string
 	// beside are the servers workspaces, by name, each with its
 	// descriptor and the MCP servers it offered, connected at open.
 	beside []ServersBeside
@@ -1323,11 +1327,14 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// ones', decided before anything goes by one (offerednames.go).
 	_, starts := ws.(workspace.Starter)
 	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP)
-	var recorded map[offeredKey]string
+	var (
+		recorded map[offeredKey]string
+		was      []ServersBeside
+	)
 	if resume != "" && store != nil {
 		// A header that cannot be read fails the resume below, in the
 		// kit's words, unless there are offered servers to name by it.
-		recorded, err = resumedNames(ctx, store, resume)
+		recorded, was, err = resumedNames(ctx, store, resume)
 		if err != nil && slices.ContainsFunc(lists, func(l workspaceServers) bool { return len(l.servers) > 0 }) {
 			return nil, err
 		}
@@ -1336,7 +1343,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		return nil, err
 	}
 	if resume != "" {
-		s.newNames = changedNames(recorded, s.serverNames)
+		s.newNames, s.namesChanged = changedNames(recorded, s.serverNames, servers)
+		s.moved = movedNames(recorded, was, s.serverNames, servers)
 	}
 	var offered []MCPServer
 	for _, l := range lists {
@@ -1870,9 +1878,13 @@ func (s *Session) resumed(id string) error {
 	if sub := s.SubagentModel(); sub != recordedSubagentModel(sess, sess.Leaf()) {
 		s.recordSubagentModel(context.Background(), sub)
 	}
-	// The offered servers' names, where this resume decided one the record
-	// did not hold (offerednames.go).
-	s.recordServerNames(context.Background(), s.newNames)
+	// The offered servers' names, where this resume decided other than the
+	// record held (offerednames.go), after the grants are made again, so a
+	// name is not recorded as meaning its new server while a grant given to
+	// the old one still stands.
+	if s.namesChanged {
+		s.recordServerNames(context.Background(), s.newNames)
+	}
 	// Background work its calls started ended with the dax that ran it.
 	s.endLostBackground(context.Background())
 	return nil
