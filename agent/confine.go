@@ -243,13 +243,13 @@ func newConfiner(mode string, envs []boxEnvelope, set *connect.Set, project []st
 			// A program a confined call runs must not write what the user's
 			// git runs. In a place the maker made, only a clone keeps that,
 			// its work coming back as git objects. rw holds the repository's
-			// .git and the configured paths read-only, but not hook files
-			// beside such a path (husky's .husky/pre-commit, beside the
-			// .husky/_ its core.hooksPath names).
+			// .git, the configured paths and .husky read-only, but not what
+			// a hook runs from the tree (scripts, node_modules/.bin, which
+			// husky puts first on the PATH).
 			if e.placeMode != workspace.ModeClone {
 				why := "the mode of this place is not known"
 				if e.placeMode == workspace.ModeRW {
-					why = "this is an rw place, where a command can write the hooks your git runs (.husky/pre-commit, say)"
+					why = "this is an rw place, where a command can write what your git hooks run (node_modules/.bin, say)"
 				}
 				fmt.Fprintf(warnings{}, "dax: box.confine workspace does nothing here: %s, so the workspace's tools ask as without it\n", why)
 				break
