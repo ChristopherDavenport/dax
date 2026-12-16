@@ -594,6 +594,13 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg
 		// Gap two: with tasks of its own come the tools that list, read
 		// and cancel them, over the peer's own tasks alone (peers_own.go).
 		cfg = withOwnTasks(cfg)
+		// A peer the peer sends to may answer again while its own task is
+		// held: that report arrives as an event on the call's inbox, and
+		// wakes this peer as one wakes the main agent.
+		cfg.Events, cfg.FrameEvent = main.Events, main.FrameEvent
+		// The consent is from the verdicts of the peer's own calls
+		// (Env.ChildPolicy), not the main agent's observer.
+		cfg.Consent = peerConsent(c.env.ChildConsent())
 	}
 	p := c.newPeer(d.Name)
 	p.cfg = cfg
@@ -632,6 +639,25 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg
 		return nil, fmt.Errorf("serving %s: %w", d.Name, err)
 	}
 	return p, nil
+}
+
+// peerConsent is the consent a created peer's agent decides its calls'
+// events by: the session's for a sub-agent's calls (consent,
+// Env.ChildConsent), for the peer tools' calls alone, so
+// a report of a peer it sends to may wake it and no other tool's event
+// may. consent is asked of every call, since it forgets what it kept of
+// one only when asked. nil for a session with none.
+func peerConsent(consent func(context.Context, agentturn.ConsentCall) string) func(context.Context, agentturn.ConsentCall) string {
+	if consent == nil {
+		return nil
+	}
+	return func(ctx context.Context, call agentturn.ConsentCall) string {
+		c := consent(ctx, call)
+		if !slices.Contains(peerTools(), call.Tool) {
+			return ""
+		}
+		return c
+	}
 }
 
 // recordedConversations is a created peer's conversation store:

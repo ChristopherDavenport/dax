@@ -568,6 +568,13 @@ type Env interface {
 	// mode, the conversations a search may read) sees a caller's peer as
 	// the caller's, never as the person.
 	CarryCaller(from, to context.Context) context.Context
+	// ChildConsent is the Config.Consent of a sub-agent served as an
+	// agent of its own with Config.Events: a call of its that
+	// ChildPolicy decided gives its tasks' events the consent a call of
+	// the main agent's would, a person's approval, or an allow of the
+	// person's own rules or of an extension's that sets EventConsent. A
+	// sub-agent with no such hook is woken by no event.
+	ChildConsent() func(context.Context, agentturn.ConsentCall) string
 	// ReloadSkills asks the session to discover its skills again
 	// (agentkit's Kit.ReloadSkills) at the main agent's next turn,
 	// before its model call, when none of its calls is being decided:

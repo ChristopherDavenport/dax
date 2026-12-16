@@ -749,6 +749,12 @@ type Session struct {
 	// frames are the extensions' words for their tools' events
 	// (extension.Extension.FrameEvent), by tool name, set at start.
 	frames map[string]eventFramer
+	// childObserve is told the verdicts of the sub-agents' calls
+	// (childPolicy), from which childConsent gives a served sub-agent's
+	// events the consent the main agent's calls would have
+	// (Env.ChildConsent).
+	childObserve func(context.Context, agentpolicy.Verdict)
+	childConsent func(context.Context, agentturn.ConsentCall) string
 	// onClose are the functions extensions asked to run when the session
 	// closes (Env.OnClose).
 	closeMu sync.Mutex
@@ -1177,6 +1183,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// shipped by an extension that says so (EventConsent); with the
 	// policy off nothing consents (eventframe.go).
 	consented := append([]string{policy.SourceUser, policy.SourceSession, policy.SourceSaved}, a.consenting...)
+	s.childObserve, s.childConsent = agentkit.VerdictConsent(consented...)
 	kopts = append(kopts, agentkit.WithEvents(consented...),
 		agentkit.WithEventFrame(s.frameEvent))
 	kopts = append(kopts, agentkit.WithToolWrap(func(_ string, t agenttool.Tool) agenttool.Tool {
@@ -3030,6 +3037,7 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 		}
 		v = s.sessionGrantFor(bctx, e, info, v)
 		s.recordVerdict(ctx, v)
+		s.childObserve(ctx, v)
 		var h *agentturn.ToolDecision
 		if hook != nil {
 			h, err = hook(bctx, info)
