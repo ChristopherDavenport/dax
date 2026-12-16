@@ -131,8 +131,9 @@ func listsPlace(s config.BoxSettings) (bool, error) {
 // sets execute serves at the read limit maxRead; its progress goes to w. The server is
 // connected by the caller, which makes and returns the place through
 // boxplace.Lifecycle. It returns the project's name beside the server, which
-// is the identity the session goes by once the place is made (Adopt).
-func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, hc box.HostConfig, maxRead int64, w io.Writer) (*wsbox.Server, string, error) {
+// is the identity the session goes by once the place is made (Adopt). found
+// is told of a persistent place of another dax's that a make takes.
+func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, hc box.HostConfig, maxRead int64, w io.Writer, found *boxplace.FoundPlace) (*wsbox.Server, string, error) {
 	b, err := projectBox(dir)
 	if err != nil {
 		return nil, "", err
@@ -166,6 +167,7 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 		Dax:        self,
 		Project:    b.Name,
 		Say:        func(line string) { fmt.Fprintln(w, view.Clean(line)) },
+		Found:      found,
 	}, boxplace.ServerSettings{Name: p.name, Version: p.version, Sets: sets, MaxReadBytes: maxRead})
 	if err != nil {
 		return nil, "", err

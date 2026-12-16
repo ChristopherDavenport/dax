@@ -468,6 +468,8 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// boxProject is the box's project name, the identity its place's
 		// session goes by once the place is made (Executor.Adopt).
 		boxProject string
+		// found is the persistent place of another dax's the make takes.
+		found boxplace.FoundPlace
 		// hosted is the hub workspace.hub hosts, nil without one.
 		hosted *hostedHub
 		// dialed are the workspaces dialed at a URL, the session's and the
@@ -494,7 +496,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// The place is workspace-mcp's box server, served in process: the
 			// executor connects to it below, and the session's end returns the
 			// place through the box's lifecycle tools.
-			srv, project, err := p.openBox(ctx, *settings.Box, dir, hc, settings.MaxReadBytes, os.Stderr)
+			srv, project, err := p.openBox(ctx, *settings.Box, dir, hc, settings.MaxReadBytes, os.Stderr, &found)
 			if err != nil {
 				return fmt.Errorf("--box: %w", err)
 			}
@@ -559,7 +561,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			lc := boxplace.NewLifecycle(ex)
 			made, err := startPlace(ctx, lc, *settings.Box, os.Stderr)
 			if err != nil {
-				return fmt.Errorf("--box: %w", err)
+				return fmt.Errorf("--box: %w", found.Explain(err))
 			}
 			// The session goes by the place's identity from here on, as it
 			// did when dax execute served the place: the box named only

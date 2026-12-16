@@ -23,8 +23,8 @@ type ServerSettings struct {
 }
 
 // NewServer is the box server that makes a session's places in process: its
-// maker is the place maker o plans, its offering is dax workspace-mcp serve in\n// the place,
-// and the harness calls the server's sweep, make, return and abandon tools
+// maker is the place maker o plans, its offering is dax workspace-mcp serve in
+// the place, and the harness calls the server's sweep, make, return and abandon tools
 // (Lifecycle). NewServer sweeps and makes nothing.
 func NewServer(ctx context.Context, o Options, s ServerSettings) (*box.Server, error) {
 	m, req, err := prepare(ctx, o, sayOf(o))
@@ -45,8 +45,8 @@ type serverMaker interface {
 // serverOptions is the box server's options over m: the request every make
 // starts from (req, with the mode and persistence left to the make), what a
 // make may choose (o's mode and lifetime), and the offering's argv. A found
-// persistent place is taken only if its offering runs those words
-// (checkOffering). It needs no docker, so a test can call it with a fake
+// persistent place is taken only if its offering runs those words, and its
+// version is noted when it is another one (checkOffering). It needs no docker, so a test can call it with a fake
 // maker.
 func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s ServerSettings) box.Options {
 	req.Mode, req.Persistent = "", false
@@ -62,7 +62,8 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 			if err != nil || !found {
 				return made, found, err
 			}
-			if err := checkOffering(ctx, m, o, s.Name, made.ID); err != nil {
+			o.Found.set("", "", "", "")
+			if err := checkOffering(ctx, m, o, s, made); err != nil {
 				return agentworkspace.Made{}, false, err
 			}
 			return made, true, nil
@@ -78,16 +79,17 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 // probeTimeout bounds asking a found place's offering what it can run.
 const probeTimeout = 30 * time.Second
 
-// checkOffering refuses the persistent place id if its offering is a dax
-// older than the words it is run by. A place keeps the binary of the dax
-// that made it mounted, so after an upgrade a persistent place may still
-// hold one with no workspace-mcp command; that dax still ends it. name is
-// this program's, for the error. Only the older dax's own answer refuses:
-// any other failure is left to the offering's start, which reports it.
-func checkOffering(ctx context.Context, m serverMaker, o Options, name, id string) error {
+// checkOffering asks the offering of made, a found persistent place, for its
+// version. A place keeps the binary of the dax that made it mounted, so after
+// an upgrade a persistent place may still hold one with no workspace-mcp
+// command, which is refused, saying how to end it. One that has the command
+// and names another version than s's is taken, and noted in o.Found: most
+// upgrades change no tool, and a make that then fails is explained by it.
+// Any other failure is left to the offering's start, which reports it.
+func checkOffering(ctx context.Context, m serverMaker, o Options, s ServerSettings, made agentworkspace.Made) error {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	argv, err := m.ExecArgv(ctx, id, checkout.ExecRequest{Argv: []string{OfferPath, Word, "version"}})
+	argv, err := m.ExecArgv(ctx, made.ID, checkout.ExecRequest{Argv: []string{OfferPath, Word, "version"}})
 	if err != nil {
 		return nil
 	}
@@ -96,10 +98,19 @@ func checkOffering(ctx context.Context, m serverMaker, o Options, name, id strin
 		run = runCommand
 	}
 	out, err := run(ctx, argv)
-	if err == nil || !strings.Contains(string(out), fmt.Sprintf("unknown command %q", Word)) {
+	if err != nil {
+		if strings.Contains(string(out), fmt.Sprintf("unknown command %q", Word)) {
+			return anotherDax(s.Name, made.ID, made.Descriptor.Instance, "", nil)
+		}
 		return nil
 	}
-	return fmt.Errorf("box: the persistent place %s was made by an older %s, whose program in the place has no %s command: return or abandon it (/return or /abandon) in a session of the %s that made it, then start this one again", id, name, Word, name)
+	if v, ok := offeredVersion(out); ok && v != s.Version {
+		if !versionWord.MatchString(v) {
+			v = "of another version"
+		}
+		o.Found.set(s.Name, made.ID, made.Descriptor.Instance, v)
+	}
+	return nil
 }
 
 // runCommand runs argv and answers its standard output and error.

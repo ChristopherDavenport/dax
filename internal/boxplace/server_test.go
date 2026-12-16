@@ -130,48 +130,76 @@ func TestOfferArgs(t *testing.T) {
 type foundMaker struct{ fakeServerMaker }
 
 func (foundMaker) Persistent(context.Context, string) (agentworkspace.Made, bool, error) {
-	return agentworkspace.Made{ID: "place-1"}, true, nil
+	return agentworkspace.Made{ID: "place-1", Descriptor: agentworkspace.Descriptor{Instance: "c1"}}, true, nil
+}
+
+// The advice for a persistent place another dax made is something the user
+// can do: copy that dax out of the container and run it.
+func TestTheAdviceForAnotherDaxsPlace(t *testing.T) {
+	const older = "box: the persistent place place-1 was made by an older dax, whose tools are not this one's. To keep its work, copy that dax out with `docker cp c1:/usr/local/bin/workspace-offer <file>`, run `<file> --box` in this directory with box.lifetime \"persistent\" in your config, and /return or /abandon the place there. Nothing in the place was changed."
+	if got := anotherDax("dax", "place-1", "c1", "", nil).Error(); got != older {
+		t.Errorf("an older dax:\n%s\nwant\n%s", got, older)
+	}
+	cause := errors.New("make place: the place's offering's tool \"read\" is not the one this server relays")
+	got := anotherDax("dax", "place-1", "", "v0.0.80", cause)
+	for _, want := range []string{"made by dax v0.0.80, whose", "docker cp <the place's container>:", "was changed. The cause: make place: "} {
+		if !strings.Contains(got.Error(), want) {
+			t.Errorf("%q does not say %q", got, want)
+		}
+	}
+	if !errors.Is(got, cause) {
+		t.Errorf("the cause is lost: %v", got)
+	}
 }
 
 // A persistent place keeps the binary of the dax that made it mounted, so
-// after an upgrade its offering may have no workspace-mcp command. It is
-// refused, saying which dax ends it, and only that dax's answer refuses: any
-// other failure is left to the offering's start.
-func TestAPersistentPlaceOfAnOlderDaxIsRefused(t *testing.T) {
+// after an upgrade its offering may have no workspace-mcp command: it is
+// refused with the advice. Another version that has the command is taken,
+// and a make that then fails is explained by it; one of this version, or one
+// whose version nothing learned, is not.
+func TestAPersistentPlaceOfAnotherDax(t *testing.T) {
+	failed := errors.New("make place: it did not serve")
 	for _, tc := range []struct {
 		name    string
 		out     string
 		err     error
 		refused bool
+		by      string // who Explain says made it; "" leaves the error alone
 	}{
 		{name: "this dax's", out: "dax workspace-mcp v1\n"},
+		{name: "another version's", out: "WARNING: something of docker's\ndax workspace-mcp v0.9\n", by: "dax v0.9"},
+		{name: "a version no terminal is given", out: "dax workspace-mcp \x1b[2J\n", by: "dax of another version"},
 		{name: "an older dax's", out: "dax: unknown command \"workspace-mcp\" for \"dax\"\n", err: errors.New("exit status 1"), refused: true},
 		{name: "a docker that failed", out: "Cannot connect to the Docker daemon", err: errors.New("exit status 1")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var ran []string
-			o := Options{Run: func(_ context.Context, argv []string) ([]byte, error) {
+			var learned FoundPlace
+			o := Options{Found: &learned, Run: func(_ context.Context, argv []string) ([]byte, error) {
 				ran = argv
 				return []byte(tc.out), tc.err
 			}}
-			got := serverOptions(foundMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, o, ServerSettings{Name: "dax"})
+			got := serverOptions(foundMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, o, ServerSettings{Name: "dax", Version: "v1"})
 			made, found, err := got.Persistent(t.Context(), "/home/me/app")
 			if want := []string{"exec", "place-1", "false", OfferPath, "workspace-mcp", "version"}; !slices.Equal(ran, want) {
 				t.Errorf("asked %q, want %q", ran, want)
 			}
-			if !tc.refused {
-				if err != nil || !found || made.ID != "place-1" {
-					t.Errorf("Persistent = %+v, %v, %v; want the place", made, found, err)
+			if tc.refused {
+				want := anotherDax("dax", "place-1", "c1", "", nil).Error()
+				if found || made.ID != "" || err == nil || err.Error() != want {
+					t.Errorf("Persistent = %+v, %v, %v; want %q", made, found, err, want)
 				}
 				return
 			}
-			if found || made.ID != "" {
-				t.Errorf("Persistent = %+v, %v; want no place", made, found)
+			if err != nil || !found || made.ID != "place-1" {
+				t.Errorf("Persistent = %+v, %v, %v; want the place", made, found, err)
 			}
-			for _, want := range []string{"place place-1 was made by an older dax", "return or abandon it", "of the dax that made it"} {
-				if err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("error = %v, want %q", err, want)
-				}
+			explained := learned.Explain(failed)
+			switch {
+			case tc.by == "" && explained != failed:
+				t.Errorf("Explain = %v, want the error as it was", explained)
+			case tc.by != "" && explained.Error() != anotherDax("dax", "place-1", "c1", strings.TrimPrefix(tc.by, "dax "), failed).Error():
+				t.Errorf("Explain = %v, want it made by %s", explained, tc.by)
 			}
 		})
 	}
@@ -242,6 +270,58 @@ func (p *placeMaker) dial(_ context.Context, _ []string) (sdk.Transport, error) 
 		return nil, err
 	}
 	return ct, nil
+}
+
+// foundPlaceMaker is placeMaker with a running persistent place over every
+// location, place-9.
+type foundPlaceMaker struct{ *placeMaker }
+
+func (p foundPlaceMaker) Persistent(context.Context, string) (agentworkspace.Made, bool, error) {
+	return agentworkspace.Made{ID: "place-9", Workdir: p.dir, Persistent: true, Descriptor: agentworkspace.Descriptor{Instance: "c9"}}, true, nil
+}
+
+// A make over a found place whose dax serves other tools fails through the
+// box server and its lifecycle client, and Explain says what to do with the
+// place, the cause after it.
+func TestAMakeOverAnotherDaxsPlaceSaysWhatToDo(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	p := foundPlaceMaker{newPlaceMaker(t)}
+	var learned FoundPlace
+	o := Options{Mode: agentworkspace.ModeClone, Persistent: true, Found: &learned, Run: func(context.Context, []string) ([]byte, error) {
+		return []byte("dax workspace-mcp v0\n"), nil
+	}}
+	// The server relays a read tool at a limit the place's offering, which
+	// keeps the default, does not serve.
+	bo := serverOptions(p, agentworkspace.MakeRequest{Location: p.dir}, o,
+		ServerSettings{Name: "dax", Version: "v1", Sets: []toolset.Builder{toolset.Standard()}, MaxReadBytes: 4 << 20})
+	bo.Dial = p.dial
+	srv, err := box.NewServer(bo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ct := sdk.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	r, err := connect.Connect(ctx, ct, connect.ConnectOptions{Name: "harness", Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	_, _, err = NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, true)
+	if err == nil {
+		t.Fatal("the make succeeded")
+	}
+	got := learned.Explain(err).Error()
+	for _, want := range []string{"the persistent place place-9 was made by dax v0,", "docker cp c9:", "The cause: ", err.Error()} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Explain = %q, want %q", got, want)
+		}
+	}
+	if err := srv.Close(); err != nil {
+		t.Errorf("closing the server: %v", err)
+	}
 }
 
 // TestTheLifecycleClientDrivesABoxServer is the box server built by serverOptions

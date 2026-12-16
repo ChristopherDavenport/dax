@@ -1,0 +1,83 @@
+package boxplace
+
+// This file is what is said of a persistent place another dax made. The
+// place keeps that dax mounted as its offering, so after an upgrade, or with
+// an older binary than the one that made it, this dax may not be able to
+// serve it.
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"sync"
+)
+
+// FoundPlace is what was learned of the persistent place a make took rather
+// than made: the version of the program in it, when it is not this one's. It
+// is Options.Found, and Explain reads it once the make has failed. The zero
+// value knows nothing, and so does nil.
+type FoundPlace struct {
+	mu                            sync.Mutex
+	name, id, instance, otherThan string // otherThan is the other version
+}
+
+func (f *FoundPlace) set(name, id, instance, version string) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.name, f.id, f.instance, f.otherThan = name, id, instance, version
+}
+
+// Explain is err, the failure of a session's make. When the make took a
+// running persistent place whose program is another version than this one,
+// it says what to do about that place, with err after it; otherwise it is
+// err. A version that differs refuses nothing by itself, since most
+// upgrades change no tool and the place goes on working.
+func (f *FoundPlace) Explain(err error) error {
+	if f == nil || err == nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.otherThan == "" {
+		return err
+	}
+	return anotherDax(f.name, f.id, f.instance, f.otherThan, err)
+}
+
+// anotherDax is the error of the persistent place id, whose program is
+// another name (this program's) than this one: its version, "" for one too
+// old to say, its container instance, and cause, nil for none. It says how
+// to reach the place with the program that made it, which is often gone from
+// this machine but is in the container. A session over a persistent place is
+// `--box` with box.lifetime persistent: there is no flag for the lifetime.
+func anotherDax(name, id, instance, version string, cause error) error {
+	by := "an older " + name
+	if version != "" {
+		by = name + " " + version
+	}
+	if instance == "" {
+		instance = "<the place's container>"
+	}
+	advice := fmt.Sprintf("box: the persistent place %s was made by %s, whose tools are not this one's. To keep its work, copy that %s out with `docker cp %s:%s <file>`, run `<file> --box` in this directory with box.lifetime \"persistent\" in your config, and /return or /abandon the place there. Nothing in the place was changed.",
+		id, by, name, instance, OfferPath)
+	if cause == nil {
+		return fmt.Errorf("%s", advice)
+	}
+	return fmt.Errorf("%s The cause: %w", advice, cause)
+}
+
+// versionWord is a version as a program in a place may name it: it is printed
+// to a terminal, and the place is where the model runs.
+var versionWord = regexp.MustCompile(`^[A-Za-z0-9._+()-]{1,80}$`)
+
+// offeredVersion is the version in out, what "workspace-mcp version" run in
+// a place answered ("<name> workspace-mcp <version>"), and whether out names
+// one at all.
+func offeredVersion(out []byte) (string, bool) {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	_, v, ok := strings.Cut(strings.TrimSpace(lines[len(lines)-1]), " "+Word+" ")
+	return v, ok
+}

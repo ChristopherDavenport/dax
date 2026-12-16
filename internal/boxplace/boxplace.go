@@ -55,6 +55,9 @@ type Options struct {
 	// for asking a found persistent place's offering what it can run. nil
 	// runs it.
 	Run func(ctx context.Context, argv []string) ([]byte, error)
+	// Found, when set, is told of a found persistent place whose program is
+	// another version, for the error of a make that then fails.
+	Found *FoundPlace
 }
 
 // Plan resolves o into the maker's options and the place's request. It
