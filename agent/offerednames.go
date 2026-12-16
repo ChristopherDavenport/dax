@@ -93,7 +93,9 @@ func offeringsOf(ctx context.Context, o Options, ws workspace.Workspace) ([]work
 		if err != nil {
 			return nil, nil, err
 		}
-		lists = append(lists, workspaceServers{by: "the workspace", servers: list, hash: offeredHash(sp, list), address: o.sessionAddress(ws)})
+		l := workspaceServers{by: "the workspace", servers: list, hash: offeredHash(sp, list), address: o.sessionAddress(ws)}
+		identify(o, l)
+		lists = append(lists, l)
 	}
 	// The servers workspaces', beside them.
 	named, err := serversWorkspaces(o)
@@ -125,9 +127,18 @@ func offeringsOf(ctx context.Context, o Options, ws workspace.Workspace) ([]work
 			rec.Servers = append(rec.Servers, m.declared)
 		}
 		beside = append(beside, rec)
-		lists = append(lists, workspaceServers{from: b.name, by: this, servers: list, hash: offeredHash(sp, list), address: workspaceAddress(d)})
+		l := workspaceServers{from: b.name, by: this, servers: list, hash: offeredHash(sp, list), address: workspaceAddress(d)}
+		identify(o, l)
+		lists = append(lists, l)
 	}
 	return lists, beside, nil
+}
+
+// identify gives each server of l the identity a saved grant records.
+func identify(o Options, l workspaceServers) {
+	for i := range l.servers {
+		l.servers[i].offeredID = offeredIdentity(o, l, l.servers[i].declared)
+	}
 }
 
 // nameOffered gives each server of lists its final name (finalNames), beside

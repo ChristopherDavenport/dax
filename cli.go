@@ -1296,7 +1296,7 @@ func mcpServersOf(s config.Settings, flag string) []agent.MCPServer {
 		})
 	}
 	if flag != "" {
-		out = append(out, agent.MCPServer{Name: config.MCPFlagName, Command: flag})
+		out = append(out, agent.MCPServer{Name: config.MCPFlagName, Command: flag, Flag: true})
 	}
 	return out
 }

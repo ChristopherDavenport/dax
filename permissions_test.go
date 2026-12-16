@@ -96,3 +96,15 @@ func TestSkillsApprove(t *testing.T) {
 		}
 	}
 }
+
+// A rule saved by name, held back, is listed as that, from the info
+// alone, which a served session sends too.
+func TestPermissionsListsWhatIsHeldBack(t *testing.T) {
+	info := agent.Info{Policy: &agent.PolicyInfo{Mode: policy.ModeDefault, Default: "ask", Held: []string{"mcp__p__ping"}}}
+	got := strings.Join(permissionLines(info), "\n")
+	for _, want := range []string{"held back (saved by name, with no server recorded", "\n  mcp__p__ping"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("/permissions lacks %q:\n%s", want, got)
+		}
+	}
+}

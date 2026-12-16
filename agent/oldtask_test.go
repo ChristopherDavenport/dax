@@ -408,7 +408,7 @@ func TestASavedRuleOfTheTaskToolIsLogged(t *testing.T) {
 	}
 	file := DefaultGrantsFile(userDir)
 	for _, rule := range []string{"task_model(opus-9)", "task"} {
-		if err := saveGrant(file, desc, rule); err != nil {
+		if err := saveGrant(file, desc, rule, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

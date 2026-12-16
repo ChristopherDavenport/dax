@@ -46,7 +46,9 @@ const (
 
 // GrantOffer is what dax offers beside a permission: Rule, the rule an
 // approval "always" would grant ("" offers only once), and Saved,
-// whether it can be kept for the project.
+// whether it can be kept for the project: false for a session that keeps
+// none, and for a tool of an MCP server dax cannot identify (one a
+// program connects over a transport of its own).
 type GrantOffer struct {
 	Rule  string
 	Saved bool
@@ -59,6 +61,11 @@ type grants struct {
 	mu      sync.Mutex
 	session []string
 	own     map[string][]string
+	// bound is whose tools each MCP server's rule named when it was
+	// granted under a scope, and active the rules of each scope in the
+	// engine now, those that still mean that (grantssession.go).
+	bound  map[grantedRule]ruleOwner
+	active map[string][]string
 }
 
 // GrantOffer is the grant dax offers for the pending call callID: a rule
@@ -89,7 +96,13 @@ func (s *Session) GrantOffer(ctx context.Context, callID string) GrantOffer {
 	if r, err := agentpolicy.ParseRules(rule); rule == "" || err != nil || len(r) != 1 {
 		return GrantOffer{}
 	}
-	return GrantOffer{Rule: rule, Saved: s.opts.grantsFile() != ""}
+	return GrantOffer{Rule: rule, Saved: s.keepable(rule)}
+}
+
+// keepable says whether rule can be kept for the project: a rule of an
+// MCP server's tool only while dax can say which server it is.
+func (s *Session) keepable(rule string) bool {
+	return s.opts.grantsFile() != "" && (!namesMCPTool(rule) || s.ruleServer(rule).identity() != nil)
 }
 
 // Grant makes the grant a person chose with their approval of the
@@ -99,7 +112,8 @@ func (s *Session) GrantOffer(ctx context.Context, callID string) GrantOffer {
 // scope), which a mode switch leaves in force and which ends with the
 // conversation. GrantSaved keeps the rule in the user's grants file
 // for the project and rebuilds the policy with it (SetPolicy, its
-// reason the rule). GrantOnce does nothing. Make it before the Resume
+// reason the rule). A rule of an MCP server's tool is kept with the
+// server it was granted for. GrantOnce does nothing. Make it before the Resume
 // that answers the call, while the engine still holds its verdict.
 func (s *Session) Grant(ctx context.Context, callID string, kind GrantKind, rule string) error {
 	if kind == GrantOnce {
@@ -110,41 +124,24 @@ func (s *Session) Grant(ctx context.Context, callID string, kind GrantKind, rule
 	case offer.Rule == "" || offer.Rule != rule:
 		return fmt.Errorf("dax offers no grant of %s for this call", rule)
 	case kind == GrantSaved && !offer.Saved:
-		return errors.New("this session keeps no grants for the project")
+		return fmt.Errorf("this session cannot keep %s for the project", rule)
 	}
 	eng := s.Kit.Engine()
 	switch kind {
 	case GrantSession:
 		return s.grantSession(ctx, rule)
 	case GrantSaved:
-		if err := saveGrant(s.opts.grantsFile(), s.ws.Descriptor(), rule); err != nil {
+		server := s.ruleServer(rule).identity()
+		if err := saveGrant(s.opts.grantsFile(), s.ws.Descriptor(), rule, server); err != nil {
 			return fmt.Errorf("%s was not kept: %w", rule, err)
 		}
 		s.modes.mu.Lock()
 		defer s.modes.mu.Unlock()
-		st := s.modes.settings
-		if st == nil {
+		if s.modes.settings == nil {
 			return ErrNoPolicy
 		}
-		if !slices.Contains(st.Saved, rule) {
-			st.Saved = append(slices.Clone(st.Saved), rule)
-		}
-		p, err := policy.Build(*st)
-		if err != nil {
-			return err
-		}
-		if err := eng.SetPolicy(ctx, p, "kept "+rule+" for the project"); err != nil {
-			return err
-		}
-		// The A2A callers' floor reads the user's saved rules too.
-		if peers := s.modes.peers; peers != nil {
-			pp, err := peerPolicy(*st)
-			if err != nil {
-				return err
-			}
-			return peers.SetPolicy(ctx, pp, "kept "+rule+" for the project")
-		}
-		return nil
+		s.modes.kept.add(rule, server)
+		return s.applySaved(ctx, eng, "kept "+rule+" for the project")
 	}
 	return fmt.Errorf("grant %q: want session or saved", kind)
 }
@@ -155,12 +152,12 @@ func (s *Session) grantSession(ctx context.Context, rule string) error {
 	return s.grantUnder(ctx, "", rule)
 }
 
-// grantUnder activates the grants under scope, rule among them, as one
-// set: scope "" is the conversation's, any other a sub-agent's own
-// (extension.WithOwnGrants), which decides that sub-agent's calls
-// alone.
+// grantUnder grants rule under scope: scope "" is the conversation's,
+// any other a sub-agent's own (extension.WithOwnGrants), which decides
+// that sub-agent's calls alone. A rule of an MCP server's tool is bound
+// to the server that has the name now, which the record says too for the
+// conversation's, so that a resume binds it to no other.
 func (s *Session) grantUnder(ctx context.Context, scope, rule string) error {
-	eng := s.Kit.Engine()
 	s.grants.mu.Lock()
 	defer s.grants.mu.Unlock()
 	rules := s.grants.session
@@ -170,26 +167,28 @@ func (s *Session) grantUnder(ctx context.Context, scope, rule string) error {
 	if !slices.Contains(rules, rule) {
 		rules = append(slices.Clone(rules), rule)
 	}
-	parsed, err := agentpolicy.ParseRules(strings.Join(rules, " "))
-	if err != nil {
-		return err
+	key := grantedRule{scope, rule}
+	was, had := s.grants.bound[key]
+	if namesMCPTool(rule) {
+		s.bind(key, s.ruleServer(rule))
 	}
-	in := scope
-	if in == "" {
-		in = s.Kit.GrantScope(ctx)
-	}
-	sctx := agentpolicy.ContextWithGrantScope(ctx, in)
-	_, refused := eng.GrantSet(sctx, agentpolicy.RuleSet{
-		Source: agentpolicy.Source{Name: policy.SourceSession, Trusted: true, Rank: policy.RankGrant},
-		Allow:  parsed,
-	})
+	refused, err := s.activate(ctx, scope, rules)
 	for _, r := range refused {
 		if ruleString(r.Rule) == rule {
-			return fmt.Errorf("%s was not granted: %s", rule, r.Reason)
+			err = fmt.Errorf("%s was not granted: %s", rule, r.Reason)
 		}
+	}
+	if err != nil {
+		if delete(s.grants.bound, key); had {
+			s.grants.bound[key] = was
+		}
+		return err
 	}
 	if scope == "" {
 		s.grants.session = rules
+		if namesMCPTool(rule) {
+			s.recordGrantServers(ctx)
+		}
 		return nil
 	}
 	if s.grants.own == nil {
@@ -201,46 +200,78 @@ func (s *Session) grantUnder(ctx context.Context, scope, rule string) error {
 
 // regrant makes the session's grants again on a resume (#186): the set
 // policy.SourceSession held under exactly the resumed conversation's
-// grant scope when the record ends, rebuilt from the activations and revocations the
-// record holds (agentpolicy RFC 0001, The record), is granted again
-// under the resumed conversation's scope, and the person is told which
-// rules came back. A sub-agent's own grants (extension.WithOwnGrants)
-// are not: its scope is the call's, which a resume does not keep. Nor is a
-// rule that can name a tool of a server whose name means another one now
-// (movedNames): the set made again leaves it out, so no later resume brings
-// it back, and the person is asked again.
+// grant scope when the record ends, rebuilt from the activations and
+// revocations the record holds (agentpolicy RFC 0001, The record), and
+// the rules dax's record says were granted but not in force then, is
+// granted again under the resumed conversation's scope, and the person is
+// told which rules came back. A sub-agent's own grants
+// (extension.WithOwnGrants) are not: its scope is the call's, which a
+// resume does not keep.
+//
+// A rule of an MCP server's tool keeps the server the record says it was
+// granted for, and is in force while the server that has the name is that
+// one (grantssession.go): one not there yet, an editor's or /mcp add's,
+// brings it back when it comes, at this resume or a later one. A rule the
+// record names no server for, or one that can name a tool of a server
+// whose name means another one now (movedNames), is left out of the set
+// made again, so no later resume brings it back, and the person is asked
+// again.
 func (s *Session) regrant(ctx context.Context) {
 	if s.Kit == nil || s.Kit.Engine() == nil || s.Kit.Session() == nil {
 		return
 	}
 	sess := s.Kit.Session()
-	rules := sessionGrantsOf(sess.Path(sess.Leaf()), s.Kit.GrantScope(ctx))
-	var back, held []string
-	for _, rule := range rules {
-		if namesAny(rule, s.moved) {
-			held = append(held, rule)
-			continue
-		}
-		if err := s.grantUnder(ctx, "", rule); err != nil {
-			fmt.Fprintf(warnings{}, "dax: %s was not granted again for the session: %v\n", rule, err)
-			continue
-		}
-		back = append(back, rule)
-	}
-	if len(back) > 0 {
-		fmt.Fprintf(warnings{}, "dax: granted again for the session, as before the resume: %s\n", strings.Join(back, ", "))
-	}
-	if len(held) == 0 {
+	rules, servers := sessionGrantsOf(sess.Path(sess.Leaf()), s.Kit.GrantScope(ctx))
+	if len(rules) == 0 {
 		return
 	}
-	// Each grant above recorded the set without them; with none, the empty
-	// set is recorded, so the one before is not read again.
-	if len(back) == 0 {
-		s.Kit.Engine().GrantSet(agentpolicy.ContextWithGrantScope(ctx, s.Kit.GrantScope(ctx)), agentpolicy.RuleSet{
-			Source: agentpolicy.Source{Name: policy.SourceSession, Trusted: true, Rank: policy.RankGrant},
-		})
+	s.grants.mu.Lock()
+	defer s.grants.mu.Unlock()
+	var keep, moved, unnamed []string
+	ofMCP := false
+	for _, rule := range rules {
+		named := namesMCPTool(rule)
+		ofMCP = ofMCP || named
+		server, ok := servers[rule]
+		switch {
+		case namesAny(rule, s.moved):
+			moved = append(moved, rule)
+			continue
+		case named && !ok:
+			unnamed = append(unnamed, rule)
+			continue
+		case named:
+			s.bind(grantedRule{rule: rule}, ruleOwner{state: serverIdentified, server: server})
+		}
+		keep = append(keep, rule)
 	}
-	fmt.Fprintf(warnings{}, "dax: not granted again for the session, since the server it named is not the one it was granted for, and you will be asked: %s\n", view.CleanLine(strings.Join(held, ", ")))
+	// With none to keep, the empty set is recorded, so the one before is
+	// not read again.
+	refused, err := s.activate(ctx, "", keep)
+	if err != nil {
+		fmt.Fprintf(warnings{}, "dax: the session's grants were not made again: %v\n", err)
+		return
+	}
+	for _, r := range refused {
+		rule := ruleString(r.Rule)
+		if i := slices.Index(keep, rule); i >= 0 {
+			fmt.Fprintf(warnings{}, "dax: %s was not granted again for the session: %s\n", rule, r.Reason)
+			keep = slices.Delete(keep, i, i+1)
+		}
+	}
+	s.grants.session = keep
+	if ofMCP {
+		s.recordGrantServers(ctx)
+	}
+	say := func(line string, rules []string) {
+		if len(rules) > 0 {
+			fmt.Fprintf(warnings{}, "dax: %s: %s\n", line, view.CleanLine(strings.Join(rules, ", ")))
+		}
+	}
+	say("granted again for the session, as before the resume", s.grantedNow("", keep))
+	say("not granted again for the session, since the server it named is not the one it was granted for, and you will be asked", moved)
+	say("not granted again for the session, since the record does not say which server it was granted for, and you will be asked", unnamed)
+	say(boundElsewhereLine, s.boundElsewhere("", keep, ""))
 }
 
 // namesAny says whether rule can name a tool of one of the servers called
@@ -250,16 +281,18 @@ func namesAny(rule string, names []string) bool {
 	return err == nil && slices.ContainsFunc(names, bareAsks{parsed}.unit)
 }
 
-// sessionGrantsOf is the allow rules policy.SourceSession's set held
-// under the grant scope target, the resumed conversation's
-// (Kit.GrantScope), at the end of path: the set of its last activation
-// under exactly that scope, unless a revocation of the source or of
-// the scope followed. A set activated under another scope, a
-// sub-agent's own (target, a slash, and more: the memory pass's "yes,
-// always"), is that sub-agent's and never comes back as the
-// conversation's, as agentkit's replay of skill grants keeps to its
-// target scope.
-func sessionGrantsOf(path []agentsession.Entry, target string) []string {
+// sessionGrantsOf is the allow rules granted for the session under the
+// grant scope target, the resumed conversation's (Kit.GrantScope), at the
+// end of path: the set policy.SourceSession held after its last
+// activation under exactly that scope, and the rules of the last list
+// dax recorded under it, which holds those of MCP servers' tools that
+// were not in force too. servers is, by rule, the server that list says
+// each was granted for. A revocation of the source or of the scope ends
+// both. A set activated under another scope, a sub-agent's own (target, a
+// slash, and more: the memory pass's "yes, always"), is that sub-agent's
+// and never comes back as the conversation's, as agentkit's replay of
+// skill grants keeps to its target scope.
+func sessionGrantsOf(path []agentsession.Entry, target string) (rules []string, servers map[string]grantServer) {
 	type verdict struct {
 		Grant  string `json:"grant"`
 		Source string `json:"source"`
@@ -268,10 +301,20 @@ func sessionGrantsOf(path []agentsession.Entry, target string) []string {
 			Allow []string `json:"allow"`
 		} `json:"set"`
 	}
-	var rules []string
+	var listed []mcpGrant
 	for _, e := range path {
 		c, ok := e.(*agentsession.CustomEntry)
-		if !ok || c.NS != agentpolicy.VerdictNS {
+		if !ok {
+			continue
+		}
+		if c.NS == contextNS {
+			var data grantServersEntry
+			if json.Unmarshal(c.Data, &data) == nil && data.Kind == kindGrantServers && data.Scope == target {
+				listed = data.Grants
+			}
+			continue
+		}
+		if c.NS != agentpolicy.VerdictNS {
 			continue
 		}
 		var v verdict
@@ -288,13 +331,20 @@ func sessionGrantsOf(path []agentsession.Entry, target string) []string {
 			}
 		case agentpolicy.KindRevoke:
 			if v.Source == policy.SourceSession {
-				rules = nil
+				rules, listed = nil, nil
 			}
 		case agentpolicy.KindRevokeScope:
-			rules = nil
+			rules, listed = nil, nil
 		}
 	}
-	return rules
+	servers = map[string]grantServer{}
+	for _, g := range listed {
+		servers[g.Rule] = g.Server
+		if !slices.Contains(rules, g.Rule) {
+			rules = append(rules, g.Rule)
+		}
+	}
+	return rules, servers
 }
 
 // ownGrantsHeld activates again the grants of the sub-agent's own scope
@@ -312,9 +362,9 @@ func (s *Session) ownGrantsHeld(ctx context.Context) {
 		return
 	}
 	s.grants.mu.Lock()
+	defer s.grants.mu.Unlock()
 	rules := s.grants.own[scope]
-	s.grants.mu.Unlock()
-	if len(rules) == 0 {
+	if len(s.grantedNow(scope, rules)) == 0 {
 		return
 	}
 	eng := s.Kit.Engine()
@@ -325,7 +375,7 @@ func (s *Session) ownGrantsHeld(ctx context.Context) {
 			return
 		}
 	}
-	if err := s.grantUnder(ctx, scope, rules[len(rules)-1]); err != nil {
+	if _, err := s.activate(ctx, scope, rules); err != nil {
 		fmt.Fprintf(warnings{}, "dax: a sub-agent's grant for the session was not made again: %v\n", err)
 	}
 }
@@ -441,28 +491,104 @@ type grantsFileData struct {
 	Projects []savedGrants `json:"projects"`
 }
 
+// savedGrants are one project's: Allow the rules of no MCP server's
+// tools, MCP those of an MCP server's, each with the server it was
+// granted for, and Held those of an MCP server's saved by name, which
+// are in force nowhere and kept for /permissions to list. A dax older
+// than mcp ignores it and held, so asks again rather than apply such a
+// grant by name, and drops them when it saves.
 type savedGrants struct {
 	Workspace recordedWorkspace `json:"workspace"`
 	Allow     []string          `json:"allow"`
+	MCP       []mcpGrant        `json:"mcp,omitempty"`
+	Held      []string          `json:"held,omitempty"`
 }
 
-// readGrants is the rules file keeps for the project in d; a missing
-// file keeps none, and so does one another account could have written,
-// with an error that says so. A rule that does not parse is left out.
-func readGrants(file string, d workspace.Descriptor) ([]string, error) {
+// mcpGrant is a rule of an MCP server's tool and the server it was
+// granted for.
+type mcpGrant struct {
+	Rule   string      `json:"rule"`
+	Server grantServer `json:"server"`
+}
+
+// keptGrants is what the grants file keeps for one project. A rule in
+// allow that names an MCP server's tool is one saved before grants
+// recorded the server, or one written there by hand; a start moves it to
+// held.
+type keptGrants struct {
+	allow []string
+	mcp   []mcpGrant
+	held  []string
+}
+
+// add keeps rule, with server for a rule of an MCP server's tool, which
+// takes the place of the same rule saved with none, one in held too.
+func (k *keptGrants) add(rule string, server *grantServer) {
+	k.held = slices.DeleteFunc(k.held, func(r string) bool { return r == rule })
+	if server == nil {
+		if !slices.Contains(k.allow, rule) {
+			k.allow = append(k.allow, rule)
+		}
+		return
+	}
+	k.allow = slices.DeleteFunc(k.allow, func(r string) bool { return r == rule })
+	if m := (mcpGrant{Rule: rule, Server: *server}); !slices.Contains(k.mcp, m) {
+		k.mcp = append(k.mcp, m)
+	}
+}
+
+// savedByName says whether allow holds a rule of an MCP server's tool,
+// saved with no server.
+func (k keptGrants) savedByName() bool {
+	return slices.ContainsFunc(k.allow, func(r string) bool { return granting(r) && namesMCPTool(r) })
+}
+
+// retire moves the rules of allow saved by name to held.
+func (k *keptGrants) retire() {
+	k.allow = slices.DeleteFunc(k.allow, func(r string) bool {
+		if !granting(r) || !namesMCPTool(r) {
+			return false
+		}
+		if !slices.Contains(k.held, r) {
+			k.held = append(k.held, r)
+		}
+		return true
+	})
+}
+
+// granting says whether r is one rule that can allow something.
+func granting(r string) bool {
+	parsed, err := agentpolicy.ParseRules(r)
+	return err == nil && len(parsed) == 1 && !strings.HasPrefix(parsed[0].Spec, "!")
+}
+
+// readGrants is what file keeps for the project in d; a missing file
+// keeps none, and so does one another account could have written, with an
+// error that says so. A rule that does not parse is left out.
+func readGrants(file string, d workspace.Descriptor) (keptGrants, error) {
+	var out keptGrants
 	g, err := readGrantsFile(file)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
-	var out []string
 	for _, p := range g.Projects {
 		if p.Workspace != key {
 			continue
 		}
 		for _, r := range p.Allow {
-			if parsed, err := agentpolicy.ParseRules(r); err == nil && len(parsed) == 1 && !strings.HasPrefix(parsed[0].Spec, "!") {
-				out = append(out, r)
+			if granting(r) {
+				out.allow = append(out.allow, r)
+			}
+		}
+		for _, m := range p.MCP {
+			if granting(m.Rule) {
+				out.mcp = append(out.mcp, m)
+			}
+		}
+		for _, r := range p.Held {
+			if granting(r) {
+				out.held = append(out.held, r)
 			}
 		}
 	}
@@ -487,24 +613,82 @@ func readGrantsFile(file string) (grantsFileData, error) {
 	return g, nil
 }
 
-// saveGrant adds rule to what file keeps for the project in d, in a
-// private directory, the file replaced whole.
-func saveGrant(file string, d workspace.Descriptor, rule string) error {
+// saveGrant adds rule to what file keeps for the project in d. A rule of
+// an MCP server's tool is kept with server, which it then needs, and
+// takes the place of the same rule saved with none.
+func saveGrant(file string, d workspace.Descriptor, rule string, server *grantServer) error {
+	if namesMCPTool(rule) != (server != nil) {
+		return fmt.Errorf("%s: a rule of an MCP server's tool, and no other, is kept with its server", rule)
+	}
+	key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
+	return updateGrants(file, func(g *grantsFileData) bool {
+		if !slices.ContainsFunc(g.Projects, func(p savedGrants) bool { return p.Workspace == key }) {
+			g.Projects = append(g.Projects, savedGrants{Workspace: key})
+		}
+		first := true
+		for i := range g.Projects {
+			p := &g.Projects[i]
+			if p.Workspace != key {
+				continue
+			}
+			// The first of the project's entries keeps the rule, and every
+			// one drops the same rule saved by name.
+			k := keptGrants{allow: p.Allow, mcp: p.MCP, held: p.Held}
+			if first {
+				k.add(rule, server)
+				first = false
+			} else if server != nil {
+				same := func(r string) bool { return r == rule }
+				k.allow, k.held = slices.DeleteFunc(k.allow, same), slices.DeleteFunc(k.held, same)
+			}
+			p.Allow, p.MCP, p.Held = k.allow, k.mcp, k.held
+		}
+		return true
+	})
+}
+
+// retireGrants moves the rules file keeps by name for the project in d's
+// MCP servers' tools to held, where they are told of no more.
+func retireGrants(file string, d workspace.Descriptor) error {
+	key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
+	return updateGrants(file, func(g *grantsFileData) bool {
+		changed := false
+		for i := range g.Projects {
+			p := &g.Projects[i]
+			k := keptGrants{allow: p.Allow, held: p.Held}
+			if p.Workspace != key || !k.savedByName() {
+				continue
+			}
+			k.retire()
+			p.Allow, p.Held, changed = k.allow, k.held, true
+		}
+		return changed
+	})
+}
+
+// updateGrants has change edit what file keeps, under the file's lock,
+// in a private directory, and replaces the file whole when change says
+// it changed something.
+func updateGrants(file string, change func(*grantsFileData) bool) error {
 	if err := private.SecureDir(filepath.Dir(file)); err != nil {
 		return err
 	}
+	unlock, err := lockBeside(file)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	g, err := readGrantsFile(file)
 	if err != nil {
 		return err
 	}
-	key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
-	i := slices.IndexFunc(g.Projects, func(p savedGrants) bool { return p.Workspace == key })
-	if i < 0 {
-		g.Projects = append(g.Projects, savedGrants{Workspace: key})
-		i = len(g.Projects) - 1
+	if !change(&g) {
+		return nil
 	}
-	if !slices.Contains(g.Projects[i].Allow, rule) {
-		g.Projects[i].Allow = append(g.Projects[i].Allow, rule)
+	for i := range g.Projects {
+		if g.Projects[i].Allow == nil {
+			g.Projects[i].Allow = []string{}
+		}
 	}
 	b, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {
