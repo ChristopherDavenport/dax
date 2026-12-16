@@ -257,11 +257,10 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 		return nil, err
 	}
 	var out []agenttool.Tool
-	// With no sub-agent default, no catalogue's Default entry and no
-	// sub-agent model, there is no peer to create, and with NoCreate none
-	// is wanted: peer_create is not offered, and peer_send and peers stay
-	// for the configured peers.
-	if !c.noCreate && c.sub.SubagentDefault(c.env) != "" {
+	// With sub-agents off (off) there is no peer to create: peer_create
+	// is not offered, and peer_send and peers stay for the configured
+	// peers.
+	if c.off() == "" {
 		out = append(out, agenttool.NewFunc(CreateTool,
 			"Establish a peer: an agent of its own that you converse with through "+SendTool+", which keeps each conversation between your messages. "+
 				"It runs nothing until you send it a message, and an idle one costs nothing. A peer lasts for this session. "+
@@ -480,6 +479,11 @@ func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*
 	d, ok := c.defs[name]
 	if !ok {
 		return nil, c.lost[name]
+	}
+	// With sub-agents off, one recorded is not run: its definition is
+	// kept, for peers to list.
+	if off := c.off(); off != "" {
+		return nil, fmt.Sprintf("the peer %s is not run: %s", name, off)
 	}
 	delete(c.defs, name)
 	p, err := c.establish(ctx, kit, d)
@@ -791,6 +795,8 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		switch {
 		case why != "":
 			return agenttool.Result{}, errors.New(why)
+		case len(names) == 0 && c.off() != "":
+			return agenttool.Result{}, fmt.Errorf("no peer named %q: there is none", a.Peer)
 		case len(names) == 0:
 			return agenttool.Result{}, fmt.Errorf("no peer named %q: there is none; create one with %s", a.Peer, CreateTool)
 		}

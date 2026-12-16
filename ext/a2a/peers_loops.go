@@ -64,6 +64,20 @@ func nestedKey(key string) bool {
 // cancelled: the peers it created ended with it.
 var errLoopEnded = errors.New("this conversation was cancelled: the peers it created have ended")
 
+// off says why the session creates and runs no peer of its own, "" when
+// it does: dax's agents setting is off (Options.NoCreate), or there is
+// no sub-agent default for one to run on. The configured peers are
+// served elsewhere and are sent to all the same.
+func (h *hub) off() string {
+	switch {
+	case h.noCreate:
+		return `sub-agents are off in this session: the agents setting is false (config "agents", --agents)`
+	case h.sub.SubagentDefault(h.env) == "":
+		return "sub-agents are off in this session: no model is set for them (subagent_model, or with a models catalogue subagent_default)"
+	}
+	return ""
+}
+
 // remotePeer is a configured peer as the session started with it, which
 // each loop's set is given its own peer of: connected, or absent with the
 // reason.
@@ -77,7 +91,7 @@ type remotePeer struct {
 type hub struct {
 	env extension.Env
 	sub agents.Options
-	// noCreate leaves peer_create out (Options.NoCreate).
+	// noCreate is Options.NoCreate (off).
 	noCreate bool
 
 	// ending is how the peers end with the session (peers_end.go).

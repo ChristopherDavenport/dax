@@ -540,7 +540,7 @@ type placeEndArgs struct {
 
 type modelArgs struct {
 	Name string `json:"name"`
-	// For is "subagent" for the sub-agents' model; empty is the main
+	// For is "subagent" for the sub-agent model; empty is the main
 	// model.
 	For string `json:"for,omitempty"`
 }
@@ -605,7 +605,7 @@ func serveCommands(ctl agent.Controls, head headMover, dir string, end sessionEn
 			},
 		},
 		cmdModel: {
-			Description: "the model from the next request, or with for: subagent the sub-agents' model from their next call; refused while a run is in flight",
+			Description: "the model from the next request, or with for: subagent the sub-agent model, for peers created from now on; refused while a run is in flight",
 			Schema:      json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"},"for":{"type":"string","enum":["subagent"]}},"required":["name"]}`),
 			Run: func(_ context.Context, raw json.RawMessage) (json.RawMessage, error) {
 				var a modelArgs

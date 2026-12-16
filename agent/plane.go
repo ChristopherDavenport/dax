@@ -453,8 +453,8 @@ type Controls interface {
 	// SetModel changes the model for later runs, and for the
 	// sub-agents that run the main model.
 	SetModel(name string) error
-	// SetSubagentModel changes the sub-agents' model from their next
-	// call (/model subagent <name>).
+	// SetSubagentModel changes the sub-agent model, which peers created
+	// from now on run (/model subagent <name>).
 	SetSubagentModel(name string) error
 	// SetThink turns reasoning on or off for later runs.
 	SetThink(on bool) error

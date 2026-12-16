@@ -110,9 +110,11 @@ type Options struct {
 	// Subagent is dax-agents' options, which a created peer's model is
 	// resolved under.
 	Subagent agents.Options
-	// NoCreate leaves peer_create out, so the session creates no agent:
-	// dax's agents setting, off. peer_send and peers stay, for the
-	// configured peers.
+	// NoCreate is dax's agents setting, off: the session creates no
+	// agent, so peer_create is left out, and it runs none, so a peer an
+	// earlier start of the session created is listed and not sent to.
+	// peer_send and peers stay, for the configured peers. A session with
+	// no sub-agent default runs no created peer either.
 	NoCreate bool
 
 	// transport carries the clients' requests; nil is

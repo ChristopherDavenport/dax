@@ -27,9 +27,9 @@ func (s *Session) SubagentModel() string {
 	return s.live.sub
 }
 
-// SetSubagentModel changes the model the sub-agents run from their
-// next call, and records the change. Like SetModel it waits for a run
-// to end, so the sub-agents of one run are on one model; under a cost
+// SetSubagentModel changes the sub-agent model, which peers created
+// from now on run, and records the change. Like SetModel it waits for a
+// run to end, so the peers of one run are created on one model; under a cost
 // limit it refuses a model with no price, which the first call to
 // would stop the session on.
 func (s *Session) SetSubagentModel(name string) error {
