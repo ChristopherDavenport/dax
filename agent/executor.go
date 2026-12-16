@@ -42,6 +42,7 @@ func ConnectExecutor(ctx context.Context, t mcp.Transport, o ExecutorOptions) (*
 		return nil, err
 	}
 	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
+	ex.view.failure = o.ServerFailure
 	return ex, nil
 }
 
@@ -92,7 +93,16 @@ type Executor struct {
 	// was given, asked for a box (ExecutorOptions.Box). The units such a
 	// box host names need no trust (Options.boxUnit).
 	boxHost bool
+	// placeMode is what SetPlaceMode said.
+	placeMode workspace.MakeMode
 }
+
+// SetPlaceMode says the mode the maker made the box place in, clone or rw,
+// which a program that serves the place in process (TrustPlace) knows once it
+// is made and no statement says. box.confine claims the workspace's tools of
+// such a place only when it is clone: unset, or any other, claims none. It is
+// called before the session is built.
+func (e *Executor) SetPlaceMode(mode workspace.MakeMode) { e.placeMode = mode }
 
 // ExecutorOptions say how to start an executor and what to call the
 // session to it.
@@ -144,8 +154,20 @@ type ExecutorOptions struct {
 	// executor the program serves itself in process, whose made part is
 	// the maker's, so only ConnectExecutor honours it: DialExecutor and
 	// DialExecutorURL refuse it. With no served statement the place is
-	// as without it.
+	// as without it. box.confine reads it too: it judges the box by these
+	// statements alone, the server's and each unit's, and the workspace's
+	// only for a place said to be a clone (Executor.SetPlaceMode), whose
+	// work comes back as git objects, so a program sets it only for a place
+	// a maker made.
 	TrustPlace bool
+	// ServerFailure, when set, is why the executor's MCP server called name
+	// last failed to start, nil when it did not, and takes it: the answer of
+	// a failed start carries no cause, so a session asks here and says it.
+	// Its text is shown to the model and the person, so it holds no secret.
+	// With two starts of one server at once, the cause may be the other's.
+	// It is for an executor the program serves itself in process, so only
+	// ConnectExecutor honours it: DialExecutor and DialExecutorURL refuse it.
+	ServerFailure func(name string) error
 }
 
 // DialExecutor starts the program argv[0] with the arguments argv[1:],
@@ -237,6 +259,9 @@ func DialExecutorURL(ctx context.Context, endpoint string, o ExecutorOptions) (*
 func checkDialed(o ExecutorOptions) error {
 	if o.TrustPlace {
 		return errors.New("executor: TrustPlace is for a server this program serves in process (ConnectExecutor)")
+	}
+	if o.ServerFailure != nil {
+		return errors.New("executor: ServerFailure is for a server this program serves in process (ConnectExecutor)")
 	}
 	return nil
 }
@@ -401,6 +426,8 @@ type executorView struct {
 	d    workspace.Descriptor
 	fsys fs.FS
 	r    *connect.Remote
+	// failure is ExecutorOptions.ServerFailure.
+	failure func(string) error
 }
 
 var (
@@ -470,9 +497,22 @@ func (v *executorView) Servers(ctx context.Context) ([]workspace.Server, error) 
 }
 
 // StartServer starts one of them in the executor, or wherever its
-// workspace runs it (a unit's container), over the connection.
+// workspace runs it (a unit's container), over the connection. A start that
+// fails says why when the executor, served in process, has it
+// (ExecutorOptions.ServerFailure).
 func (v *executorView) StartServer(ctx context.Context, name string, stderr io.Writer) (workspace.Process, error) {
-	return v.r.StartServer(ctx, name, stderr)
+	if v.failure != nil {
+		// A cause left by a start that was not asked about, one given up
+		// before the server answered it, is not this start's.
+		v.failure(name)
+	}
+	p, err := v.r.StartServer(ctx, name, stderr)
+	if err != nil && v.failure != nil {
+		if cause := v.failure(name); cause != nil {
+			return nil, fmt.Errorf("executor: start server %s: %w", name, cause)
+		}
+	}
+	return p, err
 }
 
 // keepOpen is an executor the session runs its tools through and does

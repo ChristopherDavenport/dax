@@ -339,6 +339,11 @@ type Client struct {
 	// LookupEnv resolves an env: secret; nil is os.LookupEnv, the box
 	// host's own environment.
 	LookupEnv func(string) (string, bool)
+	// CommandEnv is the environment a command: secret's line runs with; nil is
+	// this process's. CommandDir is the directory it runs in; empty is this
+	// process's.
+	CommandEnv []string
+	CommandDir string
 	// DockerPath is the docker program StartProc runs a unit's server
 	// with; empty is docker on PATH.
 	DockerPath string

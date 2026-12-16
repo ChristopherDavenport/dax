@@ -108,7 +108,7 @@ func (m *oneCall) got() string {
 
 // runBuilt runs bin once, -p, in dir with model behind a server here and
 // args added, under a home of its own, and returns what it wrote.
-func runBuilt(ctx context.Context, t *testing.T, bin, dir, home string, model *oneCall, args ...string) string {
+func runBuilt(ctx context.Context, t *testing.T, bin, dir, home string, model openresponses.Adapter, args ...string) string {
 	t.Helper()
 	server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
 	defer server.Close()

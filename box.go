@@ -179,14 +179,41 @@ func unitSpec(b box.Box, r box.Resolved, u box.Settings) (box.Spec, error) {
 // loadHostConfig is the box host config at path, or at its default
 // place when path is empty.
 func loadHostConfig(path string) (box.HostConfig, error) {
+	return hostConfigAt(path, box.LoadHostConfig)
+}
+
+// lookHostConfig is loadHostConfig for a command that only looks
+// (box.ReadHostConfig).
+func lookHostConfig(path string) (box.HostConfig, error) {
+	return hostConfigAt(path, box.ReadHostConfig)
+}
+
+func hostConfigAt(path string, load func(string, bool) (box.HostConfig, error)) (box.HostConfig, error) {
 	if path != "" {
-		return box.LoadHostConfig(path, true)
+		return load(path, true)
 	}
 	def, err := box.HostConfigPath()
 	if err != nil {
 		return box.HostConfig{}, err
 	}
-	return box.LoadHostConfig(def, false)
+	return load(def, false)
+}
+
+// loadProjectHostConfig is loadHostConfig for a box over the project of dir,
+// which the config may not lie in (box.HostConfig.CheckOutside).
+func loadProjectHostConfig(path, dir string) (box.HostConfig, error) {
+	h, err := loadHostConfig(path)
+	if err != nil {
+		return box.HostConfig{}, err
+	}
+	project, err := box.ProjectDir(dir)
+	if err != nil {
+		return box.HostConfig{}, fmt.Errorf("box: %w", err)
+	}
+	if err := h.CheckOutside(project); err != nil {
+		return box.HostConfig{}, err
+	}
+	return h, nil
 }
 
 // boxDeps are what dax box acts through: docker (client), the box host
@@ -377,21 +404,28 @@ func newBoxServeCmd(p program, d boxDeps) *cobra.Command {
 // to out but the protocol. Its one project is --project, and no request
 // reaches another.
 func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader, out io.Writer, c *box.Client, start func(context.Context, []string) (box.Child, error)) error {
-	h, err := loadHostConfig(f.config)
-	if err != nil {
-		return err
-	}
+	// A config that cannot be used refuses the session that asks for a box,
+	// and not the requests that look at one or end it.
+	h, loadErr := loadHostConfig(f.config)
 	say := func(msg string) { fmt.Fprintf(os.Stderr, "%s: %s\n", p.name, msg) }
 	proj := boxProject{dir: f.project}
 	if proj.dir == "" {
-		if proj.dir, err = os.Getwd(); err != nil {
+		dir, err := os.Getwd()
+		if err != nil {
 			return err
 		}
+		proj.dir = dir
 	}
 	admin := func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		return boxAdmin(ctx, c, proj, method, params)
 	}
 	return box.Relay(ctx, in, out, handshake.Key, func(ctx context.Context, req box.Request) (box.Hosted, error) {
+		if loadErr != nil {
+			return box.Hosted{}, loadErr
+		}
+		if err := h.CheckOutside(proj.dir); err != nil {
+			return box.Hosted{}, err
+		}
 		r, err := h.Resolve(req)
 		if err != nil {
 			return box.Hosted{}, err
@@ -682,7 +716,7 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			h, err := loadHostConfig(cfgPath)
+			h, err := loadProjectHostConfig(cfgPath, dir)
 			if err != nil {
 				return err
 			}

@@ -441,12 +441,15 @@ func TestAConfiguredServerAndAUnitOfOneNameAreTwo(t *testing.T) {
 // session connected, beside its envelope.
 func TestTheConfinerClaimsOnlyConnectedUnits(t *testing.T) {
 	s := confineSession(t, confineBoxJSON, config.ConfineUnits, nil)
-	raw := json.RawMessage(confineBoxJSON)
-	c, err := newConfiner(config.ConfineUnits, raw, s.set, nil, nil, unrenamed("files", "gh", "weak"))
+	envs, err := boxEnvelopes(json.RawMessage(confineBoxJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := newConfiner(config.ConfineUnits, envs, s.set, nil, nil, unrenamed("files", "gh", "weak"))
 	if err != nil || c == nil || c.units["files"] == "" {
 		t.Fatalf("with files connected: %+v, %v", c, err)
 	}
-	c, err = newConfiner(config.ConfineUnits, raw, s.set, nil, nil, unrenamed("gh", "weak"))
+	c, err = newConfiner(config.ConfineUnits, envs, s.set, nil, nil, unrenamed("gh", "weak"))
 	if err != nil {
 		t.Fatal(err)
 	}

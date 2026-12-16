@@ -758,6 +758,9 @@ What is not equal yet, and why:
   none; a box's
   units, which the user's box config names, need none, and a box is what
   this program served or launched, never what an executor says of itself.
+  `box.confine` goes by the same two: the resolved box of a box host this
+  program launched, or the place statements of the box place it serves in
+  process (`agent/confine.go`).
   A trusted one is given to the kit as a deferred server
   (`agent/firstuse.go`, agentkit's `WithDeferredMCP`) when an extension
   gives the session `tool_search`, and is started at its first use: a load,
@@ -1060,7 +1063,12 @@ rather than start on this machine. Only control says which servers
 start: the user's config, the flags and `/mcp add`, the project's
 config once the user has trusted its set (`--trust-mcp`), and the
 servers the workspace offers of its own, trusted in the same way but for
-a box's units, which the session connects to; the executor keeps no list. Their tools are
+a box's units, which the session connects to; the executor keeps no list.
+A box place's units are workspace-mcp's (`unit`), offered by the box
+server dax serves in process and started there, apart from the place
+(`internal/boxplace`); the cause of a start that fails, which the wire
+does not carry, comes to the session through
+`ExecutorOptions.ServerFailure`. Their tools are
 the kit's MCP client's, which takes no facts claims, so they are
 decided by name under the user's rules (they ask by default), make no
 facts request of the executor, and are recorded here as on this

@@ -219,10 +219,11 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 	}
 }
 
-// A box whose profile has no MCP units runs its sessions in a place the place
-// maker makes, so dax sessions list shows the project's --box sessions beside
-// this machine's, as with no box config. A box whose profile has an MCP unit
-// runs on the box host, whose address lists its own sessions, not the place's.
+// A box whose profile has no MCP unit that mounts files runs its sessions in a
+// place the place maker makes, so dax sessions list shows the project's --box
+// sessions beside this machine's, as with no box config. A box whose profile
+// has a unit that mounts files runs on the box host, whose address lists its
+// own sessions, not the place's.
 func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 	h := home(t)
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
@@ -260,6 +261,7 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 	}
 	plainHost := hostOf("box-host.json", `{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"}},"profiles":{"default":{"workspace":"workspace"}}}`)
 	mcpHost := hostOf("box-host-mcp.json", `{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"},"gh":{"kind":"mcp","image":"node:24","command":["gh-mcp"]}},"profiles":{"default":{"workspace":"workspace","mcp":["gh"]}}}`)
+	mountHost := hostOf("box-host-mount.json", `{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"},"gh":{"kind":"mcp","image":"node:24","command":["gh-mcp"],"files":{"project":"ro"}}},"profiles":{"default":{"workspace":"workspace","mcp":["gh"]}}}`)
 	boxCfg := func(name, hostPath string) string {
 		p := filepath.Join(h, name)
 		write(t, p, `{"box":{"host_config":"`+hostPath+`"}}`)
@@ -271,7 +273,8 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 		want []string
 	}{
 		{"a place maker box lists the place's session", boxCfg("place.json", plainHost), []string{local, placed}},
-		{"a box with an MCP unit lists the box host's sessions", boxCfg("mcp.json", mcpHost), nil},
+		{"a box whose unit mounts nothing is a place too", boxCfg("mcp.json", mcpHost), []string{local, placed}},
+		{"a box with a unit that mounts files lists the box host's sessions", boxCfg("mount.json", mountHost), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r.t = t

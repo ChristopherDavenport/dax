@@ -3,9 +3,11 @@ package agent
 // This file is box.confine: which of a box's tools the session's policy
 // takes as confined, so a bare ask rule for them does not ask (see
 // docs/sandbox.md, "Fewer questions in a box"). The claim is the
-// session's, made from what the box host said of each unit's envelope
-// and from the user's own opt-in, never from what the executor or a
-// unit says of itself.
+// session's, made from the user's own opt-in and from what one of two
+// boxes dax itself started says of its units: the box host's resolved
+// envelopes, or the place statements of the box place dax serves in
+// process (ExecutorOptions.TrustPlace). Another executor that says it is a
+// box, and anything a unit says of itself, is never read for it.
 //
 // It works through agentpolicy's confinement: the session adds a bare
 // ask rule of source policy.SourceBox for each tool the box may
@@ -17,6 +19,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -45,8 +48,11 @@ const codingExtension = "dax-coding"
 // covers: the ones that change the project, which is what asks today.
 var workspaceTools = []string{"bash", "write", "edit"}
 
-// boxEnvelope is one unit as the box host resolved it, the part of the
-// handshake's box the claim reads (internal/box's UnitInfo).
+// boxEnvelope is one unit the claim judges, from one of two sources: the
+// box host's resolved box (boxEnvelopes), the part of the handshake's box
+// the claim reads (internal/box's Envelope), whose string fields and place
+// must agree, or a place statement alone (placeEnvelope), which has no
+// string fields.
 type boxEnvelope struct {
 	Name     string   `json:"name"`
 	Kind     string   `json:"kind"`
@@ -60,6 +66,18 @@ type boxEnvelope struct {
 	// above, which then say nothing; Guard is not in a place and still
 	// comes from the string.
 	Place *workspace.Place `json:"place"`
+	// stated says Place is all there is (placeEnvelope): it decides alone,
+	// and a member a predicate needs that is absent or not made refuses.
+	stated bool
+	// placeMode is the mode the maker made a stated workspace's place in
+	// (Executor.SetPlaceMode).
+	placeMode workspace.MakeMode
+}
+
+// placeEnvelope is the unit name of kind as the place statement p says it is,
+// for a box whose statements are the maker's.
+func placeEnvelope(name, kind string, p *workspace.Place) boxEnvelope {
+	return boxEnvelope{Name: name, Kind: kind, Place: p, stated: true}
 }
 
 // checkPlace is nil when e has no place or its place may decide the claim:
@@ -87,8 +105,12 @@ func (e boxEnvelope) runtime() string {
 // isSandboxed reports whether the unit runs under a sandboxed runtime: its
 // string field says so, and, when it has a place, the place maps the
 // runtime to runsc or kata too. A unit with no place is judged by its
-// string field alone.
+// string field alone, and one from a statement by the statement's made
+// isolation.
 func (e boxEnvelope) isSandboxed() bool {
+	if e.stated {
+		return e.placeSandboxed() && e.Place.Isolation.Source == workspace.SourceMade
+	}
 	if !sandboxed(e.Runtime) {
 		return false
 	}
@@ -110,6 +132,10 @@ func (e boxEnvelope) placeSandboxed() bool {
 // says so, and, when it has a place, the place's network is none. A place
 // that states no network does not qualify.
 func (e boxEnvelope) offInternet() bool {
+	if e.stated {
+		n := e.Place.Network
+		return n != nil && n.Source == workspace.SourceMade && n.Mode == workspace.NetworkNone
+	}
 	if e.Internet != "off" {
 		return false
 	}
@@ -118,8 +144,14 @@ func (e boxEnvelope) offInternet() bool {
 
 // noSecrets reports whether the unit holds no secret: its string field lists
 // none, and, when it has a place, the place names none either. A place with
-// no secrets member names none, so a string that lists one is refused.
+// no secrets member names none, so a string that lists one is refused. A
+// maker states the member only for a unit that holds one, so a statement
+// without it holds none.
 func (e boxEnvelope) noSecrets() bool {
+	if e.stated {
+		sec := e.Place.Secrets
+		return sec == nil || sec.Source == workspace.SourceMade && len(sec.Names) == 0
+	}
 	if len(e.Secrets) > 0 {
 		return false
 	}
@@ -132,14 +164,14 @@ func (e boxEnvelope) noSecrets() bool {
 // state directory read-write, and tmp mounts that tmpApart accepts. A place
 // with no files member is not contained.
 func (e boxEnvelope) contained() bool {
-	if !containedFiles(e.Files) {
+	if !e.stated && !containedFiles(e.Files) {
 		return false
 	}
 	if e.Place == nil {
-		return true
+		return !e.stated
 	}
 	f := e.Place.Files
-	if f == nil {
+	if f == nil || e.stated && f.Source != workspace.SourceMade {
 		return false
 	}
 	project, hasProject := "", false
@@ -201,6 +233,53 @@ func boxEnvelopes(raw json.RawMessage) ([]boxEnvelope, error) {
 	return info.Units, nil
 }
 
+// confineEnvelopes are the units the claim judges for the session of ex, whose
+// workspace offers the servers offered: the place statements of the box place
+// dax serves in process, or what the box host dax started resolved. Any other
+// executor gives none, whatever it says of itself.
+func confineEnvelopes(ctx context.Context, ex *Executor, offered []offeredName) ([]boxEnvelope, error) {
+	switch {
+	case ex.trustPlace:
+		return placeEnvelopes(ctx, ex, offered), nil
+	case ex.boxHost:
+		if raw := ex.r.Box(); len(raw) > 0 {
+			return boxEnvelopes(raw)
+		}
+	case len(ex.r.Box()) > 0:
+		fmt.Fprintf(warnings{}, "dax: box.confine: the executor says it is a box, and dax did not start it as a box host, so its tools ask as without it\n")
+	}
+	return nil, nil
+}
+
+// placeEnvelopes are the envelopes of the box place ex serves: its
+// workspace's, from the made members of its statement, and each offered
+// unit's, from that server's statement. Reading one starts nothing. One that
+// cannot be read is a warning, and its unit is claimed for nothing.
+func placeEnvelopes(ctx context.Context, ex *Executor, offered []offeredName) []boxEnvelope {
+	var out []boxEnvelope
+	switch p, err := ex.r.Place(ctx); {
+	case err != nil:
+		fmt.Fprintf(warnings{}, "dax: box.confine: the workspace's place statement is not read, so its tools ask as without it: %v\n", err)
+	case p != nil:
+		made := p.Made()
+		e := placeEnvelope(box.DefaultUnit, box.KindWorkspace, &made)
+		e.placeMode = ex.placeMode
+		out = append(out, e)
+	}
+	for _, n := range offered {
+		p, err := ex.r.ServerPlace(ctx, n.name)
+		if err == nil && p == nil {
+			err = errors.New("it says none")
+		}
+		if err != nil {
+			fmt.Fprintf(warnings{}, "dax: box.confine: the unit %s's place statement is not read, so its tools ask as without it: %v\n", n.name, err)
+			continue
+		}
+		out = append(out, placeEnvelope(n.name, box.KindMCP, p))
+	}
+	return out
+}
+
 // sandboxed reports whether runtime runs a container's processes on
 // a kernel of its own (gVisor's, a Kata VM's), not this machine's as
 // runc does, under which a container is a much weaker boundary.
@@ -253,21 +332,17 @@ func childDecision(ctx context.Context, name string) context.Context {
 	return context.WithValue(ctx, childDecisionKey{}, name)
 }
 
-// newConfiner is the claim box.confine mode makes over the box host's
-// resolved box raw, nil when it claims nothing: mode off, no box, or no
+// newConfiner is the claim box.confine mode makes over the units envs
+// (confineEnvelopes), nil when it claims nothing: mode off, no box, or no
 // tool whose envelope qualifies. project are the project's ask rules: a
 // tool a bare one of them covers is not claimed, since a repository's
 // bare ask would otherwise turn into an allow. offered are the servers
-// the box host offered and the session connected, each by its declared
+// the box offered and the session connected, each by its declared
 // name, a unit's, and its final one, its tools' (finalNames): a unit's
 // tools are claimed only when it is one of them, under its final name.
-func newConfiner(mode string, raw json.RawMessage, set *connect.Set, project []string, aliases map[string][]string, offered []offeredName) (*confiner, error) {
-	if mode != config.ConfineUnits && mode != config.ConfineWorkspace || len(raw) == 0 || set == nil {
+func newConfiner(mode string, envs []boxEnvelope, set *connect.Set, project []string, aliases map[string][]string, offered []offeredName) (*confiner, error) {
+	if !confines(mode) || len(envs) == 0 || set == nil {
 		return nil, nil
-	}
-	envs, err := boxEnvelopes(raw)
-	if err != nil {
-		return nil, err
 	}
 	asked, err := projectBareAsks(project, aliases)
 	if err != nil {
@@ -285,12 +360,28 @@ func newConfiner(mode string, raw json.RawMessage, set *connect.Set, project []s
 		label := "box:" + e.runtime() + ":" + e.Name
 		switch e.Kind {
 		case "workspace":
-			if mode != config.ConfineWorkspace || !e.offInternet() || !e.isSandboxed() {
+			if mode != config.ConfineWorkspace {
 				break
 			}
-			// Only behind the git guard: a program a confined call runs
-			// could otherwise write a hook or config the user's git runs.
-			if e.Guard != box.GuardOn {
+			// A program a confined call runs must not write what the user's
+			// git runs. In a place the maker made, only a clone keeps that,
+			// its work coming back as git objects. rw holds the repository's
+			// .git and the configured paths read-only, but not hook files
+			// beside such a path (husky's .husky/pre-commit, beside the
+			// .husky/_ its core.hooksPath names).
+			if e.stated && e.placeMode != workspace.ModeClone {
+				why := "the mode of this place is not known"
+				if e.placeMode == workspace.ModeRW {
+					why = "this is an rw place, where a command can write the hooks your git runs (.husky/pre-commit, say)"
+				}
+				fmt.Fprintf(warnings{}, "dax: box.confine workspace does nothing here: %s, so the workspace's tools ask as without it\n", why)
+				break
+			}
+			if !e.offInternet() || !e.isSandboxed() {
+				break
+			}
+			// A box host's workspace is claimed only behind its git guard.
+			if !e.stated && e.Guard != box.GuardOn {
 				why := e.Guard
 				if why == "" {
 					why = "the box host did not say it holds the repository's .git read-only (an older dax there?)"
@@ -301,7 +392,7 @@ func newConfiner(mode string, raw json.RawMessage, set *connect.Set, project []s
 			c.workspace = label
 		case "mcp":
 			// A unit's tools are claimed only when the unit is a server
-			// the box host offered and the session connected, besides an
+			// the box offered and the session connected, besides an
 			// envelope: never a name some other server took.
 			i := slices.IndexFunc(offered, func(n offeredName) bool { return n.name == e.Name })
 			if i < 0 {
@@ -482,17 +573,26 @@ func (a bareAsks) unit(u string) bool {
 	return false
 }
 
+// confines says whether mode claims anything.
+func confines(mode string) bool {
+	return mode == config.ConfineUnits || mode == config.ConfineWorkspace
+}
+
 // confineBox builds the session's claim over settings, the policy
 // settings the session runs under, and adds its SourceBox rules to
 // them: the baseline is the policy as it was, in the default mode
 // whatever mode the session starts in, since an A2A caller's floor
 // (peerFloor) reads the same claim and a switch does not rebuild it. It
 // returns nil options when nothing is claimed.
-func confineBox(o Options, set *connect.Set, settings *policy.Settings, matchers map[string]agentpolicy.ToolMatcher, aliases map[string][]string, offered []offeredName) ([]agentpolicy.Option, error) {
-	if o.Executor == nil {
+func confineBox(ctx context.Context, o Options, set *connect.Set, settings *policy.Settings, matchers map[string]agentpolicy.ToolMatcher, aliases map[string][]string, offered []offeredName) ([]agentpolicy.Option, error) {
+	if o.Executor == nil || !confines(o.BoxConfine) {
 		return nil, nil
 	}
-	c, err := newConfiner(o.BoxConfine, o.Executor.r.Box(), set, settings.Project.Ask, aliases, offered)
+	envs, err := confineEnvelopes(ctx, o.Executor, offered)
+	if err != nil {
+		return nil, err
+	}
+	c, err := newConfiner(o.BoxConfine, envs, set, settings.Project.Ask, aliases, offered)
 	if err != nil || c == nil {
 		return nil, err
 	}

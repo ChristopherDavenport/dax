@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -100,6 +101,11 @@ type HostConfig struct {
 	// directory a box writes. The field stays so a config naming it is
 	// refused, saying why, when it loads.
 	Checkouts json.RawMessage `json:"checkouts,omitempty"`
+
+	// path is the file LoadHostConfig was given, "" for the built-in one, and
+	// through the paths it went through to read it (CheckOutside).
+	path    string
+	through []string
 }
 
 // Limits bound a unit. A zero field is no bound.
@@ -359,14 +365,47 @@ func (s Settings) Envelope(w Where) (Envelope, error) {
 // LoadHostConfig reads the box host config at path. A file that is not
 // there is the built-in config unless explicit, when it is an error;
 // a field the config does not know, or a value it refuses, is an error.
+// One that declares a secret is taken only from a file no one but the user and
+// root can change, links followed. CheckOutside is the rest of what a config's
+// file needs before a box is made from it.
 func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
-	b, err := os.ReadFile(path)
+	return readHostConfig(path, explicit, true)
+}
+
+// ReadHostConfig is LoadHostConfig without the check of who can change the
+// file: for a command that only looks, and makes, starts and attaches no box.
+func ReadHostConfig(path string, explicit bool) (HostConfig, error) {
+	return readHostConfig(path, explicit, false)
+}
+
+func readHostConfig(path string, explicit, trust bool) (HostConfig, error) {
+	f, through, links, err := openFollowing(path)
 	if errors.Is(err, fs.ErrNotExist) && !explicit {
 		return HostConfig{}, nil
 	}
 	if err != nil {
 		return HostConfig{}, fmt.Errorf("box host config: %w", err)
 	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return HostConfig{}, fmt.Errorf("box host config %s: %w", path, err)
+	}
+	h, err := decodeHostConfig(path, b)
+	if err != nil {
+		return HostConfig{}, err
+	}
+	if trust && h.hasSecrets() {
+		if err := checkTrust(f, links, os.Geteuid()); err != nil {
+			return HostConfig{}, fmt.Errorf("box host config %s: it declares a secret, so it must be a regular file that you or root own and that no group or other can write, named directly or by links of yours or root's: %w", path, err)
+		}
+	}
+	h.path, h.through = path, through
+	return h, nil
+}
+
+// decodeHostConfig is readHostConfig's reading of b, the content of path.
+func decodeHostConfig(path string, b []byte) (HostConfig, error) {
 	var h HostConfig
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
@@ -829,9 +868,27 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	for _, m := range want {
 		u := h.filled(m, us[m])
 		u.Profile = name
+		if err := h.checkResolved(m, us[m], u); err != nil {
+			return Resolved{}, err
+		}
 		out.Units = append(out.Units, u)
 	}
 	return out, nil
+}
+
+// checkResolved refuses the MCP unit name, resolved as s from u, when it is
+// past the config's limits or outside its images: Check refuses one when a
+// config is loaded, and Resolve again, for a config made otherwise.
+func (h HostConfig) checkResolved(name string, u Unit, s Settings) error {
+	field := "units." + name
+	image, at := s.Image, field+".image"
+	if u.Build != nil {
+		image, at = u.Build.Base, field+".build.base"
+	}
+	if err := h.checkImage(at, image); err != nil {
+		return err
+	}
+	return h.withinLimits(field, s)
 }
 
 // rank orders the modes from less internet to more.

@@ -32,24 +32,7 @@ func TestBoxPlaceDocker(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	// What docker holds, but for the egress sidecars' shared network,
-	// which stays.
-	held := func() []string {
-		var out []string
-		for kind, args := range map[string][]string{
-			"container": {"ps", "-aq", "--no-trunc"},
-			"network":   {"network", "ls", "--format", "{{.Name}}"},
-			"volume":    {"volume", "ls", "-q"},
-		} {
-			for _, name := range strings.Fields(output("docker", args...)) {
-				if name != "agentworkspace-egress" {
-					out = append(out, kind+" "+name)
-				}
-			}
-		}
-		slices.Sort(out)
-		return out
-	}
+	held := func() []string { return dockerHeld(output) }
 
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -116,4 +99,23 @@ func TestBoxPlaceDocker(t *testing.T) {
 	if after := held(); !slices.Equal(after, before) {
 		t.Errorf("docker holds %q after the return, %q before the session", after, before)
 	}
+}
+
+// dockerHeld is what docker holds, run by output, but for the egress
+// sidecars' shared network, which stays.
+func dockerHeld(output func(string, ...string) string) []string {
+	var out []string
+	for kind, args := range map[string][]string{
+		"container": {"ps", "-aq", "--no-trunc"},
+		"network":   {"network", "ls", "--format", "{{.Name}}"},
+		"volume":    {"volume", "ls", "-q"},
+	} {
+		for _, name := range strings.Fields(output("docker", args...)) {
+			if name != "agentworkspace-egress" {
+				out = append(out, kind+" "+name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }

@@ -1395,7 +1395,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		// box.confine: the box's tools the policy takes as confined, and
 		// the rules that make that matter (confine.go).
-		confine, err := confineBox(o, a.set, &settings, a.matchers, a.aliases, sessionNames(s.serverNames))
+		confine, err := confineBox(ctx, o, a.set, &settings, a.matchers, a.aliases, sessionNames(s.serverNames))
 		if err != nil {
 			return nil, err
 		}

@@ -247,15 +247,18 @@ func TestReturnAndAbandon(t *testing.T) {
 }
 
 func TestBoxPath(t *testing.T) {
-	// A host config whose profile names an MCP unit: the place maker does
-	// not run it, so the box host keeps the session.
-	mcp := box.HostConfig{
-		Units: map[string]box.Unit{
-			"workspace": {},
-			"gh":        {Kind: box.KindMCP, Image: "node:24", Command: []string{"gh-mcp"}},
-		},
-		Profiles: map[string]box.Profile{"default": {Workspace: "workspace", MCP: []string{"gh"}}},
+	// Host configs whose profile names an MCP unit: one that mounts nothing
+	// runs beside a place, and one that mounts files keeps the box host.
+	unit := func(files *box.Files) box.HostConfig {
+		return box.HostConfig{
+			Units: map[string]box.Unit{
+				"workspace": {},
+				"gh":        {Kind: box.KindMCP, Image: "node:24", Command: []string{"gh-mcp"}, Files: files},
+			},
+			Profiles: map[string]box.Profile{"default": {Workspace: "workspace", MCP: []string{"gh"}}},
+		}
 	}
+	mcp, mounts, state := unit(nil), unit(&box.Files{Project: box.FilesRO}), unit(&box.Files{State: box.FilesRW})
 	ssh := &config.SSHTarget{Host: "box.example"}
 	clone := config.BoxModeClone
 	rw := config.BoxModeRW
@@ -267,13 +270,17 @@ func TestBoxPath(t *testing.T) {
 		hc    box.HostConfig
 		maker bool   // the place maker runs the session
 		err   string // in the error; empty for none
+		note  bool   // the session says why it is on the box host
 	}{
 		{name: "a local box with no units is a place", s: config.BoxSettings{Mode: clone, Lifetime: session}, maker: true},
 		{name: "rw is a place's too", s: config.BoxSettings{Mode: rw, Lifetime: session}, maker: true},
 		{name: "persistent is a place's too", s: config.BoxSettings{Mode: clone, Lifetime: persistent}, maker: true},
-		{name: "a local box with MCP units stays on the box host", s: config.BoxSettings{Mode: clone, Lifetime: session}, hc: mcp},
-		{name: "rw with MCP units is refused", s: config.BoxSettings{Mode: rw, Lifetime: session}, hc: mcp, err: `box.mode "rw" needs`},
-		{name: "persistent with MCP units is refused", s: config.BoxSettings{Mode: clone, Lifetime: persistent}, hc: mcp, err: `box.lifetime "persistent" needs`},
+		{name: "MCP units that mount nothing run beside a place", s: config.BoxSettings{Mode: clone, Lifetime: session}, hc: mcp, maker: true},
+		{name: "rw with such units is a place's", s: config.BoxSettings{Mode: rw, Lifetime: persistent}, hc: mcp, maker: true},
+		{name: "a unit with the project stays on the box host", s: config.BoxSettings{Mode: clone, Lifetime: session}, hc: mounts, note: true},
+		{name: "a unit with a state directory does too", s: config.BoxSettings{Mode: clone, Lifetime: session}, hc: state, note: true},
+		{name: "rw with a unit that mounts files is refused", s: config.BoxSettings{Mode: rw, Lifetime: session}, hc: mounts, err: `box.mode "rw" needs`, note: true},
+		{name: "persistent with a unit that mounts files is refused", s: config.BoxSettings{Mode: clone, Lifetime: persistent}, hc: mounts, err: `box.lifetime "persistent" needs`, note: true},
 		{name: "an ssh box host stays on the box host", s: config.BoxSettings{SSH: ssh, Mode: clone, Lifetime: session}},
 		{name: "rw over ssh is refused", s: config.BoxSettings{SSH: ssh, Mode: rw, Lifetime: session}, err: `box.mode "rw" needs`},
 		{name: "persistent over ssh is refused", s: config.BoxSettings{SSH: ssh, Mode: clone, Lifetime: persistent}, err: `box.lifetime "persistent" needs`},
@@ -288,6 +295,10 @@ func TestBoxPath(t *testing.T) {
 		}
 		if err == nil && got != c.maker {
 			t.Errorf("%s: place maker %v, want %v", c.name, got, c.maker)
+		}
+		const note = "box: the MCP units gh mount files, so this box runs on the box host"
+		if got := boxHostNote(c.s, c.hc); strings.HasPrefix(got, note) != c.note || !c.note && got != "" {
+			t.Errorf("%s: note %q", c.name, got)
 		}
 	}
 }

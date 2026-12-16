@@ -30,4 +30,13 @@ func TestTheDialersRefuseTrustPlace(t *testing.T) {
 			}
 		})
 	}
+	// ServerFailure is a place this program serves too.
+	o = ExecutorOptions{Name: "dax", Version: "test", ServerFailure: func(string) error { return nil }}
+	const failure = "ServerFailure is for a server this program serves in process (ConnectExecutor)"
+	if _, err := DialExecutor(ctx, []string{"true"}, o); err == nil || !strings.Contains(err.Error(), failure) {
+		t.Errorf("DialExecutor: %v", err)
+	}
+	if _, err := DialExecutorURL(ctx, "http://127.0.0.1:1/mcp", o); err == nil || !strings.Contains(err.Error(), failure) {
+		t.Errorf("DialExecutorURL: %v", err)
+	}
 }

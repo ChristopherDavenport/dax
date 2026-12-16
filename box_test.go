@@ -346,14 +346,14 @@ func TestBoxProxyCheck(t *testing.T) {
 // alone, the box host's command, without starting it.
 func TestListFindsTheBoxsSessions(t *testing.T) {
 	h := home(t)
-	// The default box host config gives the profile an MCP unit, so a --box
-	// session runs on the box host: a profile with no MCP units runs in a
-	// place the place maker makes, and its sessions are the place's listing.
+	// The default box host config gives the profile an MCP unit that mounts
+	// files, so a --box session runs on the box host: any other profile runs in
+	// a place the place maker makes, and its sessions are the place's listing.
 	hostCfg := filepath.Join(h, ".config", "dax", "box-host.json")
 	if err := os.MkdirAll(filepath.Dir(hostCfg), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"},"gh":{"kind":"mcp","image":"node:24","command":["gh-mcp"]}},"profiles":{"default":{"workspace":"workspace","mcp":["gh"]}}}`), 0o600); err != nil {
+	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"},"gh":{"kind":"mcp","image":"node:24","command":["gh-mcp"],"files":{"project":"ro"}}},"profiles":{"default":{"workspace":"workspace","mcp":["gh"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
@@ -425,11 +425,11 @@ func TestListFindsTheBoxsSessionsAnOlderDaxRecorded(t *testing.T) {
 	h := home(t)
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
 	here := t.TempDir()
-	// The host config is a file that loads, with an MCP unit so the box runs
+	// The host config is a file that loads, with a mounting unit so the box runs
 	// on the box host, as the box host's sessions are listed (a missing
 	// named file is an error for dax sessions list).
 	hostCfg := filepath.Join(t.TempDir(), "box-host.json")
-	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"},"gh":{"kind":"mcp","image":"node:24","command":["gh-mcp"]}},"profiles":{"default":{"workspace":"workspace","mcp":["gh"]}}}`), 0o644); err != nil {
+	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"},"gh":{"kind":"mcp","image":"node:24","command":["gh-mcp"],"files":{"project":"ro"}}},"profiles":{"default":{"workspace":"workspace","mcp":["gh"]}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg := filepath.Join(h, "box.json")
@@ -1009,5 +1009,50 @@ func TestTheBoxLauncherLosesTheCredentials(t *testing.T) {
 func TestTheBoxHostsOldKeyIsTheHandshakesOldKey(t *testing.T) {
 	if box.OldKey != handshake.OldKey {
 		t.Errorf("box.OldKey = %q, handshake.OldKey = %q", box.OldKey, handshake.OldKey)
+	}
+}
+
+// A box host config a box could rewrite, or that another could, refuses the
+// session that asks for a box, and not a request that looks at one or ends it.
+func TestABoxHostConfigRefusesABoxAndNotALook(t *testing.T) {
+	home(t)
+	dir := t.TempDir()
+	inProject := filepath.Join(dir, "box-host.json")
+	write(t, inProject, `{}`)
+	writable := filepath.Join(t.TempDir(), "box-host.json")
+	write(t, writable, `{"units":{"workspace":{},"s":{"image":"node:24","command":["x"],"allow":["a.test"],"secrets":{"T":"env:T"}}},"profiles":{"default":{"workspace":"workspace","mcp":["s"]}}}`)
+	// Past the umask.
+	if err := os.Chmod(writable, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	p := program{name: "dax", version: "test"}
+	for _, cfg := range []struct{ name, path, refused string }{
+		{"a config in the project", inProject, "lies in the project"},
+		{"a config others can write", writable, "writable by group or others"},
+	} {
+		for _, method := range []string{box.MethodStatus, box.MethodDown, "initialize"} {
+			t.Run(cfg.name+", "+method, func(t *testing.T) {
+				d := &boxDocker{answers: map[string][]string{}}
+				start := func(context.Context, []string) (box.Child, error) {
+					return nil, errors.New("an executor was started")
+				}
+				var out bytes.Buffer
+				err := runBoxServe(context.Background(), []string{"--config", cfg.path, "--project", dir}, p,
+					strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`"}`+"\n"), &out,
+					&box.Client{Runner: d, StateDir: t.TempDir()}, start)
+				if method == "initialize" {
+					if err == nil || !strings.Contains(err.Error(), cfg.refused) || !strings.Contains(out.String(), cfg.refused) {
+						t.Errorf("a session: %v, told %q, want %q", err, out.String(), cfg.refused)
+					}
+					if slices.ContainsFunc(d.calls, func(c []string) bool { return c[0] == "run" }) {
+						t.Errorf("a box was made: %q", d.calls)
+					}
+					return
+				}
+				if err != nil || !strings.Contains(out.String(), `"result"`) || strings.Contains(out.String(), cfg.refused) {
+					t.Errorf("%s: %v, answered %q", method, err, out.String())
+				}
+			})
+		}
 	}
 }
