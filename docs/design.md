@@ -30,7 +30,7 @@ makes no difference to the turn.
 | Plane | What it does | What the turn sees | In process | Elsewhere |
 |---|---|---|---|---|
 | AI | inference | `openresponses.Streamer` | Ollama on this host | any provider, any host |
-| Execution | acts on files, processes and the world, through the tools | the executor (workspace-mcp's `offer` and `connect`, with dax's tool sets from `agent/toolsets.go`): the extensions' tools, their facts and their calls, over a `workspace.Workspace` | `connect.InProcess` over `workspace.Local` | `dax execute` in a container or on a host: the same tools served over stdio MCP (`offer.NewServer`), their facts, replay claims and stamps made there, reached by `--executor` (`connect.Remote`); or the tools here over a workspace served elsewhere, `dax workspace` (agentworkspace's `remote`), reached by `--workspace` |
+| Execution | acts on files, processes and the world, through the tools | the executor (workspace-mcp's `offer` and `connect`, with dax's tool sets from `agent/toolsets.go`): the extensions' tools, their facts and their calls, over a `workspace.Workspace` | `connect.InProcess` over `workspace.Local` | `dax execute` in a container or on a host: the same tools served over stdio MCP (`offer.NewServer`), their facts, replay claims and stamps made there, reached by `--executor` (`connect.Remote`); or `dax workspace-mcp serve`, this program's binary copied to another machine and run over ssh, reached by `--workspace ssh://` (`connect.SSH`, the same executor); or the tools here over a workspace served elsewhere, `dax workspace` (agentworkspace's `remote`), reached by `--workspace` |
 | Human or autonomous | prompts, steers, answers permissions and questions | agentturn's control contract (`agentturn.Control`), which the session implements over the kit's (`agentkit.Control`); a view follows the record and the events and sends intents (agentconsole) | the REPL, `-p` (`agent.Drive`), the terminal client | a front over a wire (`agentturn/front/control`, beside `front/a2a`), or a controller that answers by rule |
 | The record | what the planes agree happened | `agentsession.Store` | the local content-addressed store | a store over the wire (agentsession RFC 0003) |
 
@@ -135,7 +135,9 @@ Where dax does not keep to this yet, and what each needs:
   that cannot, it does not start. `dax execute` advertises
   `workspace-mcp/standard` (`toolset.StandardID`), and the tools it
   serves are workspace-mcp's `tools` (dax's package `tool` aliases them),
-  so the offering names the set whose tools it runs.
+  so the offering names the set whose tools it runs. `--workspace
+  ssh://` takes the same executor path (`agent.DialSSH`): it needs no
+  dax installed there. A server over ssh keeps the default read ceiling.
 - Peers: dax converses with the user's (dax-a2a) and with peers the
   main agent creates, an abort sends `tasks/cancel` for a subsession's
   task without waiting, the callee is recorded as the call's
@@ -163,7 +165,7 @@ Where dax does not keep to this yet, and what each needs:
 | The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the mount, the A2A token, the card, a session per conversation, the conversations kept on disk under a lock; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
 | Tool contract, MCP client, the facts claim | `agenttool` | `tool`: dax-coding's read, write, edit, glob, grep, ls, bash, each making the facts claim (`agenttool.Factual`), and `Files`, the tools' view of a workspace; `facts/factspolicy`: the policy's subjects and the rewrite hook from those claims |
 | Where the tools act | `agentworkspace`: the `Workspace` interface, `Starter`, and `Local`, this machine's directory | the session's workspace (`Options.Workspace`, or a `Local` over `Dir`); MCP stdio servers started in it through `Start` |
-| Where the tools run | workspace-mcp (`toolset`, `connect`, `offer`, `internal/bind`); dax | `agent/executor.go`: `agent.Executor`, the client a session started with `--executor` runs the extensions' tools through (`connect.Remote`), with each model response's facts read together for its decisions; `agent/toolsets.go`: the extensions' tool sets, built in process (`connect.InProcess`) or served by `dax execute` (`execute.go`, `offer.NewServer`, `ServedSets`) |
+| Where the tools run | workspace-mcp (`toolset`, `connect`, `offer`, `internal/bind`); dax | `agent/executor.go`: `agent.Executor`, the client a session started with `--executor` runs the extensions' tools through (`connect.Remote`), with each model response's facts read together for its decisions; `agent/ssh.go`: the same client over ssh (`DialSSH`) and the identity of a directory there; `agent/toolsets.go`: the extensions' tool sets, built in process (`connect.InProcess`) or served by `dax workspace-mcp serve` and `dax execute` (`workspacemcp.go`, `execute.go`, `ServedSets`) |
 | Allow, ask, deny | `agentpolicy` | `policy` merges one source per extension with the user's and the project's; dax-coding's rules, matchers and the bash splitter's use are in `ext/coding` |
 | The session record | `agentsession` | `Options.Store` or the store at `Root`, `dax sessions list`, `dax sessions verify`, `--resume`, `dax sessions gc`; or `Options.Recorder`, a recorder an evaluation runner opened (`agent/eval.go`: `HeaderOf`, `SessionOptionsOf` and `Build` for agenteval's `Runner`, a header that is not dax's refused before anything is written) |
 | AGENTS.md | `agentsmd` | the session: the chain's extent, reading it through the workspace, screening and budget |
@@ -633,6 +635,9 @@ implements the same interface; agentworkspace's `remote` is one, a
 workspace served whole over HTTP, which `dax workspace` serves a
 `Local` through and `--workspace` dials (`workspace.go`): the cut at
 the primitives, where an executor is the cut at the tool calls.
+`--workspace ssh://` is the flag's one exception: it names a directory
+on another machine, and is an executor there (`agent.DialSSH`), the cut
+at the tool calls.
 
 Equal means nothing in the session or in dax-coding asks which one it
 is:
@@ -666,6 +671,7 @@ is:
   ancestors, a link that leaves `Dir` left out. A workspace elsewhere
   gives only its own files, and so does an executor's, whatever its
   descriptor says: an executor of kind `local` may be on another host.
+  Over ssh it never does.
 - The session records the workspace: the header's `cwd`, the env
   entry's `cwd` and its `workspace` kind and ref come from the
   descriptor, so a resume into another workspace is recorded as a
@@ -690,6 +696,16 @@ is:
   stays the directory's, so older memory is kept), with an archive
   beside it and beside the user's (`ArchiveScope`), searched and never
   rendered.
+- A directory over ssh is never one of this machine's. Its descriptor is
+  kind `local`, the host as the URL writes it, and a ref
+  `ssh://host[:port]` without the user. This machine's directory has no
+  ref, so every key that goes by the descriptor (the session list and
+  search, saved grants, MCP trust, memory scope, A2A conversations) keeps
+  the two apart, and keys written for a local directory are unchanged.
+  The client sets the ref itself, whatever the remote reports. A session
+  is not resumed across ssh and this machine, or between two hosts: its
+  grants and the checkouts it follows would go with it
+  (`agent/ssh.go`, `acrossSSH`).
 
 `agent.Options.Workspace` is the caller's workspace, which the caller
 closes; without one the session opens a `workspace.Local` over `Dir`,
@@ -710,7 +726,9 @@ What is not equal yet, and why:
   environment; in a workspace that cannot start a process, it runs on
   this machine, with this machine's environment scrubbed. An executor's
   view is a Starter, so with `--executor` this machine runs none of
-  these. The servers the workspace offers of its own
+  these. Over `--workspace ssh://` the servers the remote declares of
+  its own are not started yet, and one line names them. The servers the
+  workspace offers of its own
   (`workspace.ServerProvider`: a box host's units) are connected beside
   them, by name (`mcpworkspace.ServerTransport`), and so are those a
   servers workspace offers (`Options.ServersWorkspace`,
@@ -740,7 +758,8 @@ What is not equal yet, and why:
   and the store's admin functions (`dax sessions list`, `dax sessions verify`, `dax sessions gc`) are the
   local store's.
 - An editor drives a session over ACP (`--front acp`, `acp.go`) on this
-  machine, through the pipe that started dax: v1 takes the editor's
+  machine, through the pipe that started dax (it is refused over
+  `--workspace ssh://`): v1 takes the editor's
   prompts, permissions and stdio MCP servers, and none of its files or
   terminals (ACP v2 drops those methods), so the tools act in the
   session's workspace as anywhere else. A session elsewhere is driven
@@ -1076,7 +1095,9 @@ the fallback), never an extension's or the user's ask, a deny, or an
 A2A caller's call (`agent/policyhooks.go`, `notForCallers`). With the
 policy off, `Decide` runs as a main-agent `BeforeToolCall`. dax-hooks
 (`ext/hooks`) is the user's own hooks over it, run on this machine
-with `Env.HostEnv`, a line through `/bin/sh -c` as Claude Code runs
+whatever the workspace (each is told the workspace's kind, host, ref and
+root; over `--workspace ssh://` PostToolUse hooks do not run, since the
+paths they would be given are another machine's), with `Env.HostEnv`, a line through `/bin/sh -c` as Claude Code runs
 one, in a process group the run's cancellation kills; a PreToolUse
 hook that cannot answer refuses the call (it fails closed, as rule 8
 asks). An extension's `AfterToolCall` sees each call's result and may
