@@ -733,8 +733,8 @@ const maxQuestion = 1000
 // the ask failed), is not answered here either: a text answer cannot
 // approve a call, and nothing refuses one in the person's place. The
 // call ends input-required naming the pending calls, one rule for a
-// task, a created peer and a configured remote (before v0.0.71 such a
-// call was refused with a note and the remote went on).
+// created peer and a configured remote (before v0.0.71 such a call was
+// refused with a note and the remote went on).
 func answerer(r Remote) a2atool.InputRequired {
 	return func(ctx context.Context, _ a2atool.TaskInfo, q *a2a.Message) ([]a2a.Part, error) {
 		if escalatedCalls(q) {

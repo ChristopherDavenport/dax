@@ -16,8 +16,8 @@ dax is a minimal core meant to be extended. The session (the model,
 the store, the policy, the workspace, AGENTS.md, MCP servers,
 compaction) knows no tool. Everything the model can do comes from an
 extension, and dax's own are extensions like any other: `dax-coding`
-(the file tools and bash), `dax-agents` (the sub-agents), `dax-skills`,
-`dax-memory` and `dax-a2a` (your A2A peers). A Go program runs dax with extensions of its own on
+(the file tools and bash), `dax-agents` (`fork`), `dax-skills`,
+`dax-memory` and `dax-a2a` (peers). A Go program runs dax with extensions of its own on
 the same terms, or leaves one of dax's out; see
 [Building on dax](#building-on-dax).
 
@@ -122,8 +122,9 @@ prompt may fit what is left, and at the REPL and in the terminal client
 served session reports it.
 
 `--model` names another model. `--subagent-model` names the one the
-sub-agents run; without it a sub-agent runs the provider's default for
-sub-agents, where it has one, else the main model.
+sub-agents run; without it they run the provider's default for
+sub-agents, where it has one, and where it has none no peer is created
+(see [Sub-agents](#sub-agents)).
 A missing key is an error before any request
 is made: `dax: openai: no API key: set OPENAI_API_KEY in the
 environment`. dax reads keys from the environment and nowhere else (not
@@ -310,82 +311,64 @@ that takes only `low` and `high` asks for `low`.
 
 ## Sub-agents
 
-The main agent can start sub-agents, each a run of its own on the
-sub-agent model, recorded as a child session, with one tool:
+What the main agent starts beside itself is a sub-agent: a **peer** it
+creates, or a **fork** of itself (below). Each is recorded as a child
+session, and each call it makes is decided by your policy.
 
-- `task` carries out a piece of work, a change or an investigation,
-  with the file tools and bash, then
-  reports what it changed or found, what it ran and what is left. Its instructions
-  are dax's, your `instructions_file`, the memory block and the AGENTS.md
-  chain, without skills. It starts fresh, seeing only its brief, so the
-  brief must be complete. The main agent chooses, per call:
-  - `tools`: the tools the sub-agent is given, by name. Left out, it has
-    the coding tools (`read`, `write`, `edit`, `glob`, `grep`, `ls`,
-    `bash` and the rest of dax-coding's) and `memory_search`. Named, it
-    has exactly those, and they may be any of the main agent's: fewer,
-    to hold it to less (the tools that look, for an investigation that
-    must change nothing, as below); an MCP server's tool,
-    which may be one of a deferred server's and is then given without
-    being loaded into the main conversation; `skill`; or `task`,
-    so it can delegate in turn, to `max_subagent_depth`
-    levels. Having a tool decides nothing: each call the sub-agent
-    makes is decided by your policy as the main agent's is, so an MCP
-    tool that asks you there asks you here. A sub-agent hands on no
-    more than it has: a tool it was not given it cannot give, and a
-    `task` it starts with no tools named has those of the
-    default it holds. Not to be given: `fork`, `skill_manage`,
-    `tool_search`, `exit_plan_mode` and the task tools, which are the
-    main conversation's own. An A2A caller's task may name only tools
-    of the default.
+A piece of work, a change or an investigation, goes to a created peer
+in two calls:
 
-    **An investigation is a task given only the tools that look**
-    (`"tools": ["read", "glob", "grep", "ls", "bash"]`, which the
-    tool's description spells out, and `bash` there runs unasked only
-    what the policy finds read-only). Until v0.0.69 that was a tool of
-    its own, `explore`, a sub-agent with a paragraph of instructions and
-    half the turns. It was removed on what your own sessions showed: 36
-    of 72 explores under its first limit of 10 turns stopped there and
-    told the main agent nothing; six of those questions replayed
-    through `explore` and through a `task` with the same tools came
-    back the same size at the same number of turns, the task's answer
-    the better in four and as good in two, since it has the project's
-    instructions; and a main agent offered `task` alone gave its
-    investigations to it, with the read-only tools, and answered as
-    well as one that had both. Recorded sessions that hold `explore`
-    calls are drawn as before.
-  - `instructions`: the sub-agent's own, written by the main agent, by
-    the rule a created peer's follow (see
-    [Created peers](#created-peers)). Given, they stand in place of the
-    sub-agent preamble and dax's prompt; the line that holds it to the
-    tools it was given, the project's AGENTS.md chain and the memory
-    block still follow them. Left out, the sub-agent has the
-    instructions above.
-  - `model`: `subagent` (the default) runs the sub-agent model; `main`
-    runs the main model, for a task that needs it; or a model id as
-    your provider spells it, for work that wants another model, a
-    review by one say. A call naming a
-    model that is not one of the session's two **asks you first**,
-    since it can raise what the session spends, and the question names
-    the model; a rule of yours allows one by name:
-    `"allow": ["task_model(claude-opus-*)"]` (a glob over the id; a
-    bare `task_model` names no model and lifts nothing, and
-    `"deny": ["task_model"]` refuses every other model). An id the
-    provider does not know fails the sub-agent's first request with the
-    provider's own error. Under `--max-cost` a call naming a model the
-    pricing file does not price is refused before it starts.
-  - `background`: `true` returns the call at once with an id and delivers
-    the answer later, as a message that wakes the agent (a new run when
-    it is idle, the run in flight when that will still take it). At most
-    four run at once; `tasks` lists them, `task_output` reads one early
-    and `task_cancel` stops one.
-    A background sub-agent cannot ask you: a call the policy asks about
-    stops it, and the agent is told. It ends with the session.
+1. `peer_create` makes the peer: a `name` and a `description`, and,
+   when wanted, its `instructions`, `model` and `tools` (see
+   [Created peers](#created-peers)). It runs nothing yet.
+2. `peer_send` sends it the work. The peer sees only what it is sent,
+   so the message must be a complete brief. Its report comes back as
+   the call's output.
 
-A sub-agent's or created peer's run is bounded at 100 turns. As
-its last turn starts it is told so, to call no tool and to answer with
-what it has and what is unfinished, so its work reaches the main agent;
-one that calls a tool all the same stops, and its call fails with
-`stopped (max_turns)`.
+The model may write both calls in one response, the create first. A
+send written before its create fails, since there is no peer yet. The
+order is held for the peer's default conversation. Several such pairs
+in one response run side by side.
+
+- **What comes back.** The report is the peer's last message. A peer
+  that stops with no answer, at its turn limit say, fails the call:
+  `agent "<name>" stopped (max_turns) without a final answer`. So does
+  one waiting on a call that nobody could approve, naming the call.
+- **Following up.** A later `peer_send` goes on in the same
+  conversation, so a correction or the next revision reaches the peer
+  that has the context. An idle peer costs nothing.
+- **Cancelling.** Interrupting the run stops the message it waits on.
+  `task_cancel` stops one sent in the background.
+- **In the background.** `background: true` on `peer_send` returns at
+  once with a task id. The answer arrives later as a message that wakes
+  the agent. `tasks` lists such messages, `task_output` reads one
+  early. The limits are in
+  [Background, working peers and restarts](#background-working-peers-and-restarts).
+- **An investigation** is a peer given only the tools that look
+  (`"tools": ["read", "glob", "grep", "ls", "bash"]`, which
+  `peer_create`'s description spells out). `bash` there runs unasked
+  only what the policy finds read-only.
+
+A peer's or a fork's run is bounded at 100 turns. As its last turn
+starts it is told so, to call no tool and to answer with what it has and
+what is unfinished, so its work reaches the main agent. One that calls a
+tool all the same stops, and its call fails with `stopped (max_turns)`.
+
+**Why there is no `task` tool.** Before v0.0.80 a `task` tool ran a
+sub-agent for one message. A created peer does the same work, can be
+sent to again and is the same kind of thing as any other peer, so dax
+keeps the one. `task` can come back if sessions show peers mostly
+created for one message and costing noticeably more turns or tokens
+than a task did. Sessions that hold `task` calls, or `explore` calls
+from before v0.0.69, still open, resume and draw.
+
+**A rule written for `task`.** No tool has that name now, so such a
+rule matches nothing. As a session starts, dax logs one line for each
+rule of yours or the project's that names `task` or `task_model`: for
+`task_model(X)` write `peer_model(X)`; a deny or ask of `task` is
+`peer_create` now; an allow of `task` needs nothing in its place. A rule
+with a specifier on `task` itself (`task(...)`) still stops the session
+from starting, as it did before.
 
 A `background` process that ends on its own reports to the agent the same
 way: its command, exit status and duration, and the tail of the output it
@@ -408,40 +391,41 @@ it is done with it. A task of `dax serve --a2a` stays working the same
 way, until its caller cancels it, which ends the work too (see
 [Serving peers](#serving-peers-dax-serve---a2a)).
 
-  Each call reads `/think` and `/model` as they stand: `main` is the
-  model `/model` last chose, and with no sub-agent model named the
-  sub-agents run it too.
+The sub-agent model is the session's, as the main model is. A created
+peer naming no model runs it. `subagent_model` (or `--subagent-model`)
+gives the one a new session starts with, and `/model subagent <name>`
+changes it for peers created from now on. The record keeps both: the
+header names the starting one (`"dax:subagent_model"`) and each change
+is an entry. A resumed session goes on with the sub-agent model it last
+named, not your config's; `--subagent-model` on the command line beside
+`--resume` wins. `/new` keeps the one you set. Under `--max-cost` a
+sub-agent model the pricing file does not price is refused when it is
+set, and at a resume that would go on with it.
 
-The sub-agent model is the session's, as the main model is.
-`subagent_model` (or `--subagent-model`) gives the one a new session
-starts with, `/model subagent <name>` changes it from the next
-sub-agent call, and the record keeps both: the header names the
-starting one (`"dax:subagent_model"`) and each change is an entry. A
-resumed session goes on with the sub-agent model it last named, not
-your config's; `--subagent-model` on the command line beside `--resume`
-wins. `/new` keeps the one you set. Under `--max-cost` a sub-agent
-model the pricing file does not price is refused when it is set, and
-at a resume that would go on with it.
+A peer keeps the model and the reasoning effort it was created with:
+neither `/model subagent` nor `/think` reaches a peer that exists. A
+resumed session builds a peer again, on the model its creation named,
+or, where it named none, the sub-agent default then, with `/think` as it
+stands. A fork is the main agent, and reads `/model` and `/think` as
+they stand at each call.
 
   On OpenRouter the defaults were the cheapest in a trial: a Flash
   sub-agent cost about a twentieth of a Pro one at the same pass rate.
 
 ### Forks
 
-`fork` is not a sub-agent: it is the main agent itself, continued on a
-side branch of the conversation for one piece of work. Where a `task`
-has its own instructions and tools and sees only its brief, a fork has
-the main agent's instructions, tools and model, and everything said so
-far; it takes the work as its next message, does it under the same
-policy, and its report comes back as the call's output, so what it read
-and tried stays out of the main conversation. "So far" ends before the
-response that makes the call: what the model writes in the same turn
-as the call is not the fork's, and the tool tells the model to put a
-decision it has just made into the call's input. It is for work that
-depends on what was said and decided, where a brief would leave that
-out. (`task` took a `context` argument for this until v0.0.68, which
-copied the conversation into a sub-agent with other instructions and
-tools; a call that still gives it is refused with a word for `fork`.)
+`fork` is not an agent of its own: it is the main agent itself,
+continued on a side branch of the conversation for one piece of work.
+Where a created peer has its own instructions and tools and sees only
+what it is sent, a fork has the main agent's instructions, tools and
+model, and everything said so far. It takes the work as its next
+message, does it under the same policy, and its report comes back as
+the call's output, so what it read and tried stays out of the main
+conversation. "So far" ends before the response that makes the call:
+what the model writes in the same turn as the call is not the fork's,
+and the tool tells the model to put a decision it has just made into
+the call's input. It is for work that depends on what was said and
+decided, where a brief would leave that out.
 
 - **What it costs.** A fork sends the whole conversation with every
   request it makes, at the main model's price. Its first request is the
@@ -449,18 +433,19 @@ tools; a call that still gives it is refused with a word for `fork`.)
   tools byte for byte, so on a provider that caches a request's
   beginning (Anthropic's) the fork reads what the main agent already
   wrote: measured on Claude Haiku, 69.7k of 70.1k tokens from the
-  cache, and the same for a second fork from the same point. A `task`
+  cache, and the same for a second fork from the same point. A peer
   with a complete brief is still usually the cheaper
   call, and the tool's description tells the model so.
 - **What it may not do.** A fork is sent every tool the main agent is,
   since a shorter list would change the request's beginning, and is
   refused the ones that act on the main conversation and outlive a
-  child: `skill_manage`, `tool_search`, `exit_plan_mode`
-  and the task tools (`tasks`, `task_output`,
+  child: `peer_create`, `peer_send`, `skill_manage`, `tool_search`,
+  `exit_plan_mode` and the task tools (`tasks`, `task_output`,
   `task_cancel`). The message that starts it names them. It keeps
-  memory and `read_output`. The main agent may start a fork with
-  `background: true`, as it may a sub-agent; inside a fork the argument
-  does nothing, and the call runs in the foreground.
+  memory, `read_output` and `peers`. The main agent may start a fork
+  with `background: true`, as it may send a peer a message; inside a
+  fork the argument does nothing, and the call runs in the
+  foreground.
 - **The record.** A fork's session begins from the main one's, before
   the response that made the call: its header names the session, the
   call and the entry it begins from, and nothing of the conversation is
@@ -468,22 +453,23 @@ tools; a call that still gives it is refused with a word for `fork`.)
   the client draws it as its own entries under a line saying where it
   was forked. A session's cost counts a fork for what it wrote, not for
   the conversation it began with.
-- **Nesting.** A fork may start sub-agents, and forks of its own, which
-  begin from the fork. `max_subagent_depth` (default 3) is how many
-  levels may nest below the ones the main agent starts; a call past it
-  is refused and the fork does that part itself.
+- **Nesting.** A fork may start forks of its own, which begin from the
+  fork, and, for now, no peers. `max_subagent_depth` (default 3) is how
+  many levels may nest below the ones the main agent starts; a call past
+  it is refused, and the fork or peer does that part itself.
 - A fork's questions reach you as a sub-agent's do, and it inherits the
   main conversation's grants as one does (below). A fork's run is
   bounded at 100 turns, with the same last-turn note.
 
-Both see the memory block as the main agent does, rendered again for
-each of their requests, and can search memory with `memory_search`; they
-cannot save, patch or forget an entry. Their sessions record the block
+Peers and forks see the memory block as the main agent does, rendered
+again for each of their requests, and can search memory with
+`memory_search`. A peer is offered no tool that writes memory unless its
+creation names one. Their sessions record the block
 as memory parts, each entry with its trust, so a sub-agent's record
 says where that text came from.
 
 **Grants are inherited.** What the main conversation was granted
-holds in its sub-agents and forks: a call you allowed "for this
+holds in its peers and forks: a call you allowed "for this
 session", and, with `--trust-skills`, the tools of a skill the main
 agent read, for as long as the main conversation holds them. A rule of
 yours that asks or denies is not passed over. What you allow from a
@@ -491,14 +477,20 @@ question a sub-agent's own call put is the session's, as before.
 
 Several calls in one turn run at once, so the main agent can hand out
 independent pieces of work in parallel. Writes and edits take a
-workspace lock, so two sub-agents editing one file cannot lose an edit,
-though they can still make changes that do not fit together; the
-sub-agent is told to change only the files its task is about.
+workspace lock, so two peers editing one file cannot lose an edit,
+though they can still make changes that do not fit together; a peer is
+told to change only the files its work is about.
 
-All three are offered by default; `--agents=false` or `"agents": false`
-turns them off. They are the `dax-agents` extension, which ships an
-allow rule for starting one, since what a sub-agent then does is decided
-call by call by the same policy.
+`peer_create` and `fork` are offered by default. `--agents=false` or
+`"agents": false` turns both off. With no sub-agent default (no
+`subagent_model` and none of the provider's own, or with `models` no
+`subagent_default`) `peer_create` alone is left out, and `fork` stays.
+Either way a resumed session runs no peer it created earlier:
+`peer_send` to one is refused, saying why, and `peers` lists it as not
+run. Configured peers are sent to as before. `fork` is the `dax-agents`
+extension's and the peer tools are `dax-a2a`'s. Each ships an allow rule
+for starting one, since what it then does is decided call by call by the
+same policy.
 
 ## Memory
 
@@ -702,8 +694,9 @@ name one.
 ### Created peers
 
 The main agent can establish a peer of its own with `peer_create`, for
-work it wants to come back to: a reviewer it sends each change to, a
-researcher it asks follow-up questions. A created peer runs nothing
+any piece of side work, and for work it wants to come back to: a
+reviewer it sends each change to, a researcher it asks follow-up
+questions. A created peer runs nothing
 until it is sent a message, and lasts for the session.
 
 - `name`: lowercase letters, digits and hyphens, a letter first, at
@@ -711,17 +704,34 @@ until it is sent a message, and lasts for the session.
 - `description`: what the peer is for, one line of at most 200 bytes.
 - `instructions`: the peer's own, written by the main agent, at most
   32 KiB. Given, they stand in place of the sub-agent preamble and
-  dax's prompt a `task` has; the project's AGENTS.md chain still
-  follows them. Left out, the peer has what a `task` has.
-- `model` and `tools`: as `task` takes them (see
-  [Sub-agents](#sub-agents)): an entry's name or a model id, or left
-  out the sub-agent default; and exactly the tools named, any of the
-  creating conversation's, or its default set, which for a peer is what
-  it holds of a task's default. A model you did not configure
-  **asks you first**, as the call `peer_model` with the id;
-  `"allow": ["peer_model(claude-opus-*)"]` allows one by a glob over the
-  id. A `task_model(...)` rule does not cover a peer, nor a
-  `peer_model(...)` rule a task.
+  dax's prompt; the line that holds it to the tools it was given, the
+  project's AGENTS.md chain and the memory block still follow them.
+  Left out, the peer has dax's prompt and your `instructions_file`, the
+  memory block and the AGENTS.md chain, without skills and without the
+  main agent's guide to peers and forks.
+- `model`: an entry's name, or a model id as your provider spells it,
+  or left out for the sub-agent default. A model you did not configure
+  **asks you first**, as the call `peer_model` with the id, since it can
+  raise what the session spends. `"allow": ["peer_model(claude-opus-*)"]`
+  allows one by a glob over the id; a bare `peer_model` names no model
+  and lifts nothing, and `"deny": ["peer_model"]` refuses every other
+  model. `main` and `subagent` are refused: there are no roles. An id
+  the provider does not know fails the peer's first request with the
+  provider's own error. Under `--max-cost` a model the pricing file does
+  not price is refused.
+- `tools`: the tools the peer is given, by name. Left out, it has the
+  coding tools (`read`, `write`, `edit`, `glob`, `grep`, `ls`, `bash`
+  and the rest of dax-coding's) and `memory_search`; a peer that creates
+  one hands on those of them it holds. Named, it has exactly those, and
+  they may be any of the creating conversation's: fewer, to hold it to
+  less; an MCP server's tool, which may be one of a deferred server's
+  and is then given without being loaded into the main conversation;
+  `skill`; or the peer tools. Having a tool decides nothing: each call
+  the peer makes is decided by your policy, so an MCP tool that asks you
+  in the main conversation asks you there. A peer hands on no more than
+  it has. Not to be given: `fork`, `skill_manage`, `tool_search`,
+  `exit_plan_mode` and the task tools, which are the main
+  conversation's own.
 
 A created peer runs in this process, on the same A2A code a configured
 one is reached through: dax serves it as `dax serve --a2a` serves an
@@ -791,7 +801,17 @@ the call: the peer's task waits for input, escalated over A2A, and your
 approval, or your refusal with its note, goes back on the same task. A
 created peer's calls are decided by this session's policy and asked
 this way; a configured peer's are when it asks its caller, as a served
-dax does under `--a2a-escalate`. When nobody can answer, `-p` at the end
+dax does under `--a2a-escalate`.
+
+A question about a created peer's call reads `the <name> sub-agent
+asks:` and why, over the call and its arguments. It has no `about:`
+line: the policy's subject is in the peer's record, not on the screen.
+What you say with your answer, a refusal's reason or an approval's note,
+reaches the peer as its caller's words (`The caller session said: …`),
+not as your own message. A fork's question has the `about:` line, and a
+fork reads your note as yours.
+
+When nobody can answer, `-p` at the end
 of its input or a background message, nothing is refused in your
 place: the call ends naming what waits, `agent "<name>" needs input
 before it can finish: 1 pending tool call(s): …`. A question the agent
@@ -817,9 +837,8 @@ keep their peers in memory: past that, the one used least recently with
 nothing in motion is dropped and its peers are found again on its
 record, and with all 64 at work one more is refused until one is done.
 
-`peer_create` and `peer_send` are refused to a sub-agent and to a fork;
-a fork may call `peers`. Peers run where the session runs, never in an
-executor.
+A fork is refused `peer_create` and `peer_send`, and may call `peers`.
+Peers run where the session runs, never in an executor.
 
 ## Config
 
@@ -871,9 +890,9 @@ names the file and the field.
 |---|---|
 | `provider`, `model`, `subagent_model`, `base_url`, `think`, `effort` | as above; `base_url` is for `ollama`, `openresponses` and `anthropic` |
 | `models` | named entries, each a model: `provider` and `model` (the provider's id) required, `use` required (when to use it, at most 300 bytes, which the main agent reads where it picks a model), and the connection fields of the top level (`base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`) plus `effort`, `think` and `context_window`. A name is a letter, then letters, digits, `-` and `_`, at most 64; `main` and `subagent` are refused. Beside `models`, `model` names the entry the session runs (its connection and reasoning become the session's; `--effort` and `--think` still win), `plan_model` and `act_model` name entries on its connection, the top level's `provider` and connection fields are refused, and `subagent_model` is refused (use `subagent_default`). One model id goes to one connection. A later file's entry replaces an earlier one of its name. Your file only |
-| `subagent_default` | the entry of `models` a sub-agent or a created peer runs when its call names none; `--subagent-model <entry>` overrides it for the run. Needs `models`. Your file only |
+| `subagent_default` | the entry of `models` a created peer runs when its creation names none; `--subagent-model <entry>` overrides it for the run. Needs `models`. Your file only |
 | `plan_model`, `act_model` | the model plan mode moves to, and the one your approval of a plan moves to (see [Permission modes](#permission-modes)); empty leaves the model as it is. Like `model`, each is the provider's it was set beside |
-| `agents` | offer dax-agents' tools, the `task` sub-agent and `fork`; default `true` |
+| `agents` | offer `peer_create`, for agents the main agent creates, and `fork`; default `true`. `false` also runs no peer created earlier; configured peers stay |
 | `show_reasoning` | start the terminal client with every reasoning row expanded, as Ctrl-R with no row selected does; Ctrl-R still toggles. Default `false`: reasoning is a collapsed row. Your file only |
 | `co_author` | tell the model to end each git commit message it writes with a blank line and a `Co-Authored-By: Dax <model> <noreply+dax@christopherdavenport.tech>` trailer, naming the agent and the model the session's requests go to (after `/model`, the new one). Default `false`. Your file only: a repository does not decide what your commits say |
 | `herdr` | `auto` (the default) or `off`: whether an interactive session in a [herdr](#in-a-herdr-pane) pane reports its state, title and resume command to herdr. A project's file may say only `off` |
@@ -902,7 +921,7 @@ names the file and the field.
 | `context_window` | the window, in tokens, a model is served at, by model: `{"qwen3.5:9b": 65536}`, for a server that cannot say or says the wrong one; it sizes the default `--compact` budget (three quarters of it, at most 250000 tokens). A project's file may only lower one, and to no less than 4096 |
 | `bash_max_output`, `mcp_max_output` | the most bytes of a `bash` call's result (default 30000), and of a result of a tool that is not dax's own (an MCP server's, a sub-agent's, a peer's; default 100000), the model is sent: a longer one is sent as its first and last halves, with how much was left out between them, so the end of a log, where the error is, arrives. The whole is kept with the session, never in the workspace, named in the result by an output id (`out_…`; the session's record maps it to the blob in a `agentkit.output_kept` entry; a session recorded before v0.0.56 keeps reading its `dax.output_kept` entries), and the model reads it with `read_output`. 2048 to 1048576; a project's file may only lower them |
 | `max_turns` | stop each run after this many turns (`[stopped: max_turns]`, exit 3 under `-p`); default none. A project's file may set it only lower than yours |
-| `max_subagent_depth` | how many levels of sub-agents and forks may nest below the ones the main agent starts; default 3, and 0 for none, so only the main agent starts one. A call past it is refused. A project's file may set it only lower than yours |
+| `max_subagent_depth` | how many levels of created peers and forks may nest below the ones the main agent starts; default 3, and 0 for none, so only the main agent starts one. A call past it is refused. A project's file may set it only lower than yours |
 | `snapshot_max_bytes` | the most bytes of a run-end snapshot's patch (`-p`'s `--snapshot`) the session keeps; default 8388608 (8 MiB). A patch past it is recorded with its size and no patch, its error `too large`. 1024 to 268435456. Your file only: a repository cannot raise what goes into every session |
 | `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |
@@ -989,7 +1008,7 @@ no other account could have written it.
 | `--compact N`, `--compact-server` | fold the transcript above N estimated tokens, locally or through the server; without `--compact`, N is three quarters of the model's context window when the vendor reports the window, but no more than 250000 tokens (a 1M-token window folds at 250000, past which each request re-reads a costly context; give `--compact N` for more), and sized again from the new model's on a switch of model; with no window known nothing folds for its size until a switch to a model whose window is known, but `/compact` and a context-length refusal still fold. `--compact N` is kept through a switch, and `--compact 0` turns compaction off. Under `dax serve --a2a` the budget a switch sizes is held to the A2A callers' too (see [Serving peers](#serving-peers-dax-serve---a2a)). Every message the record holds as yours (a prompt, a steer, a note with an answer you typed; see [Sessions](#sessions)) up to 8 KiB is kept verbatim through every fold, after the summary, the newest of them up to a quarter of N in all, so the task's exact words outlive it; so is `-p`'s prompt, which claims nobody, and the request a prompt template or an MCP prompt sent, which is composed but is what you chose to send, after `--resume` or a head move too. The compaction entry records what it kept. A longer one, a pasted log, and any other message dax composed are folded like the rest |
 | `--mcp "cmd"` | one more stdio MCP server, as `mcp__cli__<tool>`; split as `--executor` is |
 | `--trust-mcp` | start the MCP servers the project's config names, and trust that set for the project from now on (`~/.dax/mcp-trust.json`) |
-| `--agents` | offer the `task` sub-agent and `fork` (default on; `--agents=false` turns them off) |
+| `--agents` | offer `peer_create`, for agents the main agent creates, and `fork` (default on; `--agents=false` turns both off) |
 | `--sessions dir`, `--sync append\|response\|never` | the session store (`--sessions ""` disables recording) and when appends are durable |
 
 ## Tools
@@ -1621,13 +1640,13 @@ dax ships this default, as the rules of its extensions (a verdict names
 the one whose rule decided it: `extension:dax-coding`, say):
 
 - **runs without asking**: `read`, `glob`, `grep`, `ls` and the read-only
-  bash commands listed below (dax-coding's), `task` and `fork`
-  (dax-agents'), `skill` (dax-skills') and `memory_search`,
+  bash commands listed below (dax-coding's), `fork`
+  (dax-agents'), the peer tools (dax-a2a's), `skill` (dax-skills') and `memory_search`,
   `memory_read` and `conversation_search` (dax-memory's);
 - **asks**: `write`, `edit`, every other command, memory writes (`memory_insert` too), every
-  peer (dax-a2a's), every MCP tool, and a sub-agent on a model that is
-  not one of the session's two (`task_model`, dax-agents'; see
-  [Sub-agents](#sub-agents)). `go test`, `go build`, `go vet` and `go list` ask: they run the
+  message to a configured peer (dax-a2a's), every MCP tool, and a
+  created peer on a model you did not configure (`peer_model`,
+  dax-a2a's; see [Created peers](#created-peers)). `go test`, `go build`, `go vet` and `go list` ask: they run the
   repository's code (a `TestMain`, cgo, a vet tool), so a hostile
   repository would run code as you on the model's say-so.
 
@@ -1882,7 +1901,7 @@ reaches it on standard input alone, never in its command line.
   call. `additionalContext` is said to the model beside the call's
   result. Several hooks fold deny over ask over allow.
 - **PostToolUse** runs after each call it matches, the main agent's
-  and every sub-agent's (`task`, the memory pass).
+  and every sub-agent's (a peer's, a fork's, the memory pass).
   Exit 2 (its stderr), `"decision": "block"` (its `reason`) and
   `additionalContext` are said to the model after the result.
 - A PreToolUse hook that cannot answer refuses the call, with the
@@ -1999,9 +2018,9 @@ machine matters.
   server you named). Choose the provider with that in mind; a path rule is not a read
   ACL for a search that includes the directory from above.
 - **The sub-agents are governed like the parent**: every call a
-  `task` makes is decided by the same rules (your denies, the
-  secret-path asks, path rules, the auto-allow list), and one that asks is
-  put to you, from inside the sub-agent's run. A `task` can write, so with
+  created peer or a fork makes is decided by the same rules (your
+  denies, the secret-path asks, path rules, the auto-allow list), and one
+  that asks is put to you while it runs. A peer can write, so with
   `"fallback": "allow"` it writes unasked, as the main agent would.
 - **Not covered:** programs the *user's own* git config names (it is
   trusted), a race between dax checking a path and the command using it,
@@ -2101,7 +2120,7 @@ short body under it:
 | `bash` | `$` and the command's first line, its timeout if set; while it runs, how long it has run and its limit (`· 12s / 2m`) | how many lines it printed; a failure's exit status and last 3 lines | the whole output and the exit status |
 | `read` | the path and the lines it read (`a.go:120-199`), those asked for until it has, and the path alone for a whole file | what it read, numbered, when that is a part of the file of at most 20 lines; otherwise how many lines, with `whole file` when it read all of it | the output |
 | `grep`, `glob`, `ls` | the pattern or directory, where and how | the matches and files, the files or the entries counted | the output |
-| `task`, `fork` (and `explore` in records before v0.0.69) | the brief's first line, the `tools` a task was given (the first four), `main model` or `model <id>` when set (and `fork` on a task recorded before v0.0.68 that gave `context`), and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
+| `fork` (and `task` in records before v0.0.80, `explore` before v0.0.69) | the brief's first line, the `tools` a task was given (the first four), `main model` or `model <id>` when set (and `fork` on a task recorded before v0.0.68 that gave `context`), and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
 
 The code in a diff, in what a write wrote and in a short read is drawn in
 its language's colors, which the file's name says.
@@ -2143,16 +2162,17 @@ things cannot be a permission, which a run that ended answers, since the
 call that needs the answer is still running; the client asks them as
 questions while the run goes, ahead of any permission:
 
-- A call a **sub-agent** (`task`) makes that the policy asks
+- A call a **sub-agent** (a peer or a fork) makes that the policy asks
   about: `y` allows it, `a` allows it with a note, `n` refuses it with an
   optional reason, and `Esc` goes back. The sub-agent sees the note with
   the call's result, and the reason in place of it ("declined when
-  asked: …; the user said: …"). A call held only beside the one asked
-  about follows your answer. With nobody to ask (a served session with
-  no view attached, `-p` at the end of its input), the call is not run:
-  the sub-agent stops, and its `task` call fails naming the
-  call that waits, so the main agent's model sees an error rather than
-  making the call itself under the conversation's grants.
+  asked: …; the user said: …"); a peer reads either as its caller's
+  words ("the caller session said: …"). A call held only beside the one
+  asked about follows your answer. With nobody to ask (a served session
+  with no view attached, `-p` at the end of its input), the call is not
+  run: the sub-agent stops, and its `fork` or `peer_send` call fails
+  naming the call that waits, so the main agent's model sees an error
+  rather than making the call itself under the conversation's grants.
 - A **question a tool asks mid-call** (MCP elicitation) that is yes or no.
   dax's own question for a line of text (a peer's question) is answered
   with `a` and the text, or `y` for "yes"; any other form, an MCP
@@ -2299,7 +2319,7 @@ model wrote.
   the whole conversation (and Gemini 3 drops earlier reasoning,
   claude-cli images and files not inline). Under `--compact-server` a
   provider without a compaction endpoint is refused. `/model subagent
-  name` is the sub-agents' model, from their next call (see
+  name` is the sub-agent model, for peers created from now on (see
   [Sub-agents](#sub-agents)). A switch of model, by `/model`, plan mode's `plan_model` and
   `act_model` or an attached view, also takes the new model's context
   window (the vendor's, under `context_window` for it), and a
@@ -2583,7 +2603,8 @@ dax serve --a2a --listen 127.0.0.1:7878
   [Who may use them](#who-may-use-them).
 - **A task waits for what it set going.** A task stays working while
   the background work its runs started is in motion: a command started
-  with `background`, a sub-agent run in the background. The end of each
+  with `background`, a fork or a message to a peer sent in the
+  background. The end of each
   comes to the model as a message and starts a run of the same task, as
   under `-p` and an editor's prompt. An answer given while other work is
   still running is sent on as it is given (a dax calling it reads it as a
@@ -3036,13 +3057,13 @@ dax's own extensions are built the same way, from the same fields:
 | Extension | Package | What it offers |
 |---|---|---|
 | `dax-coding` | `ext/coding` | read, write, edit, glob, grep, ls and bash; the allow list, the secret-path asks, the matchers and the aliases (`Bash`, `Read`, `Edit`, `Write`) for them; the stamp that holds an auto-allowed bash call to the plan and the facts the policy approved |
-| `dax-agents` | `ext/agents` | the `task` sub-agent, given every extension's tools or the ones its call names, its sub-agent tools, and the memory block as the kit's parts; `fork` |
+| `dax-agents` | `ext/agents` | `fork`; and what a created peer is built from: every extension's tools or the ones its creation names, the sub-agent tools and the model |
 | `dax-skills` | `ext/skills` | the `skill` tool and catalogue; grants under `--trust-skills`; `skill_manage` over `~/.dax/learned` |
-| `dax-memory` | `ext/memory` | the memory tools and block; `memory_search` for the sub-agents; `conversation_search`, scoped by `Env.SearchScope` |
-| `dax-a2a` | `ext/a2a` | a tool per configured peer, added through its kit as memory's are; their renderers; no rules |
+| `dax-memory` | `ext/memory` | the memory tools and block; `memory_search` for created peers; `conversation_search`, scoped by `Env.SearchScope` |
+| `dax-a2a` | `ext/a2a` | `peer_create`, `peer_send` and `peers`, over your configured peers and the ones the main agent creates; the rules that allow them and ask about a configured peer and a peer's model |
 
-`dax-coding` and `dax-a2a` are always on (`dax-a2a` offers nothing
-without `peers`); the others follow `agents`, `skills` and
+`dax-coding` and `dax-a2a` are always on (`dax-a2a` offers
+`peer_create` only with `agents` on and a sub-agent default); the others follow `agents`, `skills` and
 `memory` in the settings. `WithoutExtension` leaves one of the five out
 whatever the settings say (any other name is an error), and
 `WithExtension` adds the program's after them.
@@ -3050,8 +3071,8 @@ whatever the settings say (any other name is an error), and
 | `extension.Extension` field | What it adds |
 |---|---|
 | `Name` | the extension's name; its rules are recorded as `extension:<Name>` |
-| `Tools` | tools (`agenttool.Tool`), in order, for the main agent and for `task` |
-| `ReadOnly` | the names of its tools that only look, which the main agent is told to give a `task` that investigates; one annotated destructive is refused |
+| `Tools` | tools (`agenttool.Tool`), in order, for the main agent and for created peers |
+| `ReadOnly` | the names of its tools that only look, which the main agent is told to give a peer that investigates; one annotated destructive is refused |
 | `Owns` | names of tools it adds through `Kit` (`skill`, `memory_save`), so its rules may name them |
 | `SubagentTools` | tools among those it owns that the sub-agents take too (`Env.SubagentTools`), built before any `Kit`: read-only control tools, such as dax-memory's `memory_search`; one it does not own, or one not annotated read-only, is refused |
 | `Matchers` | how a rule's specifier reads a call of one of its tools: `deploy(staging)` above. Built over the session's `ToolEnv`, so one that looks at files looks at the session's workspace; `extension.FixedMatchers` wraps ones that read only the arguments |
@@ -3078,7 +3099,7 @@ extensions', so where an option replaces another the session's is the
 one in force; a `Kit` that sets a policy on a session with the policy
 off is an error. The session closes the tools it built. One tool value
 is shared by every agent that has it, the main agent and each
-`task`, and may be called by them at once, so a tool that keeps state
+peer, and may be called by them at once, so a tool that keeps state
 guards it.
 
 An extension's tools are under the same policy as dax's. A call no rule

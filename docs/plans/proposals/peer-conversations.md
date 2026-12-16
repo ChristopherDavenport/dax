@@ -1,6 +1,9 @@
 # Peers the main agent establishes and converses with
 
-Status: stages 1 to 3 built for dax v0.0.71 (2026-12-11): the peer
+Status: the last stage did not happen as written: dax v0.0.80 removed
+the `task` tool and the `DAX_TASK_ENGINE` switch instead of moving
+`task` onto the peer engine; side work is a created peer's.
+Stages 1 to 3 built for dax v0.0.71 (2026-12-11): the peer
 tool set over configured and created peers, created peers in process
 on the shared A2A code, background messages, held tasks and resume,
 and `instructions` on `task`, on agenttool v0.0.37 and agentturn

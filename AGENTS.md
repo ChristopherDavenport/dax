@@ -61,7 +61,7 @@ package's shape.
   with the user's and the project's rules.
 - `ext/coding` (dax-coding): the coding tools, their rules and the
   policy tests (`exploit_test.go`, `widen_test.go`, `gitconfig_test.go`).
-- `ext/agents` (dax-agents): the task sub-agent and fork.
+- `ext/agents` (dax-agents): fork, and what a created peer is built from.
 - `ext/skills` (dax-skills): skill directories, the project's screened,
   and `skill_manage`.
 - `ext/memory` (dax-memory): the memory store, its tools and the
