@@ -1395,6 +1395,10 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 				fmt.Fprintf(warnings{}, "dax: %v\n", err)
 			}
 			s.modes.given, s.modes.kept = settings.Saved, kept
+			_, held := grantsInForce(kept, s.identities())
+			if line := heldLine(held, settings.Saved, f); line != "" {
+				fmt.Fprintf(warnings{}, "dax: %s\n", line)
+			}
 			settings.Saved = s.savedRules(settings.Saved, kept)
 		}
 		// box.confine: the box's tools the policy takes as confined, and

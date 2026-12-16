@@ -12,7 +12,9 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 
+	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentpolicy"
 
 	"github.com/ChristopherDavenport/dax/policy"
@@ -69,13 +71,44 @@ func grantsInForce(kept keptGrants, servers map[string]*grantServer) (inForce []
 	return inForce, held
 }
 
+// identities is which server each name is of now.
+func (s *Session) identities() map[string]*grantServer {
+	s.serversMu.Lock()
+	defer s.serversMu.Unlock()
+	return maps.Clone(s.mcpIDs)
+}
+
+// heldLine is the one line a session says at its start of the rules of
+// held that file keeps and it holds back, and why; "" for none. A rule
+// given, which the session's options allow, is not held from it.
+func heldLine(held []heldGrant, given []string, file string) string {
+	var unrecorded, moved []string
+	for _, h := range held {
+		switch {
+		case slices.Contains(given, h.rule):
+		case h.unrecorded:
+			unrecorded = append(unrecorded, h.rule)
+		default:
+			moved = append(moved, h.rule)
+		}
+	}
+	var why []string
+	if len(unrecorded) > 0 {
+		why = append(why, "no server recorded: "+strings.Join(unrecorded, ", "))
+	}
+	if len(moved) > 0 {
+		why = append(why, "another server has the name now: "+strings.Join(moved, ", "))
+	}
+	if why == nil {
+		return ""
+	}
+	return view.CleanLine("saved grants held back, so you will be asked (" + strings.Join(why, "; ") + "). \"Yes, always\" keeps a tool's for the server that has the name; to allow a rule by name, as before, write it in policy.allow of your config. They are in " + file)
+}
+
 // savedRules are the saved rules in force now: given, the session's
 // options', by name as they give them, and those of kept in force.
 func (s *Session) savedRules(given []string, kept keptGrants) []string {
-	s.serversMu.Lock()
-	servers := maps.Clone(s.mcpIDs)
-	s.serversMu.Unlock()
-	inForce, _ := grantsInForce(kept, servers)
+	inForce, _ := grantsInForce(kept, s.identities())
 	out := slices.Clone(given)
 	for _, r := range inForce {
 		if !slices.Contains(out, r) {

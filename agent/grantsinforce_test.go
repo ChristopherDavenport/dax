@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ChristopherDavenport/agentkit"
@@ -428,5 +429,76 @@ func writeGrantsFile(t *testing.T, file string, g grantsFileData) {
 	}
 	if err := os.WriteFile(file, b, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The start says, in one line, the saved grants it holds back and why, and
+// says nothing of one whose server is only absent.
+func TestTheStartLineNamesWhatIsHeld(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o := options(t, &scripted{})
+	o.Policy = confirmPolicy(t)
+	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true}, {Name: "q", Command: os.Args[0], Host: true, Project: true}}
+	o.TrustMCP = true
+	var warned syncBuffer
+	defer CaptureWarnings(&warned)()
+	held := func() []string {
+		t.Helper()
+		warned.Reset()
+		s, err := New(t.Context(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		var out []string
+		for line := range strings.Lines(warned.String()) {
+			if strings.Contains(line, "saved grants held back") {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	if got := held(); got != nil {
+		t.Fatalf("with no grants file: %q", got)
+	}
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := s.ws.Descriptor()
+	s.Close()
+	file := DefaultGrantsFile(o.UserDir)
+	mine, gone := declaredServer(o.MCP[0]), declaredServer(MCPServer{Name: "gone", Command: "x"})
+	other := declaredServer(MCPServer{Name: "q", Command: "another", Project: true})
+	for rule, server := range map[string]*grantServer{"mcp__p__ping": &mine, "mcp__gone__x": &gone, "bash(make *)": nil} {
+		if err := saveGrant(file, d, rule, server); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := held(); got != nil {
+		t.Fatalf("with every grant in force or its server absent: %q", got)
+	}
+	if err := saveGrant(file, d, "mcp__q__ping", &other); err != nil {
+		t.Fatal(err)
+	}
+	g, err := readGrantsFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Projects[0].Allow = append(g.Projects[0].Allow, "mcp__p__*")
+	writeGrantsFile(t, file, g)
+	got := held()
+	if len(got) != 1 {
+		t.Fatalf("held lines: %q", got)
+	}
+	for _, want := range []string{"no server recorded: mcp__p__*", "another server has the name now: mcp__q__ping", "policy.allow", file} {
+		if !strings.Contains(got[0], want) {
+			t.Errorf("the line lacks %q: %s", want, got[0])
+		}
+	}
+	for _, not := range []string{"gone", "mcp__p__ping", "bash"} {
+		if strings.Contains(got[0], not) {
+			t.Errorf("the line names %q: %s", not, got[0])
+		}
 	}
 }
