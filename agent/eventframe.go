@@ -40,10 +40,13 @@ var toolEventFrame = frame{
 func toolEventText(o agentturn.EventOrigin, ev agenttool.EventOccurrence, note string, framed *extension.FramedEvent) string {
 	var h strings.Builder
 	fmt.Fprintf(&h, "[Event from tool %q, call %s", oneLine(o.Tool), oneLine(o.CallID))
+	// The header is outside the untrusted markers, and a task's ID, and
+	// an event's that is made from it, may be a remote server's text (a
+	// peer's task): both are quoted.
 	if o.TaskID != "" {
-		h.WriteString(", task " + oneLine(o.TaskID))
+		fmt.Fprintf(&h, ", task %q", oneLine(o.TaskID))
 	}
-	fmt.Fprintf(&h, ": type %s, id %s", oneLine(ev.Name), oneLine(ev.ID))
+	fmt.Fprintf(&h, ": type %s, id %q", oneLine(ev.Name), oneLine(ev.ID))
 	if !ev.Time.IsZero() {
 		fmt.Fprintf(&h, ", at %s", ev.Time.UTC().Format(time.RFC3339))
 	}

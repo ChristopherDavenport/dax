@@ -41,6 +41,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -209,8 +210,10 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 	if err := json.Unmarshal(ev.Data, &d); err != nil || d.Agent == "" || d.Task == "" || d.Text == "" {
 		return extension.FramedEvent{}, false
 	}
+	// The task's ID is the remote server's text, and About is outside
+	// the untrusted markers: it is quoted, as the name is.
 	return extension.FramedEvent{
-		About:    fmt.Sprintf("a further answer of the agent %q, on its task %s", d.Agent, d.Task),
+		About:    fmt.Sprintf("a further answer of the agent %q, on its task %q", d.Agent, d.Task),
 		Text:     d.Text,
 		MaxBytes: a2atool.ReportTextBytes + reportMargin,
 	}, true
@@ -378,7 +381,12 @@ func connect(ctx context.Context, r Remote, timeout time.Duration, rt http.Round
 // was answered in the person's name, so the model knows what the agent
 // was told. It is the call's result, not a note: a note the person
 // gave is said once, by the loop, in their voice.
-type exchanged struct{ agenttool.Tool }
+type exchanged struct {
+	agenttool.Tool
+	// capsReports is set for a configured peer's tool, whose calls take
+	// at most maxReports reports each (capReports).
+	capsReports bool
+}
 
 // Annotations implements agenttool.Annotated: a remote agent is an
 // open world, whose answer may say anything (extension.Run.OpenWorld).
@@ -393,10 +401,16 @@ func (t exchanged) Annotations() agenttool.Annotations {
 // (a served agent's task held open for work it left running), which
 // the wrapper would otherwise hide.
 func (t exchanged) ResumeTask(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
+	if t.capsReports {
+		ctx = capReports(ctx)
+	}
 	return agenttool.ResumeTaskOf(ctx, t.Tool, started)
 }
 
 func (t exchanged) Execute(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+	if t.capsReports {
+		ctx = capReports(ctx)
+	}
 	x := &exchange{}
 	res, err := t.Tool.Execute(context.WithValue(ctx, exchangeKey{}, x), call)
 	said := x.text()
@@ -410,6 +424,56 @@ func (t exchanged) Execute(ctx context.Context, call agenttool.Call) (agenttool.
 		res.Output.Text += "\n\n" + said
 	}
 	return res, err
+}
+
+// maxReports is the most reports (a2atool.ReportEvent) one call of a
+// configured peer's tool may emit. Each report may start a run of an
+// idle agent, and a remote server that keeps writing held statuses could
+// otherwise do so for ever. A refused report is not lost: tools/a2a
+// keeps the text of a report whose Emit failed for the task's final
+// result (its reportHeld).
+const maxReports = 32
+
+// capReports is ctx with its inbox, when it has one, taking at most
+// maxReports reports, counted for the one call ctx is.
+func capReports(ctx context.Context) context.Context {
+	sink, ok := agenttool.EventsFrom(ctx)
+	if !ok {
+		return ctx
+	}
+	return agenttool.ContextWithEvents(ctx, capSink(sink))
+}
+
+// capSink is sink behind a reportCap, an agenttool.EventPositioner only
+// when sink is one.
+func capSink(sink agenttool.EventSink) agenttool.EventSink {
+	c := &reportCap{EventSink: sink}
+	if p, ok := sink.(agenttool.EventPositioner); ok {
+		return positionedCap{reportCap: c, EventPositioner: p}
+	}
+	return c
+}
+
+// reportCap passes the first maxReports reports to its sink and refuses
+// each later one. Other events and Gap pass through. It is safe for
+// concurrent use when its sink is.
+type reportCap struct {
+	agenttool.EventSink
+	reports atomic.Int64
+}
+
+// Emit implements agenttool.EventSink.
+func (c *reportCap) Emit(ctx context.Context, ev agenttool.EventOccurrence) error {
+	if ev.Name == a2atool.ReportEvent && c.reports.Add(1) > maxReports {
+		return fmt.Errorf("more than %d reports of one message", maxReports)
+	}
+	return c.EventSink.Emit(ctx, ev)
+}
+
+// positionedCap is a reportCap over a sink that takes positions.
+type positionedCap struct {
+	*reportCap
+	agenttool.EventPositioner
 }
 
 type exchangeKey struct{}

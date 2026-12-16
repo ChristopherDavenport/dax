@@ -1009,7 +1009,9 @@ func (p *peer) build(name, contextID string) agenttool.Tool {
 	if contextID != "" {
 		opts = append(opts, a2atool.WithContextID(contextID))
 	}
-	return exchanged{a2atool.New(p.client, p.card, append(opts, p.opts...)...)}
+	// A configured peer (outlives) is a server elsewhere, whose reports
+	// are capped a call.
+	return exchanged{Tool: a2atool.New(p.client, p.card, append(opts, p.opts...)...), capsReports: p.outlives}
 }
 
 // The executor's RecorderFor, peer.record, is in peers_end.go.
