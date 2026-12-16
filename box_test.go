@@ -1011,3 +1011,48 @@ func TestTheBoxHostsOldKeyIsTheHandshakesOldKey(t *testing.T) {
 		t.Errorf("box.OldKey = %q, handshake.OldKey = %q", box.OldKey, handshake.OldKey)
 	}
 }
+
+// A box host config a box could rewrite, or that another could, refuses the
+// session that asks for a box, and not a request that looks at one or ends it.
+func TestABoxHostConfigRefusesABoxAndNotALook(t *testing.T) {
+	home(t)
+	dir := t.TempDir()
+	inProject := filepath.Join(dir, "box-host.json")
+	write(t, inProject, `{}`)
+	writable := filepath.Join(t.TempDir(), "box-host.json")
+	write(t, writable, `{"units":{"workspace":{},"s":{"image":"node:24","command":["x"],"allow":["a.test"],"secrets":{"T":"env:T"}}},"profiles":{"default":{"workspace":"workspace","mcp":["s"]}}}`)
+	// Past the umask.
+	if err := os.Chmod(writable, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	p := program{name: "dax", version: "test"}
+	for _, cfg := range []struct{ name, path, refused string }{
+		{"a config in the project", inProject, "lies in the project"},
+		{"a config others can write", writable, "writable by group or others"},
+	} {
+		for _, method := range []string{box.MethodStatus, box.MethodDown, "initialize"} {
+			t.Run(cfg.name+", "+method, func(t *testing.T) {
+				d := &boxDocker{answers: map[string][]string{}}
+				start := func(context.Context, []string) (box.Child, error) {
+					return nil, errors.New("an executor was started")
+				}
+				var out bytes.Buffer
+				err := runBoxServe(context.Background(), []string{"--config", cfg.path, "--project", dir}, p,
+					strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`"}`+"\n"), &out,
+					&box.Client{Runner: d, StateDir: t.TempDir()}, start)
+				if method == "initialize" {
+					if err == nil || !strings.Contains(err.Error(), cfg.refused) || !strings.Contains(out.String(), cfg.refused) {
+						t.Errorf("a session: %v, told %q, want %q", err, out.String(), cfg.refused)
+					}
+					if slices.ContainsFunc(d.calls, func(c []string) bool { return c[0] == "run" }) {
+						t.Errorf("a box was made: %q", d.calls)
+					}
+					return
+				}
+				if err != nil || !strings.Contains(out.String(), `"result"`) || strings.Contains(out.String(), cfg.refused) {
+					t.Errorf("%s: %v, answered %q", method, err, out.String())
+				}
+			})
+		}
+	}
+}

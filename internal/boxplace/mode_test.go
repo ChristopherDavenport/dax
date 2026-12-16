@@ -25,6 +25,7 @@ func TestPlaceMode(t *testing.T) {
 	record("clone", checkout.Manifest{ID: "clone"})
 	record("rw", checkout.Manifest{ID: "rw", Mode: "rw"})
 	record("other", checkout.Manifest{ID: "other", Mode: "overlay"})
+	record("plan", checkout.Manifest{ID: "plan", RW: &checkout.RWPlan{}})
 	record("moved", checkout.Manifest{ID: "clone"})
 	for _, tc := range []struct {
 		name, dir, id string
@@ -32,6 +33,7 @@ func TestPlaceMode(t *testing.T) {
 	}{
 		{name: "a clone's record names no mode", dir: dir, id: "clone", want: agentworkspace.ModeClone},
 		{name: "rw", dir: dir, id: "rw", want: agentworkspace.ModeRW},
+		{name: "no mode and an rw plan", dir: dir, id: "plan", want: agentworkspace.ModeRW},
 		{name: "a mode there is not", dir: dir, id: "other"},
 		{name: "another place's record", dir: dir, id: "moved"},
 		{name: "no record", dir: dir, id: "gone"},

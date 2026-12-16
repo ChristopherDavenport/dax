@@ -149,13 +149,14 @@ the limits or outside the images, an internet that says two things,
 and a unit that breaks one of the [three rules](#the-three-rules) are
 refused when the box host starts, before anything is made.
 
-A config that declares a `command:` or `file:` secret says what runs on
-your machine and which file is sent to a unit, so it is refused unless
-it is a regular file that you or root own and that no group or other can
-write. It may be named by a link, as stow and home-manager make: the
-file at the end is what is checked, each link on the way must be yours
-or root's, and none of them, nor the file, may lie in the session's
-project.
+A box can write its project, so a config that lies there, or is reached
+by a link there, makes, starts and attaches no box, whatever it declares.
+A config with a secret, of any source, says what your machine reads and
+where it is sent, so it is refused unless it is a regular file that you
+or root own and that no group or other can write. It may be named by a
+link, as stow and home-manager make: the file at the end is what is
+checked, and each link on the way must be yours or root's. `dax box ls`,
+`status` and `down` work with a config these refuse.
 
 ### Units
 
@@ -226,7 +227,9 @@ credential dax holds for itself (a peer's or a server's token); `file:`
 reads the file; `command:` runs the line with `/bin/sh` in your home
 directory (`/` when there is none), with that same environment, for at
 most a minute, its `PATH` without relative and empty entries and those
-in the project (links followed), where a box can write a program. A value is
+in the project (links followed), where a box can write a program, and
+without the `LD_*` and `DYLD_*` variables and any other that names the
+project. A value is
 given to the one `docker create` that takes it, through docker's
 environment, and is in no argument, log, error or record; docker keeps it
 in the container's configuration while the unit runs, as a box host's
@@ -648,10 +651,10 @@ and so does a statement it cannot read, which it says.
 On a place, `workspace` claims the workspace's tools in `clone` mode
 alone, where the work comes back as git objects only. In `rw` mode it
 does nothing, and one line at start says so: the place holds the
-repository's `.git` and the configured paths read-only, but not the
-files of the hooks under them, so a confined command could write
-husky's `.husky/pre-commit` (its `core.hooksPath` is `.husky/_`), which
-your next commit runs on your machine. The mode is what the place was
+repository's `.git` and the configured paths read-only, but not hook
+files beside them. husky's `core.hooksPath` is `.husky/_`, and the hooks
+you write are beside it, not under it, so a confined command could write
+`.husky/pre-commit`, which your next commit runs on your machine. The mode is what the place was
 made in, which for a persistent place found running may not be what
 `box.mode` says now; a mode dax cannot read is not claimed. Units are
 claimed in either mode.

@@ -1,10 +1,11 @@
 package box
 
-// This file is the trust a box host config's file needs when it declares a
-// secret this machine reads by running a line or reading a file: whoever can
-// write the config says what runs here, and which file's content is sent to a
-// unit. So it is the user's own or root's, not writable by others, and outside
-// the project a box writes.
+// This file is what a box host config's file must be. A box writes its
+// project, so a config there is refused wherever a box is made, started or
+// attached from it: it could give itself images, mounts or an env: value for
+// the next session. And one that declares a secret says what this machine
+// reads and where it is sent, so it is the user's own or root's, and not
+// writable by others.
 
 import (
 	"errors"
@@ -16,26 +17,24 @@ import (
 	"syscall"
 )
 
-// readsHere reports whether h declares a secret this machine reads by running
-// a command: line or reading a file: path.
-func (h HostConfig) readsHere() bool {
+// hasSecrets reports whether a unit of h has a secret, of any source.
+func (h HostConfig) hasSecrets() bool {
 	for _, u := range h.Units {
-		for _, ref := range u.Secrets {
-			if kind, _, _ := strings.Cut(ref, ":"); kind == "command" || kind == "file" {
-				return true
-			}
+		if len(u.Secrets) > 0 {
+			return true
 		}
 	}
 	return false
 }
 
-// CheckOutside refuses a config LoadHostConfig read that declares a secret
-// read by command: or file: and lies in project, where a box may rewrite it:
-// the path it was named by, each link on the way and the file they end at, as
-// they are and with their directories' links followed. A config read from no
-// file, and an empty project, pass.
+// CheckOutside refuses a config read from a file that lies in project, where a
+// box may rewrite it, whatever it declares: the path it was named by, each
+// link on the way and the file they end at, as they are and with their
+// directories' links followed. A config read from no file, and an empty
+// project, pass. What makes, starts or attaches a box calls it; a command that
+// only looks at one or ends it does not.
 func (h HostConfig) CheckOutside(project string) error {
-	if h.path == "" || project == "" || !h.readsHere() {
+	if h.path == "" || project == "" {
 		return nil
 	}
 	dir, err := filepath.Abs(project)
@@ -47,7 +46,7 @@ func (h HostConfig) CheckOutside(project string) error {
 	for _, p := range h.through {
 		beside := filepath.Join(resolvedPath(filepath.Dir(p)), filepath.Base(p))
 		if liesIn(p, dir) || liesIn(p, followed) || liesIn(beside, followed) {
-			return fmt.Errorf("box host config %s: it declares a secret read by command: or file:, and %s lies in the project %s, where a box can rewrite it; move it outside the project, to ~/.config/dax/box-host.json say", h.path, p, project)
+			return fmt.Errorf("box host config %s: %s lies in the project %s, where a box can rewrite it; move the config outside the project, or start dax in a directory that does not hold it", h.path, p, project)
 		}
 	}
 	return nil
@@ -70,37 +69,39 @@ func liesIn(p, dir string) bool {
 // maxLinks bounds the links followed to a config.
 const maxLinks = 40
 
-// openOwn opens, to read, the file path ends at, by the rules of
-// workspace-mcp's box command but for links: one is followed, since a dotfile
-// manager links a config into place, and each on the way must be this user's
-// or root's. The file must be regular, this user's or root's, and writable by
-// no group or other. It is opened once, following no link, and checked open,
-// so what is read is what was checked. through is the paths gone through: the
-// one named, each link's target and the file.
-func openOwn(path string) (f *os.File, through []string, err error) {
+// hop is a link gone through to a config.
+type hop struct {
+	at   string
+	info fs.FileInfo
+}
+
+// openFollowing opens, to read, the file path ends at: a link is followed,
+// since a dotfile manager links a config into place. The file is opened once,
+// following no link, so what is then checked is what is read. through is the
+// paths gone through, the one named, each link's target and the file, and
+// links those among them that are links.
+func openFollowing(path string) (f *os.File, through []string, links []hop, err error) {
 	at, err := filepath.Abs(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	file, err := filepath.EvalSymlinks(at)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for range maxLinks {
 		through = append(through, at)
 		info, err := os.Lstat(at)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			break
 		}
-		if err := checkOwner(info, os.Geteuid()); err != nil {
-			return nil, nil, fmt.Errorf("the link %s: %w", at, err)
-		}
+		links = append(links, hop{at, info})
 		to, err := os.Readlink(at)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if !filepath.IsAbs(to) {
 			to = filepath.Join(resolvedPath(filepath.Dir(at)), to)
@@ -111,17 +112,28 @@ func openOwn(path string) (f *os.File, through []string, err error) {
 	// O_NONBLOCK so that opening a FIFO does not wait for a writer.
 	f, err = os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	return f, through, links, nil
+}
+
+// checkTrust refuses a config, open as f and reached by links, that a user
+// other than euid and root could change: the rules of workspace-mcp's box
+// command, but for links, which must be the user's or root's.
+func checkTrust(f *os.File, links []hop, euid int) error {
+	for _, l := range links {
+		if err := checkOwner(l.info, euid); err != nil {
+			return fmt.Errorf("the link %s: %w", l.at, err)
+		}
 	}
 	info, err := f.Stat()
 	if err == nil {
-		err = checkOwn(info, os.Geteuid())
+		err = checkOwn(info, euid)
 	}
 	if err != nil {
-		f.Close()
-		return nil, nil, fmt.Errorf("%s: %w", file, err)
+		return fmt.Errorf("%s: %w", f.Name(), err)
 	}
-	return f, through, nil
+	return nil
 }
 
 // checkOwner refuses a file or link that neither the user euid nor root owns.

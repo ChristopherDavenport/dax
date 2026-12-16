@@ -103,8 +103,7 @@ type HostConfig struct {
 	Checkouts json.RawMessage `json:"checkouts,omitempty"`
 
 	// path is the file LoadHostConfig was given, "" for the built-in one, and
-	// through the paths it went through to read one that declares a secret
-	// read here (CheckOutside).
+	// through the paths it went through to read it (CheckOutside).
 	path    string
 	through []string
 }
@@ -366,42 +365,46 @@ func (s Settings) Envelope(w Where) (Envelope, error) {
 // LoadHostConfig reads the box host config at path. A file that is not
 // there is the built-in config unless explicit, when it is an error;
 // a field the config does not know, or a value it refuses, is an error.
-// One that declares a secret read by command: or file: is read only from a
-// file openOwn takes, links followed. CheckOutside is the rest of what such a
-// file needs.
+// One that declares a secret is taken only from a file no one but the user and
+// root can change, links followed. CheckOutside is the rest of what a config's
+// file needs before a box is made from it.
 func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
-	b, err := os.ReadFile(path)
+	return readHostConfig(path, explicit, true)
+}
+
+// ReadHostConfig is LoadHostConfig without the check of who can change the
+// file: for a command that only looks, and makes, starts and attaches no box.
+func ReadHostConfig(path string, explicit bool) (HostConfig, error) {
+	return readHostConfig(path, explicit, false)
+}
+
+func readHostConfig(path string, explicit, trust bool) (HostConfig, error) {
+	f, through, links, err := openFollowing(path)
 	if errors.Is(err, fs.ErrNotExist) && !explicit {
 		return HostConfig{}, nil
 	}
 	if err != nil {
 		return HostConfig{}, fmt.Errorf("box host config: %w", err)
 	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return HostConfig{}, fmt.Errorf("box host config %s: %w", path, err)
+	}
 	h, err := decodeHostConfig(path, b)
 	if err != nil {
 		return HostConfig{}, err
 	}
-	var through []string
-	if h.readsHere() {
-		own, went, err := openOwn(path)
-		if err != nil {
-			return HostConfig{}, fmt.Errorf("box host config %s: it declares a secret read by command: or file:, so it must be a regular file that you or root own and that no group or other can write, named directly or by links of yours or root's: %w", path, err)
-		}
-		through = went
-		defer own.Close()
-		// What is used is read from the file that was checked.
-		if b, err = io.ReadAll(own); err != nil {
-			return HostConfig{}, fmt.Errorf("box host config %s: %w", path, err)
-		}
-		if h, err = decodeHostConfig(path, b); err != nil {
-			return HostConfig{}, err
+	if trust && h.hasSecrets() {
+		if err := checkTrust(f, links, os.Geteuid()); err != nil {
+			return HostConfig{}, fmt.Errorf("box host config %s: it declares a secret, so it must be a regular file that you or root own and that no group or other can write, named directly or by links of yours or root's: %w", path, err)
 		}
 	}
 	h.path, h.through = path, through
 	return h, nil
 }
 
-// decodeHostConfig is LoadHostConfig's reading of b, the content of path.
+// decodeHostConfig is readHostConfig's reading of b, the content of path.
 func decodeHostConfig(path string, b []byte) (HostConfig, error) {
 	var h HostConfig
 	d := json.NewDecoder(bytes.NewReader(b))

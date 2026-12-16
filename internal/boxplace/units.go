@@ -212,9 +212,9 @@ func newUnits(ctx context.Context, o Options, resolved []box.Settings, sidecarIm
 // resolver resolves a unit's secret reference as the box host does, in the
 // environment a box host was started with: this process's without its
 // credentials, but those o.PassEnv names, and without o.Never's whatever
-// names them. A command runs with that environment in the home directory, or
-// in / when that is unknown, and with a PATH that leaves out the project
-// (commandPath): neither is where a box may have written.
+// names them. A command runs in the home directory, or in / when that is
+// unknown, with that environment less what leads into the project
+// (commandEnviron): neither is where a box may have written.
 func resolver(o Options) func(context.Context, string) (string, error) {
 	base := o.Environ
 	if base == nil {
@@ -228,17 +228,6 @@ func resolver(o Options) func(context.Context, string) (string, error) {
 	if err != nil || !filepath.IsAbs(home) || within(resolved(home), resolved(o.Location)) {
 		home = "/"
 	}
-	// Never nil, which would be this process's environment.
-	commandEnv := []string{}
-	path := ""
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
-			path = v
-			continue
-		}
-		commandEnv = append(commandEnv, kv)
-	}
-	commandEnv = append(commandEnv, "PATH="+commandPath(path, o.Location))
 	c := &box.Client{
 		LookupEnv: func(name string) (string, bool) {
 			for _, kv := range env {
@@ -248,10 +237,77 @@ func resolver(o Options) func(context.Context, string) (string, error) {
 			}
 			return "", false
 		},
-		CommandEnv: commandEnv,
+		CommandEnv: commandEnviron(env, o.Location),
 		CommandDir: home,
 	}
 	return c.ResolveSecret
+}
+
+// commandEnviron is the environment a command: line runs with: env without the
+// loader's variables (LD_*, DYLD_*) and those that name project, where a box
+// may have written a library or a program, and its PATH as commandPath gives
+// it. It is never nil, which would be this process's environment.
+func commandEnviron(env []string, project string) []string {
+	named, followed := filepath.Clean(project), resolved(project)
+	out := []string{}
+	path := ""
+	for _, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		switch {
+		case name == "PATH":
+			path = value
+		case strings.HasPrefix(name, "LD_"), strings.HasPrefix(name, "DYLD_"):
+		case namesDir(value, named, followed):
+		default:
+			out = append(out, kv)
+		}
+	}
+	return append(out, "PATH="+commandPath(path, project))
+}
+
+// namesDir reports whether value names the directory given as named and, with
+// its links followed, as followed: it holds either path, ended there or at what
+// no file's name goes on with, or an entry of it, as a list, leads there.
+func namesDir(value, named, followed string) bool {
+	for _, dir := range []string{named, followed} {
+		for rest := value; ; {
+			i := strings.Index(rest, dir)
+			if i < 0 {
+				break
+			}
+			rest = rest[i+len(dir):]
+			if rest == "" || !nameByte(rest[0]) {
+				return true
+			}
+		}
+	}
+	for _, entry := range filepath.SplitList(value) {
+		if filepath.IsAbs(entry) && within(followedAsFar(entry), followed) {
+			return true
+		}
+	}
+	return false
+}
+
+// followedAsFar is p with the links followed of as much of it as is there: a
+// box may yet make the rest.
+func followedAsFar(p string) string {
+	rest := ""
+	for at := filepath.Clean(p); ; {
+		if to, err := filepath.EvalSymlinks(at); err == nil {
+			return filepath.Join(to, rest)
+		}
+		up := filepath.Dir(at)
+		if up == at {
+			return filepath.Clean(p)
+		}
+		rest, at = filepath.Join(filepath.Base(at), rest), up
+	}
+}
+
+// nameByte reports whether c goes on a file's name, as most are written.
+func nameByte(c byte) bool {
+	return c == '.' || c == '_' || c == '-' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
 
 // commandPath is the PATH a command: line runs with: the entries of path that

@@ -10,11 +10,16 @@ import (
 	"time"
 )
 
-// A config that declares a secret this machine runs or reads is taken only
-// from a file no one else can write, outside the project.
-func TestAHostConfigThatRunsOrReadsHereNeedsItsOwnFile(t *testing.T) {
+// A config that declares a secret is taken only from a file no one else can
+// write, and one in the project, whatever it declares, makes no box.
+func TestAHostConfigsFile(t *testing.T) {
+	// config is a config whose one MCP unit has the secret ref, none for "".
 	config := func(ref string) string {
-		return `{"units":{"workspace":{},"s":{"image":"node:24","command":["x"],"allow":["a.test"],"secrets":{"T":"` + ref + `"}}},"profiles":{"default":{"workspace":"workspace","mcp":["s"]}}}`
+		secrets := ""
+		if ref != "" {
+			secrets = `,"allow":["a.test"],"secrets":{"T":"` + ref + `"}`
+		}
+		return `{"units":{"workspace":{},"s":{"image":"node:24","command":["x"]` + secrets + `}},"profiles":{"default":{"workspace":"workspace","mcp":["s"]}}}`
 	}
 	const run, read, env = "command:pass t", "file:/run/t", "env:T"
 	for _, tc := range []struct {
@@ -30,8 +35,9 @@ func TestAHostConfigThatRunsOrReadsHereNeedsItsOwnFile(t *testing.T) {
 		{name: "a file, writable by others", ref: read, mode: 0o602, err: "writable by group or others (mode 0602)"},
 		{name: "a command, named by a link", ref: run, mode: 0o600, link: true},
 		{name: "a command, a link to a file others can write", ref: run, mode: 0o622, link: true, err: "writable by group or others (mode 0622)"},
-		{name: "env alone, writable by all", ref: env, mode: 0o666},
+		{name: "env alone, writable by all", ref: env, mode: 0o666, err: "writable by group or others (mode 0666)"},
 		{name: "env alone, named by a link", ref: env, mode: 0o600, link: true},
+		{name: "no secret, writable by all", mode: 0o666},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -59,6 +65,10 @@ func TestAHostConfigThatRunsOrReadsHereNeedsItsOwnFile(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), path) {
 				t.Errorf("LoadHostConfig = %v, want one naming %q and the path", err, tc.err)
+			}
+			// A command that only looks still reads it.
+			if h, err := ReadHostConfig(path, true); err != nil || len(h.Units) != 2 {
+				t.Errorf("ReadHostConfig = %d units, %v", len(h.Units), err)
 			}
 		})
 	}
@@ -118,7 +128,9 @@ func TestAHostConfigThatRunsOrReadsHereNeedsItsOwnFile(t *testing.T) {
 		{name: "in the project", dir: filepath.Join(project, "cfg"), ref: run, project: project, in: true},
 		{name: "reached through a link into it", dir: into, ref: read, project: project, in: true},
 		{name: "the project named by a link", dir: filepath.Join(project, "cfg"), ref: run, project: alias, in: true},
-		{name: "env alone in the project", dir: filepath.Join(project, "cfg"), ref: env, project: project},
+		{name: "env alone in the project", dir: filepath.Join(project, "cfg"), ref: env, project: project, in: true},
+		{name: "no secret in the project", dir: filepath.Join(project, "cfg"), project: project, in: true},
+		{name: "no secret outside", dir: outside, project: project},
 		{name: "no project known", dir: filepath.Join(project, "cfg"), ref: run},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,7 +150,7 @@ func TestAHostConfigThatRunsOrReadsHereNeedsItsOwnFile(t *testing.T) {
 			if tc.in != (err != nil) {
 				t.Fatalf("CheckOutside = %v, want refused %v", err, tc.in)
 			}
-			if err != nil && (!strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "move it outside")) {
+			if err != nil && (!strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "outside the project")) {
 				t.Errorf("CheckOutside = %v, want the path and what to do", err)
 			}
 		})
@@ -181,5 +193,33 @@ func TestCheckOwn(t *testing.T) {
 		if err := checkOwner(ownedFile{fs.ModeSymlink | 0o777, uid}, 1000); (err == nil) != ok {
 			t.Errorf("a link of user %d: %v", uid, err)
 		}
+	}
+}
+
+// The home directory as the project holds the default config, and the advice
+// names no place that would be in it too.
+func TestAHostConfigWhenTheHomeDirectoryIsTheProject(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	path, err := HostConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h, err := LoadHostConfig(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = h.CheckOutside(home)
+	if err == nil || !strings.Contains(err.Error(), "start dax in a directory that does not hold it") || strings.Contains(err.Error(), "~/") {
+		t.Errorf("CheckOutside = %v", err)
 	}
 }

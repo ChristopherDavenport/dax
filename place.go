@@ -129,7 +129,7 @@ func boxPlaceRef(dir string) string {
 func listsPlace(s config.BoxSettings) (bool, error) {
 	var hc box.HostConfig
 	if s.SSH == nil {
-		h, err := loadHostConfig(s.HostConfig)
+		h, err := lookHostConfig(s.HostConfig)
 		if err != nil {
 			return false, err
 		}

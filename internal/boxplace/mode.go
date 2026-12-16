@@ -41,8 +41,11 @@ func (s *Server) PlaceMode(id string) agentworkspace.MakeMode {
 		return ""
 	}
 	switch m.Mode {
-	// The record names rw alone: a clone's says nothing.
+	// The record names rw alone: a clone's says nothing, and has no rw plan.
 	case "", string(agentworkspace.ModeClone):
+		if m.RW != nil {
+			return agentworkspace.ModeRW
+		}
 		return agentworkspace.ModeClone
 	case string(agentworkspace.ModeRW):
 		return agentworkspace.ModeRW

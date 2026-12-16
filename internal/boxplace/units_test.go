@@ -578,6 +578,55 @@ func TestCommandPath(t *testing.T) {
 	}
 }
 
+// A command: line's environment has nothing that leads into the project.
+func TestCommandEnviron(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, alias := filepath.Join(root, "project"), filepath.Join(root, "alias")
+	if err := os.MkdirAll(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(project, alias); err != nil {
+		t.Fatal(err)
+	}
+	// Each with whether it is kept, over the project by its own name and by
+	// the link to it.
+	kept := map[string]bool{
+		"LD_PRELOAD=/usr/lib/x.so":                false,
+		"LD_LIBRARY_PATH=/usr/lib":                false,
+		"DYLD_INSERT_LIBRARIES=/usr/lib/x.dylib":  false,
+		"ROOT=" + project:                         false,
+		"GIT_DIR=" + project + "/.git":            false,
+		"PYTHONPATH=/usr/lib:" + project + "/lib": false,
+		"FLAGS=-I" + project + "/include -O2":     false,
+		"URL=file://" + project:                   false,
+		"BY_A_LINK=" + alias + "/lib":             false,
+		"LIST=/usr:" + alias:                      false,
+		"SIBLING=" + project + "-2/lib":           true,
+		"ABOVE=" + root:                           true,
+		"LDFLAGS=-L/usr/lib":                      true,
+		"EMPTY=":                                  true,
+		"WORD=project":                            true,
+	}
+	var env []string
+	for kv := range kept {
+		env = append(env, kv)
+	}
+	for _, at := range []string{project, alias} {
+		got := commandEnviron(env, at)
+		for kv, want := range kept {
+			if slices.Contains(got, kv) != want {
+				t.Errorf("over %s: %s kept %v, want %v", at, kv, !want, want)
+			}
+		}
+		if !slices.Contains(got, "PATH=/usr/bin:/bin") {
+			t.Errorf("over %s: no PATH in %q", at, got)
+		}
+	}
+}
+
 // A command: line finds no program of the project's, and runs in the home
 // directory, or in / when that is unknown: never in this process's directory.
 func TestACommandRunsAwayFromTheProject(t *testing.T) {
@@ -602,9 +651,11 @@ func TestACommandRunsAwayFromTheProject(t *testing.T) {
 	}
 	mint(filepath.Join(o.Location, "bin"), "of-the-project")
 	mint(tools, "outside")
-	o.Environ = []string{"PATH=" + strings.Join([]string{filepath.Join(o.Location, "bin"), ".", tools}, string(filepath.ListSeparator))}
+	o.Environ = []string{"PATH=" + strings.Join([]string{filepath.Join(o.Location, "bin"), ".", tools}, string(filepath.ListSeparator)),
+		"LD_LIBRARY_PATH=/opt/lib", "GIT_DIR=" + o.Location + "/.git", "KEPT=kept"}
 	for _, tc := range []struct{ name, home, ref, want string }{
 		{name: "a program", home: home, ref: "command:mint", want: "outside"},
+		{name: "the loader's variables and the project's", home: home, ref: `command:printf %s "${LD_LIBRARY_PATH:-none},${GIT_DIR:-none},$KEPT"`, want: "none,none,kept"},
 		{name: "the home directory", home: home, ref: "command:pwd -P", want: home},
 		{name: "no home directory", ref: "command:pwd -P", want: "/"},
 		{name: "a relative home directory", home: ".", ref: "command:pwd -P", want: "/"},

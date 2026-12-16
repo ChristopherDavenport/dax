@@ -164,6 +164,7 @@ type ExecutorOptions struct {
 	// last failed to start, nil when it did not, and takes it: the answer of
 	// a failed start carries no cause, so a session asks here and says it.
 	// Its text is shown to the model and the person, so it holds no secret.
+	// With two starts of one server at once, the cause may be the other's.
 	// It is for an executor the program serves itself in process, so only
 	// ConnectExecutor honours it: DialExecutor and DialExecutorURL refuse it.
 	ServerFailure func(name string) error
