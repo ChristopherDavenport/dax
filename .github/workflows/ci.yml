@@ -52,12 +52,106 @@ jobs:
       - name: govulncheck
         run: make vuln
 
+  # --workspace ssh:// against a real sshd: one of the runner's own, on a
+  # high port, with throwaway host and client keys, reached by an alias of
+  # the runner's ssh configuration. The built binary copies itself to the
+  # "remote" (this runner), writes a file there, uses the copy again, and
+  # leaves no process.
+  ssh:
+    name: SSH workspace (sshd)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+      - name: Start an sshd
+        run: |
+          set -euo pipefail
+          test -x /usr/sbin/sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
+          sudo mkdir -p /run/sshd
+          d="$RUNNER_TEMP/sshd"
+          mkdir -m 700 "$d"
+          ssh-keygen -q -t ed25519 -N '' -f "$d/host_key"
+          ssh-keygen -q -t ed25519 -N '' -f "$d/client_key"
+          cp "$d/client_key.pub" "$d/authorized_keys"
+          cat > "$d/sshd_config" <<EOF
+          Port 2222
+          ListenAddress 127.0.0.1
+          HostKey $d/host_key
+          AuthorizedKeysFile $d/authorized_keys
+          PidFile $d/sshd.pid
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          UsePAM no
+          StrictModes no
+          EOF
+          echo "[127.0.0.1]:2222 $(cut -d' ' -f1,2 "$d/host_key.pub")" > "$d/known_hosts"
+          mkdir -p -m 700 "$HOME/.ssh"
+          cat >> "$HOME/.ssh/config" <<EOF
+          Host dax-ci
+            HostName 127.0.0.1
+            Port 2222
+            User $(id -un)
+            IdentityFile $d/client_key
+            IdentitiesOnly yes
+            UserKnownHostsFile $d/known_hosts
+            StrictHostKeyChecking yes
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+          /usr/sbin/sshd -f "$d/sshd_config" -E "$d/sshd.log"
+          for _ in $(seq 20); do
+            ssh -o BatchMode=yes dax-ci true && exit 0
+            sleep 0.5
+          done
+          cat "$d/sshd.log"
+          exit 1
+      - name: Run dax in a workspace over it
+        env:
+          DAX_SSH_HOST: dax-ci
+        run: |
+          set -euo pipefail
+          go test -tags ssh -count=1 -v -timeout 10m -run '^TestSSHLive$' . 2>&1 | tee "$RUNNER_TEMP/ssh-live.log"
+          # A skipped test passes go test, and must not pass here.
+          grep -q -e '^--- PASS: TestSSHLive ' "$RUNNER_TEMP/ssh-live.log"
+      - name: The sshd's log
+        if: failure()
+        run: cat "$RUNNER_TEMP/sshd/sshd.log"
+
+  # A box's place against the runner's docker, under runc, from an image of
+  # alpine with bash and git: dax workspace-mcp serve in the place, one call
+  # in it, an allow network through the dax workspace-mcp box egress sidecar,
+  # and the return. It reaches example.com, so it needs the runner's
+  # internet.
+  #
+  # Not covered: the runsc runtime, which is the default, and kata; MCP units,
+  # which the box host runs; rw mode and persistent places.
+  box:
+    name: Box place (docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+      - name: Build the test image
+        run: printf 'FROM alpine:3.21\nRUN apk add --no-cache bash git\n' | docker build -t dax-box-ci -
+      - name: Run a session in a place
+        env:
+          DAX_BOX_IMAGE: dax-box-ci
+          DAX_BOX_RUNTIME: runc
+        run: |
+          set -euo pipefail
+          go test -tags docker -count=1 -v -timeout 15m -run '^TestBoxPlaceDocker$' . 2>&1 | tee "$RUNNER_TEMP/box.log"
+          # A skipped test passes go test, and must not pass here.
+          grep -q -e '^--- PASS: TestBoxPlaceDocker ' "$RUNNER_TEMP/box.log"
+
   # Single required status check for branch protection; it fails if any job
   # above failed, was cancelled or was skipped.
   checks:
     name: Checks
     if: always()
-    needs: [test, lint]
+    needs: [test, lint, ssh, box]
     runs-on: ubuntu-latest
     steps:
       - name: Verify every job succeeded
