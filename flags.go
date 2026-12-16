@@ -409,9 +409,9 @@ var movedFlags = map[string]string{
 	"gc":      "dax sessions gc pack|sweep",
 }
 
-// olderCaller is the annotation of a command another dax runs (dax
-// execute in a box, dax box serve over ssh): what an old spelling there
-// means, a dax older than this one on the other end, and what to do.
+// olderCaller is the annotation of a command another program runs (dax
+// execute, from an executor command line): what an old spelling there
+// means, and what to do.
 const olderCaller = "dax.olderCaller"
 
 // flagGuidance refuses, before cmd parses args, a flag written as the

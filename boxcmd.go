@@ -23,7 +23,6 @@ import (
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
 	"github.com/ChristopherDavenport/agentworkspace/container"
 
-	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 )
 
@@ -46,16 +45,11 @@ func dockerPlaceMaker() (placeMaker, error) {
 }
 
 // boxDeps are what dax box acts through: the place maker and its state
-// directory, whether the person can be asked, and, for the old box host's
-// serve, docker (client) and how it starts an executor (start). Tests give
-// fakes.
+// directory, and whether the person can be asked. Tests give fakes.
 type boxDeps struct {
 	maker    func() (placeMaker, error)
 	stateDir func() string
 	terminal func() bool
-
-	client *box.Client
-	start  func(context.Context, []string) (box.Child, error)
 }
 
 // defaultBoxDeps are the real ones.
@@ -64,14 +58,12 @@ func defaultBoxDeps() boxDeps {
 		maker:    dockerPlaceMaker,
 		stateDir: boxplace.StateDir,
 		terminal: func() bool { return isTerminal(os.Stdin) },
-		client:   &box.Client{Runner: box.CLI{}},
-		start:    startExecutor,
 	}
 }
 
 // newBoxCmd is `dax box`: status, ls and down, for this machine's places; up,
-// which is gone; and the old box host's commands. What it prints goes to the
-// command's output.
+// which is gone; and egress, which an older dax's place sidecar runs. What it
+// prints goes to the command's output.
 func newBoxCmd(p program, d boxDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "box",
@@ -79,8 +71,7 @@ func newBoxCmd(p program, d boxDeps) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(newBoxStatusCmd(d), newBoxLsCmd(d), newBoxDownCmd(d), newBoxUpCmd(p),
-		newBoxServeCmd(p, d), newBoxPullCmd(d), newBoxProxyCmd(p), newBoxEgressCmd())
+	cmd.AddCommand(newBoxStatusCmd(d), newBoxLsCmd(d), newBoxDownCmd(d), newBoxUpCmd(p), newBoxEgressCmd())
 	return cmd
 }
 

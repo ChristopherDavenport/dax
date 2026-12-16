@@ -205,8 +205,6 @@ func TestOldFlagSpellingsSayWhatToWrite(t *testing.T) {
 		{[]string{"attach", "-token-file", "f", "http://127.0.0.1:1"}, "-token-file: flags take two dashes now: --token-file"},
 		{[]string{"workspace", "-connect", "wss://h/t"}, "-connect: flags take two dashes now: --connect"},
 		{[]string{"workspace", "-name=build"}, "-name: flags take two dashes now: --name"},
-		{[]string{"box", "serve", "-project", "/p"}, "-project: flags take two dashes now: --project; the dax that started this box host"},
-		{[]string{"box", "proxy", "-check", "127.0.0.1:1"}, "-check: flags take two dashes now: --check; a box runs the dax of the box host that made it"},
 		{[]string{"box", "down", "-return"}, "-return: flags take two dashes now: --return"},
 		// The admin flags are commands of dax sessions.
 		{[]string{"-list"}, "--list is dax sessions list now"},
@@ -359,11 +357,8 @@ func TestSubcommandHelpShowsItsFlags(t *testing.T) {
 		{[]string{"help", "execute"}, []string{"--root", "--kind", "--ref", "--instance", "--project", "--host", "--listen", "--insecure-no-auth", "--max-read-bytes", "--pass-env"}},
 		{[]string{"attach", "--help"}, []string{"--token-file", "--tls-ca", "--pricing-file"}},
 		{[]string{"help", "workspace"}, []string{"--dir", "--listen", "--connect", "--name", "--tls-ca", "--tls-cert", "--tls-key", "--scopes", "--servers", "--pass-env"}},
-		{[]string{"help", "box"}, []string{"status", "down", "pull", "ls", "serve", "proxy"}},
-		{[]string{"help", "box", "serve"}, []string{"--config", "--project", "--checkout", "--ref"}},
-		{[]string{"box", "proxy", "-h"}, []string{"--listen", "--rules", "--check"}},
+		{[]string{"help", "box"}, []string{"status", "down", "ls"}},
 		{[]string{"help", "box", "down"}, []string{"--return", "--abandon"}},
-		{[]string{"help", "box", "pull"}, []string{"--config", "--branch", "--force"}},
 	} {
 		var out bytes.Buffer
 		root := newRootCmd(program{name: "dax", version: "test"})

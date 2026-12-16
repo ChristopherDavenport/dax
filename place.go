@@ -92,24 +92,14 @@ func projectPlace(dir string) (name, projectDir string, err error) {
 // loadHostConfig is the box host config at path, or at its default
 // place when path is empty.
 func loadHostConfig(path string) (boxconfig.HostConfig, error) {
-	return hostConfigAt(path, boxconfig.LoadHostConfig)
-}
-
-// lookHostConfig is loadHostConfig for a command that only looks
-// (boxconfig.ReadHostConfig).
-func lookHostConfig(path string) (boxconfig.HostConfig, error) {
-	return hostConfigAt(path, boxconfig.ReadHostConfig)
-}
-
-func hostConfigAt(path string, load func(string, bool) (boxconfig.HostConfig, error)) (boxconfig.HostConfig, error) {
 	if path != "" {
-		return load(path, true)
+		return boxconfig.LoadHostConfig(path, true)
 	}
 	def, err := boxconfig.HostConfigPath()
 	if err != nil {
 		return boxconfig.HostConfig{}, err
 	}
-	return load(def, false)
+	return boxconfig.LoadHostConfig(def, false)
 }
 
 // loadProjectHostConfig is loadHostConfig for a box over the project of dir,

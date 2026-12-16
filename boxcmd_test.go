@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,50 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
 )
+
+// runBoxCmd runs args in dax's command tree with dax box acting through
+// d, its input in (nil: standard input) and its output out.
+func runBoxCmd(ctx context.Context, args []string, p program, d boxDeps, in io.Reader, out io.Writer) error {
+	root := newRootCmd(p)
+	if old, _, err := root.Find([]string{"box"}); err == nil && old != root {
+		root.RemoveCommand(old)
+	}
+	root.AddCommand(newBoxCmd(p, d))
+	if in != nil {
+		root.SetIn(in)
+	}
+	root.SetOut(out)
+	return execute(ctx, root, args)
+}
+
+func TestBoxRefusalsOnTheCommandLine(t *testing.T) {
+	h := home(t)
+	t.Chdir(t.TempDir())
+	cfg := filepath.Join(h, "executor.json")
+	if err := os.WriteFile(cfg, []byte(`{"executor":{"command":"ssh host dax execute"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := program{name: "dax", version: "test"}
+	for _, tc := range []struct {
+		args  []string
+		wants string
+	}{
+		{[]string{"--box", "--executor", "ssh host dax execute"}, "give --box=false to use this executor"},
+		{[]string{"--box", "--config", cfg}, `give --executor "" to run them in a box`},
+		{[]string{"--box-host", "ssh://build"}, "--box-host goes with --box"},
+		{[]string{"--box-profile", "go"}, "--box-profile goes with --box"},
+		{[]string{"--box", "--box-host", "build"}, "box.host"},
+		{[]string{"--box", "--box-profile", "--privileged"}, "--box-profile"},
+		{[]string{"--box-internet", "on"}, "--box-internet goes with --box"},
+		{[]string{"--box", "--box-internet", "sideways"}, "want off, on or allow"},
+		{[]string{"sessions", "list", "--box", "--executor", "ssh host dax execute"}, "give --box=false"},
+	} {
+		err := run(context.Background(), sessionArgs(tc.args), p)
+		if err == nil || !strings.Contains(err.Error(), tc.wants) {
+			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.wants)
+		}
+	}
+}
 
 // fakeMaker records what dax box asks of the place maker.
 type fakeMaker struct {
@@ -145,12 +190,11 @@ func TestBoxCommand(t *testing.T) {
 		{name: "down that fails", args: []string{"down", "--return"}, fail: errors.New("no room"), err: "place " + persistentID + ": no room", calls: []string{"return " + persistentID}},
 		{name: "up is gone", args: []string{"up"}, err: "dax box up is gone: run `dax --box`"},
 		{name: "up's old flags get the same answer", args: []string{"up", "--profile", "go"}, err: "dax box up is gone"},
-		{name: "proxy takes no name", args: []string{"proxy", "x"}, err: "unexpected argument"},
+		{name: "serve is gone with the box host", args: []string{"serve"}, err: `unknown command "serve" for "dax box"`},
+		{name: "proxy is gone with the box host", args: []string{"proxy"}, err: `unknown command "proxy" for "dax box"`},
 		{name: "egress with no arguments asks for its rules", args: []string{"egress"}, err: "--rules is required"},
 		{name: "no verb", out: []string{"dax box [command]"}},
 		{name: "another verb", args: []string{"rm"}, err: `unknown command "rm" for "dax box"`},
-		{name: "proxy's -check, as an older box host sends it", args: []string{"proxy", "-check", "127.0.0.1:1"}, err: "-check: flags take two dashes now: --check; a box runs the dax of the box host that made it"},
-		{name: "pull is withdrawn", args: []string{"pull"}, err: "pull is withdrawn"},
 		{name: "status takes no name", args: []string{"status", "x"}, err: "unexpected argument"},
 		{name: "ls takes no name", args: []string{"ls", "x"}, err: "unexpected argument"},
 		{name: "down takes one ID", args: []string{"down", "a", "b"}, err: `unexpected argument "b"`},

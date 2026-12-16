@@ -65,6 +65,27 @@ func (f *fake) call(v string) []string {
 	return f.calls[i]
 }
 
+func TestNameFor(t *testing.T) {
+	for _, tc := range []struct{ dir, prefix string }{
+		{"/home/me/src/app", "dax-app-"},
+		{"/home/me/src/My App!", "dax-my-app-"},
+		{"/home/me/src/.hidden", "dax-hidden-"},
+		{"/", "dax-root-"},
+		{"/x/" + strings.Repeat("a", 40), "dax-" + strings.Repeat("a", 32) + "-"},
+	} {
+		got := NameFor(tc.dir)
+		if !strings.HasPrefix(got, tc.prefix) || len(got) != len(tc.prefix)+8 {
+			t.Errorf("NameFor(%q) = %q, want %q and eight hex digits", tc.dir, got, tc.prefix)
+		}
+		if NameFor(tc.dir) != got {
+			t.Errorf("NameFor(%q) is not stable", tc.dir)
+		}
+	}
+	if NameFor("/a/app") == NameFor("/b/app") {
+		t.Error("two projects with one base share a name")
+	}
+}
+
 func TestCheckMounts(t *testing.T) {
 	const home = "/home/me"
 	for _, tc := range []struct {
