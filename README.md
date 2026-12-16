@@ -1156,9 +1156,11 @@ the place at the session's start and returns or abandons it at the end
 `/abandon` say which; they work from `dax attach` too and end the served
 session). The place's lifecycle tools are dax's own and hidden from the
 model, which has the box's `fetch` beside its workspace tools. A
-persistent place keeps the dax that made it. If a later dax cannot serve
-it, the error says how to copy that dax out of the container and end the
-place with it.
+persistent place keeps the dax that made it. If a dax of another version
+cannot serve it, the error says how to copy that dax out of the container
+and end the place with it
+([docs/sandbox.md](docs/sandbox.md#a-persistent-place-made-by-another-dax)
+says what to do if that fails).
 
 ```sh
 dax --box                               # this directory's box, made on first use

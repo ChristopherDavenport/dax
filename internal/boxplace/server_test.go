@@ -136,13 +136,13 @@ func (foundMaker) Persistent(context.Context, string) (agentworkspace.Made, bool
 // The advice for a persistent place another dax made is something the user
 // can do: copy that dax out of the container and run it.
 func TestTheAdviceForAnotherDaxsPlace(t *testing.T) {
-	const older = "box: the persistent place place-1 was made by an older dax, whose tools are not this one's. To keep its work, copy that dax out with `docker cp c1:/usr/local/bin/workspace-offer <file>`, write a config file holding only {\"box\":{\"lifetime\":\"persistent\",\"mode\":\"rw\"}}, run `<file> --config <that file> --box` in this directory, then /return or /abandon the place there. Nothing in the place was changed."
+	const older = "box: the persistent place place-1 was made by an older dax, whose tools are not this one's. To keep its work, copy that dax out with `docker exec c1 cat /usr/local/bin/workspace-offer > <file> && chmod +x <file>`, write a config file holding only {\"box\":{\"lifetime\":\"persistent\",\"mode\":\"rw\"}}, run `<file> --config <that file> --box` in this directory, then /return or /abandon the place there. Nothing in the place was changed. If that fails, see docs/sandbox.md."
 	if got := anotherDax("dax", "place-1", "c1", "", agentworkspace.ModeRW, nil).Error(); got != older {
 		t.Errorf("an older dax:\n%s\nwant\n%s", got, older)
 	}
 	cause := errors.New("make place: the place's offering's tool \"read\" is not the one this server relays")
 	got := anotherDax("dax", "place-1", "", "v0.0.80", "", cause)
-	for _, want := range []string{"made by dax v0.0.80, whose", "docker cp <the place's container>:", `"mode":"clone"}}`, "was changed. The cause: make place: "} {
+	for _, want := range []string{"made by dax v0.0.80, whose", "docker exec <the place's container> cat ", `"mode":"clone"}}`, "see docs/sandbox.md. The cause: make place: "} {
 		if !strings.Contains(got.Error(), want) {
 			t.Errorf("%q does not say %q", got, want)
 		}
@@ -323,7 +323,7 @@ func TestAMakeOverAnotherDaxsPlaceSaysWhatToDo(t *testing.T) {
 		t.Fatal("the make succeeded")
 	}
 	got := learned.Explain(err).Error()
-	for _, want := range []string{"the persistent place place-9 was made by dax v0,", "docker cp c9:", "The cause: ", err.Error()} {
+	for _, want := range []string{"the persistent place place-9 was made by dax v0,", "docker exec c9 cat ", "The cause: ", err.Error()} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Explain = %q, want %q", got, want)
 		}

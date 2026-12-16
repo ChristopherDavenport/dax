@@ -332,6 +332,28 @@ dax box up        # make or start it from this machine's box host config, and pr
 this machine's docker; against a box host elsewhere is the design's
 step 3.
 
+### A persistent place made by another dax
+
+A persistent place keeps the dax that made it mounted, at
+`/usr/local/bin/workspace-offer`. One of another version goes on working.
+When this dax cannot serve it, the error says how to copy that dax out of
+the running container and return or abandon the place with it. It copies
+with `docker exec <container> cat`: `docker cp` would give the file now at
+the mounted path on this machine, which an upgrade has replaced.
+
+That older dax reads your `~/.config/dax/box-host.json`, the project's
+`.dax/config.json` and the session store strictly, and may refuse what a
+newer dax wrote:
+
+- If it refuses the session store, run it with `--sessions "" --front
+  repl`, where `/return` and `/abandon` work.
+- If it refuses a config file, take out the member it names while you run
+  it, and put it back afterwards.
+- If the container was restarted since the upgrade, it now mounts the
+  newer dax. Install the version that made the place apart (`GOBIN=<dir>
+  go install github.com/ChristopherDavenport/dax/cmd/dax@<version>`) and
+  use that binary.
+
 ### A box on another machine
 
 A box host over ssh is gone. `box.host` and `--box-host` take `local`
