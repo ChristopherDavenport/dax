@@ -122,10 +122,13 @@ jobs:
   # alpine with bash and git: dax workspace-mcp serve in the place, one call
   # in it, an allow network through the dax workspace-mcp box egress sidecar,
   # and the return. It reaches example.com, so it needs the runner's
-  # internet.
+  # internet. A second session runs an MCP unit beside its place: its tool
+  # loaded through tool_search and called, a secret of it kept out of what the
+  # model is given, and its container gone after.
   #
-  # Not covered: the runsc runtime, which is the default, and kata; MCP units,
-  # which the box host runs; rw mode and persistent places.
+  # Not covered: the runsc runtime, which is the default, and kata, so what
+  # box.confine claims is tested offline; units with files, which the box host
+  # runs; rw mode and persistent places.
   box:
     name: Box place (docker)
     runs-on: ubuntu-latest
@@ -142,9 +145,10 @@ jobs:
           DAX_BOX_RUNTIME: runc
         run: |
           set -euo pipefail
-          go test -tags docker -count=1 -v -timeout 15m -run '^TestBoxPlaceDocker$' . 2>&1 | tee "$RUNNER_TEMP/box.log"
+          go test -tags docker -count=1 -v -timeout 15m -run '^(TestBoxPlaceDocker|TestBoxUnitDocker)$' . 2>&1 | tee "$RUNNER_TEMP/box.log"
           # A skipped test passes go test, and must not pass here.
           grep -q -e '^--- PASS: TestBoxPlaceDocker ' "$RUNNER_TEMP/box.log"
+          grep -q -e '^--- PASS: TestBoxUnitDocker ' "$RUNNER_TEMP/box.log"
 
   # Single required status check for branch protection; it fails if any job
   # above failed, was cancelled or was skipped.
