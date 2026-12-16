@@ -388,6 +388,13 @@ func (h *hub) endLoop(key string) {
 	for _, c := range ended {
 		c.loopEnd()
 	}
+	if len(ended) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+		if err := closeExecutors(ctx, ended); err != nil {
+			h.env.Log("created peers: agents parked for an answer had not ended %v after their loop did: %v", closeWait, err)
+		}
+		cancel()
+	}
 	for _, m := range h.mirrored() {
 		if m.loop == key || strings.HasPrefix(m.loop, key+"/") {
 			ctx, cancel := context.WithTimeout(context.Background(), closeWait)

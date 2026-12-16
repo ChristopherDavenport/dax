@@ -349,6 +349,13 @@ func (p *a2aPeers) close(drain time.Duration) {
 	case <-done:
 	case <-time.After(drain):
 	}
+	// An agent parked for its caller's answer, with work left running,
+	// ends with serving, before the store lets go.
+	// One not ended within drain is left to the process's exit, as a run
+	// still going is.
+	ctx, cancel := context.WithTimeout(context.Background(), drain)
+	defer cancel()
+	_ = p.exec.Close(ctx)
 	p.store.close()
 }
 

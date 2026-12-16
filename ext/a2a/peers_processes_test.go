@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -519,9 +520,7 @@ func TestAPeersServerOutlivesAnApproval(t *testing.T) {
 		calls:  mainCalls(),
 	}
 	// Both of the peer's commands write a file, so each asks.
-	sess := procSessionWith(t, model, true, func(o *agent.Options) {
-		o.Policy.User.Allow = slices.DeleteFunc(o.Policy.User.Allow, func(r string) bool { return r == "bash" })
-	})
+	sess := procSession(t, model, true)
 	ctx := startPeerWork(t, sess)
 	pid := readPid(t, pidfile)
 	defer syscall.Kill(pid, syscall.SIGKILL)
@@ -538,5 +537,66 @@ func TestAPeersServerOutlivesAnApproval(t *testing.T) {
 	}
 	if !gone(pid) {
 		t.Errorf("the server (pid %d) still runs after the peer's task was cancelled", pid)
+	}
+}
+
+// A peer that stops to ask while its server runs is parked for the
+// answer, with the server; the session's close ends it and the server
+// with it.
+func TestAParkedPeersServerDiesWithTheSession(t *testing.T) {
+	pidfile := filepath.Join(t.TempDir(), "server.pid")
+	model := &procScript{
+		starts: []string{serverCommand(pidfile)},
+		then:   [][2]string{{"bash", `{"command":"echo x > asked"}`}},
+		calls:  mainCalls(),
+	}
+	// Both of the peer's commands write a file, so each asks.
+	sess := procSession(t, model, true)
+	// The person allows the server, and has not answered for the next
+	// command when the session is closed.
+	asked, answer := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	questions := 0
+	rules := agent.Rules{Reply: func(agentturn.Question) agenttool.Answer {
+		mu.Lock()
+		questions++
+		n := questions
+		mu.Unlock()
+		if n == 1 {
+			return agenttool.Answer{Action: agenttool.ActionAccept}
+		}
+		if n == 2 {
+			close(asked)
+		}
+		<-answer
+		return agenttool.Answer{Action: agenttool.ActionDecline}
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	drove := make(chan struct{})
+	go func() {
+		defer close(drove)
+		_, _ = agent.Drive(ctx, sess, rules, openresponses.UserText("go"))
+	}()
+	// The run is let go of before the test ends, whatever it found.
+	defer func() {
+		close(answer)
+		<-drove
+	}()
+	select {
+	case <-asked:
+	case <-ctx.Done():
+		t.Fatal("the peer's question was not put to the person")
+	}
+	pid := readPid(t, pidfile)
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	if !alive(pid) {
+		t.Fatalf("the server (pid %d) is not running while the peer's question waits", pid)
+	}
+	if err := sess.Close(); err != nil {
+		t.Logf("close: %v", err)
+	}
+	if !gone(pid) {
+		t.Errorf("the server (pid %d) still runs after the session's close", pid)
 	}
 }

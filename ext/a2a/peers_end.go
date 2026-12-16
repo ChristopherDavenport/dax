@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/session"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -162,6 +164,12 @@ func (c *hub) close() {
 		_ = m.task.Cancel(ctx)
 	}
 	c.end()
+	c.setsMu.Lock()
+	sets := slices.Collect(maps.Values(c.sets))
+	c.setsMu.Unlock()
+	if err := closeExecutors(ctx, sets); err != nil {
+		c.env.Log("created peers: agents parked for an answer had not ended %v after the session's close: %v", closeWait, err)
+	}
 	done := make(chan struct{})
 	go func() {
 		c.runs.Wait()
@@ -192,6 +200,31 @@ func (c *hub) close() {
 			c.tellClosed(m)
 		}
 	}
+}
+
+// closeExecutors ends the agents that the peers of sets have parked for
+// an answer (front/a2a's Executor.Close), with the work each left
+// running, and waits for them until ctx ends. A parked agent ends with
+// its run's context too, which has been cancelled by then; this waits for
+// the ending, and no agent is parked after it.
+func closeExecutors(ctx context.Context, sets []*peerSet) error {
+	var execs []*fronta2a.Executor
+	for _, c := range sets {
+		c.mu.Lock()
+		for _, p := range c.peers {
+			if p.exec != nil {
+				execs = append(execs, p.exec)
+			}
+		}
+		c.mu.Unlock()
+	}
+	errs := make([]error, len(execs))
+	var wg sync.WaitGroup
+	for i, e := range execs {
+		wg.Go(func() { errs[i] = e.Close(ctx) })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // tellClosed queues, for the resumed session's first run, that the task
