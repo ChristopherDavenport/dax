@@ -51,7 +51,7 @@ func TestWorkspaceMCPCommand(t *testing.T) {
 		{name: "version", args: []string{"version"}, stdout: "dax workspace-mcp " + version + "\n"},
 		{name: "an unknown command", args: []string{"nonsense"}, status: 2, stderr: `dax workspace-mcp: unknown command "nonsense"`},
 		{name: "a refused flag of serve", args: []string{"serve", "--max-read=-1"}, status: 2, stderr: "dax workspace-mcp serve: --max-read -1 is negative"},
-		{name: "the egress proxy with no arguments it can serve", args: []string{"box", "egress", "--check", "127.0.0.1:1"}, status: 1, stderr: "dax workspace-mcp box egress:"},
+		{name: "the egress proxy with no rules", args: []string{"box", "egress"}, status: 1, stderr: "dax workspace-mcp box egress:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := asDax(ctx, append([]string{"workspace-mcp"}, tc.args...)...)

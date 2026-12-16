@@ -48,7 +48,9 @@ package's shape.
   fronts `front.go` (REPL, `-p`), `tui.go` (agentconsole), `acp.go`
   (`--front acp`), `attach.go`, with `commands.go` (slash commands) and
   `status.go`; the served modes `serve.go` and `serve_a2a.go` (`dax
-  serve`), `execute.go` (`dax execute`), `workspace.go` (`dax
+  serve`), `execute.go` (`dax execute`), `workspacemcp.go` (`dax
+  workspace-mcp`, hidden: workspace-mcp's command serving dax's tool
+  sets, which a box's place and a directory over ssh run), `workspace.go` (`dax
   workspace`, `--workspace`), `tunnel.go` (`--connect`, `workspace.hub`)
   and `box.go` (`--box`, `dax box`).
 - `cmd/dax`: `dax.Main` with no options, nothing else.
@@ -56,7 +58,8 @@ package's shape.
   dax's own included, is built from.
 - `agent`: the session: one `agentkit.New`, the extensions, the
   policy, MCP servers, workspace, record, modes, grants, the human
-  plane (`plane.go`) and A2A peers.
+  plane (`plane.go`), A2A peers, and the executor a command, a URL or
+  `ssh.go` (`--workspace ssh://`) reaches.
 - `policy`: the permission modes, and one source per extension merged
   with the user's and the project's rules.
 - `ext/coding` (dax-coding): the coding tools, their rules and the
@@ -84,9 +87,11 @@ package's shape.
   and the session's one rewrite hook.
 - `toolrender`: the terminal client's renderers of dax's tool calls,
   from the record alone.
-- The execution plane is workspace-mcp's: `offer`, the MCP server
-  `dax execute` serves, and `connect`, its client (`agent/executor.go`,
-  `agent.Executor`). dax's tool sets for them are `agent/toolsets.go`.
+- The execution plane is workspace-mcp's: `offer`, the MCP server `dax
+  workspace-mcp serve` runs (a box's place, a directory over ssh) and
+  `dax execute` serves (kept for `executor` configs), and `connect`, its
+  client (`agent/executor.go`, `agent.Executor`). dax's tool sets for
+  them are `agent/toolsets.go`.
 - `internal/box`: a project's box over docker, the box host and its
   relay (`docs/plans/proposals/box-host.md`).
 - `internal/boxplace`: a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options, and the harness's lifecycle client.
@@ -121,9 +126,10 @@ an `Unreleased` changelog line:
   over MCP, which the executor serves and the session reaches; and
   `tunnel`, `remote` through a connection the workspace dials, which
   `dax workspace --connect` and `workspace.hub` use.
-- `../workspace-mcp`: the standard workspace tools as a library, and the
-  offering `dax execute` serves and its client `connect`, which dax uses
-  for the execution plane.
+- `../workspace-mcp`: the standard workspace tools as a library, the
+  offering and its `command` (`dax workspace-mcp`, `dax execute`), the box
+  server and its client `connect`, which dax uses for the execution plane,
+  over ssh too.
 
 ## Conventions
 

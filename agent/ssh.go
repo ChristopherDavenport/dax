@@ -55,6 +55,10 @@ func DialSSH(ctx context.Context, target connect.SSHTarget, o ExecutorOptions) (
 	if err := checkDialed(o); err != nil {
 		return nil, err
 	}
+	name, err := programName(o.Name)
+	if err != nil {
+		return nil, err
+	}
 	env, err := sshLauncherEnv(os.Environ(), o)
 	if err != nil {
 		return nil, err
@@ -66,7 +70,6 @@ func DialSSH(ctx context.Context, target connect.SSHTarget, o ExecutorOptions) (
 	if real, err := filepath.EvalSymlinks(file); err == nil {
 		file = real
 	}
-	name := programName(o.Name)
 	ref := config.SSHRef(target)
 	dial := connect.SSH(target, connect.Provision{
 		File: file, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
@@ -117,28 +120,38 @@ func sshLauncherEnv(base []string, o ExecutorOptions) ([]string, error) {
 	return env, nil
 }
 
-var notInProgramName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+var programNames = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // programName is name as the copy on the remote is called, and the word
 // looked up on its PATH: a program that is not dax by name (dax.WithName)
-// is provisioned under its own.
-func programName(name string) string {
-	name = strings.TrimLeft(notInProgramName.ReplaceAllString(name, "-"), "-._")
-	if name == "" {
-		return "dax"
+// is provisioned under its own, which must be one a file and a shell word
+// can be.
+func programName(name string) (string, error) {
+	switch {
+	case name == "":
+		return "dax", nil
+	case !programNames.MatchString(name):
+		return "", fmt.Errorf("ssh: the program's name %q (dax.WithName) cannot name its copy on the remote: it takes letters, digits, \".\", \"_\" and \"-\", starting with a letter or a digit", name)
 	}
-	return name
+	return name, nil
 }
 
 var programVersion = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
 
-// releasedVersion is version as a program on the remote's PATH may stand
-// for this one: empty for a build from a working tree, which only its own
-// copy stands for, and for a version a shell could not be asked about.
+// develVersion is the version of a build from a working tree as
+// connect.Provision reads it: its copy is named by its checksum alone, so
+// two such builds are never taken for one another, and no program on the
+// remote's PATH stands for it.
+const develVersion = "(devel)"
+
+// releasedVersion is version as the copy and a program on the remote's PATH
+// are told of it: develVersion for the fallbacks of a build with no version
+// of its own (Version and "devel"), for one with uncommitted changes, and
+// for a version a shell could not be asked about.
 func releasedVersion(version string) string {
 	switch {
 	case version == "devel", version == Version, strings.HasSuffix(version, "+dirty"), !programVersion.MatchString(version):
-		return ""
+		return develVersion
 	}
 	return version
 }

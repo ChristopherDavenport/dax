@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -483,17 +484,39 @@ func TestALargerReadLimitOverSSHIsSaidOnce(t *testing.T) {
 	}
 }
 
-// A program that is not dax is provisioned under its own name, and a build
-// from a working tree takes no program from the remote's PATH.
+// A program that is not dax is provisioned under its own name, one that
+// cannot name a file and a shell word is refused before ssh runs, and a
+// build from a working tree is "(devel)": its copy is named by its checksum
+// alone, so that two such builds are never one.
 func TestTheProgramProvisionedOverSSH(t *testing.T) {
-	for name, want := range map[string]string{"": "dax", "acme": "acme", "Acme Agent!": "Acme-Agent-", "-x": "x", "  ": "dax"} {
-		if got := programName(name); got != want {
-			t.Errorf("programName(%q) = %q, want %q", name, got, want)
+	for name, want := range map[string]string{"": "dax", "acme": "acme", "acme_2.x-y": "acme_2.x-y"} {
+		if got, err := programName(name); err != nil || got != want {
+			t.Errorf("programName(%q) = %q, %v; want %q", name, got, err, want)
 		}
 	}
-	for v, want := range map[string]string{"v1.2.3": "v1.2.3", "devel": "", "(devel)": "", Version: "", "v1.2.3+dirty": "", "two words": ""} {
+	for v, want := range map[string]string{"v1.2.3": "v1.2.3", "devel": "(devel)", "(devel)": "(devel)", Version: "(devel)", "v1.2.3+dirty": "(devel)", "two words": "(devel)"} {
 		if got := releasedVersion(v); got != want {
 			t.Errorf("releasedVersion(%q) = %q, want %q", v, got, want)
 		}
+	}
+
+	fake := fakeSSH(t)
+	dir := t.TempDir()
+	target, err := connect.ParseSSH("ssh://box" + dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Acme Agent", "-x", "a/b"} {
+		if _, err := DialSSH(context.Background(), target, ExecutorOptions{Name: name}); err == nil || !strings.HasPrefix(err.Error(), "ssh: the program's name ") {
+			t.Errorf("DialSSH as %q: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(fake, "calls")); err == nil {
+		t.Error("ssh ran for a name that is refused")
+	}
+	dialFake(t, "ssh://box"+dir, ExecutorOptions{Name: "dax", Version: Version})
+	copies, err := os.ReadDir(filepath.Join(fake, "home", ".cache", "workspace-mcp"))
+	if err != nil || len(copies) != 1 || !regexp.MustCompile(`^dax-[0-9a-f]{12}$`).MatchString(copies[0].Name()) {
+		t.Errorf("a development build's copy is %v, %v; want it named by its checksum alone", copies, err)
 	}
 }
