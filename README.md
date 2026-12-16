@@ -762,6 +762,13 @@ A conversation may create at most 256 (an A2A caller's at most 16).
   peer's report reaches a peer that sent it the message the same way.
   An agent that does not say its task is held, any other A2A server,
   keeps the call waiting.
+- A configured peer's further answers wake the agent at most 32 times a
+  message; the rest come with its last answer. `--max-cost` and
+  `--max-tokens` bound what the runs they wake spend here, not what the
+  peer spends on its own server.
+- A created peer that stops on a question nobody answered is kept, with
+  the work it left running, for up to an hour, or until the session
+  closes.
 - A message to a conversation whose task is working, a background
   message or a held task, is delivered into that work, as a message you
   type into a running session is.
@@ -3054,6 +3061,8 @@ whatever the settings say (any other name is an error), and
 | `Instructions` | text in the main agent's system prompt, in extension order, before your `instructions_file` |
 | `Kit` | agentkit options for anything else (skills, memory, child agents, guards), given every extension's tools |
 | `Renderers` | how the terminal client draws its tools' calls (`toolview.Renderer`) |
+| `FrameEvent` | words an event its tools emit, for the model, in place of the event's data as JSON cut at 4096 bytes; the session still puts it between the untrusted-data markers |
+| `EventConsent` | an allow by one of its shipped rules is consent for its tools' events to start a run of an idle agent, as one of the user's own rules is |
 
 A session builds its extensions in two phases: every extension's tools,
 then each one's `Kit` options, so a sub-agent built in the second phase

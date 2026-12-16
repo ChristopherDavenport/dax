@@ -542,11 +542,12 @@ func (e *sessionEnv) SearchScope(ctx context.Context, q *agentsession.Query) err
 
 func (e *sessionEnv) Caller(ctx context.Context) (string, bool) { return callerOf(ctx) }
 
-// CarryCaller implements extension.Env.
+// ChildConsent implements extension.Env.
 func (e *sessionEnv) ChildConsent() func(context.Context, agentturn.ConsentCall) string {
 	return e.s.childConsent
 }
 
+// CarryCaller implements extension.Env.
 func (e *sessionEnv) CarryCaller(from, to context.Context) context.Context {
 	if who, ok := callerOf(from); ok {
 		return context.WithValue(to, peerKey{}, who)

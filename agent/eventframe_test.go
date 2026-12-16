@@ -28,13 +28,13 @@ func TestAnExtensionWordsItsToolsEvents(t *testing.T) {
 		name, tool, event string
 		want, not         []string
 	}{
-		{"worded", "mine", "worded", []string{"type worded, id e1; about it]", "\n" + long + "\n", "last\nmcp-event-data>>>"}, []string{`{"n":1}`, "[cut:"}},
+		{"worded", "mine", "worded", []string{`, task "t-1": type worded, id "e1"; about it]`, "\n" + long + "\n", "last\nmcp-event-data>>>"}, []string{`{"n":1}`, "[cut:"}},
 		{"declined", "mine", "other", []string{`{"n":1}`}, []string{long, "about"}},
 		{"another's tool", "theirs", "worded", []string{`{"n":1}`}, []string{long, "about"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			item, err := s.frameEvent(agentturn.DeliveredEvent{
-				Origin:  agentturn.EventOrigin{Tool: c.tool, CallID: "c1"},
+				Origin:  agentturn.EventOrigin{Tool: c.tool, CallID: "c1", TaskID: "t-1"},
 				Event:   agenttool.EventOccurrence{ID: "e1", Name: c.event, Data: []byte(`{"n":1}`)},
 				Trigger: agentturn.Trigger{Kind: agentturn.TriggerToolEvent, Source: "tool:" + c.tool, Ref: "c1"},
 			})

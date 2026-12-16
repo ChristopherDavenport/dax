@@ -42,7 +42,7 @@ func TestOnlyAPeerSendReportIsWorded(t *testing.T) {
 			if !ok {
 				return
 			}
-			if got.Text != "one\ntwo" || got.About != `a further answer of the agent "builder", on its task t-1` {
+			if got.Text != "one\ntwo" || got.About != `a further answer of the agent "builder", on its task "t-1"` {
 				t.Errorf("framed = %+v", got)
 			}
 			if got.MaxBytes <= a2atool.ReportTextBytes {
