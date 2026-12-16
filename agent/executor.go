@@ -93,7 +93,16 @@ type Executor struct {
 	// was given, asked for a box (ExecutorOptions.Box). The units such a
 	// box host names need no trust (Options.boxUnit).
 	boxHost bool
+	// placeMode is what SetPlaceMode said.
+	placeMode workspace.MakeMode
 }
+
+// SetPlaceMode says the mode the maker made the box place in, clone or rw,
+// which a program that serves the place in process (TrustPlace) knows once it
+// is made and no statement says. box.confine claims the workspace's tools of
+// such a place only when it is clone: unset, or any other, claims none. It is
+// called before the session is built.
+func (e *Executor) SetPlaceMode(mode workspace.MakeMode) { e.placeMode = mode }
 
 // ExecutorOptions say how to start an executor and what to call the
 // session to it.
@@ -146,9 +155,10 @@ type ExecutorOptions struct {
 	// the maker's, so only ConnectExecutor honours it: DialExecutor and
 	// DialExecutorURL refuse it. With no served statement the place is
 	// as without it. box.confine reads it too: it judges the box by these
-	// statements alone, the server's and each unit's, and takes the
-	// maker's own protection of the project for the box host's git guard,
-	// so a program sets it only for a place a maker made.
+	// statements alone, the server's and each unit's, and the workspace's
+	// only for a place said to be a clone (Executor.SetPlaceMode), whose
+	// work comes back as git objects, so a program sets it only for a place
+	// a maker made.
 	TrustPlace bool
 	// ServerFailure, when set, is why the executor's MCP server called name
 	// last failed to start, nil when it did not, and takes it: the answer of
@@ -490,6 +500,11 @@ func (v *executorView) Servers(ctx context.Context) ([]workspace.Server, error) 
 // fails says why when the executor, served in process, has it
 // (ExecutorOptions.ServerFailure).
 func (v *executorView) StartServer(ctx context.Context, name string, stderr io.Writer) (workspace.Process, error) {
+	if v.failure != nil {
+		// A cause left by a start that was not asked about, one given up
+		// before the server answered it, is not this start's.
+		v.failure(name)
+	}
 	p, err := v.r.StartServer(ctx, name, stderr)
 	if err != nil && v.failure != nil {
 		if cause := v.failure(name); cause != nil {

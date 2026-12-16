@@ -247,7 +247,14 @@ func (c *Client) resolveSecret(ctx context.Context, ref string) (string, error) 
 		}
 		return v, nil
 	case "command":
-		cmd := exec.CommandContext(ctx, "sh", "-c", rest)
+		// A shell is found on this process's PATH, which may name a directory
+		// a box writes: a caller that gives the line its own environment gets
+		// the system's.
+		shell := "sh"
+		if c.CommandEnv != nil {
+			shell = "/bin/sh"
+		}
+		cmd := exec.CommandContext(ctx, shell, "-c", rest)
 		cmd.Env, cmd.Dir = c.CommandEnv, c.CommandDir
 		// What the line leaves running, holding its output, is not waited for.
 		cmd.WaitDelay = 10 * time.Second

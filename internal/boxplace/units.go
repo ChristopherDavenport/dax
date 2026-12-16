@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -137,7 +138,10 @@ type units struct {
 	mu     sync.Mutex
 	closed bool
 	// made are the sets the units with secrets were last started by, and sets
-	// every one made, which Close closes.
+	// every one made, which Close closes. A set replaced because a value
+	// changed is kept until then, since a process of it may still run: a
+	// command: that mints a value at each start adds a set, its starter and
+	// its values at each restart of that unit.
 	made map[string]withValues
 	sets []*unit.Set
 	// failed is why the last start of a unit failed, by name, until it is
@@ -208,8 +212,9 @@ func newUnits(ctx context.Context, o Options, resolved []box.Settings, sidecarIm
 // resolver resolves a unit's secret reference as the box host does, in the
 // environment a box host was started with: this process's without its
 // credentials, but those o.PassEnv names, and without o.Never's whatever
-// names them. A command runs with that environment in the home directory, not
-// where a box may have written.
+// names them. A command runs with that environment in the home directory, or
+// in / when that is unknown, and with a PATH that leaves out the project
+// (commandPath): neither is where a box may have written.
 func resolver(o Options) func(context.Context, string) (string, error) {
 	base := o.Environ
 	if base == nil {
@@ -219,7 +224,21 @@ func resolver(o Options) func(context.Context, string) (string, error) {
 		name, _, _ := strings.Cut(kv, "=")
 		return name != "" && slices.Contains(o.Never, name)
 	})
-	home, _ := os.UserHomeDir()
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) || within(resolved(home), resolved(o.Location)) {
+		home = "/"
+	}
+	// Never nil, which would be this process's environment.
+	commandEnv := []string{}
+	path := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = v
+			continue
+		}
+		commandEnv = append(commandEnv, kv)
+	}
+	commandEnv = append(commandEnv, "PATH="+commandPath(path, o.Location))
 	c := &box.Client{
 		LookupEnv: func(name string) (string, bool) {
 			for _, kv := range env {
@@ -229,11 +248,52 @@ func resolver(o Options) func(context.Context, string) (string, error) {
 			}
 			return "", false
 		},
-		// Never nil, which would be this process's environment.
-		CommandEnv: append([]string{}, env...),
+		CommandEnv: commandEnv,
 		CommandDir: home,
 	}
 	return c.ResolveSecret
+}
+
+// commandPath is the PATH a command: line runs with: the entries of path that
+// are absolute and, as named and with their links followed, outside project,
+// where a box may write a program. Each is given with its links followed, so
+// that one changed later does not lead there, and one that cannot be followed
+// is left out. With none left it is the system's own directories: an empty
+// PATH would be the working directory.
+func commandPath(path, project string) string {
+	named, followed := filepath.Clean(project), resolved(project)
+	var keep []string
+	for _, entry := range filepath.SplitList(path) {
+		if !filepath.IsAbs(entry) {
+			continue
+		}
+		at, err := filepath.EvalSymlinks(entry)
+		if err != nil {
+			continue
+		}
+		if clean := filepath.Clean(entry); within(clean, named) || within(clean, followed) || within(at, followed) {
+			continue
+		}
+		keep = append(keep, at)
+	}
+	if len(keep) == 0 {
+		return "/usr/bin:/bin"
+	}
+	return strings.Join(keep, string(filepath.ListSeparator))
+}
+
+// resolved is p with its links followed, or p cleaned when they cannot be.
+func resolved(p string) string {
+	if at, err := filepath.EvalSymlinks(p); err == nil {
+		return at
+	}
+	return filepath.Clean(p)
+}
+
+// within reports whether p is dir or lies under it.
+func within(p, dir string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // values are the values of s's secrets, resolved now. An error names the
@@ -307,15 +367,15 @@ func (u *units) Digest() string { return u.declared.Digest() }
 
 // StartServer starts the unit called name, reading its secrets first. A start
 // that fails says why, with no secret's value, and the cause is kept for
-// failure.
+// failure. An earlier start's cause is dropped as this one begins, so it is
+// never given for this one.
 func (u *units) StartServer(ctx context.Context, name string, stderr io.Writer) (agentworkspace.Process, error) {
+	u.failure(name)
 	p, err := u.start(ctx, name, stderr)
-	u.mu.Lock()
-	defer u.mu.Unlock()
 	if err != nil {
+		u.mu.Lock()
+		defer u.mu.Unlock()
 		u.failed[name] = err
-	} else {
-		delete(u.failed, name)
 	}
 	return p, err
 }

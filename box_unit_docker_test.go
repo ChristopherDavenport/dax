@@ -8,8 +8,10 @@ package dax
 // static into an image of its own.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,7 +96,10 @@ func TestBoxUnitDocker(t *testing.T) {
 			running = output("docker", "ps", "-q", "--filter", "label=io.github.christopherdavenport.dax.box.unit")
 		},
 	}
-	out := runBuilt(ctx, t, bin, project, home, model, "--sessions", filepath.Join(root, "sessions"), "--box")
+	sessions := filepath.Join(root, "sessions")
+	// box.confine workspace reads the clone place's mode from the maker's
+	// record; a mode it cannot read is said.
+	out := runBuilt(ctx, t, bin, project, home, model, "--sessions", sessions, "--box", "--box-confine", "workspace")
 
 	got := model.got()
 	if len(got) != 2 || !strings.Contains(got[1], "pong value=[REDACTED VALUE]") {
@@ -102,6 +107,28 @@ func TestBoxUnitDocker(t *testing.T) {
 	}
 	if strings.Contains(out, value) || strings.Contains(strings.Join(got, "\n"), value) {
 		t.Error("the unit's value was said")
+	}
+	// recorded says the record holds the call's output, so the search reads
+	// what was written.
+	recorded := false
+	if err := filepath.WalkDir(sessions, func(path string, e fs.DirEntry, err error) error {
+		if err != nil || !e.Type().IsRegular() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		recorded = recorded || bytes.Contains(b, []byte("REDACTED VALUE"))
+		if bytes.Contains(b, []byte(value)) {
+			t.Errorf("the unit's value is in the session's record, %s", path)
+		}
+		return nil
+	}); err != nil || !recorded {
+		t.Errorf("reading the session's record: %v; the call's output found %v", err, recorded)
+	}
+	if strings.Contains(out, "box.confine workspace does nothing here") {
+		t.Errorf("the clone place's mode was not read:\n%s", out)
 	}
 	if running == "" {
 		t.Error("no container of the unit ran during the session")

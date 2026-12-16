@@ -166,15 +166,27 @@ func TestBoxConfineByThePlacesStatements(t *testing.T) {
 		}
 		return out
 	}
+	const rw = "dax: box.confine workspace does nothing here: this is an rw place, "
+	const unknown = "dax: box.confine workspace does nothing here: the mode of this place is not known, "
 	for _, tc := range []struct {
 		name  string
 		trust bool
 		place *workspace.Place
 		mode  string
-		want  map[string]agentturn.ToolAction
+		// placeMode is what the program says the place was made in, clone
+		// when "none" is not set.
+		placeMode workspace.MakeMode
+		none      bool
+		// said is the line at the start about the place's mode, "" for none.
+		said string
+		want map[string]agentturn.ToolAction
 	}{
 		{name: "units", trust: true, place: &place, mode: config.ConfineUnits, want: want("files")},
 		{name: "workspace, with no guard said", trust: true, place: &place, mode: config.ConfineWorkspace, want: want("files", "go test", "write")},
+		{name: "workspace of an rw place", trust: true, place: &place, mode: config.ConfineWorkspace, placeMode: workspace.ModeRW, said: rw, want: want("files")},
+		{name: "workspace of a place of no said mode", trust: true, place: &place, mode: config.ConfineWorkspace, none: true, said: unknown, want: want("files")},
+		{name: "workspace of a place of a mode there is not", trust: true, place: &place, mode: config.ConfineWorkspace, placeMode: "overlay", said: unknown, want: want("files")},
+		{name: "units of an rw place", trust: true, place: &place, mode: config.ConfineUnits, placeMode: workspace.ModeRW, want: want("files")},
 		{name: "workspace under runc", trust: true, mode: config.ConfineWorkspace, want: want("files"),
 			place: ptr(madePlace(func(p *workspace.Place) { p.Isolation.Runtime = workspace.RuntimeRunc }))},
 		{name: "workspace with network", trust: true, mode: config.ConfineWorkspace, want: want("files"),
@@ -192,7 +204,18 @@ func TestBoxConfineByThePlacesStatements(t *testing.T) {
 			s, counted := placeSession(t, tc.trust, tc.place, statements, names, tc.mode, func(o *Options) {
 				// With tool_search no server starts until it is loaded.
 				o.Extensions = append(o.Extensions, toolsearch.New())
+				made := tc.placeMode
+				if made == "" && !tc.none {
+					made = workspace.ModeClone
+				}
+				o.Executor.SetPlaceMode(made)
 			})
+			if tc.said == "" && strings.Contains(warned.String(), "box.confine workspace does nothing") {
+				t.Errorf("warned %q of the place's mode", warned.String())
+			}
+			if tc.said != "" && strings.Count(warned.String(), tc.said) != 1 {
+				t.Errorf("warned %q, want %q once", warned.String(), tc.said)
+			}
 			for k, got := range verdicts(t, s) {
 				if got != tc.want[k] {
 					t.Errorf("%s: %v, want %v", k, got, tc.want[k])
@@ -310,15 +333,31 @@ func (f *failingStart) StartServer(context.Context, string, io.Writer) (workspac
 // The cause of a start that failed, which the wire does not carry, reaches the
 // model and the person when the program serves the executor itself.
 func TestAFailedStartInProcessSaysItsCause(t *testing.T) {
+	// stale holds a cause from before the start, and records none for it.
+	var taken atomic.Bool
+	stale := func(string) error {
+		if taken.Swap(true) {
+			return nil
+		}
+		return errors.New("an old cause")
+	}
+	// recorded gives a cause once a start has failed, as the units do.
+	var asked atomic.Int32
+	recorded := func(name string) error {
+		if asked.Add(1)%2 == 1 {
+			return nil
+		}
+		return errors.New("unit " + name + ": secret TOKEN: env:TOKEN: not set")
+	}
 	for _, tc := range []struct {
 		name    string
 		failure func(string) error
 		want    string
+		not     string
 	}{
 		{name: "with none", want: "did not start: "},
-		{name: "with the cause", failure: func(name string) error {
-			return errors.New("unit " + name + ": secret TOKEN: env:TOKEN: not set")
-		}, want: "unit p: secret TOKEN: env:TOKEN: not set"},
+		{name: "with the cause", failure: recorded, want: "unit p: secret TOKEN: env:TOKEN: not set"},
+		{name: "a cause from before", failure: stale, want: "did not start: ", not: "an old cause"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -356,6 +395,9 @@ func TestAFailedStartInProcessSaysItsCause(t *testing.T) {
 			said := waitFor(t, &warned, "loading it again tries again")
 			if !strings.Contains(said, tc.want) {
 				t.Errorf("said %q, want %q", said, tc.want)
+			}
+			if tc.not != "" && (strings.Contains(said, tc.not) || strings.Contains(err.Error(), tc.not)) {
+				t.Errorf("said %q and %v, want no %q", said, err, tc.not)
 			}
 		})
 	}

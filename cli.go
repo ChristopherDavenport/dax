@@ -501,7 +501,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// Anything else goes through the box host, which makes the box when the session connects and relays the
 		// session to the executor in it: from here it is an executor like
 		// any other.
-		hc, err := loadHostConfig(settings.Box.HostConfig)
+		hc, err := loadProjectHostConfig(settings.Box.HostConfig, dir)
 		if err != nil {
 			return fmt.Errorf("--box: %w", err)
 		}
@@ -601,6 +601,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// did when dax execute served the place: the box named only
 			// "box" before it made one.
 			ex.Adopt(placeDescriptor(made), boxProject)
+			// What box.confine goes by: the maker's record, since a found
+			// persistent place keeps its own mode, whatever box.mode says.
+			ex.SetPlaceMode(boxSrv.PlaceMode(made.ID))
 			pe := &placeEnd{}
 			defer endPlace(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr)
 			ctx = withPlaceEnd(ctx, pe)

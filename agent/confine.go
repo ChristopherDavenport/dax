@@ -69,6 +69,9 @@ type boxEnvelope struct {
 	// stated says Place is all there is (placeEnvelope): it decides alone,
 	// and a member a predicate needs that is absent or not made refuses.
 	stated bool
+	// placeMode is the mode the maker made a stated workspace's place in
+	// (Executor.SetPlaceMode).
+	placeMode workspace.MakeMode
 }
 
 // placeEnvelope is the unit name of kind as the place statement p says it is,
@@ -259,7 +262,9 @@ func placeEnvelopes(ctx context.Context, ex *Executor, offered []offeredName) []
 		fmt.Fprintf(warnings{}, "dax: box.confine: the workspace's place statement is not read, so its tools ask as without it: %v\n", err)
 	case p != nil:
 		made := p.Made()
-		out = append(out, placeEnvelope(box.DefaultUnit, box.KindWorkspace, &made))
+		e := placeEnvelope(box.DefaultUnit, box.KindWorkspace, &made)
+		e.placeMode = ex.placeMode
+		out = append(out, e)
 	}
 	for _, n := range offered {
 		p, err := ex.r.ServerPlace(ctx, n.name)
@@ -355,14 +360,27 @@ func newConfiner(mode string, envs []boxEnvelope, set *connect.Set, project []st
 		label := "box:" + e.runtime() + ":" + e.Name
 		switch e.Kind {
 		case "workspace":
-			if mode != config.ConfineWorkspace || !e.offInternet() || !e.isSandboxed() {
+			if mode != config.ConfineWorkspace {
 				break
 			}
-			// Only behind the git guard: a program a confined call runs
-			// could otherwise write a hook or config the user's git runs.
-			// A place dax's maker made guards that itself, in either mode:
-			// a clone's work comes back as git objects, and rw mode holds
-			// the repository's git read-only.
+			// A program a confined call runs must not write what the user's
+			// git runs. In a place the maker made, only a clone keeps that,
+			// its work coming back as git objects. rw holds the repository's
+			// .git and the configured paths read-only, but not the files of
+			// the hooks under such a path (husky's .husky/pre-commit, beside
+			// the .husky/_ its core.hooksPath names).
+			if e.stated && e.placeMode != workspace.ModeClone {
+				why := "the mode of this place is not known"
+				if e.placeMode == workspace.ModeRW {
+					why = "this is an rw place, where a command can write the hooks your git runs (.husky/pre-commit, say)"
+				}
+				fmt.Fprintf(warnings{}, "dax: box.confine workspace does nothing here: %s, so the workspace's tools ask as without it\n", why)
+				break
+			}
+			if !e.offInternet() || !e.isSandboxed() {
+				break
+			}
+			// A box host's workspace is claimed only behind its git guard.
 			if !e.stated && e.Guard != box.GuardOn {
 				why := e.Guard
 				if why == "" {

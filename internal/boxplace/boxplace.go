@@ -54,6 +54,9 @@ type Options struct {
 	// LockDir holds the units' containers' locks; empty is
 	// container.DefaultLockDir.
 	LockDir string
+	// StateDir is where the place maker keeps its places
+	// (checkout.DockerOptions.StateDir); empty is the maker's default.
+	StateDir string
 	// Project is the session's project name, passed to the offering's
 	// --project; "" omits it.
 	Project string
@@ -134,6 +137,7 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 		MaxLimits:  maxLimits,
 		Offering:   o.Dax,
 		Docker:     o.Docker,
+		StateDir:   o.StateDir,
 	}
 	return opts, req, nil
 }

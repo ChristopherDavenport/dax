@@ -149,6 +149,12 @@ the limits or outside the images, an internet that says two things,
 and a unit that breaks one of the [three rules](#the-three-rules) are
 refused when the box host starts, before anything is made.
 
+A config that declares a `command:` or `file:` secret says what runs on
+your machine and which file is sent to a unit, so it is refused unless
+it is a regular file, not a link, that you or root own, that no group or
+other can write, and that lies outside the session's project (links
+followed).
+
 ### Units
 
 Every tool group is a unit: the workspace, where dax's own tools act
@@ -207,23 +213,28 @@ kata or runc is run as it is named and stated as runc, so
 `box.confine` claims nothing of it.
 
 The units are listed with the box (`/mcp`), and each starts at its first
-use, in `/tmp` with `HOME=/home/unit`; its image needs no `sh`. Its
+use, in `/tmp` with `HOME=/home/unit` (the image's `WORKDIR` is not
+used, so a relative path in its `command` must be made absolute); its
+image needs no `sh`. Its
 image is made ready when the session opens. Its secrets are read when it
 starts, and again at each restart: `env:` reads your session's
 environment less its credentials, but those `pass_env` or
 `executor.pass_env` names, and never the model's key or another
 credential dax holds for itself (a peer's or a server's token); `file:`
-reads the file; `command:` runs the line with `sh` in your home
-directory, with that same environment, for at most a minute. A value is
+reads the file; `command:` runs the line with `/bin/sh` in your home
+directory (`/` when there is none), with that same environment, for at
+most a minute, its `PATH` without relative and empty entries and those
+in the project (links followed), where a box can write a program. A value is
 given to the one `docker create` that takes it, through docker's
 environment, and is in no argument, log, error or record; docker keeps it
 in the container's configuration while the unit runs, as a box host's
 does. What the unit writes is redacted of its values. A unit that does
 not start says why.
 
-A dax that dies leaves its units' containers, which the next session
-with a box place removes in the background (only those no live dax
-holds), saying what failed to be removed.
+`dax box ls` and `dax box down` do not show the units beside a place: a
+dax that dies leaves their containers, which the next session with a box
+place removes in the background (only those no live dax holds), saying
+what failed to be removed.
 
 #### The three rules
 
@@ -630,10 +641,18 @@ workspace that says it is a box is not believed, and dax warns of one
 that does. On a place, dax reads each unit's place statement, without
 starting it, and the workspace's, and judges by those alone: a member
 that is missing, or that the maker did not make, keeps the call asking,
-and so does a statement it cannot read, which it says. The maker's own
-protection of your project stands in for the git guard there: a `clone`
-place's work comes back as git objects only, and an `rw` place holds the
-repository's git read-only.
+and so does a statement it cannot read, which it says.
+
+On a place, `workspace` claims the workspace's tools in `clone` mode
+alone, where the work comes back as git objects only. In `rw` mode it
+does nothing, and one line at start says so: the place holds the
+repository's `.git` and the configured paths read-only, but not the
+files of the hooks under them, so a confined command could write
+husky's `.husky/pre-commit` (its `core.hooksPath` is `.husky/_`), which
+your next commit runs on your machine. The mode is what the place was
+made in, which for a persistent place found running may not be what
+`box.mode` says now; a mode dax cannot read is not claimed. Units are
+claimed in either mode.
 
 What it does, in the policy's terms: the session takes those calls as
 confined (agentpolicy's `ConfinedBy`) and adds a bare ask rule for each

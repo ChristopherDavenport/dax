@@ -32,6 +32,8 @@ type ServerSettings struct {
 type Server struct {
 	*box.Server
 	units *units // nil with none
+	// stateDir is where the place maker keeps its records (PlaceMode).
+	stateDir string
 
 	stopSweep context.CancelFunc
 	swept     chan struct{}
@@ -55,7 +57,7 @@ func NewServer(ctx context.Context, o Options, s ServerSettings) (*Server, error
 		return nil, fmt.Errorf("box: %w", err)
 	}
 	opts := serverOptions(m, req, o, s)
-	srv := &Server{swept: make(chan struct{})}
+	srv := &Server{swept: make(chan struct{}), stateDir: placeStateDir(o)}
 	if len(r.Units) > 0 {
 		if srv.units, err = newUnits(ctx, o, r.Units, r.Workspace.Image, s.Name, clientOf(o, sayOf(o))); err != nil {
 			return nil, err

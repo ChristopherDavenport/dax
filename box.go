@@ -189,6 +189,24 @@ func loadHostConfig(path string) (box.HostConfig, error) {
 	return box.LoadHostConfig(def, false)
 }
 
+// loadProjectHostConfig is loadHostConfig for a box over the project of dir,
+// which a config that reads secrets on this machine may not lie in
+// (box.HostConfig.CheckOutside).
+func loadProjectHostConfig(path, dir string) (box.HostConfig, error) {
+	h, err := loadHostConfig(path)
+	if err != nil {
+		return box.HostConfig{}, err
+	}
+	project, err := box.ProjectDir(dir)
+	if err != nil {
+		return box.HostConfig{}, fmt.Errorf("box: %w", err)
+	}
+	if err := h.CheckOutside(project); err != nil {
+		return box.HostConfig{}, err
+	}
+	return h, nil
+}
+
 // boxDeps are what dax box acts through: docker (client), the box host
 // a verb asks (ask), and how the box host starts an executor (start).
 // Tests give fakes.
@@ -387,6 +405,9 @@ func serveBoxHost(ctx context.Context, f *boxServeFlags, p program, in io.Reader
 		if proj.dir, err = os.Getwd(); err != nil {
 			return err
 		}
+	}
+	if err := h.CheckOutside(proj.dir); err != nil {
+		return err
 	}
 	admin := func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		return boxAdmin(ctx, c, proj, method, params)
@@ -682,7 +703,7 @@ func newBoxUpCmd(p program, d boxDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			h, err := loadHostConfig(cfgPath)
+			h, err := loadProjectHostConfig(cfgPath, dir)
 			if err != nil {
 				return err
 			}

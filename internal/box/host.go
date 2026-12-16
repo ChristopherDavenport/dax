@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -100,6 +101,10 @@ type HostConfig struct {
 	// directory a box writes. The field stays so a config naming it is
 	// refused, saying why, when it loads.
 	Checkouts json.RawMessage `json:"checkouts,omitempty"`
+
+	// path is the file LoadHostConfig read it from, "" for the built-in one
+	// (CheckOutside).
+	path string
 }
 
 // Limits bound a unit. A zero field is no bound.
@@ -359,6 +364,8 @@ func (s Settings) Envelope(w Where) (Envelope, error) {
 // LoadHostConfig reads the box host config at path. A file that is not
 // there is the built-in config unless explicit, when it is an error;
 // a field the config does not know, or a value it refuses, is an error.
+// One that declares a secret read by command: or file: is read only from a
+// file openOwn takes. CheckOutside is the rest of what such a file needs.
 func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) && !explicit {
@@ -367,6 +374,30 @@ func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
 	if err != nil {
 		return HostConfig{}, fmt.Errorf("box host config: %w", err)
 	}
+	h, err := decodeHostConfig(path, b)
+	if err != nil {
+		return HostConfig{}, err
+	}
+	if h.readsHere() {
+		own, err := openOwn(path)
+		if err != nil {
+			return HostConfig{}, fmt.Errorf("box host config %s: it declares a secret read by command: or file:, so it must be a regular file, not a link, that you or root own and that no group or other can write: %w", path, err)
+		}
+		defer own.Close()
+		// What is used is read from the file that was checked.
+		if b, err = io.ReadAll(own); err != nil {
+			return HostConfig{}, fmt.Errorf("box host config %s: %w", path, err)
+		}
+		if h, err = decodeHostConfig(path, b); err != nil {
+			return HostConfig{}, err
+		}
+	}
+	h.path = path
+	return h, nil
+}
+
+// decodeHostConfig is LoadHostConfig's reading of b, the content of path.
+func decodeHostConfig(path string, b []byte) (HostConfig, error) {
 	var h HostConfig
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
