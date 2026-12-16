@@ -670,6 +670,16 @@ type Env interface {
 	// nothing: a sub-agent's calls go through ChildPolicy. False before
 	// the session's kit is built, and for a name that is no tool.
 	Tool(name string) (agenttool.Tool, bool)
+	// StartTool is Tool, and first starts the server a name is under when
+	// that server is one the session starts at its first use (an MCP server
+	// a workspace offers, in a session with tool_search) and does not run
+	// yet: how an extension that builds a sub-agent gives it a tool its call
+	// names, ctx bounding the wait. Nil with no error for a name that is no
+	// tool, and for one the policy leaves out of what is offered, whose
+	// server is not started for it; an error naming the server for one that
+	// did not start or has no such tool. Call it only once the policy has
+	// admitted the call that asks, since it may run a command.
+	StartTool(ctx context.Context, name string) (agenttool.Tool, error)
 	// ForkRefused names the tools a fork of the main agent is sent and
 	// may not call, sorted: every extension's Owns but its ForkTools.
 	// An extension that offers a fork refuses them in the fork's

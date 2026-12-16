@@ -428,3 +428,83 @@ func TestACallersConversationStartsWhatItLoaded(t *testing.T) {
 		s.Close()
 	}
 }
+
+// A sub-agent given a tool of a server not started yet starts it; a server
+// that does not start, a name it has no tool of, and one the policy leaves
+// out of what is offered are said as such, the last starting nothing.
+func TestAGrantStartsAnOfferedServer(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, _ := firstUseOptions(t)
+	parent := &requestLog{scripted: &scripted{calls: askPeer("ping it", map[string]any{"tools": []string{"read", "mcp__p__ping"}})}}
+	child := &taskModels{child: scripted{calls: [][2]string{{"mcp__p__ping", `{}`}}}}
+	o.Streamer = splitModels{parent: parent, child: child}
+	o = withAgents(o, "")
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ws.started() != 0 {
+		t.Fatalf("%d starts at the open", ws.started())
+	}
+	if _, err := s.Prompt(t.Context(), openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	child.mu.Lock()
+	defer child.mu.Unlock()
+	if ws.started() != 1 || len(child.childReqs) != 2 {
+		t.Fatalf("%d starts, %d peer requests; the main agent was told %q", ws.started(), len(child.childReqs), itemsOutputsOf(s))
+	}
+	var sent []string
+	for _, tl := range child.childReqs[0].Tools {
+		if f, ok := tl.(*openresponses.FunctionTool); ok {
+			sent = append(sent, f.Name)
+		}
+	}
+	if !slices.Contains(sent, "mcp__p__ping") {
+		t.Errorf("the peer was sent %v", sent)
+	}
+}
+
+func TestStartTool(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	for _, c := range []struct {
+		name     string
+		deny     []string
+		failures int
+		tool     string
+		starts   int
+		got      bool
+		err      string
+	}{
+		{name: "a tool of a server not started", tool: "mcp__p__ping", starts: 1, got: true},
+		{name: "no tool of the server's", tool: "mcp__p__nothing", starts: 1, err: "the MCP server p has no tool mcp__p__nothing"},
+		{name: "a server that does not start", failures: 1, tool: "mcp__p__ping", starts: 1, err: "the MCP server p did not start: "},
+		{name: "a name under no server", tool: "mcp__other__ping"},
+		{name: "a tool that is there", tool: "read", got: true},
+		{name: "a server the policy denies", deny: []string{"mcp__p__*"}, tool: "mcp__p__ping"},
+		{name: "a tool the policy denies", deny: []string{"mcp__p__ping"}, tool: "mcp__p__ping"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o, ws, _ := firstUseOptions(t)
+			o.Policy = confirmPolicy(t)
+			o.Policy.User.Deny = c.deny
+			ws.failures = c.failures
+			s, err := New(t.Context(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			tool, err := (&sessionEnv{s: s}).StartTool(t.Context(), c.tool)
+			if (tool != nil) != c.got || (err != nil) != (c.err != "") || err != nil && !strings.Contains(err.Error(), c.err) {
+				t.Errorf("StartTool(%s) = %v, %v", c.tool, tool, err)
+			}
+			if tool != nil && tool.Name() != c.tool {
+				t.Errorf("gave %s", tool.Name())
+			}
+			if ws.started() != c.starts {
+				t.Errorf("%d starts, want %d", ws.started(), c.starts)
+			}
+		})
+	}
+}

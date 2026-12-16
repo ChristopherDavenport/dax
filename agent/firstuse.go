@@ -16,12 +16,16 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agentpolicy"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agenttool/mcpclient"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -170,4 +174,55 @@ func (s *Session) holdStarted() {
 	if p := s.Kit.Config().ToolProvider; p != nil {
 		p(context.Background())
 	}
+}
+
+// serverToStart is the first-use server whose tool name is, when the policy
+// offers the conversation on ctx that server and that tool, as tool_search
+// would (agentkit's offer filter over the server's prefix, "<prefix>__*" and
+// the name): a bare deny keeps a sub-agent's grant from starting it.
+func (s *Session) serverToStart(ctx context.Context, name string) (string, bool) {
+	if s.Kit == nil {
+		return "", false
+	}
+	s.serversMu.Lock()
+	var server string
+	for n := range s.firstUse {
+		if strings.HasPrefix(name, "mcp__"+n+"__") {
+			server = n
+			break
+		}
+	}
+	s.serversMu.Unlock()
+	if server == "" {
+		return "", false
+	}
+	eng := s.Kit.Engine()
+	if eng == nil {
+		return server, true
+	}
+	prefix := "mcp__" + server
+	asked := []agenttool.Tool{namedOnly(prefix), namedOnly(prefix + "__*"), namedOnly(name)}
+	offered := eng.ToolProvider(func(context.Context) []agenttool.Tool { return asked })(agentpolicy.ContextWithGrantScope(ctx, s.Kit.GrantScope(ctx)))
+	return server, len(offered) == len(asked)
+}
+
+// startServer starts the first-use server called name, or finds it running,
+// and holds its tools.
+func (s *Session) startServer(ctx context.Context, name string) error {
+	if err := s.Kit.StartMCP(ctx, "mcp:"+name); err != nil {
+		return fmt.Errorf("the MCP server %s did not start: %s", name, view.CleanLine(err.Error()))
+	}
+	s.holdStarted()
+	return nil
+}
+
+// namedOnly stands for a tool's name in what the policy's offer filter is
+// asked, and runs nothing.
+type namedOnly string
+
+func (n namedOnly) Name() string              { return string(n) }
+func (namedOnly) Description() string         { return "" }
+func (namedOnly) Parameters() json.RawMessage { return nil }
+func (n namedOnly) Execute(context.Context, agenttool.Call) (agenttool.Result, error) {
+	return agenttool.Result{}, fmt.Errorf("%s stands for a tool's name and runs nothing", string(n))
 }
