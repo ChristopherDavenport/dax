@@ -544,6 +544,12 @@ func TestCommandEnviron(t *testing.T) {
 	if err := os.Symlink(project, alias); err != nil {
 		t.Fatal(err)
 	}
+	away, through := filepath.Join(project, "away"), filepath.Join(root, "through")
+	for link, to := range map[string]string{away: root, through: away} {
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// Each with whether it is kept, over the project by its own name and by
 	// the link to it.
 	kept := map[string]bool{
@@ -557,6 +563,7 @@ func TestCommandEnviron(t *testing.T) {
 		"URL=file://" + project:                   false,
 		"BY_A_LINK=" + alias + "/lib":             false,
 		"LIST=/usr:" + alias:                      false,
+		"PASSES=/usr:" + through:                  false,
 		"SIBLING=" + project + "-2/lib":           true,
 		"ABOVE=" + root:                           true,
 		"LDFLAGS=-L/usr/lib":                      true,

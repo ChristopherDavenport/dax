@@ -36,6 +36,23 @@ func TestCleanPath(t *testing.T) {
 	dangling := link(filepath.Join(project, "later"), filepath.Join(root, "dangling"))
 	alias := link(project, filepath.Join(root, "alias"))
 	gone := filepath.Join(root, "gone")
+	// Outside to a link in the project to a directory outside.
+	through := link(out, filepath.Join(root, "through"))
+	relative := link("project/out", filepath.Join(root, "relative"))
+	plain := link("to-outside", filepath.Join(root, "plain"))
+	loop := filepath.Join(root, "loop")
+	link(loop, loop)
+	// deep leads into the project, so that "deep/.." is one directory to the
+	// system and another with the path cleaned.
+	deep := link(bin, filepath.Join(outside, "deep"))
+	elsewhere := filepath.Join(root, "elsewhere")
+	if err := os.MkdirAll(filepath.Join(elsewhere, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link(filepath.Join(elsewhere, "sub"), filepath.Join(outside, "away"))
+	link(bin, filepath.Join(outside, "tools"))
+	physical := deep + "/.."
+	cleaned := filepath.Join(outside, "away") + "/../tools"
 	list := func(entries ...string) string { return strings.Join(entries, string(filepath.ListSeparator)) }
 	for _, tc := range []struct {
 		name, path string
@@ -47,13 +64,19 @@ func TestCleanPath(t *testing.T) {
 		{name: "the project and under it", path: list(project, bin, outside), kept: outside, left: []string{project, bin}},
 		{name: "a link into the project", path: list(into, outside), kept: outside, left: []string{into}},
 		{name: "a link in the project that leads out", path: list(out, outside), kept: outside, left: []string{out}},
-		{name: "a link outside is given followed", path: to, kept: outside},
-		// Not said: nothing is looked up there, and it is not the project's.
-		{name: "a directory that is not there, or a link to one", path: list(dangling, gone, outside), kept: outside},
+		{name: "a link outside is given as written", path: list(to, plain, outside+"/"), kept: list(to, plain, outside+"/")},
+		{name: "a way that passes a link in the project", path: list(through, relative, outside), kept: outside, left: []string{through, relative}},
+		{name: "a directory that is not there is kept", path: list(gone, outside), kept: list(gone, outside)},
+		{name: "a link to what the project has not yet", path: list(dangling, outside), kept: outside, left: []string{dangling}},
+		{name: "links in a circle", path: list(loop, outside), kept: outside, left: []string{loop}},
+		{name: "into the project as the system takes it", path: list(physical, outside), kept: outside, left: []string{physical}},
+		{name: "into the project with the path cleaned", path: list(cleaned, outside), kept: outside, left: []string{cleaned}},
 		{name: "one of the project's that is not there yet", path: list(filepath.Join(project, "venv", "bin"), filepath.Join(alias, "venv"), outside), kept: outside,
 			left: []string{filepath.Join(project, "venv", "bin"), filepath.Join(alias, "venv")}},
 		{name: "the project by another name", path: list(bin, filepath.Join(alias, "bin"), outside), projects: []string{alias}, kept: outside,
 			left: []string{bin, filepath.Join(alias, "bin")}},
+		{name: "a project that is not there, named through a link", path: list(filepath.Join(to, "gone", "bin"), outside), projects: []string{filepath.Join(to, "gone")}, kept: outside,
+			left: []string{filepath.Join(to, "gone", "bin")}},
 		{name: "a link in the project, named by the link to it", path: list(filepath.Join(alias, "out"), outside), projects: []string{alias}, kept: outside,
 			left: []string{filepath.Join(alias, "out")}},
 		{name: "a link in the project by its own name, the project named by the link to it", path: list(out, outside), projects: []string{alias}, kept: outside, left: []string{out}},
@@ -72,6 +95,41 @@ func TestCleanPath(t *testing.T) {
 				t.Errorf("CleanPath(%q) = %q, left %q, want %q, left %q", tc.path, kept, left, tc.kept, tc.left)
 			}
 		})
+	}
+}
+
+// A project is compared as a directory too, not by its names alone: here it has
+// a name that neither of its own says, as with another case on a disk that
+// does not tell them apart, or a bind mount.
+func TestAProjectByAnotherName(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, other := filepath.Join(root, "project"), filepath.Join(root, "other")
+	for _, d := range []string{filepath.Join(dir, "bin"), filepath.Join(other, "bin")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	// Given as followed, though it is not: the name alone does not say it.
+	for _, tc := range []struct {
+		followed string
+		want     bool
+	}{
+		{followed: alias, want: true},
+		{followed: filepath.Join(alias, "bin"), want: true},
+		{followed: filepath.Join(alias, "venv", "bin"), want: true},
+		{followed: filepath.Join(other, "bin")},
+		{followed: root},
+	} {
+		if got := projectAt(dir).holds(tc.followed); got != tc.want {
+			t.Errorf("holds(%q) = %v, want %v", tc.followed, got, tc.want)
+		}
 	}
 }
 
@@ -111,6 +169,12 @@ func TestLeaveProjects(t *testing.T) {
 		}
 	}
 	bin := filepath.Join(project, "bin")
+	through, away := filepath.Join(root, "through"), filepath.Join(project, "away")
+	for link, to := range map[string]string{away: outside, through: away, filepath.Join(outside, "deep"): bin} {
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+	}
 	list := func(entries ...string) string { return strings.Join(entries, string(filepath.ListSeparator)) }
 	const prefix = "box: a box may write the project, so nothing is looked up there: "
 	for _, tc := range []struct {
@@ -151,6 +215,8 @@ func TestLeaveProjects(t *testing.T) {
 			said: `left out of PATH "` + bin + `"; unset DOCKER_CONFIG`},
 		{name: "a project that holds home", projects: []string{home}, vars: map[string]string{"PATH": list(bin, outside), "DOCKER_CONFIG": project}},
 		{name: "the home directory by a link", projects: []string{root}, vars: map[string]string{"PATH": list(bin, outside)}},
+		{name: "a DOCKER_CONFIG whose way passes the project", vars: map[string]string{"DOCKER_CONFIG": through}, want: map[string]string{}, said: "unset DOCKER_CONFIG"},
+		{name: "a relative DOCKER_CONFIG with .. past a link", dir: outside, vars: map[string]string{"DOCKER_CONFIG": "deep/../.docker"}, want: map[string]string{}, said: "unset DOCKER_CONFIG"},
 		{name: "the root and no project", projects: []string{"/", ""}, vars: map[string]string{"PATH": list(bin, outside), "LD_LIBRARY_PATH": "/opt/."}},
 		{name: "the root with no home", noHome: true, projects: []string{"/"}, vars: map[string]string{"PATH": list(bin, outside)}},
 		{name: "one of two is no project", projects: []string{home, project}, vars: map[string]string{"PATH": list(bin, outside)},

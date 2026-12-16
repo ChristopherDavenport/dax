@@ -204,7 +204,7 @@ func resolver(o Options) func(context.Context, string) (string, error) {
 		return name != "" && slices.Contains(o.Never, name)
 	})
 	home, err := os.UserHomeDir()
-	if err != nil || !filepath.IsAbs(home) || within(resolved(home), resolved(o.Location)) {
+	if err != nil || !filepath.IsAbs(home) || projectAt(o.Location).holds(resolved(home)) {
 		home = "/"
 	}
 	c := SecretResolver{
@@ -229,7 +229,7 @@ func resolver(o Options) func(context.Context, string) (string, error) {
 // one is the working directory to a shell. It is never nil, which would be this
 // process's environment.
 func commandEnviron(env []string, project string) []string {
-	named, followed := filepath.Clean(project), resolved(project)
+	of := projectsAt([]string{project})
 	out := []string{}
 	path := ""
 	for _, kv := range env {
@@ -238,7 +238,7 @@ func commandEnviron(env []string, project string) []string {
 		case name == "PATH":
 			path = value
 		case strings.HasPrefix(name, "LD_"), strings.HasPrefix(name, "DYLD_"):
-		case namesDir(value, named, followed):
+		case namesDir(value, of):
 		default:
 			out = append(out, kv)
 		}
@@ -250,44 +250,27 @@ func commandEnviron(env []string, project string) []string {
 	return append(out, "PATH="+path)
 }
 
-// namesDir reports whether value names the directory given as named and, with
-// its links followed, as followed: it holds either path, ended there or at what
-// no file's name goes on with, or an entry of it, as a list, leads there.
-func namesDir(value, named, followed string) bool {
-	for _, dir := range []string{named, followed} {
-		for rest := value; ; {
-			i := strings.Index(rest, dir)
-			if i < 0 {
-				break
+// namesDir reports whether value names one of projects: it holds its path, as
+// named or with its links followed, ended there or at what no file's name goes
+// on with, or an absolute entry of it, as a list, passes it.
+func namesDir(value string, projects []project) bool {
+	for _, p := range projects {
+		for _, dir := range []string{p.named, p.followed} {
+			for rest := value; ; {
+				i := strings.Index(rest, dir)
+				if i < 0 {
+					break
+				}
+				rest = rest[i+len(dir):]
+				if rest == "" || !nameByte(rest[0]) {
+					return true
+				}
 			}
-			rest = rest[i+len(dir):]
-			if rest == "" || !nameByte(rest[0]) {
-				return true
-			}
 		}
 	}
-	for _, entry := range filepath.SplitList(value) {
-		if filepath.IsAbs(entry) && within(followedAsFar(entry), followed) {
-			return true
-		}
-	}
-	return false
-}
-
-// followedAsFar is p with the links followed of as much of it as is there: a
-// box may yet make the rest.
-func followedAsFar(p string) string {
-	rest := ""
-	for at := filepath.Clean(p); ; {
-		if to, err := filepath.EvalSymlinks(at); err == nil {
-			return filepath.Join(to, rest)
-		}
-		up := filepath.Dir(at)
-		if up == at {
-			return filepath.Clean(p)
-		}
-		rest, at = filepath.Join(filepath.Base(at), rest), up
-	}
+	return slices.ContainsFunc(filepath.SplitList(value), func(entry string) bool {
+		return filepath.IsAbs(entry) && passes(entry, projects)
+	})
 }
 
 // nameByte reports whether c goes on a file's name, as most are written.
