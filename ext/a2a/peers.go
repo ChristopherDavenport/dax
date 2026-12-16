@@ -106,7 +106,7 @@ type createArgs struct {
 	Description  string   `json:"description" desc:"What the peer is for, in one line of at most 200 bytes"`
 	Instructions string   `json:"instructions,omitempty" desc:"The peer's instructions, written by you: who it is and how it works. Given, they stand in place of the default sub-agent preamble and prompt; the project's AGENTS.md still follows them. Leave out and the peer has the default"`
 	Model        string   `json:"model,omitempty" desc:"The model the peer runs: an entry's name, or a model id as the provider spells it, which asks the user first. Leave out for the sub-agent default"`
-	Tools        []string `json:"tools,omitempty" desc:"The tools the peer is given, by name, any of your own. Leave out for the default set, the coding tools. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours. A peer given peer_create, peer_send and peers creates and uses peers of its own; none of the three is in the default set"`
+	Tools        []string `json:"tools,omitempty" desc:"The tools the peer is given, by name, any of your own. Leave out for your own default set: the coding tools, or, if you are a peer, those of them you hold. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours. A peer given peer_create, peer_send and peers creates and uses peers of its own; none of the three is in the default set, and only the main agent and a peer that holds them can give them, not an A2A caller"`
 }
 
 type sendArgs struct {
@@ -123,8 +123,8 @@ type sendArgs struct {
 type peerSet struct {
 	*hub
 	// key names the loop: "" for the main conversation, and for a peer's
-	// conversation the owner its runs carry (loopKey), which is unique
-	// down the tree.
+	// conversation the owner its runs carry (ownerOf), which is unique
+	// down the tree; callerKey names an A2A caller's.
 	key string
 	// noted is what the loop's conversation gives it, when it is not the
 	// main conversation's (loopNote): guarded by the hub's setsMu.
@@ -273,6 +273,7 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 				"A peer carries out a piece of work in this project, a change or an investigation: it reads, writes and edits files and runs commands under the same policy, "+
 				"then reports what it did or found. It sees only what you send it, so brief it completely. "+
 				"Its tools, unless you name others in tools: "+strings.Join(toolNames(c.env.Tools()), ", ")+". "+
+				"That is your own default set: a peer that creates one hands on those of them it holds, and only the main agent and a peer that holds "+CreateTool+", "+SendTool+" and "+ListTool+" can give those three, not an A2A caller. "+
 				"For a question or an investigation that should change nothing, give it only the tools that look: tools: "+quotedNames(toolNames(c.env.ReadOnlyTools()))+". "+
 				"Several peers may work at once; give them separate files. Review what a peer reports before relying on it.",
 			// The model argument lists the session's entries, as task's

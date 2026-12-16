@@ -59,15 +59,6 @@ func (o Options) Configured(env extension.Env, id string) bool { return o.config
 // another case is refused.
 func ModelOf(args json.RawMessage) (string, error) { return modelOf(args) }
 
-// Nested reports whether ctx is inside a call of dax-agents': a
-// sub-agent's run or a fork's, at any depth. A tool that is the main
-// conversation's alone, and that a sub-agent may be given by name,
-// refuses there.
-func Nested(ctx context.Context) bool {
-	level, _ := ctx.Value(depthKey{}).(int)
-	return level > 0
-}
-
 // peerConfig is PeerConfig.
 func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) (agentturn.Config, error) {
 	cfg := o.task(ctx, env)

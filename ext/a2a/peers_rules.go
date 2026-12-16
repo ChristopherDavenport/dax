@@ -1,9 +1,9 @@
 package a2a
 
 // What peer_create and peer_send take and who may call them: the model
-// claim of a created peer, the limits of its definition, the runs that
-// may not create or send, and the line that tells the user of a rule
-// that names a configured peer's tool of before v0.0.71.
+// claim of a created peer, the limits of its definition and of a caller's
+// loops, and the line that tells the user of a rule that names a
+// configured peer's tool of before v0.0.71.
 
 import (
 	"context"

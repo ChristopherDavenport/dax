@@ -776,11 +776,11 @@ task's (`agents.Options.PeerConfig`: the same model choice and tool
 grant, the main agent's instructions in place of the sub-agent's
 prompt), served by its own front/a2a `Executor` and reached through
 tools/a2a over the in-memory join. Its definition is a custom entry
-(`dax.peer`) on the main session's path, and a resumed session builds
-the peer again from it, resolving the model and tools again. Each
+(`dax.peer`) on the creating conversation's session's path, and a resumed
+session builds the peer again from it, resolving the model and tools again. Each
 conversation's context ID is its spawn ID (`peer_<name>_<label>`), and
-front/a2a's `RecorderFor` records it as a subsession of the main
-session linked by that ID, so the served side needs no table from one
+front/a2a's `RecorderFor` records it as a subsession of the creating
+conversation's session linked by that ID, so the served side needs no table from one
 to the other. Its requests come from the principal `session`. It has
 the task tools over a registry of its own (`tasks.ForAgent`), and its
 runs carry the conversation as their owner (`extension.WithOwner`):
@@ -805,16 +805,25 @@ that names such a tool, with the `peer(<name>)` rule to write. An
 extension reads `Env.Rules` to say something of a rule, never to decide
 by it: what a call gets is the policy's alone.
 
-`peer_create` and `peer_send` are the main conversation's: an A2A
-caller's conversation (`Env.Caller`), a peer's own run (an owner on
-the context), and a sub-agent's or fork's (`agents.Nested`) are
-refused them, since a conversation is one sequence the session keeps
-and a held or background message is mirrored by a task of the main
-agent's; a fork is given `peers` alone (`ForkTools`). Two messages to
-one conversation in one response are chained by agenttool's per-call
-resource, the conversation, and a turn held per conversation keeps the
-order across responses. A message to a conversation whose task is
-working is delivered into it (`tools/a2a`'s `Steer`, the served side's
+The main conversation has the three tools, and so have each
+conversation of a created peer that was given them and each A2A caller's
+conversation (`Env.Caller`). Each is a loop with a set of peers of its
+own (`ext/a2a/peers_loops.go`), picked by the owner its runs carry
+(`extension.OwnerFrom`) or by who the caller is, whose definitions and
+conversations are recorded in its own session. What a peer's
+conversation may hand on is the loop's, not the call's: the tools the
+peer was given and the level its runs are at, noted by each of its runs
+and put on every call that builds a peer of it (`agents.Holding`). A
+sub-agent and a fork are refused `peer_create` and `peer_send`, since a
+conversation is one sequence the session keeps; a fork is given `peers`
+alone (`ForkTools`). A held or background message is mirrored by a task
+of the calling conversation's. A caller's loops are held to bounds of
+their own (16 created peers a conversation, 16 background messages over
+all of them, 64 sets kept in memory). Two messages to one conversation in
+one response are chained by agenttool's per-call resource, the
+conversation, and a turn held per conversation keeps the order across
+responses. A message to a conversation whose task is working is
+delivered into it (`tools/a2a`'s `Steer`, the served side's
 `WithDeliverWhileBusy`).
 
 A remote agent's question is put through the
