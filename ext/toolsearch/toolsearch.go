@@ -23,11 +23,15 @@ import (
 // extension:dax-toolsearch.
 const Name = "dax-toolsearch"
 
-// New is dax-toolsearch. tool_search is allowed: it reads the session's
-// own tool list and changes what the model is offered, never what it
-// may do, since a loaded tool's call is decided by its server's rules
-// as before. Without the extension (dax.WithoutExtension(Name)) every
-// server's tools are sent in every request, as before dax v0.0.35.
+// New is dax-toolsearch. tool_search is allowed: it changes what the
+// model is offered, and a loaded tool's call is decided by its server's
+// rules as before. A load may start a server: one a workspace offers is
+// started at its first use, without asking, the user having trusted its
+// list before the session would list it at all (agent.Options.TrustMCP).
+// A bare deny of the server's tools keeps it from being listed or
+// started. Without the extension (dax.WithoutExtension(Name)) every
+// server's tools are sent in every request, as before dax v0.0.35, and
+// offered servers are connected when the session opens.
 func New() extension.Extension {
 	return extension.Extension{
 		Name:   Name,
