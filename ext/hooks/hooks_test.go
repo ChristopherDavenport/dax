@@ -17,6 +17,7 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -28,13 +29,14 @@ type fakeEnv struct {
 	extension.Env
 	dir  string
 	env  []string
+	ws   workspace.Workspace
 	mu   sync.Mutex
 	logs []string
 }
 
 func (e *fakeEnv) Dir() string                { return e.dir }
 func (e *fakeEnv) HostEnv() []string          { return e.env }
-func (e *fakeEnv) ToolEnv() extension.ToolEnv { return extension.ToolEnv{} }
+func (e *fakeEnv) ToolEnv() extension.ToolEnv { return extension.ToolEnv{Workspace: e.ws} }
 func (e *fakeEnv) Log(format string, args ...any) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -196,6 +198,75 @@ func TestACancelledRunKillsTheHooksProcessGroup(t *testing.T) {
 	if !gone {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 		t.Error("the hook's child outlived the cancelled run")
+	}
+}
+
+// elsewhere is a workspace that is only its descriptor.
+type elsewhere struct {
+	workspace.Workspace
+	d workspace.Descriptor
+}
+
+func (w elsewhere) Root() string                     { return w.d.Root }
+func (w elsewhere) Descriptor() workspace.Descriptor { return w.d }
+
+// Every hook is told the workspace the tools act in, since the paths of a
+// call are that workspace's. Over ssh they are another machine's: a
+// PreToolUse hook still guards the call, and no PostToolUse hook runs,
+// which one line says.
+func TestAHookIsToldTheWorkspaceAndNoneRunsAfterACallOverSSH(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		d     workspace.Descriptor
+		after bool
+	}{
+		{"this machine", workspace.Descriptor{Kind: workspace.KindLocal, Host: "here", Root: "/src/app"}, true},
+		{"a box", workspace.Descriptor{Kind: workspace.KindContainer, Ref: "dax-app-1a2b", Root: "/work"}, true},
+		{"a served workspace", workspace.Descriptor{Kind: workspace.KindRemote, Ref: "https://box.example", Host: "box", Root: "/srv"}, true},
+		{"over ssh", workspace.Descriptor{Kind: workspace.KindLocal, Ref: "ssh://box.example:2222", Host: "box.example", Root: "/srv/app"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newEnv(t)
+			env.ws = elsewhere{d: tc.d}
+			dir := t.TempDir()
+			keep := func(name string) []Matcher {
+				return []Matcher{{Commands: []Command{{Shell: "cat > '" + filepath.Join(dir, name) + "'"}}}}
+			}
+			ext := New(Options{PreToolUse: keep("pre"), PostToolUse: keep("post")})
+			ph, err := ext.PolicyHooks(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := ext.AfterToolCall(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (after != nil) != tc.after {
+				t.Fatalf("a PostToolUse hook runs: %v, want %v", after != nil, tc.after)
+			}
+			info := callInfo("c1", `{"command":"ls"}`)
+			if _, err := ph.Decide(context.Background(), info); err != nil {
+				t.Fatal(err)
+			}
+			ran := []string{"pre"}
+			if after != nil {
+				if _, err := after(context.Background(), agentturn.ToolResultInfo{Call: info.Call, Result: agenttool.Text("done")}); err != nil {
+					t.Fatal(err)
+				}
+				ran = append(ran, "post")
+			}
+			want := fmt.Sprintf(`"cwd":%q,"workspace":{"kind":%q,"host":%q,"ref":%q,"root":%q}`, tc.d.Root, tc.d.Kind, tc.d.Host, tc.d.Ref, tc.d.Root)
+			for _, name := range ran {
+				b, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil || !strings.Contains(string(b), want) {
+					t.Errorf("the %s hook read %s (%v), want %s", name, b, err, want)
+				}
+			}
+			said := env.said()
+			if tc.after != (said == "") || !tc.after && (strings.Contains(said, "\n") || !strings.Contains(said, "PostToolUse hooks do not run over ssh")) {
+				t.Errorf("the user was told %q", said)
+			}
+		})
 	}
 }
 

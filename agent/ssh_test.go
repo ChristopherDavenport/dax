@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -413,6 +414,46 @@ func TestTheServersARemoteDeclaresAreNotStarted(t *testing.T) {
 	}
 	if len(said) != 1 || !strings.Contains(said[0], "(other, planted)") {
 		t.Errorf("warned %q, want one line naming other and planted", said)
+	}
+}
+
+// The hooks are built knowing where the tools act: over ssh a PreToolUse
+// hook runs here and is told the workspace, and a PostToolUse hook, which
+// would act on this machine's files, does not run.
+func TestHooksOverSSH(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	fakeSSH(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "a"), "a")
+	out := t.TempDir()
+	pre, post := filepath.Join(out, "pre"), filepath.Join(out, "post")
+	ex := dialFake(t, "ssh://box"+dir, ExecutorOptions{})
+	o := options(t, &scripted{calls: [][2]string{{"ls", `{}`}}})
+	o = sshOptions(t, o, ex)
+	o = withHooks(o, "ls", hookScript(t, "cat > '"+pre+"'\n"), hookScript(t, "cat > '"+post+"'\n"))
+	var said []string
+	o.Log = func(format string, args ...any) { said = append(said, fmt.Sprintf(format, args...)) }
+	s, err := New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := promptOn(ctx, s, "go", nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(pre)
+	if err != nil || !strings.Contains(string(got), `"ref":"ssh://box"`) {
+		t.Errorf("the PreToolUse hook read %s, %v", got, err)
+	}
+	if _, err := os.Stat(post); err == nil {
+		t.Error("a PostToolUse hook ran over ssh")
+	}
+	if n := strings.Count(strings.Join(said, "\n"), "PostToolUse hooks do not run over ssh"); n != 1 {
+		t.Errorf("said %d times in %q, want once", n, said)
 	}
 }
 
