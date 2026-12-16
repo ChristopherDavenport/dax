@@ -183,6 +183,27 @@ func TestTheWorkspaceOverSSHOnTheCommandLine(t *testing.T) {
 	}
 }
 
+// An editor's files are on this machine, so --front acp is refused over
+// ssh, whether the flag or your file names the workspace, before ssh runs.
+func TestACPIsRefusedOverSSH(t *testing.T) {
+	h := home(t)
+	t.Chdir(t.TempDir())
+	fake := fakeSSH(t)
+	url := "ssh://box" + t.TempDir()
+	cfg := filepath.Join(h, "ssh.json")
+	write(t, cfg, `{"workspace":{"url":"`+url+`"}}`)
+	for _, over := range [][]string{{"--workspace", url}, {"--config", cfg}} {
+		args := append([]string{"--provider", "openresponses", "--base-url", "http://127.0.0.1:1/v1", "--model", "m", "--sessions", t.TempDir(), "--front", "acp"}, over...)
+		err := run(context.Background(), args, program{name: "dax", version: "test"})
+		if err == nil || !strings.Contains(err.Error(), "--front acp does not go with a workspace over ssh") || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%v: %v", over, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(fake, "calls")); err == nil {
+		t.Error("ssh ran for a front that is refused")
+	}
+}
+
 // The banner of a run over ssh names the host, with its port, and the
 // directory.
 func TestTheSSHBanner(t *testing.T) {

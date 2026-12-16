@@ -329,6 +329,12 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if err != nil {
 		return err
 	}
+	// An editor names directories and files of this machine, and starts
+	// its MCP servers where the tools act: over ssh that is another one.
+	// Refused before anything is dialed or started.
+	if w := settings.Workspace; fr.front == "acp" && w != nil && w.SSH != nil {
+		return errors.New("--front acp does not go with a workspace over ssh: an editor's files are on this machine")
+	}
 	// A served workspace's token leaves the environment before anything
 	// here starts a process, the key command first among them.
 	var wsToken string
