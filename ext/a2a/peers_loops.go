@@ -25,6 +25,7 @@ import (
 	"sync"
 
 	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/session"
@@ -97,6 +98,13 @@ func (h *hub) main() *peerSet {
 // of is the set of the loop a call on ctx is made in.
 func (h *hub) of(ctx context.Context) *peerSet {
 	key := extension.OwnerFrom(ctx)
+	if who, ok := h.env.Caller(ctx); ok && key == "" {
+		// An A2A caller's conversation has a set of its own, apart from the
+		// person's. Its peers' runs carry who the caller is
+		// (Env.CarryCaller), so every check that reads the caller sees
+		// them as the caller's.
+		key = callerKey(who)
+	}
 	h.setsMu.Lock()
 	defer h.setsMu.Unlock()
 	if key == "" {
@@ -135,6 +143,11 @@ func (h *hub) setLocked(key string, rec *session.Recorder, sid string) *peerSet 
 	}
 	c.loopCtx, c.loopEnd = context.WithCancel(parent)
 	for _, r := range h.remotes {
+		if strings.HasPrefix(key, callerPrefix) {
+			// A caller's peers are created ones: the person's configured
+			// peers are the person's.
+			break
+		}
 		if r.err != nil {
 			c.absent(r.r, r.err)
 		} else {
@@ -248,23 +261,6 @@ func (h *hub) resumeCall(ctx context.Context, started agenttool.Background) (age
 	return h.of(ctx).resume(ctx, started)
 }
 
-// valuesOf is ctx, whose values, where it has none of a key, are from's:
-// the request a created peer's run is served on carries nothing of the
-// call that started it, and the conversation a nested peer's child
-// session is a child of is the creating peer's, which only the call's
-// context names (its run).
-type valuesOf struct {
-	context.Context
-	from context.Context
-}
-
-func (v valuesOf) Value(key any) any {
-	if x := v.Context.Value(key); x != nil {
-		return x
-	}
-	return v.from.Value(key)
-}
-
 // startedBy notes the context of the call that sends to the
 // conversation label, without its cancellation, for the run the message
 // starts (originOf) and for the questions the peer's calls put up
@@ -282,16 +278,33 @@ func (p *peer) startedBy(ctx context.Context, label string) {
 	p.c.originMu.Unlock()
 }
 
-// originOf is req with the values of the call that last sent to the
-// conversation contextID, if the peer is a nested loop's.
+// originOf is req naming the conversation that last sent to the
+// conversation contextID, if the peer is a nested loop's: the session a
+// nested peer's session is a child of, and whose grants its own are
+// linked to, is the creating peer's, which only the call's context names.
+// It carries that conversation's recorder, run, session and grant scope
+// and nothing else of the call: not its elicitor, its tasks, its
+// transcript or the call itself, which a run of the main agent's peers
+// has none of either.
 func (p *peer) originOf(req context.Context, contextID string) context.Context {
 	if p.c.key == "" {
 		return req
 	}
-	if o := p.c.originCtx(p.c.ownerOf(contextID)); o != nil {
-		return valuesOf{Context: req, from: o}
+	o := p.c.originCtx(p.c.ownerOf(contextID))
+	if o == nil {
+		return req
 	}
-	return req
+	out := agentkit.ContextWithRecorder(req, agentkit.RecorderFromContext(o))
+	if id := agentturn.RunIDFromContext(o); id != "" {
+		out = agentturn.ContextWithRunID(out, id)
+	}
+	if id := session.SessionIDFromContext(o); id != "" {
+		out = session.ContextWithSessionID(out, id)
+	}
+	if kit := p.c.env.Kit(); kit != nil {
+		out = agentpolicy.ContextWithGrantScope(out, kit.GrantScope(o))
+	}
+	return out
 }
 
 // originCtx is the context of the call that last sent to the
@@ -325,4 +338,15 @@ func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.An
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 	return elicit(octx, q)
+}
+
+// callerPrefix starts the key of a loop that is an A2A caller's
+// conversation, or a peer's under one.
+const callerPrefix = "caller:"
+
+// callerKey is the key of the caller's conversation who names (the
+// caller and its session, extension.Env.Caller). It holds no "/", which
+// joins the owners below it.
+func callerKey(who string) string {
+	return callerPrefix + strings.ReplaceAll(who, "/", "_")
 }

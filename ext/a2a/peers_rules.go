@@ -109,16 +109,6 @@ func checkDefinition(a createArgs) error {
 	return nil
 }
 
-// allowed refuses tool in a run that may not create peers or converse
-// with them: an A2A caller's conversation. A peer's own run is a loop of
-// its own, with the peers it created (peers_loops.go).
-func (c *peerSet) allowed(ctx context.Context, tool string) error {
-	if _, caller := c.env.Caller(ctx); caller {
-		return fmt.Errorf("%s is refused to an A2A caller's conversation: peers are the session's own conversations' to create and converse with", tool)
-	}
-	return nil
-}
-
 // created counts the created peers, built or not. The caller holds c.mu.
 func (c *peerSet) created() int {
 	n := len(c.defs)

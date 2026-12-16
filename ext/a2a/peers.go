@@ -315,9 +315,6 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if !peerName.MatchString(a.Name) {
 		return agenttool.Result{}, fmt.Errorf("name %q: want lowercase letters, digits and hyphens, a letter first, at most 32", a.Name)
 	}
-	if err := c.allowed(ctx, CreateTool); err != nil {
-		return agenttool.Result{}, err
-	}
 	// A peer's loop is one level below its creator's: past
 	// max_subagent_depth it creates none, as a sub-agent starts none.
 	if err := agents.Deeper(ctx, CreateTool, c.env.SubagentDepth()); err != nil {
@@ -734,9 +731,6 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	// The call's claim read the peer's name from these arguments
 	// (facts): a key it refused is refused again here.
 	if _, err := peerArg(call.Args); err != nil {
-		return agenttool.Result{}, err
-	}
-	if err := c.allowed(ctx, SendTool); err != nil {
 		return agenttool.Result{}, err
 	}
 	a, err := agenttool.Decode[sendArgs](call.Args)

@@ -525,10 +525,18 @@ func (e *sessionEnv) SearchScope(ctx context.Context, q *agentsession.Query) err
 }
 
 func (e *sessionEnv) Caller(ctx context.Context) (string, bool) { return callerOf(ctx) }
-func (e *sessionEnv) Model() openresponses.Streamer             { return e.s.opts.Streamer }
-func (e *sessionEnv) Omit(o agentkit.Omission)                  { e.s.refused = append(e.s.refused, o) }
-func (e *sessionEnv) Log(format string, args ...any)            { e.s.opts.log("%s", logText(format, args...)) }
-func (e *sessionEnv) SystemPrompt(except ...string) string      { return e.s.systemPrompt(except...) }
+
+// CarryCaller implements extension.Env.
+func (e *sessionEnv) CarryCaller(from, to context.Context) context.Context {
+	if who, ok := callerOf(from); ok {
+		return context.WithValue(to, peerKey{}, who)
+	}
+	return to
+}
+func (e *sessionEnv) Model() openresponses.Streamer        { return e.s.opts.Streamer }
+func (e *sessionEnv) Omit(o agentkit.Omission)             { e.s.refused = append(e.s.refused, o) }
+func (e *sessionEnv) Log(format string, args ...any)       { e.s.opts.log("%s", logText(format, args...)) }
+func (e *sessionEnv) SystemPrompt(except ...string) string { return e.s.systemPrompt(except...) }
 
 // Rules implements extension.Env: the user's, the project's and the
 // saved rules the session's options carry.
