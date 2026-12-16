@@ -1,33 +1,10 @@
 package agent
 
 import (
-	"strings"
 	"testing"
 
 	workspace "github.com/ChristopherDavenport/agentworkspace"
-	"github.com/ChristopherDavenport/dax/internal/config"
 )
-
-// A unit whose strings name a sandboxed runtime its place does not map (a
-// sysbox runtime, with no isolation in the place) asks as without it, and
-// the session says so once.
-func TestBoxConfineWarnsOnceForAnUnmappedRuntime(t *testing.T) {
-	box := editFiles(strings.Replace(filesHead, `"runtime":"runsc"`, `"runtime":"sysbox-runc"`, 1))
-	box = strings.Replace(box,
-		`"place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/project"`,
-		`"place":{"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/project"`, 1)
-	var got syncBuffer
-	restore := CaptureWarnings(&got)
-	s := confineSession(t, box, config.ConfineUnits, nil)
-	restore()
-	if v := would(t, s, "", "mcp__files__read_file", `{}`); v != ask {
-		t.Errorf("files is %v, want ask as without box.confine", v)
-	}
-	const warning = "dax: box.confine: unit files runs under sysbox-runc, which its place statement does not name as runsc or kata, so its tools ask as without it\n"
-	if n := strings.Count(got.String(), warning); n != 1 {
-		t.Errorf("warned %d times, want once: %q", n, got.String())
-	}
-}
 
 // A tmp mount keeps a unit contained only apart from the project and the
 // read-write mounts: not "/", not the project's path, under it or above it,
@@ -53,7 +30,7 @@ func TestContainedTmpMounts(t *testing.T) {
 		{"above a read-write mount", []workspace.Mount{{Path: "/var/lib/dax", Access: workspace.AccessRW, Role: workspace.RoleState}, tmp("/var")}, false},
 		{"no project, apart", []workspace.Mount{state, tmp("/scratch")}, true},
 	} {
-		e := boxEnvelope{Files: "project ro, state rw", Place: &workspace.Place{Files: &workspace.Files{Source: workspace.SourceMade, Mounts: tc.mounts}}}
+		e := boxEnvelope{Place: &workspace.Place{Files: &workspace.Files{Source: workspace.SourceMade, Mounts: tc.mounts}}}
 		if got := e.contained(); got != tc.want {
 			t.Errorf("%s: contained = %v, want %v", tc.name, got, tc.want)
 		}

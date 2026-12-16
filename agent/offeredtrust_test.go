@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
@@ -317,15 +316,15 @@ func TestAServedListIsTrustedOnce(t *testing.T) {
 	}
 }
 
-// A box host's units need no trust when the session was told to use it;
-// an executor that says it is one, but was not, offers a list like any
-// other.
-func TestOnlyAConfiguredBoxHostsUnitsNeedNoTrust(t *testing.T) {
-	for _, configured := range []bool{true, false} {
+// The units of the box place this program serves need no trust; the servers
+// of an executor that is not it, the same ones over the same statements, need
+// it like any other's.
+func TestOnlyTheInProcessPlacesUnitsNeedNoTrust(t *testing.T) {
+	for _, inProcess := range []bool{true, false} {
 		var warned syncBuffer
 		restore := CaptureWarnings(&warned)
-		o := confineOptions(t, confineBoxJSON, "", nil, nil)
-		o.Executor.boxHost = configured
+		o := confineOptions(t, confineBoxJSON, "", nil)
+		o.Executor.trustPlace = inProcess
 		s, err := New(t.Context(), o)
 		if err != nil {
 			restore()
@@ -334,31 +333,9 @@ func TestOnlyAConfiguredBoxHostsUnitsNeedNoTrust(t *testing.T) {
 		got := slices.Contains(toolNames(s), "mcp__files__ping")
 		s.Close()
 		restore()
-		if got != configured || strings.Contains(warned.String(), "not starting the MCP servers") == configured {
-			t.Errorf("a configured box host %v: the unit's tools %v, said %q", configured, got, warned.String())
+		if got != inProcess || strings.Contains(warned.String(), "not starting the MCP servers") == inProcess {
+			t.Errorf("the place this program serves %v: the unit's tools %v, said %q", inProcess, got, warned.String())
 		}
-	}
-}
-
-// DialExecutor's command is a box host when it was asked for a box; no
-// other dialer's peer is one.
-func TestWhichExecutorIsABoxHost(t *testing.T) {
-	t.Setenv(executorRoot, t.TempDir())
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
-	for _, box := range []string{"", `{}`} {
-		o := ExecutorOptions{Name: "dax", Version: "test"}
-		if box != "" {
-			o.Box = []byte(box)
-		}
-		ex, err := DialExecutor(ctx, []string{os.Args[0]}, o)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if ex.boxHost != (box != "") {
-			t.Errorf("asked for %q: a box host %v", box, ex.boxHost)
-		}
-		ex.Close()
 	}
 }
 
@@ -584,27 +561,6 @@ func TestTwoEntriesOfOneKey(t *testing.T) {
 	}
 	if kept, err := readTrust(file); err != nil || len(kept.Offered) != 1 || kept.Offered[0] != entry("j") {
 		t.Errorf("the trust file: %+v, %v", kept, err)
-	}
-}
-
-// A server a box host offers that is none of its units needs trust, as any
-// other workspace's does.
-func TestABoxHostsOtherServersNeedTrust(t *testing.T) {
-	var warned syncBuffer
-	defer CaptureWarnings(&warned)()
-	offer := append(boxUnits(json.RawMessage(confineBoxJSON)), "extra")
-	o := confineOptions(t, confineBoxJSON, "", nil, offer)
-	s, err := New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	names := toolNames(s)
-	if !slices.Contains(names, "mcp__files__ping") || slices.Contains(names, "mcp__extra__ping") {
-		t.Errorf("tools %v", names)
-	}
-	if said := warned.String(); !strings.Contains(said, "offers (extra), since you have not trusted this list") {
-		t.Errorf("said %q", said)
 	}
 }
 
