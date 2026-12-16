@@ -109,9 +109,6 @@ func TestHostConfigCheck(t *testing.T) {
 	}
 }
 
-// brief is a Settings without its declaration's hash, to compare.
-func brief(s Settings) Settings { s.Decl = ""; return s }
-
 func TestHostConfigResolve(t *testing.T) {
 	h := HostConfig{
 		Runtime:        "runsc",
@@ -183,18 +180,11 @@ func TestHostConfigResolve(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(brief(got.Workspace), tc.want) {
+			if !reflect.DeepEqual(got.Workspace, tc.want) {
 				t.Fatalf("Resolve's workspace = %+v, want %+v", got.Workspace, tc.want)
 			}
-			var units []Settings
-			for _, u := range got.Units {
-				if u.Decl == "" {
-					t.Errorf("unit %s has no declaration's hash", u.Unit)
-				}
-				units = append(units, brief(u))
-			}
-			if !reflect.DeepEqual(units, tc.units) {
-				t.Fatalf("Resolve's units = %+v, want %+v", units, tc.units)
+			if !reflect.DeepEqual(got.Units, tc.units) {
+				t.Fatalf("Resolve's units = %+v, want %+v", got.Units, tc.units)
 			}
 		})
 	}
@@ -203,34 +193,8 @@ func TestHostConfigResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Settings{Profile: DefaultProfile, Unit: DefaultUnit, Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Files: Files{Project: FilesRW}, Rules: Rules{Internet: InternetOff}}); !reflect.DeepEqual(brief(got.Workspace), want) || len(got.Units) != 0 {
+	if want := (Settings{Profile: DefaultProfile, Unit: DefaultUnit, Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Files: Files{Project: FilesRW}, Rules: Rules{Internet: InternetOff}}); !reflect.DeepEqual(got.Workspace, want) || len(got.Units) != 0 {
 		t.Fatalf("built-in = %+v, want %+v and no units", got, want)
-	}
-}
-
-// The declaration's hash moves with what a container is made from, its
-// secrets by reference, and not with its internet, which a session
-// changes without making the container again.
-func TestSettingsDecl(t *testing.T) {
-	base := Unit{Image: "node:24", Command: []string{"s"}, Secrets: map[string]string{"T": "env:T"}}
-	h := HostConfig{}
-	decl := func(u Unit) string { return h.filled("s", u).Decl }
-	same := decl(base)
-	internet := base
-	internet.Allow = []string{"a.test"}
-	if decl(internet) != same {
-		t.Error("the internet moved the declaration's hash")
-	}
-	for name, u := range map[string]Unit{
-		"image":   {Image: "node:22", Command: base.Command, Secrets: base.Secrets},
-		"command": {Image: base.Image, Command: []string{"other"}, Secrets: base.Secrets},
-		"secret":  {Image: base.Image, Command: base.Command, Secrets: map[string]string{"T": "file:/t"}},
-		"files":   {Image: base.Image, Command: base.Command, Secrets: base.Secrets, Files: &Files{Project: FilesRO}},
-		"memory":  {Image: base.Image, Command: base.Command, Secrets: base.Secrets, Memory: "2g"},
-	} {
-		if decl(u) == same {
-			t.Errorf("a changed %s left the declaration's hash", name)
-		}
 	}
 }
 

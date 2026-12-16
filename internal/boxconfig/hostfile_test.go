@@ -66,10 +66,6 @@ func TestAHostConfigsFile(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), path) {
 				t.Errorf("LoadHostConfig = %v, want one naming %q and the path", err, tc.err)
 			}
-			// A command that only looks still reads it.
-			if h, err := ReadHostConfig(path, true); err != nil || len(h.Units) != 2 {
-				t.Errorf("ReadHostConfig = %d units, %v", len(h.Units), err)
-			}
 		})
 	}
 

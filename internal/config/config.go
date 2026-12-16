@@ -25,7 +25,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -677,18 +676,13 @@ type BoxCheckout struct {
 // BoxLocal is a box host on this machine.
 const BoxLocal = "local"
 
-// BoxSettings is the box a session runs its tools in: where its box
-// host is, how to start it, and what the session asks of it.
+// BoxSettings is the box a session runs its tools in: what the session
+// asks of the box host config, and how its place is made.
 type BoxSettings struct {
-	// Host is BoxLocal or the ssh URL.
-	Host string
-	// SSH is Host parsed, nil when local.
-	SSH *SSHTarget
-	// Request is what the session asks of the box host.
+	// Request is what the session asks of the box host config.
 	Request boxconfig.Request
-	// HostConfig, Project, RemoteDax and SSHArgs are Box's.
-	HostConfig, Project, RemoteDax string
-	SSHArgs                        []string
+	// HostConfig is Box's.
+	HostConfig string
 	// Confine is Box's, ConfineOff when it says nothing.
 	Confine string
 	// Mode and Lifetime are Box's, BoxModeClone and BoxLifetimeSession
@@ -698,9 +692,6 @@ type BoxSettings struct {
 	// once that it does nothing.
 	GuardIgnored bool
 }
-
-// SSHTarget is an ssh box host.
-type SSHTarget struct{ User, Host, Port string }
 
 // sshBoxGone refuses the box host over ssh, which is gone: the message
 // names the --workspace URL that runs the tools on host's machine
@@ -716,43 +707,6 @@ func sshBoxGone(field, host string) error {
 		}
 	}
 	return fmt.Errorf("%s: docker over ssh is gone: use --workspace ssh://%s/path, which runs the tools on that machine", field, at)
-}
-
-// ParseBoxHost is host as Box.Host takes it: BoxLocal, or an ssh URL
-// with a user and a port at most. A host or a user ssh would read as
-// an option (one starting with -) is refused. An ssh box host is no
-// longer a setting (Box's check refuses it); this reads one for what is
-// left of the code under it.
-func ParseBoxHost(field, host string) (*SSHTarget, error) {
-	if host == "" || host == BoxLocal {
-		return nil, nil
-	}
-	u, err := url.Parse(host)
-	if err != nil || u.Scheme != "ssh" || u.Opaque != "" {
-		return nil, fmt.Errorf("%s %q: want local or ssh://[user@]host[:port]", field, host)
-	}
-	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("%s %q: an ssh host takes no path, query or fragment; give the project's path as box.project", field, host)
-	}
-	t := &SSHTarget{Host: u.Hostname(), Port: u.Port()}
-	if u.User != nil {
-		if _, ok := u.User.Password(); ok {
-			return nil, fmt.Errorf("%s %q: a password; ssh's keys or agent sign in", field, host)
-		}
-		t.User = u.User.Username()
-		if !sshWord.MatchString(t.User) {
-			return nil, fmt.Errorf("%s %q: user %q", field, host, t.User)
-		}
-	}
-	if !sshHost.MatchString(t.Host) {
-		return nil, fmt.Errorf("%s %q: want a host name or address", field, host)
-	}
-	if t.Port != "" {
-		if n, err := strconv.Atoi(t.Port); err != nil || n < 1 || n > 65535 {
-			return nil, fmt.Errorf("%s %q: port %q", field, host, t.Port)
-		}
-	}
-	return t, nil
 }
 
 var (
@@ -2181,13 +2135,7 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 		}
 		return nil, err
 	}
-	s := &BoxSettings{Host: BoxLocal, HostConfig: b.HostConfig, Project: b.Project, RemoteDax: b.RemoteDax, SSHArgs: b.SSH}
-	if s.SSH, err = ParseBoxHost("box.host", b.Host); err != nil {
-		return nil, err
-	}
-	if s.SSH != nil {
-		s.Host = b.Host
-	}
+	s := &BoxSettings{HostConfig: b.HostConfig}
 	s.Request = boxconfig.Request{Profile: b.Profile, MCP: b.MCP}
 	s.Confine = b.Confine
 	if s.Confine == "" {

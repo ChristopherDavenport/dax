@@ -156,17 +156,14 @@ type Unit struct {
 // bounds an MCP server's.
 const MaxDescriptionBytes = 1024
 
-// Files is what a unit mounts: the project at its own path, read-only
-// or read-write, and a state directory the box host keeps for the unit
-// at StatePath. Zero is none. In the config it is "none" or an object.
+// Files is what a unit's "files" asks to mount: the project, read-only or
+// read-write, and a state directory. Zero is none. In the config it is
+// "none" or an object. A unit beside a place mounts nothing, so any other
+// value is refused where the unit would run.
 type Files struct {
 	Project string `json:"project,omitempty"`
 	State   string `json:"state,omitempty"`
 }
-
-// StatePath is where a unit's state directory is mounted, and the
-// value of DAX_UNIT_STATE in it.
-const StatePath = "/state"
 
 // UnmarshalJSON takes "none" or {"project", "state"}, nothing else.
 func (f *Files) UnmarshalJSON(b []byte) error {
@@ -236,20 +233,12 @@ type Profile struct {
 	MCP       []string `json:"mcp,omitempty"`
 }
 
-// Request is what a session asks of the box host, under the
-// executor's capability: a profile, which of its MCP units, and
-// tightenings of its workspace unit.
+// Request is what a session asks of the box host config: a profile,
+// which of its MCP units, and tightenings of its workspace unit.
 type Request struct {
-	Profile string   `json:"profile,omitempty"`
-	MCP     []string `json:"mcp,omitempty"`
-	Tighten Tighten  `json:"tighten,omitzero"`
-	// Guard asks for the workspace's git guard: the repository's .git
-	// read-only in the box, and what git on this machine trusts in it.
-	// nil is on: a client that sends no guard is older than the guard, and
-	// the guard is the default. The session's config and dax box up set it
-	// explicitly. The answer's workspace envelope says whether it is in
-	// place.
-	Guard *bool `json:"guard,omitempty"`
+	Profile string
+	MCP     []string
+	Tighten Tighten
 }
 
 // Tighten narrows a profile's workspace unit: smaller limits, less
@@ -262,7 +251,7 @@ type Tighten struct {
 	Allow    []string `json:"allow,omitempty"`
 }
 
-// Settings are a unit as the box host makes it: resolved and, for the
+// Settings are a unit as a session runs it: resolved and, for the
 // workspace, tightened, every field set.
 type Settings struct {
 	// Profile is the profile it was resolved from; Unit its name.
@@ -278,23 +267,16 @@ type Settings struct {
 	Rules           Rules
 	Secrets         map[string]string
 	Command         []string
-	// Description is the unit's, for the session's listing; not part
-	// of the declaration, since the container does not depend on it.
+	// Description is the unit's, for the session's listing.
 	Description string
-	// Decl is a hash of the unit's declaration, so a container made from
-	// another is refused.
-	Decl string
 }
 
-// Resolved is a session's box as the box host makes it: the workspace
-// unit, and the session's MCP units in the profile's order.
+// Resolved is a session's box: the workspace unit, and the session's MCP
+// units in the profile's order.
 type Resolved struct {
 	Profile   string
 	Workspace Settings
 	Units     []Settings
-	// Guard is the request's: the workspace box is made with its git
-	// guard.
-	Guard bool
 }
 
 // LoadHostConfig reads the box host config at path. A file that is not
@@ -304,16 +286,6 @@ type Resolved struct {
 // root can change, links followed. CheckOutside is the rest of what a config's
 // file needs before a box is made from it.
 func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
-	return readHostConfig(path, explicit, true)
-}
-
-// ReadHostConfig is LoadHostConfig without the check of who can change the
-// file: for a command that only looks, and makes, starts and attaches no box.
-func ReadHostConfig(path string, explicit bool) (HostConfig, error) {
-	return readHostConfig(path, explicit, false)
-}
-
-func readHostConfig(path string, explicit, trust bool) (HostConfig, error) {
 	f, through, links, err := openFollowing(path)
 	if errors.Is(err, fs.ErrNotExist) && !explicit {
 		return HostConfig{}, nil
@@ -330,7 +302,7 @@ func readHostConfig(path string, explicit, trust bool) (HostConfig, error) {
 	if err != nil {
 		return HostConfig{}, err
 	}
-	if trust && h.hasSecrets() {
+	if h.hasSecrets() {
 		if err := checkTrust(f, links, os.Geteuid()); err != nil {
 			return HostConfig{}, fmt.Errorf("box host config %s: it declares a secret, so it must be a regular file that you or root own and that no group or other can write, named directly or by links of yours or root's: %w", path, err)
 		}
@@ -339,7 +311,7 @@ func readHostConfig(path string, explicit, trust bool) (HostConfig, error) {
 	return h, nil
 }
 
-// decodeHostConfig is readHostConfig's reading of b, the content of path.
+// decodeHostConfig is LoadHostConfig's reading of b, the content of path.
 func decodeHostConfig(path string, b []byte) (HostConfig, error) {
 	var h HostConfig
 	d := json.NewDecoder(bytes.NewReader(b))
@@ -451,18 +423,6 @@ func (h HostConfig) filled(name string, u Unit) Settings {
 	}
 	s.Command = slices.Clone(u.Command)
 	s.Description = u.Description
-	// The declaration, defaults in, without the internet, which a session
-	// changes without making the container again; secrets by reference.
-	decl, _ := json.Marshal(struct {
-		Kind, Image, Runtime, Memory string
-		CPUs                         float64
-		Pids                         int64
-		Files                        Files
-		Secrets                      map[string]string
-		Command                      []string
-	}{s.Kind, s.Image, s.Runtime, s.Memory, s.CPUs, s.Pids, s.Files, s.Secrets, s.Command})
-	sum := sha256.Sum256(decl)
-	s.Decl = hex.EncodeToString(sum[:])[:16]
 	return s
 }
 
@@ -786,7 +746,7 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 		return Resolved{}, err
 	}
 	s.Rules = rules
-	out := Resolved{Profile: name, Workspace: s, Guard: r.Guard == nil || *r.Guard}
+	out := Resolved{Profile: name, Workspace: s}
 	want := p.MCP
 	if len(r.MCP) > 0 {
 		for _, m := range r.MCP {

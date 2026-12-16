@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -20,18 +19,15 @@ type Runner interface {
 	Docker(ctx context.Context, args ...string) ([]byte, error)
 }
 
-// Call is a docker command with more than arguments: variables for
-// docker's own environment, beside this process's, which its arguments
-// name without their values (a unit's secrets, `-e NAME`), and its
-// standard input (a Dockerfile).
+// Call is a docker command with more than arguments: its standard input
+// (a Dockerfile).
 type Call struct {
 	Args  []string
-	Env   []string
 	Stdin []byte
 }
 
-// CallRunner is a Runner that also runs a Call. CLI is one; a unit with
-// secrets or a build needs one.
+// CallRunner is a Runner that also runs a Call. CLI is one; a build needs
+// one.
 type CallRunner interface {
 	Runner
 	DockerCall(ctx context.Context, c Call) ([]byte, error)
@@ -45,14 +41,10 @@ func (c CLI) Docker(ctx context.Context, args ...string) ([]byte, error) {
 	return c.DockerCall(ctx, Call{Args: args})
 }
 
-// DockerCall runs docker with c's environment and input. What docker
-// says on standard error is the error's, and never a value from Env:
-// docker does not print a variable `-e NAME` takes from its own.
+// DockerCall runs docker with c's input. What docker says on standard
+// error is the error's.
 func (CLI) DockerCall(ctx context.Context, c Call) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "docker", c.Args...)
-	if len(c.Env) > 0 {
-		cmd.Env = append(os.Environ(), c.Env...)
-	}
 	if c.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}

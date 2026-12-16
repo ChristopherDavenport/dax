@@ -1229,15 +1229,15 @@ func TestExecutorOfIsResolves(t *testing.T) {
 
 func TestBoxPrecedence(t *testing.T) {
 	// box.guard true is ignored and false is refused.
-	local := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
-	guardSet := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, GuardIgnored: true}
+	local := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
+	guardSet := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, GuardIgnored: true}
 	user := parse(t, `{"box":{"profile":"go","tighten":{"memory":"2g","allow":["proxy.golang.org"]}}}`, false)
 	rwPersistent := parse(t, `{"box":{"mode":"rw","lifetime":"persistent"}}`, false)
-	fromMode := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeRW, Lifetime: BoxLifetimePersistent}
+	fromMode := BoxSettings{Confine: ConfineOff, Mode: BoxModeRW, Lifetime: BoxLifetimePersistent}
 	empty := parse(t, `{"box":{}}`, false)
 	executor := parse(t, `{"executor":{"command":"ssh host dax execute"}}`, false)
 	envOnly := parse(t, `{"box":{},"executor":{"pass_env":["SSH_AUTH_SOCK"]}}`, false)
-	fromFile := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Profile: "go", Tighten: boxconfig.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
+	fromFile := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Profile: "go", Tighten: boxconfig.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
 	flagProfile := fromFile
 	flagProfile.Request.Profile = "big"
 	flagOn := fromFile
@@ -1245,9 +1245,9 @@ func TestBoxPrecedence(t *testing.T) {
 	flagAllow := fromFile
 	flagAllow.Request.Tighten = boxconfig.Tighten{Memory: "2g", Internet: "allow", Allow: []string{"proxy.golang.org"}}
 	confined := parse(t, `{"box":{"confine":"units"}}`, false)
-	fromConfined := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
-	flagConfine := BoxSettings{Host: BoxLocal, Confine: ConfineWorkspace, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
-	flagConfineOff := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
+	fromConfined := BoxSettings{Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
+	flagConfine := BoxSettings{Confine: ConfineWorkspace, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
+	flagConfineOff := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
 	guardOff := parse(t, `{"box":{}}`, false)
 	guardOff.Box.Guard = ptr(false)
 	guardOn := parse(t, `{"box":{"guard":true}}`, false)
@@ -2136,7 +2136,7 @@ func TestTheConfigThatReachesAPersistentPlace(t *testing.T) {
 	for _, mode := range []string{"clone", "rw"} {
 		user := parse(t, `{"box":{"lifetime":"persistent","mode":"`+mode+`"}}`, false)
 		bs, err := BoxOf(user, Flags{Box: ptr(true)})
-		if err != nil || bs.Lifetime != BoxLifetimePersistent || bs.Mode != mode || bs.Host != BoxLocal {
+		if err != nil || bs.Lifetime != BoxLifetimePersistent || bs.Mode != mode {
 			t.Errorf("mode %s: %+v, %v", mode, bs, err)
 		}
 	}

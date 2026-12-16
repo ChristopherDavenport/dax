@@ -6,7 +6,6 @@ package dax
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +23,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
-	wsplace "github.com/ChristopherDavenport/workspace-mcp/place"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
 	"github.com/ChristopherDavenport/dax/agent"
@@ -42,7 +40,6 @@ var executeKinds = []string{workspace.KindLocal, workspace.KindContainer, worksp
 // executeFlags are dax execute's.
 type executeFlags struct {
 	root, passEnv, kind, ref, host, project, instance, listen string
-	placeJSON                                                 string
 	maxRead                                                   int64
 	insecure, observe                                         bool
 }
@@ -59,7 +56,6 @@ func (f *executeFlags) defs() []flagDef {
 		flagOf(&f.instance, "instance", "", "the file system's instance as the session records it (workspace.instance): a container's ID, set when a restart gives a new file system; default none"),
 		flagOf(&f.listen, "listen", "", "serve over HTTP at this address (127.0.0.1:7777) instead of on standard input and output; a loopback address unless --insecure-no-auth"),
 		flagOf(&f.insecure, "insecure-no-auth", false, "with --listen, take an address that is not loopback: nothing authenticates a client, so anyone who can reach it can run commands here"),
-		flagOf(&f.placeJSON, "place-json", "", "the made part of the place statement, as JSON (agentworkspace's Place with only made members and items): the box host's word on what the place is, served as workspace:///place; checked, and a refused one exits 2; default none"),
 		flagOf(&f.observe, "observe", false, "serve the place's observed members too: the ecosystems the project declares and the toolchains on the place's path, found in the workspace"),
 	}
 }
@@ -76,11 +72,10 @@ func newExecuteCmd(p program) *cobra.Command {
 		Long: "Serves the tools over MCP on standard input and output, or over HTTP with --listen, " +
 			"for a session started with its executor here; reads no config file.\n\n" +
 			"Kept for `executor` configs until `workspace-mcp serve` has HTTP.",
-		Args:    argsAtMost(0),
-		PreRunE: executeRelations.preRun,
-		RunE:    func(cmd *cobra.Command, _ []string) error { return runExecute(cmd.Context(), f, p) },
-		// A box's dax runs it with the words the box host's dax gives.
-		Annotations: map[string]string{olderCaller: "an --executor command line takes --flags now, and a box host that sends -flags is an older dax: start the session with this one, whose box host makes the box again with it"},
+		Args:        argsAtMost(0),
+		PreRunE:     executeRelations.preRun,
+		RunE:        func(cmd *cobra.Command, _ []string) error { return runExecute(cmd.Context(), f, p) },
+		Annotations: map[string]string{olderCaller: "an --executor command line takes --flags now"},
 	}
 	defineFlags(cmd.Flags(), f.defs())
 	return cmd
@@ -124,10 +119,6 @@ func runExecute(ctx context.Context, f *executeFlags, p program) error {
 	}
 	if f.maxRead < 0 {
 		return errors.New("execute: --max-read-bytes: want a positive number of bytes")
-	}
-	made, err := executePlace(f.placeJSON)
-	if err != nil {
-		return &statusError{status: 2, err: err}
 	}
 	pass, err := splitPassEnv("execute", f.passEnv)
 	if err != nil {
@@ -182,7 +173,6 @@ func runExecute(ctx context.Context, f *executeFlags, p program) error {
 		Done:         ctx.Done(),
 		MaxReadBytes: f.maxRead,
 		Processes:    true,
-		Place:        made,
 		Observe:      f.observe,
 	}, toolset.Env{Workspace: ws}, sets...)
 	if err != nil {
@@ -202,27 +192,6 @@ func runExecute(ctx context.Context, f *executeFlags, p program) error {
 		return nil
 	}
 	return err
-}
-
-// executePlace is --place-json's made part of the place statement: decoded,
-// validated and checked by workspace-mcp's place.CheckMade, so a statement
-// that names an observed or declared member is refused as the box host's
-// word. The empty string is none.
-func executePlace(data string) (*workspace.Place, error) {
-	if data == "" {
-		return nil, nil
-	}
-	var made workspace.Place
-	if err := json.Unmarshal([]byte(data), &made); err != nil {
-		return nil, fmt.Errorf("execute: --place-json: %w", err)
-	}
-	if err := made.Validate(); err != nil {
-		return nil, fmt.Errorf("execute: --place-json: %w", err)
-	}
-	if err := wsplace.CheckMade(made); err != nil {
-		return nil, fmt.Errorf("execute: --place-json: %w", err)
-	}
-	return &made, nil
 }
 
 // splitPassEnv is a --pass-env list, the variables separated by commas,
