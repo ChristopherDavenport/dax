@@ -44,7 +44,7 @@ const modelField = "model"
 func (o Options) modelDesc(env extension.Env) string {
 	var b strings.Builder
 	if len(o.Models) > 0 {
-		b.WriteString("The model the sub-agent runs, by the name of one of these entries: ")
+		b.WriteString("The model the peer runs, by the name of one of these entries: ")
 		for i, e := range o.sorted() {
 			if i > 0 {
 				b.WriteString("; ")
@@ -60,7 +60,7 @@ func (o Options) modelDesc(env extension.Env) string {
 		}
 		b.WriteString(". ")
 	} else if sub := o.fallback(env); sub != "" {
-		b.WriteString("The model the sub-agent runs: " + sub + " (default), the sub-agent model. ")
+		b.WriteString("The model the peer runs: " + sub + " (default), the sub-agent model. ")
 	}
 	b.WriteString("Or a model id as the provider spells it, which asks the user first")
 	return b.String()

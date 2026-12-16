@@ -108,7 +108,8 @@ type Options struct {
 	// CardTimeout bounds each card's fetch; zero is DefaultCardTimeout.
 	CardTimeout time.Duration
 	// Subagent is dax-agents' options, which a created peer's model is
-	// resolved under.
+	// resolved under. peer_create and the guide to it are offered only
+	// when they name a sub-agent default (agents.Options.HasDefault).
 	Subagent agents.Options
 	// NoCreate is dax's agents setting, off: the session creates no
 	// agent, so peer_create is left out, and it runs none, so a peer an
@@ -202,7 +203,8 @@ const (
 		"- Send more work on the same subject to the peer that has the context: the next revision to a reviewer, a correction to the worker that made the change. " +
 		"For unrelated work create another; an idle peer costs nothing.\n" +
 		"- background: true on " + SendTool + " returns at once and delivers the answer later, as a message that wakes you; use it for work that is not on the path of your next step. " +
-		"When all that is left is its answer, end your turn: that is how you wait. " + taskguide.ListTool + " lists what runs and " + taskguide.CancelTool + " stops one.\n" +
+		"When all that is left is its answer, end your turn: that is how you wait. " + taskguide.ListTool + " lists what runs and " + taskguide.CancelTool + " stops one. " +
+		"A background peer asks the user as a foreground one does; if nobody answers, a call the policy asks about stops it.\n" +
 		"- Work directly when you know the file or symbol, when the change is small, or when you need to see the code to decide.\n" +
 		"- Do not repeat a search you delegated. Before you build on a peer's report, read the lines it depends on.\n" +
 		"- In your reply, pass on what a peer found, since the user sees only the start of its report; do not repeat file contents or command output.\n" +
@@ -231,16 +233,10 @@ func (o Options) guide() string {
 }
 
 // creates reports whether the options offer peer_create: it is not left
-// out (NoCreate) and there is a sub-agent default, the catalogue's
-// Default entry or, with no catalogue, the sub-agent model.
+// out (NoCreate) and there is a sub-agent default. The guide and the tool
+// are both decided by it.
 func (o Options) creates() bool {
-	switch {
-	case o.NoCreate:
-		return false
-	case len(o.Subagent.Models) > 0:
-		return slices.ContainsFunc(o.Subagent.Models, func(e agents.ModelEntry) bool { return e.Default })
-	}
-	return o.Subagent.Model != ""
+	return !o.NoCreate && o.Subagent.HasDefault()
 }
 
 // reportMargin is what a framed report may take past a2atool's
@@ -363,7 +359,7 @@ func New(o Options) extension.Extension {
 		// A rule naming a tool that is gone says so.
 		staleRules(env, names)
 		h := newHub(env, o.Subagent)
-		h.noCreate = o.NoCreate
+		h.noCreate, h.creates = o.NoCreate, o.creates()
 		for i, r := range o.Remotes {
 			if errs[i] != nil {
 				env.Log("[peer %s not offered: %v]", r.Name, errs[i])

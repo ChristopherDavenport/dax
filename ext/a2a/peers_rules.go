@@ -150,8 +150,8 @@ func withModelMatchers(ms map[string]agentpolicy.ToolMatcher) map[string]agentpo
 // One is a configured peer's own tool, which each peer was until
 // v0.0.71: the rule text is the peer's name, or the name with a
 // specifier. The other is the task tool, removed in v0.0.80, and its
-// model claim, task_model, in the user's rules and the project's; a name
-// a configured peer has is the first's.
+// model claim, task_model, in the user's rules, the project's and the
+// ones "yes, always" saved; a name a configured peer has is the first's.
 func staleRules(env extension.Env, names []string) {
 	for _, r := range env.Rules() {
 		where := r.Layer
@@ -164,17 +164,23 @@ func staleRules(env extension.Env, names []string) {
 					r.Effect, r.Text, where, n, PeerCall, n)
 			}
 		}
-		if r.Layer != "user" && r.Layer != "project" {
-			continue
-		}
+		// A saved rule is not one the user wrote: it is told as what
+		// will happen now, not as what to write.
+		saved := r.Layer == "saved"
 		var instead string
 		switch {
 		case namesTool(r.Text, retiredModelCall) && !slices.Contains(names, retiredModelCall):
 			instead = "write " + ModelCall + strings.TrimPrefix(r.Text, retiredModelCall) + " instead"
+			if saved {
+				instead = `it was saved by "yes, always": you are asked again before a peer runs that model`
+			}
 		case namesTool(r.Text, retiredTask) && !slices.Contains(names, retiredTask):
 			instead = "write " + CreateTool + " instead"
 			if r.Effect == "allow" {
 				instead = "nothing is needed in its place, since the peer tools are allowed"
+			}
+			if saved {
+				instead = `it was saved by "yes, always": nothing replaces it, since the peer tools are allowed`
 			}
 		default:
 			continue

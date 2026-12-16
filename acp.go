@@ -726,7 +726,8 @@ func toolKind(name string) string {
 		return "edit"
 	case "bash", "background":
 		return "execute"
-	case "explore", "task":
+	// task and explore are older records'; a peer does what they did.
+	case "explore", "task", "peer_create", "peer_send":
 		return "think"
 	case "exit_plan_mode":
 		return "switch_mode"

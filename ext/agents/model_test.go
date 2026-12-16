@@ -190,7 +190,7 @@ func TestPeerCreateSaysHowModelsAreSpelled(t *testing.T) {
 	if _, err := prompt(context.Background(), s, "go", nil); err != nil {
 		t.Fatal(err)
 	}
-	const want = "The model the sub-agent runs: flash (default), the sub-agent model. Or a model id as the provider spells it, which asks the user first"
+	const want = "The model the peer runs: flash (default), the sub-agent model. Or a model id as the provider spells it, which asks the user first"
 	if got := modelArgDesc(t, model.lastTools(), daxa2a.CreateTool); got != want {
 		t.Errorf("peer_create's model argument says %q, want %q", got, want)
 	}

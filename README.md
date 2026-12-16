@@ -364,9 +364,10 @@ from before v0.0.69, still open, resume and draw.
 
 **A rule written for `task`.** No tool has that name now, so such a
 rule matches nothing. As a session starts, dax logs one line for each
-rule of yours or the project's that names `task` or `task_model`: for
-`task_model(X)` write `peer_model(X)`; a deny or ask of `task` is
-`peer_create` now; an allow of `task` needs nothing in its place. A rule
+rule of yours, the project's or one "yes, always" saved that names
+`task` or `task_model`: for `task_model(X)` write `peer_model(X)`; a
+deny or ask of `task` is `peer_create` now; an allow of `task` needs
+nothing in its place. For a saved one the line says what happens now. A rule
 with a specifier on `task` itself (`task(...)`) still stops the session
 from starting, as it did before.
 
@@ -487,7 +488,10 @@ told to change only the files its work is about.
 `subagent_default`) `peer_create` alone is left out, and `fork` stays.
 Either way a resumed session runs no peer it created earlier:
 `peer_send` to one is refused, saying why, and `peers` lists it as not
-run. Configured peers are sent to as before. `fork` is the `dax-agents`
+run. Configured peers are sent to as before. `peer_create` goes by what
+dax was started with: a sub-agent model that only a resumed session's
+record names lets its recorded peers run, and `/model subagent` change
+it, but offers no `peer_create`. `fork` is the `dax-agents`
 extension's and the peer tools are `dax-a2a`'s. Each ships an allow rule
 for starting one, since what it then does is decided call by call by the
 same policy.
@@ -756,9 +760,11 @@ A conversation may create at most 256 (an A2A caller's at most 16).
 
 - `background: true` on `peer_send` returns the call at once with a
   task id; the peer's answer arrives later as the task's result, a
-  message that wakes the agent. A conversation runs at most 4 at once,
-  and the session at most 16 (the main conversation's and its peers'
-  together; A2A callers' conversations have 16 of their own).
+  message that wakes the agent. Each conversation that sends them has
+  at most 4 running at once, and the session at most 16 (the main
+  conversation's and its peers' together; A2A callers' conversations
+  have 16 of their own). Background forks are counted apart, at most 4
+  at once; before v0.0.80 `task` and `fork` shared those 4.
 - A peer that answers but leaves work running in the background keeps
   its task working, as a served dax does (see
   [Serving peers](#serving-peers-dax-serve---a2a)), and the call

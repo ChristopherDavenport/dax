@@ -140,13 +140,25 @@ func (o Options) now(env extension.Env) (model string, think bool) {
 	return o.fallback(env), think
 }
 
+// HasDefault reports whether o names a sub-agent default: the
+// catalogue's Default entry or, with no catalogue, Model. It is what is
+// known as an extension is made, before there is a session: dax-agents'
+// guide is worded by it, and dax-a2a offers peer_create, and the guide to
+// it, by it. A model the session alone names (extension.Env's
+// SubagentLive) does not count.
+func (o Options) HasDefault() bool {
+	if len(o.Models) > 0 {
+		return slices.ContainsFunc(o.Models, func(e ModelEntry) bool { return e.Default })
+	}
+	return o.Model != ""
+}
+
 // guide is the guide to fork.
 func (o Options) guide() string {
-	if len(o.Models) > 0 && !slices.ContainsFunc(o.Models, func(e ModelEntry) bool { return e.Default }) ||
-		len(o.Models) == 0 && o.Model == "" {
-		return forkWhen + forkBackground
+	if o.HasDefault() {
+		return forkWhen + preferPeer + forkBackground
 	}
-	return forkWhen + preferPeer + forkBackground
+	return forkWhen + forkBackground
 }
 
 // call is cfg for one side unit's call on model, with the effort /think

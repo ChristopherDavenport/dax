@@ -196,8 +196,16 @@ func (s *Session) resume(ctx context.Context, answers ...agentturn.Answer) (*age
 	s.modelBeforeRun()
 	s.actModel(answers)
 	for _, p := range s.ag.State().Pending {
-		if !held(p) && !given[p.Call.CallID] {
+		switch {
+		case given[p.Call.CallID]:
+		case !held(p):
 			answers = append(answers, agentturn.Output(answerOf(p)))
+		case s.noSuchTool(p.Call.Name):
+			// A held call of a tool that is not there waits on nobody
+			// (HeldPermissions): the model is told what it is told of any
+			// unknown tool, in agentturn's words.
+			out := openresponses.NewFunctionCallOutput(p.Call.CallID, fmt.Sprintf("Error: unknown tool %q", p.Call.Name))
+			answers = append(answers, agentturn.Output(out))
 		}
 	}
 	return s.ctl.Resume(ctx, answers...)
@@ -701,18 +709,40 @@ func Refusal(callID, note string, stop bool) agentturn.Answer {
 	return a
 }
 
+// noSuchTool reports whether the session has no tool called name and can
+// say so. It cannot of an MCP tool's name, since a server that did not
+// connect, or has not listed its tools, may have it; nor of a name an
+// extension gives a tool of the kit's, which may be offered only some of
+// the time. Any other name is a tool of the session's only if the kit has
+// it, or a deferred server holds it back.
+func (s *Session) noSuchTool(name string) bool {
+	if strings.HasPrefix(strings.ToLower(name), mcpPrefixLower) {
+		return false
+	}
+	if _, ok := s.owned[name]; ok || s.Kit == nil {
+		return false
+	}
+	if _, ok := s.Kit.LookupTool(name); ok {
+		return false
+	}
+	_, ok := s.heldTool(name)
+	return !ok
+}
+
 // HeldPermissions are the calls a stopped session left held for
 // approval that wait on a person, as PermissionsOf reads them from a
 // run's end: after a restart, each with the question and the part of
 // the call the restored decision is about, and not the calls held only
-// beside another's question, which Resume releases. A call whose
-// decision did not survive is asked about as held when the session
-// stopped.
+// beside another's question, which Resume releases. A call of a tool the
+// session does not have (noSuchTool) is not among them either: there is
+// nothing to approve, and Resume answers it. A call whose decision did
+// not survive is asked about as held when the session stopped.
 func HeldPermissions(c agentturn.Control) []Permission {
 	st := c.State()
 	end := &agentturn.RunEnd{RunID: st.RunID, Reason: agentturn.ReasonInputRequired}
+	has, _ := c.(interface{ noSuchTool(string) bool })
 	for _, p := range st.Pending {
-		if held(p) {
+		if held(p) && (has == nil || !has.noSuchTool(p.Call.Name)) {
 			end.Pending = append(end.Pending, p)
 		}
 	}

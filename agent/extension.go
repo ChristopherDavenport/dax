@@ -560,7 +560,8 @@ func (e *sessionEnv) Log(format string, args ...any)       { e.s.opts.log("%s", 
 func (e *sessionEnv) SystemPrompt(except ...string) string { return e.s.systemPrompt(except...) }
 
 // Rules implements extension.Env: the user's, the project's and the
-// saved rules the session's options carry.
+// saved rules, those of the session's options and those the user kept for
+// this project.
 func (e *sessionEnv) Rules() []extension.Rule {
 	p := e.s.opts.Policy
 	if p == nil {
@@ -580,7 +581,15 @@ func (e *sessionEnv) Rules() []extension.Rule {
 	}
 	layer("user", p.UserPath, p.User)
 	layer("project", p.ProjectPath, p.Project)
-	layer("saved", p.SavedPath, policy.Rules{Allow: p.Saved})
+	// The rules "yes, always" kept are in the grants file, which the
+	// session reads into its policy after the extensions' Kit has run, so
+	// it is read here too. What is wrong with it is said then.
+	path, saved := p.SavedPath, p.Saved
+	if f := e.s.opts.grantsFile(); f != "" {
+		kept, _ := readGrants(f, e.s.ws.Descriptor())
+		path, saved = f, append(slices.Clone(saved), kept...)
+	}
+	layer("saved", path, policy.Rules{Allow: saved})
 	return out
 }
 

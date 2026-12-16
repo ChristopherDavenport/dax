@@ -109,9 +109,9 @@ func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
 		{name: "none", sub: agents.Options{}},
 		{name: "a catalogue with no default", sub: agents.Options{Models: []agents.ModelEntry{{Name: "deep", Model: "scripted", Use: "hard work"}}}},
 		{name: "a sub-agent model", sub: agents.Options{Model: "scripted"}, create: true,
-			desc: "The model the sub-agent runs: scripted (default), the sub-agent model. Or a model id as the provider spells it, which asks the user first"},
+			desc: "The model the peer runs: scripted (default), the sub-agent model. Or a model id as the provider spells it, which asks the user first"},
 		{name: "a catalogue", sub: catalogue, create: true,
-			desc: "The model the sub-agent runs, by the name of one of these entries: deep (p): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"},
+			desc: "The model the peer runs, by the name of one of these entries: deep (p): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

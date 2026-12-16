@@ -716,6 +716,9 @@ type Session struct {
 	// that the work reaches (nestedmd.go), main agent and sub-agents
 	// alike; nil with AGENTS.md off.
 	nestedMD func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error)
+	// owned are the names the extensions give the tools they add through
+	// the kit, offered or not (noSuchTool).
+	owned map[string]ownedName
 	// callerMD is the AGENTS.md part without the person's own files, as
 	// an A2A caller's requests carry it (caller.go).
 	callerMD callerMD
@@ -1093,6 +1096,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if err != nil {
 		return nil, err
 	}
+	s.owned = a.owned
 	s.set = a.set
 	s.grantRules = a.grantRules
 	s.personOnly = a.personOnly

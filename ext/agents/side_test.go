@@ -378,20 +378,6 @@ func TestASideUnitIsGovernedByThePolicy(t *testing.T) {
 	}
 }
 
-func TestNoSubagentsWhenTurnedOff(t *testing.T) {
-	o := options(t, &scripted{}, nil)
-	s, err := agent.New(context.Background(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	for _, n := range toolNames(s) {
-		if n == "task" || n == "fork" || n == "explore" {
-			t.Errorf("%s offered without dax-agents", n)
-		}
-	}
-}
-
 // A side unit's session records a decision for each call the policy
 // allowed, as the main agent's does.
 func TestASideUnitRecordsItsPolicyDecisions(t *testing.T) {
@@ -426,8 +412,8 @@ func TestASideUnitRecordsItsPolicyDecisions(t *testing.T) {
 }
 
 // The model is a role or an id with no space in it, written once, and a
-// side unit is given work; each is refused before one starts, and the
-// main agent sees why.
+// side unit is given work, a fork's or a message to a peer; each is
+// refused before one starts, and the main agent sees why.
 func TestASideUnitsArgumentsAreChecked(t *testing.T) {
 	create := func(extra string) [2]string {
 		return [2]string{daxa2a.CreateTool, `{"name":"x","description":"d",` + extra + `}`}
@@ -439,6 +425,7 @@ func TestASideUnitsArgumentsAreChecked(t *testing.T) {
 		{[][2]string{create(`"model":"gpt 9"`)}, `model "gpt 9": want an entry's name or a model id`},
 		{[][2]string{create(`"Model":"gpt-9"`)}, `argument "Model" is "model" in another case`},
 		{[][2]string{{agents.ForkTool, `{"input":"  "}`}}, "input is required"},
+		{[][2]string{{daxa2a.CreateTool, `{"name":"x","description":"d"}`}, {daxa2a.SendTool, `{"peer":"x","input":"  "}`}}, "input is required"},
 	} {
 		model := &sideModels{parent: scripted{calls: tc.calls}}
 		o := withPeers(t, model, &agents.Options{})
@@ -450,12 +437,12 @@ func TestASideUnitsArgumentsAreChecked(t *testing.T) {
 			t.Fatal(err)
 		}
 		out := outputs(s)
-		if len(out) == 0 || !strings.Contains(out[0], tc.want) {
-			t.Errorf("%s: outputs %q, want %q", tc.calls[0][1], out, tc.want)
+		if len(out) != len(tc.calls) || !strings.Contains(out[len(out)-1], tc.want) {
+			t.Errorf("%s: outputs %q, want the last to say %q", tc.calls[len(tc.calls)-1][1], out, tc.want)
 		}
 		model.mu.Lock()
 		if len(model.childReqs) != 0 {
-			t.Errorf("%s: a side unit started", tc.calls[0][1])
+			t.Errorf("%s: a side unit started", tc.calls[len(tc.calls)-1][1])
 		}
 		model.mu.Unlock()
 		s.Close()

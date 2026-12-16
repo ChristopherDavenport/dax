@@ -132,6 +132,7 @@ func TestAPeerIsRefusedToolsThatAreNotItsCreatorsToGive(t *testing.T) {
 		`["read","memory_save"]`: "tools: memory_save is the main conversation's own and cannot be given to a peer",
 		`["fork"]`:               "tools: fork is the main conversation's own",
 		`["read","nonesuch"]`:    "tools: nonesuch is not one of your tools",
+		`["read","explore"]`:     "tools: explore is not one of your tools",
 		`[" "]`:                  "tools: name at least one tool",
 	} {
 		var ran int

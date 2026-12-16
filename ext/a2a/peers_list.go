@@ -132,7 +132,7 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	switch total {
 	case 0:
 		b.WriteString("No peers")
-		if off == "" {
+		if c.creates {
 			b.WriteString(": create one with " + CreateTool)
 		}
 		b.WriteString(".\n")

@@ -128,7 +128,7 @@ func TestAPeerNamesACatalogueEntry(t *testing.T) {
 // one, its model argument listing the entries sorted by name, the default
 // marked.
 func TestForkIsOfferedWithOrWithoutASubagentDefault(t *testing.T) {
-	const listed = "The model the sub-agent runs, by the name of one of these entries: big (q): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"
+	const listed = "The model the peer runs, by the name of one of these entries: big (q): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"
 	for _, tc := range []struct {
 		name   string
 		sub    agents.Options

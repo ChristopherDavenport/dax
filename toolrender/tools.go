@@ -613,7 +613,7 @@ func (bashRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	return out, true
 }
 
-// ---- task, explore
+// ---- fork, and the task and explore calls of older records
 
 // agentRenderer shows a sub-agent's call as the first line of its
 // brief. Its report is the call's answer (toolview.Answerer): the
@@ -669,7 +669,8 @@ func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 	}
 	if strings.TrimSpace(a.str("instructions")) != "" {
 		// The call wrote the sub-agent's own prompt (task's
-		// instructions); the text is in the expanded call's arguments.
+		// instructions, while it was a tool); the text is in the expanded
+		// call's arguments.
 		how = append(how, "instructions given")
 	}
 	if a.flag(backgroundArg) {

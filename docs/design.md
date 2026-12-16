@@ -580,7 +580,11 @@ fork ends input-required and its `fork` call fails naming the call
 (tools/agent's `WithAskParent`, agentturn RFC 0001 Composition; a
 created peer's call is escalated over A2A, below),
 never handed to the main agent to make under the conversation's
-grants.
+grants. A call held for approval of a tool the session does not have is
+asked of nobody: `HeldPermissions` leaves it out and `Resume` answers it
+as an unknown tool's (`Session.noSuchTool`, which says so of no MCP
+tool's name and of none an extension gives a kit tool). A front that
+reads the record itself, the terminal client's, still asks.
 
 Images (`agent/images.go`): dax-coding's `read` returns an image file
 as an image part wherever it runs, since a tool cannot know the model;
@@ -810,8 +814,8 @@ the session's policy as a sub-agent's of its name
 dax-a2a also owns `task_model`, the model claim of the `task` tool
 removed in v0.0.80, with its matcher, since the policy refuses to build
 over a rule with a specifier whose tool has no matcher; it logs one line
-for each user or project rule naming `task` or `task_model`, with what
-to write. Until v0.0.71 a configured peer was a tool named by its key;
+for each user, project or saved rule naming `task` or `task_model`, with
+what to write or what happens now. Until v0.0.71 a configured peer was a tool named by its key;
 dax-a2a reads the session's rules (`Env.Rules`: the user's, the
 project's and the kept allows, as written) to log one line for each
 that names such a tool, with the `peer(<name>)` rule to write. An
@@ -820,7 +824,10 @@ by it: what a call gets is the policy's alone.
 
 With `agents` off (`a2a.Options.NoCreate`), or with no sub-agent
 default, the session creates no peer and runs none: `peer_create` is
-left out, and a recorded peer is listed and not sent to. A peer keeps
+left out, and a recorded peer is listed and not sent to. `peer_create`
+and its guide go by the options the extensions were made with
+(`agents.Options.HasDefault`), and running a recorded peer by the
+session's sub-agent default, which a resume's record may name alone. A peer keeps
 the model and reasoning effort it was created with. Two things reach it
 differently from a fork: what the person says with an answer arrives as
 its caller's words, and a question about its call carries no policy
@@ -1193,7 +1200,8 @@ composed text (`agentsession.WordsOf`). dax ships two:
   `ext/agents/background.go`, `ext/a2a/peers_background.go`), and its
   end is the call's late result, trigger `callee`
   (`agentturn.CalleeTrigger`, ref the call). At most four forks run at
-  once, and four messages a peer conversation; `tasks`, `task_output`
+  once, and four messages for each conversation that sends them, sixteen
+  in the session; `tasks`, `task_output`
   and `task_cancel` list, read and stop them. A user's abort of the
   run cancels them and the session's close ends them before the record
   closes (`Env.OnClose`). A call the policy asks about is put through

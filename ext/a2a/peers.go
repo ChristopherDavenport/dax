@@ -257,10 +257,9 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 		return nil, err
 	}
 	var out []agenttool.Tool
-	// With sub-agents off (off) there is no peer to create: peer_create
-	// is not offered, and peer_send and peers stay for the configured
-	// peers.
-	if c.off() == "" {
+	// peer_create is offered as its guide is (Options.creates). Without
+	// it, peer_send and peers stay for the configured peers.
+	if c.creates {
 		out = append(out, agenttool.NewFunc(CreateTool,
 			"Establish a peer: an agent of its own that you converse with through "+SendTool+", which keeps each conversation between your messages. "+
 				"It runs nothing until you send it a message, and an idle one costs nothing. A peer lasts for this session. "+
@@ -795,7 +794,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		switch {
 		case why != "":
 			return agenttool.Result{}, errors.New(why)
-		case len(names) == 0 && c.off() != "":
+		case len(names) == 0 && !c.creates:
 			return agenttool.Result{}, fmt.Errorf("no peer named %q: there is none", a.Peer)
 		case len(names) == 0:
 			return agenttool.Result{}, fmt.Errorf("no peer named %q: there is none; create one with %s", a.Peer, CreateTool)

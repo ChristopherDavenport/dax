@@ -93,6 +93,10 @@ type hub struct {
 	sub agents.Options
 	// noCreate is Options.NoCreate (off).
 	noCreate bool
+	// creates says peer_create is offered (Options.creates). It implies
+	// that off is "", not the other way: a session may have a sub-agent
+	// model the options the extension was made with do not name.
+	creates bool
 
 	// ending is how the peers end with the session (peers_end.go).
 	ending

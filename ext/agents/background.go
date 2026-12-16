@@ -60,7 +60,7 @@ const (
 // backgroundArg is the property added to the tools' arguments.
 const backgroundArg = "background"
 
-const backgroundDesc = "true: return at once with a task id and go on; the sub-agent's answer is delivered to you as a message when it ends, so do not wait for it or poll. " +
+const backgroundDesc = "true: return at once with a task id and go on; the fork's answer is delivered to you as a message when it ends, so do not wait for it or poll. " +
 	"At most 4 run at once; " + taskguide.ListTool + " lists them and " + taskguide.CancelTool + " stops one. It ends with the session."
 
 // backgrounds is one session's background sub-agents.
@@ -169,7 +169,7 @@ func (j *job) result(res agenttool.Result, err error) (agenttool.Result, error) 
 // peer staging, conversation main"), which call started it, how it ended
 // and after how long, then the answer, cut. Work that stopped on a call
 // nobody could approve says so, names the call, and says how to have it
-// asked (foreground: "run the task in the foreground"). It is exported
+// asked (foreground: "run the fork in the foreground"). It is exported
 // so that every tool with a background argument, dax-agents' fork and
 // dax-a2a's peer_send, ends in one shape.
 func LateResult(what, callID, foreground string, started time.Time, res agenttool.Result, err error) agenttool.Result {

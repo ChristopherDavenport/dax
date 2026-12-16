@@ -88,3 +88,44 @@ func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
 		})
 	}
 }
+
+// peer_create and the guide to it are offered together, by the options
+// the extension was made with. A sub-agent model the session alone
+// names, as a front's /new after a resume leaves it, offers neither.
+func TestPeerCreateAndItsGuideAreOfferedTogether(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sub    agents.Options
+		live   string
+		create bool
+	}{
+		{name: "a sub-agent model in the options", sub: scriptedSub, create: true},
+		{name: "one the session alone names", live: "scripted"},
+		{name: "both", sub: scriptedSub, live: "other", create: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := &toolsSeen{}
+			sess, err := agent.New(t.Context(), agent.Options{
+				Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(),
+				Store: agentsession.NewMemoryStore(), SubagentModel: tc.live,
+				Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
+				Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: tc.sub})},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sess.Close()
+			if _, err := agent.Drive(t.Context(), sess, agent.Rules{}, openresponses.UserText("go")); err != nil {
+				t.Fatal(err)
+			}
+			model.mu.Lock()
+			defer model.mu.Unlock()
+			if _, ok := model.tools[daxa2a.CreateTool]; ok != tc.create {
+				t.Errorf("%s offered %v, want %v", daxa2a.CreateTool, ok, tc.create)
+			}
+			if got := strings.Contains(sess.Agent().Config().Instructions, "let peers do the reading"); got != tc.create {
+				t.Errorf("the guide to creating peers is there %v, want %v", got, tc.create)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -73,7 +74,9 @@ func (m *oldTaskSeen) CreateStream(_ context.Context, req openresponses.Request,
 // A session that holds task calls, a finished one, a background one
 // whose task was lost and a pending one, opens and goes on in a session
 // that has no task tool: the lost task's end is told to the model, the
-// pending call is still pending, and every call is still drawn.
+// pending call, held for an approval there is now nothing to give, is
+// asked of nobody and answered as any unknown tool's, and every call is
+// still drawn.
 func TestASessionWithTaskCallsStillResumes(t *testing.T) {
 	ctx := context.Background()
 	store := agentsession.NewMemoryStore()
@@ -119,10 +122,19 @@ func TestASessionWithTaskCallsStillResumes(t *testing.T) {
 	if len(pending) != 1 || pending[0].Call.Name != "task" {
 		t.Fatalf("resumed pending = %+v, want the task call", pending)
 	}
-	// The pending call is refused, and the run that goes on takes the
-	// queued end of the lost task.
-	if _, err := Drive(ctx, r, Rules{}, openresponses.UserText("go on")); err != nil {
+	call := pending[0].Call.CallID
+	if asked := HeldPermissions(r); len(asked) != 0 {
+		t.Errorf("the person would be asked about %+v, a call of a tool that is gone", asked)
+	}
+	// The run that goes on takes the queued end of the lost task.
+	if _, err := Drive(ctx, r, Rules{Permit: func(c *openresponses.FunctionCall, reason string) PermitAnswer {
+		t.Errorf("asked about %s: %s", c.Name, reason)
+		return PermitAnswer{Allow: true}
+	}}, openresponses.UserText("go on")); err != nil {
 		t.Fatal(err)
+	}
+	if got := outputOf(model.inputs, call); got != `Error: unknown tool "task"` {
+		t.Errorf("the model was told of the pending call %q", got)
 	}
 	var said []string
 	for _, items := range model.inputs {
@@ -151,5 +163,123 @@ func TestASessionWithTaskCallsStillResumes(t *testing.T) {
 	}
 	if got := origins("task"); got != toolview.Harness {
 		t.Errorf("a task call's origin = %v, want the harness's", got)
+	}
+}
+
+// outputOf is the output the model was last sent for the call, "" for
+// none.
+func outputOf(inputs []openresponses.Items, call string) string {
+	out := ""
+	for _, items := range inputs {
+		for _, it := range items {
+			if o, ok := it.(*openresponses.FunctionCallOutput); ok && o.CallID == call {
+				out = o.Output.Text
+			}
+		}
+	}
+	return out
+}
+
+// A task call that was dispatched and then held, waiting on input when
+// the session stopped, may have run: nobody is asked about it, and the
+// model is told so.
+func TestADispatchedTaskCallWaitingOnInputIsNotAskedAbout(t *testing.T) {
+	ctx := context.Background()
+	store := agentsession.NewMemoryStore()
+	recorded, err := store.Create(ctx, agentsession.Header{Records: agentsession.AllRecords})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := recorded.ID()
+	add := func(e agentsession.Entry) string {
+		t.Helper()
+		entry, err := store.Append(ctx, id, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	add(&agentsession.ItemEntry{Item: openresponses.UserText("go")})
+	target := add(&agentsession.ItemEntry{Item: &openresponses.FunctionCall{CallID: "call_1", Name: "task", Arguments: `{"input":"look"}`}})
+	add(agentsession.NewDispatch("call_1", target).WithIdempotencyKey("k1"))
+	add(agentsession.NewDecision("call_1", target, agentsession.VerdictHold, agentsession.ByPolicy).WithReason("the task needs input"))
+
+	model := &oldTaskSeen{}
+	sub := agents.Options{Model: "scripted"}
+	r, err := Resume(ctx, Options{
+		Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(), Store: store,
+		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
+		Extensions: []extension.Extension{coding.New(0), agents.New(sub), daxa2a.New(daxa2a.Options{Subagent: sub})},
+	}, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	pending := r.State().Pending
+	if len(pending) != 1 || pending[0].Reason != agentturn.PendingDeferred || !pending[0].Dispatched {
+		t.Fatalf("resumed pending = %+v, want the task call, held after its dispatch", pending)
+	}
+	if asked := HeldPermissions(r); len(asked) != 0 {
+		t.Errorf("the person would be asked about %+v", asked)
+	}
+	if _, err := Drive(ctx, r, Rules{Permit: func(c *openresponses.FunctionCall, reason string) PermitAnswer {
+		t.Errorf("asked about %s: %s", c.Name, reason)
+		return PermitAnswer{Allow: true}
+	}}, openresponses.UserText("go on")); err != nil {
+		t.Fatal(err)
+	}
+	if got := outputOf(model.inputs, "call_1"); got != heldOutput {
+		t.Errorf("the model was told %q, want %q", got, heldOutput)
+	}
+}
+
+// A rule "yes, always" saved that names the task tool, or its model
+// claim, is told of at the start, with what to expect.
+func TestASavedRuleOfTheTaskToolIsLogged(t *testing.T) {
+	ctx := context.Background()
+	userDir := t.TempDir()
+	var logged []string
+	sub := agents.Options{Model: "scripted"}
+	opts := Options{
+		Model: "scripted", Streamer: &oldTaskSeen{}, Dir: t.TempDir(), UserDir: userDir, Store: agentsession.NewMemoryStore(),
+		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
+		Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: sub})},
+		Log: func(format string, args ...any) {
+			if line := fmt.Sprintf(format, args...); strings.Contains(line, "v0.0.80") {
+				logged = append(logged, line)
+			}
+		},
+	}
+	first, err := New(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc := first.ws.Descriptor()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(logged) != 0 {
+		t.Fatalf("logged %q with nothing saved", logged)
+	}
+	file := DefaultGrantsFile(userDir)
+	for _, rule := range []string{"task_model(opus-9)", "task"} {
+		if err := saveGrant(file, desc, rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second, err := New(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	said := "(saved, " + file + ") names the task tool, removed in v0.0.80, so it matches nothing: it was saved by \"yes, always\": "
+	want := []string{
+		`[allow rule "task_model(opus-9)" ` + said + "you are asked again before a peer runs that model]",
+		`[allow rule "task" ` + said + "nothing replaces it, since the peer tools are allowed]",
+	}
+	if strings.Join(logged, "\n") != strings.Join(want, "\n") {
+		t.Errorf("logged %q, want %q", logged, want)
 	}
 }
