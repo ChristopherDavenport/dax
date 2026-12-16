@@ -64,7 +64,9 @@ would have your machine run something of the project's:
   dropped;
 - `DOCKER_CONFIG`, when it leads into the project (docker runs plugins
   from it);
-- each `LD_*` and `DYLD_*` variable that names the project.
+- each `LD_*` and `DYLD_*` variable that names the project or leads to
+  the working directory (`LD_LIBRARY_PATH=/opt/lib:`, whose last entry
+  is empty).
 
 Everything dax starts after that has this environment: the key command,
 `claude`, docker and what docker starts by name (credential helpers, a
@@ -75,8 +77,7 @@ found running keeps the mode it was made in. A session without a box,
 and `--workspace ssh://`, change nothing. The project is the directory
 dax started in, and for `dax box down` the place's too; `/` and a
 directory that holds your home are no project, as no box is made over
-them. If nothing is left of `PATH`, it stays empty, and docker is not
-found.
+them. If nothing is left of `PATH`, it is `/usr/bin:/bin`.
 
 A hook or an MCP server that found a program of the project's by name
 no longer does: name it by its path, knowing that a program in an `rw`
@@ -88,9 +89,6 @@ This leaves open:
 - a program your hooks, MCP servers or `api_key_command` name by a path
   into the project, and the project's code they run;
 - a link in a `PATH` folder that is kept which points into the project;
-- a relative or empty entry in a library path
-  (`LD_LIBRARY_PATH=/opt/lib:`), which names no folder but is the
-  working directory;
 - a `PATH` folder in another project that a box has written;
 - a later session without a box, or your own shell, which finds what
   the box left there.

@@ -7,7 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
-- Changed: a session with a box, and `dax box status` and `down` before they run docker or git, take out of dax's own `PATH` its relative and empty entries and those in the project (links followed), unset `DOCKER_CONFIG` when it leads there and each `LD_*` and `DYLD_*` variable that names the project, and say in one line what was left out. A program in an `rw` box can write `bin/docker` in the project, which a `PATH` holding that folder (direnv's `PATH_add`, a virtual environment) had dax run on your machine. Your hooks and host MCP servers get the same `PATH`: one that used the project's virtual environment by name must name the program by its path (a PreToolUse hook whose program is not found refuses the call). A session without a box, and `--workspace ssh://`, change nothing.
+- Changed: a session with a box, and `dax box status` and `down` before they run docker or git, take out of dax's own `PATH` its relative and empty entries and those in the project (links followed), unset `DOCKER_CONFIG` when it leads there and each `LD_*` and `DYLD_*` variable that names the project or leads to the working directory, and say in one line what was left out. A program in an `rw` box can write `bin/docker` in the project, which a `PATH` holding that folder (direnv's `PATH_add`, a virtual environment) had dax run on your machine. Your hooks and host MCP servers get the same `PATH`: one that used the project's virtual environment by name must name the program by its path (a PreToolUse hook whose program is not found refuses the call). A session without a box, and `--workspace ssh://`, change nothing.
 
 ## v0.0.82 - 2026-12-16
 

@@ -245,7 +245,7 @@ func commandEnviron(env []string, project string) []string {
 	}
 	path, _ = CleanPath(path, project)
 	if path == "" {
-		path = "/usr/bin:/bin"
+		path = systemPath
 	}
 	return append(out, "PATH="+path)
 }
