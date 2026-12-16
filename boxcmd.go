@@ -222,6 +222,15 @@ func newBoxStatusCmd(d boxDeps) *cobra.Command {
 					continue
 				}
 				if m == nil {
+					// The maker runs docker and git: none of the project's,
+					// which a box may have written.
+					wd, err := os.Getwd()
+					if err != nil {
+						return err
+					}
+					if err := leaveProjects(cmd.ErrOrStderr(), wd, wd); err != nil {
+						return err
+					}
 					if m, err = d.maker(); err != nil {
 						return err
 					}
@@ -287,6 +296,15 @@ func newBoxDownCmd(d boxDeps) *cobra.Command {
 			// told what to remove.
 			if p.State == boxplace.PlaceUnreadable {
 				return fmt.Errorf("box down: place %[1]s: its record cannot be read (%[2]s); nothing is removed. Work not yet returned may be in its directory, %[3]s. Remove that directory by hand, and its container if one is left: `docker ps -a --filter label=%[4]s=%[1]s`", p.ID, view.Clean(p.Err), view.Clean(filepath.Join(d.stateDir(), p.ID)), placeIDLabel)
+			}
+			// The maker runs docker and git: none of the place's project, or
+			// of this directory's, which a box may have written.
+			wd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			if err := leaveProjects(cmd.ErrOrStderr(), wd, p.Location, wd); err != nil {
+				return err
 			}
 			how := ""
 			switch {

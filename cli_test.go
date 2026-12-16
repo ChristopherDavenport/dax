@@ -33,6 +33,8 @@ func write(t *testing.T, path, content string) {
 func home(t *testing.T) string {
 	t.Helper()
 	h := t.TempDir()
+	// A box session and dax box clean this process's PATH.
+	t.Setenv("PATH", os.Getenv("PATH"))
 	t.Setenv("HOME", h)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(h, ".cache"))

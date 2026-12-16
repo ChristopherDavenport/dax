@@ -457,6 +457,29 @@ answers only an ask made for want of a rule, and dax offers one only
 then (the deferred verdict names no rule), in the words of the tool's
 extension (`GrantRule`).
 
+A grant of an MCP server's tool belongs to that server, not to the name.
+`grantServer` (`agent/grantservers.go`) is who declares it and what is
+known of it: the user's config by name and URL, not command; the project's,
+`--mcp`, `/mcp add` and an editor's by name and a hash of command, URL and
+`in`; an offered one by its workspace's name, the address hash the trust
+file uses and its declared name; a box's unit by its name; none for a
+program's own transport, which is granted for the session alone. The
+session keeps which server has each name, only one connected server having
+a name (`claimMCPName`), and one function for each kind of
+grant decides what is in force, again whenever a server comes or goes:
+`grantsInForce` for the grants file, which the policy's `dax:saved` (and so
+event consent), the A2A callers' engine and `Env.Rules` all read, and
+`grantedNow` for session grants, whose sets the engine holds. The session's
+servers are decided before the extensions' `Kit`, so `Env.Rules` can say
+there what is in force. A rule saved by name records no server: a start
+tells of it once and moves it to the grants file's `held` list, under the
+file's lock, which `/permissions` lists. The engine's record holds only the
+session grants in force, so dax keeps the conversation's whole list with
+their servers on the record too (a `dax` entry of kind `grant_servers`):
+a resume holds each for its server, in force when that one is there, at
+once or later (ACP's `session/load` starts the editor's servers after it
+resumes), and gives a rule the list names no server for back to none.
+
 `bash` has a subject splitter: the command is cut at unquoted `;`, `&`,
 `|`, `&&`, `||` and newlines, a redirect to a file becomes a subject for
 the write tool on the file it opens (normalised from the directory a
@@ -744,7 +767,8 @@ What is not equal yet, and why:
   `dax:server_names` keeps the map of the offered servers; a resume that
   decides a name the record does not hold writes it again as a `dax`
   entry, and the last on the path holds. A session grant whose server name
-  the map shows as another server's is not made again (`movedNames`). Tool names
+  the map shows as another server's is not made again (`movedNames`), nor
+  one whose server is not the one the record says it was granted for. Tool names
   a record holds are held to the same: a created peer is built again under
   `extension.Restoring`, where `StartTool` refuses a moved name, and an A2A
   caller's conversation drops the loaded tools its own record shows as

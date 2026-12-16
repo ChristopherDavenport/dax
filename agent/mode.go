@@ -77,6 +77,11 @@ type modes struct {
 	// peers is the A2A callers' floor (peerFloor): an engine of the same
 	// rules in the default mode, which no switch touches.
 	peers *agentpolicy.Engine
+	// given are the saved rules the session's options give, and kept
+	// what the grants file keeps for the project: settings.Saved is made
+	// of them again when a server comes or goes (grantsinforce.go).
+	given []string
+	kept  keptGrants
 	// swapped, set by a test, runs right after a switch has put its
 	// policy in the engine.
 	swapped func()

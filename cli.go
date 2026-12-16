@@ -337,6 +337,14 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if err != nil {
 		return err
 	}
+	// A box may write the project, so no program of this machine's is
+	// looked up there: not the key command or claude, which the provider
+	// below looks up, nor docker and git, nor what they start.
+	if settings.Box != nil {
+		if err := leaveProjects(os.Stderr, dir, dir); err != nil {
+			return err
+		}
+	}
 	// An editor names directories and files of this machine, and starts
 	// its MCP servers where the tools act: over ssh that is another one.
 	// Refused before anything is dialed or started.
@@ -497,7 +505,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			return fmt.Errorf("--box: %w", err)
 		}
 		if settings.Box.GuardIgnored {
-			fmt.Fprintln(os.Stderr, "box: box.guard is ignored: a box protects the repository itself now. In box.mode rw a program in the box can change the hook files in .husky, and your next git command may run them; clone does not have this. Remove box.guard from your config")
+			fmt.Fprintln(os.Stderr, "box: box.guard is ignored: a box protects the repository itself now. In box.mode rw a program in the box can change what your git hooks run, such as node_modules/.bin, and your next git command may run it; clone does not have this. Remove box.guard from your config")
 		}
 		// A box is a place the place maker makes (boxplace): the session's tools
 		// run in it, the profile's MCP units beside it, and its end returns or
@@ -1296,7 +1304,7 @@ func mcpServersOf(s config.Settings, flag string) []agent.MCPServer {
 		})
 	}
 	if flag != "" {
-		out = append(out, agent.MCPServer{Name: config.MCPFlagName, Command: flag})
+		out = append(out, agent.MCPServer{Name: config.MCPFlagName, Command: flag, Flag: true})
 	}
 	return out
 }

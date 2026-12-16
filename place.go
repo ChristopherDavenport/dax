@@ -89,6 +89,21 @@ func projectPlace(dir string) (name, projectDir string, err error) {
 	return boxplace.NameFor(pd), pd, nil
 }
 
+// leaveProjects takes out of this process's environment what leads into
+// projects, the directories a box may write (boxplace.LeaveProjects), before a
+// program is looked up, and says to w what was left out. dir is the working
+// directory.
+func leaveProjects(w io.Writer, dir string, projects ...string) error {
+	line, err := boxplace.LeaveProjects(boxplace.OSEnvironment(), dir, projects...)
+	if err != nil {
+		return fmt.Errorf("box: %w", err)
+	}
+	if line != "" {
+		fmt.Fprintln(w, view.Clean(line))
+	}
+	return nil
+}
+
 // loadHostConfig is the box host config at path, or at its default
 // place when path is empty.
 func loadHostConfig(path string) (boxconfig.HostConfig, error) {

@@ -462,6 +462,10 @@ type Options struct {
 
 // MCPServer is an MCP server to connect: a command's stdio server, or
 // one at a URL.
+//
+// A grant kept for one of its tools is this server's alone. One built by
+// a program with no Flag and no Project counts as the user's own config:
+// its name and URL say which it is, not its command.
 type MCPServer struct {
 	// Name is the prefix of the server's tools.
 	Name string
@@ -483,6 +487,9 @@ type MCPServer struct {
 	// Project says the project's config named the server: it starts only
 	// when the user trusts the project's set (Options.TrustMCP).
 	Project bool
+	// Flag says --mcp gave the server on the command line, not a config:
+	// a grant kept for one of its tools records the server as that.
+	Flag bool
 	// Description says what the server is for, for a person reading a
 	// list of servers.
 	Description string
@@ -495,7 +502,12 @@ type MCPServer struct {
 	// declared is the name the offering workspace knows the server by,
 	// which starts it there; Name is then the session's for it
 	// (finalNames).
-	declared  string
+	declared string
+	// origin is originAdd or originEditor for a server the session
+	// started mid-way, and offeredID an offered server's identity, nil
+	// for one that has none (grantservers.go).
+	origin    string
+	offeredID *grantServer
 	offeredAs Placement
 	offeredAt string
 	// offeredSecrets is the offering's mark that it gives the server
@@ -753,6 +765,13 @@ type Session struct {
 	// as Info.MCP lists them.
 	servers   []MCPServerInfo
 	serversMu sync.Mutex
+	// mcpIDs is, by name, which server each MCP server the session
+	// connects is, as a saved grant records it, nil for one it cannot
+	// identify; serversMu guards it.
+	mcpIDs map[string]*grantServer
+	// starting are the names of the servers being started mid-session
+	// (claimMCPName), under serversMu.
+	starting map[string]bool
 	// deferred is deferMCP's answer for each server by name, decided
 	// once (mcpdefer.go), under serversMu.
 	deferred map[string]bool
@@ -1249,6 +1268,65 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		// (taskguidewrap.go).
 		return withTaskGuide(s.capTool(s.imageGate(t)))
 	}))
+	// The session's MCP servers are decided before the extensions' Kit,
+	// whose Env.Rules says which saved grants are in force with them.
+	// The servers the workspace offers of its own, a box's units among
+	// them, and the servers workspaces', each connected below as the
+	// config's are.
+	lists, beside, err := offeringsOf(ctx, o, ws)
+	if err != nil {
+		return nil, err
+	}
+	s.beside = beside
+	// What the workspaces offer starts only once the user trusts it
+	// (offeredtrust.go); a box's units are the user's own.
+	var unread unreadTrust
+	admitted := trustOffered(o, ws.Descriptor(), lists, &unread)
+	lists = admitted.lists
+	// --trust-mcp trusts the lists as they are at this start: one that has
+	// changed by a /new or a /resume needs it again.
+	s.base.offeredTrust = append(slices.Clone(o.offeredTrust), admitted.now...)
+	s.base.offeredSpent = o.offeredSpent || o.TrustMCP
+	// The config's servers, which keep their names, and then the offered
+	// ones', decided before anything goes by one (offerednames.go).
+	_, starts := ws.(workspace.Starter)
+	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP, &unread)
+	s.configured = servers
+	var before resumedRecord
+	if resume != "" && store != nil {
+		// A header that cannot be read fails the resume below, in the
+		// kit's words, unless there are offered servers to name by it.
+		before, err = readResumed(ctx, store, resume)
+		if err != nil && (!errors.Is(err, errUnread) || slices.ContainsFunc(lists, func(l workspaceServers) bool { return len(l.servers) > 0 })) {
+			return nil, err
+		}
+	}
+	recorded := before.names
+	if s.serverNames, err = nameOffered(servers, lists, recorded); err != nil {
+		return nil, err
+	}
+	if resume != "" {
+		s.newNames, s.namesChanged = changedNames(recorded, s.serverNames, servers)
+		s.moved = movedNames(recorded, before.was, s.serverNames, servers)
+		s.noteResumed(before, admitted.left)
+	}
+	var offered []MCPServer
+	for _, l := range lists {
+		for _, m := range l.servers {
+			s.reserved = append(s.reserved, m.Name)
+			offered = append(offered, m)
+		}
+	}
+	// Which server has each name, which a saved grant goes by.
+	for _, m := range slices.Concat(servers, offered) {
+		s.setMCPIdentity(m)
+	}
+	// A recorded name stays its server's, offered now or not.
+	for _, final := range slices.Sorted(maps.Values(recorded)) {
+		if !slices.Contains(s.reserved, final) {
+			s.reserved = append(s.reserved, final)
+		}
+	}
 	if err := xenv.buildSubagentTools(o.Extensions); err != nil {
 		return nil, err
 	}
@@ -1313,70 +1391,31 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if m != nil {
 		kopts = append(kopts, agentkit.WithBeforeTurn(m.beforeTurn))
 	}
-	// The servers the workspace offers of its own, a box's units among
-	// them, and the servers workspaces', each connected below as the
-	// config's are.
-	lists, beside, err := offeringsOf(ctx, o, ws)
-	if err != nil {
-		return nil, err
-	}
-	s.beside = beside
-	// What the workspaces offer starts only once the user trusts it
-	// (offeredtrust.go); a box's units are the user's own.
-	var unread unreadTrust
-	admitted := trustOffered(o, ws.Descriptor(), lists, &unread)
-	lists = admitted.lists
-	// --trust-mcp trusts the lists as they are at this start: one that has
-	// changed by a /new or a /resume needs it again.
-	s.base.offeredTrust = append(slices.Clone(o.offeredTrust), admitted.now...)
-	s.base.offeredSpent = o.offeredSpent || o.TrustMCP
-	// The config's servers, which keep their names, and then the offered
-	// ones', decided before anything goes by one (offerednames.go).
-	_, starts := ws.(workspace.Starter)
-	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP, &unread)
-	s.configured = servers
-	var before resumedRecord
-	if resume != "" && store != nil {
-		// A header that cannot be read fails the resume below, in the
-		// kit's words, unless there are offered servers to name by it.
-		before, err = readResumed(ctx, store, resume)
-		if err != nil && (!errors.Is(err, errUnread) || slices.ContainsFunc(lists, func(l workspaceServers) bool { return len(l.servers) > 0 })) {
-			return nil, err
-		}
-	}
-	recorded := before.names
-	if s.serverNames, err = nameOffered(servers, lists, recorded); err != nil {
-		return nil, err
-	}
-	if resume != "" {
-		s.newNames, s.namesChanged = changedNames(recorded, s.serverNames, servers)
-		s.moved = movedNames(recorded, before.was, s.serverNames, servers)
-		s.noteResumed(before, admitted.left)
-	}
-	var offered []MCPServer
-	for _, l := range lists {
-		for _, m := range l.servers {
-			s.reserved = append(s.reserved, m.Name)
-			offered = append(offered, m)
-		}
-	}
-	// A recorded name stays its server's, offered now or not.
-	for _, final := range slices.Sorted(maps.Values(recorded)) {
-		if !slices.Contains(s.reserved, final) {
-			s.reserved = append(s.reserved, final)
-		}
-	}
 	if o.Policy != nil {
 		settings := *o.Policy
 		settings.Shipped = append(slices.Clone(settings.Shipped), a.shipped...)
 		// The rules the user kept for this project ("yes, always").
 		if f := o.grantsFile(); f != "" {
 			settings.SavedPath = f
-			saved, err := readGrants(f, ws.Descriptor())
+			kept, err := readGrants(f, ws.Descriptor())
 			if err != nil {
 				fmt.Fprintf(warnings{}, "dax: %v\n", err)
 			}
-			settings.Saved = append(slices.Clone(settings.Saved), saved...)
+			s.modes.given, s.modes.kept = settings.Saved, kept
+			_, held := grantsInForce(kept, s.identities())
+			if line := heldLine(held, settings.Saved, f); line != "" {
+				fmt.Fprintf(warnings{}, "dax: %s\n", line)
+			}
+			// A rule saved by name is told of once: it is moved aside,
+			// where /permissions lists it.
+			if kept.savedByName() {
+				if err := retireGrants(f, ws.Descriptor()); err != nil {
+					fmt.Fprintf(warnings{}, "dax: the grants file %s could not be changed, so its rules saved by name are told of again at the next start: %v\n", f, err)
+				} else {
+					s.modes.kept.retire()
+				}
+			}
+			settings.Saved = s.savedRules(settings.Saved, s.modes.kept)
 		}
 		// box.confine: the box's tools the policy takes as confined, and
 		// the rules that make that matter (confine.go).
@@ -2183,9 +2222,50 @@ func mcpPrefix(name string) (string, error) {
 	return "mcp__" + name, nil
 }
 
+// claimMCPName holds name for a server about to start mid-session, and
+// refuses one that a server of the session has, connected or starting: a
+// saved grant goes by the server that has the name (grantservers.go), so
+// only one may. release ends the hold, once the server is in s.servers
+// or has failed to start.
+func (s *Session) claimMCPName(name string) (release func(), err error) {
+	refused := func(label string) error {
+		if label == "" {
+			return fmt.Errorf("mcp %s: a server connected in this session offers tools under that name", name)
+		}
+		return fmt.Errorf("mcp %s: a server started in this session offers tools under that name; /mcp remove %s first", name, label)
+	}
+	// The kit's servers are read first: serversMu is held over no call
+	// into the kit. They add those an extension connects itself.
+	kit := s.Kit.MCPServers()
+	s.serversMu.Lock()
+	defer s.serversMu.Unlock()
+	for _, m := range s.servers {
+		if config.MCPNamesCollide(name, m.Name) {
+			return nil, refused(m.Added)
+		}
+	}
+	for _, m := range kit {
+		if m.Remote.Name("") == "mcp__"+name+"__" {
+			return nil, refused("")
+		}
+	}
+	if s.starting[name] {
+		return nil, fmt.Errorf("mcp %s: a server of that name is starting", name)
+	}
+	if s.starting == nil {
+		s.starting = map[string]bool{}
+	}
+	s.starting[name] = true
+	return func() {
+		s.serversMu.Lock()
+		defer s.serversMu.Unlock()
+		delete(s.starting, name)
+	}, nil
+}
+
 // AddMCP starts a stdio MCP server mid-session and offers its tools
 // from the next run as mcp__<name>__<tool>. It returns the label
-// RemoveMCP takes.
+// RemoveMCP takes. A name another server of the session has is refused.
 func (s *Session) AddMCP(ctx context.Context, name, command string) (string, error) {
 	// A server whose tools would be named as an offered server's or a
 	// unit's is refused, since box.confine claims a unit's tools by their
@@ -2200,7 +2280,13 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 			return "", fmt.Errorf("mcp %s: the configured server %s offers tools under that name; pick another", name, m)
 		}
 	}
-	t, mopts, info, err := s.mcpStart(ctx, MCPServer{Name: name, Command: command})
+	release, err := s.claimMCPName(name)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	m := MCPServer{Name: name, Command: command, origin: originAdd}
+	t, mopts, info, err := s.mcpStart(ctx, m)
 	if err != nil {
 		return "", err
 	}
@@ -2208,11 +2294,15 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 	if err != nil {
 		return "", err
 	}
+	s.setMCPIdentity(m)
 	info.Added = label
 	s.serversMu.Lock()
 	s.servers = append(s.servers, info)
 	s.added = append(s.added, addedMCP{label: label, server: MCPServer{Name: name, Command: command}})
 	s.serversMu.Unlock()
+	if err := s.serversChanged(ctx, "the MCP server "+name+" added", name); err != nil {
+		return "", errors.Join(err, s.RemoveMCP(label))
+	}
 	return label, nil
 }
 
@@ -2223,10 +2313,18 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 func (s *Session) RemoveMCP(label string) error {
 	err := s.Kit.RemoveMCP(label)
 	s.serversMu.Lock()
-	s.servers = slices.DeleteFunc(s.servers, func(m MCPServerInfo) bool { return m.Added == label })
+	// The label "" is that of every server the session did not start
+	// mid-way, which this leaves as they are.
+	removed := func(m MCPServerInfo) bool { return label != "" && m.Added == label }
+	for _, m := range s.servers {
+		if removed(m) {
+			delete(s.mcpIDs, m.Name)
+		}
+	}
+	s.servers = slices.DeleteFunc(s.servers, removed)
 	s.added = slices.DeleteFunc(s.added, func(a addedMCP) bool { return a.label == label })
 	s.serversMu.Unlock()
-	return err
+	return errors.Join(err, s.serversChanged(context.Background(), "an MCP server removed", ""))
 }
 
 // mcpServers are the MCP servers connected, as Info.MCP lists them:

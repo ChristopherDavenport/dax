@@ -932,8 +932,8 @@ names the file and the field.
 | `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |
 | `executor` | `{"command": "docker exec -i box dax execute --root /work"}`: run the tools, and the MCP servers, in `dax execute` started by that command (see below), or `{"url": "http://127.0.0.1:7777"}` in `dax execute --listen` already serving there; one or the other. `command` is a command line, split as a shell splits words (`'…'`, `"…"`, `\`) with nothing expanded (no `$VAR`, `~` or globs), or an array, `["docker", "exec", "-i", "box", "dax", "execute", "--root", "/my work"]`, used exactly; no shell runs either |
-| `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, a place on this machine's docker made from the box host config, `~/.config/dax/box-host.json` (see below); `{}` is its default profile. `host` is `local`, the one value (an `ssh://` host is refused: see [A directory over ssh](#a-directory-over-ssh---workspace-ssh)); `profile` names one of the config's; `mcp` which of the profile's MCP units (each an MCP server in a container of its own, with its own internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. `host_config` names another box host config. `project`, `remote_dax`, `ssh` and `checkout` are refused. The image, runtime and internet's ceiling are the box host config's. `confine` (`off`, `units`, `workspace`) has the policy take the box's tools as confined where their place allows, so a bare ask for them does not ask; `workspace` claims a `clone` place alone, and does nothing for an `rw` one, where a command can write the hooks your git runs (docs/sandbox.md, "Fewer questions in a box"). `mode` (`clone`, the default, or `rw`) is how the project is given to the box: `clone` has it work on clones, its work coming back as branches; `rw` has it work on the project's own files. `lifetime` (`session`, the default, or `persistent`) is how long the box's place lasts: `session` makes it at the session's start and returns it at its end; `persistent` keeps one place per project running across sessions, until it is returned or abandoned. A project's file may not set a `box` at all. Not with `executor` (its `pass_env` alone may stay) |
-| `box.guard` | gone: `false` is refused and `true` is ignored with one line, so remove the setting. `box.mode` `clone` works on clones. `rw` keeps the hooks and config under `.git` out of the box's reach, but a program in the box can change the hook files in `.husky` (and others beside the configured hooks path), and your next git command may run them; `clone` does not have this |
+| `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, a place on this machine's docker made from the box host config, `~/.config/dax/box-host.json` (see below); `{}` is its default profile. `host` is `local`, the one value (an `ssh://` host is refused: see [A directory over ssh](#a-directory-over-ssh---workspace-ssh)); `profile` names one of the config's; `mcp` which of the profile's MCP units (each an MCP server in a container of its own, with its own internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. `host_config` names another box host config. `project`, `remote_dax`, `ssh` and `checkout` are refused. The image, runtime and internet's ceiling are the box host config's. `confine` (`off`, `units`, `workspace`) has the policy take the box's tools as confined where their place allows, so a bare ask for them does not ask; `workspace` claims a `clone` place alone, and does nothing for an `rw` one, where a command can write what your git hooks run (docs/sandbox.md, "Fewer questions in a box"). `mode` (`clone`, the default, or `rw`) is how the project is given to the box: `clone` has it work on clones, its work coming back as branches; `rw` has it work on the project's own files. `lifetime` (`session`, the default, or `persistent`) is how long the box's place lasts: `session` makes it at the session's start and returns it at its end; `persistent` keeps one place per project running across sessions, until it is returned or abandoned. A project's file may not set a `box` at all. Not with `executor` (its `pass_env` alone may stay) |
+| `box.guard` | gone: `false` is refused and `true` is ignored with one line, so remove the setting. `box.mode` `clone` works on clones. `rw` keeps the hooks and config under `.git` and the hook files in `.husky` out of the box's reach, but a program in the box can change what a hook runs, such as `node_modules/.bin`, and your next git command may run it; `clone` does not have this |
 | `workspace` | `{"url": "https://box.example:7779", "token_env": "DAX_WORKSPACE_TOKEN", "tls_ca": "ca.pem"}`: run the tools here, in a workspace `dax workspace` serves there (see [A served workspace](#a-served-workspace-dax-workspace)). `url` is https, or http to a loopback host, with no user, password, query or fragment; `token_env` names the variable holding its token (default `DAX_WORKSPACE_TOKEN`), which only the workspace is sent and `pass_env` may not name; `tls_ca`, for https, a CA certificate to verify its certificate against in place of the system's. Or `{"url": "ssh://[user@]host[:port]/path"}`, a directory on another machine, with no `token_env` or `tls_ca` ([A directory over ssh](#a-directory-over-ssh---workspace-ssh)). Your file only; not with `executor` or `box` |
 | `workspace.hub` | `{"listen": ":7780", "name": "build", "token_env": "DAX_TUNNEL_TOKEN", "tls_cert": "hub.pem", "tls_key": "hub-key.pem", "wait": "60s"}`, in place of `workspace.url`: host a hub for a workspace that dials in (`dax workspace --connect`, see [A workspace that dials in](#a-workspace-that-dials-in-dax-workspace---connect)), and act in it once it does. `listen` is a loopback address unless `tls_cert` and `tls_key` are given; the upgrade path is `/tunnel`. `name` is the workspace's name and identity, a DNS label; `token_env` the variable holding the one token that enrolls it (default `DAX_TUNNEL_TOKEN`, at least 32 bytes, taken out of the environment before any process starts, and no other credential's variable); `wait` how long to wait for it (default `60s`). Your file only; not with `url`, `executor` or `box` |
 | `workspace.ssh_env` | with an `ssh://` `workspace.url` (or `--workspace ssh://`), names of variables of this machine that the local `ssh` is given, credentials included (a `ProxyCommand`'s, a cloud profile), besides `HOME`, `PATH`, `SSH_AUTH_SOCK`, `USER` and the locale. The model's key and an extension's credential may not be one. Refused without an ssh URL; your config only |
@@ -1143,8 +1143,15 @@ processes. Its image needs sh, git, bash and a glibc.
 `box.mode` says how the project is given to it: `clone` (the default)
 has the box work on clones, its work coming back as branches; `rw` has
 it work on the project's own files. In `rw` a program in the box can
-change the hook files in `.husky`, and your next git command may run
-them. `box.lifetime` says whether the
+change what your git hooks run, such as `node_modules/.bin`, and your
+next git command may run it. So that it cannot have this machine run a
+program of its own, a session with a box, and `dax box status` and
+`down`, leave the project's folders and the relative entries out of dax's own `PATH` and
+the loader's search paths, unset `DOCKER_CONFIG` and the other `LD_*`
+and `DYLD_*` variables that lead there, and say so in one line. Your
+hooks and host MCP servers get that `PATH` too
+([docs/sandbox.md](docs/sandbox.md#what-dax-looks-up-on-your-machine)
+says what stays open). `box.lifetime` says whether the
 place outlives the session: `session` (the default) returns it at the
 session's end, `persistent` keeps it, and `/return` and `/abandon` say
 which; they work from `dax attach` too and end the served session. The
@@ -1586,16 +1593,17 @@ move to another server; a resume that names one anew records them again.
 Resuming it with a server of your own under a name dax made up, such as
 `gh-ws`, is refused. Where the name is one an offered server declares
 itself, yours takes it and the offered one is renamed.
-A grant you gave for the session comes back on a resume only while the
-server's name still means the server it did: where the name is now another
-one's, the grant is left out, one line says which, and you are asked again.
+A grant you gave for the session, or kept for the project, is its MCP
+server's alone (see [Yes, always](#yes-always)): a resume gives a session
+grant back only to that server, one line says which are left out, and you
+are asked again.
 An A2A caller's conversation likewise goes on without a tool it had loaded
 under such a name, until it loads it again.
 A session recorded before dax kept the names has its grants for offered
 servers left out once, and the tools it had loaded from them are not
 loaded again by the resume: one line says the record does not say which
-server each was, and you load them again. Rules you kept for the project ("yes, always") and
-your own rules go by the name alone.
+server each was, and you load them again. The rules of your config and the
+project's go by the name alone.
 
 #### Trusting offered servers
 
@@ -2092,6 +2100,46 @@ does not come back. A kept one is the
 source `dax:saved`; delete it from the file to take it back. `dax
 attach` offers once only.
 
+A grant of an MCP server's tool, for the session or kept, is for the
+server that had the name when you gave it, and is in force only while the
+server with that name is that one. `/mcp remove` takes it out of force,
+another server added under the name is asked about, and the same one
+added back has it again. Which server it is goes by who declares it:
+
+| declared by | the same server while these are unchanged |
+| --- | --- |
+| your config | its name, and its URL if it has one. Not its command, so a new version keeps the grant |
+| the project's config, `--mcp`, `/mcp add`, an editor | its name, command, URL and `in` |
+| a workspace's offer | the workspace (the session's own, or the servers workspace's name), the address dax reached it at, and the name it declares |
+| a `--box` session's units | the name |
+
+A declarer is part of it: your own `gh` and a project's `gh` are two
+servers. A server dax cannot identify, one a program built on dax connects
+over a transport of its own, is offered for the session only, and a resume
+does not give that grant back. Only one connected server has a name (see
+`/mcp add`). In `grants.json` such a rule is in the project's `mcp` list
+with its server, the command, URL and address as hashes; other rules stay
+in `allow`.
+
+A session grant waits for its server. A resume, and ACP's `session/load`,
+whose editor's servers connect after it, gives it back when the server it
+was given to is there, then or later (`/mcp add`); another server of the
+name leaves it held, and one line says so.
+
+A rule of an MCP server's tool in `allow` records no server: one saved by
+an older dax, or one you wrote there, `mcp__gh__*` among them. It is held
+back and you are asked again; "yes, always" then keeps the tool's with its
+server and removes the old line. The first start that finds such rules
+names them, and moves them to the project's `held` list in `grants.json`,
+which is in force nowhere; `/permissions` lists them as held back until you
+keep the tool anew. Where the file cannot be written, the next start names
+them again. A kept rule whose server's name another server has now is named
+at each start, unless the same rule is in force for the server that has it;
+one whose server is only absent is not named. To allow by name whatever the
+server, write the rule in your config's `policy.allow`. An older dax
+ignores the `mcp` and `held` lists, so it asks again, and drops them when it
+saves a grant of its own.
+
 ### Hooks
 
 Your config's `hooks` (dax-hooks) run your own commands around each
@@ -2553,7 +2601,8 @@ model wrote.
   rule names gets, each source in turn with the file it came from (your
   config, the project's `.dax/config.json`, `~/.dax/grants.json` for the
   rules kept with `A`) and its rules, deny, ask and allow, as the engine
-  holds them (an alias such as `Read` expanded), the box's confinement
+  holds them, so a grant of an MCP server's tool shows only while its
+  [server](#yes-always) has the name (an alias such as `Read` expanded), the box's confinement
   claim, and the grant sets in force with their scope (a skill's, yours
   for the session, and the memory pass's own `a` under the pass's
   scope). `git push` ran unasked? This shows the `allow
@@ -2597,7 +2646,9 @@ model wrote.
   serve` older than `/mcp`, the listing says the servers are not
   listed.
 - `/mcp add <name> <command>` (tools are `mcp__<name>__<tool>`; a name has
-  letters, digits, `-` and `_`, and no `__`), `/mcp remove <label>`.
+  letters, digits, `-` and `_`, and no `__`), `/mcp remove <label>`. A name
+  is one connected server's: one your config, a workspace, an earlier
+  `/mcp add` or an editor has is refused, and you `/mcp remove` it first.
 - `/tools`, `/session`, `/help`.
 - `/name <text>` names the session; `/resume` lists this project's
   sessions and `/resume <n|ID|name>` continues one here (see
@@ -2672,7 +2723,8 @@ since two sessions would then record one conversation. The editor's working dire
 given, and be the one dax started in or below it: start dax there (the
 editor does).
 An editor's server may not take the name of a server your config or a
-workspace gives: it is refused, not renamed.
+workspace gives, nor of another server the session has, a second of the
+editor's own included: it is refused, not renamed.
 The editor's MCP servers start only under `--trust-mcp` (`"args":
 ["--front", "acp", "--trust-mcp"]`), stdio ones alone, on this machine
 whatever the workspace, with the `env` the editor gives handed to that

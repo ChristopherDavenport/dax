@@ -831,6 +831,12 @@ func permissionLines(info agent.Info) []string {
 		lines = append(lines, head)
 		list("  ", s.Allow, s.Ask, s.Deny)
 	}
+	if len(p.Held) > 0 {
+		lines = append(lines, `held back (saved by name, with no server recorded: you are asked, and "yes, always" keeps a tool's anew)`)
+		for _, r := range p.Held {
+			lines = append(lines, "  "+r)
+		}
+	}
 	if p.Confined != "" {
 		lines = append(lines, p.Confined)
 	}
