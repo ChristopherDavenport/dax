@@ -21,9 +21,9 @@ require (
 	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.55
 	github.com/ChristopherDavenport/agentturn/session v0.0.55
 	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.55
-	github.com/ChristopherDavenport/agentworkspace v0.0.17
-	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.17
-	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.17
+	github.com/ChristopherDavenport/agentworkspace v0.0.18
+	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.18
+	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.18
 	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.4
 	github.com/ChristopherDavenport/openresponses v0.0.24
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.24
