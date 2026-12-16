@@ -23,7 +23,9 @@ import (
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
+	"github.com/ChristopherDavenport/dax/ext/plan"
 	"github.com/ChristopherDavenport/dax/ext/tasks"
+	"github.com/ChristopherDavenport/dax/ext/toolsearch"
 )
 
 // roleMark finds the role a request's instructions name: ROLE-<name>.
@@ -474,4 +476,87 @@ func TestBackgroundMessagesAreFourALoop(t *testing.T) {
 	if strings.Contains(out[3], "running in the background, the most") || strings.Contains(out[3], "Error") {
 		t.Errorf("the main agent's own background message was refused: %q", out[3])
 	}
+}
+
+// toolsOptions are the options of a session with the extensions whose
+// tools a peer may or may not be given.
+func grantSession(t *testing.T, model *nestScript) *agent.Session {
+	t.Helper()
+	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+	o.Extensions = append(o.Extensions, tasks.New(), plan.New(), toolsearch.New())
+	sess, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	return sess
+}
+
+// What a created peer may be given: the peer tools, which act on the
+// loop that calls them, and not what acts on the person's session or on
+// the main conversation's tasks. The default set holds no peer tool, and
+// a peer hands on only what it holds.
+func TestACreatedPeerMayBeGivenThePeerToolsAndNotWhatActsOnThePersonsSession(t *testing.T) {
+	type grant struct {
+		tool  string
+		given bool
+	}
+	grants := []grant{
+		{"peer_create", true}, {"peer_send", true}, {"peers", true}, {"read_output", true},
+		{"tasks", false}, {"task_output", false}, {"task_cancel", false},
+		{"exit_plan_mode", false}, {"tool_search", false}, {"peer", false}, {"peer_model", false},
+	}
+	var calls [][2]string
+	for i, g := range grants {
+		args := fmt.Sprintf(`{"name":"p%d","description":"d","instructions":"You are ROLE-X.","tools":[%q]}`, i, g.tool)
+		calls = append(calls, [2]string{daxa2a.CreateTool, args})
+	}
+	model := &nestScript{calls: map[string][][2]string{"main": calls},
+		answers: map[string]func([]string) string{"main": func(outs []string) string { return strings.Join(outs, "\n") }}}
+	sess := grantSession(t, model)
+	out := driveMain(t, sess, "go")
+	if len(out) != len(grants) {
+		t.Fatalf("outputs %q", out)
+	}
+	for i, g := range grants {
+		refused := strings.Contains(out[i], "cannot be given to a peer")
+		t.Logf("| %s | %v | %.110s", g.tool, !refused, strings.ReplaceAll(out[i], "\n", " "))
+		if refused == g.given {
+			t.Errorf("%s: given = %v, want %v: %q", g.tool, !refused, g.given, out[i])
+		}
+	}
+}
+
+// A peer hands on only the tools it holds, and its default set holds no
+// peer tool: a peer given [read] alone creates a peer with no peer
+// tools, and one named read that it does not hold is refused.
+func TestAPeerHandsOnOnlyWhatItHoldsAndTheDefaultHoldsNoPeerTool(t *testing.T) {
+	model := &nestScript{calls: map[string][][2]string{
+		"main": {
+			{daxa2a.CreateTool, create("ay", "A")},
+			{daxa2a.SendTool, sendTo("ay", "go")},
+			{daxa2a.CreateTool, `{"name":"plain","description":"d","instructions":"You are ROLE-P."}`},
+			{daxa2a.ListTool, `{"name":"plain"}`},
+		},
+		"A": {
+			{daxa2a.CreateTool, `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["read"]}`},
+			{daxa2a.CreateTool, `{"name":"cee","description":"d","instructions":"You are ROLE-B.","tools":["peers"]}`},
+		},
+	}, answers: map[string]func([]string) string{"A": func(outs []string) string { return strings.Join(outs, "\n") }}}
+	sess := newSessionFor(t, model)
+	out := driveMain(t, sess, "go")
+	if len(out) != 4 {
+		t.Fatalf("outputs %q", out)
+	}
+	if !strings.Contains(out[1], "is not one of your tools") || !strings.Contains(out[1], "Created the peer cee") {
+		t.Errorf("A's creations: %q", out[1])
+	}
+	if strings.Contains(out[3], "peer_create") || strings.Contains(out[3], "peer_send") {
+		t.Errorf("a peer created with no tools has a peer tool: %q", out[3])
+	}
+}
+
+func newSessionFor(t *testing.T, model *nestScript) *agent.Session {
+	t.Helper()
+	return newSession(t, model, agentsession.NewMemoryStore())
 }
