@@ -550,8 +550,9 @@ func (h *hub) originCtx(owner string) context.Context {
 // of the peer's puts up (a peer's own peer_send, relaying what a peer of
 // its asks of the person) goes to the elicitor of the call that sent the
 // message the run answers, and so up through each level to the person.
-// The question keeps the call it is about (agentturn.AskedCall), which
-// names the peer that asks.
+// A question about a call keeps the call (agentturn.AskedCall), which
+// names the peer that asks; any other, one a tool itself puts, is given
+// the peer's name here, by the peer nearest the tool alone.
 func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.Answer, error) {
 	origin := h.originCtx(extension.OwnerFrom(ctx))
 	if origin == nil {
@@ -563,12 +564,33 @@ func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.An
 	}
 	if asked, ok := agentturn.AskedCallFrom(ctx); ok {
 		origin = agentturn.ContextWithAskedCall(origin, asked)
+	} else {
+		if name := peerOf(extension.OwnerFrom(ctx)); name != "" && ctx.Value(namedKey{}) == nil {
+			q.Message = "[the peer " + name + "] " + q.Message
+		}
+		origin = context.WithValue(origin, namedKey{}, true)
 	}
 	octx, cancel := context.WithCancel(origin)
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 	return elicit(octx, q)
+}
+
+// namedKey marks, on the context a question goes up on, that the peer it
+// came from has been named.
+type namedKey struct{}
+
+// peerOf is the name of the created peer whose conversation's runs carry
+// owner, "" for an owner that is none (SpawnID: a peer's name holds no
+// underscore).
+func peerOf(owner string) string {
+	rest, ok := strings.CutPrefix(owner[strings.LastIndex(owner, "/")+1:], "peer_")
+	if !ok {
+		return ""
+	}
+	name, _, _ := strings.Cut(rest, "_")
+	return name
 }
 
 // callerPrefix starts the key of a loop that is an A2A caller's

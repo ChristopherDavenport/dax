@@ -13,8 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -323,10 +326,14 @@ func outputsOf(end *agentturn.RunEnd) []string {
 // byMessage is the model of a served session's agents: a caller's
 // conversation makes the calls of the message it was sent (by the
 // message's text), a fork of it lists the peers, and a peer says how many
-// messages it has been sent.
-type byMessage struct{ calls map[string][][2]string }
+// messages it has been sent. With peer set, a peer makes those calls
+// instead, and then does not answer until its run is cancelled.
+type byMessage struct {
+	calls map[string][][2]string
+	peer  [][2]string
+}
 
-func (m byMessage) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+func (m byMessage) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	var users []string
 	outputs := 0
 	for _, it := range req.Input {
@@ -347,7 +354,11 @@ func (m byMessage) CreateStream(_ context.Context, req openresponses.Request, si
 	answer := "all done"
 	switch {
 	case strings.Contains(req.Instructions, "You are a sub-agent of dax"):
-		answer = fmt.Sprintf("seen %d user messages", len(users))
+		answer, calls = fmt.Sprintf("seen %d user messages", len(users)), m.peer
+		if len(calls) > 0 && outputs >= len(calls) {
+			<-ctx.Done()
+			return ctx.Err()
+		}
 	case strings.Contains(last, "You are now a fork"):
 		calls = [][2]string{{"peers", `{}`}}
 	default:
@@ -501,5 +512,55 @@ func TestAnA2ACallersConversationCreatesAtMostSixteenPeers(t *testing.T) {
 	out := callerOutputs(s, "c1")
 	if len(out) != 17 || !strings.Contains(out[15], "Created the peer p15") || !strings.Contains(out[16], "this conversation has created 16 peers, the most it may") {
 		t.Errorf("the creations: %q, want the seventeenth refused", out)
+	}
+}
+
+// A background process of a caller's peer ends with the caller's
+// tasks/cancel.
+func TestAnA2ACallersCancelEndsItsPeersProcess(t *testing.T) {
+	pidfile := filepath.Join(t.TempDir(), "server.pid")
+	start, err := json.Marshal(map[string]string{"action": "start", "command": "echo $$ > " + pidfile + "; exec sleep 300"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := byMessage{
+		calls: map[string][][2]string{"serve": {
+			{"peer_create", `{"name":"scout","description":"serves"}`},
+			{"peer_send", `{"peer":"scout","input":"start"}`},
+		}},
+		peer: [][2]string{{"background", string(start)}},
+	}
+	rules := policy.Rules{Allow: append(slices.Clone(peerRules.Allow), "background", "bash", "write")}
+	rig := startRig(t, &steps{}, rules, func(o *agent.Options) { withPeers(o); o.Streamer = m }, nil, false)
+	s := serveA2A(t, rig, false, t.TempDir())
+	alice := s.client(aliceToken)
+	res, err := alice.SendMessage(t.Context(), &a2a.MessageSendParams{Message: say("c1", "serve"), Config: &a2a.MessageSendConfig{Blocking: new(false)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, ok := res.(*a2a.Task)
+	if !ok {
+		t.Fatalf("the answer is a %T", res)
+	}
+	pid := 0
+	for end := time.Now().Add(15 * time.Second); pid == 0; time.Sleep(10 * time.Millisecond) {
+		if b, err := os.ReadFile(pidfile); err == nil {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		if time.Now().After(end) {
+			t.Fatal("the peer's process did not start")
+		}
+	}
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	if syscall.Kill(pid, 0) != nil {
+		t.Fatalf("pid %d is not running before the cancel", pid)
+	}
+	if _, err := alice.CancelTask(t.Context(), &a2a.TaskIDParams{ID: task.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(15 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("pid %d still runs after the cancel", pid)
+		}
 	}
 }
