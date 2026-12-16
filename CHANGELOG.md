@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.79 - 2026-12-15
 
 - Changed: dax again says when `--box` found a running persistent place, which the box's make now answers.
 - Dependencies: workspace-mcp v0.0.5: the box's make answers `found`; a session whose return or abandon failed is not settled again at its end, so a hung maker holds dax's exit once (10 minutes), not twice; `workspace-mcp box` takes a network and ecosystems.
