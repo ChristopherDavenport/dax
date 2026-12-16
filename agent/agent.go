@@ -2287,7 +2287,7 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 	s.servers = append(s.servers, info)
 	s.added = append(s.added, addedMCP{label: label, server: MCPServer{Name: name, Command: command}})
 	s.serversMu.Unlock()
-	if err := s.serversChanged(ctx, "the MCP server "+name+" added"); err != nil {
+	if err := s.serversChanged(ctx, "the MCP server "+name+" added", name); err != nil {
 		return "", errors.Join(err, s.RemoveMCP(label))
 	}
 	return label, nil
@@ -2311,7 +2311,7 @@ func (s *Session) RemoveMCP(label string) error {
 	s.servers = slices.DeleteFunc(s.servers, removed)
 	s.added = slices.DeleteFunc(s.added, func(a addedMCP) bool { return a.label == label })
 	s.serversMu.Unlock()
-	return errors.Join(err, s.serversChanged(context.Background(), "an MCP server removed"))
+	return errors.Join(err, s.serversChanged(context.Background(), "an MCP server removed", ""))
 }
 
 // mcpServers are the MCP servers connected, as Info.MCP lists them:

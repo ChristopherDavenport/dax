@@ -143,12 +143,13 @@ func (s *Session) applySaved(ctx context.Context, eng *agentpolicy.Engine, why s
 
 // serversChanged decides the grants again, the session's and the saved
 // ones, after an MCP server came or went, and changes what is in force
-// when they differ.
-func (s *Session) serversChanged(ctx context.Context, why string) error {
+// when they differ. came is the name of the server that came, "" for
+// none.
+func (s *Session) serversChanged(ctx context.Context, why, came string) error {
 	if s.Kit == nil || s.Kit.Engine() == nil {
 		return nil
 	}
-	if err := s.regrantServers(context.WithoutCancel(ctx)); err != nil {
+	if err := s.regrantServers(context.WithoutCancel(ctx), came); err != nil {
 		return err
 	}
 	s.modes.mu.Lock()

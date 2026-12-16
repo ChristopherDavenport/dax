@@ -288,6 +288,8 @@ func TestASessionIsNotResumedAcrossSSH(t *testing.T) {
 	here.Dir = dir
 	box := sshOptions(t, here, dialFake(t, "ssh://box"+dir, ExecutorOptions{}))
 	other := sshOptions(t, here, dialFake(t, "ssh://other"+dir, ExecutorOptions{}))
+	// For the server /mcp add starts below.
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 
 	record := func(o Options) (string, []byte) {
 		s, err := New(ctx, o)
@@ -346,6 +348,25 @@ func TestASessionIsNotResumedAcrossSSH(t *testing.T) {
 				t.Errorf("%s: session %s was written to by a refused resume", tc.name, id)
 			}
 		}
+	}
+
+	// A refused /resume writes nothing, with a server of /mcp add's to
+	// start again in the session it would have been.
+	h, err := New(ctx, here)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if _, err := h.AddMCP(ctx, "p", os.Args[0]); err != nil {
+		t.Fatal(err)
+	}
+	boxFiles := filepath.Join(here.Root, "sessions", boxID)
+	was := sessionFiles(t, boxFiles)
+	if _, err := h.Reopen(ctx, boxID); err == nil || !strings.Contains(err.Error(), "is not continued in") {
+		t.Errorf("Reopen here of a session over ssh: %v", err)
+	}
+	if now := sessionFiles(t, boxFiles); string(now) != string(was) {
+		t.Error("a refused /resume wrote to the session's record")
 	}
 
 	// A front's /resume and ACP's session/load pick among these.

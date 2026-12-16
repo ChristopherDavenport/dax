@@ -287,3 +287,70 @@ func TestAnEditorDrivesDaxOverACP(t *testing.T) {
 	}
 	e2.stop()
 }
+
+// An editor's servers connect after session/load has resumed: a session
+// grant for one of their tools waits for it, and goes to that server
+// alone, through a load with another server of the name too.
+func TestALoadedSessionsGrantWaitsForTheEditorsServer(t *testing.T) {
+	t.Setenv(testMCPServerEnv, "1")
+	base := t.TempDir()
+	dir := filepath.Join(base, "project")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := agent.Options{
+		Model: "scripted", Streamer: &steps{parent: [][2]string{{"mcp__p__where", `{}`}}},
+		Dir: dir, Root: filepath.Join(base, "sessions"), UserDir: filepath.Join(base, "user"),
+		Extensions: []extension.Extension{coding.New(0)},
+		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
+	}
+	ctx := context.Background()
+	// prompt is one prompt in a new process, of a new session for id ""
+	// and else of id, loaded, with the editor's server p started with
+	// args; an ask is answered with option. It returns the session and
+	// how often it asked.
+	prompt := func(id, option string, args ...string) (string, int) {
+		t.Helper()
+		sess, err := agent.New(ctx, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := startACPFront(t, sess, &acpFront{info: frontInfo{Dir: dir}, errw: io.Discard, trustMCP: true})
+		defer e.stop()
+		e.setPermit(func(acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+			return acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: option}}
+		})
+		e.call(acp.MethodInitialize, acp.InitializeRequest{ProtocolVersion: 1})
+		servers := []acp.MCPServer{{Name: "p", Command: os.Args[0], Args: args}}
+		if id == "" {
+			var created acp.NewSessionResponse
+			json.Unmarshal(e.call(acp.MethodSessionNew, acp.NewSessionRequest{CWD: dir, MCPServers: servers}).Result, &created)
+			id = created.SessionID
+		} else if m := e.call(acp.MethodSessionLoad, acp.LoadSessionRequest{SessionID: id, CWD: dir, MCPServers: servers}); m.Error != nil {
+			t.Fatalf("session/load: %+v", m.Error)
+		}
+		e.updates() // the replay
+		var res acp.PromptResponse
+		json.Unmarshal(e.call(acp.MethodSessionPrompt, acp.PromptRequest{SessionID: id, Prompt: []acp.ContentBlock{acp.Text("where")}}).Result, &res)
+		if res.StopReason != acp.StopEndTurn {
+			t.Errorf("stop reason %q", res.StopReason)
+		}
+		if us := e.updates(); !has(us, acp.UpdateToolCallUpdate, "pid=[") {
+			t.Errorf("the editor's server did not run: %+v", us)
+		}
+		return id, len(e.askedCalls())
+	}
+	id, asked := prompt("", acp.AllowAlways)
+	if asked != 1 {
+		t.Fatalf("the first call: asked %d times", asked)
+	}
+	if _, asked := prompt(id, acp.AllowOnce); asked != 0 {
+		t.Errorf("loaded with the same server: asked %d times", asked)
+	}
+	if _, asked := prompt(id, acp.AllowOnce, "v2"); asked != 1 {
+		t.Errorf("loaded with another command: asked %d times, want once", asked)
+	}
+	if _, asked := prompt(id, acp.AllowOnce); asked != 0 {
+		t.Errorf("loaded with the server granted again: asked %d times", asked)
+	}
+}

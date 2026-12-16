@@ -2,6 +2,7 @@ package agent
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/ChristopherDavenport/agentpolicy"
@@ -169,10 +170,13 @@ func TestASessionGrantResumesWithItsServerAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer b.Close()
+		// The new one holds the store.
+		id := a.ID()
+		a.Close()
 		if !ask(b, GrantOnce) {
 			t.Error("a new conversation has the other's grant")
 		}
-		c, err := b.Reopen(ctx, a.ID())
+		c, err := b.Reopen(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -181,6 +185,82 @@ func TestASessionGrantResumesWithItsServerAlone(t *testing.T) {
 			t.Error("the resumed conversation lost its grant")
 		}
 	})
+}
+
+// A grant whose server is not there at a resume waits for it: a resume of
+// that resume still has it, another server of the name does not get it,
+// and it is in force once the server is there.
+func TestASessionGrantWaitsForItsServer(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	ctx := t.Context()
+	command := os.Args[0]
+	var warned syncBuffer
+	defer CaptureWarnings(&warned)()
+	o := options(t, &scripted{calls: [][2]string{{"mcp__p__ping", `{}`}}})
+	o.Policy = confirmPolicy(t)
+	ask := func(s *Session, grant GrantKind) bool {
+		t.Helper()
+		var asked, offered []string
+		if _, err := Drive(ctx, s, grantPermit(s, grant, &asked, &offered), openresponses.UserText("go")); err != nil {
+			t.Fatal(err)
+		}
+		return len(asked) > 0
+	}
+	add := func(s *Session, command string) string {
+		t.Helper()
+		label, err := s.AddMCP(ctx, "p", command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return label
+	}
+	resume := func(id string) *Session {
+		t.Helper()
+		s, err := Resume(ctx, o, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s, err := New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(s, command)
+	ask(s, GrantSession)
+	id := s.ID()
+	s.Close()
+	// A server that is only absent is no news.
+	for range 2 {
+		warned.Reset()
+		resume(id).Close()
+		if got := warned.String(); strings.Contains(got, "mcp__p__ping") {
+			t.Errorf("a resume without the server says %q", got)
+		}
+	}
+	r := resume(id)
+	warned.Reset()
+	label := add(r, command+" v2")
+	if got := warned.String(); !strings.Contains(got, "another server has the name now") || !strings.Contains(got, "mcp__p__ping") {
+		t.Errorf("another server of the name: said %q", got)
+	}
+	if !ask(r, GrantOnce) {
+		t.Error("another server of the name has the grant")
+	}
+	if err := r.RemoveMCP(label); err != nil {
+		t.Fatal(err)
+	}
+	add(r, command)
+	if ask(r, GrantOnce) {
+		t.Error("the server granted, added again, is asked about")
+	}
+	r.Close()
+	r = resume(id)
+	defer r.Close()
+	add(r, command)
+	if ask(r, GrantOnce) {
+		t.Error("the grant did not come back after a resume of the resume")
+	}
 }
 
 // A sub-agent's own grant is its server's alone too.
