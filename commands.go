@@ -226,6 +226,9 @@ type commandResult struct {
 func command(ctx context.Context, t agentturn.Control, ctl agent.Controls, line string, running bool) (commandResult, error) {
 	r, err := runCommand(ctx, t, ctl, line, running)
 	r.out = view.Clean(r.out)
+	if unknown := (*unknownCommandError)(nil); errors.As(err, &unknown) {
+		return r, &unknownCommandError{name: view.Clean(unknown.name), help: view.Clean(unknown.help)}
+	}
 	if err != nil {
 		err = errors.New(view.Clean(err.Error()))
 	}
