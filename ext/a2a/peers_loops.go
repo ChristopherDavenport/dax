@@ -134,8 +134,12 @@ func (h *hub) of(ctx context.Context) (*peerSet, error) {
 		// (Env.CarryCaller), so every check that reads the caller sees
 		// them as the caller's.
 		key = callerKey(who)
+		// The loop's session is the conversation's, the recorder's own,
+		// whichever of its runs calls first: a fork's or a sub-agent's
+		// session is not where the conversation's peers are recorded. The
+		// recorder is read before setsMu is taken.
 		if rec := agentkit.RecorderFromContext(ctx); rec != nil {
-			note.rec, note.sid = rec, rec.SessionOf(ctx)
+			note.rec, note.sid = rec, rec.SessionID()
 		}
 	}
 	h.setsMu.Lock()
@@ -146,7 +150,13 @@ func (h *hub) of(ctx context.Context) (*peerSet, error) {
 			return nil, errNoNote
 		}
 	}
-	return h.setLocked(key, note), nil
+	c := h.setLocked(key, note)
+	// A caller's conversation is recorded by a recorder of each task's
+	// own: the set goes by the one of the latest call.
+	if key != "" && !nestedKey(key) && note.rec != nil {
+		c.noted = note
+	}
+	return c, nil
 }
 
 // note keeps what a run of the conversation key says of its loop, and

@@ -6,7 +6,9 @@ package dax
 // serve_a2a_person_test.go and serve_a2a_mode_test.go make of task.
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -316,4 +318,170 @@ func outputsOf(end *agentturn.RunEnd) []string {
 		}
 	}
 	return out
+}
+
+// byMessage is the model of a served session's agents: a caller's
+// conversation makes the calls of the message it was sent (by the
+// message's text), a fork of it lists the peers, and a peer says how many
+// messages it has been sent.
+type byMessage struct{ calls map[string][][2]string }
+
+func (m byMessage) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	var users []string
+	outputs := 0
+	for _, it := range req.Input {
+		switch v := it.(type) {
+		case *openresponses.Message:
+			if v.Role == openresponses.RoleUser {
+				users, outputs = append(users, v.Text()), 0
+			}
+		case *openresponses.FunctionCallOutput:
+			outputs++
+		}
+	}
+	last := ""
+	if len(users) > 0 {
+		last = users[len(users)-1]
+	}
+	var calls [][2]string
+	answer := "all done"
+	switch {
+	case strings.Contains(req.Instructions, "You are a sub-agent of dax"):
+		answer = fmt.Sprintf("seen %d user messages", len(users))
+	case strings.Contains(last, "You are now a fork"):
+		calls = [][2]string{{"peers", `{}`}}
+	default:
+		calls = m.calls[last]
+	}
+	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	if outputs < len(calls) {
+		c, err := em.FunctionCall("", calls[outputs][0])
+		if err != nil {
+			return err
+		}
+		if err := c.Arguments(calls[outputs][1]); err != nil {
+			return err
+		}
+		if err := c.Close(); err != nil {
+			return err
+		}
+		return em.Complete()
+	}
+	msg, err := em.Message(openresponses.PhaseFinalAnswer)
+	if err != nil {
+		return err
+	}
+	if err := msg.Text(answer); err != nil {
+		return err
+	}
+	if err := msg.Close(); err != nil {
+		return err
+	}
+	return em.Complete()
+}
+
+// callerOutputs are the call outputs the record of the conversation
+// contextID holds, in order.
+func callerOutputs(s *a2aServed, contextID string) []string {
+	s.t.Helper()
+	sess := s.session(contextID)
+	var out []string
+	for _, e := range sess.Path(sess.Leaf()) {
+		if it, ok := e.(*agentsession.ItemEntry); ok {
+			if o, ok := it.Item.(*openresponses.FunctionCallOutput); ok {
+				out = append(out, o.Output.Text)
+			}
+		}
+	}
+	return out
+}
+
+// restarting serves a session over m, and restart ends it and serves
+// another over the same record and conversations, as dax serve started
+// again does.
+func restarting(t *testing.T, m openresponses.Streamer) (s *a2aServed, restart func() *a2aServed) {
+	t.Helper()
+	dir := t.TempDir()
+	tweak := func(o *agent.Options) { withPeers(o); o.Streamer = m }
+	rig := startRig(t, &steps{}, peerRules, tweak, nil, false)
+	s = serveA2A(t, rig, false, dir)
+	return s, func() *a2aServed {
+		t.Helper()
+		s.close()
+		if err := rig.sess.Close(); err != nil {
+			t.Fatal(err)
+		}
+		next := startRig(t, &steps{}, peerRules, func(o *agent.Options) {
+			tweak(o)
+			o.Root, o.Dir, o.UserDir = rig.o.Root, rig.o.Dir, rig.o.UserDir
+		}, nil, false)
+		return serveA2A(t, next, false, dir)
+	}
+}
+
+// say1 sends text in the conversation contextID and waits for its task.
+func say1(s *a2aServed, contextID, text string) {
+	s.t.Helper()
+	task, err := send(s.t, s.client(aliceToken), say(contextID, text))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if task.Status.State != a2a.TaskStateCompleted {
+		s.t.Fatalf("%s: the task is %s", text, task.Status.State)
+	}
+}
+
+// A caller's loop is the conversation's: a fork that lists the peers
+// first does not make the fork's session the loop's, so a peer the
+// conversation created is found, with its conversation, after a restart.
+func TestAnA2ACallersPeerIsFoundAfterARestartWhenAForkCallsFirst(t *testing.T) {
+	fork := [2]string{"fork", `{"input":"list the peers"}`}
+	m := byMessage{calls: map[string][][2]string{
+		"make": {fork, {"peer_create", `{"name":"scout","description":"looks around"}`}, {"peer_send", `{"peer":"scout","input":"hi"}`}},
+		"back": {fork, {"peer_send", `{"peer":"scout","input":"again"}`}},
+	}}
+	s, restart := restarting(t, m)
+	say1(s, "c1", "make")
+	if out := callerOutputs(s, "c1"); len(out) != 3 || !strings.Contains(out[2], "seen 1 user messages") {
+		t.Fatalf("before the restart: %q", out)
+	}
+	s = restart()
+	say1(s, "c1", "back")
+	if out := callerOutputs(s, "c1"); len(out) != 5 || !strings.Contains(out[4], "seen 2 user messages") {
+		t.Errorf("after the restart: %q, want scout to have seen both messages", out)
+	}
+}
+
+// A caller's conversation is recorded by a new recorder each task: what a
+// later task creates is on the conversation's record, where a restart
+// finds it.
+func TestAnA2ACallersPeerCreatedInALaterTaskIsFoundAfterARestart(t *testing.T) {
+	m := byMessage{calls: map[string][][2]string{
+		"look": {{"peers", `{}`}},
+		"make": {{"peer_create", `{"name":"scout","description":"looks around"}`}},
+		"ask":  {{"peers", `{}`}},
+		"back": {{"peer_send", `{"peer":"scout","input":"hi"}`}},
+	}}
+	s, restart := restarting(t, m)
+	say1(s, "c1", "look")
+	say1(s, "c1", "make")
+	say1(s, "c1", "ask")
+	if out := callerOutputs(s, "c1"); len(out) != 3 || !strings.Contains(out[2], "1 peer.") {
+		t.Errorf("before the restart: %q, want the three calls on the conversation's path", out)
+	}
+	sess := s.session("c1")
+	defined := 0
+	for _, e := range sess.Path(sess.Leaf()) {
+		if ce, ok := e.(*agentsession.CustomEntry); ok && ce.NS == daxa2a.PeerNS {
+			defined++
+		}
+	}
+	if defined != 1 {
+		t.Errorf("the conversation's path holds %d definitions, want scout's", defined)
+	}
+	s = restart()
+	say1(s, "c1", "back")
+	if out := callerOutputs(s, "c1"); len(out) != 4 || !strings.Contains(out[3], "seen 1 user messages") {
+		t.Errorf("after the restart: %q, want scout found", out)
+	}
 }
