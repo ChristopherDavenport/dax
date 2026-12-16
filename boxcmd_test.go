@@ -323,6 +323,14 @@ func TestBoxDownRefusesADamagedPlaceAndAPath(t *testing.T) {
 			t.Errorf("%v: it asked: %q", tc.args, out)
 		}
 	}
+	// The refusal says where the place's work may be, and how to find what
+	// to remove.
+	_, err = dax("down", persistentID)
+	for _, want := range []string{"Work not yet returned may be in its directory, " + damaged + ".", "by hand", "docker ps -a --filter label=agentworkspace.checkout=" + persistentID} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("down: err = %v, want %q", err, want)
+		}
+	}
 	if len(m.calls) != 0 {
 		t.Errorf("the maker was asked %q, want nothing", m.calls)
 	}

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -25,6 +26,11 @@ import (
 
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 )
+
+// placeIDLabel is the docker label agentworkspace's checkout package puts on a
+// place's containers, its value the place's ID. The package exports no name
+// for it.
+const placeIDLabel = "agentworkspace.checkout"
 
 // placeMaker is what dax box asks of the place maker (workspace.Maker).
 type placeMaker interface {
@@ -277,9 +283,10 @@ func newBoxDownCmd(d boxDeps) *cobra.Command {
 				return fmt.Errorf("box down: a running session holds place %s: use /return or /abandon there, or end that session first", p.ID)
 			}
 			// Nothing is known of such a place, its project and its mode
-			// among them, so neither end is asked for.
+			// among them, so neither end is asked for, and the person is
+			// told what to remove.
 			if p.State == boxplace.PlaceUnreadable {
-				return fmt.Errorf("box down: place %s: its record cannot be read (%s); nothing is removed", p.ID, view.Clean(p.Err))
+				return fmt.Errorf("box down: place %[1]s: its record cannot be read (%[2]s); nothing is removed. Work not yet returned may be in its directory, %[3]s. Remove that directory by hand, and its container if one is left: `docker ps -a --filter label=%[4]s=%[1]s`", p.ID, view.Clean(p.Err), view.Clean(filepath.Join(d.stateDir(), p.ID)), placeIDLabel)
 			}
 			how := ""
 			switch {
