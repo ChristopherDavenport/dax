@@ -744,7 +744,11 @@ What is not equal yet, and why:
   `dax:server_names` keeps the map of the offered servers; a resume that
   decides a name the record does not hold writes it again as a `dax`
   entry, and the last on the path holds. A session grant whose server name
-  the map shows as another server's is not made again (`movedNames`). An offered list
+  the map shows as another server's is not made again (`movedNames`). Tool names
+  a record holds are held to the same: a created peer is built again under
+  `extension.Restoring`, where `StartTool` refuses a moved name, and an A2A
+  caller's conversation drops the loaded tools its own record shows as
+  another server's (`agent/callermoved.go`). An offered list
   is connected only once the user has trusted it (`agent/offeredtrust.go`):
   the far side chose it, and over ssh it is a file the model's own bash can
   write. The trust is kept in `mcp-trust.json`'s `offered`, by the
