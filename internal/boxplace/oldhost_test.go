@@ -2,6 +2,7 @@ package boxplace
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"text/template"
@@ -24,7 +25,10 @@ func (c listedContainer) Label(k string) string { return c.labels[k] }
 // whose `\t` docker reads as a tab.
 func psLines(t *testing.T, cs ...listedContainer) string {
 	t.Helper()
-	tmpl, err := template.New("ps").Parse(strings.ReplaceAll(oldHostFormat, `\t`, "\t") + "\n")
+	tmpl, err := template.New("ps").Funcs(template.FuncMap{"json": func(v any) (string, error) {
+		b, err := json.Marshal(v)
+		return string(b), err
+	}}).Parse(strings.ReplaceAll(oldHostFormat, `\t`, "\t") + "\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +84,10 @@ func TestOldHost(t *testing.T) {
 			ctr("dax-unit-1", "dax.box.of", "dax-app-1", unitLabel, "dax"),
 		)}},
 		{name: "a label of the person's own with another value", d: &unitDocker{listed: psLines(t, ctr("mine", "dax.box", "yes"))}},
+		{name: "a label that holds a line of its own", d: &unitDocker{listed: psLines(t,
+			ctr("theirs", "dax.box", "no\n\"postgres\"\t\"1\"\t\"\"\t\"\"\t\"\"\t\"\""),
+		)}},
+		{name: "a name docker would not take", d: &unitDocker{listed: psLines(t, ctr("a; rm -rf b", "dax.box", "1"))}},
 		{name: "docker fails", d: &unitDocker{failList: "cannot connect"}},
 		{name: "docker does not answer", d: &unitDocker{hangList: true}, cut: true},
 	} {

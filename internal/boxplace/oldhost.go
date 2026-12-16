@@ -6,6 +6,8 @@ package boxplace
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,8 +26,14 @@ const placeLabel = "io.github.christopherdavenport.agentworkspace.container"
 // on one (a box's own, its egress sidecar's and an MCP unit's), and the labels
 // of a place and of a unit beside one. A container's labels include its
 // image's, so an image committed from an old box carries the old labels into
-// every place and unit made from it: the last two tell those apart.
-const oldHostFormat = `{{.Names}}\t{{.Label "dax.box"}}\t{{.Label "dax.box.proxy"}}\t{{.Label "dax.box.of"}}\t{{.Label "` + placeLabel + `"}}\t{{.Label "` + unitLabel + `"}}`
+// every place and unit made from it: the last two tell those apart. Each is
+// JSON, so that a label an image chose, which may hold a tab or a newline,
+// cannot pass for another container's line.
+const oldHostFormat = `{{json .Names}}\t{{json (.Label "dax.box")}}\t{{json (.Label "dax.box.proxy")}}\t{{json (.Label "dax.box.of")}}\t{{json (.Label "` + placeLabel + `")}}\t{{json (.Label "` + unitLabel + `")}}`
+
+// containerName is what docker takes as a container's name: the names go into
+// a command the person may copy.
+var containerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 // oldHost says, in one line, the containers the old box host left, running or
 // not, and the docker command that removes them. It removes none. A docker
@@ -45,13 +53,19 @@ func oldHost(ctx context.Context, o Options, say func(string)) {
 	}
 	var names []string
 	for _, line := range strings.Split(out.String(), "\n") {
-		// The last fields of an old container are empty, so the line is not
-		// trimmed of its tabs.
-		f := strings.Split(strings.TrimRight(line, "\r"), "\t")
-		if len(f) != 6 {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
+		if len(fields) != 6 {
 			continue
 		}
+		var f [6]string
+		bad := false
+		for i, field := range fields {
+			bad = bad || json.Unmarshal([]byte(field), &f[i]) != nil
+		}
 		name, box, proxy, of, place, unit := f[0], f[1], f[2], f[3], f[4], f[5]
+		if bad || !containerName.MatchString(name) {
+			continue
+		}
 		if place != "" || unit != "" {
 			continue
 		}
