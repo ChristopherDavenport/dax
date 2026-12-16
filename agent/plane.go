@@ -58,8 +58,9 @@ var ErrHeld = errors.New("calls held for approval when the session stopped wait 
 //     fronts answer with a line) or a page to visit is cancelled, and
 //     noted, and with no front
 //     answering questions (Answering) a tool's question is cancelled and
-//     a sub-agent's call the policy asks about stays deferred, so its
-//     task call fails input-required (agentturn RFC 0001 Composition).
+//     a sub-agent's call the policy asks about stays deferred, so the
+//     call that started it fails input-required (agentturn RFC 0001
+//     Composition).
 //
 // Questions asked while a call runs are agentturn.Question events,
 // answered with Reply; what the user says with an answer is its Note.
@@ -353,7 +354,7 @@ func (s *Session) ContinueFrom(ctx context.Context, entryID string) error {
 // Answering says a front answers the questions asked while a call
 // runs, until the returned func is called. With none answering, a
 // question is not asked: a tool's is cancelled, and a sub-agent's call
-// the policy asks about stays deferred, its task call failing
+// the policy asks about stays deferred, the call that started it failing
 // input-required, naming the call, for the main agent's model.
 func (s *Session) Answering() (done func()) {
 	s.answering.Add(1)
@@ -523,7 +524,7 @@ type Rules struct {
 	// call the policy asks about (q.Call), a tool's own question. What
 	// it says with the answer is its Note, which the model is told of an
 	// answer about a call. Nil leaves the questions unasked: a
-	// sub-agent's call stays deferred, its task call failing
+	// sub-agent's call stays deferred, the call that started it failing
 	// input-required, and a tool's question is cancelled.
 	Reply func(q agentturn.Question) agenttool.Answer
 	// Refused, when set, is told of each call Permit refused.

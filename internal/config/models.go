@@ -25,7 +25,7 @@ type ModelEntry struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 	// Use says when to use the model, in a line the main agent reads in
-	// the model argument of task and peer_create; required.
+	// the model argument of peer_create; required.
 	Use string `json:"use"`
 	// The connection, as the top level's fields of the same names say it
 	// for the shorthand. A claude-cli entry takes none of them, so every

@@ -97,7 +97,7 @@ type Definition struct {
 	Model string `json:"model"`
 	// ResolvedModel is the model Model named when the peer was created.
 	ResolvedModel string `json:"resolved_model"`
-	// Tools are the tool names as given; none is a task's default set.
+	// Tools are the tool names as given; none is the default set.
 	Tools []string `json:"tools,omitempty"`
 }
 
@@ -225,10 +225,6 @@ type peer struct {
 	// used is when a message last went to the peer (touch), which peers
 	// orders by. Guarded by the peer set's mu.
 	used time.Time
-
-	// stop, set for an unnamed peer alone (peers_unnamed.go), ends the
-	// peer's runs when the task call it serves is over.
-	stop context.Context
 }
 
 // touch notes that a message goes to p now. The caller holds c.mu.
@@ -262,10 +258,10 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 	}
 	var out []agenttool.Tool
 	// With no sub-agent default, no catalogue's Default entry and no
-	// sub-agent model, there is no side unit to create, as there is no
-	// task (dax-agents): peer_create is not offered, and peer_send and
-	// peers stay for the configured peers.
-	if c.sub.SubagentDefault(c.env) != "" {
+	// sub-agent model, there is no peer to create, and with NoCreate none
+	// is wanted: peer_create is not offered, and peer_send and peers stay
+	// for the configured peers.
+	if !c.noCreate && c.sub.SubagentDefault(c.env) != "" {
 		out = append(out, agenttool.NewFunc(CreateTool,
 			"Establish a peer: an agent of its own that you converse with through "+SendTool+", which keeps each conversation between your messages. "+
 				"It runs nothing until you send it a message, and an idle one costs nothing. A peer lasts for this session. "+
@@ -276,8 +272,8 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 				"That is your own default set: a peer that creates one hands on those of them it holds, and only the main agent and a peer that holds "+CreateTool+", "+SendTool+" and "+ListTool+" can give those three, not an A2A caller. "+
 				"For a question or an investigation that should change nothing, give it only the tools that look: tools: "+quotedNames(toolNames(c.env.ReadOnlyTools()))+". "+
 				"Several peers may work at once; give them separate files. Review what a peer reports before relying on it.",
-			// The model argument lists the session's entries, as task's
-			// does.
+			// The model argument lists the session's entries, which a
+			// struct tag cannot.
 			withModelDesc(createSchema, c.sub.ModelDescription(c.env)), c.createCall,
 			// The state a send to the peer's default conversation names
 			// (conversationOf), so a create and that send written in one
@@ -383,12 +379,8 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	for _, t := range p.cfg.ResolveTools(ctx) {
 		names = append(names, t.Name())
 	}
-	own := ""
-	if !c.bare {
-		own = fmt.Sprintf(" It also has %s, %s and %s for its own background work.", taskguide.ListTool, taskguide.OutputTool, taskguide.CancelTool)
-	}
-	return text(fmt.Sprintf("Created the peer %s on %s with the tools %s.%s It has run nothing: send it a message with %s.",
-		a.Name, p.cfg.ModelName, strings.Join(names, ", "), own, SendTool)), nil
+	return text(fmt.Sprintf("Created the peer %s on %s with the tools %s. It also has %s, %s and %s for its own background work. It has run nothing: send it a message with %s.",
+		a.Name, p.cfg.ModelName, strings.Join(names, ", "), taskguide.ListTool, taskguide.OutputTool, taskguide.CancelTool, SendTool)), nil
 }
 
 // restore reads, once a process, the definitions the path to the main
@@ -539,69 +531,53 @@ func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition
 	return p, nil
 }
 
-// serve is the engine below a peer's name: it serves cfg, a task's
-// configuration resolved for one agent, behind front/a2a and joins
-// tools/a2a to it in memory. A created peer's (establish) and an
-// unnamed one's, a task call's (peers_unnamed.go, step five), are
-// served by this one function.
+// serve is the engine below a peer's name: it serves cfg, the peer's
+// configuration, behind front/a2a and joins tools/a2a to it in memory.
 func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg agentturn.Config) (*peer, error) {
 	var err error
 	d := Definition{Name: name}
-	// The kit's parts after the peer's own prompt, as a task's follow
-	// its prompt: the memory block and the AGENTS.md chain, rendered
-	// for each request and recorded as parts.
+	// The kit's parts after the peer's own prompt: the memory block and
+	// the AGENTS.md chain, rendered for each request and recorded as
+	// parts.
 	if cfg, err = kit.ChildConfig(cfg, agentkit.PartMemory, agentsmd.PartID); err != nil {
 		return nil, err
 	}
 	// The served run has nothing of the caller's context, so what a
-	// sub-agent's run finds there is put in its configuration: where a
-	// tool's records go (the recorder writes each in the session of the
-	// run on the context, the conversation's). No late results: the
-	// session's Redeliver queues into the main session's record, and
-	// the peer has no tasks yet.
+	// run finds there is put in its configuration: where a tool's records
+	// go (the recorder writes each in the session of the run on the
+	// context, the conversation's).
 	//
 	// A call the peer's policy asks about is not put to anyone from
 	// here: it is escalated to the caller over A2A, as a remote peer
 	// escalates one (front/a2a's WithEscalation), and tools/a2a's
 	// WithAskCaller puts it to the elicitor of the peer_send call. That
 	// is the path a served dax takes under --a2a-escalate, shared, and
-	// the question names the peer and the call. So no ToolElicitor.
-	main := kit.Config()
-	cfg.ToolRecorder, cfg.ToolElicitor, cfg.RedeliverLate = main.ToolRecorder, nil, nil
-	if !c.bare {
-		// A question a call of the peer's puts up (a peer_send of its own,
-		// which relays the questions of the peers it created) goes to the
-		// call that sent it its message (peers_loops.go, asking).
-		cfg.ToolElicitor = c.asking
-	}
-	// Step four: the peer has tasks of its own, as the session's agent
-	// has them (a served dax's conversations run under the session's
-	// configuration, which carries both): a call of the peer's may leave
-	// work running, front/a2a holds the A2A task for it (hold), and its
-	// end is framed for the peer's model as the session's are. task's
-	// configuration is a child's and has neither. RedeliverLate stays
-	// nil: the recorder's Redeliver writes into the ROOT session
-	// whatever context it is given, and the one late result it would
-	// queue for a peer (a task ended without a run) is never produced
-	// here, since front/a2a keeps an aborted run's tasks and closes them
-	// with the A2A task.
+	// the question names the peer and the call. The ToolElicitor is for
+	// a question a call of the peer's puts up itself (a peer_send of its
+	// own, which relays the questions of the peers it created), which
+	// goes to the call that sent it its message (peers_loops.go, asking).
 	//
-	// Step five: bare (DAX_TASK_ENGINE_TASKS=off, an unnamed peer's
-	// alone) leaves both out, which is what a task's child has today: no
-	// tasks of its own and no task tools.
-	if !c.bare {
-		cfg.Tasks, cfg.FrameLateResult = main.Tasks, main.FrameLateResult
-		// Gap two: with tasks of its own come the tools that list, read
-		// and cancel them, over the peer's own tasks alone (peers_own.go).
-		cfg = withOwnTasks(cfg)
-		// A peer the peer sends to may answer again while its own task is
-		// held: that report arrives as an event on the call's inbox, and
-		// wakes this peer as one wakes the main agent.
-		cfg.Events, cfg.FrameEvent = main.Events, main.FrameEvent
-		// The consent is from the verdicts of the peer's own calls
-		// (Env.ChildPolicy), not the main agent's observer.
-		cfg.Consent = peerConsent(c.env.ChildConsent())
-	}
+	// The peer has tasks of its own, as the session's agent has them: a
+	// call of the peer's may leave work running, front/a2a holds the A2A
+	// task for it (hold), and its end is framed for the peer's model as
+	// the session's are. RedeliverLate stays nil: the recorder's
+	// Redeliver writes into the ROOT session whatever context it is
+	// given, and the one late result it would queue for a peer (a task
+	// ended without a run) is never produced here, since front/a2a keeps
+	// an aborted run's tasks and closes them with the A2A task.
+	main := kit.Config()
+	cfg.ToolRecorder, cfg.ToolElicitor, cfg.RedeliverLate = main.ToolRecorder, c.asking, nil
+	cfg.Tasks, cfg.FrameLateResult = main.Tasks, main.FrameLateResult
+	// With tasks of its own come the tools that list, read and cancel
+	// them, over the peer's own tasks alone (peers_own.go).
+	cfg = withOwnTasks(cfg)
+	// A peer the peer sends to may answer again while its own task is
+	// held: that report arrives as an event on the call's inbox, and
+	// wakes this peer as one wakes the main agent.
+	cfg.Events, cfg.FrameEvent = main.Events, main.FrameEvent
+	// The consent is from the verdicts of the peer's own calls
+	// (Env.ChildPolicy), not the main agent's observer.
+	cfg.Consent = peerConsent(c.env.ChildConsent())
 	p := c.newPeer(d.Name)
 	p.cfg = cfg
 	// Served in this process: the session chooses each conversation's

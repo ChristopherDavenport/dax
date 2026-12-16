@@ -19,9 +19,6 @@ import (
 // ForkTool is the name of the fork tool.
 const ForkTool = "fork"
 
-// forkTurns bounds a fork's run, as a task's is.
-const forkTurns = taskTurns
-
 // forkDescription is what the main agent is told of the fork tool. The
 // cost is said here because it is not the first request's: a fork
 // sends the conversation with every request it makes. Where the
@@ -36,7 +33,7 @@ const forkDescription = "Continue this conversation on a side branch for one pie
 	"anything you have just decided in input. It works " +
 	"under the same policy and returns a report; what it read and tried stays out of this conversation. Use it only " +
 	"when the work depends on what was said and decided here and a brief would leave that out: a fork sends this " +
-	"whole conversation with every request it makes, at this model's price, so a task with a complete " +
+	"whole conversation with every request it makes, at this model's price, so a peer with a complete " +
 	"brief is usually the better call. Several fork calls in one turn run in parallel from the same point."
 
 // forkArgs are the fork tool's arguments. A fork names no model and no
@@ -64,9 +61,9 @@ func forkDirective(refused []string) string {
 }
 
 // fork is the fork tool: the main agent continued on a branch of its
-// conversation (agentkit.WithForkAgent). Where task is an agent of
-// dax-agents' own making, with its own instructions, tools and model,
-// a fork has none of its own: it runs under the session's
+// conversation (agentkit.WithForkAgent). Where a created peer is an
+// agent of its own, with its own instructions, tools and model, a fork
+// has none of its own: it runs under the session's
 // assembled configuration as it stands at the call, its session begins
 // from its parent's before the response that made the call, and its
 // first request is its parent's request and one message more, so the
@@ -94,7 +91,7 @@ func (o Options) forkCall(env extension.Env) func(context.Context, forkArgs, age
 		main, think := env.Live()
 		cfg = call(ctx, env, cfg, main, think)
 		refused := env.ForkRefused()
-		cfg.MaxTurns = forkTurns
+		cfg.MaxTurns = maxTurns
 		cfg.BeforeToolCall = notAForks(refused, env.ChildPolicy(ForkTool))
 		cfg.AfterToolCall = env.ChildAfterToolCall()
 		// The kit's turn hooks are kept (ForkConfig's chain: the held
@@ -102,7 +99,7 @@ func (o Options) forkCall(env extension.Env) func(context.Context, forkArgs, age
 		// among them), with the last-turn note after them; the nested
 		// AGENTS.md hook is already in that chain, so it is not added
 		// again.
-		cfg.BeforeTurn = lastTurn(forkTurns, cfg.BeforeTurn)
+		cfg.BeforeTurn = lastTurn(maxTurns, cfg.BeforeTurn)
 		return cfg, openresponses.Items{openresponses.UserText(forkDirective(refused) + "\n\n" + a.Input)}, nil
 	}
 }
@@ -134,8 +131,8 @@ type depthKey struct{}
 // deeper returns ctx as the context of a child one level further in,
 // or an error when the call would nest past max levels below the ones
 // the main agent starts (extension.Env.SubagentDepth). The dispatch
-// wrapper applies it to every dax-agents call, so one limit counts
-// forks and sub-agents alike.
+// wrapper applies it to every fork call, and peer_create asks it
+// (Deeper), so one limit counts forks and peers alike.
 func deeper(ctx context.Context, name string, max int) (context.Context, error) {
 	level, _ := ctx.Value(depthKey{}).(int)
 	if level > max {

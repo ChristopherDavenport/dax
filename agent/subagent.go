@@ -62,7 +62,8 @@ func (s *Session) SetSubagentModel(name string) error {
 // sideUnits reports whether the session has a sub-agent default, and so
 // side units: with a catalogue, an entry marked default; without one, a
 // sub-agent model of its own (Options.SubagentModel, a record's). With
-// none, task is not offered and /model subagent has nothing to change.
+// none, peer_create is not offered and /model subagent has nothing to
+// change.
 func (s *Session) sideUnits() bool {
 	if len(s.opts.Models) > 0 {
 		for _, e := range s.opts.Models {

@@ -60,6 +60,7 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/toolrender"
+	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 // Name is the extension's name, and so its rules' source:
@@ -107,8 +108,12 @@ type Options struct {
 	// CardTimeout bounds each card's fetch; zero is DefaultCardTimeout.
 	CardTimeout time.Duration
 	// Subagent is dax-agents' options, which a created peer's model is
-	// resolved under as a task's is.
+	// resolved under.
 	Subagent agents.Options
+	// NoCreate leaves peer_create out, so the session creates no agent:
+	// dax's agents setting, off. peer_send and peers stay, for the
+	// configured peers.
+	NoCreate bool
 
 	// transport carries the clients' requests; nil is
 	// http.DefaultTransport. Only this package's tests set it, to trust
@@ -176,18 +181,65 @@ func loopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// guide is the main agent's guide to its peers: when a peer is the
-// tool and when a task is, and how a conversation is carried on. The
-// tools' descriptions say how each works. It is the main agent's alone:
-// a sub-agent's and a created peer's prompt leave it out (dax-agents'
-// ownInstructions).
-const guide = "Peers are agents you hold a conversation with; use one for an agent you will come back to, such as a reviewer you send each revision to or a worker you redirect, and " + taskTool + " for work you can brief once and want one answer from.\n" +
-	"- Create a peer and send it its first message in one response: " + CreateTool + ", then " + SendTool + " to its default conversation.\n" +
-	"- A peer given " + CreateTool + ", " + SendTool + " and " + ListTool + " in " + CreateTool + "'s tools creates and uses peers of its own; they are not in the default set, and only the main agent and a peer that holds them can hand them on. A peer's default tools are those of the creating conversation's: a peer that creates one hands on what it holds of them.\n" +
-	"- A message to a conversation that is still working is delivered into that work.\n" +
-	"- A peer whose work goes on after it answered reports as it goes: each further answer arrives by itself, so do not ask for it.\n" +
-	"- When a peer asks you a question, your next message to it is the answer.\n" +
-	"- Name the conversation when you keep several with one peer; left out, it is " + DefaultConversation + "."
+// The guides to peers. They are the main agent's alone: a sub-agent's
+// and a created peer's prompt leave them out (dax-agents'
+// ownInstructions). The tools' descriptions say how each works; these
+// say how to divide the work, the main agent's context holding
+// everything it reads to the end of the session. A front shows the user
+// only the start of a peer's report, so the main agent's reply is where
+// its findings reach the user.
+const (
+	// createGuide is the guide when a peer can be created.
+	createGuide = "Your context lasts the whole session; spend it on decisions, and let peers do the reading and the routine work. " +
+		"A peer is an agent of its own, running beside you, that sees only what you send it.\n" +
+		"- Use one for a change you can brief completely, giving the goal, the files, the conventions and how to check it; " +
+		"and for a question whose answer means reading or searching many files: ask one focused question, ask for the conclusion with paths and lines, not file contents, " +
+		"give it only the tools that look, which " + CreateTool + "'s description lists, so it changes nothing, and split a broad sweep over several peers.\n" +
+		"- Create a peer and send it its first message in one response: " + CreateTool + ", then " + SendTool + " to its default conversation. " +
+		"Several such pairs in one response run side by side; give them separate files.\n" +
+		"- Send more work on the same subject to the peer that has the context: the next revision to a reviewer, a correction to the worker that made the change. " +
+		"For unrelated work create another; an idle peer costs nothing.\n" +
+		"- background: true on " + SendTool + " returns at once and delivers the answer later, as a message that wakes you; use it for work that is not on the path of your next step. " +
+		"When all that is left is its answer, end your turn: that is how you wait. " + taskguide.ListTool + " lists what runs and " + taskguide.CancelTool + " stops one.\n" +
+		"- Work directly when you know the file or symbol, when the change is small, or when you need to see the code to decide.\n" +
+		"- Do not repeat a search you delegated. Before you build on a peer's report, read the lines it depends on.\n" +
+		"- In your reply, pass on what a peer found, since the user sees only the start of its report; do not repeat file contents or command output.\n" +
+		"- A peer given " + CreateTool + ", " + SendTool + " and " + ListTool + " in " + CreateTool + "'s tools creates and uses peers of its own; they are not in the default set, and only the main agent and a peer that holds them can hand them on. A peer's default tools are those of the creating conversation's: a peer that creates one hands on what it holds of them.\n" +
+		conversationGuide
+	// configuredGuide is the guide when the peers are the configured ones
+	// alone.
+	configuredGuide = "Peers are agents you hold a conversation with.\n" + conversationGuide
+	// conversationGuide is how a conversation is carried on.
+	conversationGuide = "- A message to a conversation that is still working is delivered into that work.\n" +
+		"- A peer whose work goes on after it answered reports as it goes: each further answer arrives by itself, so do not ask for it.\n" +
+		"- When a peer asks you a question, your next message to it is the answer.\n" +
+		"- Name the conversation when you keep several with one peer; left out, it is " + DefaultConversation + "."
+)
+
+// guide is the guide to the peers the session has: "" with none
+// configured and none to create.
+func (o Options) guide() string {
+	switch {
+	case o.creates():
+		return createGuide
+	case len(o.Remotes) > 0:
+		return configuredGuide
+	}
+	return ""
+}
+
+// creates reports whether the options offer peer_create: it is not left
+// out (NoCreate) and there is a sub-agent default, the catalogue's
+// Default entry or, with no catalogue, the sub-agent model.
+func (o Options) creates() bool {
+	switch {
+	case o.NoCreate:
+		return false
+	case len(o.Subagent.Models) > 0:
+		return slices.ContainsFunc(o.Subagent.Models, func(e agents.ModelEntry) bool { return e.Default })
+	}
+	return o.Subagent.Model != ""
+}
 
 // reportMargin is what a framed report may take past a2atool's
 // ReportTextBytes: the line saying it was cut, and the bytes that
@@ -225,13 +277,11 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 	}, true
 }
 
-// taskTool is dax-agents' sub-agent tool, which the guide compares a
-// peer with.
-const taskTool = "task"
-
 // New is dax-a2a over the remotes in o. It owns the peer tools
-// (peer_create, peer_send, peers) and the call a message to a
-// configured peer claims (PeerCall). Its rules allow the three tools,
+// (peer_create, peer_send, peers), the calls a message to a configured
+// peer and a created peer's model claim (PeerCall, ModelCall) and the
+// removed task tool's model claim, task_model, so that a rule of the
+// user's naming it still builds. Its rules allow the three tools,
 // since none does anything the policy does not decide again: each call
 // a created peer makes is decided by the session's policy, and a
 // message to a configured peer claims PeerCall, which the rules ask
@@ -251,9 +301,13 @@ func New(o Options) extension.Extension {
 	for i, r := range o.Remotes {
 		names[i] = r.Name
 	}
-	e.Owns = append(peerTools(), PeerCall, ModelCall)
+	// task_model is owned, with its matcher, for the rules written while
+	// task was a tool: the policy refuses to build over a rule with a
+	// specifier whose tool has no matcher, and such a rule is to get
+	// staleRules' line, not to stop the session.
+	e.Owns = append(peerTools(), PeerCall, ModelCall, retiredModelCall)
 	e.Policy = policy.Rules{Allow: peerTools(), Ask: []string{PeerCall, ModelCall}}
-	e.Matchers = extension.FixedMatchers(withModelMatcher(peerMatchers()))
+	e.Matchers = extension.FixedMatchers(withModelMatchers(peerMatchers()))
 	// A user's allow of a peer by name, or of a created peer's model by
 	// id, is how the ask is lifted.
 	e.Lifts = []string{PeerCall, ModelCall}
@@ -261,7 +315,8 @@ func New(o Options) extension.Extension {
 	// conversation is one sequence the session keeps, and a fork's
 	// message would enter it unseen by the main conversation, under a
 	// task (held or background) no fork keeps.
-	e.ForkTools = []string{ListTool}
+	// task_model is no tool, so it is not named to a fork as refused.
+	e.ForkTools = []string{ListTool, retiredModelCall}
 	// A peer a conversation creates may be given the peer tools: they act
 	// on the loop that calls them (peers_loops.go).
 	e.PeerTools = []string{CreateTool, SendTool}
@@ -276,7 +331,7 @@ func New(o Options) extension.Extension {
 			e.Secrets = append(e.Secrets, r.TokenEnv)
 		}
 	}
-	e.Instructions = guide
+	e.Instructions = o.guide()
 	e.Renderers = func(string) toolview.Renderers { return toolrender.Peers(names...) }
 	e.Origins = extension.Harness(append(slices.Clone(names), peerTools()...)...)
 	e.Kit = func(env extension.Env) ([]agentkit.Option, error) {
@@ -303,9 +358,10 @@ func New(o Options) extension.Extension {
 			wg.Go(func() { links[i], errs[i] = connect(context.Background(), r, timeout, o.transport) })
 		}
 		wg.Wait()
-		// A rule naming a peer's tool of before v0.0.71 says so.
+		// A rule naming a tool that is gone says so.
 		staleRules(env, names)
 		h := newHub(env, o.Subagent)
+		h.noCreate = o.NoCreate
 		for i, r := range o.Remotes {
 			if errs[i] != nil {
 				env.Log("[peer %s not offered: %v]", r.Name, errs[i])
@@ -316,8 +372,7 @@ func New(o Options) extension.Extension {
 		if o.watch != nil {
 			o.watch(h)
 		}
-		c := h
-		offered, err := c.tools(len(o.Remotes) > 0)
+		offered, err := h.tools(len(o.Remotes) > 0)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", Name, err)
 		}

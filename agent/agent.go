@@ -1989,9 +1989,8 @@ func held(p agentturn.PendingCall) bool {
 // sends no signature the new model refuses; the recorder writes those
 // requests' responses unhashed.
 //
-// The sub-agents follow it from their next call: a task with model
-// main runs it, and so does every sub-agent when no sub-agent model is
-// configured. The context follows it too (window.go): the new model's
+// The side units that run the main model, forks, follow it from their
+// next call. The context follows it too (window.go): the new model's
 // window, from Options.WindowOf, and a compaction budget sized from the
 // window, recorded when they change; the next fold's summary is asked
 // of the new model.
@@ -3078,7 +3077,7 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 				}
 			}
 			// The deferral stands, and tools/agent's WithAskParent puts
-			// it to the task call's elicitor with agentturn.Ask: the
+			// it to the fork call's elicitor with agentturn.Ask: the
 			// question the fronts show is this reason (elicit), and
 			// with nobody to ask the sub-agent ends input-required.
 			// A decline is told in dax's words, as a person's refusal

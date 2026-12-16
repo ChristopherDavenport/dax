@@ -2,14 +2,15 @@ package a2a
 
 // What peer_create and peer_send take and who may call them: the model
 // claim of a created peer, the limits of its definition and of a caller's
-// loops, and the line that tells the user of a rule that names a
-// configured peer's tool of before v0.0.71.
+// loops, and the lines that tell the user of a rule that names a tool
+// that is gone.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ChristopherDavenport/agentpolicy"
@@ -22,11 +23,16 @@ import (
 // ModelCall is the call a peer_create naming a model other than the
 // session's two is decided as, beside the call itself: its one argument
 // is model, the id, which a rule's specifier matches as a glob
-// (peer_model(claude-opus-*)). It is dax-a2a's own name, as task_model
-// is dax-agents': a claim names only its own extension's tools, so a
-// user's task_model(...) allow does not cover a peer, nor peer_model(...)
-// a task.
+// (peer_model(claude-opus-*)). It is a name dax-a2a owns, not a tool the
+// model is offered.
 const ModelCall = "peer_model"
+
+// The task tool was removed in v0.0.80. These are its name and its model
+// claim's, as a rule of the user's or a project's may still have them.
+const (
+	retiredTask      = "task"
+	retiredModelCall = "task_model"
+)
 
 // modelField is the argument peer_create names the model in.
 const modelField = "model"
@@ -49,8 +55,8 @@ const (
 // createFacts is the claim of a peer_create call: the call itself and,
 // when it names a model the user did not choose (not an entry, by name
 // or id, nor the sub-agent model: agents.Options.Configured), a
-// ModelCall of that id, asked about as task's task_model is, since it
-// can raise what the session spends. A key that is model in another
+// ModelCall of that id, which is asked about, since it can raise what
+// the session spends. A key that is model in another
 // case is refused (agents.ModelOf), and the tool refuses it again.
 func (c *hub) createFacts(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
 	id, err := agents.ModelOf(args)
@@ -128,31 +134,57 @@ func (c *peerSet) created() int {
 	return n
 }
 
-// withModelMatcher adds to ms how a rule's specifier matches a ModelCall: a
-// glob over the id.
-func withModelMatcher(ms map[string]agentpolicy.ToolMatcher) map[string]agentpolicy.ToolMatcher {
+// withModelMatchers adds to ms how a rule's specifier matches a
+// ModelCall, and the removed task_model, which no call is matched
+// against: a glob over the id.
+func withModelMatchers(ms map[string]agentpolicy.ToolMatcher) map[string]agentpolicy.ToolMatcher {
 	ms[ModelCall] = agentpolicy.ToolMatcher{Match: agentpolicy.GlobMatcher(modelField)}
+	ms[retiredModelCall] = ms[ModelCall]
 	return ms
 }
 
-// staleRules logs, once at the session's start, each rule of the user's
-// or the project's that names a configured peer's own tool, which each
-// peer was until v0.0.71: the rule text is the peer's name, or the name
-// with a specifier. Nothing has that name now, so the rule matches
-// nothing and the peer asks with no word of why. It only says so: what
-// a call gets is the policy's to decide.
+// staleRules logs, once at the session's start, each rule that names a
+// tool that is gone, so matches nothing with no word of why. It only
+// says so: what a call gets is the policy's to decide.
+//
+// One is a configured peer's own tool, which each peer was until
+// v0.0.71: the rule text is the peer's name, or the name with a
+// specifier. The other is the task tool, removed in v0.0.80, and its
+// model claim, task_model, in the user's rules and the project's; a name
+// a configured peer has is the first's.
 func staleRules(env extension.Env, names []string) {
 	for _, r := range env.Rules() {
-		for _, n := range names {
-			if r.Text != n && !strings.HasPrefix(r.Text, n+"(") {
-				continue
-			}
-			where := r.Layer
-			if r.Path != "" {
-				where += ", " + r.Path
-			}
-			env.Log("[%s rule %q (%s) names the tool the peer %s was before v0.0.71, which no longer exists, so it matches nothing: write %s(%s) instead]",
-				r.Effect, r.Text, where, n, PeerCall, n)
+		where := r.Layer
+		if r.Path != "" {
+			where += ", " + r.Path
 		}
+		for _, n := range names {
+			if namesTool(r.Text, n) {
+				env.Log("[%s rule %q (%s) names the tool the peer %s was before v0.0.71, which no longer exists, so it matches nothing: write %s(%s) instead]",
+					r.Effect, r.Text, where, n, PeerCall, n)
+			}
+		}
+		if r.Layer != "user" && r.Layer != "project" {
+			continue
+		}
+		var instead string
+		switch {
+		case namesTool(r.Text, retiredModelCall) && !slices.Contains(names, retiredModelCall):
+			instead = "write " + ModelCall + strings.TrimPrefix(r.Text, retiredModelCall) + " instead"
+		case namesTool(r.Text, retiredTask) && !slices.Contains(names, retiredTask):
+			instead = "write " + CreateTool + " instead"
+			if r.Effect == "allow" {
+				instead = "nothing is needed in its place, since the peer tools are allowed"
+			}
+		default:
+			continue
+		}
+		env.Log("[%s rule %q (%s) names the task tool, removed in v0.0.80, so it matches nothing: %s]", r.Effect, r.Text, where, instead)
 	}
+}
+
+// namesTool reports whether the rule text names the tool name, bare or
+// with a specifier.
+func namesTool(text, name string) bool {
+	return text == name || strings.HasPrefix(text, name+"(")
 }

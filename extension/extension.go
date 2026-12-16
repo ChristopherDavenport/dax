@@ -2,7 +2,7 @@
 // offers the model, past the session itself (the model, the store, the
 // policy engine, the workspace, AGENTS.md, MCP servers and compaction),
 // comes from an Extension: the coding tools are dax-coding's, the
-// task sub-agent and fork dax-agents', skills dax-skills', memory
+// fork is dax-agents', the peers dax-a2a's, skills dax-skills', memory
 // dax-memory's. None of them is special. Each is built from what this
 // package offers, and a program built on dax adds its own on the same
 // terms, or leaves one of dax's out.
@@ -71,7 +71,7 @@ type Extension struct {
 	Set ToolSet
 
 	// Tools are offered to the main agent, and to a sub-agent built
-	// from Env.Tools, task's say, in this order.
+	// from Env.Tools, a created peer say, in this order.
 	//
 	// They are the session's execution: what touches the world. The
 	// session runs them through its executor, which today is these
@@ -79,12 +79,12 @@ type Extension struct {
 	// kit, the policy and Env.Tools hold are stand-ins whose calls,
 	// facts claims and replay claims go to the executor; a tool's own
 	// value is the executor's, which closes it. Tools an extension
-	// adds through Kit (memory, the sub-agents, skill) are control: they
+	// adds through Kit (memory, fork, the peer tools, skill) are control: they
 	// run where the session does, and never go to the executor.
 	Tools func(ToolEnv) []agenttool.Tool
 	// ReadOnly names the Tools that only look (Env.ReadOnlyTools), which
-	// dax-agents names to the main agent as the ones to give a
-	// sub-agent whose task is an investigation: a tool none of
+	// dax-a2a names to the main agent as the ones to give a
+	// peer that is to investigate: a tool none of
 	// whose calls changes anything, or one whose calls that would the
 	// policy asks about, as dax-coding's bash. A tool whose annotations
 	// call it destructive may not be named here.
@@ -118,7 +118,7 @@ type Extension struct {
 	// SubagentTools are tools of the extension's that the sub-agents
 	// other extensions build may take too (Env.SubagentTools): control
 	// tools that only read, such as dax-memory's memory_search over the
-	// session's memory scopes, which a task is given beside
+	// session's memory scopes, which a created peer is given beside
 	// Env.Tools. Each is one of the names in Owns, decided under that
 	// name's rules, and annotated read-only and not destructive. They are
 	// built over the session's Env before any extension's Kit runs.
@@ -503,7 +503,7 @@ type ownerKey struct{}
 // (dax-a2a gives a created peer's conversation, by its spawn ID). A tool
 // that lists what it has in motion carries OwnerFrom of the starting
 // call's context in Moving.Owner, so the main agent is not told that
-// work is its own. A task sub-agent's run is not marked: what it starts
+// work is its own. A fork's run is not marked: what it starts
 // is the main conversation's.
 func WithOwner(ctx context.Context, owner string) context.Context {
 	return context.WithValue(ctx, ownerKey{}, owner)
@@ -657,7 +657,7 @@ type Env interface {
 	// an MCP server's, one of a server held back until tool_search
 	// loads it included, as the main agent would call it, its result
 	// capped. It is how an extension that builds sub-agents gives one a
-	// tool its call names (dax-agents' task). Having the tool decides
+	// tool its call names (dax-a2a's peer_create). Having the tool decides
 	// nothing: a sub-agent's calls go through ChildPolicy. False before
 	// the session's kit is built, and for a name that is no tool.
 	Tool(name string) (agenttool.Tool, bool)
@@ -668,7 +668,7 @@ type Env interface {
 	ForkRefused() []string
 	// PeerRefused names the tools a peer created by a conversation may
 	// not be given, sorted: every extension's Owns but its ForkTools and
-	// its PeerTools. A task's sub-agent is refused all of ForkRefused's.
+	// its PeerTools.
 	PeerRefused() []string
 	// SubagentDepth is how many levels of sub-agents may nest below the
 	// ones the main agent starts, the user's max_subagent_depth: 0 is
@@ -727,10 +727,9 @@ type Env interface {
 	// made of it, and returns the tool the model is offered in its
 	// place, or nil to leave it out of what the model is offered. A
 	// tool it replaces or drops stays the extension's to call, which
-	// is the point: dax-agents offers one task for its foreground and
-	// background children this way, the two tools it registers under
-	// names of their own being the one the model sees and the one it
-	// does not. fn sees no other extension's tool. Called anywhere but
+	// is the point: dax-agents offers one fork for its foreground and
+	// background calls this way, the tool the model sees in place of
+	// the one the kit made. fn sees no other extension's tool. Called anywhere but
 	// the extension's Kit, it does nothing.
 	WrapOwned(fn func(agenttool.Tool) agenttool.Tool)
 	// CheckoutsMoved says a call may have moved the version control

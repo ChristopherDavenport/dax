@@ -77,9 +77,8 @@ type remotePeer struct {
 type hub struct {
 	env extension.Env
 	sub agents.Options
-	// bare serves a peer with no tasks and no task tools of its own
-	// (peers_unnamed.go).
-	bare bool
+	// noCreate leaves peer_create out (Options.NoCreate).
+	noCreate bool
 
 	// ending is how the peers end with the session (peers_end.go).
 	ending
@@ -120,12 +119,6 @@ func newHub(env extension.Env, sub agents.Options) *hub {
 	// task as one item (peers_moving.go).
 	env.InMotion(h.moving)
 	return h
-}
-
-// newCreated is the main conversation's set of a hub of the session env
-// is, with no configured peer.
-func newCreated(env extension.Env, sub agents.Options) *peerSet {
-	return newHub(env, sub).main()
 }
 
 // main is the main conversation's set, made when first asked for. The

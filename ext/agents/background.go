@@ -1,6 +1,6 @@
 package agents
 
-// Background sub-agents: task and fork take an optional
+// Background forks: fork takes an optional
 // `background: true`, which runs the call's sub-agent as a task
 // (agenttool RFC 0002, experimental): the call returns at once with an id,
 // and the harness, which owns the task, delivers the child's answer as
@@ -10,7 +10,7 @@ package agents
 // own for them: a second set of verbs for the same thing competed with
 // them when a real model was given both.
 //
-// The model is offered one task and one fork with the extra
+// The model is offered one fork with the extra
 // argument (Env.WrapOwned): background false runs the child in the
 // call; true runs the same child tool's call as the work of a task
 // (agenttool.RunAsTaskFunc). Under a harness that takes no tasks the
@@ -65,15 +65,9 @@ const backgroundDesc = "true: return at once with a task id and go on; the sub-a
 
 // backgrounds is one session's background sub-agents.
 type backgrounds struct {
-	// facts is the claim of a call of either tool (model.go), set
-	// before the tools are wrapped.
-	facts func(context.Context, json.RawMessage) (agenttool.Facts, error)
 	// depth is how deep the session lets sub-agents nest
 	// (extension.Env.SubagentDepth), nil for no limit.
 	depth func() int
-	// modelDesc is task's model argument's description, which names the
-	// session's entries (Options.modelDesc).
-	modelDesc string
 
 	mu   sync.Mutex
 	jobs []*job
@@ -166,18 +160,18 @@ func (b *backgrounds) trim() {
 // result is the child's call result as the task's result: the late
 // result the harness delivers. The header is dax's words.
 func (j *job) result(res agenttool.Result, err error) (agenttool.Result, error) {
-	return LateResult(j.name+" sub-agent", j.call, "run the task in the foreground", j.started, res, err), nil
+	return LateResult(j.name+" sub-agent", j.call, "run the fork in the foreground", j.started, res, err), nil
 }
 
 // LateResult is the result of a call's work that ran as a task, as the
 // model reads it when the harness delivers it: a header in dax's words
-// saying what ran (what: "task sub-agent", or dax-a2a's "message to the
+// saying what ran (what: "fork sub-agent", or dax-a2a's "message to the
 // peer staging, conversation main"), which call started it, how it ended
 // and after how long, then the answer, cut. Work that stopped on a call
 // nobody could approve says so, names the call, and says how to have it
 // asked (foreground: "run the task in the foreground"). It is exported
-// so that every tool with a background argument, dax-agents' task and
-// fork and dax-a2a's peer_send, ends in one shape.
+// so that every tool with a background argument, dax-agents' fork and
+// dax-a2a's peer_send, ends in one shape.
 func LateResult(what, callID, foreground string, started time.Time, res agenttool.Result, err error) agenttool.Result {
 	took := time.Since(started).Round(time.Second)
 	var how, payload string
@@ -229,15 +223,6 @@ func (d *dispatch) Parameters() json.RawMessage {
 	}
 	prop, _ := json.Marshal(map[string]any{"type": "boolean", "description": backgroundDesc})
 	props[backgroundArg] = prop
-	// task's model argument lists the session's entries, which a struct
-	// tag cannot.
-	if raw, ok := props[modelField]; ok && d.b.modelDesc != "" && d.fg.Name() == "task" {
-		var m map[string]json.RawMessage
-		if json.Unmarshal(raw, &m) == nil {
-			m["description"], _ = json.Marshal(d.b.modelDesc)
-			props[modelField], _ = json.Marshal(m)
-		}
-	}
 	schema["properties"], _ = json.Marshal(props)
 	out, err := json.Marshal(schema)
 	if err != nil {
@@ -258,27 +243,8 @@ func (d *dispatch) Replay(ctx context.Context, args json.RawMessage) agenttool.R
 
 func (d *dispatch) Annotations() agenttool.Annotations { return agenttool.AnnotationsOf(d.fg) }
 
-// Facts is the call's claim: the call itself and the model it names
-// when that is not one of the session's two (model.go).
-func (d *dispatch) Facts(ctx context.Context, args json.RawMessage) (agenttool.Facts, error) {
-	if d.b.facts == nil {
-		return agenttool.Facts{}, nil
-	}
-	return d.b.facts(ctx, args)
-}
-
 // Execute runs the call's child in the call, or as a task.
 func (d *dispatch) Execute(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	// The claim refused a model key in another case; so does the run,
-	// whose decoder would take it for the model.
-	if _, err := modelOf(call.Args); err != nil {
-		return agenttool.Result{}, err
-	}
-	if d.Name() == "task" {
-		if err := contextGone(call.Args); err != nil {
-			return agenttool.Result{}, err
-		}
-	}
 	if d.b.depth != nil {
 		// The child's run, and every call inside it, is one level in.
 		var err error
@@ -317,11 +283,7 @@ func (d *dispatch) Execute(ctx context.Context, call agenttool.Call) (agenttool.
 		d.b.mu.Lock()
 		j.t = t
 		d.b.mu.Unlock()
-		what := "The " + d.Name() + " sub-agent"
-		if d.Name() == ForkTool {
-			what = "The fork"
-		}
-		return agenttool.Text(taskguide.Started(what, t.ID()))
+		return agenttool.Text(taskguide.Started("The fork", t.ID()))
 	})
 	if err != nil {
 		d.b.release(j)

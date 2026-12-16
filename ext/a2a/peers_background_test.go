@@ -16,6 +16,7 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/coding"
+	"github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 )
@@ -208,5 +209,65 @@ func TestAStaleRuleOfAConfiguredPeerIsLogged(t *testing.T) {
 	}
 	if strings.Join(stale, "\n") != strings.Join(want, "\n") {
 		t.Errorf("logged %q, want %q", stale, want)
+	}
+}
+
+// A rule naming the task tool, or its model claim, which were removed
+// in v0.0.80, is told of at the start, once a rule, with what to write in
+// its place; a rule of the project's as one of the user's. The session
+// starts with a specifier on task_model, which had a matcher.
+func TestAStaleRuleOfTheTaskToolIsLogged(t *testing.T) {
+	user := func(r policy.Rules) *policy.Settings {
+		return &policy.Settings{Builtin: true, Fallback: "ask", UserPath: "/home/u/.dax/config.json", User: r}
+	}
+	const said = "names the task tool, removed in v0.0.80, so it matches nothing: "
+	for _, tc := range []struct {
+		name   string
+		policy *policy.Settings
+		want   []string
+	}{
+		{name: "allow", policy: user(policy.Rules{Allow: []string{"task", "task_model", "task_model(opus-*)"}}), want: []string{
+			`[allow rule "task" (user, /home/u/.dax/config.json) ` + said + `nothing is needed in its place, since the peer tools are allowed]`,
+			`[allow rule "task_model" (user, /home/u/.dax/config.json) ` + said + `write peer_model instead]`,
+			`[allow rule "task_model(opus-*)" (user, /home/u/.dax/config.json) ` + said + `write peer_model(opus-*) instead]`,
+		}},
+		{name: "ask", policy: user(policy.Rules{Ask: []string{"task", "task_model", "task_model(opus-*)"}}), want: []string{
+			`[ask rule "task" (user, /home/u/.dax/config.json) ` + said + `write peer_create instead]`,
+			`[ask rule "task_model" (user, /home/u/.dax/config.json) ` + said + `write peer_model instead]`,
+			`[ask rule "task_model(opus-*)" (user, /home/u/.dax/config.json) ` + said + `write peer_model(opus-*) instead]`,
+		}},
+		{name: "deny, the project's", policy: &policy.Settings{Builtin: true, Fallback: "ask", ProjectPath: "/work/.dax/config.json",
+			Project: policy.Rules{Deny: []string{"task", "task_model", "task_model(opus-*)"}}}, want: []string{
+			`[deny rule "task" (project, /work/.dax/config.json) ` + said + `write peer_create instead]`,
+			`[deny rule "task_model" (project, /work/.dax/config.json) ` + said + `write peer_model instead]`,
+			`[deny rule "task_model(opus-*)" (project, /work/.dax/config.json) ` + said + `write peer_model(opus-*) instead]`,
+		}},
+		{name: "none", policy: user(policy.Rules{Allow: []string{"tasks", "task_output", "task_cancel", "peer_model(opus-*)"}})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var stale []string
+			s, err := agent.New(t.Context(), agent.Options{
+				Model: "scripted", Streamer: &peerScript{}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
+				Policy:     tc.policy,
+				Extensions: []extension.Extension{tasks.New(), a2a.New(a2a.Options{Subagent: scriptedSub})},
+				Log: func(format string, args ...any) {
+					mu.Lock()
+					defer mu.Unlock()
+					if l := fmt.Sprintf(format, args...); strings.Contains(l, "v0.0.80") {
+						stale = append(stale, l)
+					}
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.Join(stale, "\n") != strings.Join(tc.want, "\n") {
+				t.Errorf("logged %q, want %q", stale, tc.want)
+			}
+		})
 	}
 }

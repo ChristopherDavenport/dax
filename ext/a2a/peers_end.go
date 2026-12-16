@@ -322,12 +322,6 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	p.c.note(owner, note)
 	rctx, cancel := context.WithCancel(extension.WithOwner(cctx, owner))
 	unhook := context.AfterFunc(p.c.loopCtx, cancel)
-	if p.stop != nil {
-		// An unnamed peer's runs end with the peer too (peers_unnamed.go).
-		own := context.AfterFunc(p.stop, cancel)
-		session := unhook
-		unhook = func() bool { own(); return session() }
-	}
 	// Who created the peer rides into the run: a caller's peer is a
 	// caller's, whatever context the run was served on.
 	if o := p.c.originCtx(owner); o != nil {
