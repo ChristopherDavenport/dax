@@ -39,6 +39,8 @@ type unitDocker struct {
 	// standard error; hangList holds every ps until its context ends.
 	failCreate, failList string
 	hangList             bool
+	// listed is what every ps writes.
+	listed string
 	// onCreate, when set, runs as a create is asked for.
 	onCreate func()
 }
@@ -177,6 +179,7 @@ func (d *unitDocker) RunEnv(ctx context.Context, env, args []string, _ io.Reader
 		if d.failList != "" {
 			return fail(d.failList)
 		}
+		io.WriteString(stdout, d.listed)
 		return 0, nil
 	case "run":
 		return say("sidecar")

@@ -21,9 +21,9 @@ type ServerSettings struct {
 	Name, Version string            // the server's, e.g. "dax" and dax's version
 	Sets          []toolset.Builder // the sets dax serves in the place (agent.ServedSets)
 	MaxReadBytes  int64
-	// Warn is told a line of what the sweep of dead units' containers removed
-	// and of what failed, at any time until CloseUnits returns. nil says
-	// nothing.
+	// Warn is told a line that names an older dax's box host's containers,
+	// and one of what the sweep of dead units' containers removed and of what
+	// failed, at any time until CloseUnits returns. nil says nothing.
 	Warn func(string)
 }
 
@@ -44,9 +44,9 @@ type Server struct {
 // maker is the place maker o plans, its offering is dax workspace-mcp serve in
 // the place, and the harness calls the server's sweep, make, return and abandon tools
 // (Lifecycle). The profile's MCP units run beside the place, each started when
-// a session asks for it. NewServer makes no place and starts no unit; the
-// sweep of what dead units left starts in the background, bounded, until
-// CloseUnits.
+// a session asks for it. NewServer makes no place and starts no unit; in the
+// background, bounded and until CloseUnits, it names what an older dax's box
+// host left and sweeps what dead units left.
 func NewServer(ctx context.Context, o Options, s ServerSettings) (*Server, error) {
 	m, req, err := prepare(ctx, o, sayOf(o))
 	if err != nil {
@@ -80,6 +80,7 @@ func NewServer(ctx context.Context, o Options, s ServerSettings) (*Server, error
 	}
 	go func() {
 		defer close(srv.swept)
+		oldHost(sctx, o, warn)
 		sweep(sctx, o, s.Name, warn)
 	}()
 	return srv, nil
