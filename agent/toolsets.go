@@ -142,11 +142,12 @@ func setOf(e extension.Extension, t sessionTools, env toolset.Env) toolset.Set {
 }
 
 // ServedSets are the builders of the extensions' tools that `dax
-// execute` serves: exts builds the extensions at a session's read limit,
+// execute` and `dax workspace-mcp` serve: exts builds the extensions at a session's read limit,
 // and files is the one tool.Files every served session shares, so their
 // writes share one lock. The served sets have no hooks to the session
 // (toolSets), and the caller serves them with Served set. It is exported
-// for package dax's execute (execute.go), which serves them.
+// for package dax's execute and workspace-mcp (execute.go,
+// workspacemcp.go), which serve them.
 //
 // With files nil, each set's Files is built over the workspace its
 // environment gives it. That is for the box's relay (workspace-mcp's box

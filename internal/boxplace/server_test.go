@@ -2,8 +2,10 @@ package boxplace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -69,14 +71,8 @@ func TestServerOptions(t *testing.T) {
 				t.Errorf("Request = %+v, want the location and image of the plan", got.Request)
 			}
 			argv := got.Offer(serverMade())
-			if !slices.Contains(argv, "--observe") {
-				t.Errorf("Offer = %q, want --observe", argv)
-			}
-			if slices.Contains(argv, "--place-json") {
-				t.Errorf("Offer = %q, want no --place-json: the box serves the made part itself", argv)
-			}
-			if i := slices.Index(argv, "--project"); i < 0 || argv[i+1] != "app" {
-				t.Errorf("Offer = %q, want --project app", argv)
+			if want := OfferArgs(serverMade(), "app", 4096); !slices.Equal(argv, want) {
+				t.Errorf("Offer = %q, want %q", argv, want)
 			}
 			if got.Name != "dax" || got.Version != "v1" || got.MaxReadBytes != 4096 {
 				t.Errorf("name %q version %q max read %d, want dax, v1, 4096", got.Name, got.Version, got.MaxReadBytes)
@@ -101,40 +97,81 @@ func TestServerOptions(t *testing.T) {
 	}
 }
 
-// TestServerOfferArgs is the box server's offering command: the execute with the
-// descriptor, --project and --host as execArgs gives them, and --observe, but
-// no --place-json.
-func TestServerOfferArgs(t *testing.T) {
+// TestOfferArgs is the box server's offering command: dax's workspace-mcp
+// serve with the descriptor, --host and --project when there are any,
+// --observe, the read limit when there is one, and no --place-json.
+func TestOfferArgs(t *testing.T) {
 	made := serverMade()
 	noHost := serverMade()
 	noHost.Descriptor.Host = ""
+	base := []string{OfferPath, "workspace-mcp", "serve", "--dir=/home/me/app", "--processes", "--kind=container", "--ref=sha256:abc", "--instance=c1"}
 	for _, tc := range []struct {
 		name    string
 		made    agentworkspace.Made
 		project string
-		want    []string
+		maxRead int64
+		want    []string // after base
 	}{
-		{
-			name: "no host, no project",
-			made: noHost,
-			want: []string{OfferPath, "execute", "--root", "/home/me/app", "--kind", "container", "--ref", "sha256:abc", "--instance", "c1", "--observe"},
-		},
-		{
-			name:    "a project",
-			made:    noHost,
-			project: "app",
-			want:    []string{OfferPath, "execute", "--root", "/home/me/app", "--kind", "container", "--ref", "sha256:abc", "--instance", "c1", "--project", "app", "--observe"},
-		},
-		{
-			name:    "a host and a project",
-			made:    made,
-			project: "app",
-			want:    []string{OfferPath, "execute", "--root", "/home/me/app", "--kind", "container", "--ref", "sha256:abc", "--instance", "c1", "--host", "box.example", "--project", "app", "--observe"},
-		},
+		{name: "no host, no project", made: noHost, want: []string{"--observe"}},
+		{name: "a project", made: noHost, project: "app", want: []string{"--project=app", "--observe"}},
+		{name: "a host and a project", made: made, project: "app", want: []string{"--host=box.example", "--project=app", "--observe"}},
+		{name: "a read limit", made: noHost, maxRead: 4096, want: []string{"--observe", "--max-read=4096"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := serverOfferArgs(tc.made, tc.project); !slices.Equal(got, tc.want) {
-				t.Errorf("serverOfferArgs =\n%q\nwant\n%q", got, tc.want)
+			want := append(slices.Clone(base), tc.want...)
+			if got := OfferArgs(tc.made, tc.project, tc.maxRead); !slices.Equal(got, want) {
+				t.Errorf("OfferArgs =\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
+}
+
+// foundMaker is a place maker with a persistent place over every location.
+type foundMaker struct{ fakeServerMaker }
+
+func (foundMaker) Persistent(context.Context, string) (agentworkspace.Made, bool, error) {
+	return agentworkspace.Made{ID: "place-1"}, true, nil
+}
+
+// A persistent place keeps the binary of the dax that made it mounted, so
+// after an upgrade its offering may have no workspace-mcp command. It is
+// refused, saying which dax ends it, and only that dax's answer refuses: any
+// other failure is left to the offering's start.
+func TestAPersistentPlaceOfAnOlderDaxIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		out     string
+		err     error
+		refused bool
+	}{
+		{name: "this dax's", out: "dax workspace-mcp v1\n"},
+		{name: "an older dax's", out: "dax: unknown command \"workspace-mcp\" for \"dax\"\n", err: errors.New("exit status 1"), refused: true},
+		{name: "a docker that failed", out: "Cannot connect to the Docker daemon", err: errors.New("exit status 1")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ran []string
+			o := Options{Run: func(_ context.Context, argv []string) ([]byte, error) {
+				ran = argv
+				return []byte(tc.out), tc.err
+			}}
+			got := serverOptions(foundMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, o, ServerSettings{Name: "dax"})
+			made, found, err := got.Persistent(t.Context(), "/home/me/app")
+			if want := []string{"exec", "place-1", "false", OfferPath, "workspace-mcp", "version"}; !slices.Equal(ran, want) {
+				t.Errorf("asked %q, want %q", ran, want)
+			}
+			if !tc.refused {
+				if err != nil || !found || made.ID != "place-1" {
+					t.Errorf("Persistent = %+v, %v, %v; want the place", made, found, err)
+				}
+				return
+			}
+			if found || made.ID != "" {
+				t.Errorf("Persistent = %+v, %v; want no place", made, found)
+			}
+			for _, want := range []string{"place place-1 was made by an older dax", "return or abandon it", "of the dax that made it"} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %v, want %q", err, want)
+				}
 			}
 		})
 	}

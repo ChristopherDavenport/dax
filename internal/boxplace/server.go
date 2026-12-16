@@ -2,6 +2,11 @@ package boxplace
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
 
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
@@ -13,12 +18,12 @@ import (
 // place's offering serves.
 type ServerSettings struct {
 	Name, Version string            // the server's, e.g. "dax" and dax's version
-	Sets          []toolset.Builder // the sets dax execute serves in the place (agent.ServedSets)
+	Sets          []toolset.Builder // the sets dax serves in the place (agent.ServedSets)
 	MaxReadBytes  int64
 }
 
 // NewServer is the box server that makes a session's places in process: its
-// maker is the place maker o plans, its offering is dax execute in the place,
+// maker is the place maker o plans, its offering is dax workspace-mcp serve in\n// the place,
 // and the harness calls the server's sweep, make, return and abandon tools
 // (Lifecycle). NewServer sweeps and makes nothing.
 func NewServer(ctx context.Context, o Options, s ServerSettings) (*box.Server, error) {
@@ -39,8 +44,10 @@ type serverMaker interface {
 
 // serverOptions is the box server's options over m: the request every make
 // starts from (req, with the mode and persistence left to the make), what a
-// make may choose (o's mode and lifetime), and the offering's argv. It needs no
-// docker, so a test can call it with a fake maker.
+// make may choose (o's mode and lifetime), and the offering's argv. A found
+// persistent place is taken only if its offering runs those words
+// (checkOffering). It needs no docker, so a test can call it with a fake
+// maker.
 func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s ServerSettings) box.Options {
 	req.Mode, req.Persistent = "", false
 	return box.Options{
@@ -50,11 +57,55 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		ExecArgv: func(ctx context.Context, id string, argv []string) ([]string, error) {
 			return m.ExecArgv(ctx, id, checkout.ExecRequest{Argv: argv, Interactive: true})
 		},
-		Persistent:   m.Persistent,
+		Persistent: func(ctx context.Context, location string) (agentworkspace.Made, bool, error) {
+			made, found, err := m.Persistent(ctx, location)
+			if err != nil || !found {
+				return made, found, err
+			}
+			if err := checkOffering(ctx, m, o, s.Name, made.ID); err != nil {
+				return agentworkspace.Made{}, false, err
+			}
+			return made, true, nil
+		},
 		Request:      req,
 		Allow:        box.Allow{RW: o.Mode == agentworkspace.ModeRW, Persistent: o.Persistent},
-		Offer:        func(made agentworkspace.Made) []string { return serverOfferArgs(made, o.Project) },
+		Offer:        func(made agentworkspace.Made) []string { return OfferArgs(made, o.Project, s.MaxReadBytes) },
 		Sets:         s.Sets,
 		MaxReadBytes: s.MaxReadBytes,
 	}
+}
+
+// probeTimeout bounds asking a found place's offering what it can run.
+const probeTimeout = 30 * time.Second
+
+// checkOffering refuses the persistent place id if its offering is a dax
+// older than the words it is run by. A place keeps the binary of the dax
+// that made it mounted, so after an upgrade a persistent place may still
+// hold one with no workspace-mcp command; that dax still ends it. name is
+// this program's, for the error. Only the older dax's own answer refuses:
+// any other failure is left to the offering's start, which reports it.
+func checkOffering(ctx context.Context, m serverMaker, o Options, name, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	argv, err := m.ExecArgv(ctx, id, checkout.ExecRequest{Argv: []string{OfferPath, Word, "version"}})
+	if err != nil {
+		return nil
+	}
+	run := o.Run
+	if run == nil {
+		run = runCommand
+	}
+	out, err := run(ctx, argv)
+	if err == nil || !strings.Contains(string(out), fmt.Sprintf("unknown command %q", Word)) {
+		return nil
+	}
+	return fmt.Errorf("box: the persistent place %s was made by an older %s, whose program in the place has no %s command: return or abandon it (/return or /abandon) in a session of the %s that made it, then start this one again", id, name, Word, name)
+}
+
+// runCommand runs argv and answers its standard output and error.
+func runCommand(ctx context.Context, argv []string) ([]byte, error) {
+	if len(argv) == 0 {
+		return nil, errors.New("box: no command line")
+	}
+	return exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput()
 }

@@ -789,9 +789,11 @@ func newBoxProxyCmd(p program) *cobra.Command {
 }
 
 // newBoxEgressCmd is dax box egress, the hidden subcommand a place's
-// sidecar runs: the egress proxy agentworkspace's container package
-// serves, with the arguments it reads (--listen, --rules, --check). Its
-// flags are not parsed here, so they are that package's to define.
+// sidecar ran before it was `dax workspace-mcp box egress`: the egress
+// proxy agentworkspace's container package serves, with the arguments it
+// reads (--listen, --rules, --check). It is kept for a persistent place
+// made by an older dax, whose sidecar is run with these words. Its flags
+// are not parsed here, so they are that package's to define.
 func newBoxEgressCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:                "egress",

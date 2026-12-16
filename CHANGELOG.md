@@ -8,6 +8,8 @@ versions may break flags and the config file.
 ## v0.0.80 - 2026-12-16
 
 - Added: a hidden `dax workspace-mcp`, workspace-mcp's command (`serve`, `box`, `box egress`, `box export-skill`) run by this dax, serving dax's tool sets.
+- Changed: a box's place runs `dax workspace-mcp serve`, and its egress sidecar `dax workspace-mcp box egress`. A persistent place made by an older dax, which keeps that dax mounted, is refused: return or abandon it with the dax that made it. `dax box egress` stays for such a place's sidecar.
+- Fixed: a box whose session has `max_read_bytes` over the default makes its place, which it refused as the place's `read` tool not being the one relayed.
 - Changed: `dax execute` is hidden, and kept for `executor` configs until `workspace-mcp serve` has HTTP; its flags are unchanged.
 - Dependencies: workspace-mcp v0.0.6 (package `command`, the `workspace-mcp` command as a library, and `connect.SSH`) and agentworkspace v0.0.17 with mcpworkspace and tunnel.
 - Dependencies: agentkit v0.0.31 (`WithDeferredMCP`, MCP servers started at their first use, which dax does not use yet).

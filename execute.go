@@ -301,7 +301,8 @@ type nopCloser struct{ io.Writer }
 
 func (nopCloser) Close() error { return nil }
 
-// servedExtensions are the extensions whose tools `dax execute` serves, at
+// servedExtensions are the extensions whose tools `dax execute` and `dax
+// workspace-mcp` serve, at
 // the read limit maxRead: the program's selection with its tool-less ones
 // left out. The box's place serves the same sets (openBox in place.go).
 func (p program) servedExtensions(maxRead int64) ([]extension.Extension, error) {

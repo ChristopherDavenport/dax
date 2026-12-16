@@ -18,13 +18,14 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
 // workspaceMCPWord is the word of dax's command line that reaches
 // workspace-mcp's command, which a box runs this binary with
-// (wscommand.Options.Self).
-const workspaceMCPWord = "workspace-mcp"
+// (command.Options.Self).
+const workspaceMCPWord = boxplace.Word
 
 // commandExit is a failure the workspace-mcp command has already said on
 // standard error: Main exits with its status and prints nothing more.

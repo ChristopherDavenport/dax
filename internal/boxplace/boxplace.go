@@ -27,6 +27,11 @@ import (
 // Options.Dax there (checkout's offeringPath, unexported).
 const OfferPath = "/usr/local/bin/workspace-offer"
 
+// Word is the word of dax's command line that reaches workspace-mcp's
+// command (`dax workspace-mcp ...`), which a place's offering and its
+// egress sidecar are run by.
+const Word = "workspace-mcp"
+
 // Options are what a session's place is made from.
 type Options struct {
 	Host       box.HostConfig          // the loaded box host config
@@ -40,12 +45,16 @@ type Options struct {
 	// Client is the box client that makes the image ready (PrepareImage).
 	// nil: &box.Client{Runner: box.CLI{}}. A nil Starting is set to Say.
 	Client *box.Client
-	// Project is the session's project name, passed to execute's --project;
-	// "" omits it.
+	// Project is the session's project name, passed to the offering's
+	// --project; "" omits it.
 	Project string
 	// Say is told each progress line: what the sweep did, the place made or
 	// found, and its notes. nil says nothing.
 	Say func(string)
+	// Run runs a command line on this machine and answers what it wrote,
+	// for asking a found persistent place's offering what it can run. nil
+	// runs it.
+	Run func(ctx context.Context, argv []string) ([]byte, error)
 }
 
 // Plan resolves o into the maker's options and the place's request. It
@@ -69,7 +78,7 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 	if err := checkWorkspace(w); err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
 	}
-	sidecar := &container.ProxySidecar{Binary: o.Dax, Args: []string{"box", "egress"}}
+	sidecar := &container.ProxySidecar{Binary: o.Dax, Args: []string{Word, "box", "egress"}}
 	nw, networks, placeProxy, err := egressNetwork(w, sidecar)
 	if err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
@@ -267,24 +276,25 @@ func sayOf(o Options) func(string) {
 	return o.Say
 }
 
-// serverOfferArgs is the command the box server runs the place's offering by:
-// the offering's execute for the made place's descriptor, with --observe and
-// no --place-json, because the box serves the made part of the statement
-// itself. It cannot fail: nothing in it is marshalled.
-func serverOfferArgs(made agentworkspace.Made, project string) []string {
-	return append(execArgs(made, project), "--observe")
-}
-
-// execArgs is the offering's execute for the place's descriptor, with --host
-// only for a descriptor with a host and --project only for a project name.
-func execArgs(made agentworkspace.Made, project string) []string {
+// OfferArgs is the command the box server runs the place's offering by:
+// dax's workspace-mcp serve over the made place's directory, with its
+// descriptor, --host only for a descriptor with a host, --project only for
+// a project name, and --observe. There is no --place-json: the box serves
+// the made part of the statement itself. maxRead is the session's read
+// limit, which is the offering's ceiling (--max-read) so that a session
+// that asks for more than the default gets it; zero omits it.
+func OfferArgs(made agentworkspace.Made, project string, maxRead int64) []string {
 	d := made.Descriptor
-	args := []string{OfferPath, "execute", "--root", d.Root, "--kind", d.Kind, "--ref", d.Ref, "--instance", d.Instance}
+	args := []string{OfferPath, Word, "serve", "--dir=" + d.Root, "--processes", "--kind=" + d.Kind, "--ref=" + d.Ref, "--instance=" + d.Instance}
 	if d.Host != "" {
-		args = append(args, "--host", d.Host)
+		args = append(args, "--host="+d.Host)
 	}
 	if project != "" {
-		args = append(args, "--project", project)
+		args = append(args, "--project="+project)
+	}
+	args = append(args, "--observe")
+	if maxRead > 0 {
+		args = append(args, "--max-read="+strconv.FormatInt(maxRead, 10))
 	}
 	return args
 }

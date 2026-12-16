@@ -127,8 +127,8 @@ func listsPlace(s config.BoxSettings) (bool, error) {
 
 // openBox is the box server that makes a session's place in process, for a
 // session started in dir, under the project dir holds, as the box config s
-// says. Its offering is dax execute in the place, serving the sets execute
-// serves at the read limit maxRead; its progress goes to w. The server is
+// says. Its offering is dax workspace-mcp serve in the place, serving the
+// sets execute serves at the read limit maxRead; its progress goes to w. The server is
 // connected by the caller, which makes and returns the place through
 // boxplace.Lifecycle. It returns the project's name beside the server, which
 // is the identity the session goes by once the place is made (Adopt).
@@ -173,8 +173,8 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 	return srv, b.Name, nil
 }
 
-// placeDescriptor is the descriptor of the made place, the one serverOfferArgs
-// passes dax execute for it (its kind, ref, instance, root and host), so the
+// placeDescriptor is the descriptor of the made place, the one
+// boxplace.OfferArgs passes the offering for it (its kind, ref, instance, root and host), so the
 // session's identity is the one the offering it replaces served. The project
 // beside it is the ref the session goes by (Executor.Adopt), as it was
 // with --project.
