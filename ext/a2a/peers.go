@@ -377,6 +377,8 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if err := c.ended(); err != nil {
 		return agenttool.Result{}, err
 	}
+	// A server started for a create refused here stays running until the
+	// session ends, as any server does once started.
 	if err := refused(); err != nil {
 		return agenttool.Result{}, err
 	}
