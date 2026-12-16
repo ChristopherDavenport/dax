@@ -24,7 +24,9 @@ import (
 
 // fakeSSH puts a program called ssh on PATH for the test and returns the
 // directory holding what it saw: "calls", its arguments, and "env", its
-// environment.
+// environment. A file "swap" there, of two directories, makes the remote a
+// machine whose first one holds what the second does here: what it is asked
+// to serve and what it reports are under the first name.
 func fakeSSH(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -41,7 +43,15 @@ while [ $# -gt 0 ]; do
 done
 shift
 cd "$d/home" || exit 255
-HOME="$d/home" PATH=/usr/bin:/bin exec sh -c "$1"
+export HOME="$d/home" PATH=/usr/bin:/bin
+case $1 in
+  *ws-ready*) if [ -f "$d/swap" ]; then
+      read -r at held < "$d/swap"
+      sh -c "$(printf '%s\n' "$1" | sed "s|$at|$held|g")" | sed -u "s|\"root\":\"$held\"|\"root\":\"$at\"|g"
+      exit
+    fi;;
+esac
+exec sh -c "$1"
 `, "@DIR@", dir)
 	write(t, filepath.Join(dir, "home", ".keep"), "")
 	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o700); err != nil {
@@ -96,23 +106,30 @@ func (w *writer) CreateStream(_ context.Context, req openresponses.Request, sink
 
 // A run with --workspace ssh:// acts in the directory there under its
 // config and its AGENTS.md, needs no token, records the host, and is listed
-// by that URL without ssh, and not by this directory.
+// by that URL without ssh, and not by this directory, though its path there
+// is this directory's.
 func TestTheWorkspaceOverSSHOnTheCommandLine(t *testing.T) {
 	h := home(t)
-	here := t.TempDir()
+	here, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Chdir(here)
 	fake := fakeSSH(t)
+	// The remote has a directory at here's path too, with other files:
+	// those of there.
 	there, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	write(t, filepath.Join(fake, "swap"), here+" "+there+"\n")
 	write(t, filepath.Join(there, "AGENTS.md"), "This is the remote's AGENTS.md.\n")
 	write(t, filepath.Join(here, "AGENTS.md"), "This is the local AGENTS.md.\n")
 	root := filepath.Join(t.TempDir(), "sessions")
 	model := &writer{}
 	server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
 	defer server.Close()
-	url := "ssh://me@box" + there
+	url := "ssh://me@box" + here
 	args := []string{
 		"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
 		"--sessions", root, "--mode", "bypassPermissions", "--workspace", url, "-p", "write it",
@@ -143,7 +160,7 @@ func TestTheWorkspaceOverSSHOnTheCommandLine(t *testing.T) {
 		}
 		return strings.TrimSpace(out.String())
 	}
-	at := "  ssh://box:" + there
+	at := "  ssh://box:" + here
 	if out := list("", config.Flags{Workspace: str(url)}); out == "" || strings.Contains(out, "\n") || !strings.HasSuffix(out, at) {
 		t.Errorf("dax sessions list --workspace %s: %q, want one session ending %q", url, out, at)
 	}
