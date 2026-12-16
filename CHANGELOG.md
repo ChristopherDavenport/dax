@@ -7,7 +7,8 @@ versions may break flags and the config file.
 
 ## Unreleased
 
-- Changed: dax again says when `--box` found a running persistent place, once the box answers `found` (workspace-mcp's next release).
+- Changed: dax again says when `--box` found a running persistent place, which the box's make now answers.
+- Dependencies: workspace-mcp v0.0.5: the box's make answers `found`; a session whose return or abandon failed is not settled again at its end, so a hung maker holds dax's exit once (10 minutes), not twice; `workspace-mcp box` takes a network and ecosystems.
 - Changed: a `--box` session says it is returning or abandoning its place before it waits, and that the wait gives up after 10 minutes.
 - Fixed: `/return` and `/abandon` in `dax attach` end the served `--box` session with that choice, instead of saying there is no place. The first choice holds: a second view's is refused.
 - Fixed: `dax sessions list` lists `--box` sessions of the project again (v0.0.78 recorded their place, which the listing did not match).
