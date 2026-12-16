@@ -2108,19 +2108,30 @@ added back has it again. Which server it is goes by who declares it:
 
 A declarer is part of it: your own `gh` and a project's `gh` are two
 servers. A server dax cannot identify, one a program built on dax connects
-over a transport of its own, is offered for the session only. In
-`grants.json` such a rule is in the project's `mcp` list with its server,
-the command, URL and address as hashes; other rules stay in `allow`.
+over a transport of its own, is offered for the session only, and a resume
+does not give that grant back. Only one connected server has a name (see
+`/mcp add`). In `grants.json` such a rule is in the project's `mcp` list
+with its server, the command, URL and address as hashes; other rules stay
+in `allow`.
+
+A session grant waits for its server. A resume, and ACP's `session/load`,
+whose editor's servers connect after it, gives it back when the server it
+was given to is there, then or later (`/mcp add`); another server of the
+name leaves it held, and one line says so.
 
 A rule of an MCP server's tool in `allow` records no server: one saved by
 an older dax, or one you wrote there, `mcp__gh__*` among them. It is held
 back and you are asked again; "yes, always" then keeps the tool's with its
-server and removes the old line. One line at start names what is held and
-why, no server recorded or another server has the name now; a rule whose
-server is only absent is not named. To allow by name whatever the server,
-write the rule in your config's `policy.allow`. An older dax ignores the
-`mcp` list, so it asks again, and drops the list when it saves a grant of
-its own.
+server and removes the old line. The first start that finds such rules
+names them, and moves them to the project's `held` list in `grants.json`,
+which is in force nowhere; `/permissions` lists them as held back until you
+keep the tool anew. Where the file cannot be written, the next start names
+them again. A kept rule whose server's name another server has now is named
+at each start, unless the same rule is in force for the server that has it;
+one whose server is only absent is not named. To allow by name whatever the
+server, write the rule in your config's `policy.allow`. An older dax
+ignores the `mcp` and `held` lists, so it asks again, and drops them when it
+saves a grant of its own.
 
 ### Hooks
 
@@ -2628,7 +2639,9 @@ model wrote.
   serve` older than `/mcp`, the listing says the servers are not
   listed.
 - `/mcp add <name> <command>` (tools are `mcp__<name>__<tool>`; a name has
-  letters, digits, `-` and `_`, and no `__`), `/mcp remove <label>`.
+  letters, digits, `-` and `_`, and no `__`), `/mcp remove <label>`. A name
+  is one connected server's: one your config, a workspace, an earlier
+  `/mcp add` or an editor has is refused, and you `/mcp remove` it first.
 - `/tools`, `/session`, `/help`.
 - `/name <text>` names the session; `/resume` lists this project's
   sessions and `/resume <n|ID|name>` continues one here (see
@@ -2703,7 +2716,8 @@ since two sessions would then record one conversation. The editor's working dire
 given, and be the one dax started in or below it: start dax there (the
 editor does).
 An editor's server may not take the name of a server your config or a
-workspace gives: it is refused, not renamed.
+workspace gives, nor of another server the session has, a second of the
+editor's own included: it is refused, not renamed.
 The editor's MCP servers start only under `--trust-mcp` (`"args":
 ["--front", "acp", "--trust-mcp"]`), stdio ones alone, on this machine
 whatever the workspace, with the `env` the editor gives handed to that

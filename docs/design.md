@@ -464,15 +464,21 @@ known of it: the user's config by name and URL, not command; the project's,
 `in`; an offered one by its workspace's name, the address hash the trust
 file uses and its declared name; a box's unit by its name; none for a
 program's own transport, which is granted for the session alone. The
-session keeps which server has each name, and one function for each kind of
+session keeps which server has each name, only one connected server having
+a name (`claimMCPName`), and one function for each kind of
 grant decides what is in force, again whenever a server comes or goes:
 `grantsInForce` for the grants file, which the policy's `dax:saved` (and so
 event consent), the A2A callers' engine and `Env.Rules` all read, and
 `grantedNow` for session grants, whose sets the engine holds. The session's
 servers are decided before the extensions' `Kit`, so `Env.Rules` can say
-there what is in force. A session grant's server is on the record (a `dax`
-entry of kind `grant_server`), and a resume gives the grant back to no
-other.
+there what is in force. A rule saved by name records no server: a start
+tells of it once and moves it to the grants file's `held` list, under the
+file's lock, which `/permissions` lists. The engine's record holds only the
+session grants in force, so dax keeps the conversation's whole list with
+their servers on the record too (a `dax` entry of kind `grant_servers`):
+a resume holds each for its server, in force when that one is there, at
+once or later (ACP's `session/load` starts the editor's servers after it
+resumes), and gives a rule the list names no server for back to none.
 
 `bash` has a subject splitter: the command is cut at unquoted `;`, `&`,
 `|`, `&&`, `||` and newlines, a redirect to a file becomes a subject for

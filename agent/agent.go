@@ -462,6 +462,10 @@ type Options struct {
 
 // MCPServer is an MCP server to connect: a command's stdio server, or
 // one at a URL.
+//
+// A grant kept for one of its tools is this server's alone. One built by
+// a program with no Flag and no Project counts as the user's own config:
+// its name and URL say which it is, not its command.
 type MCPServer struct {
 	// Name is the prefix of the server's tools.
 	Name string
