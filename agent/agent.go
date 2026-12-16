@@ -580,8 +580,9 @@ type MCPServerInfo struct {
 	// Added is the label RemoveMCP takes, for a server AddMCP started;
 	// empty for one the session opened with.
 	Added string
-	// State is where the server's session is when Info is read
-	// (mcpclient's Remote.State): live, ended (its process exited or its
+	// State is where the server's session is when Info is read: "not
+	// started", for an offered server until its first use, with Failure
+	// when a start failed; and then mcpclient's Remote.State: live, ended (its process exited or its
 	// connection dropped; the next call to one of its tools starts it
 	// again), restarting, failed (its last restart, with Failure, the
 	// error; the next call tries again) or closed. Empty from a dax
@@ -671,6 +672,13 @@ type Session struct {
 	// moved are the server names that mean another server than in the
 	// record a resume goes on from (movedNames).
 	moved []string
+	// firstUse are the offered servers started at their first use, by
+	// name, under serversMu (firstuse.go). ready is closed once the
+	// session is open or closed, and shut says which.
+	firstUse  map[string]bool
+	ready     chan struct{}
+	readyOnce sync.Once
+	shut      atomic.Bool
 	// beside are the servers workspaces, by name, each with its
 	// descriptor and the MCP servers it offered, connected at open.
 	beside []ServersBeside
@@ -1055,7 +1063,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// sent; a fold's summary and a server's compaction, which no hook
 	// sees, here (images.go).
 	o.Streamer, o.SubagentStreamer = textOnly(o.TakesImages, o.Streamer), textOnly(o.TakesImages, o.SubagentStreamer)
-	s := &Session{opts: o, base: base, store: store, own: own, ws: ws, ownWS: ownWS, files: tool.NewFiles(ws)}
+	s := &Session{opts: o, base: base, store: store, own: own, ws: ws, ownWS: ownWS, files: tool.NewFiles(ws), ready: make(chan struct{})}
 	s.place = sessionPlace(ctx, o, ws)
 	// A servers-only workspace's project config was not read either
 	// (the program reading it leaves it out the same way); say so, as
@@ -1083,6 +1091,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	ok := false
 	defer func() {
 		if !ok {
+			s.shut.Store(true)
+			s.markReady()
 			s.releaseCallbacks()
 			s.closeTools()
 			s.closeHost()
@@ -1464,14 +1474,28 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// The offered servers are connected as the configured ones are,
 	// through mcpStart, so a server's tools, their names, its restarts,
 	// how its output reaches the session and how Info lists it are one
-	// wherever it runs.
+	// wherever it runs; with tool_search, not until their first use
+	// (firstuse.go).
+	var later []agentkit.DeferredMCP
 	for _, m := range offered {
+		if o.startsAtFirstUse() {
+			d, info, err := s.atFirstUse(m)
+			if err != nil {
+				return nil, fmt.Errorf("mcp %s: %w", m.Name, err)
+			}
+			later = append(later, d)
+			s.servers = append(s.servers, info)
+			continue
+		}
 		t, mopts, info, err := s.mcpStart(ctx, m)
 		if err != nil {
 			return nil, fmt.Errorf("mcp %s: %w", m.Name, err)
 		}
 		kopts = append(kopts, agentkit.WithMCPTransport(t, mopts...))
 		s.servers = append(s.servers, info)
+	}
+	if len(later) > 0 {
+		kopts = append(kopts, agentkit.WithDeferredMCP(later...))
 	}
 	if o.Compact > 0 || compactsByWindow(o) {
 		fold := agentkit.WithFoldObserver(func(_ context.Context, f compact.Fold) {
@@ -1614,6 +1638,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	ok = true
 	s.opened.Store(true)
 	s.releaseCallbacks()
+	s.markReady()
 	return s, nil
 }
 
@@ -2231,11 +2256,11 @@ func (s *Session) mcpServers() []MCPServerInfo {
 			continue
 		}
 		st, err := r.State()
-		out[i].State = st.String()
+		out[i].State, out[i].Failure = st.String(), ""
 		if err != nil {
 			out[i].Failure = err.Error()
 		}
-		if s.deferDecided(out[i].Name) {
+		if s.deferDecided(out[i].Name) || s.startedLater(out[i].Name) {
 			out[i].Deferred = len(r.Tools())
 			prefix := "mcp__" + out[i].Name + "__"
 			for _, n := range loaded {
@@ -2347,6 +2372,8 @@ func (s *Session) Forward(ctx context.Context, port int) (string, error) {
 // store. A second Close returns the first's error and does nothing: a
 // front that moved to another session (Reopen) has closed this one.
 func (s *Session) Close() error {
+	s.shut.Store(true)
+	s.markReady()
 	s.closing.Do(func() { s.closeErr = s.close() })
 	return s.closeErr
 }
@@ -2720,7 +2747,7 @@ func (s *Session) mcpDialOf(m MCPServer) (mcpDial, MCPServerInfo, error) {
 	}
 	switch {
 	case m.offeredBy != nil:
-		return placed(m.offeredAs, m.offeredAt, mcpOffered(m.offeredBy, m.declared), nil)
+		return placed(m.offeredAs, m.offeredAt, offeredDial(m), nil)
 	case m.URL != "":
 		dial, err := s.mcpURL(context.Background(), m)
 		return placed(PlacedURL, urlPlace(m.URL), dial, err)
@@ -2884,24 +2911,30 @@ func (s *Session) mcpConnect(ctx context.Context, name string, dial mcpDial, eve
 	if err != nil {
 		return nil, nil, err
 	}
-	opts := []mcpclient.Option{
-		mcpclient.WithPrefix(prefix),
-		mcpclient.WithReconnect(dial),
-		mcpclient.WithReconnected(s.mcpRestarted(name)),
-		mcpclient.WithEnded(s.mcpEnded(name)),
-	}
+	opts := append([]mcpclient.Option{mcpclient.WithPrefix(prefix)}, s.mcpOptions(name, dial)...)
 	if events {
 		// The extension is offered only to a server the user's events
 		// block names.
 		opts = append(opts, mcpclient.WithEvents())
 	}
-	// Every server is offered MCP Tasks (agenttool RFC 0002,
-	// experimental). A call takes a task only when the agent put its
-	// tasks on the call's context, so a server's slow tool answers at
-	// once and its result arrives as the call's late result, as a dax
-	// tool's task does.
-	opts = append(opts, mcpclient.WithTasks())
 	return t, opts, nil
+}
+
+// mcpOptions are the client's options of the server called name besides its
+// prefix: it is started again over dial when its session ends, each restart
+// and end reported, and offered MCP Tasks.
+func (s *Session) mcpOptions(name string, dial mcpDial) []mcpclient.Option {
+	return []mcpclient.Option{
+		mcpclient.WithReconnect(dial),
+		mcpclient.WithReconnected(s.mcpRestarted(name)),
+		mcpclient.WithEnded(s.mcpEnded(name)),
+		// Every server is offered MCP Tasks (agenttool RFC 0002,
+		// experimental). A call takes a task only when the agent put its
+		// tasks on the call's context, so a server's slow tool answers at
+		// once and its result arrives as the call's late result, as a dax
+		// tool's task does.
+		mcpclient.WithTasks(),
+	}
 }
 
 // mcpEnded is the hook of the server called name for the end of each of

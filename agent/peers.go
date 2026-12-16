@@ -161,6 +161,11 @@ func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string)
 	ctx = agentmemory.WithSession(ctx, id)
 	ctx = context.WithValue(ctx, peerKey{}, who+" (session "+id+")")
 	p.s.pinCaller(ctx, cfg.ModelName)
+	// The servers this conversation's loaded tools are on run before its
+	// run: New starts only the person's (agentkit's WithDeferredMCP).
+	if ts := p.s.Kit.ToolSearch(); ts != nil {
+		ts.StartLoaded(ctx)
+	}
 	grants := context.WithoutCancel(ctx)
 	return ctx, func() {
 		unsubscribe()

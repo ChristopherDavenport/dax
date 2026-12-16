@@ -1,0 +1,430 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn"
+	workspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/openresponses"
+
+	"github.com/ChristopherDavenport/dax/ext/toolsearch"
+)
+
+// countedOffer is a workspace offering the test server as p, in memory,
+// whose starts are counted. A start fails while failures are left, waits
+// for hold when it has one, and the server's description can be changed.
+type countedOffer struct {
+	workspace.Workspace
+	servers workspace.ServerProvider
+
+	mu          sync.Mutex
+	description string
+	starts      int
+	failures    int
+	hold        chan struct{}
+}
+
+func (c *countedOffer) Servers(context.Context) ([]workspace.Server, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return []workspace.Server{{Name: "p", Description: c.description}}, nil
+}
+
+func (c *countedOffer) StartServer(ctx context.Context, name string, stderr io.Writer) (workspace.Process, error) {
+	c.mu.Lock()
+	c.starts++
+	fail, hold := c.failures > 0, c.hold
+	c.failures--
+	c.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	if fail {
+		return nil, errors.New("the server is not there yet")
+	}
+	return c.servers.StartServer(ctx, name, stderr)
+}
+
+func (c *countedOffer) started() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.starts
+}
+
+func (c *countedOffer) change(description string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.description = description
+}
+
+// firstUseOptions are a session with tool_search whose workspace offers p,
+// trusted, and records each request.
+func firstUseOptions(t *testing.T, calls ...[2]string) (Options, *countedOffer, *firstUseModel) {
+	t.Helper()
+	local, err := workspace.NewLocal(t.TempDir(), servedEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { local.Close() })
+	offered, err := workspace.Offer(local, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"}, Command: workspace.Command{Args: []string{os.Args[0]}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := &countedOffer{Workspace: struct{ workspace.Workspace }{local}, servers: offered, description: "the test server"}
+	model := &firstUseModel{requestLog: requestLog{scripted: &scripted{calls: calls}}}
+	o := options(t, model)
+	o.Dir, o.Workspace, o.TrustMCP = "", ws, true
+	o.Extensions = append(o.Extensions, toolsearch.New())
+	return o, ws, model
+}
+
+// firstUseModel records each request's instructions beside its tools.
+type firstUseModel struct {
+	requestLog
+	saidMu sync.Mutex
+	said   []string
+}
+
+func (m *firstUseModel) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	m.saidMu.Lock()
+	m.said = append(m.said, req.Instructions)
+	m.saidMu.Unlock()
+	return m.requestLog.CreateStream(ctx, req, sink)
+}
+
+var loadPing = [2]string{agentkit.ToolSearchTool, `{"query":"select:mcp__p__ping"}`}
+
+// server is p as s lists it.
+func server(t *testing.T, s *Session) MCPServerInfo {
+	t.Helper()
+	l := s.Info().MCP
+	if len(l) != 1 || l[0].Name != "p" {
+		t.Fatalf("the session lists %+v", l)
+	}
+	return l[0]
+}
+
+// load runs tool_search over s as a run of the model's would.
+func load(ctx context.Context, s *Session, query string) (string, error) {
+	res, err := s.Kit.ToolSearch().Tool().Execute(ctx, agenttool.Call{ID: "load", Args: []byte(`{"query":"` + query + `"}`)})
+	return res.Output.Text, err
+}
+
+// An offered server starts when the model loads it and not before, and a
+// resumed session that loaded one of its tools starts it before the first
+// request.
+func TestAnOfferedServerStartsAtItsFirstUse(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, model := firstUseOptions(t, loadPing, [2]string{"mcp__p__ping", `{}`})
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.started() != 0 {
+		t.Fatalf("%d starts at the open", ws.started())
+	}
+	if got := server(t, s); got.State != "not started" || got.Placement != PlacedOffered || got.Deferred != 0 {
+		t.Errorf("listed %+v", got)
+	}
+	if _, err := s.Prompt(t.Context(), openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	if ws.started() != 1 {
+		t.Errorf("%d starts once loaded", ws.started())
+	}
+	if out := outputs(s); len(out) != 2 || !strings.HasPrefix(out[1], "pong") {
+		t.Errorf("outputs %q", out)
+	}
+	if got := server(t, s); got.State != "live" || got.Deferred == 0 || got.Loaded != 1 {
+		t.Errorf("listed %+v once started", got)
+	}
+	if said := model.said[0]; !strings.Contains(said, "- mcp__p (server, not started): offered by the workspace: the test server") {
+		t.Errorf("the first request lists no server to load: %q", said)
+	}
+	if first := model.tools[0]; slices.Contains(first, "mcp__p__ping") {
+		t.Errorf("the first request offers %v", first)
+	}
+	id := s.ID()
+	s.Close()
+
+	model.tools, model.calls = nil, nil
+	r, err := Resume(t.Context(), o, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if ws.started() != 2 {
+		t.Errorf("%d starts after the resume, want one more before any request", ws.started())
+	}
+	if _, err := r.Prompt(t.Context(), openresponses.UserText("again")); err != nil {
+		t.Fatal(err)
+	}
+	if first := model.tools[0]; !slices.Contains(first, "mcp__p__ping") {
+		t.Errorf("the resumed session's first request offers %v", first)
+	}
+}
+
+// Without tool_search nothing could load a server, and it is connected when
+// the session opens.
+func TestWithoutToolSearchAnOfferedServerIsConnectedAtOpen(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, _ := firstUseOptions(t)
+	o.Extensions = o.Extensions[:len(o.Extensions)-1]
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ws.started() != 1 || !slices.Contains(toolNames(s), "mcp__p__ping") {
+		t.Errorf("%d starts, tools %v", ws.started(), toolNames(s))
+	}
+}
+
+// Two loads at once start a server once.
+func TestTwoLoadsStartAServerOnce(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, _ := firstUseOptions(t)
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ws.hold = make(chan struct{})
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if out, err := load(t.Context(), s, "select:mcp__p__ping"); err != nil || !strings.Contains(out, "mcp__p__ping") {
+				t.Errorf("load: %q, %v", out, err)
+			}
+		}()
+	}
+	// Both are waiting on the one start before it goes on.
+	time.Sleep(200 * time.Millisecond)
+	close(ws.hold)
+	wg.Wait()
+	if ws.started() != 1 {
+		t.Errorf("%d starts", ws.started())
+	}
+}
+
+// A start that fails is said and listed, and the next load tries again.
+func TestAFailedStartIsSaidAndTriedAgain(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	var warned syncBuffer
+	defer CaptureWarnings(&warned)()
+	o, ws, _ := firstUseOptions(t)
+	ws.failures = 1
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if out, err := load(t.Context(), s, "select:mcp__p__ping"); err == nil || !strings.Contains(err.Error(), "did not start") {
+		t.Fatalf("the first load: %q, %v", out, err)
+	}
+	said := waitFor(t, &warned, "loading it again tries again")
+	if !strings.Contains(said, "dax: MCP server p did not start: ") {
+		t.Errorf("said %q", said)
+	}
+	if got := server(t, s); got.State != "not started" || !strings.Contains(got.Failure, "did not start") && !strings.Contains(got.Failure, "not there yet") {
+		t.Errorf("listed %+v", got)
+	}
+	if out, err := load(t.Context(), s, "select:mcp__p__ping"); err != nil || !strings.Contains(out, "mcp__p__ping") {
+		t.Fatalf("the second load: %q, %v", out, err)
+	}
+	if got := server(t, s); ws.started() != 2 || got.State != "live" || got.Failure != "" {
+		t.Errorf("%d starts, listed %+v", ws.started(), got)
+	}
+}
+
+// A server its workspace no longer lists as it did when the session opened
+// is not started.
+func TestAChangedServerIsNotStarted(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, _ := firstUseOptions(t)
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ws.change("something else")
+	if _, err := load(t.Context(), s, "select:mcp__p__ping"); err == nil || !strings.Contains(err.Error(), "its declaration changed") {
+		t.Errorf("load of a changed server: %v", err)
+	}
+	if ws.started() != 0 {
+		t.Errorf("%d starts", ws.started())
+	}
+	ws.change("the test server")
+	if _, err := load(t.Context(), s, "select:mcp__p__ping"); err != nil || ws.started() != 1 {
+		t.Errorf("as it was again: %v, %d starts", err, ws.started())
+	}
+}
+
+// What is not trusted is never given to the kit: no listing, no load and no
+// resume starts it.
+func TestAnUntrustedServerIsNeverGivenToTheKit(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, model := firstUseOptions(t, loadPing)
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Prompt(t.Context(), openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID()
+	s.Close()
+	if ws.started() != 1 {
+		t.Fatalf("%d starts", ws.started())
+	}
+
+	// The list changed: untrusted again, though the record loaded a tool.
+	ws.change("something else")
+	o.TrustMCP = false
+	model.said, model.tools, model.calls = nil, nil, nil
+	r, err := Resume(t.Context(), o, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if out, _ := load(t.Context(), r, "select:mcp__p__ping,mcp__p"); strings.Contains(out, "- mcp__p__ping") {
+		t.Errorf("an untrusted server's tool was loaded: %q", out)
+	}
+	if _, err := r.Prompt(t.Context(), openresponses.UserText("again")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(model.said[0], "server, not started") || slices.Contains(model.tools[0], "mcp__p__ping") {
+		t.Errorf("an untrusted server is listed or offered: %v", model.tools[0])
+	}
+	if ws.started() != 1 || len(r.Info().MCP) != 0 {
+		t.Errorf("%d starts, listed %+v", ws.started(), r.Info().MCP)
+	}
+}
+
+// A session closed while a server starts leaves nothing waiting: the start
+// ends, and what would hear of it does nothing.
+func TestClosingWhileAServerStarts(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, _ := firstUseOptions(t)
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.hold = make(chan struct{})
+	done := make(chan error, 1)
+	ctx := t.Context()
+	go func() {
+		_, err := load(ctx, s, "select:mcp__p__ping")
+		done <- err
+	}()
+	for deadline := time.Now().Add(30 * time.Second); ws.started() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the server was never started")
+		}
+	}
+	closed := make(chan struct{})
+	go func() {
+		s.Close()
+		close(closed)
+	}()
+	for deadline := time.Now().Add(30 * time.Second); !s.shut.Load(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("Close never began")
+		}
+	}
+	close(ws.hold)
+	select {
+	case <-closed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Close did not return")
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("a load on a closed session succeeded")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the load did not return")
+	}
+}
+
+// A resume does not start a server for tools loaded from another that had
+// its name; a load after does.
+func TestAMovedNamesLoadedToolsAreNotStarted(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, model := firstUseOptions(t, loadPing)
+	yes := true
+	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, Defer: &yes}}
+	offering := o.Workspace
+	o.Workspace, o.Dir = nil, t.TempDir()
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Prompt(t.Context(), openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID()
+	s.Close()
+
+	o.MCP, o.Workspace, o.Dir = nil, offering, ""
+	model.tools, model.calls = nil, nil
+	r, err := Resume(t.Context(), o, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if ws.started() != 0 {
+		t.Errorf("%d starts at the resume", ws.started())
+	}
+	if _, err := r.Prompt(t.Context(), openresponses.UserText("again")); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(model.tools[0], "mcp__p__ping") {
+		t.Errorf("the first request offers %v", model.tools[0])
+	}
+	if _, err := load(t.Context(), r, "select:mcp__p__ping"); err != nil || ws.started() != 1 {
+		t.Errorf("a load after: %v, %d starts", err, ws.started())
+	}
+}
+
+// An A2A caller's conversation, attached again, has the servers of its
+// loaded tools started before its run.
+func TestACallersConversationStartsWhatItLoaded(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, model := firstUseOptions(t, loadPing)
+	var id string
+	for i := range 2 {
+		s, err := New(t.Context(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.OpenPeer(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id = p.ID()
+		a := agentturn.New(s.PeerConfig())
+		model.tools = nil
+		callerPrompts(t, t.Context(), p, a, "go")
+		if ws.started() != i+1 {
+			t.Errorf("session %d: %d starts", i, ws.started())
+		}
+		if i == 1 && !slices.Contains(model.tools[0], "mcp__p__ping") {
+			t.Errorf("the conversation's first request offers %v", model.tools[0])
+		}
+		s.Close()
+	}
+}
