@@ -91,10 +91,14 @@ type hub struct {
 	// (startedBy): where a question a peer's own call asks is put.
 	// originHolds counts, for each, what may still use it: the calls
 	// sending to the conversation, its mirrored task or background
-	// message, and its runs. An entry nothing holds is deleted.
+	// message, and its runs; originWaits are the conversations whose last
+	// run left calls pending, which a cancel of the task settles on a run
+	// of its own. An entry nothing holds and that waits on nothing is
+	// deleted.
 	originMu    sync.Mutex
 	origins     map[string]context.Context
 	originHolds map[string]int
+	originWaits map[string]bool
 
 	// setsMu guards sets, notes, seq, and each set's note and counts.
 	setsMu sync.Mutex
@@ -240,6 +244,7 @@ func (h *hub) roomLocked() ([]*peerSet, error) {
 			delete(h.notes, k)
 		}
 	}
+	h.forgetOrigins(oldest)
 	return dropped, nil
 }
 
@@ -459,7 +464,7 @@ func (h *hub) resumeCall(ctx context.Context, started agenttool.Background) (age
 // starts (originOf) and for the questions the peer's calls put up
 // (asking). rest gives up the send's hold on it, once the message is
 // answered and no mirror or background message of the conversation is
-// left (originHolds).
+// left (originHolds, originWaits).
 func (p *peer) startedBy(ctx context.Context, label string) (rest func()) {
 	if p.choose == nil || p.outlives {
 		return func() {}
@@ -505,7 +510,38 @@ func (h *hub) restOrigin(owner string) {
 	defer h.originMu.Unlock()
 	if h.originHolds[owner]--; h.originHolds[owner] <= 0 {
 		delete(h.originHolds, owner)
-		delete(h.origins, owner)
+		if !h.originWaits[owner] {
+			delete(h.origins, owner)
+		}
+	}
+}
+
+// leftWaiting notes whether the run of the conversation owner that ends
+// now left calls pending.
+func (h *hub) leftWaiting(owner string, pending bool) {
+	h.originMu.Lock()
+	defer h.originMu.Unlock()
+	if !pending {
+		delete(h.originWaits, owner)
+		return
+	}
+	if h.originWaits == nil {
+		h.originWaits = map[string]bool{}
+	}
+	h.originWaits[owner] = true
+}
+
+// forgetOrigins deletes the origins of the conversations under the loop
+// key, which is dropped: nothing reaches them again.
+func (h *hub) forgetOrigins(key string) {
+	h.originMu.Lock()
+	defer h.originMu.Unlock()
+	for owner := range h.origins {
+		if strings.HasPrefix(owner, key+"/") {
+			delete(h.origins, owner)
+			delete(h.originHolds, owner)
+			delete(h.originWaits, owner)
+		}
 	}
 }
 

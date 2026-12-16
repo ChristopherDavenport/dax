@@ -301,6 +301,12 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 		unhook()
 		cancel()
 		detach()
+		// A run that left calls pending is not the conversation's last: a
+		// cancel of its task settles them, on a run that needs the context
+		// of the call too (leftWaiting).
+		if a != nil {
+			p.c.leftWaiting(owner, len(a.State().Pending) > 0)
+		}
 		release()
 	}, nil
 }
