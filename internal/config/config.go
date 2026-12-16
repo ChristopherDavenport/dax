@@ -604,11 +604,11 @@ type Box struct {
 	SSH []string `json:"ssh,omitempty"`
 	// Confine says which of the box's tools the session's policy takes
 	// as confined, so a bare ask rule for them does not ask: off (the
-	// default), units (the MCP units the box host holds to no files
-	// beyond their own, read-only project and no internet), or
-	// workspace (those and the workspace's bash, write and edit, when
-	// its internet is off). See docs/sandbox.md, "Fewer questions in a
-	// box".
+	// default), units (the MCP units whose place statements give them no
+	// files beyond their own, a read-only project and no internet), or
+	// workspace (those and the workspace's bash, write and edit, in a
+	// clone with its internet off). See docs/sandbox.md, "Fewer
+	// questions in a box".
 	Confine string `json:"confine,omitempty"`
 	// Mode is how the project is given to the box: clone (the default)
 	// has the box work on clones of it, and its work comes back as

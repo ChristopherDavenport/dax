@@ -1324,8 +1324,8 @@ func executorLine(ex *agent.Executor, confine string) string {
 	}
 	line := ex.String()
 	if confine == config.ConfineUnits || confine == config.ConfineWorkspace {
-		// What the user's box.confine asks of the policy, beside what
-		// the box host made.
+		// What the user's box.confine asks of the policy, beside where
+		// the tools act.
 		line += " · confine " + confine
 	}
 	return line
