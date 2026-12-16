@@ -5,6 +5,11 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: a `--box` session that started while another one's place was being made could take that place for a dead one, and the other session then failed to start. It now waits for the other's place to be made and leaves it alone (agentworkspace v0.0.19).
+- Dependencies: agentworkspace v0.0.19, with mcpworkspace and tunnel v0.0.19, and workspace-mcp v0.0.8.
+
 ## v0.0.83 - 2026-12-16
 
 - Changed: a box in `rw` mode holds `.husky` read-only, so a program in it can no longer change your husky hook files (agentworkspace v0.0.18). In the box, a checkout, stash or merge that changes a file there fails as read-only, `HUSKY` is 0, and a `.husky` that is a symbolic link refuses `rw`. It can still change what a hook runs: husky puts `node_modules/.bin` first on the `PATH`, and the box writes that folder, so your next git command is not made safe, and the box's notes say so. Use `clone`, the default, or run git with `HUSKY=0`. `box.confine: workspace` still does nothing in `rw`. A persistent place keeps its old mounts: `/return` it and start a new one.
