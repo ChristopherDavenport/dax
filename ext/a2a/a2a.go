@@ -28,6 +28,7 @@ package a2a
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -186,6 +187,34 @@ const guide = "Peers are agents you hold a conversation with; use one for an age
 	"- When a peer asks you a question, your next message to it is the answer.\n" +
 	"- Name the conversation when you keep several with one peer; left out, it is " + DefaultConversation + "."
 
+// reportMargin is what a framed report may take past a2atool's
+// ReportTextBytes: the line saying it was cut, and the bytes that
+// neutralising the frame's markers adds.
+const reportMargin = 4 << 10
+
+// frameReport words a held peer's further answer (a2atool.ReportEvent)
+// to a message peer_send sent: the header names the peer and its task,
+// and the text is the answer itself, not the JSON that carries it, whole.
+// Data that is not that object is left to the session's frame.
+func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEvent, bool) {
+	if tool != SendTool || ev.Name != a2atool.ReportEvent {
+		return extension.FramedEvent{}, false
+	}
+	var d struct {
+		Agent string `json:"agent"`
+		Task  string `json:"task"`
+		Text  string `json:"text"`
+	}
+	if err := json.Unmarshal(ev.Data, &d); err != nil || d.Agent == "" || d.Task == "" || d.Text == "" {
+		return extension.FramedEvent{}, false
+	}
+	return extension.FramedEvent{
+		About:    fmt.Sprintf("a further answer of the agent %q, on its task %s", d.Agent, d.Task),
+		Text:     d.Text,
+		MaxBytes: a2atool.ReportTextBytes + reportMargin,
+	}, true
+}
+
 // taskTool is dax-agents' sub-agent tool, which the guide compares a
 // peer with.
 const taskTool = "task"
@@ -226,6 +255,12 @@ func New(o Options) extension.Extension {
 	// A peer a conversation creates may be given the peer tools: they act
 	// on the loop that calls them (peers_loops.go).
 	e.PeerTools = []string{CreateTool, SendTool}
+	// A configured peer is in the user's own config and a created one is
+	// the session's, so the rules that allow sending to them consent to
+	// their reports waking the agent; a report is read in frameReport's
+	// words.
+	e.EventConsent = true
+	e.FrameEvent = frameReport
 	for _, r := range o.Remotes {
 		if r.TokenEnv != "" {
 			e.Secrets = append(e.Secrets, r.TokenEnv)

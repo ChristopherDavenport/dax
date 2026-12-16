@@ -64,7 +64,15 @@ type assembly struct {
 	// peerRefused are the names the extensions own and give neither a
 	// fork nor a created peer (ForkTools, PeerTools), sorted.
 	peerRefused []string
+	// frames are the extensions' FrameEvent, by the name of each of
+	// their tools, and consenting the sources of the rules of the
+	// extensions that set EventConsent.
+	frames     map[string]eventFramer
+	consenting []string
 }
+
+// eventFramer is extension.Extension.FrameEvent.
+type eventFramer = func(string, agenttool.EventOccurrence) (extension.FramedEvent, bool)
 
 // ownedName is a name an extension owns: whose it is, and whether its
 // matcher gives subjects of its own.
@@ -134,7 +142,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	if err != nil {
 		return nil, err
 	}
-	a := &assembly{set: set, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
+	a := &assembly{set: set, frames: map[string]eventFramer{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
 	extNames := map[string]bool{}
 	claimed := map[string]string{} // lower-case name -> the extension that has it
 	claim := func(ext, name, what string) error {
@@ -218,6 +226,14 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 				return nil, err
 			}
 			own[n] = true
+		}
+		if e.FrameEvent != nil {
+			for n := range own {
+				a.frames[n] = e.FrameEvent
+			}
+		}
+		if e.EventConsent {
+			a.consenting = append(a.consenting, policy.SourceExtension(e.Name))
 		}
 		ruleNames := slices.Collect(maps.Keys(own))
 		for alias, targets := range e.Aliases {

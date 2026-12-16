@@ -260,6 +260,28 @@ type Extension struct {
 	// policy is off is an error at start.
 	Kit func(Env) ([]agentkit.Option, error)
 
+	// FrameEvent, when set, words an event that a call or a task of one
+	// of this extension's tools emitted, for the model, in place of the
+	// session's frame of a tool's event, which shows the event's data as
+	// JSON cut at 4096 bytes. The session asks it only of an event whose
+	// origin names a tool of this extension, and frames what it returns
+	// as every such event is framed: a header, the line saying it is
+	// data and not instructions, and the text between fixed markers,
+	// which are neutralised in it. ok false leaves the event to the
+	// session's frame. The event is what the tool emitted, so its data
+	// may be another program's words.
+	FrameEvent func(tool string, ev agenttool.EventOccurrence) (f FramedEvent, ok bool)
+
+	// EventConsent says that an allow by a rule this extension ships is
+	// the user's consent for the events of the tasks its tools start, so
+	// they may start a run of an idle agent, as those of a call a rule
+	// of the user's own allowed may. Without it a shipped rule gives no
+	// such consent. It is for tools that reach only what the user's
+	// config or the session itself set up, as dax-a2a's peers, and it
+	// reaches this extension's tools alone, since its rules name no
+	// other's.
+	EventConsent bool
+
 	// Secrets name the environment variables the extension reads
 	// credentials from: dax-a2a's peers' token variables, say. The
 	// session takes them out of the environment its tools and MCP
@@ -416,6 +438,18 @@ type Delivery struct {
 	// MaxBytes is the most of Payload the model is sent; zero is 4096
 	// and the session allows at most 65536. Cut at the end: an
 	// extension that wants a tail sends only the tail.
+	MaxBytes int
+}
+
+// FramedEvent is what an extension's FrameEvent says of an event.
+type FramedEvent struct {
+	// About is said in the header beside the event's origin, on one
+	// line: which agent, and which of its tasks, say.
+	About string
+	// Text is what the event says, untrusted.
+	Text string
+	// MaxBytes is the most of Text the model is sent; zero is 4096 and
+	// the session allows at most 65536. Cut at the end.
 	MaxBytes int
 }
 
