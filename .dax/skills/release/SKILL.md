@@ -39,5 +39,12 @@ description: How a change to dax is recorded and shipped. Covers the CHANGELOG's
 - `scripts/release-guard.sh` (`make release-guard TAG=...`) refuses a
   tag that exists or does not sort above the published ones. If it
   refuses, nothing is public yet: undo with `git reset --hard HEAD~1`.
+- The same release can run on GitHub instead of here, from the Actions
+  tab's *Cut release* or with
+  `gh workflow run cut-release.yml -f version=vX.Y.Z`. It runs
+  `make release` on `main`. `-f dry_run=true` does everything, `make
+  check` included, but publish; `-f trailer='Co-Authored-By: Name
+  <email>'` ends the release commit.
 - The release workflow (`.github/workflows/release.yml`) publishes the
-  tag's message as the GitHub release.
+  tag's message as the GitHub release and attaches the binaries. A tag
+  pushed from here starts it; *Cut release* starts it on the tag itself.

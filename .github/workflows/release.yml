@@ -5,10 +5,15 @@ name: Release
 # lightweight tag gets auto-generated notes instead. A vX.Y.Z release
 # then gets dax's static binaries for linux and darwin on amd64 and
 # arm64, dax_<tag>_<os>_<arch>, and their SHA256SUMS.
+#
+# A tag pushed by cut-release.yml starts no workflow, so that one
+# dispatches this one on the tag, where github.ref_name is the tag as it
+# is for a push. By hand: gh workflow run release.yml --ref refs/tags/v0.1.0
 
 on:
   push:
     tags: ["v*", "**/v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -16,6 +21,8 @@ permissions:
 jobs:
   release:
     name: Publish GitHub release
+    # A dispatch can name a branch, which is nothing to release.
+    if: ${{ github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
