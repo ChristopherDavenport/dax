@@ -765,6 +765,9 @@ type Session struct {
 	// connects is, as a saved grant records it, nil for one it cannot
 	// identify; serversMu guards it.
 	mcpIDs map[string]*grantServer
+	// starting are the names of the servers being started mid-session
+	// (claimMCPName), under serversMu.
+	starting map[string]bool
 	// deferred is deferMCP's answer for each server by name, decided
 	// once (mcpdefer.go), under serversMu.
 	deferred map[string]bool
@@ -2206,9 +2209,50 @@ func mcpPrefix(name string) (string, error) {
 	return "mcp__" + name, nil
 }
 
+// claimMCPName holds name for a server about to start mid-session, and
+// refuses one that a server of the session has, connected or starting: a
+// saved grant goes by the server that has the name (grantservers.go), so
+// only one may. release ends the hold, once the server is in s.servers
+// or has failed to start.
+func (s *Session) claimMCPName(name string) (release func(), err error) {
+	refused := func(label string) error {
+		if label == "" {
+			return fmt.Errorf("mcp %s: a server connected in this session offers tools under that name", name)
+		}
+		return fmt.Errorf("mcp %s: a server started in this session offers tools under that name; /mcp remove %s first", name, label)
+	}
+	// The kit's servers are read first: serversMu is held over no call
+	// into the kit. They add those an extension connects itself.
+	kit := s.Kit.MCPServers()
+	s.serversMu.Lock()
+	defer s.serversMu.Unlock()
+	for _, m := range s.servers {
+		if config.MCPNamesCollide(name, m.Name) {
+			return nil, refused(m.Added)
+		}
+	}
+	for _, m := range kit {
+		if m.Remote.Name("") == "mcp__"+name+"__" {
+			return nil, refused("")
+		}
+	}
+	if s.starting[name] {
+		return nil, fmt.Errorf("mcp %s: a server of that name is starting", name)
+	}
+	if s.starting == nil {
+		s.starting = map[string]bool{}
+	}
+	s.starting[name] = true
+	return func() {
+		s.serversMu.Lock()
+		defer s.serversMu.Unlock()
+		delete(s.starting, name)
+	}, nil
+}
+
 // AddMCP starts a stdio MCP server mid-session and offers its tools
 // from the next run as mcp__<name>__<tool>. It returns the label
-// RemoveMCP takes.
+// RemoveMCP takes. A name another server of the session has is refused.
 func (s *Session) AddMCP(ctx context.Context, name, command string) (string, error) {
 	// A server whose tools would be named as an offered server's or a
 	// unit's is refused, since box.confine claims a unit's tools by their
@@ -2223,6 +2267,11 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 			return "", fmt.Errorf("mcp %s: the configured server %s offers tools under that name; pick another", name, m)
 		}
 	}
+	release, err := s.claimMCPName(name)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	m := MCPServer{Name: name, Command: command, origin: originAdd}
 	t, mopts, info, err := s.mcpStart(ctx, m)
 	if err != nil {
@@ -2251,12 +2300,15 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 func (s *Session) RemoveMCP(label string) error {
 	err := s.Kit.RemoveMCP(label)
 	s.serversMu.Lock()
+	// The label "" is that of every server the session did not start
+	// mid-way, which this leaves as they are.
+	removed := func(m MCPServerInfo) bool { return label != "" && m.Added == label }
 	for _, m := range s.servers {
-		if m.Added == label {
+		if removed(m) {
 			delete(s.mcpIDs, m.Name)
 		}
 	}
-	s.servers = slices.DeleteFunc(s.servers, func(m MCPServerInfo) bool { return m.Added == label })
+	s.servers = slices.DeleteFunc(s.servers, removed)
 	s.added = slices.DeleteFunc(s.added, func(a addedMCP) bool { return a.label == label })
 	s.serversMu.Unlock()
 	return errors.Join(err, s.serversChanged(context.Background(), "an MCP server removed"))

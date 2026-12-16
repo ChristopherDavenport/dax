@@ -217,3 +217,71 @@ func TestAGrantRecordsItsServer(t *testing.T) {
 		t.Errorf("kept %+v and %v, want %+v", kept.mcp, kept.allow, wantKept)
 	}
 }
+
+// One name is one connected server's: /mcp add and an editor are refused
+// a name another server has, whatever its tools, so the identity kept
+// under the name is that server's, and removing it is what frees it.
+func TestOneNameIsOneConnectedServers(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	command := os.Args[0]
+	// Another server, with other tools.
+	dir, other := restartable(t, "other")
+	added := func(line string) func(*testing.T, *Session) (string, error) {
+		return func(t *testing.T, s *Session) (string, error) { return s.AddMCP(t.Context(), "p", line) }
+	}
+	editors := func(args ...string) func(*testing.T, *Session) (string, error) {
+		return func(t *testing.T, s *Session) (string, error) {
+			return s.AddEditorMCP(t.Context(), "p", command, args, nil)
+		}
+	}
+	for _, c := range []struct {
+		name          string
+		first, second func(*testing.T, *Session) (string, error)
+	}{
+		{"/mcp add twice", added(command), added(other)},
+		{"/mcp add, then an editor's", added(command), editors(restartableServer, dir)},
+		{"an editor's, then /mcp add", editors(), added(other)},
+		{"two of an editor's", editors(), editors(restartableServer, dir)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := options(t, &scripted{})
+			o.Policy = confirmPolicy(t)
+			o.MCP = []MCPServer{{Name: "cfg", Command: command, Host: true}}
+			s, err := New(t.Context(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			label, err := c.first(t, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := s.identities()["p"]
+			if _, err := c.second(t, s); err == nil || !strings.Contains(err.Error(), "/mcp remove "+label) {
+				t.Fatalf("a second server of the name: %v, want refused", err)
+			}
+			if got := s.identities()["p"]; first == nil || !sameGrantServer(got, first) {
+				t.Errorf("the name's identity: %+v, want the first's %+v", got, first)
+			}
+			if names := toolNames(s); !slices.Contains(names, "mcp__p__ping") || slices.Contains(names, "mcp__p__other") {
+				t.Errorf("tools with the second refused: %v", names)
+			}
+			// No label is no server: the configured one stays.
+			if err := s.RemoveMCP(""); err == nil {
+				t.Error("removed a server by no label")
+			}
+			if s.identities()["cfg"] == nil || len(s.Info().MCP) != 2 {
+				t.Errorf("after removing no label: %+v", s.Info().MCP)
+			}
+			if err := s.RemoveMCP(label); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.identities()["p"]; got != nil {
+				t.Errorf("a removed server's identity is kept: %+v", got)
+			}
+			if _, err := c.second(t, s); err != nil {
+				t.Errorf("the name, once free: %v", err)
+			}
+		})
+	}
+}

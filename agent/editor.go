@@ -22,7 +22,8 @@ import (
 // machine whatever the workspace, its env given to that process alone,
 // as a secret_env server's values are, and redacted from its output,
 // since what an editor puts there may be a token. A name the user's
-// config, the workspace or a server already started gives is refused.
+// config, the workspace or a server already started gives is refused, a
+// second editor's server of one name among them.
 // The editor's servers are this session's: Reopen does not start them
 // again. It returns the label RemoveMCP takes.
 func (s *Session) AddEditorMCP(ctx context.Context, name, program string, args []string, env map[string]string) (string, error) {
@@ -39,14 +40,11 @@ func (s *Session) AddEditorMCP(ctx context.Context, name, program string, args [
 			return "", fmt.Errorf("mcp %s: your config's server %s offers tools under that name; an editor's server may not stand in for one of yours", name, m)
 		}
 	}
-	s.serversMu.Lock()
-	for _, a := range s.added {
-		if config.MCPNamesCollide(name, a.server.Name) {
-			s.serversMu.Unlock()
-			return "", fmt.Errorf("mcp %s: a server started in this session offers tools under that name", name)
-		}
+	release, err := s.claimMCPName(name)
+	if err != nil {
+		return "", err
 	}
-	s.serversMu.Unlock()
+	defer release()
 	words := append([]string{program}, args...)
 	for i, w := range words {
 		words[i] = shellQuote(w)
