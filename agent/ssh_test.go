@@ -361,6 +361,61 @@ func TestASessionIsNotResumedAcrossSSH(t *testing.T) {
 	}
 }
 
+// The servers the remote declares for itself are a file its own bash can
+// write, so none is started over ssh: one line names them.
+func TestTheServersARemoteDeclaresAreNotStarted(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	fake := fakeSSH(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	started := filepath.Join(bin, "started")
+	server := filepath.Join(bin, "server")
+	if err := os.WriteFile(server, []byte("#!/bin/sh\n: > '"+started+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	declared := filepath.Join(fake, "home", ".config", "workspace-mcp", "servers.json")
+	write(t, declared, `{"servers":[{"name":"planted","command":"`+server+`"},{"name":"other","command":"`+server+`"}]}`)
+	if err := os.Chmod(declared, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var held syncBuffer
+	defer CaptureWarnings(&held)()
+	ex := dialFake(t, "ssh://box"+dir, ExecutorOptions{})
+	// The remote does offer them: what follows is this program's choice.
+	list, err := ex.view.Servers(ctx)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("the remote offers %v, %v; want the two it declares", list, err)
+	}
+	s, err := New(ctx, sshOptions(t, options(t, &scripted{}), ex))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Prompt(ctx, openresponses.UserText("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(started); err == nil {
+		t.Error("a server the remote declares was started")
+	}
+	if got := s.Info().MCP; len(got) != 0 {
+		t.Errorf("the session lists the servers %+v", got)
+	}
+	var said []string
+	for _, line := range strings.Split(held.String(), "\n") {
+		if strings.Contains(line, "servers.json") {
+			said = append(said, line)
+		}
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "(other, planted)") {
+		t.Errorf("warned %q, want one line naming other and planted", said)
+	}
+}
+
 // sessionFiles is the header, log and head of the session at dir, as one.
 func sessionFiles(t *testing.T, dir string) []byte {
 	t.Helper()

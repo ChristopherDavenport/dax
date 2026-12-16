@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,6 +94,31 @@ func DialSSH(ctx context.Context, target connect.SSHTarget, o ExecutorOptions) (
 	ex.addr = sshID(target)
 	ex.hide = o.Hide
 	return ex, nil
+}
+
+// leaveOffered says which MCP servers sp, a directory over ssh at at,
+// offers, and connects none. They are the ones the remote's
+// ~/.config/workspace-mcp/servers.json declares, a file the model's own bash
+// can write there, so what one session wrote would be a command the next
+// runs unasked. Until an offered server needs trust, as a project's does,
+// none is started.
+func leaveOffered(ctx context.Context, sp workspace.ServerProvider, at string) error {
+	list, err := sp.Servers(ctx)
+	if err != nil {
+		return fmt.Errorf("the workspace's MCP servers: %w", err)
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	names := make([]string, len(list))
+	for i, u := range list {
+		// The remote's word, and one line.
+		if names[i] = u.Name; !workspace.ValidServerName(u.Name) {
+			names[i] = strconv.Quote(u.Name)
+		}
+	}
+	fmt.Fprintf(warnings{}, "dax: not starting the MCP servers %s declares in its ~/.config/workspace-mcp/servers.json (%s): they are not started over ssh yet\n", at, strings.Join(names, ", "))
+	return nil
 }
 
 // sshLauncherEnv is what the local ssh is given besides what it always
