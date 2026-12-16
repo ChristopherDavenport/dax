@@ -107,13 +107,14 @@ var eventFrame = frame{
 }
 
 // text is header, the notice, and payload between the markers, whole.
-// The note, when not empty, comes first.
+// The note, when not empty, comes first. A header may carry an ID or a
+// name a remote server chose, so the markers are neutralised in it too.
 func (f frame) text(note, header, payload string) string {
 	var b strings.Builder
 	if note != "" {
 		b.WriteString(note + "\n")
 	}
-	b.WriteString(header + "\n")
+	b.WriteString(f.neutral(header) + "\n")
 	b.WriteString(f.notice + "\n")
 	b.WriteString(f.open + "\n")
 	b.WriteString(payload)
@@ -121,11 +122,17 @@ func (f frame) text(note, header, payload string) string {
 	return b.String()
 }
 
+// neutral is text with the frame's markers broken by a space, so it can
+// neither open nor close the frame.
+func (f frame) neutral(text string) string {
+	text = strings.ReplaceAll(text, f.close, strings.TrimSuffix(f.close, ">>>")+"> >>")
+	return strings.ReplaceAll(text, f.open, "<<< "+strings.TrimPrefix(f.open, "<<<"))
+}
+
 // payload is text with the frame's markers neutralised, cut to max
 // bytes at a character.
 func (f frame) payload(text string, max int) string {
-	text = strings.ReplaceAll(text, f.close, strings.TrimSuffix(f.close, ">>>")+"> >>")
-	text = strings.ReplaceAll(text, f.open, "<<< "+strings.TrimPrefix(f.open, "<<<"))
+	text = f.neutral(text)
 	if len(text) <= max {
 		return text
 	}
