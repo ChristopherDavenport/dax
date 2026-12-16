@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // EnsureUnit gives the container of an MCP unit, spec, running with its
@@ -225,6 +226,13 @@ func (c *Client) resolveSecrets(ctx context.Context, spec Spec) ([]string, error
 	return env, nil
 }
 
+// ResolveSecret is the value of the secret reference ref, env:, command: or
+// file:, resolved on this machine as a box host resolves a unit's. An error
+// holds no value.
+func (c *Client) ResolveSecret(ctx context.Context, ref string) (string, error) {
+	return c.resolveSecret(ctx, ref)
+}
+
 func (c *Client) resolveSecret(ctx context.Context, ref string) (string, error) {
 	kind, rest, _ := strings.Cut(ref, ":")
 	switch kind {
@@ -240,7 +248,13 @@ func (c *Client) resolveSecret(ctx context.Context, ref string) (string, error) 
 		return v, nil
 	case "command":
 		cmd := exec.CommandContext(ctx, "sh", "-c", rest)
+		cmd.Env, cmd.Dir = c.CommandEnv, c.CommandDir
+		// What the line leaves running, holding its output, is not waited for.
+		cmd.WaitDelay = 10 * time.Second
 		out, err := cmd.Output()
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil
+		}
 		if err != nil {
 			// Its standard error may hold what it was resolving: only the
 			// status is said.

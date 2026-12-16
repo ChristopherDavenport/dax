@@ -829,9 +829,27 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	for _, m := range want {
 		u := h.filled(m, us[m])
 		u.Profile = name
+		if err := h.checkResolved(m, us[m], u); err != nil {
+			return Resolved{}, err
+		}
 		out.Units = append(out.Units, u)
 	}
 	return out, nil
+}
+
+// checkResolved refuses the MCP unit name, resolved as s from u, when it is
+// past the config's limits or outside its images: Check refuses one when a
+// config is loaded, and Resolve again, for a config made otherwise.
+func (h HostConfig) checkResolved(name string, u Unit, s Settings) error {
+	field := "units." + name
+	image, at := s.Image, field+".image"
+	if u.Build != nil {
+		image, at = u.Build.Base, field+".build.base"
+	}
+	if err := h.checkImage(at, image); err != nil {
+		return err
+	}
+	return h.withinLimits(field, s)
 }
 
 // rank orders the modes from less internet to more.

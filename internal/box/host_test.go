@@ -385,3 +385,40 @@ func TestCovers(t *testing.T) {
 		}
 	}
 }
+
+// Resolve applies the config's ceilings and images to an MCP unit, as Check
+// does when a config is loaded, for one made otherwise.
+func TestResolveHoldsAUnitToTheConfigsBounds(t *testing.T) {
+	config := func(u Unit) HostConfig {
+		return HostConfig{
+			Limits: Limits{Memory: "2g", CPUs: 2, Pids: 512}, Images: []string{"golang:*", "node:*"},
+			Units:    map[string]Unit{"workspace": {Memory: "1g", CPUs: 1, Pids: 64}, "s": u},
+			Profiles: map[string]Profile{"default": {Workspace: "workspace", MCP: []string{"s"}}},
+		}
+	}
+	unit := func(edit func(*Unit)) Unit {
+		u := mcpUnit()
+		edit(&u)
+		return u
+	}
+	for _, tc := range []struct {
+		name string
+		u    Unit
+		err  string
+	}{
+		{name: "within them", u: mcpUnit()},
+		{name: "memory", u: unit(func(u *Unit) { u.Memory = "4g" }), err: "units.s: memory 4g is more than the limit"},
+		{name: "cpus", u: unit(func(u *Unit) { u.CPUs = 4 }), err: "units.s: cpus 4 is more than the limit"},
+		{name: "pids", u: unit(func(u *Unit) { u.Pids = 1024 }), err: "units.s: pids 1024 is more than the limit"},
+		{name: "an image", u: unit(func(u *Unit) { u.Image = "evil:1" }), err: `units.s.image "evil:1": not among the images`},
+		{name: "a build's base", u: unit(func(u *Unit) { u.Image, u.Build = "", &Build{Base: "evil:1", Run: []string{"a"}} }), err: `units.s.build.base "evil:1"`},
+		{name: "a build over an allowed base", u: unit(func(u *Unit) { u.Image, u.Build = "", &Build{Base: "node:24", Run: []string{"a"}} })},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config(tc.u).Resolve(Request{})
+			if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
+				t.Errorf("Resolve = %v, want %q", err, tc.err)
+			}
+		})
+	}
+}
