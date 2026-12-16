@@ -284,9 +284,12 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 		ran()
 		counted()
 	}
-	// A caller's peer runs as the caller, which the call's context says:
-	// with none to say it, it would run as the person's.
-	if strings.HasPrefix(p.c.key, callerPrefix) && p.c.originCtx(owner) == nil {
+	// A peer of any loop but the main conversation's runs as the call that
+	// sent its message says: a caller's as the caller, and a nested one
+	// recorded under the peer that created it. With no call to say it, a
+	// caller's would run as the person's, and a nested one is refused the
+	// same way.
+	if p.c.key != "" && p.c.originCtx(owner) == nil {
 		release()
 		return nil, nil, fmt.Errorf("%s: no call to carry the caller from, so the peer does not run", p.name)
 	}

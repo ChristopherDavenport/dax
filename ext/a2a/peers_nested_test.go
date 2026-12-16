@@ -726,6 +726,8 @@ func TestAPeerHandsOnOnlyWhatItHoldsAndTheDefaultHoldsNoPeerTool(t *testing.T) {
 		"A": {
 			{daxa2a.CreateTool, `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["read"]}`},
 			{daxa2a.CreateTool, `{"name":"cee","description":"d","instructions":"You are ROLE-B.","tools":["peers"]}`},
+			// A holds none of the default tools.
+			{daxa2a.CreateTool, createPlain("dee", "B")},
 		},
 	}, answers: map[string]func([]string) string{"A": func(outs []string) string { return strings.Join(outs, "\n") }}}
 	sess := newSessionFor(t, model)
@@ -735,6 +737,9 @@ func TestAPeerHandsOnOnlyWhatItHoldsAndTheDefaultHoldsNoPeerTool(t *testing.T) {
 	}
 	if !strings.Contains(out[1], "is not one of your tools") || !strings.Contains(out[1], "Created the peer cee") {
 		t.Errorf("A's creations: %q", out[1])
+	}
+	if !strings.Contains(out[1], "you hold none of the default tools, so name the tools") || strings.Contains(out[1], "Created the peer dee") {
+		t.Errorf("A's creation with the default tools, of which it holds none: %q", out[1])
 	}
 	if strings.Contains(out[3], "peer_create") || strings.Contains(out[3], "peer_send") {
 		t.Errorf("a peer created with no tools has a peer tool: %q", out[3])
