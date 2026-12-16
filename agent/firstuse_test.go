@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/ext/toolsearch"
@@ -32,11 +34,15 @@ type countedOffer struct {
 	starts      int
 	failures    int
 	hold        chan struct{}
+	gone        bool // it lists no server
 }
 
 func (c *countedOffer) Servers(context.Context) ([]workspace.Server, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.gone {
+		return nil, nil
+	}
 	return []workspace.Server{{Name: "p", Description: c.description}}, nil
 }
 
@@ -253,6 +259,8 @@ func TestAFailedStartIsSaidAndTriedAgain(t *testing.T) {
 // is not started.
 func TestAChangedServerIsNotStarted(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	var warned syncBuffer
+	defer CaptureWarnings(&warned)()
 	o, ws, _ := firstUseOptions(t)
 	s, err := New(t.Context(), o)
 	if err != nil {
@@ -265,6 +273,14 @@ func TestAChangedServerIsNotStarted(t *testing.T) {
 	}
 	if ws.started() != 0 {
 		t.Errorf("%d starts", ws.started())
+	}
+	// Loading it again would not mend it, and it says so.
+	said := waitFor(t, &warned, "restart dax, and trust the list again")
+	if strings.Contains(said, "loading it again tries again") {
+		t.Errorf("said %q", said)
+	}
+	if got := server(t, s); got.State != "changed" {
+		t.Errorf("listed %+v", got)
 	}
 	ws.change("the test server")
 	if _, err := load(t.Context(), s, "select:mcp__p__ping"); err != nil || ws.started() != 1 {
@@ -317,6 +333,8 @@ func TestAnUntrustedServerIsNeverGivenToTheKit(t *testing.T) {
 // ends, and what would hear of it does nothing.
 func TestClosingWhileAServerStarts(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	var warned syncBuffer
+	defer CaptureWarnings(&warned)()
 	o, ws, _ := firstUseOptions(t)
 	s, err := New(t.Context(), o)
 	if err != nil {
@@ -357,6 +375,17 @@ func TestClosingWhileAServerStarts(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("the load did not return")
+	}
+	// A start heard of after the close, as the kit may tell it, says and
+	// lists nothing.
+	s.firstStarted("p", errors.New("heard late"))
+	if said := warned.String(); strings.Contains(said, "did not start") {
+		t.Errorf("said %q after the close", said)
+	}
+	s.serversMu.Lock()
+	defer s.serversMu.Unlock()
+	if got := s.servers[0]; got.State != "not started" || got.Failure != "" {
+		t.Errorf("listed %+v after the close", got)
 	}
 }
 
@@ -509,23 +538,93 @@ func TestStartTool(t *testing.T) {
 	}
 }
 
+// offerCommand offers the server p, run by args, over a directory of its
+// own.
+func offerCommand(t *testing.T, args ...string) workspace.ServerProvider {
+	t.Helper()
+	local, err := workspace.NewLocal(t.TempDir(), servedEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { local.Close() })
+	offered, err := workspace.Offer(local, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"}, Command: workspace.Command{Args: args}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return offered
+}
+
 // A resume says once which tools the record loaded that it goes on without,
 // and why, and records them; a resume with all of them says nothing.
 func TestAResumeSaysWhichLoadedToolsAreGone(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	// fromConfig has the session load p's tool from a server of the
+	// config's, its workspace offering none; offeredNow then offers p in
+	// its place.
+	fromConfig := func(t *testing.T, o *Options) {
+		yes := true
+		o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, Defer: &yes}}
+		o.Workspace, o.Dir = nil, t.TempDir()
+	}
+	offeredNow := func(_ *testing.T, o *Options, ws *countedOffer) { o.MCP, o.Workspace, o.Dir = nil, ws, "" }
+	var tools string // the restartable server's directory
 	for _, c := range []struct {
-		name string
-		then func(o *Options, ws *countedOffer)
-		want string // "" for no line
+		name        string
+		first, then func(t *testing.T, o *Options, ws *countedOffer)
+		want        string // "" for no line
 	}{
-		{"all there", func(*Options, *countedOffer) {}, ""},
-		{"not trusted", func(o *Options, ws *countedOffer) { o.TrustMCP = false; ws.change("something else") }, "mcp__p__ping (its server is not trusted)"},
-		{"does not start", func(_ *Options, ws *countedOffer) { ws.failures = 1 }, "mcp__p__ping (its server did not start)"},
+		{name: "all there"},
+		{
+			name: "not trusted",
+			then: func(_ *testing.T, o *Options, ws *countedOffer) { o.TrustMCP = false; ws.change("something else") },
+			want: "mcp__p__ping (its server is not trusted)",
+		},
+		{
+			name: "does not start",
+			then: func(_ *testing.T, _ *Options, ws *countedOffer) { ws.failures = 1 },
+			want: "mcp__p__ping (its server did not start)",
+		},
+		{
+			name: "not offered",
+			then: func(_ *testing.T, _ *Options, ws *countedOffer) { ws.gone = true },
+			want: "mcp__p__ping (its server is not offered)",
+		},
+		{
+			name: "no such tool",
+			first: func(t *testing.T, _ *Options, ws *countedOffer) {
+				tools, _ = restartable(t, "ping")
+				ws.servers = offerCommand(t, os.Args[0], restartableServer, tools)
+			},
+			then: func(t *testing.T, _ *Options, _ *countedOffer) {
+				write(t, filepath.Join(tools, "tools"), "pong")
+			},
+			want: "mcp__p__ping (its server has no such tool now)",
+		},
+		{
+			// The record names another offered server, so it has a map
+			// that does not show p as offered.
+			name: "another server's name now",
+			first: func(t *testing.T, o *Options, _ *countedOffer) {
+				fromConfig(t, o)
+				o.ServersWorkspace = serveWS(t, offeringOf(t, t.TempDir(), serversFileNamed(t, "q")), remote.ScopeServers)
+			},
+			then: offeredNow,
+			want: "mcp__p__ping (its server's name is another server's now)",
+		},
+		{
+			name:  "a record that does not say",
+			first: func(t *testing.T, o *Options, _ *countedOffer) { fromConfig(t, o) },
+			then:  offeredNow,
+			want:  "mcp__p__ping (the record does not say which server it was; load it again)",
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var warned syncBuffer
 			defer CaptureWarnings(&warned)()
 			o, ws, _ := firstUseOptions(t, loadPing, [2]string{"mcp__p__ping", `{}`})
+			if c.first != nil {
+				c.first(t, &o, ws)
+			}
 			s, err := New(t.Context(), o)
 			if err != nil {
 				t.Fatal(err)
@@ -536,7 +635,9 @@ func TestAResumeSaysWhichLoadedToolsAreGone(t *testing.T) {
 			id := s.ID()
 			s.Close()
 
-			c.then(&o, ws)
+			if c.then != nil {
+				c.then(t, &o, ws)
+			}
 			warned.Reset()
 			r, err := Resume(t.Context(), o, id)
 			if err != nil {
@@ -563,5 +664,157 @@ func TestAResumeSaysWhichLoadedToolsAreGone(t *testing.T) {
 				t.Errorf("an entry of kind servers: %v", got)
 			}
 		})
+	}
+}
+
+// A created peer built again from the record is not given a tool of a server
+// whose name means another one now; one created after the resume may be.
+func TestARebuiltPeerIsNotGivenAMovedName(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, _ := firstUseOptions(t)
+	offering := o.Workspace
+	yes := true
+	o.Workspace, o.Dir = nil, t.TempDir()
+	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, Defer: &yes}}
+	parent := &requestLog{scripted: &scripted{calls: askPeer("look", map[string]any{"tools": []string{"read", "mcp__p__ping"}})}}
+	o.Streamer = splitModels{parent: parent, child: &taskModels{}}
+	o = withAgents(o, "")
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Prompt(t.Context(), openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID()
+	s.Close()
+
+	o.MCP, o.Workspace, o.Dir = nil, offering, ""
+	parent.calls = [][2]string{
+		{"peer_send", `{"peer":"worker","input":"again"}`},
+		{"peer_create", `{"name":"anew","description":"does the work","tools":["mcp__p__ping"]}`},
+	}
+	r, err := Resume(t.Context(), o, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if ws.started() != 0 {
+		t.Errorf("%d starts at the resume", ws.started())
+	}
+	if _, err := r.Prompt(t.Context(), openresponses.UserText("again")); err != nil {
+		t.Fatal(err)
+	}
+	said := strings.Join(outputs(r), "\n")
+	for _, want := range []string{"the peer worker could not be built again", "mcp__p__ping: the record does not show", "Created the peer anew"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the calls said %q, want %q", said, want)
+		}
+	}
+	// The new peer's grant is what started it.
+	if ws.started() != 1 {
+		t.Errorf("%d starts", ws.started())
+	}
+}
+
+// An A2A caller's conversation goes on without the tools it loaded from
+// another server of a name, in the task after the change and those after it,
+// and no server is started for them.
+func TestACallersConversationGoesOnWithoutAMovedNamesTools(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, model := firstUseOptions(t, loadPing)
+	offering := o.Workspace
+	yes := true
+	o.Workspace, o.Dir = nil, t.TempDir()
+	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, Defer: &yes}}
+	var id string
+	for i := range 3 {
+		if i == 1 {
+			o.MCP, o.Workspace, o.Dir = nil, offering, ""
+			model.calls = nil
+		}
+		s, err := New(t.Context(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.OpenPeer(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id = p.ID()
+		a := agentturn.New(s.PeerConfig())
+		model.tools = nil
+		callerPrompts(t, t.Context(), p, a, "go")
+		last := model.tools[len(model.tools)-1]
+		if has := slices.Contains(last, "mcp__p__ping"); has != (i == 0) {
+			t.Errorf("task %d: the conversation is offered %v", i, last)
+		}
+		if ws.started() != 0 {
+			t.Errorf("task %d: %d starts", i, ws.started())
+		}
+		s.Close()
+	}
+}
+
+// roleModels answers the main agent and two created peers, told apart by the
+// instructions they were created with.
+type roleModels struct {
+	parent, outer, inner scripted
+	mu                   sync.Mutex
+	innerReqs            []openresponses.Request
+}
+
+func (m *roleModels) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	switch {
+	case strings.Contains(req.Instructions, "ROLE-INNER"):
+		m.mu.Lock()
+		m.innerReqs = append(m.innerReqs, req)
+		m.mu.Unlock()
+		return m.inner.CreateStream(ctx, req, sink)
+	case strings.Contains(req.Instructions, "ROLE-OUTER"):
+		return m.outer.CreateStream(ctx, req, sink)
+	}
+	return m.parent.CreateStream(ctx, req, sink)
+}
+
+// A peer's own peer is given a tool of an offered server it holds the name
+// of.
+func TestAPeersOwnPeerIsGivenAnOfferedServersTool(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	o, ws, _ := firstUseOptions(t)
+	models := &roleModels{
+		parent: scripted{calls: [][2]string{
+			{"peer_create", `{"name":"outer","description":"d","instructions":"ROLE-OUTER","tools":["peer_create","peer_send","mcp__p__ping"]}`},
+			{"peer_send", `{"peer":"outer","input":"go"}`},
+		}},
+		outer: scripted{calls: [][2]string{
+			{"peer_create", `{"name":"inner","description":"d","instructions":"ROLE-INNER","tools":["mcp__p__ping"]}`},
+			{"peer_send", `{"peer":"inner","input":"ping"}`},
+		}},
+		inner: scripted{calls: [][2]string{{"mcp__p__ping", `{}`}}},
+	}
+	o.Streamer = models
+	o = withAgents(o, "")
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Prompt(t.Context(), openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	models.mu.Lock()
+	defer models.mu.Unlock()
+	if len(models.innerReqs) != 2 || ws.started() != 1 {
+		t.Fatalf("%d requests of the inner peer, %d starts; the main agent was told %q", len(models.innerReqs), ws.started(), outputs(s))
+	}
+	var answered bool
+	for _, it := range models.innerReqs[1].Input {
+		if out, ok := it.(*openresponses.FunctionCallOutput); ok && strings.HasPrefix(out.Output.Text, "pong") {
+			answered = true
+		}
+	}
+	if !answered {
+		t.Errorf("the inner peer's call did not answer: %v", models.innerReqs[1].Input)
 	}
 }

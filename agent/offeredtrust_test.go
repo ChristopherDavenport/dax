@@ -610,10 +610,16 @@ func TestABoxHostsOtherServersNeedTrust(t *testing.T) {
 
 // A record that holds a name that is no server's is refused.
 func TestARecordedNameThatIsNoServersIsAnError(t *testing.T) {
-	for _, raw := range []string{`[{"from":"","name":"p","as":"p__x"}]`, `[{"from":"a b","name":"P","as":"p"}]`} {
+	// The name and the origin are quoted, since the record holds what it
+	// was given.
+	for raw, want := range map[string]string{
+		`[{"from":"","name":"p","as":"p__x"}]`:  `holds "p__x", of the origin "",`,
+		`[{"from":"a b","name":"P","as":"p"}]`:  `holds "P", of the origin "a b",`,
+		`[{"from":"a\nb","name":"P","as":"p"}]`: `of the origin "a\nb",`,
+	} {
 		h := agentsession.Header{Extra: map[string]json.RawMessage{headerServerNames: json.RawMessage(raw)}}
-		if got, err := recordedNames(h, nil); err == nil || !strings.Contains(err.Error(), "not a server's name") || !strings.Contains(err.Error(), "of the origin ") {
-			t.Errorf("%s: %v, %v", raw, got, err)
+		if got, err := recordedNames(h, nil); err == nil || !strings.Contains(err.Error(), "not a server's name") || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, %v; want %s in the error", raw, got, err, want)
 		}
 	}
 }
