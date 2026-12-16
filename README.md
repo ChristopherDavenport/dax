@@ -1419,10 +1419,10 @@ from that directory. An `AGENTS.md` above it is not read. Your own files
 under `~/.dax` are read here. Your MCP servers with a `command` start
 there, unless they say `"in": "host"`. A project's server with `"in":
 "host"` or a `url` runs on, or is called from, this machine once you
-trust it. Servers that machine declares in
-`~/.config/workspace-mcp/servers.json` are not started over ssh yet: one
-line at start names them. `follow_links` and `allowed.read_roots` do not
-apply there.
+trust it, and the lines about that trust name such servers. Servers that
+machine declares in `~/.config/workspace-mcp/servers.json` are not
+started over ssh yet: one line at start names them. `follow_links` and
+`allowed.read_roots` do not apply there.
 
 **Read limit.** A file is read up to 2 MiB there. A larger
 `max_read_bytes` gets one warning and the 2 MiB limit.

@@ -20,6 +20,7 @@ import (
 
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 
+	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/private"
 )
 
@@ -83,7 +84,10 @@ func (o Options) trustFile() string {
 }
 
 // file "" is no trust file: nothing is read or recorded, and only
-// trust starts the project's servers.
+// trust starts the project's servers. Over ssh the project is another
+// machine's, and the lines, that of a set left out and that of one being
+// trusted, name its servers that are this machine's all the same: those
+// placed on the host and those at a URL.
 func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string, trust bool) []MCPServer {
 	var mine, project []MCPServer
 	for _, m := range servers {
@@ -98,6 +102,17 @@ func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string
 	}
 	key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
 	h := serverSetHash(project, here)
+	var ours []string
+	if config.IsSSHRef(d.Ref) {
+		for _, m := range project {
+			if m.Host || m.URL != "" {
+				ours = append(ours, m.Name)
+			}
+		}
+	}
+	if trust && len(ours) > 0 {
+		fmt.Fprintf(warnings{}, "dax: of the MCP servers the config of %s names, %s run on, or are called from, this machine, not that one\n", where(d), strings.Join(ours, ", "))
+	}
 	if trust && file == "" {
 		return servers
 	}
@@ -121,7 +136,11 @@ func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string
 	for i, m := range project {
 		names[i] = m.Name
 	}
-	fmt.Fprintf(warnings{}, "dax: not starting the MCP servers this project's config names (%s), since you have not trusted this set for %s; read them in its .dax/config.json and run with --trust-mcp to start them\n", strings.Join(names, ", "), where(d))
+	also := ""
+	if len(ours) > 0 {
+		also = fmt.Sprintf(" (%s would run on, or be called from, this machine)", strings.Join(ours, ", "))
+	}
+	fmt.Fprintf(warnings{}, "dax: not starting the MCP servers this project's config names (%s), since you have not trusted this set for %s; read them in its .dax/config.json and run with --trust-mcp to start them%s\n", strings.Join(names, ", "), where(d), also)
 	return mine
 }
 

@@ -529,6 +529,41 @@ func TestTheRootARemoteReports(t *testing.T) {
 	}
 }
 
+// A project over ssh may name servers that are this machine's all the same,
+// placed on the host or at a URL: the line that leaves the set out names
+// them, and so does one as it is trusted.
+func TestTheTrustLinesOverSSHNameThisMachinesServers(t *testing.T) {
+	servers := []MCPServer{
+		{Name: "there", Command: "a", Project: true},
+		{Name: "onhost", Command: "b", Host: true, Project: true},
+		{Name: "web", URL: "https://mcp.example", Project: true},
+		{Name: "mine", Command: "c", Host: true},
+	}
+	over := workspace.Descriptor{Kind: workspace.KindLocal, Ref: "ssh://box", Root: "/srv/app"}
+	local := workspace.Descriptor{Kind: workspace.KindLocal, Root: "/srv/app"}
+	for _, tc := range []struct {
+		name  string
+		d     workspace.Descriptor
+		trust bool
+		want  string // of this machine's, what the line says; "" for no such word
+		lines int
+	}{
+		{"over ssh, not trusted", over, false, "(onhost, web would run on, or be called from, this machine)", 1},
+		{"over ssh, trusted now", over, true, "onhost, web run on, or are called from, this machine", 1},
+		{"here, not trusted", local, false, "", 1},
+		{"here, trusted now", local, true, "", 0},
+	} {
+		var held syncBuffer
+		restore := CaptureWarnings(&held)
+		trusted(servers, tc.d, false, filepath.Join(t.TempDir(), "kept", "mcp-trust.json"), tc.trust)
+		restore()
+		said := held.String()
+		if strings.Count(said, "\n") != tc.lines || !strings.Contains(said, tc.want) || tc.want == "" && strings.Contains(said, "this machine") {
+			t.Errorf("%s: said %q", tc.name, said)
+		}
+	}
+}
+
 // sessionFiles is the header, log and head of the session at dir, as one.
 func sessionFiles(t *testing.T, dir string) []byte {
 	t.Helper()
