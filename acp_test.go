@@ -335,7 +335,7 @@ func TestALoadedSessionsGrantWaitsForTheEditorsServer(t *testing.T) {
 		if res.StopReason != acp.StopEndTurn {
 			t.Errorf("stop reason %q", res.StopReason)
 		}
-		if us := e.updates(); !has(us, acp.UpdateToolCallUpdate, "pid=[") {
+		if us := e.updates(); !has(us, acp.UpdateToolCallUpdate, `"status":"completed"`) {
 			t.Errorf("the editor's server did not run: %+v", us)
 		}
 		return id, len(e.askedCalls())
