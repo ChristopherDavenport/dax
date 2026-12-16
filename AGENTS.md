@@ -94,7 +94,7 @@ package's shape.
   them are `agent/toolsets.go`.
 - `internal/box`: a project's box over docker, the box host and its
   relay (`docs/plans/proposals/box-host.md`).
-- `internal/boxplace`: a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options, and the harness's lifecycle client.
+- `internal/boxplace`: a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options, the MCP units beside the place (workspace-mcp's `unit`) with their secrets and the sweep of dead ones, and the harness's lifecycle client.
 - `internal/config`: the JSON config layers, validation, `Resolve`.
 - `internal/offer`: MCP servers that hold secrets, and those `dax
   workspace --servers` offers.
@@ -216,5 +216,5 @@ an `Unreleased` changelog line:
   `internal/cmdline`'s `Split`. `internal/authn` and `internal/acp` are
   standard library only, and `internal/box` is too but for
   agentworkspace's root (the place statement's types), its `mcpworkspace/wire` and agentredact's `secrets`, so
-  it can move to agentworkspace. `internal/boxplace` may import agentworkspace's root, `checkout`, `container` and `ecosystem`, `agenttool`, workspace-mcp's `box`, `connect`, `maker`, `tools` and `toolset` (the box server and its lifecycle client) and `internal/box`, and `internal/box` never imports it. Bearer tokens are `internal/authn`'s:
+  it can move to agentworkspace. `internal/boxplace` may import agentworkspace's root, `checkout`, `container` and `ecosystem`, `agenttool`, workspace-mcp's `box`, `connect`, `maker`, `tools`, `toolset` and `unit` (the box server, its units and its lifecycle client) and `internal/box`, and `internal/box` never imports it. Bearer tokens are `internal/authn`'s:
   no dax code uses a library's `BearerTokens` or `WithBearerToken`.

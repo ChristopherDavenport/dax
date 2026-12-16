@@ -2,8 +2,9 @@
 // maker, as workspace-mcp's box server (NewServer) makes it in process: Plan
 // turns the box host's config and a session's request into the maker's options
 // and the place's request, prepare checks the place can be made over the
-// project, and Lifecycle is the harness's client of the box's sweep, make,
-// return and abandon tools.
+// project, NewServer runs the profile's MCP units beside the place, and
+// Lifecycle is the harness's client of the box's sweep, make, return and
+// abandon tools.
 package boxplace
 
 import (
@@ -45,6 +46,14 @@ type Options struct {
 	// Client is the box client that makes the image ready (PrepareImage).
 	// nil: &box.Client{Runner: box.CLI{}}. A nil Starting is set to Say.
 	Client *box.Client
+	// Environ is this machine's environment, nil for this process's, which a
+	// unit's secrets are resolved in: without its credentials but those
+	// PassEnv names, and without Never's whatever names them (the model's key's
+	// variable among them), which no env: reference and no command: line reads.
+	Environ, PassEnv, Never []string
+	// LockDir holds the units' containers' locks; empty is
+	// container.DefaultLockDir.
+	LockDir string
 	// Project is the session's project name, passed to the offering's
 	// --project; "" omits it.
 	Project string
@@ -61,8 +70,9 @@ type Options struct {
 }
 
 // Plan resolves o into the maker's options and the place's request. It
-// refuses what the place maker does not run yet: a profile with MCP units, and
-// a workspace unit with secrets, a command or a state directory.
+// refuses what a place cannot be: an MCP unit that mounts files, and a
+// workspace unit with secrets, a command or a state directory. The other MCP
+// units run beside the place (NewServer).
 func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error) {
 	if !filepath.IsAbs(o.Location) || filepath.Clean(o.Location) != o.Location {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: location %q is not an absolute, clean path", o.Location)
@@ -74,8 +84,8 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 	if err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
 	}
-	if len(r.Units) > 0 {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: profile %q has MCP units, which run on the box host; the place maker does not run them yet", r.Profile)
+	if files := mounting(r.Units); len(files) > 0 {
+		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: profile %q: the MCP units %s mount files, which a unit beside a place cannot; they run on the box host", r.Profile, strings.Join(files, ", "))
 	}
 	w := r.Workspace
 	if err := checkWorkspace(w); err != nil {
@@ -126,15 +136,6 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 		Docker:     o.Docker,
 	}
 	return opts, req, nil
-}
-
-// HasUnits reports whether the session's profile, as h resolves r, names MCP units.
-func HasUnits(h box.HostConfig, r box.Request) (bool, error) {
-	res, err := h.Resolve(r)
-	if err != nil {
-		return false, fmt.Errorf("box: %w", err)
-	}
-	return len(res.Units) > 0, nil
 }
 
 // checkWorkspace refuses a workspace unit the place maker cannot make. A
@@ -240,13 +241,7 @@ func prepare(ctx context.Context, o Options, say func(string)) (*checkout.Docker
 	if err != nil {
 		return nil, agentworkspace.MakeRequest{}, err
 	}
-	client := o.Client
-	if client == nil {
-		client = &box.Client{Runner: box.CLI{}}
-	}
-	if client.Starting == nil {
-		client.Starting = say
-	}
+	client := clientOf(o, say)
 	r, err := o.Host.Resolve(o.Request)
 	if err != nil {
 		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
@@ -269,6 +264,19 @@ func prepare(ctx context.Context, o Options, say func(string)) (*checkout.Docker
 		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: place maker: %w", err)
 	}
 	return m, req, nil
+}
+
+// clientOf is o's box client, which makes images ready, with say told of a
+// pull or a build when it names no other.
+func clientOf(o Options, say func(string)) *box.Client {
+	client := o.Client
+	if client == nil {
+		client = &box.Client{Runner: box.CLI{}}
+	}
+	if client.Starting == nil {
+		client.Starting = say
+	}
+	return client
 }
 
 // sayOf is o.Say, or a function that says nothing when it is nil.

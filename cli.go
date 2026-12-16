@@ -480,6 +480,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// boxT is the client end of the box server the session's place is,
 		// served in process; nil unless the place runs in one.
 		boxT   mcp.Transport
+		boxSrv *boxplace.Server
 		wsLine string
 		// boxProject is the box's project name, the identity its place's
 		// session goes by once the place is made (Executor.Adopt).
@@ -494,10 +495,10 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		dialed []abandoner
 	)
 	if settings.Box != nil {
-		// A local box whose profile has no MCP units runs in a place the
-		// place maker makes (boxplace): the session's tools run in it, and
-		// its end returns or abandons it. Anything else goes through the box
-		// host, which makes the box when the session connects and relays the
+		// A local box whose profile has no MCP unit that mounts files runs in
+		// a place the place maker makes (boxplace): the session's tools run in
+		// it, the units beside it, and its end returns or abandons it.
+		// Anything else goes through the box host, which makes the box when the session connects and relays the
 		// session to the executor in it: from here it is an executor like
 		// any other.
 		hc, err := loadHostConfig(settings.Box.HostConfig)
@@ -512,7 +513,10 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// The place is workspace-mcp's box server, served in process: the
 			// executor connects to it below, and the session's end returns the
 			// place through the box's lifecycle tools.
-			srv, project, err := p.openBox(ctx, *settings.Box, dir, hc, settings.MaxReadBytes, os.Stderr, &found)
+			// What a unit's secrets are resolved in is what a box host was
+			// started with.
+			srv, project, err := p.openBox(ctx, *settings.Box, dir, hc, settings.MaxReadBytes, os.Stderr, &found,
+				slices.Concat(settings.PassEnv, settings.ExecutorPassEnv), secrets)
 			if err != nil {
 				return fmt.Errorf("--box: %w", err)
 			}
@@ -529,8 +533,11 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 					fmt.Fprintln(os.Stderr, view.Clean("box: "+err.Error()))
 				}
 			}()
-			boxT, from, boxProject = ct, "--box", project
+			boxSrv, boxT, from, boxProject = srv, ct, "--box", project
 		} else {
+			if note := boxHostNote(*settings.Box, hc); note != "" {
+				fmt.Fprintln(os.Stderr, view.Clean(note))
+			}
 			argv, req, err := boxLauncher(*settings.Box, dir)
 			if err != nil {
 				return fmt.Errorf("--box: %w", err)
@@ -554,6 +561,8 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// The box server's lifecycle tools are the harness's, not the
 			// model's, and its place statement is the session's whole.
 			xo.Hide, xo.TrustPlace = []string{wsbox.PlaceSetID}, true
+			// A unit that does not start says why.
+			xo.ServerFailure = boxSrv.StartFailure
 			ex, err = agent.ConnectExecutor(ctx, boxT, xo)
 		} else if settings.ExecutorURL != "" {
 			// Already running where it serves; nothing here starts it,
@@ -570,6 +579,15 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			return fmt.Errorf("%s: %w", from, err)
 		}
 		defer ex.Close()
+		if boxSrv != nil {
+			// Before the executor closes: the server's end of the session
+			// waits for a unit's start in flight, which this cancels.
+			defer func() {
+				if err := boxSrv.CloseUnits(); err != nil {
+					fmt.Fprintln(os.Stderr, view.Clean("box: "+err.Error()))
+				}
+			}()
+		}
 		if boxT != nil {
 			// The place is made before the session reads the executor's
 			// workspace. Its end is registered after the executor's Close,

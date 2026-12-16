@@ -42,6 +42,7 @@ func ConnectExecutor(ctx context.Context, t mcp.Transport, o ExecutorOptions) (*
 		return nil, err
 	}
 	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
+	ex.view.failure = o.ServerFailure
 	return ex, nil
 }
 
@@ -146,6 +147,13 @@ type ExecutorOptions struct {
 	// DialExecutorURL refuse it. With no served statement the place is
 	// as without it.
 	TrustPlace bool
+	// ServerFailure, when set, is why the executor's MCP server called name
+	// last failed to start, nil when it did not, and takes it: the answer of
+	// a failed start carries no cause, so a session asks here and says it.
+	// Its text is shown to the model and the person, so it holds no secret.
+	// It is for an executor the program serves itself in process, so only
+	// ConnectExecutor honours it: DialExecutor and DialExecutorURL refuse it.
+	ServerFailure func(name string) error
 }
 
 // DialExecutor starts the program argv[0] with the arguments argv[1:],
@@ -237,6 +245,9 @@ func DialExecutorURL(ctx context.Context, endpoint string, o ExecutorOptions) (*
 func checkDialed(o ExecutorOptions) error {
 	if o.TrustPlace {
 		return errors.New("executor: TrustPlace is for a server this program serves in process (ConnectExecutor)")
+	}
+	if o.ServerFailure != nil {
+		return errors.New("executor: ServerFailure is for a server this program serves in process (ConnectExecutor)")
 	}
 	return nil
 }
@@ -401,6 +412,8 @@ type executorView struct {
 	d    workspace.Descriptor
 	fsys fs.FS
 	r    *connect.Remote
+	// failure is ExecutorOptions.ServerFailure.
+	failure func(string) error
 }
 
 var (
@@ -470,9 +483,17 @@ func (v *executorView) Servers(ctx context.Context) ([]workspace.Server, error) 
 }
 
 // StartServer starts one of them in the executor, or wherever its
-// workspace runs it (a unit's container), over the connection.
+// workspace runs it (a unit's container), over the connection. A start that
+// fails says why when the executor, served in process, has it
+// (ExecutorOptions.ServerFailure).
 func (v *executorView) StartServer(ctx context.Context, name string, stderr io.Writer) (workspace.Process, error) {
-	return v.r.StartServer(ctx, name, stderr)
+	p, err := v.r.StartServer(ctx, name, stderr)
+	if err != nil && v.failure != nil {
+		if cause := v.failure(name); cause != nil {
+			return nil, fmt.Errorf("executor: start server %s: %w", name, cause)
+		}
+	}
+	return p, err
 }
 
 // keepOpen is an executor the session runs its tools through and does

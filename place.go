@@ -1,9 +1,10 @@
 package dax
 
 // This file is a box session's place. A local box whose profile has no MCP
-// units runs its tools in a place agentworkspace's place maker makes
-// (internal/boxplace), not through the box host; the session's end returns
-// or abandons that place, and /return and /abandon say which.
+// unit that mounts files runs its tools in a place agentworkspace's place
+// maker makes (internal/boxplace), not through the box host, with the units
+// beside it; the session's end returns or abandons that place, and /return and
+// /abandon say which.
 
 import (
 	"context"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
-	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/internal/box"
@@ -72,27 +72,41 @@ func placeEndFrom(ctx context.Context) *placeEnd {
 }
 
 // boxPath is whether a session's box runs in a place the place maker makes
-// (true) or through the box host (false). The place maker runs no MCP unit,
-// so a profile with one and an ssh box host keep the box host; box.mode rw and box.lifetime persistent are the place's alone, so
-// the box host path refuses them. hc is the box host config, loaded only for
-// a local box (ssh's is not read here).
+// (true) or through the box host (false). A unit beside a place mounts
+// nothing, so a profile with a unit that mounts files keeps the box host, and
+// so does an ssh box host; box.mode rw and box.lifetime persistent are the
+// place's alone, so the box host path refuses them. hc is the box host config,
+// loaded only for a local box (ssh's is not read here).
 func boxPath(s config.BoxSettings, hc box.HostConfig) (bool, error) {
 	if s.SSH == nil {
-		units, err := boxplace.HasUnits(hc, s.Request)
+		mounting, err := boxplace.MountingUnits(hc, s.Request)
 		if err != nil {
 			return false, err
 		}
-		if !units {
+		if len(mounting) == 0 {
 			return true, nil
 		}
 	}
 	if s.Mode == config.BoxModeRW {
-		return false, fmt.Errorf("box.mode %q needs a local box whose profile has no MCP units (they run on the box host)", s.Mode)
+		return false, fmt.Errorf("box.mode %q needs a local box whose profile has no MCP unit that mounts files (such a unit runs on the box host)", s.Mode)
 	}
 	if s.Lifetime == config.BoxLifetimePersistent {
-		return false, fmt.Errorf("box.lifetime %q needs a local box whose profile has no MCP units (they run on the box host)", s.Lifetime)
+		return false, fmt.Errorf("box.lifetime %q needs a local box whose profile has no MCP unit that mounts files (such a unit runs on the box host)", s.Lifetime)
 	}
 	return false, nil
+}
+
+// boxHostNote is the line a session says when its local box goes through the
+// box host for its units' files, "" otherwise.
+func boxHostNote(s config.BoxSettings, hc box.HostConfig) string {
+	if s.SSH != nil {
+		return ""
+	}
+	mounting, err := boxplace.MountingUnits(hc, s.Request)
+	if err != nil || len(mounting) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("box: the MCP units %s mount files, so this box runs on the box host; units that mount files go away with it", strings.Join(mounting, ", "))
 }
 
 // boxPlaceRef is the ref of the box place a --box session over dir records:
@@ -132,8 +146,10 @@ func listsPlace(s config.BoxSettings) (bool, error) {
 // connected by the caller, which makes and returns the place through
 // boxplace.Lifecycle. It returns the project's name beside the server, which
 // is the identity the session goes by once the place is made (Adopt). found
-// is told of a persistent place of another dax's that a make takes.
-func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, hc box.HostConfig, maxRead int64, w io.Writer, found *boxplace.FoundPlace) (*wsbox.Server, string, error) {
+// is told of a persistent place of another dax's that a make takes. A unit's
+// secrets are resolved without this machine's credentials but those passEnv
+// names, and without those never names.
+func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, hc box.HostConfig, maxRead int64, w io.Writer, found *boxplace.FoundPlace, passEnv, never []string) (*boxplace.Server, string, error) {
 	b, err := projectBox(dir)
 	if err != nil {
 		return nil, "", err
@@ -168,7 +184,13 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 		Project:    b.Name,
 		Say:        func(line string) { fmt.Fprintln(w, view.Clean(line)) },
 		Found:      found,
-	}, boxplace.ServerSettings{Name: p.name, Version: p.version, Sets: sets, MaxReadBytes: maxRead})
+		PassEnv:    passEnv,
+		Never:      never,
+	}, boxplace.ServerSettings{
+		Name: p.name, Version: p.version, Sets: sets, MaxReadBytes: maxRead,
+		// Held with dax's warnings while a front has the screen.
+		Warn: func(line string) { fmt.Fprintln(agent.Warnings(), view.Clean(line)) },
+	})
 	if err != nil {
 		return nil, "", err
 	}

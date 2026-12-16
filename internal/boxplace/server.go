@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
@@ -20,18 +21,96 @@ type ServerSettings struct {
 	Name, Version string            // the server's, e.g. "dax" and dax's version
 	Sets          []toolset.Builder // the sets dax serves in the place (agent.ServedSets)
 	MaxReadBytes  int64
+	// Warn is told a line of what the sweep of dead units' containers removed
+	// and of what failed, at any time until CloseUnits returns. nil says
+	// nothing.
+	Warn func(string)
+}
+
+// Server is a session's box server, and what runs beside its place: the MCP
+// units, and the sweep of dead units' containers.
+type Server struct {
+	*box.Server
+	units *units // nil with none
+
+	stopSweep context.CancelFunc
+	swept     chan struct{}
+	once      sync.Once
 }
 
 // NewServer is the box server that makes a session's places in process: its
 // maker is the place maker o plans, its offering is dax workspace-mcp serve in
 // the place, and the harness calls the server's sweep, make, return and abandon tools
-// (Lifecycle). NewServer sweeps and makes nothing.
-func NewServer(ctx context.Context, o Options, s ServerSettings) (*box.Server, error) {
+// (Lifecycle). The profile's MCP units run beside the place, each started when
+// a session asks for it. NewServer makes no place and starts no unit; the
+// sweep of what dead units left starts in the background, bounded, until
+// CloseUnits.
+func NewServer(ctx context.Context, o Options, s ServerSettings) (*Server, error) {
 	m, req, err := prepare(ctx, o, sayOf(o))
 	if err != nil {
 		return nil, err
 	}
-	return box.NewServer(serverOptions(m, req, o, s))
+	r, err := o.Host.Resolve(o.Request)
+	if err != nil {
+		return nil, fmt.Errorf("box: %w", err)
+	}
+	opts := serverOptions(m, req, o, s)
+	srv := &Server{swept: make(chan struct{})}
+	if len(r.Units) > 0 {
+		if srv.units, err = newUnits(ctx, o, r.Units, r.Workspace.Image, s.Name, clientOf(o, sayOf(o))); err != nil {
+			return nil, err
+		}
+		// Set only with units: a nil pointer in the interface would offer
+		// servers.
+		opts.Units = srv.units
+	}
+	if srv.Server, err = box.NewServer(opts); err != nil {
+		if srv.units != nil {
+			err = errors.Join(err, srv.units.Close())
+		}
+		return nil, err
+	}
+	sctx, cancel := context.WithCancel(ctx)
+	srv.stopSweep = cancel
+	warn := s.Warn
+	if warn == nil {
+		warn = func(string) {}
+	}
+	go func() {
+		defer close(srv.swept)
+		sweep(sctx, o, s.Name, warn)
+	}()
+	return srv, nil
+}
+
+// StartFailure takes why the last start of the unit called name failed, nil
+// when it did not: the server's answer to a client carries no cause of one, and
+// the caller serves in process, so it can ask. No secret's value is in it.
+func (s *Server) StartFailure(name string) error {
+	if s.units == nil {
+		return nil
+	}
+	return s.units.failure(name)
+}
+
+// CloseUnits cuts the sweep short and ends the units' processes and their
+// containers. It is called before Close, and before the session's connection
+// is closed: a session's end waits for a start in flight, which this cancels.
+// A second call does nothing.
+func (s *Server) CloseUnits() (err error) {
+	s.once.Do(func() {
+		s.stopSweep()
+		<-s.swept
+		if s.units != nil {
+			err = s.units.Close()
+		}
+	})
+	return err
+}
+
+// Close closes the units (CloseUnits) and then the box server.
+func (s *Server) Close() error {
+	return errors.Join(s.CloseUnits(), s.Server.Close())
 }
 
 // serverMaker is the part of the place maker a box server uses: the maker's

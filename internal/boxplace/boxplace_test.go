@@ -229,15 +229,21 @@ func TestPlan(t *testing.T) {
 			},
 		},
 		{
-			name: "a profile with MCP units is refused",
+			name: "a profile's MCP units run beside the place",
 			host: mcpHost,
-			err:  "has MCP units",
+			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
+				if req.Image != box.DefaultImage {
+					t.Errorf("image %q, want the workspace's", req.Image)
+				}
+			},
 		},
 		{
-			name: "a profile's MCP units named in the request are refused",
-			host: mcpHost,
-			req:  box.Request{MCP: []string{"gh"}},
-			err:  "has MCP units",
+			name: "a unit that mounts files is refused",
+			host: box.HostConfig{
+				Units:    map[string]box.Unit{"workspace": {}, "rag": {Image: "node:24", Command: []string{"rag"}, Files: &box.Files{Project: box.FilesRO}}},
+				Profiles: map[string]box.Profile{"default": {Workspace: "workspace", MCP: []string{"rag"}}},
+			},
+			err: "the MCP units rag mount files",
 		},
 		{
 			name: "a unit's secrets are refused",
@@ -317,38 +323,42 @@ func TestPlan(t *testing.T) {
 	}
 }
 
-func TestHasUnits(t *testing.T) {
+func TestMountingUnits(t *testing.T) {
+	mcp := func(f *box.Files) box.Unit { return box.Unit{Image: "node:24", Command: []string{"x"}, Files: f} }
 	h := box.HostConfig{
-		Units: map[string]box.Unit{"workspace": {}, "gh": {Image: "node:24", Command: []string{"gh-mcp"}}},
+		Units: map[string]box.Unit{
+			"workspace": {}, "gh": mcp(nil), "none": mcp(&box.Files{}),
+			"rag": mcp(&box.Files{Project: box.FilesRO}), "db": mcp(&box.Files{State: box.FilesRW}),
+		},
 		Profiles: map[string]box.Profile{
-			"default": {Workspace: "workspace", MCP: []string{"gh"}},
+			"default": {Workspace: "workspace", MCP: []string{"gh", "rag", "db", "none"}},
 			"plain":   {Workspace: "workspace"},
 		},
 	}
 	for _, tc := range []struct {
 		name string
 		r    box.Request
-		want bool
+		want []string
 		err  string
 	}{
-		{name: "the default profile names a unit", r: box.Request{}, want: true},
-		{name: "a unit named in the request", r: box.Request{MCP: []string{"gh"}}, want: true},
-		{name: "a profile with no units", r: box.Request{Profile: "plain"}, want: false},
+		{name: "a project or a state directory is a mount", want: []string{"rag", "db"}},
+		{name: "a unit that mounts nothing", r: box.Request{MCP: []string{"gh", "none"}}},
+		{name: "a profile with no units", r: box.Request{Profile: "plain"}},
 		{name: "no such profile", r: box.Request{Profile: "big"}, err: `profile "big"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := HasUnits(h, tc.r)
+			got, err := MountingUnits(h, tc.r)
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) {
-					t.Fatalf("HasUnits error = %v, want one naming %q", err, tc.err)
+					t.Fatalf("MountingUnits error = %v, want one naming %q", err, tc.err)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != tc.want {
-				t.Errorf("HasUnits = %v, want %v", got, tc.want)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("MountingUnits = %v, want %v", got, tc.want)
 			}
 		})
 	}
