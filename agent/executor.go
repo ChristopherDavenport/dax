@@ -145,7 +145,10 @@ type ExecutorOptions struct {
 	// executor the program serves itself in process, whose made part is
 	// the maker's, so only ConnectExecutor honours it: DialExecutor and
 	// DialExecutorURL refuse it. With no served statement the place is
-	// as without it.
+	// as without it. box.confine reads it too: it judges the box by these
+	// statements alone, the server's and each unit's, and takes the
+	// maker's own protection of the project for the box host's git guard,
+	// so a program sets it only for a place a maker made.
 	TrustPlace bool
 	// ServerFailure, when set, is why the executor's MCP server called name
 	// last failed to start, nil when it did not, and takes it: the answer of
