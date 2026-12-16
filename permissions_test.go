@@ -57,7 +57,7 @@ func TestPermissionsListsTheRulesAndWhereTheyCameFrom(t *testing.T) {
 	}
 
 	// dax attach reads the same from the served info.
-	raw, err := serveCommands(r.sess, r.sess, "")[cmdInfo].Run(ctx, nil)
+	raw, err := serveCommands(r.sess, r.sess, "", sessionEnd{})[cmdInfo].Run(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

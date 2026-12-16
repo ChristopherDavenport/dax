@@ -5,6 +5,16 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: dax again says when `--box` found a running persistent place, which the box's make now answers.
+- Dependencies: workspace-mcp v0.0.5: the box's make answers `found`; a session whose return or abandon failed is not settled again at its end, so a hung maker holds dax's exit once (10 minutes), not twice; `workspace-mcp box` takes a network and ecosystems.
+- Changed: a `--box` session says it is returning or abandoning its place before it waits, and that the wait gives up after 10 minutes.
+- Fixed: `/return` and `/abandon` in `dax attach` end the served `--box` session with that choice, instead of saying there is no place. The first choice holds: a second view's is refused.
+- Fixed: `dax sessions list` lists `--box` sessions of the project again (v0.0.78 recorded their place, which the listing did not match).
+- Changed: with a box config, `dax sessions list` fails on a box host config that does not load, instead of listing nothing.
+- Changed: `agent.ListWorkspaces(ctx, root, dir, placeRef string) ([]agent.Listed, error)` gives each listed session with the workspace it is listed by, and lists the sessions of the `--box` place whose ref is `placeRef` beside `dir`'s; `agent.List(ctx, root, dir)` is unchanged and names no place.
+
 ## v0.0.78 - 2026-12-15
 
 - Dependencies: workspace-mcp v0.0.4 (package `box`, a made place as one MCP server; its relay at the box's read limit).

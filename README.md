@@ -1095,8 +1095,9 @@ A local box whose profile has no MCP units is a place instead, not a box
 host session: dax runs workspace-mcp's box server in its own process, makes
 the place at the session's start and returns or abandons it at the end
 (`box.lifetime` says whether it outlives the session, and `/return` and
-`/abandon` say which). The place's lifecycle tools are dax's own and hidden
-from the model, which has the box's `fetch` beside its workspace tools.
+`/abandon` say which; they work from `dax attach` too and end the served
+session). The place's lifecycle tools are dax's own and hidden from the
+model, which has the box's `fetch` beside its workspace tools.
 
 ```sh
 dax --box                               # this directory's box, made on first use
@@ -2870,7 +2871,7 @@ Every run is recorded in one content-addressed store,
 `~/.dax/sessions`, for every project. Admin commands:
 
 ```sh
-dax sessions list                  # sessions of this project, with their names: this directory, or the executor's (docs/sandbox.md)
+dax sessions list                  # sessions of this project, with their names: this directory, or the executor's (docs/sandbox.md); a --box place's sessions are listed with it, shown with `container <box name>:<root>`
 dax --resume <id>                  # continue one, answering any call an abort cut off
 dax sessions verify <id>           # rebuild every request and check its hash
 dax sessions export <id> --out dir # write one as a JSONL file (RFC 0001)

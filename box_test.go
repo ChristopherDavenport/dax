@@ -349,6 +349,16 @@ func TestBoxProxyCheck(t *testing.T) {
 // without starting either.
 func TestListFindsTheBoxsSessions(t *testing.T) {
 	h := home(t)
+	// The default box host config gives the profile an MCP unit, so a --box
+	// session runs on the box host: a profile with no MCP units runs in a
+	// place the place maker makes, and its sessions are the place's listing.
+	hostCfg := filepath.Join(h, ".config", "dax", "box-host.json")
+	if err := os.MkdirAll(filepath.Dir(hostCfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"},"gh":{"kind":"mcp","image":"node:24","command":["gh-mcp"]}},"profiles":{"default":{"workspace":"workspace","mcp":["gh"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	bin := t.TempDir()
 	ssh := filepath.Join(bin, "ssh")
 	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nexec '"+os.Args[0]+"'\n"), 0o755); err != nil {
@@ -441,8 +451,15 @@ func TestListFindsTheBoxsSessionsAnOlderDaxRecorded(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
 	here := t.TempDir()
+	// The host config is a file that loads, with an MCP unit so the box runs
+	// on the box host, as the box host's sessions are listed (a missing
+	// named file is an error for dax sessions list).
+	hostCfg := filepath.Join(t.TempDir(), "box-host.json")
+	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"},"gh":{"kind":"mcp","image":"node:24","command":["gh-mcp"]}},"profiles":{"default":{"workspace":"workspace","mcp":["gh"]}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cfg := filepath.Join(h, "box.json")
-	if err := os.WriteFile(cfg, []byte(`{"box":{"host_config":"/etc/box-host.json"}}`), 0o644); err != nil {
+	if err := os.WriteFile(cfg, []byte(`{"box":{"host_config":"`+hostCfg+`"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	sshCfg := filepath.Join(h, "box-ssh.json")

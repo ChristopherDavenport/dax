@@ -379,6 +379,17 @@ func (r *remoteControls) call(ctx context.Context, name string, args any) (json.
 	return r.c.Command(ctx, name, raw)
 }
 
+// EndPlace asks the served session to end with its box place's choice,
+// return or abandon: the served session ends, and returns or abandons its
+// place on its way out (serve.go's place-end command). It is refused as a
+// local /return or /abandon is: no place, or a run in flight.
+func (r *remoteControls) EndPlace(ctx context.Context, how string) error {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	_, err := r.call(ctx, cmdPlaceEnd, placeEndArgs{How: how})
+	return err
+}
+
 func (r *remoteControls) SetModel(name string) error {
 	_, err := r.setModelNoted(name)
 	return err

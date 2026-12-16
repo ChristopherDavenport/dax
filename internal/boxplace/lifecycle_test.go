@@ -86,14 +86,15 @@ func expectInline(t *testing.T, f *fakeCaller) {
 func TestLifecycleMake(t *testing.T) {
 	made := agentworkspace.Made{ID: "place-1", Workdir: "/work", Persistent: true}
 	for _, tc := range []struct {
-		name     string
-		mode     agentworkspace.MakeMode
-		persist  bool
-		res      agenttool.Result
-		err      error
-		wantArgs string
-		want     agentworkspace.Made
-		wantErr  string
+		name      string
+		mode      agentworkspace.MakeMode
+		persist   bool
+		res       agenttool.Result
+		err       error
+		wantArgs  string
+		want      agentworkspace.Made
+		wantFound bool
+		wantErr   string
 	}{
 		{
 			name:     "the answer's made",
@@ -108,6 +109,19 @@ func TestLifecycleMake(t *testing.T) {
 			res:      answer(t, map[string]any{"made": made}),
 			wantArgs: `{}`,
 			want:     made,
+		},
+		{
+			name:      "a found place is found",
+			persist:   true,
+			res:       answer(t, map[string]any{"made": made, "found": true}),
+			want:      made,
+			wantFound: true,
+		},
+		{
+			name:    "found false is made",
+			persist: true,
+			res:     answer(t, map[string]any{"made": made, "found": false}),
+			want:    made,
 		},
 		{
 			name:    "a failure's partial is the place it left behind",
@@ -135,7 +149,7 @@ func TestLifecycleMake(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeCaller{res: tc.res, err: tc.err}
-			got, err := NewLifecycle(f).Make(context.Background(), tc.mode, tc.persist)
+			got, found, err := NewLifecycle(f).Make(context.Background(), tc.mode, tc.persist)
 			expectInline(t, f)
 			if f.call.Tool != "make" {
 				t.Errorf("tool = %q, want make", f.call.Tool)
@@ -146,6 +160,9 @@ func TestLifecycleMake(t *testing.T) {
 			checkErr(t, err, tc.wantErr)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("Make = %+v, want %+v", got, tc.want)
+			}
+			if found != tc.wantFound {
+				t.Errorf("Make found = %v, want %v", found, tc.wantFound)
 			}
 		})
 	}

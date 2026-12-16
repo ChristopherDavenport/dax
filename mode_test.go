@@ -25,7 +25,7 @@ func TestTheModeCommand(t *testing.T) {
 	if _, err = command(ctx, r.sess, r.sess, "/mode planning", false); err == nil {
 		t.Error("/mode planning was taken")
 	}
-	cmd := serveCommands(r.sess, r.sess, "")[cmdMode]
+	cmd := serveCommands(r.sess, r.sess, "", sessionEnd{})[cmdMode]
 	for _, tc := range []struct{ args, want string }{
 		{``, `{"mode":"dontAsk"}`},
 		{`{"next":true}`, `{"mode":"default"}`},
