@@ -1,56 +1,11 @@
 package dax
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/ChristopherDavenport/dax/internal/box"
-	"github.com/spf13/cobra"
 )
-
-// dax box up asks for the git guard --guard names, else box.guard of the
-// user's config, else on.
-func TestBoxUpGuard(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		config string // the user's config; "" for none
-		args   []string
-		want   bool
-	}{
-		{name: "no flag, no config: on", want: true},
-		{name: "no flag, box.guard true in the config", config: `{"box":{"guard":true}}`, want: true},
-		{name: "no flag, no box.guard in the config", config: `{"box":{}}`, want: true},
-		{name: "--guard=false beside box.guard true", config: `{"box":{"guard":true}}`, args: []string{"--guard=false"}, want: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			xdg := t.TempDir()
-			t.Setenv("XDG_CONFIG_HOME", xdg)
-			if tc.config != "" {
-				if err := os.MkdirAll(filepath.Join(xdg, "dax"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(xdg, "dax", "config.json"), []byte(tc.config), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			cmd := &cobra.Command{}
-			var guard bool
-			cmd.Flags().BoolVar(&guard, "guard", true, "")
-			if err := cmd.Flags().Parse(tc.args); err != nil {
-				t.Fatal(err)
-			}
-			got, err := boxUpGuard(cmd, guard)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != tc.want {
-				t.Errorf("boxUpGuard = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
 
 // A box's read-write unit is held by the box's git guard, with the paths
 // the box found: the same mounts, found once. A read-only unit, a unit with

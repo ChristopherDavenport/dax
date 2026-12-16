@@ -39,7 +39,6 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/hooks"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
@@ -103,7 +102,7 @@ func newRootCmd(p program) *cobra.Command {
 	}
 	defineFlags(root.Flags(), defs)
 	root.AddCommand(newServeCmd(p), newSessionsCmd(p), newExecuteCmd(p), newAttachCmd(p), newWorkspaceCmd(p),
-		newBoxCmd(p, boxDeps{client: &box.Client{Runner: box.CLI{}}, ask: askBoxHost, start: startExecutor}),
+		newBoxCmd(p, defaultBoxDeps()),
 		newWorkspaceMCPCmd(p))
 	return root
 }

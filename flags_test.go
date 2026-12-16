@@ -361,11 +361,10 @@ func TestSubcommandHelpShowsItsFlags(t *testing.T) {
 		{[]string{"help", "execute"}, []string{"--root", "--kind", "--ref", "--instance", "--project", "--host", "--listen", "--insecure-no-auth", "--max-read-bytes", "--pass-env"}},
 		{[]string{"attach", "--help"}, []string{"--token-file", "--tls-ca", "--pricing-file"}},
 		{[]string{"help", "workspace"}, []string{"--dir", "--listen", "--connect", "--name", "--tls-ca", "--tls-cert", "--tls-key", "--scopes", "--servers", "--pass-env"}},
-		{[]string{"help", "box"}, []string{"status", "down", "pull", "up", "ls", "serve", "proxy"}},
+		{[]string{"help", "box"}, []string{"status", "down", "pull", "ls", "serve", "proxy"}},
 		{[]string{"help", "box", "serve"}, []string{"--config", "--project", "--checkout", "--ref"}},
 		{[]string{"box", "proxy", "-h"}, []string{"--listen", "--rules", "--check"}},
-		{[]string{"help", "box", "down"}, []string{"--state", "--config"}},
-		{[]string{"help", "box", "up"}, []string{"--config", "--profile", "--internet", "--guard"}},
+		{[]string{"help", "box", "down"}, []string{"--return", "--abandon"}},
 		{[]string{"help", "box", "pull"}, []string{"--config", "--branch", "--force"}},
 	} {
 		var out bytes.Buffer

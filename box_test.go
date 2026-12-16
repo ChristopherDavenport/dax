@@ -21,8 +21,6 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/internal/box"
-	"github.com/ChristopherDavenport/dax/internal/cmdline"
-	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
@@ -80,136 +78,9 @@ func (d *boxDocker) Docker(_ context.Context, args ...string) ([]byte, error) {
 	return []byte(out), nil
 }
 
-func TestBoxCommand(t *testing.T) {
-	home(t)
-	dir := t.TempDir()
-	t.Chdir(dir)
-	here, err := projectBox(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := program{name: "dax", version: "test"}
-	hostCfg := filepath.Join(t.TempDir(), "box-host.json")
-	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{},"open":{"internet":"on","runtime":"io.containerd.kata.v2","exfiltration":"accepted"}},"profiles":{"default":{"workspace":"workspace"},"open":{"workspace":"open"}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name    string
-		args    []string
-		answers map[string][]string
-		out     string // in what it prints, its spaces made one
-		err     string
-		calls   [][]string // docker calls it makes, among others
-		rules   string     // the box's internet after it
-	}{
-		{
-			name:    "ls",
-			args:    []string{"ls"},
-			answers: map[string][]string{"ps": {"dax-a-1\trunning\t/src/a\trunsc\n"}},
-			out:     "NAME UNIT STATE RUNTIME FILES INTERNET DIR dax-a-1 workspace running runsc project rw ? /src/a",
-		},
-		{
-			name:    "down takes this directory's box, its sidecar and its network",
-			args:    []string{"down"},
-			answers: map[string][]string{"ps": {"running\tx\ty\n"}, "network": {here.Name + "-net\n"}},
-			out:     "removed " + here.Name,
-			calls:   [][]string{{"rm", "-f", here.Name}, {"rm", "-f", here.Name + "-proxy"}, {"network", "rm", here.Name + "-net"}},
-		},
-		{
-			name:    "down by name",
-			args:    []string{"down", "dax-other-1"},
-			answers: map[string][]string{"ps": {"exited\tx\ty\n", ""}, "network": {""}},
-			calls:   [][]string{{"rm", "-f", "dax-other-1"}},
-		},
-		{
-			name:    "down of no box",
-			args:    []string{"down", "nginx"},
-			answers: map[string][]string{"network": {""}},
-			err:     "no box nginx",
-		},
-		{
-			name:    "up prints the executor line",
-			args:    []string{"up"},
-			answers: map[string][]string{"ps": {"", "", "running\t\t\n"}, "container": {testImage + " " + testInstance + "\n"}},
-			out:     "dax --executor ",
-			rules:   "off",
-		},
-		{
-			// A container's ref is its image's digest, which dax execute
-			// requires, and its ID the instance (#203).
-			name:    "up prints the image's digest and the container",
-			args:    []string{"up"},
-			answers: map[string][]string{"ps": {"", "", "running\t\t\n"}, "container": {testImage + " " + testInstance + "\n"}},
-			out:     "--ref " + testImage + " --instance " + testInstance + " --project ",
-			rules:   "off",
-		},
-		{
-			name:    "up --profile from the box host config",
-			args:    []string{"up", "--config", hostCfg, "--profile", "open"},
-			answers: map[string][]string{"ps": {"", "", "running\t\t\n"}},
-			rules:   "on",
-			calls:   [][]string{{"--runtime", "io.containerd.kata.v2"}},
-		},
-		{
-			name:    "up --internet narrows the profile",
-			args:    []string{"up", "--config", hostCfg, "--profile", "open", "--internet", "off"},
-			answers: map[string][]string{"ps": {"", "", "running\t\t\n"}},
-			rules:   "off",
-		},
-		{name: "up --internet widening the profile", args: []string{"up", "--internet", "on"}, err: "tighten.internet on is more than profile default's off"},
-		{name: "up --internet sideways", args: []string{"up", "--internet", "sideways"}, err: "tighten.internet"},
-		{name: "up --profile the box host does not have", args: []string{"up", "--profile", "big"}, err: `profile "big"`},
-		{name: "up --config that is not there", args: []string{"up", "--config", "/nonexistent/box-host.json"}, err: "box host config"},
-		{name: "proxy takes no name", args: []string{"proxy", "x"}, err: "unexpected argument"},
-		{name: "egress with no arguments asks for its rules", args: []string{"egress"}, err: "--rules is required"},
-		{name: "no verb", args: nil, out: "dax box [command]"},
-		{name: "another verb", args: []string{"rm"}, err: `unknown command "rm" for "dax box"`},
-		{name: "down NAME takes no config", args: []string{"down", "--config", "/x.json", "a"}, err: "--config goes without NAME"},
-		{name: "a flag with one dash", args: []string{"up", "-profile", "open"}, err: "-profile: flags take two dashes now: --profile"},
-		{name: "proxy's -check, as an older box host sends it", args: []string{"proxy", "-check", "127.0.0.1:1"}, err: "-check: flags take two dashes now: --check; a box runs the dax of the box host that made it"},
-		{name: "pull is withdrawn", args: []string{"pull"}, err: "pull is withdrawn"},
-		{name: "status takes no name", args: []string{"status", "x"}, err: "unexpected argument"},
-		{name: "ls takes no name", args: []string{"ls", "x"}, err: "unexpected argument"},
-		{name: "down takes one name", args: []string{"down", "a", "b"}, err: `unexpected argument "b"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := &boxDocker{answers: tc.answers}
-			var out bytes.Buffer
-			state := t.TempDir()
-			c := &box.Client{Runner: d, StateDir: state}
-			err := runBoxWith(context.Background(), tc.args, p, &out, c, askInProcess(p, c))
-			if tc.err != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.err) {
-					t.Fatalf("err = %v, want %q", err, tc.err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := strings.Join(strings.Fields(out.String()), " "); !strings.Contains(got, tc.out) {
-				t.Errorf("printed %q, want %q in it", got, tc.out)
-			}
-			for _, want := range tc.calls {
-				if !slices.ContainsFunc(d.calls, func(c []string) bool { return slices.Equal(c, want) || containsRun(c, want) }) {
-					t.Errorf("no docker call %q in %q", want, d.calls)
-				}
-			}
-			if tc.rules != "" {
-				r, err := box.ReadRules(filepath.Join(state, here.Name, box.RulesFile))
-				if err != nil || r.String() != tc.rules {
-					t.Errorf("the box's internet = %v (%v), want %s", r, err, tc.rules)
-				}
-			}
-		})
-	}
-}
-
-// runBoxWith is `dax box args...` over c, which the tests give a fake
-// docker, with ask for the box host's requests; what it prints goes to
-// stdout.
-func runBoxWith(ctx context.Context, args []string, p program, stdout io.Writer, c *box.Client, ask askFunc) error {
-	return runBoxCmd(ctx, append([]string{"box"}, args...), p, boxDeps{client: c, ask: ask, start: startExecutor}, nil, stdout)
+// runBoxProxy is `dax box proxy args...`; what it prints goes to stdout.
+func runBoxProxy(ctx context.Context, args []string, p program, stdout io.Writer) error {
+	return runBoxCmd(ctx, append([]string{"box", "proxy"}, args...), p, boxDeps{}, nil, stdout)
 }
 
 // runBoxServe is `dax box serve args...`, the box host, over in and
@@ -233,103 +104,6 @@ func runBoxCmd(ctx context.Context, args []string, p program, d boxDeps, in io.R
 	return execute(ctx, root, args)
 }
 
-// askInProcess is askBoxHost with the box host run here, in this
-// process, over c: the request goes to runBoxServe as the launcher's
-// words after "box serve" give it, as a box host started by them would
-// read it.
-func askInProcess(p program, c *box.Client) askFunc {
-	return func(ctx context.Context, argv, _ []string, method string, params any) (json.RawMessage, error) {
-		// Over ssh the box host's words are one, the remote command,
-		// quoted for the login's shell: read back as that shell would.
-		if last := argv[len(argv)-1]; argv[0] == "ssh" {
-			words, err := cmdline.Split(last)
-			if err != nil {
-				return nil, err
-			}
-			argv = words
-		}
-		i := slices.Index(argv, "serve")
-		if i < 0 {
-			return nil, fmt.Errorf("not a box host's command: %q", argv)
-		}
-		req, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-		if err != nil {
-			return nil, err
-		}
-		var out bytes.Buffer
-		if err := runBoxServe(ctx, argv[i+1:], p, bytes.NewReader(append(req, '\n')), &out, c, nil); err != nil {
-			return nil, err
-		}
-		var resp struct {
-			Result json.RawMessage `json:"result"`
-			Error  *struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
-			return nil, fmt.Errorf("answer %q: %w", out.String(), err)
-		}
-		if resp.Error != nil {
-			return nil, errors.New(resp.Error.Message)
-		}
-		return resp.Result, nil
-	}
-}
-
-// What up prints is an --executor line that splits back into the box's
-// command, which --box would run.
-func TestBoxUpPrintsTheBoxsCommand(t *testing.T) {
-	home(t)
-	dir := filepath.Join(t.TempDir(), "my project")
-	if err := os.Mkdir(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(dir)
-	d := &boxDocker{answers: map[string][]string{"ps": {"", "", "running\t\t\n"}, "container": {testImage + " " + testInstance + "\n"}}}
-	var out bytes.Buffer
-	if err := runBoxWith(context.Background(), []string{"up"}, program{name: "dax"}, &out, &box.Client{Runner: d, StateDir: t.TempDir()}, nil); err != nil {
-		t.Fatal(err)
-	}
-	words, err := cmdline.Split(strings.TrimSpace(out.String()))
-	if err != nil || len(words) != 3 || words[1] != "--executor" {
-		t.Fatalf("printed %q: %q, %v", out.String(), words, err)
-	}
-	argv, err := cmdline.Split(words[2])
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := projectBox(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.Image, b.ID = testImage, testInstance
-	// The box up makes is the built-in profile's workspace unit, under
-	// no guard, as the box host would make it.
-	b.Where = box.Where{Dir: b.Dir, UID: os.Getuid(), GID: os.Getgid()}
-	r, err := (box.HostConfig{}).Resolve(box.Request{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	place, err := box.PlaceOf(r.Workspace, b.Where)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := b.HostedCommand("", place)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(argv, want) {
-		t.Errorf("the --executor line runs %q, the box's command is %q", argv, want)
-	}
-	i := slices.IndexFunc(d.calls, func(c []string) bool { return c[0] == "run" && slices.Contains(c, box.Label+"=1") })
-	if i < 0 {
-		t.Fatalf("up made no box: %q", d.calls)
-	}
-	if run := d.calls[i]; !slices.Contains(run, box.DefaultRuntime) || !slices.Contains(run, box.DefaultImage) {
-		t.Errorf("up made the box with %q, want the defaults", run)
-	}
-}
-
 // The sidecar's dax runs `dax box proxy`; its --check is what the box's
 // check runs against it.
 func TestBoxProxyCheck(t *testing.T) {
@@ -337,7 +111,7 @@ func TestBoxProxyCheck(t *testing.T) {
 	srv := httptest.NewServer(box.NewProxy(rules, t.Logf))
 	defer srv.Close()
 	addr := strings.TrimPrefix(srv.URL, "http://")
-	if err := runBoxWith(context.Background(), []string{"proxy", "--check", addr}, program{name: "dax"}, &bytes.Buffer{}, &box.Client{}, nil); err != nil {
+	if err := runBoxProxy(context.Background(), []string{"--check", addr}, program{name: "dax"}, &bytes.Buffer{}); err != nil {
 		t.Errorf("box proxy --check %s: %v", addr, err)
 	}
 }
@@ -385,80 +159,6 @@ func containsRun(call, want []string) bool {
 	return false
 }
 
-func TestBoxLauncher(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "my 'project'")
-	if err := os.Mkdir(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	b, err := projectBox(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	self, err := box.Self()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name string
-		s    config.BoxSettings
-		want []string
-		// remote is the command the ssh login's shell runs, as it
-		// splits it.
-		remote []string
-	}{
-		{
-			name: "local",
-			s:    config.BoxSettings{Host: config.BoxLocal},
-			want: []string{self, "box", "serve", "--project", b.Dir},
-		},
-		{
-			name: "local with a box host config",
-			s:    config.BoxSettings{Host: config.BoxLocal, HostConfig: "/u/box-host.json"},
-			want: []string{self, "box", "serve", "--project", b.Dir, "--config", "/u/box-host.json"},
-		},
-		{
-			name:   "ssh, the same path there",
-			s:      config.BoxSettings{Host: "ssh://build", SSH: &config.SSHTarget{Host: "build"}},
-			want:   []string{"ssh", "-T", "-o", "BatchMode=yes", "--", "build"},
-			remote: []string{"dax", "box", "serve", "--project", b.Dir},
-		},
-		{
-			name:   "ssh with a user, a port, arguments, a path and a dax there",
-			s:      config.BoxSettings{Host: "ssh://me@build:2222", SSH: &config.SSHTarget{User: "me", Host: "build", Port: "2222"}, SSHArgs: []string{"-F", "/u/ssh.conf"}, Project: "/srv/my app", RemoteDax: "/opt/dax/bin/dax"},
-			want:   []string{"ssh", "-T", "-o", "BatchMode=yes", "-p", "2222", "-F", "/u/ssh.conf", "--", "me@build"},
-			remote: []string{"/opt/dax/bin/dax", "box", "serve", "--project", "/srv/my app"},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.s.Request = box.Request{Profile: "go", Tighten: box.Tighten{Internet: "off"}}
-			argv, req, err := boxLauncher(tc.s, dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(req) != `{"profile":"go","tighten":{"internet":"off"}}` {
-				t.Errorf("request = %s", req)
-			}
-			if tc.remote == nil {
-				if !slices.Equal(argv, tc.want) {
-					t.Fatalf("argv = %q, want %q", argv, tc.want)
-				}
-				return
-			}
-			if len(argv) != len(tc.want)+1 || !slices.Equal(argv[:len(tc.want)], tc.want) {
-				t.Fatalf("argv = %q, want %q and the remote command", argv, tc.want)
-			}
-			// The login's shell splits the remote command as cmdline does.
-			got, err := cmdline.Split(argv[len(argv)-1])
-			if err != nil || !slices.Equal(got, tc.remote) {
-				t.Errorf("the remote command %q splits to %q (%v), want %q", argv[len(argv)-1], got, err, tc.remote)
-			}
-		})
-	}
-}
-
-// fakeChild is the executor in the box for runBoxServe's test: it
-// answers the session's initialize with a fixed line and ends when its
-// input does.
 type fakeChild struct {
 	inW  *io.PipeWriter
 	out  *io.PipeReader
@@ -830,35 +530,8 @@ func TestBoxCheckoutWithdrawn(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	var out bytes.Buffer
-	if err := runBoxWith(ctx, []string{"pull", "--config", filepath.Join(dir, "config.json")}, p, &out, c, nil); err == nil || !strings.Contains(err.Error(), "pull is withdrawn: it ran git on the box host") {
+	if err := runBoxCmd(ctx, []string{"box", "pull", "--config", filepath.Join(dir, "config.json")}, p, boxDeps{client: c}, nil, &out); err == nil || !strings.Contains(err.Error(), "pull is withdrawn: it ran git on the box host") {
 		t.Errorf("dax box pull: err = %v, want the withdrawal", err)
-	}
-}
-
-// The box host's launcher gets none of the session's credentials: not
-// the model's key, nor an MCP server's token_env or secret_env, nor a
-// peer's token, whatever their names look like; other variables pass.
-func TestTheBoxLauncherLosesTheCredentials(t *testing.T) {
-	home(t)
-	for k, v := range map[string]string{"LINEAR": "lin-value-1234", "MCPTOK": "tok-value-1234", "PEERTOK": "peer-value-1234", "PLAIN_SETTING": "kept"} {
-		t.Setenv(k, v)
-	}
-	cfg := filepath.Join(t.TempDir(), "config.json")
-	write(t, cfg, `{"box":{},
-		"mcp_servers":{"lin":{"command":"lin-mcp","in":"host","secret_env":["LINEAR"]},"u":{"url":"https://mcp.example/","token_env":"MCPTOK"}},
-		"peers":{"reviewer":{"url":"https://reviewer.example","token_env":"PEERTOK"}}}`)
-	_, _, env, err := boxHostOf(cfg, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	joined := strings.Join(env, "\n")
-	for _, gone := range []string{"LINEAR=", "MCPTOK=", "PEERTOK="} {
-		if strings.Contains(joined, gone) {
-			t.Errorf("the launcher's environment holds %s", gone)
-		}
-	}
-	if !strings.Contains(joined, "PLAIN_SETTING=kept") {
-		t.Error("the launcher lost a plain variable")
 	}
 }
 
