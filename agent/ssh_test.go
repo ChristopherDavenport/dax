@@ -354,9 +354,7 @@ func TestASessionIsNotResumedAcrossSSH(t *testing.T) {
 	// start again in the session it would have been, and a grant saved for
 	// its tool, which the server's coming puts in force and on the record.
 	kept := here
-	if kept.UserDir == "" {
-		kept.UserDir = t.TempDir()
-	}
+	kept.Policy = confirmPolicy(t)
 	h, err := New(ctx, kept)
 	if err != nil {
 		t.Fatal(err)
