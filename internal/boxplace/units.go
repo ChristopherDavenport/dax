@@ -224,8 +224,10 @@ func resolver(o Options) func(context.Context, string) (string, error) {
 
 // commandEnviron is the environment a command: line runs with: env without the
 // loader's variables (LD_*, DYLD_*) and those that name project, where a box
-// may have written a library or a program, and its PATH as commandPath gives
-// it. It is never nil, which would be this process's environment.
+// may have written a library or a program, and its PATH as CleanPath gives it.
+// With no entry of it left the PATH is the system's own directories: an empty
+// one is the working directory to a shell. It is never nil, which would be this
+// process's environment.
 func commandEnviron(env []string, project string) []string {
 	named, followed := filepath.Clean(project), resolved(project)
 	out := []string{}
@@ -241,7 +243,11 @@ func commandEnviron(env []string, project string) []string {
 			out = append(out, kv)
 		}
 	}
-	return append(out, "PATH="+commandPath(path, project))
+	path, _ = CleanPath(path, project)
+	if path == "" {
+		path = "/usr/bin:/bin"
+	}
+	return append(out, "PATH="+path)
 }
 
 // namesDir reports whether value names the directory given as named and, with
@@ -287,34 +293,6 @@ func followedAsFar(p string) string {
 // nameByte reports whether c goes on a file's name, as most are written.
 func nameByte(c byte) bool {
 	return c == '.' || c == '_' || c == '-' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
-}
-
-// commandPath is the PATH a command: line runs with: the entries of path that
-// are absolute and, as named and with their links followed, outside project,
-// where a box may write a program. Each is given with its links followed, so
-// that one changed later does not lead there, and one that cannot be followed
-// is left out. With none left it is the system's own directories: an empty
-// PATH would be the working directory.
-func commandPath(path, project string) string {
-	named, followed := filepath.Clean(project), resolved(project)
-	var keep []string
-	for _, entry := range filepath.SplitList(path) {
-		if !filepath.IsAbs(entry) {
-			continue
-		}
-		at, err := filepath.EvalSymlinks(entry)
-		if err != nil {
-			continue
-		}
-		if clean := filepath.Clean(entry); within(clean, named) || within(clean, followed) || within(at, followed) {
-			continue
-		}
-		keep = append(keep, at)
-	}
-	if len(keep) == 0 {
-		return "/usr/bin:/bin"
-	}
-	return strings.Join(keep, string(filepath.ListSeparator))
 }
 
 // resolved is p with its links followed, or p cleaned when they cannot be.

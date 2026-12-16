@@ -531,56 +531,6 @@ func TestAStartDropsTheCauseBeforeIt(t *testing.T) {
 	}
 }
 
-// A command: line's PATH holds no entry a box may write a program under.
-func TestCommandPath(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, outside := filepath.Join(root, "project"), filepath.Join(root, "outside")
-	for _, d := range []string{filepath.Join(project, "bin"), outside} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	link := func(to, name string) string {
-		t.Helper()
-		if err := os.Symlink(to, name); err != nil {
-			t.Fatal(err)
-		}
-		return name
-	}
-	into := link(filepath.Join(project, "bin"), filepath.Join(root, "into"))
-	out := link(outside, filepath.Join(project, "out"))
-	to := link(outside, filepath.Join(root, "to-outside"))
-	dangling := link(filepath.Join(project, "later"), filepath.Join(root, "dangling"))
-	alias := link(project, filepath.Join(root, "alias"))
-	list := func(entries ...string) string { return strings.Join(entries, string(filepath.ListSeparator)) }
-	const system = "/usr/bin:/bin"
-	for _, tc := range []struct{ name, path, project, want string }{
-		{name: "relative and empty entries", path: list("", ".", "bin", "../outside", outside), want: outside},
-		{name: "the project and under it", path: list(project, filepath.Join(project, "bin"), outside), want: outside},
-		{name: "a link into the project", path: list(into, outside), want: outside},
-		{name: "a link in the project that leads out", path: list(out, outside), want: outside},
-		{name: "a link outside is given followed", path: to, want: outside},
-		{name: "a directory that is not there, or a link to one", path: list(dangling, filepath.Join(root, "gone"), outside), want: outside},
-		{name: "the project by another name", path: list(filepath.Join(project, "bin"), filepath.Join(alias, "bin"), outside), project: alias, want: outside},
-		{name: "a sibling whose name begins as the project's", path: outside, project: filepath.Join(root, "out"), want: outside},
-		{name: "none left", path: list(".", project), want: system},
-		{name: "no PATH", want: system},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			at := tc.project
-			if at == "" {
-				at = project
-			}
-			if got := commandPath(tc.path, at); got != tc.want {
-				t.Errorf("commandPath(%q) = %q, want %q", tc.path, got, tc.want)
-			}
-		})
-	}
-}
-
 // A command: line's environment has nothing that leads into the project.
 func TestCommandEnviron(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
