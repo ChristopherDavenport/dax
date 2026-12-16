@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
@@ -413,7 +414,7 @@ func sameWorkspace(a, b workspace.Descriptor) bool {
 
 // placed names a workspace for the resume warning: where, and its
 // host and instance when it names them, so a move between machines on
-// one path reads as one.
+// one path reads as one. It is for a person to read, cleaned as where is.
 func placed(d workspace.Descriptor) string {
 	w := where(d)
 	if d.Host != "" {
@@ -422,24 +423,27 @@ func placed(d workspace.Descriptor) string {
 	if d.Instance != "" {
 		w += " (instance " + d.Instance + ")"
 	}
-	return w
+	return view.CleanLine(w)
 }
 
-// where names a workspace for a line: this machine's as its root
-// alone, any other as its kind, its ref and its root ("container
-// box:/work").
+// where names a workspace for a line a person reads: this machine's as its
+// root alone, any other as its kind, its ref and its root ("container
+// box:/work"). It is cleaned and on one line, since a far side reports its
+// root, and more; it identifies nothing.
 func where(d workspace.Descriptor) string {
-	if d.Kind == workspace.KindLocal && d.Ref == "" {
-		return d.Root
+	w := d.Root
+	switch {
+	case d.Kind == workspace.KindLocal && d.Ref == "":
+	case config.IsSSHRef(d.Ref):
+		w = d.Ref + ":" + d.Root
+	default:
+		w = d.Kind
+		if d.Ref != "" {
+			w += " " + d.Ref
+		}
+		w += ":" + d.Root
 	}
-	if config.IsSSHRef(d.Ref) {
-		return d.Ref + ":" + d.Root
-	}
-	w := d.Kind
-	if d.Ref != "" {
-		w += " " + d.Ref
-	}
-	return w + ":" + d.Root
+	return view.CleanLine(w)
 }
 
 // List returns the sessions recorded under root whose tools acted in

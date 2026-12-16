@@ -1308,7 +1308,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			return l.from == "" && slices.ContainsFunc(l.servers, func(m MCPServer) bool { return m.declared == u })
 		})
 		if !offers {
-			return nil, fmt.Errorf("the box host offers no server for unit %s; it is older than this dax, update it", u)
+			return nil, fmt.Errorf("the box host offers no server for unit %s; it is older than this dax, update it", view.CleanLine(u))
 		}
 	}
 	// What the workspaces offer starts only once the user trusts it
@@ -1852,7 +1852,7 @@ func (s *Session) resumed(id string) error {
 		}
 		fmt.Fprintf(warnings{}, "dax: session was recorded in %s, continuing in %s\n", name(was), name(now))
 	} else if cwd := sess.Header().CWD; !ok && cwd != "" && cwd != now.Root {
-		fmt.Fprintf(warnings{}, "dax: session was recorded in %s, continuing in %s\n", cwd, where(now))
+		fmt.Fprintf(warnings{}, "dax: session was recorded in %s, continuing in %s\n", view.CleanLine(cwd), where(now))
 	}
 	// So is the servers workspace: the header keeps the one the session
 	// started with, which dax sessions list names.

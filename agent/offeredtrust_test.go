@@ -427,3 +427,53 @@ func TestTrustIsForTheAddressDaxUsed(t *testing.T) {
 		}
 	})
 }
+
+// The far side reports its root, which the lines and errors that name it
+// show cleaned and on one line.
+func TestAFarSidesRootIsCleanedInLinesAndErrors(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a\x1b[2J\ndax: forged")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		set  func(o *Options, ws remote.Workspace)
+		// refused is what New's error holds when the open fails.
+		refused string
+	}{
+		{name: "the line that leaves a list out", set: func(o *Options, ws remote.Workspace) { o.Workspace = ws }},
+		{name: "an error that names the list", set: func(o *Options, ws remote.Workspace) {
+			o.Workspace, o.TrustMCP = ws, true
+			o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true}, {Name: "p-ws", Command: os.Args[0], Host: true}}
+		}, refused: "cannot be called p-ws"},
+	} {
+		var warned syncBuffer
+		restore := CaptureWarnings(&warned)
+		o := options(t, &scripted{})
+		ws := serveWS(t, offeringOf(t, dir, serversFile(t)), remote.ScopeRead, remote.ScopeWrite, remote.ScopeExec, remote.ScopeServers)
+		if !strings.Contains(ws.Descriptor().Root, "\x1b") {
+			t.Fatalf("the served root is %q", ws.Descriptor().Root)
+		}
+		c.set(&o, ws)
+		s, err := New(t.Context(), o)
+		restore()
+		said := warned.String()
+		if err == nil {
+			s.Close()
+		}
+		if (err != nil) != (c.refused != "") {
+			t.Fatalf("%s: New: %v", c.name, err)
+		}
+		if err != nil {
+			said = err.Error()
+			if !strings.Contains(said, c.refused) || strings.Contains(said, "\n") {
+				t.Errorf("%s: %q", c.name, said)
+			}
+		} else if !strings.Contains(said, "not starting the MCP servers") || strings.Contains(said, "\ndax: forged") {
+			t.Errorf("%s: %q", c.name, said)
+		}
+		if strings.Contains(said, "\x1b") {
+			t.Errorf("%s holds an escape: %q", c.name, said)
+		}
+	}
+}
