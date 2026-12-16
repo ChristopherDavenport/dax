@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.84 - 2026-12-16
 
 - Fixed: a `--box` session that started while another one's place was being made could take that place for a dead one, and the other session then failed to start. It now waits for the other's place to be made and leaves it alone (agentworkspace v0.0.19).
 - Dependencies: agentworkspace v0.0.19, with mcpworkspace and tunnel v0.0.19, and workspace-mcp v0.0.8.
