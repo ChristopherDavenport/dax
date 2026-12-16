@@ -68,9 +68,8 @@ func TestFlagRelations(t *testing.T) {
 		{[]string{"workspace", "--connect", "wss://h/t", "--tls-key", "k.pem"}, workspaceRelations, "--tls-key and --connect are exclusive"},
 		{[]string{"workspace", "--tls-cert", "c.pem"}, workspaceRelations, "--tls-cert and --tls-key go together"},
 		{[]string{"workspace", "--tls-cert", "c.pem", "--tls-key", "k.pem", "--listen", "0.0.0.0:0"}, workspaceRelations, ""},
-		{[]string{"box", "down", "--config", "c.json", "NAME"}, boxDownRelations, "--config goes without NAME: box down NAME acts on this machine's docker"},
-		{[]string{"box", "down", "--config", "c.json"}, boxDownRelations, ""},
-		{[]string{"box", "down", "--state", "NAME"}, boxDownRelations, ""},
+		{[]string{"box", "down", "--return", "--abandon"}, boxDownRelations, "--return and --abandon are exclusive"},
+		{[]string{"box", "down", "--return"}, boxDownRelations, ""},
 	} {
 		cmd := parsed(t, tc.args)
 		err := tc.rels.check(cmd.Flags(), cmd.Flags().Args())
@@ -208,8 +207,7 @@ func TestOldFlagSpellingsSayWhatToWrite(t *testing.T) {
 		{[]string{"workspace", "-name=build"}, "-name: flags take two dashes now: --name"},
 		{[]string{"box", "serve", "-project", "/p"}, "-project: flags take two dashes now: --project; the dax that started this box host"},
 		{[]string{"box", "proxy", "-check", "127.0.0.1:1"}, "-check: flags take two dashes now: --check; a box runs the dax of the box host that made it"},
-		{[]string{"box", "down", "-state"}, "-state: flags take two dashes now: --state"},
-		{[]string{"box", "up", "-profile", "open"}, "-profile: flags take two dashes now: --profile"},
+		{[]string{"box", "down", "-return"}, "-return: flags take two dashes now: --return"},
 		// The admin flags are commands of dax sessions.
 		{[]string{"-list"}, "--list is dax sessions list now"},
 		{[]string{"--list"}, "--list is dax sessions list now"},
