@@ -92,10 +92,32 @@ func TestAToolsQuestionInAPeersRunNamesThePeer(t *testing.T) {
 
 // lateAsking is a nestScript whose role B, woken by the end of the
 // process it started, or sent "again", makes a call the policy asks
-// about.
-type lateAsking struct{ *nestScript }
+// about. The process waits for the file release, which is made once the
+// main agent and ROLE-A have both read the output of their send: from then
+// on no send is waiting, however slow the machine.
+type lateAsking struct {
+	*nestScript
+	release string
 
-func (s lateAsking) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	sentMu sync.Mutex
+	sent   map[string]bool
+}
+
+// noteSent makes the release file once both senders' sends have returned.
+func (s *lateAsking) noteSent(role string) error {
+	s.sentMu.Lock()
+	defer s.sentMu.Unlock()
+	if s.sent == nil {
+		s.sent = map[string]bool{}
+	}
+	s.sent[role] = true
+	if !s.sent["main"] || !s.sent["A"] {
+		return nil
+	}
+	return os.WriteFile(s.release, nil, 0o600)
+}
+
+func (s *lateAsking) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	last, outputs := "", 0
 	for _, it := range req.Input {
 		switch v := it.(type) {
@@ -108,6 +130,16 @@ func (s lateAsking) CreateStream(ctx context.Context, req openresponses.Request,
 		}
 	}
 	m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions))
+	if outputs == 2 && (m == nil || m[1] == "A") {
+		// Its peer_create and its peer_send have both returned.
+		role := "main"
+		if m != nil {
+			role = m[1]
+		}
+		if err := s.noteSent(role); err != nil {
+			return err
+		}
+	}
 	if m == nil || m[1] != "B" || outputs > 0 || (!strings.Contains(last, "late result") && last != "again") {
 		return s.nestScript.CreateStream(ctx, req, sink)
 	}
@@ -137,7 +169,10 @@ func TestANestedPeersCallAskedAfterTheSendReturnedStaysAnswerable(t *testing.T) 
 			if how == "background" {
 				send = `{"peer":"ay","input":"go","background":true}`
 			}
-			model := lateAsking{&nestScript{calls: map[string][][2]string{
+			dir := t.TempDir()
+			release := filepath.Join(t.TempDir(), "release")
+			start, _ := json.Marshal(map[string]string{"action": "start", "command": fmt.Sprintf("while [ ! -e %q ]; do sleep 0.05; done; echo END", release)})
+			model := &lateAsking{release: release, nestScript: &nestScript{calls: map[string][][2]string{
 				"main": {
 					{"peer_create", `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","bash","background"]}`},
 					{"peer_send", send},
@@ -146,9 +181,8 @@ func TestANestedPeersCallAskedAfterTheSendReturnedStaysAnswerable(t *testing.T) 
 					{"peer_create", `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["bash","background"]}`},
 					{"peer_send", sendTo("bee", "start")},
 				},
-				"B": {{"background", `{"action":"start","command":"sleep 1; echo END"}`}},
+				"B": {{"background", string(start)}},
 			}}}
-			dir := t.TempDir()
 			o := peerOptions(model, agentsession.NewMemoryStore(), dir, t.TempDir())
 			o.Policy.User.Allow = append(o.Policy.User.Allow, "background")
 			sess, err := agent.New(t.Context(), o)
