@@ -219,11 +219,10 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 	}
 }
 
-// A box whose profile has no MCP unit that mounts files runs its sessions in a
-// place the place maker makes, so dax sessions list shows the project's --box
-// sessions beside this machine's, as with no box config. A box whose profile
-// has a unit that mounts files runs on the box host, whose address lists its
-// own sessions, not the place's.
+// A --box session runs in a place the place maker makes, so dax sessions list
+// shows the project's --box sessions beside this machine's, as with no box
+// config. It goes by the directory, whatever the box host config says, one a
+// run would refuse included.
 func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 	h := home(t)
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
@@ -337,11 +336,16 @@ func TestListShowsABoxHostSessionOfTheProject(t *testing.T) {
 	write(t, hostPath, `{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"}},"profiles":{"default":{"workspace":"workspace"}}}`)
 	cfg := filepath.Join(h, "place.json")
 	write(t, cfg, `{"box":{"host_config":"`+hostPath+`"}}`)
-	got, out := r.list(here, cfg, nil)
-	if !slices.Contains(got, ours) {
-		t.Errorf("the box host's session of the project is not listed: %v\n%s", got, out)
-	}
-	if slices.Contains(got, theirs) {
-		t.Errorf("another project's box host session is listed: %v", got)
+	for _, tc := range []struct{ name, cfg string }{
+		{"with a box config", cfg},
+		{"with no box config", ""},
+	} {
+		got, out := r.list(here, tc.cfg, nil)
+		if !slices.Contains(got, ours) {
+			t.Errorf("%s: the box host's session of the project is not listed: %v\n%s", tc.name, got, out)
+		}
+		if slices.Contains(got, theirs) {
+			t.Errorf("%s: another project's box host session is listed: %v", tc.name, got)
+		}
 	}
 }
