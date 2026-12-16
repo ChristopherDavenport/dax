@@ -80,6 +80,44 @@ func TestServedPlaceEndCommand(t *testing.T) {
 	}
 }
 
+// The first choice holds: a second place-end (return, then abandon) is
+// refused naming the first, and the serving stops once, for the first.
+func TestServedPlaceEndFirstChoiceHolds(t *testing.T) {
+	pe := &placeEnd{}
+	stopped := 0
+	end := sessionEnd{place: pe, stop: func() { stopped++ }}
+	cmd, ok := serveCommands(runningControls{}, nil, "", end)[cmdPlaceEnd]
+	if !ok {
+		t.Fatal("no place-end command served")
+	}
+	if _, err := cmd.Run(t.Context(), json.RawMessage(`{"how":"return"}`)); err != nil {
+		t.Fatalf("place-end return: %v", err)
+	}
+	_, err := cmd.Run(t.Context(), json.RawMessage(`{"how":"abandon"}`))
+	if err == nil || !strings.Contains(err.Error(), "the session is already ending: /return was asked") {
+		t.Errorf("a second place-end = %v, want a refusal naming /return", err)
+	}
+	if got := pe.get(); got != "return" {
+		t.Errorf("the place's choice is %q after the refusal, want return", got)
+	}
+	if stopped != 1 {
+		t.Errorf("place-end stopped the serving %d times, want once", stopped)
+	}
+}
+
+// The attached view says the request was made and that the serving process
+// says how it went, naming the choice.
+func TestAnAttachedEndSaysHowItWent(t *testing.T) {
+	for how, want := range map[string]string{
+		"return":  "asked the served session to end and return its place; the serving process says how it went",
+		"abandon": "asked the served session to end and abandon its place; the serving process says how it went",
+	} {
+		if got := servedEndSaid(how); got != want {
+			t.Errorf("servedEndSaid(%s) = %q, want %q", how, got, want)
+		}
+	}
+}
+
 // An attached view's /return and /abandon end the served session with the
 // choice, as the person's own do in the serving process: the place's end
 // is set and dax serve stops.

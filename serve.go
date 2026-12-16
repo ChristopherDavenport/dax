@@ -718,8 +718,10 @@ func serveCommands(ctl agent.Controls, head headMover, dir string, end sessionEn
 				return json.Marshal(st)
 			},
 		},
+		// Any holder of the serve token may call place-end: the token is
+		// full control of the session, and this command only ends it.
 		cmdPlaceEnd: {
-			Description: "end the session with its box place's choice, return or abandon: the session ends and its place is returned or abandoned on the way out; refused with no box place, and while a run is in flight",
+			Description: "end the session with its box place's choice, return or abandon: the session ends and its place is returned or abandoned on the way out; a run that starts before the session stops is aborted on the way out, as with a local /return; refused with no box place, and while a run is in flight; the first choice holds, and a second call is refused",
 			Schema:      json.RawMessage(`{"type":"object","properties":{"how":{"type":"string","enum":["return","abandon"]}},"required":["how"]}`),
 			Run: func(_ context.Context, raw json.RawMessage) (json.RawMessage, error) {
 				var a placeEndArgs
@@ -735,7 +737,9 @@ func serveCommands(ctl agent.Controls, head headMover, dir string, end sessionEn
 				if s, ok := ctl.(stater); ok && s.State().Running {
 					return nil, fmt.Errorf("/%s waits for the run to end", a.How)
 				}
-				end.place.set(a.How)
+				if already, ok := end.place.setOnce(a.How); !ok {
+					return nil, fmt.Errorf("the session is already ending: /%s was asked", already)
+				}
 				if end.stop != nil {
 					end.stop()
 				}

@@ -36,6 +36,20 @@ func (e *placeEnd) set(how string) {
 	e.how = how
 }
 
+// setOnce sets how when no choice is set yet, and reports the choice that
+// holds: how with ok, or the earlier one, already, with !ok. The first
+// choice is the session's: a second /return or /abandon asks the place
+// nothing more.
+func (e *placeEnd) setOnce(how string) (already string, ok bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.how != "" {
+		return e.how, false
+	}
+	e.how = how
+	return how, true
+}
+
 func (e *placeEnd) get() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -96,18 +110,19 @@ func boxPlaceRef(dir string) string {
 // makes, so dax sessions list lists them with the place's sessions over the
 // directory, not under the box host's address. It is boxPath's answer for the
 // config, with the host config loaded as a run loads it. A config boxPath
-// refuses, or a host config that does not load, keeps the box host's listing.
-func listsPlace(s config.BoxSettings) bool {
+// refuses keeps the box host's listing (false, nil). A host config that does
+// not load is an error: the listing would otherwise go to the wrong address.
+func listsPlace(s config.BoxSettings) (bool, error) {
 	var hc box.HostConfig
 	if s.SSH == nil {
 		h, err := loadHostConfig(s.HostConfig)
 		if err != nil {
-			return false
+			return false, err
 		}
 		hc = h
 	}
 	maker, err := boxPath(s, hc)
-	return err == nil && maker
+	return err == nil && maker, nil
 }
 
 // openBox is the box server that makes a session's place in process, for a

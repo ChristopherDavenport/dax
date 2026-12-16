@@ -296,3 +296,70 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 		})
 	}
 }
+
+// A box whose host config does not load is an error for dax sessions list:
+// the listing cannot tell whether its sessions run in a place, so it does
+// not guess the box host's address.
+func TestListFailsOnABrokenBoxHostConfig(t *testing.T) {
+	h := home(t)
+	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
+	here := t.TempDir()
+	broken := filepath.Join(t.TempDir(), "box-host.json")
+	write(t, broken, `{"units": `)
+	cfg := filepath.Join(h, "broken.json")
+	write(t, cfg, `{"box":{"host_config":"`+broken+`"}}`)
+	var out bytes.Buffer
+	err := runList(context.Background(), &out, r.root, here, cfg, config.Flags{})
+	if err == nil || !strings.HasPrefix(err.Error(), "sessions list: the box host config: ") {
+		t.Fatalf("dax sessions list over a broken host config = %v, want the host config's error", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("dax sessions list printed %q beside the error", out.String())
+	}
+}
+
+// A --box session recorded before the place maker, by the box host's
+// `dax execute --project <box name> --ref <image digest>`: its workspace is
+// the box's container, its ref the box's name and its root the project's
+// directory. The place-maker listing of the project lists it, as the
+// project's own, and not a box of another project's name.
+func TestListShowsABoxHostSessionOfTheProject(t *testing.T) {
+	h := home(t)
+	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
+	here := t.TempDir()
+	pb, err := projectBox(here)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := cas.Open(r.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The box host's shape: the container, named by the project's box name,
+	// with the project's directory as its root.
+	boxHostWS := func(ref string) json.RawMessage {
+		return json.RawMessage(`{"kind":"container","ref":"` + ref + `","root":"` + here + `","instance":"6f1c2b9a"}`)
+	}
+	create := func(ref string) string {
+		s, err := st.Create(context.Background(), agentsession.Header{CWD: here, Extra: map[string]json.RawMessage{"dax:workspace": boxHostWS(ref)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Header().ID
+	}
+	ours := create(pb.Name)
+	theirs := create(dbox.NameFor(filepath.Join(t.TempDir(), "other")))
+	st.Close()
+
+	hostPath := filepath.Join(t.TempDir(), "box-host.json")
+	write(t, hostPath, `{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"}},"profiles":{"default":{"workspace":"workspace"}}}`)
+	cfg := filepath.Join(h, "place.json")
+	write(t, cfg, `{"box":{"host_config":"`+hostPath+`"}}`)
+	got, out := r.list(here, cfg, nil)
+	if !slices.Contains(got, ours) {
+		t.Errorf("the box host's session of the project is not listed: %v\n%s", got, out)
+	}
+	if slices.Contains(got, theirs) {
+		t.Errorf("another project's box host session is listed: %v", got)
+	}
+}

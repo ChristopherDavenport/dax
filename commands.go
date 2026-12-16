@@ -192,6 +192,17 @@ type placeEnder interface {
 	EndPlace(ctx context.Context, how string) error
 }
 
+// servedEndSaid is what an attached view says once it has asked the served
+// session to end with how ("return" or "abandon"): the request is made, and
+// how it went is the serving process's to say.
+func servedEndSaid(how string) string {
+	verb := "return"
+	if how == "abandon" {
+		verb = "abandon"
+	}
+	return "asked the served session to end and " + verb + " its place; the serving process says how it went"
+}
+
 // commandResult is what a command did: out is what it says, quit
 // whether the front should end.
 type commandResult struct {
@@ -249,11 +260,7 @@ func runCommand(ctx context.Context, t agentturn.Control, ctl agent.Controls, li
 			if err := pl.EndPlace(ctx, how); err != nil {
 				return commandResult{}, err
 			}
-			out := "the served session ends and returns its place"
-			if how == "abandon" {
-				out = "the served session ends and abandons its place"
-			}
-			return commandResult{quit: true, out: out}, nil
+			return commandResult{quit: true, out: servedEndSaid(how)}, nil
 		}
 		// The session's end does the return or the abandon (place.go): the
 		// command names it and ends the session.

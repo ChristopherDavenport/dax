@@ -1021,12 +1021,18 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 	var older []string
 	if bs, err := config.BoxOf(user, f); err != nil {
 		return err
-	} else if bs != nil && !listsPlace(*bs) {
-		if argv, _, err = boxLauncher(*bs, dir); err != nil {
-			return err
+	} else if bs != nil {
+		maker, err := listsPlace(*bs)
+		if err != nil {
+			return fmt.Errorf("sessions list: the box host config: %w", err)
 		}
-		if older, err = olderBoxLauncher(*bs, dir); err != nil {
-			return err
+		if !maker {
+			if argv, _, err = boxLauncher(*bs, dir); err != nil {
+				return err
+			}
+			if older, err = olderBoxLauncher(*bs, dir); err != nil {
+				return err
+			}
 		}
 	}
 	var (
