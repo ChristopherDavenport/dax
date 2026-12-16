@@ -1017,7 +1017,7 @@ func TestASlashLineInTheTUIIsDaxsCommand(t *testing.T) {
 	r.type_("/mcp\r")
 	r.waitOutput("mcp servers: none")
 	r.type_("/nope\r")
-	r.waitOutput("submit: unknown command /nope")
+	r.waitOutput("submit: unknown command /nope; /help lists them")
 	r.type_("\x15/think on\r") // ctrl+u clears the line given back
 	// No leading "[": the renderer sends only changed cells, so a "[" already
 	// in that cell is not sent again.

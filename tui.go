@@ -759,6 +759,10 @@ func submitLine(t agentturn.Control, ctl agent.Controls, quit func()) func(conte
 			if r.quit {
 				quit()
 			}
+			// The client shows an error on one row.
+			if unknown := (*unknownCommandError)(nil); errors.As(err, &unknown) {
+				err = unknown.brief()
+			}
 			if err == nil && len(r.send) > 0 {
 				if l.Running {
 					return console.Submit{Steer: r.send}, nil

@@ -430,7 +430,19 @@ func runCommand(ctx context.Context, t agentturn.Control, ctl agent.Controls, li
 		}
 		return commandResult{send: items}, nil
 	}
-	return commandResult{}, fmt.Errorf("unknown command %s\n%s%s", name, commandHelp, templateHelp(ctx, ctl))
+	return commandResult{}, &unknownCommandError{name: name, help: commandHelp + templateHelp(ctx, ctl)}
+}
+
+// unknownCommandError is a slash line that names no command. It says the
+// commands there are, for a front that prints an error whole; one with a
+// single row for it takes brief.
+type unknownCommandError struct{ name, help string }
+
+func (e *unknownCommandError) Error() string { return "unknown command " + e.name + "\n" + e.help }
+
+// brief is the error on one line.
+func (e *unknownCommandError) brief() error {
+	return fmt.Errorf("unknown command %s; /help lists them", e.name)
 }
 
 // reopener is what /new asks of the session's controls: the session's

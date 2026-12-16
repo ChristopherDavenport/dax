@@ -19,6 +19,7 @@ versions may break flags and the config file.
 - Changed: `peers` lists the configured peers first, then the created ones that are working, then the other created ones most recently used first, at most 20, and says how many more there are; it takes an optional `name` to list one peer in full.
 - Changed: a session may create 256 peers, up from 16, and a resumed session builds a created peer when it is first sent to, not all at once when the session is read; `peers` lists the others as not built.
 - Added: `peer_create` and a `peer_send` to the new peer's default conversation may be written in one response and run in that order (`peer_create` names the call resource `peer:<name>:main`).
+- Fixed: the terminal client answers an unknown command in one line that names `/help`. It held the whole list of commands, of which one row was shown, and drawing it slowed every key until the next line was sent.
 
 ## v0.0.79 - 2026-12-15
 
