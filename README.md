@@ -1108,6 +1108,12 @@ kubectl exec -i pod/agent -- dax execute --root /work --kind container --ref sha
 with ssh, `--workspace ssh://` does this with nothing to install there
 (see [A directory over ssh](#a-directory-over-ssh---workspace-ssh)).
 
+The pipe is the credential: whoever started the process is its one
+client. There is no listener, no port and no token. Since no policy
+runs in it, anyone who can start it can run whatever its tools run,
+which is no more than anyone who can already `docker exec` or `ssh`
+there.
+
 A tool of a set that no extension of your session claims is offered under
 its set's prefix: `check` from the set `acme/lint` is `acme_lint__check`,
 the set's ID with each character outside letters, digits, `_` and `-`
@@ -1178,12 +1184,6 @@ the box host config and its units, runtimes (gVisor, Kata), an image
 with dax in it, each launcher, the config, what to
 check and what does not work yet.
 
-The pipe is the credential: whoever started the process is its one
-client. There is no listener, no port and no token. Since no policy
-runs in it, anyone who can start it can run whatever its tools run,
-which is no more than anyone who can already `docker exec` or `ssh`
-there.
-
 Up to v0.0.81, `--box` also ran a box through a "box host". That is
 gone. At the start of a box session dax names any containers it left,
 with the `docker rm` command that removes them, and removes none; see
@@ -1197,8 +1197,8 @@ box serve` command from that machine's `~/.ssh/authorized_keys`: a key
 held to it cannot open a workspace. `dax sessions list --all` finds the
 sessions recorded on such a box.
 
-With `--listen` it is a server instead, started once and left running,
-which sessions connect to by URL:
+With `--listen`, `dax execute` is a server instead, started once and
+left running, which sessions connect to by URL:
 
 ```sh
 dax execute --listen 127.0.0.1:7777 --root ~/src/app --kind remote --ref build-host   # there
