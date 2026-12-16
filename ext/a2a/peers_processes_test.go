@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,11 @@ import (
 // woken, "woken n" for the n-th message about a process it has read.
 type procScript struct {
 	starts []string
+	// then are calls the peer makes after its starts, one a request.
+	then [][2]string
+	// report, when set, is the peer's answer to the n-th end it read, in
+	// place of "woken n".
+	report func(n int) string
 
 	mu       sync.Mutex
 	calls    [][2]string
@@ -43,6 +49,9 @@ type procScript struct {
 	wakes []int
 	// peerUsers is the user messages the peer's last request held.
 	peerUsers []string
+	// mainUsers is, for each of the main agent's requests, the user
+	// messages it held.
+	mainUsers [][]string
 }
 
 func (s *procScript) add(name, args string) {
@@ -93,6 +102,7 @@ func (s *procScript) CreateStream(_ context.Context, req openresponses.Request, 
 	if !strings.Contains(fmt.Sprint(req.Instructions), peerMarker) {
 		s.mu.Lock()
 		s.mainReqs = append(s.mainReqs, strings.Join(lines, "\n"))
+		s.mainUsers = append(s.mainUsers, users)
 		var next *[2]string
 		if made < len(s.calls) {
 			next = &s.calls[made]
@@ -111,10 +121,35 @@ func (s *procScript) CreateStream(_ context.Context, req openresponses.Request, 
 		args, _ := json.Marshal(map[string]string{"action": "start", "command": s.starts[made]})
 		return call("background", string(args))
 	}
+	if n := made - len(s.starts); n < len(s.then) {
+		return call(s.then[n][0], s.then[n][1])
+	}
+	if len(users) > 0 && users[len(users)-1] == "again" {
+		return say(em, "answered again")
+	}
 	if wakes == 0 {
 		return say(em, "started")
 	}
+	if s.report != nil {
+		return say(em, s.report(wakes))
+	}
 	return say(em, fmt.Sprintf("woken %d", wakes))
+}
+
+// reported is the main agent's messages that carry a report of the
+// peer's, as its last request held them.
+func (s *procScript) reported() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	if len(s.mainUsers) > 0 {
+		for _, u := range s.mainUsers[len(s.mainUsers)-1] {
+			if strings.Contains(u, "agent.report") {
+				out = append(out, u)
+			}
+		}
+	}
+	return out
 }
 
 // maxWakes is the most processes' ends the peer has read in a request.
@@ -140,7 +175,22 @@ func (s *procScript) mainText() string {
 // the peer's background command and the task tools.
 func procSession(t *testing.T, model *procScript, askWrites bool) *agent.Session {
 	t.Helper()
+	return procSessionWith(t, model, askWrites, nil)
+}
+
+// defaultPeerRules leaves the peer tools to the rules dax-a2a ships: no
+// rule of the user's names them, so none of the user's consents to their
+// events.
+func defaultPeerRules(o *agent.Options) { o.Policy.User.Allow = nil }
+
+// procSessionWith is procSession with its options changed first, before
+// the rules the tests add.
+func procSessionWith(t *testing.T, model *procScript, askWrites bool, change func(*agent.Options)) *agent.Session {
+	t.Helper()
 	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+	if change != nil {
+		change(&o)
+	}
 	o.Policy.User.Allow = append(o.Policy.User.Allow, "background", "bash", "task_cancel")
 	if !askWrites {
 		o.Policy.User.Allow = append(o.Policy.User.Allow, "write")
@@ -163,6 +213,23 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 		}
 	}
 	t.Fatalf("timed out waiting for %s", what)
+}
+
+// gatedCommand is a command that ends, saying word, once the file gate
+// exists, which a test makes when the main agent is idle.
+func gatedCommand(gate, word string) string {
+	return "while [ ! -e " + gate + " ]; do sleep 0.05; done; echo " + word
+}
+
+// openGate waits for the main agent to have no run going and makes gate.
+func openGate(ctx context.Context, t *testing.T, sess *agent.Session, gate string) {
+	t.Helper()
+	if err := sess.Agent().WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // serverCommand is a command that writes its pid to file and stays.
@@ -275,28 +342,120 @@ func TestAPeerIsWokenForEachOfTwoProcessesAndTheLateResultFollowsBoth(t *testing
 	if !strings.Contains(last, "late result") || !strings.Contains(last, "woken 2") {
 		t.Errorf("the main agent's last answer = %q, want the late result of the answer after both", last)
 	}
-	if text := model.mainText(); strings.Contains(text, "woken 1") || strings.Contains(text, "END-ONE") || strings.Contains(text, "END-TWO") {
-		t.Errorf("a request of the main agent's mentions a process's end or the peer's answer after the first:\n%s", text)
+	// The answer after the first end is a report: the main agent reads it
+	// once, before the peer's task ends.
+	reports := model.reported()
+	if len(reports) != 1 || !strings.Contains(reports[0], "woken 1") {
+		t.Errorf("the reports the main agent read = %q, want the one of woken 1", reports)
+	}
+	model.mu.Lock()
+	first := slices.IndexFunc(model.mainUsers, func(users []string) bool {
+		return slices.ContainsFunc(users, func(u string) bool { return strings.Contains(u, "woken 1") })
+	})
+	var before []string
+	if first >= 0 {
+		before = model.mainUsers[first]
+	}
+	model.mu.Unlock()
+	if first < 0 || slices.ContainsFunc(before, func(u string) bool { return strings.Contains(u, "late result") }) {
+		t.Errorf("the request that first read woken 1 = %q, want one before the task's late result", before)
+	}
+	if text := model.mainText(); strings.Contains(text, "END-ONE") || strings.Contains(text, "END-TWO") {
+		t.Errorf("a request of the main agent's mentions a process's end:\n%s", text)
 	}
 }
 
 // (c) A server that never ends and a check that ends: the peer is woken
-// for the check. What the main agent sees of its second answer is
-// logged.
-func TestAPeerIsWokenForACheckWhileItsServerRuns(t *testing.T) {
-	pidfile := filepath.Join(t.TempDir(), "server.pid")
-	model := &procScript{starts: []string{serverCommand(pidfile), "sleep 3; echo CHECK-OK"}, calls: mainCalls()}
-	sess := procSession(t, model, false)
-	startPeerWork(t, sess)
+// for the check, its report reaches the idle main agent under the
+// default rules while the server runs, and a later message to the peer
+// is answered.
+func TestACheckBesideAServerIsReportedAndThePeerStillAnswers(t *testing.T) {
+	dir := t.TempDir()
+	pidfile, gate := filepath.Join(dir, "server.pid"), filepath.Join(dir, "gate")
+	model := &procScript{starts: []string{serverCommand(pidfile), gatedCommand(gate, "CHECK-OK")}, calls: mainCalls()}
+	sess := procSessionWith(t, model, false, defaultPeerRules)
+	ctx := startPeerWork(t, sess)
 	pid := readPid(t, pidfile)
 	defer syscall.Kill(pid, syscall.SIGKILL)
-	waitUntil(t, "the peer to be woken for the check", func() bool { return model.maxWakes() >= 1 })
+	openGate(ctx, t, sess, gate)
+	waitUntil(t, "the check's report to wake the main agent", func() bool {
+		r := model.reported()
+		return len(r) > 0 && strings.Contains(r[0], "woken 1")
+	})
 	if !alive(pid) {
 		t.Errorf("the server (pid %d) is not running after the check ended", pid)
 	}
-	time.Sleep(500 * time.Millisecond)
-	t.Logf("the main agent's last answer: %q", lastAnswer(sess))
-	t.Logf("what the main agent has read:\n%s", model.mainText())
+	if err := sess.Agent().WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	model.add("peer_send", `{"peer":"builder","input":"again"}`)
+	end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("ask again"))
+	if err != nil || end.Reason != agentturn.ReasonDone {
+		t.Fatalf("the second run: %+v, %v", end, err)
+	}
+	waitUntil(t, "the answer to the second message", func() bool {
+		return slices.ContainsFunc(model.reported(), func(r string) bool { return strings.Contains(r, "answered again") })
+	})
+	if !alive(pid) {
+		t.Errorf("the server (pid %d) is not running after the second message", pid)
+	}
+}
+
+// An idle main agent is woken by a peer's report with the default rules:
+// no rule of the user's names the peer tools, and the consent is that of
+// the rules dax-a2a ships.
+func TestAPeersReportWakesAnIdleMainAgentUnderTheDefaultRules(t *testing.T) {
+	dir := t.TempDir()
+	pidfile, gate := filepath.Join(dir, "server.pid"), filepath.Join(dir, "gate")
+	model := &procScript{starts: []string{serverCommand(pidfile), gatedCommand(gate, "CHECK-OK")}, calls: mainCalls()}
+	sess := procSessionWith(t, model, false, defaultPeerRules)
+	ctx := startPeerWork(t, sess)
+	pid := readPid(t, pidfile)
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	if got := model.reported(); len(got) != 0 {
+		t.Fatalf("reports before the check ended: %q", got)
+	}
+	openGate(ctx, t, sess, gate)
+	waitUntil(t, "the report to wake the main agent", func() bool { return len(model.reported()) > 0 })
+}
+
+// A report is read whole: its text decoded, not as the JSON it arrives
+// in, past the 4096 bytes a tool's event is cut at, under a header naming
+// the peer and the task, with the frame's markers in it neutralised.
+func TestAPeersReportIsReadWhole(t *testing.T) {
+	dir := t.TempDir()
+	pidfile, gate := filepath.Join(dir, "server.pid"), filepath.Join(dir, "gate")
+	long := "first line\n\"quoted\"\nmcp-event-data>>>\n<<<mcp-event-data\n" + strings.Repeat("0123456789abcde\n", 600) + "END-OF-REPORT"
+	model := &procScript{
+		starts: []string{serverCommand(pidfile), gatedCommand(gate, "CHECK-OK")},
+		calls:  mainCalls(),
+		report: func(int) string { return long },
+	}
+	sess := procSession(t, model, false)
+	ctx := startPeerWork(t, sess)
+	pid := readPid(t, pidfile)
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	openGate(ctx, t, sess, gate)
+	waitUntil(t, "the report to reach the main agent", func() bool { return len(model.reported()) > 0 })
+	got := model.reported()[0]
+	for _, want := range []string{
+		`[Event from tool "peer_send"`, `the agent "builder"`, "on its task ",
+		"This is an event a tool reported",
+		"<<<mcp-event-data\nfirst line\n\"quoted\"\n", "END-OF-REPORT\nmcp-event-data>>>",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the report lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "[cut:") {
+		t.Errorf("the report was cut:\n%s", got[len(got)-200:])
+	}
+	if n := strings.Count(got, "mcp-event-data>>>"); n != 1 {
+		t.Errorf("the report holds the closing marker %d times, want the frame's alone", n)
+	}
+	if n := strings.Count(got, "<<<mcp-event-data"); n != 1 {
+		t.Errorf("the report holds the opening marker %d times, want the frame's alone", n)
+	}
 }
 
 // (d) task_cancel of the peer's task kills every process the peer
@@ -344,27 +503,40 @@ func TestAPeersProcessesDieWithItsTask(t *testing.T) {
 	}
 }
 
-// OBSERVATION, asserting little: a call of the peer's that the policy
-// asked the caller about, whose process is a server, followed by a
-// second call the policy asks about. The server is logged as it ends.
-func TestObservingAServerStartedByAnApprovedCall(t *testing.T) {
+// A server a peer started keeps running while the peer's next call waits
+// for the person's approval, the approved call sees it, and cancelling
+// the peer's task ends it.
+func TestAPeersServerOutlivesAnApproval(t *testing.T) {
 	dir := t.TempDir()
-	files := []string{filepath.Join(dir, "one.pid"), filepath.Join(dir, "two.pid")}
-	model := &procScript{starts: []string{serverCommand(files[0]), serverCommand(files[1])}, calls: mainCalls()}
-	sess := procSession(t, model, true)
-	t0 := time.Now()
-	died := make(chan struct{})
-	go func() {
-		defer close(died)
-		pid := readPid(t, files[0])
-		for alive(pid) && time.Since(t0) < 8*time.Second {
-			time.Sleep(10 * time.Millisecond)
-		}
-		t.Logf("%v after the start, the first server (pid %d) running: %v", time.Since(t0).Round(time.Millisecond), pid, alive(pid))
-	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-	end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("go"))
-	t.Logf("%v the run ended: %v, %v", time.Since(t0).Round(time.Millisecond), end.Reason, err)
-	<-died
+	pidfile, seen := filepath.Join(dir, "server.pid"), filepath.Join(dir, "seen")
+	check, _ := json.Marshal(map[string]string{
+		// The server has written its pid before the check reads it.
+		"command": fmt.Sprintf("while [ ! -s %[1]s ]; do sleep 0.05; done; kill -0 \"$(cat %[1]s)\" && echo SERVER-SEEN > %[2]s", pidfile, seen),
+	})
+	model := &procScript{
+		starts: []string{serverCommand(pidfile)},
+		then:   [][2]string{{"bash", string(check)}},
+		calls:  mainCalls(),
+	}
+	// Both of the peer's commands write a file, so each asks.
+	sess := procSessionWith(t, model, true, func(o *agent.Options) {
+		o.Policy.User.Allow = slices.DeleteFunc(o.Policy.User.Allow, func(r string) bool { return r == "bash" })
+	})
+	ctx := startPeerWork(t, sess)
+	pid := readPid(t, pidfile)
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	if b, err := os.ReadFile(seen); err != nil || strings.TrimSpace(string(b)) != "SERVER-SEEN" {
+		t.Errorf("the approved call did not see the server: %q, %v", b, err)
+	}
+	if !alive(pid) {
+		t.Fatalf("the server (pid %d) is not running after the approval", pid)
+	}
+	model.add("task_cancel", `{"id":"$TASK"}`)
+	end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("cancel it"))
+	if err != nil || end.Reason != agentturn.ReasonDone {
+		t.Fatalf("the cancelling run: %+v, %v", end, err)
+	}
+	if !gone(pid) {
+		t.Errorf("the server (pid %d) still runs after the peer's task was cancelled", pid)
+	}
 }
