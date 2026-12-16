@@ -121,11 +121,20 @@ func writePlaces(w io.Writer, places []boxplace.PlaceRecord) error {
 	return tw.Flush()
 }
 
+// What the help of status, ls and down says of looking at a place, and the
+// last two of whose places they show: the maker's state directory is not
+// dax's alone.
+const (
+	boxTakenHelp  = "A place is taken for a moment to look at it, so a session that starts on it\nthen is told it is busy."
+	boxOthersHelp = "Every place in this state directory is shown, whichever program made it\n(workspace-mcp's box among them)."
+)
+
 // newBoxLsCmd is dax box ls: every place in the maker's state directory.
 func newBoxLsCmd(d boxDeps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "ls",
 		Short: "every place on this machine",
+		Long:  "List every place on this machine.\n\n" + boxTakenHelp + "\n\n" + boxOthersHelp,
 		Args:  argsAtMost(0),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			places, err := boxplace.Places(d.stateDir())
@@ -169,7 +178,9 @@ func newBoxStatusCmd(d boxDeps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "this directory's places, and the work in them",
-		Args:  argsAtMost(0),
+		Long: "Show this directory's places, and the work in those no session holds.\n\n" + boxTakenHelp +
+			"\nReading the work in a place can take up to a minute.",
+		Args: argsAtMost(0),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 			project, places, err := placesHere(d.stateDir())
@@ -240,8 +251,10 @@ var boxDownRelations = relations{exclusive: []rule{{"return", "abandon", ""}}}
 func newBoxDownCmd(d boxDeps) *cobra.Command {
 	var ret, abandon bool
 	cmd := &cobra.Command{
-		Use:     "down [ID]",
-		Short:   "return or abandon this directory's persistent place, or the place ID",
+		Use:   "down [ID]",
+		Short: "return or abandon this directory's persistent place, or the place ID",
+		Long: "Return or abandon this directory's persistent place, or the place ID.\n\n" + boxTakenHelp +
+			"\n\n" + boxOthersHelp + "\nAn ID of any of them can be given.",
 		Args:    argsAtMost(1),
 		PreRunE: boxDownRelations.preRun,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -259,7 +272,7 @@ func newBoxDownCmd(d boxDeps) *cobra.Command {
 			case abandon:
 				how = "abandon"
 			case d.terminal():
-				fmt.Fprintf(cmd.OutOrStdout(), "place %s over %s: return its work, or abandon it? [return/abandon] ", p.ID, cell(p.Location))
+				fmt.Fprintf(cmd.OutOrStdout(), "place %s over %s (mode %s): return its work, or abandon it? [return/abandon] ", p.ID, cell(p.Location), cell(string(p.Mode)))
 				line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 				if err != nil && !errors.Is(err, io.EOF) {
 					return err
