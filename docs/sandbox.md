@@ -68,10 +68,10 @@ on a persistent place, and any other box session over the tree of
 either, are refused.
 
 Up to v0.0.81 a box with MCP units was one container per project,
-shared by all its sessions until `dax box down`. Now what was in the
-box's home and `/tmp`, and its background processes, does not carry
-over to another session, unless `box.lifetime` `persistent` keeps the
-place.
+shared by all its sessions until `dax box down`. Now each session makes
+its own place: what was in the box's home and `/tmp`, and its
+background processes, does not carry over. `box.lifetime` `persistent`
+keeps one place across sessions.
 
 ### What the session says, and what the box host config decides
 
