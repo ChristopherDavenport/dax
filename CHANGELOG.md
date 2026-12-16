@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## v0.0.80 - 2026-12-16
+## Unreleased
 
 - Added: `--workspace ssh://[user@]host[:port]/path` (and `workspace.url`), a directory on another machine reached with your `ssh`: dax copies its own binary there when it is not there, runs it as `dax workspace-mcp serve`, and the session's tools act in that directory. `workspace.ssh_env` names variables the local `ssh` is given. The session records the host, and a directory there never shares sessions, memory, saved grants or MCP trust with one of the same path here; a session is not resumed across the two. `token_env`, `tls_ca` and `hub` do not go with an ssh URL, a servers workspace does not take one, and a file is read up to 2 MiB there whatever `max_read_bytes` says.
 - Added: `dax sessions list --all`, every session of the store with its workspace.
@@ -18,6 +18,9 @@ versions may break flags and the config file.
 - Fixed: a box whose session has `max_read_bytes` over the default makes its place, which it refused as the place's `read` tool not being the one relayed.
 - Changed: `dax execute` is hidden, and kept for `executor` configs until `workspace-mcp serve` has HTTP; its flags are unchanged.
 - Dependencies: workspace-mcp v0.0.6 (package `command`, the `workspace-mcp` command as a library, and `connect.SSH`) and agentworkspace v0.0.17 with mcpworkspace and tunnel.
+
+## v0.0.80 - 2026-12-16
+
 - Dependencies: agentkit v0.0.31 (`WithDeferredMCP`, MCP servers started at their first use, which dax does not use yet).
 - Dependencies: agentturn v0.0.54 with front/a2a, tools/a2a and session: a served agent's running processes and tasks outlive a question it stops on (its agent is parked until the answer), an agent whose task is held answers again as each job ends and the caller gets that answer at once as an `agent.report` event, and a task found again after a restart gives the answer its artifacts hold.
 - Removed: the `task` tool. Side work is a created peer's: `peer_create`, then `peer_send` with the brief, both of which may be written in one response. It can come back if sessions show peers mostly created for one message and costing noticeably more turns or tokens than a task did. Sessions with `task` calls still open, resume and draw. The experimental `DAX_TASK_ENGINE` switch is gone with it, and `fork` is all `ext/agents` offers.
