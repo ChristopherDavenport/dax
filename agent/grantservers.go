@@ -121,17 +121,56 @@ func (s *Session) setMCPIdentity(m MCPServer) {
 	s.mcpIDs[m.Name] = m.identity()
 }
 
-// ruleServer is the identity of the server that now has the name whose
-// tools rule names, nil when the session has none of that name, or one it
-// cannot identify, and for a rule that is no one server's.
-func (s *Session) ruleServer(rule string) *grantServer {
+// serverState is what the session knows of the server whose tools a rule
+// names.
+type serverState int
+
+const (
+	// ruleOfNoServer is a rule that can name no MCP server's tool.
+	ruleOfNoServer serverState = iota
+	// serverAbsent: no server of the session's identities has the name,
+	// or the rule is no one server's (mcp__*).
+	serverAbsent
+	// serverUnidentified: the server with the name cannot be identified.
+	serverUnidentified
+	// serverIdentified: server says which one has the name.
+	serverIdentified
+)
+
+// ruleOwner is whose tools a rule names, as the session's servers are
+// now. Two are equal when the rule means the same thing.
+type ruleOwner struct {
+	state  serverState
+	server grantServer // of serverIdentified alone
+}
+
+// identity is the server a grant is kept for, nil for none dax can name.
+func (o ruleOwner) identity() *grantServer {
+	if o.state != serverIdentified {
+		return nil
+	}
+	return &o.server
+}
+
+// ruleServer is whose tools rule names now.
+func (s *Session) ruleServer(rule string) ruleOwner {
+	if !namesMCPTool(rule) {
+		return ruleOwner{state: ruleOfNoServer}
+	}
 	name, ok := serverOfRule(rule)
 	if !ok {
-		return nil
+		return ruleOwner{state: serverAbsent}
 	}
 	s.serversMu.Lock()
 	defer s.serversMu.Unlock()
-	return s.mcpIDs[name]
+	switch id, has := s.mcpIDs[name]; {
+	case !has:
+		return ruleOwner{state: serverAbsent}
+	case id == nil:
+		return ruleOwner{state: serverUnidentified}
+	default:
+		return ruleOwner{state: serverIdentified, server: *id}
+	}
 }
 
 // namesMCPTool says whether rule can name a tool of an MCP server: a name

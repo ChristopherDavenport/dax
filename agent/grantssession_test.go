@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ChristopherDavenport/agentpolicy"
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/policy"
@@ -227,5 +228,53 @@ func TestASubagentsOwnGrantIsItsServersAlone(t *testing.T) {
 	}
 	if got := in(); len(got) != 0 {
 		t.Errorf("held by another server: %v", got)
+	}
+}
+
+// A grant for the session of a server dax cannot identify holds in that
+// session alone: a resume, where another such server may have the name,
+// asks again.
+func TestAnUnidentifiedServersGrantIsNotResumed(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	ctx := t.Context()
+	box := newRemoteBoxOffering(t, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"},
+		Command: workspace.Command{Args: []string{os.Args[0]}, Env: []string{"DAX_TEST_MCP_SERVER=1"}}}})
+	o := remoteOptions(t, &scripted{calls: [][2]string{{"mcp__p__ping", `{}`}}}, nil)
+	o.Policy, o.TrustMCP = confirmPolicy(t), true
+	// A transport of the program's own has no address.
+	dial := func() {
+		ex, _ := box.dial(t)
+		ex.addr, ex.trustPlace = "", false
+		o.Executor = ex
+	}
+	ask := func(s *Session, grant GrantKind) bool {
+		t.Helper()
+		var asked, offered []string
+		if _, err := Drive(ctx, s, grantPermit(s, grant, &asked, &offered), openresponses.UserText("go")); err != nil {
+			t.Fatal(err)
+		}
+		return len(asked) > 0
+	}
+	dial()
+	s, err := New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ask(s, GrantSession) {
+		t.Fatal("the first call ran unasked")
+	}
+	if ask(s, GrantOnce) {
+		t.Error("the grant does not hold in its session")
+	}
+	id := s.ID()
+	s.Close()
+	dial()
+	r, err := Resume(ctx, o, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if !ask(r, GrantOnce) {
+		t.Error("another server of the name has the grant")
 	}
 }

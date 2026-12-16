@@ -27,8 +27,8 @@ type grantedRule struct{ scope, rule string }
 // rule granted for the session was granted for.
 const kindGrantServer = "grant_server"
 
-// grantServerEntry is that entry's data. Server is null for one dax could
-// not identify.
+// grantServerEntry is that entry's data. Server is null when dax could
+// name none, and a resume gives such a grant back to no server.
 type grantServerEntry struct {
 	Kind   string       `json:"kind"`
 	Rule   string       `json:"rule"`
@@ -48,7 +48,7 @@ func (s *Session) recordGrantServer(ctx context.Context, rule string, server *gr
 }
 
 // grantServersOf is the server the record says each rule was last granted
-// for, a key with nil for one dax could not identify.
+// for, nil for one dax could not identify.
 func grantServersOf(path []agentsession.Entry) map[string]*grantServer {
 	out := map[string]*grantServer{}
 	for _, e := range path {
@@ -64,19 +64,13 @@ func grantServersOf(path []agentsession.Entry) map[string]*grantServer {
 	return out
 }
 
-// sameGrantServer says whether a and b are one server, or both none that
-// can be identified.
-func sameGrantServer(a, b *grantServer) bool {
-	return a == b || a != nil && b != nil && *a == *b
-}
-
 // grantedNow is those of scope's rules in force now: every rule of no MCP
 // server's tool, and an MCP server's while the server that has its name is
 // the one it was granted for. s.grants.mu is held.
 func (s *Session) grantedNow(scope string, rules []string) []string {
 	var out []string
 	for _, r := range rules {
-		if !namesMCPTool(r) || sameGrantServer(s.grants.bound[grantedRule{scope, r}], s.ruleServer(r)) {
+		if !namesMCPTool(r) || s.grants.bound[grantedRule{scope, r}] == s.ruleServer(r) {
 			out = append(out, r)
 		}
 	}

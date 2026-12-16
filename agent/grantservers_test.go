@@ -260,7 +260,7 @@ func TestOneNameIsOneConnectedServers(t *testing.T) {
 			if _, err := c.second(t, s); err == nil || !strings.Contains(err.Error(), "/mcp remove "+label) {
 				t.Fatalf("a second server of the name: %v, want refused", err)
 			}
-			if got := s.identities()["p"]; first == nil || !sameGrantServer(got, first) {
+			if got := s.identities()["p"]; first == nil || got == nil || *got != *first {
 				t.Errorf("the name's identity: %+v, want the first's %+v", got, first)
 			}
 			if names := toolNames(s); !slices.Contains(names, "mcp__p__ping") || slices.Contains(names, "mcp__p__other") {

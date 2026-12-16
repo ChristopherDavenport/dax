@@ -61,11 +61,10 @@ type grants struct {
 	mu      sync.Mutex
 	session []string
 	own     map[string][]string
-	// bound is the server that had the name of each MCP server's rule
-	// when it was granted under a scope, and active the rules of each
-	// scope in the engine now, those whose server still has the name
-	// (grantssession.go).
-	bound  map[grantedRule]*grantServer
+	// bound is whose tools each MCP server's rule named when it was
+	// granted under a scope, and active the rules of each scope in the
+	// engine now, those that still mean that (grantssession.go).
+	bound  map[grantedRule]ruleOwner
 	active map[string][]string
 }
 
@@ -103,7 +102,7 @@ func (s *Session) GrantOffer(ctx context.Context, callID string) GrantOffer {
 // keepable says whether rule can be kept for the project: a rule of an
 // MCP server's tool only while dax can say which server it is.
 func (s *Session) keepable(rule string) bool {
-	return s.opts.grantsFile() != "" && (!namesMCPTool(rule) || s.ruleServer(rule) != nil)
+	return s.opts.grantsFile() != "" && (!namesMCPTool(rule) || s.ruleServer(rule).identity() != nil)
 }
 
 // Grant makes the grant a person chose with their approval of the
@@ -132,10 +131,7 @@ func (s *Session) Grant(ctx context.Context, callID string, kind GrantKind, rule
 	case GrantSession:
 		return s.grantSession(ctx, rule)
 	case GrantSaved:
-		var server *grantServer
-		if namesMCPTool(rule) {
-			server = s.ruleServer(rule)
-		}
+		server := s.ruleServer(rule).identity()
 		if err := saveGrant(s.opts.grantsFile(), s.ws.Descriptor(), rule, server); err != nil {
 			return fmt.Errorf("%s was not kept: %w", rule, err)
 		}
@@ -173,13 +169,13 @@ func (s *Session) grantUnder(ctx context.Context, scope, rule string) error {
 	}
 	key := grantedRule{scope, rule}
 	was, had := s.grants.bound[key]
-	var server *grantServer
+	var owner ruleOwner
 	if namesMCPTool(rule) {
 		if s.grants.bound == nil {
-			s.grants.bound = map[grantedRule]*grantServer{}
+			s.grants.bound = map[grantedRule]ruleOwner{}
 		}
-		server = s.ruleServer(rule)
-		s.grants.bound[key] = server
+		owner = s.ruleServer(rule)
+		s.grants.bound[key] = owner
 	}
 	refused, err := s.activate(ctx, scope, rules)
 	for _, r := range refused {
@@ -196,7 +192,7 @@ func (s *Session) grantUnder(ctx context.Context, scope, rule string) error {
 	if scope == "" {
 		s.grants.session = rules
 		if namesMCPTool(rule) {
-			s.recordGrantServer(ctx, rule, server)
+			s.recordGrantServer(ctx, rule, owner.identity())
 		}
 		return nil
 	}
@@ -216,8 +212,9 @@ func (s *Session) grantUnder(ctx context.Context, scope, rule string) error {
 // are not: its scope is the call's, which a resume does not keep. Nor is a
 // rule that can name a tool of a server whose name means another one now
 // (movedNames), or of an MCP server that is not the one the record says it
-// was granted for, or is not there: the set made again leaves it out, so
-// no later resume brings it back, and the person is asked again.
+// was granted for, or is not there, or that the record names no server
+// for: the set made again leaves it out, so no later resume brings it
+// back, and the person is asked again.
 func (s *Session) regrant(ctx context.Context) {
 	if s.Kit == nil || s.Kit.Engine() == nil || s.Kit.Session() == nil {
 		return
@@ -230,8 +227,8 @@ func (s *Session) regrant(ctx context.Context) {
 	for _, rule := range rules {
 		// A rule of an MCP server's tool comes back only to the server
 		// the record says it was granted for.
-		was, ok := recorded[rule]
-		if namesAny(rule, s.moved) || namesMCPTool(rule) && !(ok && sameGrantServer(was, s.ruleServer(rule))) {
+		was := recorded[rule]
+		if namesAny(rule, s.moved) || namesMCPTool(rule) && !(was != nil && s.ruleServer(rule) == (ruleOwner{serverIdentified, *was})) {
 			held = append(held, rule)
 			continue
 		}
