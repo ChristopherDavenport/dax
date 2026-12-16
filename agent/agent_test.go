@@ -141,15 +141,15 @@ func confirmPolicy(t *testing.T) *policy.Settings {
 	return &policy.Settings{Builtin: true, Fallback: "ask"}
 }
 
-// withAgents adds dax-agents to o, as --agents does, on the sub-agent
-// model sub (empty: the main model's name, which the sub-agent default
-// must name now: with none there are no side units).
+// withAgents adds dax-agents to o and lets it create peers, as --agents
+// does, on the sub-agent model sub (empty: the main model's name, which
+// the sub-agent default must name now: with none there are no peers).
 func withAgents(o Options, sub string) Options {
 	if sub == "" && o.SubagentModel == "" {
 		sub = o.Model
 	}
 	o.Extensions = append(slices.Clone(o.Extensions), agents.New(agents.Options{Model: sub}))
-	return o
+	return withPeerTools(o, sub)
 }
 
 // trustSkills replaces o's dax-skills with one that trusts the user's
@@ -717,8 +717,8 @@ func TestAModelSwitchLeavesTheOldReasoningOutAndTheSecondResponseStillVerifies(t
 	}
 }
 
-// names records the model name each request carried, the task
-// child's apart from the parent's.
+// names records the model name each request carried, the peer's apart
+// from the parent's.
 type names struct {
 	scripted
 	mu            sync.Mutex
@@ -738,7 +738,7 @@ func (m *names) CreateStream(ctx context.Context, req openresponses.Request, sin
 
 func TestTheSubagentRunsItsOwnModel(t *testing.T) {
 	for _, tc := range []struct{ sub, want string }{{"deepseek/flash", "deepseek/flash"}, {"", "deepseek/pro"}} {
-		model := &names{scripted: scripted{calls: [][2]string{{"task", `{"input":"what is here?"}`}}}}
+		model := &names{scripted: scripted{calls: askPeer("what is here?")}}
 		o := options(t, model)
 		o.Model = "deepseek/pro"
 		o = withAgents(o, tc.sub)
@@ -769,7 +769,7 @@ func TestTheSubagentRunsItsOwnModel(t *testing.T) {
 }
 
 // sessions records the session ID on each model call's context, the
-// main run's and the task child's apart.
+// main run's and the peer's apart.
 type sessions struct {
 	scripted
 	mu            sync.Mutex
@@ -788,10 +788,10 @@ func (m *sessions) CreateStream(ctx context.Context, req openresponses.Request, 
 }
 
 // Each model call carries the ID of the session it is recorded in, so
-// a session header names the main run's or the sub-agent's.
+// a session header names the main run's or the peer's.
 func TestEachModelCallCarriesItsSessionID(t *testing.T) {
 	ctx := context.Background()
-	model := &sessions{scripted: scripted{calls: [][2]string{{"task", `{"input":"what is here?"}`}}}}
+	model := &sessions{scripted: scripted{calls: askPeer("what is here?")}}
 	o := withAgents(options(t, model), "")
 	s, err := New(ctx, o)
 	if err != nil {
@@ -823,14 +823,14 @@ func TestEachModelCallCarriesItsSessionID(t *testing.T) {
 	}
 	for _, id := range model.child {
 		if id != child {
-			t.Errorf("the task child's call carried %q, want its own session %s", id, child)
+			t.Errorf("the peer's call carried %q, want its own session %s", id, child)
 		}
 	}
 }
 
 func TestAChildSessionIsListedAndAJSONLSessionImports(t *testing.T) {
 	ctx := context.Background()
-	model := &scripted{calls: [][2]string{{"task", `{"input":"what is here?"}`}}}
+	model := &scripted{calls: askPeer("what is here?")}
 	o := withAgents(options(t, model), "")
 	s, err := New(ctx, o)
 	if err != nil {
@@ -1008,8 +1008,8 @@ func TestACallHeldWhenTheSessionStoppedIsAskedAgain(t *testing.T) {
 	}
 }
 
-// delegating is scripted for the parent; the task child, known by
-// its instructions, runs one bash call and answers.
+// delegating is scripted for the parent; the peer, known by its
+// instructions, runs one bash call and answers.
 type delegating struct{ scripted }
 
 func (m *delegating) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
@@ -1021,7 +1021,7 @@ func (m *delegating) CreateStream(ctx context.Context, req openresponses.Request
 }
 
 // agentkit v0.0.4 revokes every skill grant at the first call it
-// decides in another conversation. The task child records into a
+// decides in another conversation. The peer records into a
 // session of its own, but its calls are decided by its own hook, not
 // the kit's engine, so a child run between a skill read and the call
 // the skill allows leaves the grant standing. And the child inherits
@@ -1030,11 +1030,8 @@ func (m *delegating) CreateStream(ctx context.Context, req openresponses.Request
 func TestAChildInheritsAndLeavesTheParentsSkillGrant(t *testing.T) {
 	var approve func(*openresponses.FunctionCall, string) bool
 	ctx := context.Background()
-	model := &delegating{scripted{calls: [][2]string{
-		{"skill", `{"name":"greet"}`},
-		{"task", `{"input":"what is here?"}`},
-		{"bash", `{"command":"echo hello"}`},
-	}}}
+	calls := append([][2]string{{"skill", `{"name":"greet"}`}}, askPeer("what is here?")...)
+	model := &delegating{scripted{calls: append(calls, [2]string{"bash", `{"command":"echo hello"}`})}}
 	o := options(t, model)
 	o = withAgents(trustSkills(o), "")
 	o.Policy = confirmPolicy(t)

@@ -35,6 +35,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	"github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/hooks"
 	"github.com/ChristopherDavenport/dax/ext/memory"
@@ -418,7 +419,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// the user set (a config file, --subagent-model) is one even when it
 	// names the main model; the provider's own sub-agent name, when it
 	// is only the main model's, is not: with no default there are no
-	// side units, and task is not offered.
+	// side units but forks, and peer_create is not offered.
 	subagent := subagentDefault(m.Name, m.SubagentName, settings.Sources["subagent_model"])
 	// With a catalogue its Default entry is the sub-agent default, and
 	// with no Default entry there is none.
@@ -773,7 +774,10 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if cost != nil {
 		opts.Price = agent.Price(cost)
 	}
-	if hasExtension(exts, agents.Name) {
+	// Whether the model may create agents of its own, on the sub-agent
+	// model: dax-a2a's peer_create, with agents on.
+	peers := settings.Agents && hasExtension(exts, a2a.Name)
+	if peers {
 		// The session holds the sub-agent model, so /model subagent
 		// changes it and the record keeps it; a resumed session goes on
 		// with its own unless this command line names one.
@@ -787,7 +791,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 				opts.PricedModels = append(opts.PricedModels, id)
 			}
 		}
-	} else if hasExtension(exts, agents.Name) && m.SubagentName != "" && m.SubagentName != m.Name {
+	} else if peers && m.SubagentName != "" && m.SubagentName != m.Name {
 		// The sub-agents' calls count toward --max-cost too, so their
 		// model needs a price before anything spends.
 		opts.PricedModels = []string{m.SubagentName}
@@ -817,7 +821,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// interface in front.go and gets a case in selectFront.
 	fi := frontInfo{
 		Name: p.name, Version: p.version, Renderers: renderers, Summarizers: summarizers, Origin: origin,
-		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Connection: connectionOf(settings), Model: modelNames(m, hasExtension(exts, agents.Name)), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(ex, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
+		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Connection: connectionOf(settings), Model: modelNames(m, peers), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(ex, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
 		Policy: policySummary(settings.Policy, exts), Cost: cost, Price: opts.Price, Verbose: fr.verbose,
 		Status: settings.Status, Colors: settings.Colors, Windows: windowsOf(userWindows, m.Name, opts.Window),
 		UserConfig: user.Path,
@@ -864,7 +868,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 // only the main model's (name) and the user set no subagent_model
 // (source "default"). A subagent_model the user set, in a config file
 // or with --subagent-model, is a default even when it names the main
-// model. "" means no side units: task, peer_create and /model subagent
+// model. "" means no sub-agent default: peer_create and /model subagent
 // are not offered.
 func subagentDefault(name, sub, source string) string {
 	if sub == name && source == "default" {

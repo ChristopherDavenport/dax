@@ -270,8 +270,8 @@ func TestAnImageReadInAnExecutor(t *testing.T) {
 	}
 }
 
-// bySub is scripted for the main agent and for a task, keeping each of
-// the task's requests as JSON.
+// bySub is scripted for the main agent and for a peer, keeping each of
+// the peer's requests as JSON.
 type bySub struct {
 	main scripted
 	sub  imageSeen
@@ -289,7 +289,7 @@ func (m *bySub) CreateStream(ctx context.Context, req openresponses.Request, sin
 // model that does not.
 func TestASubagentsReadImageIsJudgedByItsOwnModel(t *testing.T) {
 	ctx := context.Background()
-	m := &bySub{main: scripted{calls: [][2]string{{"task", `{"input":"what is in shot.png?"}`}}}}
+	m := &bySub{main: scripted{calls: askPeer("what is in shot.png?")}}
 	m.sub.scripted = scripted{calls: [][2]string{{"read", `{"path":"shot.png"}`}}}
 	o := withAgents(options(t, m), "flash")
 	o.TakesImages = func(_ context.Context, model string) bool { return model != "flash" }

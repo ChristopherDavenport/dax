@@ -37,13 +37,14 @@ type listed struct {
 	recent int
 }
 
-// write is the entry's text, whichever it is.
-func (l listed) write(b *strings.Builder) {
+// write is the entry's text, whichever it is; off says why the session
+// runs no created peer (hub.off).
+func (l listed) write(b *strings.Builder, off string) {
 	if l.p != nil {
 		l.p.listing(b)
 		return
 	}
-	l.d.listing(b)
+	l.d.listing(b, off)
 }
 
 // list is peers: the configured peers, then the created ones that are
@@ -73,7 +74,7 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		case p != nil:
 			p.listing(&b)
 		case unbuilt:
-			d.listing(&b)
+			d.listing(&b, c.off())
 		case why != "":
 			b.WriteString(a.Name + ": not available: " + why)
 		default:
@@ -127,9 +128,14 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	}
 	total := len(configured) + len(working) + len(idle) + more
 	var b strings.Builder
+	off := c.off()
 	switch total {
 	case 0:
-		b.WriteString("No peers: create one with " + CreateTool + ".\n")
+		b.WriteString("No peers")
+		if c.creates {
+			b.WriteString(": create one with " + CreateTool)
+		}
+		b.WriteString(".\n")
 	case 1:
 		b.WriteString("1 peer. Send it a message with " + SendTool + ".\n")
 	default:
@@ -138,7 +144,7 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	for _, group := range [][]listed{configured, working, idle} {
 		for _, l := range group {
 			b.WriteString("\n")
-			l.write(&b)
+			l.write(&b, off)
 		}
 	}
 	if more > 0 {
@@ -167,8 +173,9 @@ func (p *peer) working() bool {
 }
 
 // listing writes what peers says of a created peer the record defines
-// and this process has not built: it has no conversation in memory.
-func (d Definition) listing(b *strings.Builder) {
+// and this process has not built: it has no conversation in memory, and
+// with off, why the session runs none, it will not be built.
+func (d Definition) listing(b *strings.Builder, off string) {
 	fmt.Fprintf(b, "%s: created, in this session\n", d.Name)
 	b.WriteString("  " + strings.TrimSpace(d.Description) + "\n")
 	tools := "the default tools"
@@ -179,7 +186,11 @@ func (d Definition) listing(b *strings.Builder) {
 	if model == "" {
 		model = d.Model
 	}
-	fmt.Fprintf(b, "  model %s; tools %s\n  not built in this process; a message to it builds it\n", model, tools)
+	state := "not built in this process; a message to it builds it"
+	if off != "" {
+		state = "not run, and a message to it is refused: " + off
+	}
+	fmt.Fprintf(b, "  model %s; tools %s\n  %s\n", model, tools, state)
 }
 
 // listing writes what peers says of p: its name and where it runs, what

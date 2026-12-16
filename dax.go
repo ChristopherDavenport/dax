@@ -8,7 +8,7 @@
 // compaction) knows no tool. Everything the model can do comes from an
 // extension.Extension, and dax's own are extensions like any other:
 // dax-coding (package ext/coding) has the file tools and bash,
-// dax-agents the task sub-agent and fork, dax-skills skills,
+// dax-agents fork, dax-skills skills,
 // dax-memory memory, dax-a2a the user's A2A peers, dax-toolsearch the
 // large MCP servers' tools held back until the model loads them. A program built on dax adds its own with
 // WithExtension, on the same terms, and may leave one of dax's out with
@@ -163,7 +163,8 @@ func (p program) extensions(defaults []extension.Extension) ([]extension.Extensi
 type choice struct {
 	// MaxReadBytes is dax-coding's read limit; zero is the default.
 	MaxReadBytes int64
-	// Agents builds dax-agents, its sub-agents on SubagentModel.
+	// Agents builds dax-agents and lets dax-a2a create peers, which run
+	// on SubagentModel.
 	Agents        bool
 	SubagentModel string
 	// Models is the user's model catalogue, the entries a sub-agent or
@@ -202,7 +203,7 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	if c.MemoryDir != "" {
 		defaults = append(defaults, memory.New(c.MemoryDir, memory.WithBackground(c.MemoryBackground), memory.WithIndex(c.MemoryIndex...)))
 	}
-	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
+	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
 	if len(c.Hooks.PreToolUse) > 0 || len(c.Hooks.PostToolUse) > 0 {
 		defaults = append(defaults, hooks.New(c.Hooks))
 	}

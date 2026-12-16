@@ -11,14 +11,15 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// byBrief is a scripted main agent and scripted sub-agents, each
-// sub-agent known by its brief, the first message it was sent. It keeps
-// the first request of each.
+// byBrief is a scripted main agent and scripted peers, each peer known
+// by its brief, the first message it was sent. It keeps the first
+// request of each.
 type byBrief struct {
 	parent scripted
 	subs   map[string]scripted
@@ -57,7 +58,7 @@ func (m *byBrief) toolsOf(brief string) string {
 }
 
 // probing is an extension whose tool is the kit's, as an MCP server's
-// or a skill's is, and so none of the sub-agents' default tools.
+// or a skill's is, and so none of a peer's default tools.
 func probing(ran *int) extension.Extension {
 	probe := agenttool.New("probe", "Probe the thing.", func(context.Context, agenttool.NoArgs) (string, error) {
 		*ran++
@@ -76,7 +77,7 @@ func probing(ran *int) extension.Extension {
 
 func runGrant(t *testing.T, model *byBrief, ran *int) *agent.Session {
 	t.Helper()
-	o := options(t, model, &agents.Options{Model: "flash"})
+	o := withPeers(t, model, &agents.Options{Model: "flash"})
 	o.Extensions = append(o.Extensions, probing(ran))
 	o.Model = "pro"
 	o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
@@ -91,96 +92,92 @@ func runGrant(t *testing.T, model *byBrief, ran *int) *agent.Session {
 	return s
 }
 
-// The main agent gives a sub-agent any of its tools by naming them: the
-// sub-agent has exactly those, fewer than the default to hold it to
-// less, or a tool of the kit's, which the default does not hold, and
-// may call it.
-func TestATaskIsGivenTheToolsItsCallNames(t *testing.T) {
+// The main agent gives a peer any of its tools by naming them: the peer
+// has exactly those, beside its own task tools, fewer than the default
+// to hold it to less, or a tool of the kit's, which the default does not
+// hold, and may call it.
+func TestAPeerIsGivenTheToolsItsCreationNames(t *testing.T) {
 	var ran int
+	calls := peerCalls("one", "look", map[string]any{"tools": []string{"read", "glob"}})
+	calls = append(calls, peerCalls("two", "probe it", map[string]any{"tools": []string{"read", "probe"}})...)
+	calls = append(calls, peerCalls("three", "as ever", nil)...)
 	model := &byBrief{
-		parent: scripted{calls: [][2]string{
-			{"task", `{"input":"look","tools":["read","glob"]}`},
-			{"task", `{"input":"probe it","tools":["read","probe"]}`},
-			{"task", `{"input":"as ever"}`},
-		}},
-		subs: map[string]scripted{"probe it": {calls: [][2]string{{"probe", `{}`}}}},
+		parent: scripted{calls: calls},
+		subs:   map[string]scripted{"probe it": {calls: [][2]string{{"probe", `{}`}}}},
 	}
 	s := runGrant(t, model, &ran)
-	if got := model.toolsOf("look"); got != "read,glob" {
-		t.Errorf("a task given read and glob was sent %s", got)
+	if got := model.toolsOf("look"); got != "read,glob,tasks,task_output,task_cancel" {
+		t.Errorf("a peer given read and glob was sent %s", got)
 	}
-	if got := model.toolsOf("probe it"); got != "read,probe" {
-		t.Errorf("a task given read and probe was sent %s", got)
+	if got := model.toolsOf("probe it"); got != "read,probe,tasks,task_output,task_cancel" {
+		t.Errorf("a peer given read and probe was sent %s", got)
 	}
 	if ran != 1 {
-		t.Errorf("the sub-agent's probe ran %d times, want once", ran)
+		t.Errorf("the peer's probe ran %d times, want once", ran)
 	}
 	def := model.toolsOf("as ever")
-	for _, want := range []string{"read", "write", "bash"} {
-		if !strings.Contains(","+def+",", ","+want+",") {
-			t.Errorf("a task given no tools was sent %s, which lacks %s", def, want)
-		}
+	if def != "read,write,edit,glob,grep,ls,bash,background,tasks,task_output,task_cancel" {
+		t.Errorf("a peer given no tools was sent %s, want the default alone", def)
 	}
-	if strings.Contains(def, "probe") || strings.Contains(def, "task") {
-		t.Errorf("a task given no tools was sent %s, want the default alone", def)
-	}
-	if out := outputs(s); len(out) != 3 || out[0] != "done" || out[1] != "done" {
+	if out := outputs(s); len(out) != 6 || out[1] != "done" || out[3] != "done" {
 		t.Errorf("outputs = %q", out)
 	}
 }
 
-// What a call may not give: a tool that is the main conversation's own,
-// fork, and a name that is no tool of the caller's. Each is refused
-// before a sub-agent starts.
-func TestATaskIsRefusedToolsThatAreNotItsCallersToGive(t *testing.T) {
-	for args, want := range map[string]string{
-		`{"input":"x","tools":["read","memory_save"]}`: "tools: memory_save is the main conversation's own and cannot be given to a sub-agent",
-		`{"input":"x","tools":["fork"]}`:               "tools: fork is the main conversation's own",
-		`{"input":"x","tools":["read","nonesuch"]}`:    "tools: nonesuch is not one of your tools",
-		`{"input":"x","tools":[" "]}`:                  "tools: name at least one tool",
+// What a creation may not give: a tool that is the main conversation's
+// own, fork, and a name that is no tool of the caller's. Each is refused
+// and no peer of the name is there to send to.
+func TestAPeerIsRefusedToolsThatAreNotItsCreatorsToGive(t *testing.T) {
+	for tools, want := range map[string]string{
+		`["read","memory_save"]`: "tools: memory_save is the main conversation's own and cannot be given to a peer",
+		`["fork"]`:               "tools: fork is the main conversation's own",
+		`["read","nonesuch"]`:    "tools: nonesuch is not one of your tools",
+		`["read","explore"]`:     "tools: explore is not one of your tools",
+		`[" "]`:                  "tools: name at least one tool",
 	} {
 		var ran int
-		model := &byBrief{parent: scripted{calls: [][2]string{{"task", args}}}}
+		model := &byBrief{parent: scripted{calls: [][2]string{
+			{daxa2a.CreateTool, `{"name":"x","description":"d","tools":` + tools + `}`},
+			{daxa2a.SendTool, `{"peer":"x","input":"x"}`},
+		}}}
 		s := runGrant(t, model, &ran)
-		if out := outputs(s); len(out) != 1 || !strings.Contains(out[0], want) {
-			t.Errorf("%s: outputs %q, want %q", args, out, want)
+		if out := outputs(s); len(out) != 2 || !strings.Contains(out[0], want) || !strings.Contains(out[1], `no peer named "x"`) {
+			t.Errorf("%s: outputs %q, want %q and no peer to send to", tools, out, want)
 		}
 		if got := model.toolsOf("x"); got != "(never started)" {
-			t.Errorf("%s: a sub-agent started with %s", args, got)
+			t.Errorf("%s: a peer started with %s", tools, got)
 		}
 	}
 }
 
-// A sub-agent given task may start sub-agents of its own, and hands on
-// no more than it has: a tool it was not given is refused, and a task
-// it starts with no tools named has those of the default it holds
-// itself. explore, a sub-agent's tool until v0.0.69, is no tool to give.
-func TestASubagentHandsOnNoMoreThanItHas(t *testing.T) {
+// A peer given the peer tools may create peers of its own, and hands on
+// no more than it has: a tool it was not given is refused, and a peer it
+// creates with no tools named has those of the default it holds itself.
+func TestAPeerHandsOnNoMoreThanItHas(t *testing.T) {
 	var ran int
+	outer := peerCalls("more", "more", map[string]any{"tools": []string{"read", "write"}})
+	outer = append(outer, peerCalls("same", "same", nil)...)
+	outer = append(outer, peerCalls("less", "less", map[string]any{"tools": []string{"glob"}})...)
 	model := &byBrief{
-		parent: scripted{calls: [][2]string{{"task", `{"input":"outer","tools":["read","glob","task"]}`}}},
-		subs: map[string]scripted{"outer": {calls: [][2]string{
-			{"task", `{"input":"more","tools":["read","write"]}`},
-			{"task", `{"input":"same"}`},
-			{"task", `{"input":"less","tools":["glob"]}`},
-		}}},
+		parent: scripted{calls: peerCalls("outer", "outer", map[string]any{"tools": []string{"read", "glob", daxa2a.CreateTool, daxa2a.SendTool}})},
+		subs:   map[string]scripted{"outer": {calls: outer}},
 	}
 	runGrant(t, model, &ran)
-	if got := model.toolsOf("outer"); got != "read,glob,task" {
-		t.Fatalf("the outer task was sent %s", got)
+	if got := model.toolsOf("outer"); got != "read,glob,peer_create,peer_send,tasks,task_output,task_cancel" {
+		t.Fatalf("the outer peer was sent %s", got)
 	}
 	if got := model.toolsOf("more"); got != "(never started)" {
-		t.Errorf("a sub-agent gave write, which it does not have: its child was sent %s", got)
+		t.Errorf("a peer gave write, which it does not have: its peer was sent %s", got)
 	}
-	if got := model.toolsOf("same"); got != "read,glob" {
-		t.Errorf("a sub-agent's task with no tools named was sent %s, want the default it holds, read and glob", got)
+	if got := model.toolsOf("same"); got != "read,glob,tasks,task_output,task_cancel" {
+		t.Errorf("a peer's peer with no tools named was sent %s, want the default it holds, read and glob", got)
 	}
-	if got := model.toolsOf("less"); got != "glob" {
-		t.Errorf("a sub-agent's task given glob was sent %s", got)
+	if got := model.toolsOf("less"); got != "glob,tasks,task_output,task_cancel" {
+		t.Errorf("a peer's peer given glob was sent %s", got)
 	}
 	model.mu.Lock()
 	defer model.mu.Unlock()
 	if out := itemsOutputs(model.first["outer"].Input); out != "" {
-		t.Errorf("the outer task's first request holds outputs: %s", out)
+		t.Errorf("the outer peer's first request holds outputs: %s", out)
 	}
 }

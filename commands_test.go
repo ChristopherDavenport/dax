@@ -137,7 +137,7 @@ func TestCommands(t *testing.T) {
 		{line: "/model bad", err: "no such model"},
 		{line: "/model", err: "usage: /model <name>"},
 		{line: "/model glm", running: true, err: "/model waits for the run to end"},
-		{line: "/model subagent haiku", out: "[sub-agent model haiku from the next sub-agent call]", did: "subagent model haiku"},
+		{line: "/model subagent haiku", out: "[sub-agent model haiku for peers created from now on]", did: "subagent model haiku"},
 		{line: "/model subagent", err: "usage: /model subagent <name>"},
 		{line: "/model subagent a b", err: "usage: /model subagent <name>"},
 		{line: "/model subagent bad", err: "no price for model bad"},

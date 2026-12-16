@@ -37,7 +37,7 @@ func TestAnA2ACallerIsNotUnderTheUsersMode(t *testing.T) {
 			return &steps{parent: [][2]string{{"write", `{"path":"PEER","content":"x"}`}}}
 		}, "PEER"},
 		{"a sub-agent's write under /mode bypassPermissions", "", policy.ModeBypass, func() *steps {
-			return &steps{parent: [][2]string{{"task", `{"input":"write the file"}`}}, child: [][2]string{{"write", `{"path":"NOTED","content":"x"}`}}}
+			return &steps{parent: askPeer("write the file"), child: [][2]string{{"write", `{"path":"NOTED","content":"x"}`}}}
 		}, "NOTED"},
 	} {
 		for _, view := range []bool{true, false} {
@@ -46,7 +46,8 @@ func TestAnA2ACallerIsNotUnderTheUsersMode(t *testing.T) {
 				name = tc.name + ", a view declines"
 			}
 			t.Run(name, func(t *testing.T) {
-				rig := startRig(t, tc.m(), policy.Rules{Allow: []string{"task"}}, func(o *agent.Options) {
+				m := tc.m()
+				rig := startRig(t, m, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
 					if tc.start != "" {
 						o.Policy.Mode = tc.start
 					}
@@ -70,6 +71,14 @@ func TestAnA2ACallerIsNotUnderTheUsersMode(t *testing.T) {
 				}
 				if _, err := os.Stat(filepath.Join(s.rig.dir, tc.file)); err == nil {
 					t.Errorf("%s was made: the caller's call ran under the person's mode", tc.file)
+				}
+				// The file's absence says nothing if the peer never ran:
+				// its model was asked, and its first answer is the write.
+				m.mu.Lock()
+				ran := m.childAsked
+				m.mu.Unlock()
+				if len(m.child) > 0 && ran == 0 {
+					t.Error("the peer never ran")
 				}
 				if asked := v.questions(); view && len(asked) != 1 {
 					t.Errorf("the view was asked %q, want the call", asked)

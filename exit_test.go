@@ -61,7 +61,7 @@ func sessionOver(t *testing.T, streamer openresponses.Streamer) (*agent.Session,
 	o := agent.Options{
 		Model: "scripted", Streamer: streamer, Dir: filepath.Join(base, "project"), Root: filepath.Join(base, "sessions"),
 		UserDir:    filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"})},
+		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools()},
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {
@@ -189,7 +189,7 @@ func sharedSession(t *testing.T, root string, streamer openresponses.Streamer) *
 	o := agent.Options{
 		Model: "scripted", Streamer: streamer, Dir: filepath.Join(base, "project"), Root: root,
 		UserDir:    filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"})},
+		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools()},
 		Policy:     &policy.Settings{Builtin: true, Fallback: "allow"},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {
@@ -209,7 +209,7 @@ func sharedSession(t *testing.T, root string, streamer openresponses.Streamer) *
 func TestPrintNamesItsSessionAndWritesItsTrajectory(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "sessions")
 	for i := range 2 {
-		m := &steps{parent: [][2]string{{"task", `{"input":"say hi"}`}}}
+		m := &steps{parent: askPeer("say hi")}
 		sess := sharedSession(t, root, m)
 		path := filepath.Join(t.TempDir(), "trajectory.json")
 		var stderr strings.Builder

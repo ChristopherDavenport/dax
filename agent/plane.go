@@ -58,8 +58,9 @@ var ErrHeld = errors.New("calls held for approval when the session stopped wait 
 //     fronts answer with a line) or a page to visit is cancelled, and
 //     noted, and with no front
 //     answering questions (Answering) a tool's question is cancelled and
-//     a sub-agent's call the policy asks about stays deferred, so its
-//     task call fails input-required (agentturn RFC 0001 Composition).
+//     a sub-agent's call the policy asks about stays deferred, so the
+//     call that started it fails input-required (agentturn RFC 0001
+//     Composition).
 //
 // Questions asked while a call runs are agentturn.Question events,
 // answered with Reply; what the user says with an answer is its Note.
@@ -195,8 +196,16 @@ func (s *Session) resume(ctx context.Context, answers ...agentturn.Answer) (*age
 	s.modelBeforeRun()
 	s.actModel(answers)
 	for _, p := range s.ag.State().Pending {
-		if !held(p) && !given[p.Call.CallID] {
+		switch {
+		case given[p.Call.CallID]:
+		case !held(p):
 			answers = append(answers, agentturn.Output(answerOf(p)))
+		case s.retired(p.Call.Name):
+			// A held call of a removed tool waits on nobody
+			// (HeldPermissions): the model is told what it is told of any
+			// unknown tool, in agentturn's words.
+			out := openresponses.NewFunctionCallOutput(p.Call.CallID, "Error: "+unknownTool(p.Call.Name))
+			answers = append(answers, agentturn.Output(out))
 		}
 	}
 	return s.ctl.Resume(ctx, answers...)
@@ -353,7 +362,7 @@ func (s *Session) ContinueFrom(ctx context.Context, entryID string) error {
 // Answering says a front answers the questions asked while a call
 // runs, until the returned func is called. With none answering, a
 // question is not asked: a tool's is cancelled, and a sub-agent's call
-// the policy asks about stays deferred, its task call failing
+// the policy asks about stays deferred, the call that started it failing
 // input-required, naming the call, for the main agent's model.
 func (s *Session) Answering() (done func()) {
 	s.answering.Add(1)
@@ -452,8 +461,8 @@ type Controls interface {
 	// SetModel changes the model for later runs, and for the
 	// sub-agents that run the main model.
 	SetModel(name string) error
-	// SetSubagentModel changes the sub-agents' model from their next
-	// call (/model subagent <name>).
+	// SetSubagentModel changes the sub-agent model, which peers created
+	// from now on run (/model subagent <name>).
 	SetSubagentModel(name string) error
 	// SetThink turns reasoning on or off for later runs.
 	SetThink(on bool) error
@@ -523,7 +532,7 @@ type Rules struct {
 	// call the policy asks about (q.Call), a tool's own question. What
 	// it says with the answer is its Note, which the model is told of an
 	// answer about a call. Nil leaves the questions unasked: a
-	// sub-agent's call stays deferred, its task call failing
+	// sub-agent's call stays deferred, the call that started it failing
 	// input-required, and a tool's question is cancelled.
 	Reply func(q agentturn.Question) agenttool.Answer
 	// Refused, when set, is told of each call Permit refused.
@@ -700,18 +709,52 @@ func Refusal(callID, note string, stop bool) agentturn.Answer {
 	return a
 }
 
+// retired reports whether name is a removed tool's: one an extension
+// declares (extension.Extension.Retired) and the session has no tool for
+// today, in the kit or held back by a deferred server. A call of one is
+// answered as an unknown tool's and nobody is asked about it. A tool the
+// session lacks for any other reason, an option that leaves it out say,
+// is not one: a held call of it is still the person's to decide.
+func (s *Session) retired(name string) bool {
+	if !s.retiredNames[name] || s.Kit == nil {
+		return false
+	}
+	if _, ok := s.Kit.LookupTool(name); ok {
+		return false
+	}
+	_, ok := s.heldTool(name)
+	return !ok
+}
+
+// retiredRefusal is retired for a call being decided: the policy's
+// question about one would be put to a person, though the call can only
+// fail, so it is blocked, the model told what agentturn tells it of an
+// unknown tool. A call that resolved to a tool is left alone.
+func (s *Session) retiredRefusal(_ context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+	if info.Call == nil || info.Tool != nil || !s.retired(info.Call.Name) {
+		return nil, nil
+	}
+	return &agentturn.ToolDecision{Action: agentturn.Block, Reason: unknownTool(info.Call.Name), By: agentpolicy.ByPolicy}, nil
+}
+
+// unknownTool is agentturn's words for a call no tool has the name of,
+// which its output gives after "Error: ".
+func unknownTool(name string) string { return fmt.Sprintf("unknown tool %q", name) }
+
 // HeldPermissions are the calls a stopped session left held for
 // approval that wait on a person, as PermissionsOf reads them from a
 // run's end: after a restart, each with the question and the part of
 // the call the restored decision is about, and not the calls held only
-// beside another's question, which Resume releases. A call whose
-// decision did not survive is asked about as held when the session
-// stopped.
+// beside another's question, which Resume releases. A call of a removed
+// tool (extension.Extension.Retired) is not among them either: there is
+// nothing to approve, and Resume answers it. A call whose decision did
+// not survive is asked about as held when the session stopped.
 func HeldPermissions(c agentturn.Control) []Permission {
 	st := c.State()
 	end := &agentturn.RunEnd{RunID: st.RunID, Reason: agentturn.ReasonInputRequired}
+	gone, _ := c.(interface{ retired(string) bool })
 	for _, p := range st.Pending {
-		if held(p) {
+		if held(p) && (gone == nil || !gone.retired(p.Call.Name)) {
 			end.Pending = append(end.Pending, p)
 		}
 	}

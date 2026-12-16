@@ -8,8 +8,8 @@ package a2a
 // with the conversation's spawn ID (extension.WithOwner, in record), a
 // tool that lists its work carries the mark (extension.Moving.Owner),
 // and the session leaves marked work out of the main agent's note. A
-// task sub-agent's run is not marked, so what it starts stays the main
-// conversation's, as before.
+// fork's run is not marked, so what it starts stays the main
+// conversation's.
 
 import (
 	"cmp"

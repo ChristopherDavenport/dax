@@ -232,7 +232,7 @@ func TestAProposingPassAsksAtTheNextPrompt(t *testing.T) {
 		t.Errorf("the pass under the grant did not write: %v\n%s", err, logs.all())
 	}
 	// The grant was the pass's: the main agent's memory_save still asks.
-	main.next("memory_save", `{"scope":"user","name":"tabs","content":"Tabs, not spaces."}`)
+	main.next([][2]string{{"memory_save", `{"scope":"user","name":"tabs","content":"Tabs, not spaces."}`}})
 	var permitted []string
 	rules.Permit = func(c *openresponses.FunctionCall, _ string) PermitAnswer {
 		permitted = append(permitted, c.Name)

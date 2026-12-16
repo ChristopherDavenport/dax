@@ -716,6 +716,9 @@ type Session struct {
 	// that the work reaches (nestedmd.go), main agent and sub-agents
 	// alike; nil with AGENTS.md off.
 	nestedMD func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error)
+	// retiredNames are the names the extensions declare removed
+	// (extension.Extension.Retired), read through retired.
+	retiredNames map[string]bool
 	// callerMD is the AGENTS.md part without the person's own files, as
 	// an A2A caller's requests carry it (caller.go).
 	callerMD callerMD
@@ -1093,6 +1096,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if err != nil {
 		return nil, err
 	}
+	s.retiredNames = a.retired
 	s.set = a.set
 	s.grantRules = a.grantRules
 	s.personOnly = a.personOnly
@@ -1381,7 +1385,11 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		hooks := append([]agentpolicy.Option{
 			agentpolicy.WithAliases(a.aliases),
-			agentpolicy.WithHooks(s.peerFloor, s.personOnlyRefusal, s.dontAskRefusal),
+			// retiredRefusal is here, not ahead of the engine, so that the
+			// batch hold reads a sibling of a removed tool as refused and
+			// holds no call for a question nobody is asked; a child's
+			// calls pass it too (childPolicy's Would).
+			agentpolicy.WithHooks(s.retiredRefusal, s.peerFloor, s.personOnlyRefusal, s.dontAskRefusal),
 			agentpolicy.WithHooks(decide...),
 			agentpolicy.WithAnsweringHooks(notForCallers(answer)...),
 		}, confine...)
@@ -1394,6 +1402,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		// refused what is the person's own; the extensions' policy
 		// hooks still refuse or ask (Decide), with nothing to answer.
 		kopts = append(kopts, agentkit.WithBeforeToolCall(s.personOnlyRefusal))
+		// A Decide hook's question is not asked of a removed tool's call.
+		kopts = append(kopts, agentkit.WithBeforeToolCall(s.retiredRefusal))
 		for _, h := range decide {
 			kopts = append(kopts, agentkit.WithBeforeToolCall(h))
 		}
@@ -1989,9 +1999,8 @@ func held(p agentturn.PendingCall) bool {
 // sends no signature the new model refuses; the recorder writes those
 // requests' responses unhashed.
 //
-// The sub-agents follow it from their next call: a task with model
-// main runs it, and so does every sub-agent when no sub-agent model is
-// configured. The context follows it too (window.go): the new model's
+// The side units that run the main model, forks, follow it from their
+// next call. The context follows it too (window.go): the new model's
 // window, from Options.WindowOf, and a compaction budget sized from the
 // window, recorded when they change; the next fold's summary is asked
 // of the new model.
@@ -2229,8 +2238,8 @@ func (s *Session) MemoryDir() string { return s.opts.MemoryDir }
 func (s *Session) Dir() string { return s.opts.Dir }
 
 // SetThink turns reasoning on or off for later runs, fitted to the
-// model in force, and keeps the setting for a later SetModel. The
-// sub-agents follow it from their next call.
+// model in force, and keeps the setting for a later SetModel. Forks
+// follow it from their next call, and peers created from now on.
 func (s *Session) SetThink(on bool) error {
 	s.switching.Lock()
 	defer s.switching.Unlock()
@@ -3078,7 +3087,7 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 				}
 			}
 			// The deferral stands, and tools/agent's WithAskParent puts
-			// it to the task call's elicitor with agentturn.Ask: the
+			// it to the fork call's elicitor with agentturn.Ask: the
 			// question the fronts show is this reason (elicit), and
 			// with nobody to ask the sub-agent ends input-required.
 			// A decline is told in dax's words, as a person's refusal

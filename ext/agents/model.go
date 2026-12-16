@@ -9,48 +9,33 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ChristopherDavenport/agentpolicy"
-	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
-// A sub-agent call names its model: an entry of the user's catalogue
-// (Options.Models) by its name, or a model id as the provider spells
-// it, for work that wants another model, a review pass say. A call
-// naming none gets the sub-agent default: the catalogue's Default
-// entry, or with no catalogue the configured sub-agent model
-// (Options.Model, or the session's /model subagent). The entries, and
-// the sub-agent model, are what the user chose and priced; any other
-// id is the model's own choice of where the user's money goes, so the
-// call claims it (ModelCall) and dax-agents' rules ask; a user's rule
-// allows a model by name, task_model(<id>). There are no roles: main
-// and subagent are refused, naming the entries, since the primary's
-// model runs a side unit only when the user lists it.
+// A side unit's call names its model (dax-a2a's peer_create): an entry
+// of the user's catalogue (Options.Models) by its name, or a model id as
+// the provider spells it, for work that wants another model, a review
+// pass say. A call naming none gets the sub-agent default: the
+// catalogue's Default entry, or with no catalogue the configured
+// sub-agent model (Options.Model, or the session's /model subagent).
+// The entries, and the sub-agent model, are what the user chose and
+// priced; any other id is the model's own choice of where the user's
+// money goes, so the call claims it to the policy (dax-a2a's
+// peer_model). There are no roles: main and subagent are refused, naming
+// the entries, since the primary's model runs a side unit only when the
+// user lists it.
 
-// ModelCall is the call a task call naming a model other
-// than the session's two is decided as, beside the call itself: its
-// one argument is model, the id, which a rule's specifier matches as a
-// glob (task_model(claude-opus-*)). It is a name dax-agents owns, not a
-// tool the model is offered.
-const ModelCall = "task_model"
-
-// roles are the names a sub-agent call once took for the session's two
+// roles are the names a call once took for the session's two
 // models, refused now with the entries named.
 var roles = []string{"main", "subagent"}
 
-// modelField is the argument both tools name the model in.
+// modelField is the argument a call names the model in.
 const modelField = "model"
 
-// modelMatchers are how a rule's specifier matches a ModelCall: a glob
-// over the id.
-func modelMatchers() map[string]agentpolicy.ToolMatcher {
-	return map[string]agentpolicy.ToolMatcher{ModelCall: {Match: agentpolicy.GlobMatcher(modelField)}}
-}
-
-// modelDesc is the description of task's model argument: the
+// modelDesc is the description of a created peer's model argument: the
 // catalogue's entries, sorted by name, each "name (provider): use" with
 // the default marked, or with no catalogue the sub-agent model as the
 // default, then any other id. It is fixed when the session is
@@ -59,7 +44,7 @@ func modelMatchers() map[string]agentpolicy.ToolMatcher {
 func (o Options) modelDesc(env extension.Env) string {
 	var b strings.Builder
 	if len(o.Models) > 0 {
-		b.WriteString("The model the sub-agent runs, by the name of one of these entries: ")
+		b.WriteString("The model the peer runs, by the name of one of these entries: ")
 		for i, e := range o.sorted() {
 			if i > 0 {
 				b.WriteString("; ")
@@ -75,20 +60,19 @@ func (o Options) modelDesc(env extension.Env) string {
 		}
 		b.WriteString(". ")
 	} else if sub := o.fallback(env); sub != "" {
-		b.WriteString("The model the sub-agent runs: " + sub + " (default), the sub-agent model. ")
+		b.WriteString("The model the peer runs: " + sub + " (default), the sub-agent model. ")
 	}
 	b.WriteString("Or a model id as the provider spells it, which asks the user first")
 	return b.String()
 }
 
-// ModelDescription is the description of a side unit's model argument,
-// task's and a created peer's alike (dax-a2a's peer_create), so the two
-// read the same.
+// ModelDescription is the description of a created peer's model
+// argument (dax-a2a's peer_create), which lists the session's entries.
 func (o Options) ModelDescription(env extension.Env) string { return o.modelDesc(env) }
 
 // SubagentDefault is the sub-agent default as the session has it at
-// assembly; "" when there is none, and so no side units: task is not
-// offered, nor dax-a2a's peer_create.
+// assembly; "" when there is none, and so no peer is created: dax-a2a's
+// peer_create is not offered.
 func (o Options) SubagentDefault(env extension.Env) string { return o.fallback(env) }
 
 // sorted are the catalogue's entries by name.
@@ -111,7 +95,7 @@ func (o Options) entry(name string) (ModelEntry, bool) {
 // fallback is the sub-agent default as the session has it at assembly:
 // the catalogue's Default entry's name, else the session's sub-agent
 // model (/model subagent, a record's), else Options.Model; "" for none,
-// when task is not offered.
+// when no peer is created.
 func (o Options) fallback(env extension.Env) string {
 	for _, e := range o.Models {
 		if e.Default {
@@ -237,33 +221,4 @@ func (o Options) onEntry(ctx context.Context, env extension.Env, cfg agentturn.C
 		cfg.Reasoning = env.Fit(ctx, e.Model, r)
 	}
 	return cfg
-}
-
-// facts is the claim of a task call: the call itself and,
-// when it names a model that is not one of the session's two, a
-// ModelCall of that id, which is what the policy is asked about. The
-// call is decided before the child starts, in the main agent's run, so
-// a background call's question reaches the person as a foreground
-// one's does.
-func (o Options) facts(env extension.Env) func(context.Context, json.RawMessage) (agenttool.Facts, error) {
-	return func(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
-		if err := contextGone(args); err != nil {
-			return agenttool.Facts{}, err
-		}
-		id, err := modelOf(args)
-		if err != nil {
-			return agenttool.Facts{}, err
-		}
-		if o.configured(env, id) {
-			return agenttool.Facts{}, nil
-		}
-		margs, err := json.Marshal(map[string]string{modelField: id})
-		if err != nil {
-			return agenttool.Facts{}, err
-		}
-		return agenttool.Facts{Calls: []agenttool.FactCall{
-			{Args: args},
-			{Tool: ModelCall, Args: margs, Text: "run a sub-agent on model " + id},
-		}}, nil
-	}
 }

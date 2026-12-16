@@ -315,7 +315,7 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 				fmt.Println()
 				// Nobody is left to answer, which is not a no: a tool's
 				// own question is cancelled, and a sub-agent's call
-				// stays deferred, so its task call fails input-required
+				// stays deferred, so the call that started it fails input-required
 				// (agentturn RFC 0001 Composition).
 				return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}
 			}

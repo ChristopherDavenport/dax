@@ -18,12 +18,12 @@ var samplingKeys = []string{"temperature", "top_p", "top_k", "anthropic.temperat
 // No request dax builds carries a sampling parameter (#212): the
 // anthropic adapter refuses temperature, top_p and top_k at any value,
 // since API version 2026-10-21 does, so one would fail every Claude
-// call. The session's own turns, a task sub-agent's and a fold's
+// call. The session's own turns, a peer's and a fold's
 // summary all go out without them, and the config has no field for one.
 func TestNoRequestCarriesSampling(t *testing.T) {
 	ctx := context.Background()
 	w := &wire{next: &taskModels{
-		parent: scripted{calls: [][2]string{{"task", `{"input":"write hello.txt saying hi"}`}}},
+		parent: scripted{calls: askPeer("write hello.txt saying hi")},
 		child:  scripted{calls: [][2]string{{"write", `{"path":"hello.txt","content":"hi\n"}`}}},
 	}}
 	o := withAgents(options(t, w), "")

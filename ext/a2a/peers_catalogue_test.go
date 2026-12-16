@@ -1,8 +1,8 @@
 package a2a_test
 
 // Created peers under the model catalogue: peer_create offered only with
-// a sub-agent default, its model argument as task's, an entry by its
-// name, a role refused, and a peer recorded on a role built again.
+// a sub-agent default, its model argument listing the entries, an entry
+// by its name, a role refused, and a peer recorded on a role built again.
 
 import (
 	"context"
@@ -95,10 +95,10 @@ func catalogueRun(t *testing.T, model openresponses.Streamer, sub agents.Options
 	return end
 }
 
-// With no sub-agent default there is no side unit to create, as there is
-// no task: peer_create is not offered, and peer_send and peers stay for
-// the configured peers. With one, peer_create's model argument says
-// what task's says, byte for byte.
+// With no sub-agent default there is no peer to create: peer_create is
+// not offered, and peer_send and peers stay for the configured peers.
+// With one, peer_create's model argument names the default, and with a
+// catalogue the entries.
 func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -109,9 +109,9 @@ func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
 		{name: "none", sub: agents.Options{}},
 		{name: "a catalogue with no default", sub: agents.Options{Models: []agents.ModelEntry{{Name: "deep", Model: "scripted", Use: "hard work"}}}},
 		{name: "a sub-agent model", sub: agents.Options{Model: "scripted"}, create: true,
-			desc: "The model the sub-agent runs: scripted (default), the sub-agent model. Or a model id as the provider spells it, which asks the user first"},
+			desc: "The model the peer runs: scripted (default), the sub-agent model. Or a model id as the provider spells it, which asks the user first"},
 		{name: "a catalogue", sub: catalogue, create: true,
-			desc: "The model the sub-agent runs, by the name of one of these entries: deep (p): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"},
+			desc: "The model the peer runs, by the name of one of these entries: deep (p): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,8 +135,8 @@ func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
 			if desc != tc.desc {
 				t.Errorf("%s's model description = %q, want %q", daxa2a.CreateTool, desc, tc.desc)
 			}
-			if task, ok := model.tools["task"]; ok && task != desc {
-				t.Errorf("task's model description = %q, peer_create's %q, want the same", task, desc)
+			if _, ok := model.tools["task"]; ok {
+				t.Error("task, which was removed, is offered")
 			}
 		})
 	}

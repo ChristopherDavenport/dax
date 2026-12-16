@@ -731,10 +731,10 @@ func TestASubagentsQuestionInAnA2AConversationNeedsAView(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &steps{
-				parent: [][2]string{{"task", `{"input":"write the file"}`}},
+				parent: askPeer("write the file"),
 				child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
 			}
-			s := startA2A(t, m, policy.Rules{Allow: []string{"task"}}, tc.escalate)
+			s := startA2A(t, m, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, tc.escalate)
 			v := &answeringView{}
 			if tc.view {
 				v.attach(t, s.rig.sess, agenttool.ActionAccept)
@@ -749,7 +749,7 @@ func TestASubagentsQuestionInAnA2AConversationNeedsAView(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(s.rig.dir, "NOTED")); (err == nil) != tc.view {
 				t.Errorf("NOTED written: %v, want %v", err == nil, tc.view)
 			}
-			if asked := v.questions(); tc.view && (len(asked) != 1 || !strings.Contains(asked[0], "the task sub-agent asks")) {
+			if asked := v.questions(); tc.view && (len(asked) != 1 || !strings.Contains(asked[0], "the worker sub-agent asks")) {
 				t.Errorf("the view was asked %q", asked)
 			}
 			if !tc.view {
@@ -766,8 +766,8 @@ func TestASubagentsQuestionInAnA2AConversationNeedsAView(t *testing.T) {
 					}
 				}
 				// Nobody could be asked: the sub-agent's call stays held,
-				// and its task call fails input-required (#163).
-				if got := strings.Join(got, "\n"); !strings.Contains(got, "hold by policy: the task sub-agent asks") || strings.Contains(got, "allow by") {
+				// and the call that sent it the work fails input-required (#163).
+				if got := strings.Join(got, "\n"); !strings.Contains(got, "hold by policy: the worker sub-agent asks") || strings.Contains(got, "allow by") {
 					t.Errorf("the conversation's decisions:\n%s\nwant the sub-agent's call held, unrun", got)
 				}
 			}

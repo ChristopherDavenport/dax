@@ -1,7 +1,7 @@
 // Package toolrender draws dax's tool calls in the terminal client: a
 // [toolview.Renderer] for each of dax-coding's read, write, edit, glob,
-// grep, ls and bash (Renderers), for dax-agents' task and explore
-// (SubAgents), and for dax-a2a's calls to remote agents (Peers). Each
+// grep, ls and bash (Renderers), for dax-agents' fork and for the task
+// and explore calls of older records (SubAgents), and for dax-a2a's calls to remote agents (Peers). Each
 // extension hands its own through
 // extension.Extension.Renderers, and a front gives the client the
 // extensions' together (extension.Renderers) through
@@ -53,13 +53,14 @@ func Renderers(dir string) toolview.Renderers {
 	}
 }
 
-// SubAgents are the renderers of dax-agents' task, explore and fork
-// calls: the brief, and the start of the report, or for a background
-// start the id it runs under. explore, a sub-agent until v0.0.69, is
-// drawn for the records that hold its calls. A renderer requires of the schema only
-// the properties every version of its tool has had, input and model:
-// task's context, which it took until v0.0.68, and its tools, which it
-// takes since v0.0.69, are drawn where a call gives them.
+// SubAgents are the renderers of dax-agents' fork calls, and of task and
+// explore, which were sub-agents it offered until v0.0.80 and v0.0.69
+// and are drawn for the records that hold their calls: the brief, and
+// the start of the report, or for a background start the id it ran
+// under. A renderer requires of the schema only the properties every
+// version of its tool had, input and model: task's context, which it
+// took until v0.0.68, and its tools, which it took from v0.0.69, are
+// drawn where a call gave them.
 func SubAgents() toolview.Renderers {
 	return toolview.Renderers{
 		"task":    agentRenderer{props: []string{"input", "model"}},

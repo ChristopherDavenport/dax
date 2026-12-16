@@ -14,12 +14,12 @@ import (
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 )
 
-// guideLine begins dax-a2a's guide to the peers in the main agent's
-// prompt.
-const guideLine = "Peers are agents you hold a conversation with"
+// guideLine is a line of dax-a2a's guide to the peers in the main
+// agent's prompt.
+const guideLine = "let peers do the reading"
 
-// A created peer given instructions has them as its own prompt, by
-// task's rule: the text, then the line that holds it to its own tools,
+// A created peer given instructions has them as its own prompt: the
+// text, then the line that holds it to its own tools,
 // and none of the sub-agent preamble or of the main agent's guides.
 // The guide to the peers is the main agent's.
 func TestACreatedPeersInstructionsAreItsOwnPrompt(t *testing.T) {

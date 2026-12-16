@@ -26,9 +26,9 @@ import (
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// bgModels is a scripted parent and sub-agent for the background tests.
+// bgModels is a scripted parent and fork for the background tests.
 // The parent calls parentCalls on a fresh prompt and answers "ok"
-// otherwise; a sub-agent, told apart by its instructions, waits for its
+// otherwise; a fork, told apart by its directive, waits for its
 // gate (or its context) and answers childAnswer, after the calls in
 // childCalls.
 type bgModels struct {
@@ -51,7 +51,7 @@ func (m *bgModels) CreateStream(ctx context.Context, req openresponses.Request, 
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
 	text := "ok"
 	var calls [][2]string
-	if strings.Contains(req.Instructions, "You are a sub-agent of dax") {
+	if isFork(req) {
 		m.mu.Lock()
 		m.childLive++
 		m.mu.Unlock()
@@ -173,8 +173,8 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func bgSession(t *testing.T, m *bgModels, pol *policy.Settings) (agent.Options, *agent.Session) {
 	t.Helper()
 	o := options(t, m, &agents.Options{Model: "flash"})
-	// The task tools list and cancel background sub-agents (dax-agents
-	// offers no tool of its own for them).
+	// The task tools list and cancel background forks (dax-agents offers
+	// no tool of its own for them).
 	o.Extensions = append(o.Extensions, tasks.New())
 	o.Policy = pol
 	s, err := agent.New(context.Background(), o)
@@ -216,7 +216,7 @@ func callOf(t *testing.T, s *agent.Session, name, args string) (string, error) {
 // A backgrounded child returns the call at once with an id, and its
 // answer reaches an idle session as a message that starts a run.
 func TestABackgroundChildsAnswerWakesAnIdleSession(t *testing.T) {
-	for _, name := range []string{"task"} {
+	for _, name := range []string{agents.ForkTool} {
 		t.Run(name, func(t *testing.T) {
 			m := &bgModels{
 				parentCalls: [][2]string{{name, `{"input":"find the flag","background":true}`}},
@@ -229,7 +229,7 @@ func TestABackgroundChildsAnswerWakesAnIdleSession(t *testing.T) {
 				t.Fatalf("run: %v, %v", end, err)
 			}
 			// The call returned while the child works, with its id.
-			if outs := outputs(s); len(outs) != 1 || !strings.Contains(outs[0], "The "+name+" sub-agent is running as task ") || !strings.Contains(outs[0], "do not poll it") || strings.Contains(outs[0], "background_agents") {
+			if outs := outputs(s); len(outs) != 1 || !strings.Contains(outs[0], "The "+name+" is running as task ") || !strings.Contains(outs[0], "do not poll it") || strings.Contains(outs[0], "background_agents") {
 				t.Fatalf("outputs = %q", outs)
 			}
 			if !idle(s) {
@@ -292,7 +292,7 @@ func TestABackgroundChildsAnswerWakesAnIdleSession(t *testing.T) {
 // one run, and the parent's next request holds the answer.
 func TestABackgroundChildThatEndsMidRunJoinsIt(t *testing.T) {
 	m := &bgModels{
-		parentCalls: [][2]string{{"task", `{"input":"find it","background":true}`}},
+		parentCalls: [][2]string{{"fork", `{"input":"find it","background":true}`}},
 		parentGate:  make(chan struct{}),
 		childAnswer: "found it in x.go",
 	}
@@ -327,7 +327,7 @@ func TestABackgroundChildThatEndsMidRunJoinsIt(t *testing.T) {
 func TestBackgroundChildrenAreCappedListedAndCancelled(t *testing.T) {
 	var calls [][2]string
 	for i := range 5 {
-		calls = append(calls, [2]string{"task", fmt.Sprintf(`{"input":"q%d","background":true}`, i)})
+		calls = append(calls, [2]string{"fork", fmt.Sprintf(`{"input":"q%d","background":true}`, i)})
 	}
 	// The calls go in one response, so they run at once.
 	m := &bgModels{parentCalls: calls, childGate: make(chan struct{}), childAnswer: "never"}
@@ -340,7 +340,7 @@ func TestBackgroundChildrenAreCappedListedAndCancelled(t *testing.T) {
 	var ids []string
 	for _, o := range outs {
 		switch {
-		case strings.Contains(o, "The task sub-agent is running as task "):
+		case strings.Contains(o, "The fork is running as task "):
 			started++
 			ids = append(ids, startedTask(t, o))
 		case strings.Contains(o, "the most there are; wait for one's answer, or stop one with task_cancel"):
@@ -359,7 +359,7 @@ func TestBackgroundChildrenAreCappedListedAndCancelled(t *testing.T) {
 	}
 	waitFor(t, "the cancelled child to end", func() bool {
 		l, _ := callOf(t, s, "tasks", `{}`)
-		return strings.Contains(l, "["+ids[0]+"] task") && strings.Contains(l, "cancelled") && strings.Count(l, "working for") == 3
+		return strings.Contains(l, "["+ids[0]+"] fork") && strings.Contains(l, "cancelled") && strings.Count(l, "working for") == 3
 	})
 	if _, err := callOf(t, s, "task_cancel", `{"id":"nope"}`); err == nil {
 		t.Error("cancelled a child that does not exist")
@@ -370,10 +370,10 @@ func TestBackgroundChildrenAreCappedListedAndCancelled(t *testing.T) {
 	// The place is free again. A call made outside the agent takes a
 	// task only where its context offers one (RFC 0002): without, it
 	// would run in the call.
-	tl, _ := s.Kit.LookupTool("task")
+	tl, _ := s.Kit.LookupTool(agents.ForkTool)
 	ctx := agenttool.ContextWithTasks(context.Background(), &agenttool.LocalTasks{})
 	res, err := tl.Execute(ctx, agenttool.Call{ID: "call_y", Args: json.RawMessage(`{"input":"again","background":true}`)})
-	if err != nil || !strings.Contains(res.Output.Text, "The task sub-agent is running as task "+res.Task.ID()) || res.Task == nil {
+	if err != nil || !strings.Contains(res.Output.Text, "The fork is running as task "+res.Task.ID()) || res.Task == nil {
 		t.Fatalf("a start after a cancel = %q, %v", res.Output.Text, err)
 	}
 	_ = res.Task.Cancel(ctx)
@@ -384,7 +384,7 @@ func TestBackgroundChildrenAreCappedListedAndCancelled(t *testing.T) {
 // them: none outlives the record it writes to.
 func TestClosingTheSessionEndsBackgroundChildren(t *testing.T) {
 	m := &bgModels{
-		parentCalls: [][2]string{{"task", `{"input":"slow","background":true}`}},
+		parentCalls: [][2]string{{"fork", `{"input":"slow","background":true}`}},
 		childGate:   make(chan struct{}),
 	}
 	_, s := bgSession(t, m, nil)
@@ -408,21 +408,21 @@ func TestClosingTheSessionEndsBackgroundChildren(t *testing.T) {
 	}
 }
 
-// What the model is offered is one task, with the background argument,
-// and no explore, which was a sub-agent of its own until v0.0.69; the
+// What the model is offered is one fork, with the background argument,
+// and no task or explore, the sub-agents of before; the
 // background tools under their own names are not offered. A foreground
 // call, with the argument false or without it, runs as it always did.
-func TestTheModelIsOfferedOneTaskWithABackgroundArgument(t *testing.T) {
-	m := &bgModels{parentCalls: [][2]string{{"task", `{"input":"q","background":false}`}}, childAnswer: "in line"}
+func TestTheModelIsOfferedOneForkWithABackgroundArgument(t *testing.T) {
+	m := &bgModels{parentCalls: [][2]string{{"fork", `{"input":"q","background":false}`}}, childAnswer: "in line"}
 	_, s := bgSession(t, m, nil)
 	names := toolNames(s)
-	if !slices.Contains(names, "task") {
-		t.Errorf("tools %v lack task", names)
+	if !slices.Contains(names, agents.ForkTool) {
+		t.Errorf("tools %v lack fork", names)
 	}
-	if slices.Contains(names, "explore") {
-		t.Errorf("tools %v offer explore, which was removed", names)
+	if slices.Contains(names, "explore") || slices.Contains(names, "task") {
+		t.Errorf("tools %v offer a sub-agent that was removed", names)
 	}
-	// The task tools list and cancel background sub-agents: dax-agents
+	// The task tools list and cancel background forks: dax-agents
 	// offers no second set of verbs.
 	for _, n := range names {
 		if n == "background_agents" {
@@ -434,7 +434,7 @@ func TestTheModelIsOfferedOneTaskWithABackgroundArgument(t *testing.T) {
 			t.Errorf("the model is offered %s", n)
 		}
 	}
-	for _, name := range []string{"task"} {
+	for _, name := range []string{agents.ForkTool} {
 		tl, ok := s.Kit.LookupTool(name)
 		if !ok {
 			t.Fatalf("no tool %s", name)
@@ -456,12 +456,12 @@ func TestTheModelIsOfferedOneTaskWithABackgroundArgument(t *testing.T) {
 	}
 }
 
-// A backgrounded task whose question nobody answers stops with the call
+// A backgrounded fork whose question nobody answers stops with the call
 // pending, and says so to the session as a failure that names the call,
 // never hanging.
 func TestABackgroundChildThatNeedsApprovalStopsAndSaysSo(t *testing.T) {
 	m := &bgModels{
-		parentCalls: [][2]string{{"task", `{"input":"write hello.txt","background":true}`}},
+		parentCalls: [][2]string{{"fork", `{"input":"write hello.txt","background":true}`}},
 		childCalls:  [][2]string{{"write", `{"path":"hello.txt","content":"hi\n"}`}},
 		childAnswer: "written",
 	}
@@ -493,13 +493,13 @@ func TestABackgroundChildThatNeedsApprovalStopsAndSaysSo(t *testing.T) {
 	}
 }
 
-// A backgrounded task asks as a foreground one does (RFC 0002,
+// A backgrounded fork asks as a foreground one does (RFC 0002,
 // Questions): a front that stays attached is asked about the child's
 // call after the parent's call returned, and its answer lets the call
 // run.
 func TestABackgroundChildAsksAnAttachedFront(t *testing.T) {
 	m := &bgModels{
-		parentCalls: [][2]string{{"task", `{"input":"write hello.txt","background":true}`}},
+		parentCalls: [][2]string{{"fork", `{"input":"write hello.txt","background":true}`}},
 		childCalls:  [][2]string{{"write", `{"path":"hello.txt","content":"hi\n"}`}},
 		childAnswer: "written",
 	}
@@ -595,7 +595,7 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &bgModels{
-				parentCalls: [][2]string{{"task", `{"input":"find it","background":true}`}},
+				parentCalls: [][2]string{{"fork", `{"input":"find it","background":true}`}},
 				childGate:   make(chan struct{}),
 				childAnswer: "the answer",
 			}
@@ -640,7 +640,7 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 // in four; this holds the line.
 func TestAnAbortsCancelledChildReachesTheNextRun(t *testing.T) {
 	m := &bgModels{
-		parentCalls: [][2]string{{"task", `{"input":"find it","background":true}`}},
+		parentCalls: [][2]string{{"fork", `{"input":"find it","background":true}`}},
 		childGate:   make(chan struct{}),
 		childAnswer: "the answer",
 		parentGate:  make(chan struct{}),

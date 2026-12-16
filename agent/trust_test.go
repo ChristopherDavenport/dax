@@ -283,7 +283,7 @@ func TestAMixedBashLineInAHostileRepositoryAsksAndDoesNotRunTheProgram(t *testin
 	}
 }
 
-// twoModels is a scripted parent and a scripted task child, known by
+// twoModels is a scripted parent and a scripted peer, known by
 // its instructions.
 type twoModels struct {
 	parent, child scripted
@@ -323,12 +323,12 @@ func outputs(s *Session) []string {
 // R4-2 of the fourth review: a sub-agent's child (explore's, then; a
 // task's now) read .env though the user's policy denied it, because the
 // policy was not applied to it.
-func TestTheTaskChildIsGovernedByTheParentsPolicy(t *testing.T) {
+func TestAPeerIsGovernedByTheParentsPolicy(t *testing.T) {
 	ctx := context.Background()
 	var lastModel *twoModels
 	run := func(t *testing.T, rules policy.Rules, childCalls [][2]string, approve func(c *openresponses.FunctionCall, reason string) bool) (o Options, s *Session, asked []string) {
 		model := &twoModels{
-			parent: scripted{calls: [][2]string{{"task", `{"input":"look around"}`}}},
+			parent: scripted{calls: askPeer("look around")},
 			child:  scripted{calls: childCalls},
 		}
 		lastModel = model
@@ -384,7 +384,7 @@ func TestTheTaskChildIsGovernedByTheParentsPolicy(t *testing.T) {
 	})
 	t.Run("a secret-path ask from the child reaches the user", func(t *testing.T) {
 		_, s, asked := run(t, policy.Rules{}, [][2]string{{"read", `{"path":".env"}`}}, func(*openresponses.FunctionCall, string) bool { return false })
-		if len(asked) != 1 || !strings.HasPrefix(asked[0], `read {"path":".env"}`) || !strings.Contains(asked[0], "task") {
+		if len(asked) != 1 || !strings.HasPrefix(asked[0], `read {"path":".env"}`) || !strings.Contains(asked[0], "the worker sub-agent asks") {
 			t.Fatalf("questions: %q", asked)
 		}
 		if leaked(s) {

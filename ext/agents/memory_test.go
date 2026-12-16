@@ -11,23 +11,22 @@ import (
 	"github.com/ChristopherDavenport/agentmemory/filestore"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
-// The sub-agents read the session's memory: the block as the kit renders
-// it for the main agent, recorded in the child's session as memory parts
+// The peers read the session's memory: the block as the kit renders it
+// for the main agent, recorded in the peer's session as memory parts
 // carrying their trust, and memory_search over the same scopes, by
-// default and when a task is given it beside the tools that look;
-// neither child is offered a memory writer (#158).
+// default and when a peer is given it beside the tools that look;
+// neither peer is offered a memory writer (#158).
 func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 	ctx := context.Background()
-	model := &childModels{parent: scripted{calls: [][2]string{
-		{"task", `{"input":"look up how we wrap errors","tools":["read","glob","grep","ls","bash","memory_search"]}`},
-		{"task", `{"input":"wrap the errors"}`},
-	}}}
+	calls := peerCalls("looker", "look up how we wrap errors", map[string]any{"tools": []string{"read", "glob", "grep", "ls", "bash", "memory_search"}})
+	model := &childModels{parent: scripted{calls: append(calls, peerCalls("worker", "wrap the errors", nil)...)}}
 	o := options(t, model, nil)
 	memDir := filepath.Join(o.UserDir, "memory")
 	store, err := filestore.Open(memDir)
@@ -38,7 +37,8 @@ func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 		Meta: map[string]string{agentmemory.MetaDescription: "how errors are wrapped"}}); err != nil {
 		t.Fatal(err)
 	}
-	o.Extensions = []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), memory.New(memDir)}
+	sub := agents.Options{Model: "echo"}
+	o.Extensions = []extension.Extension{coding.New(0), agents.New(sub), daxa2a.New(daxa2a.Options{Subagent: sub}), memory.New(memDir)}
 	s, err := agent.New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
@@ -52,18 +52,18 @@ func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 	}
 	model.mu.Lock()
 	defer model.mu.Unlock()
-	if len(model.looking) == 0 || len(model.task) == 0 {
-		t.Fatalf("the investigation asked %d times, the task %d", len(model.looking), len(model.task))
+	if len(model.looking) == 0 || len(model.working) == 0 {
+		t.Fatalf("the investigation asked %d times, the other peer %d", len(model.looking), len(model.working))
 	}
-	if got := requestTools(model.looking[0]); got != "read,glob,grep,ls,bash,memory_search" {
+	if got := requestTools(model.looking[0]); got != "read,glob,grep,ls,bash,memory_search,tasks,task_output,task_cancel" {
 		t.Errorf("the investigation's tools %s", got)
 	}
-	for name, req := range map[string]string{"the investigation": model.looking[0].Instructions, "task": model.task[0].Instructions} {
+	for name, req := range map[string]string{"the investigation": model.looking[0].Instructions, "the other peer": model.working[0].Instructions} {
 		if !strings.Contains(req, "Wrap errors with %w") {
 			t.Errorf("%s was not shown the memory saved before it started:\n%s", name, req)
 		}
 	}
-	for name, tools := range map[string]string{"the investigation": requestTools(model.looking[0]), "task": requestTools(model.task[0])} {
+	for name, tools := range map[string]string{"the investigation": requestTools(model.looking[0]), "the other peer": requestTools(model.working[0])} {
 		if !strings.Contains(","+tools+",", ",memory_search,") {
 			t.Errorf("%s's tools %s lack memory_search", name, tools)
 		}
@@ -103,6 +103,6 @@ func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 		}
 	}
 	if children != 2 {
-		t.Errorf("%d child sessions, want the investigation's and the task's", children)
+		t.Errorf("%d child sessions, want the investigation's and the other peer's", children)
 	}
 }

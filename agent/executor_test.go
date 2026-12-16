@@ -112,7 +112,7 @@ func TestTheSessionRunsTheExtensionsToolsThroughItsExecutor(t *testing.T) {
 	x := &elsewhere{ext: "acme"}
 	call := [2]string{"deploy", `{"target":"staging"}`}
 	model := &tooled{Streamer: &twoModels{
-		parent: scripted{calls: [][2]string{call, {"task", `{"input":"ship it too"}`}}},
+		parent: scripted{calls: append([][2]string{call}, askPeer("ship it too")...)},
 		child:  scripted{calls: [][2]string{call}},
 	}}
 	o := options(t, model)
@@ -130,6 +130,7 @@ func TestTheSessionRunsTheExtensionsToolsThroughItsExecutor(t *testing.T) {
 		},
 		agents.New(agents.Options{Model: o.Model}),
 	}
+	o = withPeerTools(o, o.Model)
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)

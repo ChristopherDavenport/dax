@@ -32,7 +32,7 @@ type wire struct {
 // forkMark opens a fork's directive (ext/agents).
 const forkMark = "You are now a fork of this conversation"
 
-// isChild reports whether req is a child's: a sub-agent's, known by its
+// isChild reports whether req is a child's: a peer's, known by its
 // preamble, or a fork's, whose instructions are the main agent's and
 // which is known by the directive among its messages.
 func isChild(req openresponses.Request) bool {
@@ -47,7 +47,7 @@ func isChild(req openresponses.Request) bool {
 	return false
 }
 
-// taskModels is a scripted parent and a scripted child, a task or a
+// taskModels is a scripted parent and a scripted child, a peer or a
 // fork (isChild), keeping the child's requests.
 type taskModels struct {
 	parent, child scripted
@@ -123,7 +123,7 @@ func recorded(t *testing.T, o Options, id string) []string {
 // What a session records as sent must be what was sent: every request
 // hash in the parent's and the child's sessions is the hash of a
 // request the model received, and every request the model received is
-// recorded. The effort fitting and the task's instructions both
+// recorded. The effort fitting and the child's instructions both
 // changed requests below the recorder, which dax sessions verify cannot see, since
 // it checks the record against itself.
 //
@@ -135,21 +135,22 @@ func recorded(t *testing.T, o Options, id string) []string {
 // 2).
 func TestTheRecordIsWhatWasSent(t *testing.T) {
 	for _, tc := range []struct {
-		name, tool, args string
+		name  string
+		calls [][2]string
 		// efforts is what each model must have been asked for: --think's
 		// low fitted to the main model (none only) and to the sub-agent
 		// model (none, high).
 		efforts map[string]openresponses.ReasoningEffort
 		fork    bool
 	}{
-		{"a task on the sub-agent model", "task", `{"input":"write hello.txt saying hi"}`, map[string]openresponses.ReasoningEffort{"pro": "none", "flash": "high"}, false},
-		{"a task naming the sub-agent model", "task", `{"input":"write hello.txt saying hi","model":"flash"}`, map[string]openresponses.ReasoningEffort{"pro": "none", "flash": "high"}, false},
-		{"a fork", "fork", `{"input":"write hello.txt saying hi"}`, map[string]openresponses.ReasoningEffort{"pro": "none"}, true},
+		{"a peer on the sub-agent model", askPeer("write hello.txt saying hi"), map[string]openresponses.ReasoningEffort{"pro": "none", "flash": "high"}, false},
+		{"a peer naming the sub-agent model", askPeer("write hello.txt saying hi", map[string]any{"model": "flash"}), map[string]openresponses.ReasoningEffort{"pro": "none", "flash": "high"}, false},
+		{"a fork", [][2]string{{"fork", `{"input":"write hello.txt saying hi"}`}}, map[string]openresponses.ReasoningEffort{"pro": "none"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			w := &wire{next: &taskModels{
-				parent: scripted{calls: [][2]string{{tc.tool, tc.args}}},
+				parent: scripted{calls: tc.calls},
 				child:  scripted{calls: [][2]string{{"write", `{"path":"hello.txt","content":"hi\n"}`}}},
 			}}
 			o := options(t, nil)
@@ -185,7 +186,7 @@ func TestTheRecordIsWhatWasSent(t *testing.T) {
 				}
 			}
 			if children != 1 {
-				t.Fatalf("%d child sessions, want the %s's", children, tc.tool)
+				t.Fatalf("%d child sessions, want one", children)
 			}
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -212,8 +213,8 @@ func TestTheRecordIsWhatWasSent(t *testing.T) {
 			}
 			// The child's first request: a fork opens with the main
 			// agent's conversation, as it stood before the response that
-			// made the call, then its directive and the work; a task with
-			// the brief alone.
+			// made the call, then its directive and the work; a peer with
+			// the message alone.
 			var first, main *openresponses.Request
 			for i := range w.reqs {
 				switch {
@@ -425,9 +426,9 @@ func (m *switchable) CreateStream(ctx context.Context, req openresponses.Request
 	return parent.CreateStream(ctx, req, sink)
 }
 
-func (m *switchable) next(name, args string) {
+func (m *switchable) next(calls [][2]string) {
 	m.mu.Lock()
-	m.parent = scripted{calls: [][2]string{{name, args}}}
+	m.parent = scripted{calls: calls}
 	m.child = nil
 	m.mu.Unlock()
 }
@@ -438,10 +439,11 @@ func (m *switchable) last() openresponses.Request {
 	return m.child[0]
 }
 
-// /think and /model reach the sub-agents from their next call: the
-// effort each asks for, the model a task with model main runs, and,
-// with no sub-agent model configured, the model every sub-agent runs.
-func TestSubagentsFollowThinkAndModel(t *testing.T) {
+// /think and /model reach the peers created after them: the effort each
+// asks for, and the model, which a peer naming none takes from the
+// sub-agent default and /model does not move. A peer that exists keeps
+// the model and effort it was created with.
+func TestPeersCreatedLaterFollowThinkAndModel(t *testing.T) {
 	ctx := context.Background()
 	m := &switchable{}
 	o := options(t, nil)
@@ -454,16 +456,27 @@ func TestSubagentsFollowThinkAndModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	run := func(tool, args string) openresponses.Request {
+	run := func(calls [][2]string) openresponses.Request {
 		t.Helper()
-		m.next(tool, args)
+		m.next(calls)
 		if _, err := promptOn(ctx, s, "go", nil); err != nil {
 			t.Fatal(err)
 		}
 		return m.last()
 	}
-	if r := run("task", `{"input":"x"}`); r.Model != "pro" || r.Reasoning.Effort != "low" {
-		t.Errorf("before: task asked %s at %q, want pro at low", r.Model, r.Reasoning.Effort)
+	// peer creates a peer called name, on model when it is not empty, and
+	// sends it x.
+	peer := func(name, model string) [][2]string {
+		more := map[string]any{"name": name}
+		if model != "" {
+			more["model"] = model
+		}
+		calls := askPeer("x", more)
+		calls[1][1] = `{"peer":"` + name + `","input":"x"}`
+		return calls
+	}
+	if r := run(peer("first", "")); r.Model != "pro" || r.Reasoning.Effort != "low" {
+		t.Errorf("before: the peer asked %s at %q, want pro at low", r.Model, r.Reasoning.Effort)
 	}
 	if err := s.SetThink(false); err != nil {
 		t.Fatal(err)
@@ -473,13 +486,18 @@ func TestSubagentsFollowThinkAndModel(t *testing.T) {
 	}
 	// The sub-agent default names its model, which /model does not move:
 	// the primary's model runs a side unit only when the user names it.
-	for _, c := range []struct{ tool, args, want string }{
-		{"task", `{"input":"x","model":"other"}`, "other"},
-		{"task", `{"input":"x"}`, "pro"},
+	for _, c := range []struct{ name, model, want string }{
+		{"named", "other", "other"},
+		{"unnamed", "", "pro"},
 	} {
-		if r := run(c.tool, c.args); r.Model != c.want || r.Reasoning.Effort != "none" {
-			t.Errorf("after /think off and /model other: %s %s asked %s at %q, want %s at none", c.tool, c.args, r.Model, r.Reasoning.Effort, c.want)
+		if r := run(peer(c.name, c.model)); r.Model != c.want || r.Reasoning.Effort != "none" {
+			t.Errorf("after /think off and /model other: a new peer, model %q, asked %s at %q, want %s at none", c.model, r.Model, r.Reasoning.Effort, c.want)
 		}
+	}
+	// The peer made before them: create refuses the name, and the send
+	// reaches the peer as it was made.
+	if r := run(peer("first", "")); r.Model != "pro" || r.Reasoning.Effort != "low" {
+		t.Errorf("after /think off: the existing peer asked %s at %q, want pro at low, as it was created", r.Model, r.Reasoning.Effort)
 	}
 	// The main agent's own setting holds too.
 	if r := s.ag.Config().Reasoning; r.Effort != "none" {

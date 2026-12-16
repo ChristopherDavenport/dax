@@ -19,16 +19,13 @@ import (
 // The human plane is agentturn's control contract: a controller that
 // holds nothing but it, in a goroutine of its own and with no front
 // attached, drives a session end to end. It answers by rule the
-// permission a run stops on and the question a sub-agent's call asks
+// permission a run stops on and the question a peer's call asks
 // while it runs, and the work both were about is done.
 func TestAControllerHoldingOnlyTheControlDrivesASession(t *testing.T) {
 	ctx := context.Background()
 	model := &twoModels{
-		parent: scripted{calls: [][2]string{
-			{"bash", `{"command":"touch by-parent"}`},
-			{"task", `{"input":"look around"}`},
-		}},
-		child: scripted{calls: [][2]string{{"bash", `{"command":"touch by-child"}`}}},
+		parent: scripted{calls: append([][2]string{{"bash", `{"command":"touch by-parent"}`}}, askPeer("look around")...)},
+		child:  scripted{calls: [][2]string{{"bash", `{"command":"touch by-child"}`}}},
 	}
 	o := withAgents(options(t, model), "")
 	o.Policy = &policy.Settings{Builtin: true, Fallback: "ask"}
@@ -91,7 +88,7 @@ func TestAControllerHoldingOnlyTheControlDrivesASession(t *testing.T) {
 		t.Errorf("permitted %q, want the parent's bash call", permitted)
 	}
 	if len(replied) != 1 || !strings.Contains(replied[0], "by-child") {
-		t.Errorf("replied to %q, want the task child's bash call", replied)
+		t.Errorf("replied to %q, want the peer's bash call", replied)
 	}
 	for _, name := range []string{"by-parent", "by-child"} {
 		if _, err := os.Stat(filepath.Join(o.Dir, name)); err != nil {

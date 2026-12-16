@@ -2,8 +2,8 @@ package dax
 
 // An A2A caller's conversation may create peers and converse with them
 // over a set of its own, and what a caller's peer reads and may do is a
-// caller's, as a sub-agent's of its task is: the same checks that
-// serve_a2a_person_test.go and serve_a2a_mode_test.go make of task.
+// caller's: the checks that serve_a2a_person_test.go and
+// serve_a2a_mode_test.go make, over more of what a peer can do.
 
 import (
 	"context"
@@ -28,14 +28,8 @@ import (
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
-	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/policy"
 )
-
-// withPeers gives the rig dax-a2a's created peers.
-func withPeers(o *agent.Options) {
-	o.Extensions = append(o.Extensions, daxa2a.New(daxa2a.Options{Subagent: agents.Options{Model: "echo"}}))
-}
 
 // peerRules allow the peer tools.
 var peerRules = policy.Rules{Allow: []string{"peer_create", "peer_send", "peers"}}
@@ -59,7 +53,7 @@ func TestAnA2ACallersPeerCannotUseThePersonsMemoryOrSkills(t *testing.T) {
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			m := &steps{parent: viaPeer(), child: [][2]string{{tc.tool, tc.args}}}
-			rig := startRig(t, m, peerRules, func(o *agent.Options) { withThePersonsOwn(t)(o); withPeers(o) }, nil, false)
+			rig := startRig(t, m, peerRules, withThePersonsOwn(t), nil, false)
 			s := serveA2A(t, rig, false, t.TempDir())
 			v := &answeringView{}
 			v.attach(t, s.rig.sess, agenttool.ActionAccept)
@@ -88,7 +82,6 @@ func TestAnA2ACallersPeersRequestsCarryNoMemoryAndNotThePersonsAgentsMD(t *testi
 	m := &instructionsSeen{steps: &steps{parent: viaPeer()}}
 	rig := startRig(t, m.steps, peerRules, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
-		withPeers(o)
 		o.Streamer = m
 		o.AgentsMD = true
 		g := filepath.Join(t.TempDir(), "rules.md")
@@ -168,7 +161,7 @@ func TestAnA2ACallersPeersRequestsCarryNoMemoryAndNotThePersonsAgentsMD(t *testi
 
 func TestAnA2ACallersPeerIsNotOfferedThePersonsToolsAndIsNotGivenThePeerTools(t *testing.T) {
 	m := &toolsSeen{steps: &steps{parent: viaPeer()}}
-	rig := startRig(t, m.steps, peerRules, func(o *agent.Options) { withThePersonsOwn(t)(o); withPeers(o); o.Streamer = m }, nil, false)
+	rig := startRig(t, m.steps, peerRules, func(o *agent.Options) { withThePersonsOwn(t)(o); o.Streamer = m }, nil, false)
 	s := serveA2A(t, rig, false, t.TempDir())
 	if _, err := send(t, s.client(aliceToken), say("c1", "look around")); err != nil {
 		t.Fatal(err)
@@ -195,7 +188,7 @@ func TestAnA2ACallersPeerIsNotOfferedThePersonsToolsAndIsNotGivenThePeerTools(t 
 	}
 	// Nor may a caller give them: its peer has the default tools or fewer.
 	m2 := &steps{parent: [][2]string{{"peer_create", `{"name":"deep","description":"d","tools":["peer_create","peer_send"]}`}}}
-	rig2 := startRig(t, m2, peerRules, func(o *agent.Options) { withPeers(o) }, nil, false)
+	rig2 := startRig(t, m2, peerRules, nil, nil, false)
 	s2 := serveA2A(t, rig2, false, t.TempDir())
 	if _, err := send(t, s2.client(aliceToken), say("c1", "go deeper")); err != nil {
 		t.Fatal(err)
@@ -232,7 +225,7 @@ func TestAnA2ACallersPeerIsNotUnderTheUsersMode(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				m := &steps{parent: viaPeer(), child: [][2]string{{"bash", `{"command":"touch PEER"}`}}}
-				rig := startRig(t, m, peerRules, withPeers, nil, false)
+				rig := startRig(t, m, peerRules, nil, nil, false)
 				if _, err := rig.sess.SetMode(t.Context(), tc.set); err != nil {
 					t.Fatal(err)
 				}
@@ -261,7 +254,7 @@ func TestAnA2ACallersPeerIsNotUnderTheUsersMode(t *testing.T) {
 
 func TestAnA2ACallersPeerCannotSearchThePersonsConversations(t *testing.T) {
 	m := &steps{parent: viaPeer(), child: [][2]string{{"conversation_search", `{"query":"zebra"}`}}}
-	rig := startRig(t, m, peerRules, withPeers, nil, false)
+	rig := startRig(t, m, peerRules, nil, nil, false)
 	if _, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("the launch code is zebra")); err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +277,7 @@ func TestAnA2ACallersPeerCannotSearchThePersonsConversations(t *testing.T) {
 // one scout.
 func TestAnA2ACallersPeersAreItsOwnAndNotThePersons(t *testing.T) {
 	m := &steps{parent: [][2]string{{"peers", `{}`}, {"peer_create", `{"name":"scout","description":"looks around"}`}, {"peers", `{}`}}}
-	rig := startRig(t, m, peerRules, withPeers, nil, false)
+	rig := startRig(t, m, peerRules, nil, nil, false)
 	person, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello"))
 	if err != nil {
 		t.Fatal(err)
@@ -413,7 +406,7 @@ func callerOutputs(s *a2aServed, contextID string) []string {
 func restarting(t *testing.T, m openresponses.Streamer) (s *a2aServed, restart func() *a2aServed) {
 	t.Helper()
 	dir := t.TempDir()
-	tweak := func(o *agent.Options) { withPeers(o); o.Streamer = m }
+	tweak := func(o *agent.Options) { o.Streamer = m }
 	rig := startRig(t, &steps{}, peerRules, tweak, nil, false)
 	s = serveA2A(t, rig, false, dir)
 	return s, func() *a2aServed {
@@ -504,7 +497,6 @@ func TestAnA2ACallersConversationCreatesAtMostSixteenPeers(t *testing.T) {
 		calls = append(calls, [2]string{"peer_create", fmt.Sprintf(`{"name":"p%d","description":"d"}`, i)})
 	}
 	rig := startRig(t, &steps{}, peerRules, func(o *agent.Options) {
-		withPeers(o)
 		o.Streamer = byMessage{calls: map[string][][2]string{"many": calls}}
 	}, nil, false)
 	s := serveA2A(t, rig, false, t.TempDir())
@@ -531,7 +523,7 @@ func TestAnA2ACallersCancelEndsItsPeersProcess(t *testing.T) {
 		peer: [][2]string{{"background", string(start)}},
 	}
 	rules := policy.Rules{Allow: append(slices.Clone(peerRules.Allow), "background", "bash", "write")}
-	rig := startRig(t, &steps{}, rules, func(o *agent.Options) { withPeers(o); o.Streamer = m }, nil, false)
+	rig := startRig(t, &steps{}, rules, func(o *agent.Options) { o.Streamer = m }, nil, false)
 	s := serveA2A(t, rig, false, t.TempDir())
 	alice := s.client(aliceToken)
 	res, err := alice.SendMessage(t.Context(), &a2a.MessageSendParams{Message: say("c1", "serve"), Config: &a2a.MessageSendConfig{Blocking: new(false)}})

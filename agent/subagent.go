@@ -27,9 +27,9 @@ func (s *Session) SubagentModel() string {
 	return s.live.sub
 }
 
-// SetSubagentModel changes the model the sub-agents run from their
-// next call, and records the change. Like SetModel it waits for a run
-// to end, so the sub-agents of one run are on one model; under a cost
+// SetSubagentModel changes the sub-agent model, which peers created
+// from now on run, and records the change. Like SetModel it waits for a
+// run to end, so the peers of one run are created on one model; under a cost
 // limit it refuses a model with no price, which the first call to
 // would stop the session on.
 func (s *Session) SetSubagentModel(name string) error {
@@ -62,7 +62,8 @@ func (s *Session) SetSubagentModel(name string) error {
 // sideUnits reports whether the session has a sub-agent default, and so
 // side units: with a catalogue, an entry marked default; without one, a
 // sub-agent model of its own (Options.SubagentModel, a record's). With
-// none, task is not offered and /model subagent has nothing to change.
+// none, peer_create is not offered and /model subagent has nothing to
+// change.
 func (s *Session) sideUnits() bool {
 	if len(s.opts.Models) > 0 {
 		for _, e := range s.opts.Models {
