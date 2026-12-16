@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## v0.0.80 - 2026-12-16
 
+- Dependencies: workspace-mcp v0.0.6 (package `command`, the `workspace-mcp` command as a library, and `connect.SSH`) and agentworkspace v0.0.17 with mcpworkspace and tunnel.
 - Dependencies: agentkit v0.0.31 (`WithDeferredMCP`, MCP servers started at their first use, which dax does not use yet).
 - Dependencies: agentturn v0.0.54 with front/a2a, tools/a2a and session: a served agent's running processes and tasks outlive a question it stops on (its agent is parked until the answer), an agent whose task is held answers again as each job ends and the caller gets that answer at once as an `agent.report` event, and a task found again after a restart gives the answer its artifacts hold.
 - Removed: the `task` tool. Side work is a created peer's: `peer_create`, then `peer_send` with the brief, both of which may be written in one response. It can come back if sessions show peers mostly created for one message and costing noticeably more turns or tokens than a task did. Sessions with `task` calls still open, resume and draw. The experimental `DAX_TASK_ENGINE` switch is gone with it, and `fork` is all `ext/agents` offers.
