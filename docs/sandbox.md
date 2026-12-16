@@ -50,6 +50,51 @@ colon.
   next git command may run them on your machine. `clone` does not have
   this. Read what a box changed before you run git.
 
+### What dax looks up on your machine
+
+In `rw` a program in the box can write `bin/docker` in the project, and
+your `PATH` may hold that folder (direnv's `PATH_add`, a virtual
+environment). So a session with a box, and `dax box status` and `down`
+before they run docker or git, take out of dax's own environment what
+would have your machine run something of the project's:
+
+- from `PATH`, the relative and empty entries, and those in the
+  project, by its name or with links followed. The entries kept are
+  given with their links followed, and one that is not there is
+  dropped;
+- `DOCKER_CONFIG`, when it leads into the project (docker runs plugins
+  from it);
+- each `LD_*` and `DYLD_*` variable that names the project.
+
+Everything dax starts after that has this environment: the key command,
+`claude`, docker and what docker starts by name (credential helpers, a
+context's `ssh`), git, your hooks and your host MCP servers. No other
+variable changes. One line at start says what was left out, when
+something was. It holds in either `box.mode`, since a persistent place
+found running keeps the mode it was made in. A session without a box,
+and `--workspace ssh://`, change nothing. The project is the directory
+dax started in, and for `dax box down` the place's too; `/` and a
+directory that holds your home are no project, as no box is made over
+them. If nothing is left of `PATH`, it stays empty, and docker is not
+found.
+
+A hook or an MCP server that found a program of the project's by name
+no longer does: name it by its path, knowing that a program in an `rw`
+box can change it. A PreToolUse hook whose program is not found refuses
+the call.
+
+This leaves open:
+
+- a program your hooks, MCP servers or `api_key_command` name by a path
+  into the project, and the project's code they run;
+- a link in a `PATH` folder that is kept which points into the project;
+- a relative or empty entry in a library path
+  (`LD_LIBRARY_PATH=/opt/lib:`), which names no folder but is the
+  working directory;
+- a `PATH` folder in another project that a box has written;
+- a later session without a box, or your own shell, which finds what
+  the box left there.
+
 ### How long the place lasts
 
 `box.lifetime` says: `session` (the default) makes the place at the

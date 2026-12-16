@@ -1144,7 +1144,14 @@ processes. Its image needs sh, git, bash and a glibc.
 has the box work on clones, its work coming back as branches; `rw` has
 it work on the project's own files. In `rw` a program in the box can
 change the hook files in `.husky`, and your next git command may run
-them. `box.lifetime` says whether the
+them. So that it cannot have this machine run a program of its own, a
+session with a box, and `dax box status` and `down`, leave the
+project's folders and the relative entries out of dax's own `PATH`,
+with `DOCKER_CONFIG` and the `LD_*` and `DYLD_*` variables that lead
+there, and say so in one line. Your hooks and host MCP servers get that
+`PATH` too
+([docs/sandbox.md](docs/sandbox.md#what-dax-looks-up-on-your-machine)
+says what stays open). `box.lifetime` says whether the
 place outlives the session: `session` (the default) returns it at the
 session's end, `persistent` keeps it, and `/return` and `/abandon` say
 which; they work from `dax attach` too and end the served session. The
