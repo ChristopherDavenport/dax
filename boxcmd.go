@@ -62,8 +62,8 @@ func defaultBoxDeps() boxDeps {
 }
 
 // newBoxCmd is `dax box`: status, ls and down, for this machine's places; up,
-// which is gone; and egress, which an older dax's place sidecar runs. What it
-// prints goes to the command's output.
+// serve, pull and proxy, which are gone; and egress, which an older dax's
+// place sidecar runs. What it prints goes to the command's output.
 func newBoxCmd(p program, d boxDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "box",
@@ -71,22 +71,33 @@ func newBoxCmd(p program, d boxDeps) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(newBoxStatusCmd(d), newBoxLsCmd(d), newBoxDownCmd(d), newBoxUpCmd(p), newBoxEgressCmd())
+	cmd.AddCommand(newBoxStatusCmd(d), newBoxLsCmd(d), newBoxDownCmd(d), newBoxEgressCmd())
+	cmd.AddCommand(newBoxGoneCmds(p)...)
 	return cmd
 }
 
-// newBoxUpCmd is dax box up, gone: it stays to say what to run instead.
-func newBoxUpCmd(p program) *cobra.Command {
-	return &cobra.Command{
-		Use:    "up",
-		Short:  "gone: run with --box",
-		Hidden: true,
-		// Its old flags get the same answer as none.
-		DisableFlagParsing: true,
-		RunE: func(*cobra.Command, []string) error {
-			return fmt.Errorf("%[1]s box up is gone: run `%[1]s --box` in the project, which makes the box's place and ends it with the session (box.lifetime persistent keeps one across sessions)", p.name)
-		},
+// newBoxGoneCmds are dax box up, and the box host's serve, pull and proxy,
+// all gone: each stays, hidden, to say what to run instead.
+func newBoxGoneCmds(p program) []*cobra.Command {
+	var cmds []*cobra.Command
+	for _, c := range []struct{ name, advice string }{
+		{"up", "up is gone: run `%[1]s --box` in the project, which makes the box's place and ends it with the session (box.lifetime persistent keeps one across sessions)"},
+		{"serve", "serve is gone with the box host: run `%[1]s --box` for a session's tools in a box; on another machine, log in and run it there, or use --workspace ssh://user@host/path, which runs the tools there without a box. Take a `%[1]s box serve` command out of executor.command and ~/.ssh/authorized_keys"},
+		{"pull", "pull is gone with the box host: run `%[1]s --box` in the project; with box.mode clone, the default, the work comes back as branches when the place is returned"},
+		{"proxy", "proxy is gone with the box host: it was the proxy of an older box's sidecar, and a `%[1]s --box` place starts its own. At the start of a box session %[1]s names an older box's containers and the command that removes them"},
+	} {
+		cmds = append(cmds, &cobra.Command{
+			Use:    c.name,
+			Short:  "gone: run with --box",
+			Hidden: true,
+			// Its old flags get the same answer as none.
+			DisableFlagParsing: true,
+			RunE: func(*cobra.Command, []string) error {
+				return fmt.Errorf("%[1]s box "+c.advice, p.name)
+			},
+		})
 	}
+	return cmds
 }
 
 // cell is s, another program's or a box's word, as one cell of a table.

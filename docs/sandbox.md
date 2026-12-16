@@ -301,7 +301,8 @@ dax box down --abandon ID
 These read no config. `down` asks which of `return` and `abandon` on a
 terminal when neither flag is given. A held place, one a running
 session uses, is left to that session's `/return` and `/abandon`.
-`dax box up` is gone: run `dax --box`.
+`dax box up` is gone: run `dax --box`. So are the box host's `serve`,
+`pull` and `proxy`; each says what to do instead.
 
 ### A persistent place made by another dax
 
