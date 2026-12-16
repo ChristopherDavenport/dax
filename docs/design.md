@@ -826,6 +826,19 @@ responses. A message to a conversation whose task is working is
 delivered into it (`tools/a2a`'s `Steer`, the served side's
 `WithDeliverWhileBusy`).
 
+A peer that answers again while its task is held reports it: `tools/a2a`
+emits `agent.report` on the inbox of the call that handed the task back,
+which agentturn keeps open for the task. dax-a2a words the event
+(`extension.Extension.FrameEvent`: the answer's text whole, under a
+header naming the peer and the task) and says that the rules it ships
+consent to it (`EventConsent`), so it wakes an idle agent. A created
+peer's configuration has `Events`, `FrameEvent` and a consent for the
+peer tools' calls, decided from the verdicts of its own calls
+(`Env.ChildConsent`), so a report from a peer of its wakes it too. An
+agent that stops to ask with work running is parked, with the work, until
+the answer (front/a2a, an hour at most); the session's close and `dax
+serve`'s end call `Executor.Close` before the record closes.
+
 A remote agent's question is put through the
 call's elicitor, the session's, as a question for text
 (`extension.TextQuestion`, dax's own marked form of one string field,

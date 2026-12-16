@@ -184,6 +184,7 @@ const guide = "Peers are agents you hold a conversation with; use one for an age
 	"- Create a peer and send it its first message in one response: " + CreateTool + ", then " + SendTool + " to its default conversation.\n" +
 	"- A peer given " + CreateTool + ", " + SendTool + " and " + ListTool + " in " + CreateTool + "'s tools creates and uses peers of its own; they are not in the default set, and only the main agent and a peer that holds them can hand them on. A peer's default tools are those of the creating conversation's: a peer that creates one hands on what it holds of them.\n" +
 	"- A message to a conversation that is still working is delivered into that work.\n" +
+	"- A peer whose work goes on after it answered reports as it goes: each further answer arrives by itself, so do not ask for it.\n" +
 	"- When a peer asks you a question, your next message to it is the answer.\n" +
 	"- Name the conversation when you keep several with one peer; left out, it is " + DefaultConversation + "."
 
