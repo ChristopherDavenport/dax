@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: `peer_create` and `peer_send` say what side work needs: the default tools, the looking tools for an investigation that should change nothing, that a peer sees only what it is sent, that several may work at once and that a report is reviewed before it is relied on; the peer guide says to create and send in one response.
 - Changed: `peers` lists the configured peers first, then the created ones that are working, then the other created ones most recently used first, at most 20, and says how many more there are; it takes an optional `name` to list one peer in full.
 - Changed: a session may create 256 peers, up from 16, and a resumed session builds a created peer when it is first sent to, not all at once when the session is read; `peers` lists the others as not built.
 - Added: `peer_create` and a `peer_send` to the new peer's default conversation may be written in one response and run in that order (`peer_create` names the call resource `peer:<name>:main`).

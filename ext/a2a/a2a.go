@@ -177,6 +177,7 @@ func loopback(host string) bool {
 // a sub-agent's and a created peer's prompt leave it out (dax-agents'
 // ownInstructions).
 const guide = "Peers are agents you hold a conversation with; use one for an agent you will come back to, such as a reviewer you send each revision to or a worker you redirect, and " + taskTool + " for work you can brief once and want one answer from.\n" +
+	"- Create a peer and send it its first message in one response: " + CreateTool + ", then " + SendTool + " to its default conversation.\n" +
 	"- A message to a conversation that is still working is delivered into that work.\n" +
 	"- When a peer asks you a question, your next message to it is the answer.\n" +
 	"- Name the conversation when you keep several with one peer; left out, it is " + DefaultConversation + "."

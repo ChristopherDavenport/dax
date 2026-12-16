@@ -105,9 +105,9 @@ type Definition struct {
 type createArgs struct {
 	Name         string   `json:"name" desc:"The peer's name, which peer_send names: lowercase letters, digits and hyphens, a letter first. Unique in this session"`
 	Description  string   `json:"description" desc:"What the peer is for, in one line of at most 200 bytes"`
-	Instructions string   `json:"instructions,omitempty" desc:"The peer's instructions, written by you: who it is and how it works. Given, they stand in place of the sub-agent preamble and prompt a task has; the project's AGENTS.md still follows them. Leave out and the peer has what a task has"`
-	Model        string   `json:"model,omitempty" desc:"As task's model: an entry's name, or a model id as the provider spells it, which asks the user first. Leave out for the sub-agent default"`
-	Tools        []string `json:"tools,omitempty" desc:"As task's tools: the tools the peer is given, by name. Leave out for a task's default set. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours"`
+	Instructions string   `json:"instructions,omitempty" desc:"The peer's instructions, written by you: who it is and how it works. Given, they stand in place of the default sub-agent preamble and prompt; the project's AGENTS.md still follows them. Leave out and the peer has the default"`
+	Model        string   `json:"model,omitempty" desc:"The model the peer runs: an entry's name, or a model id as the provider spells it, which asks the user first. Leave out for the sub-agent default"`
+	Tools        []string `json:"tools,omitempty" desc:"The tools the peer is given, by name, any of your own. Leave out for the default set, the coding tools. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours"`
 }
 
 type sendArgs struct {
@@ -249,8 +249,13 @@ func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
 	if c.sub.SubagentDefault(c.env) != "" {
 		out = append(out, agenttool.NewFunc(CreateTool,
 			"Establish a peer: an agent of its own that you converse with through "+SendTool+", which keeps each conversation between your messages. "+
-				"It runs nothing until you send it a message. A peer lasts for this session. "+
-				"A "+SendTool+" to its default conversation may follow in the same response: the two run in that order.",
+				"It runs nothing until you send it a message, and an idle one costs nothing. A peer lasts for this session. "+
+				"A "+SendTool+" to its default conversation may follow in the same response: the two run in that order. "+
+				"A peer carries out a piece of work in this project, a change or an investigation: it reads, writes and edits files and runs commands under the same policy, "+
+				"then reports what it did or found. It sees only what you send it, so brief it completely. "+
+				"Its tools, unless you name others in tools: "+strings.Join(toolNames(c.env.Tools()), ", ")+". "+
+				"For a question or an investigation that should change nothing, give it only the tools that look: tools: "+quotedNames(toolNames(c.env.ReadOnlyTools()))+". "+
+				"Several peers may work at once; give them separate files. Review what a peer reports before relying on it.",
 			// The model argument lists the session's entries, as task's
 			// does.
 			withModelDesc(createSchema, c.sub.ModelDescription(c.env)), c.create,
@@ -265,7 +270,8 @@ func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
 	return append(out,
 		agenttool.NewFunc(SendTool,
 			"Send a message to a peer and return its answer: a peer the user configured, or one you created with "+CreateTool+" ("+ListTool+" lists both). "+
-				"Messages of one conversation are seen in order by the peer; it sees nothing else of yours.",
+				"Messages of one conversation are seen in order by the peer; it sees nothing else of yours, so a message to a new conversation holds its whole brief. "+
+				"Review a peer's report before relying on it. Peers created for separate work run at once when you write their messages in one response.",
 			sendSchema, c.send,
 			// Two messages to one conversation in one response are
 			// delivered in the order the model wrote them: the executor
@@ -942,6 +948,24 @@ func text(s string) agenttool.Result {
 
 // peerTools are the tools dax-a2a offers.
 func peerTools() []string { return []string{CreateTool, SendTool, ListTool} }
+
+// toolNames are the names of ts.
+func toolNames(ts []agenttool.Tool) []string {
+	out := make([]string, len(ts))
+	for i, t := range ts {
+		out[i] = t.Name()
+	}
+	return out
+}
+
+// quotedNames is names as the JSON array a call's tools argument takes.
+func quotedNames(names []string) string {
+	b, err := json.Marshal(names)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
 
 // createResource names the state a peer_create call touches: the
 // default conversation of the peer it creates, which is what a
