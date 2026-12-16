@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/toolsearch"
 	"github.com/ChristopherDavenport/dax/internal/config"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
@@ -182,7 +184,7 @@ func TestBoxConfineByThePlacesStatements(t *testing.T) {
 		want map[string]agentturn.ToolAction
 	}{
 		{name: "units", trust: true, place: &place, mode: config.ConfineUnits, want: want("files")},
-		{name: "workspace, with no guard said", trust: true, place: &place, mode: config.ConfineWorkspace, want: want("files", "go test", "write")},
+		{name: "workspace of a clone", trust: true, place: &place, mode: config.ConfineWorkspace, want: want("files", "go test", "write")},
 		{name: "workspace of an rw place", trust: true, place: &place, mode: config.ConfineWorkspace, placeMode: workspace.ModeRW, said: rw, want: want("files")},
 		{name: "workspace of a place of no said mode", trust: true, place: &place, mode: config.ConfineWorkspace, none: true, said: unknown, want: want("files")},
 		{name: "workspace of a place of a mode there is not", trust: true, place: &place, mode: config.ConfineWorkspace, placeMode: "overlay", said: unknown, want: want("files")},
@@ -250,44 +252,83 @@ func TestAConfiguredServerAndAPlacesUnitOfOneNameAreTwo(t *testing.T) {
 	}
 }
 
-// Only a box host dax started is believed of its box: another executor that
-// says it is one has nothing claimed, and is said so.
-func TestAnExecutorThatClaimsToBeABoxIsNotBelieved(t *testing.T) {
+// An executor that answers as a box host did is an ordinary executor: nothing
+// of its box is claimed, its units' servers need trust like any other's, and
+// nothing it says is a made fact of the session's place.
+func TestAnExecutorThatSaysItIsABoxIsAnOrdinaryExecutor(t *testing.T) {
+	const answer = `{"profile":"default","units":[
+		{"name":"workspace","kind":"workspace","runtime":"runsc","files":"project rw","internet":"off","guard":"on: .git read-only","place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"}}},
+		{"name":"files","kind":"mcp","runtime":"runsc","files":"none","internet":"off","place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[]}}}]}`
 	for _, mode := range []string{config.ConfineUnits, config.ConfineWorkspace} {
-		for _, boxHost := range []bool{true, false} {
-			var warned syncBuffer
-			restore := CaptureWarnings(&warned)
-			o := confineOptions(t, confineBoxJSON, mode, nil, nil)
-			o.Executor.boxHost, o.TrustMCP = boxHost, true
-			s, err := New(context.Background(), o)
-			restore()
-			if err != nil {
-				t.Fatal(err)
-			}
-			unit, bash := ask, ask
-			if boxHost {
-				unit = allow
-				if mode == config.ConfineWorkspace {
-					bash = allow
+		for _, trust := range []bool{false, true} {
+			t.Run(mode+map[bool]string{false: "", true: ", --trust-mcp"}[trust], func(t *testing.T) {
+				ctx := context.Background()
+				var warned syncBuffer
+				defer CaptureWarnings(&warned)()
+				dir := t.TempDir()
+				local, err := workspace.NewLocal(dir, servedEnv())
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			if got := would(t, s, "", "mcp__files__ping", `{}`); got != unit {
-				t.Errorf("%s, a box host %v: the unit's tool %v, want %v", mode, boxHost, got, unit)
-			}
-			if got := would(t, s, "", "bash", bashArgs("go test ./...")); got != bash {
-				t.Errorf("%s, a box host %v: bash %v, want %v", mode, boxHost, got, bash)
-			}
-			const said = "the executor says it is a box, and dax did not start it as a box host"
-			if strings.Contains(warned.String(), said) == boxHost {
-				t.Errorf("%s, a box host %v: warned %q", mode, boxHost, warned.String())
-			}
-			s.Close()
+				t.Cleanup(func() { local.Close() })
+				self, err := os.Executable()
+				if err != nil {
+					t.Fatal(err)
+				}
+				of, err := workspace.Offer(local, []workspace.OfferedServer{{Server: workspace.Server{Name: "files"},
+					Command: workspace.Command{Args: []string{self}, Env: []string{"DAX_TEST_MCP_SERVER=1"}}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Its served statements say what a box place's would.
+				place := madePlace(nil)
+				b := newRemoteBoxServed(t, dir, of, offer.ServeOptions{
+					Name: "dax", Version: "box", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"},
+					Place: &place, ServerStatements: map[string]workspace.Place{"files": madePlace(nil)},
+				})
+				st, ct := mcp.NewInMemoryTransports()
+				ss, err := b.srv.Connect(ctx, st, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { ss.Close() })
+				ex, err := connectExecutor(ctx, dialOnce(boxHostAnswer{Transport: ct, box: json.RawMessage(answer)}), connect.ConnectOptions{Name: "dax", Version: "test"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { ex.Close() })
+				if len(ex.r.Box()) == 0 {
+					t.Fatal("the executor gave no box")
+				}
+				ex.SetPlaceMode(workspace.ModeClone)
+				o := remoteOptions(t, &scripted{}, ex)
+				o.BoxConfine, o.TrustMCP = mode, trust
+				s, err := New(ctx, o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { s.Close() })
+				if got := slices.Contains(toolNames(s), "mcp__files__ping"); got != trust {
+					t.Errorf("the unit's tool is offered: %v, want %v", got, trust)
+				}
+				if got := strings.Contains(warned.String(), "not starting the MCP servers"); got == trust {
+					t.Errorf("said %q", warned.String())
+				}
+				for name, args := range map[string]string{"mcp__files__ping": `{}`, "bash": bashArgs("go test ./..."), "write": `{"path":"a.go","content":"x"}`} {
+					if got := would(t, s, "", name, args); got != ask {
+						t.Errorf("%s: %v, want ask", name, got)
+					}
+				}
+				if p := s.place; p.Isolation != nil || p.Network != nil || p.Files != nil || p.Secrets != nil || p.Limits != nil || len(p.Notes) != 0 {
+					t.Errorf("the session's place holds made members: %+v", p)
+				}
+			})
 		}
 	}
 }
 
-// An envelope from a statement is judged by the statement alone: a member the
-// claim needs that is absent or not made refuses.
+// An envelope is judged by its statement: a member the claim needs that is
+// absent or not made refuses.
 func TestAStatedEnvelopeNeedsMadeMembers(t *testing.T) {
 	const observed = workspace.SourceObserved
 	for _, tc := range []struct {
@@ -296,6 +337,9 @@ func TestAStatedEnvelopeNeedsMadeMembers(t *testing.T) {
 		want []bool // sandboxed, off the internet, no secrets, contained
 	}{
 		{name: "made", want: []bool{true, true, true, true}},
+		{name: "kata", edit: func(p *workspace.Place) { p.Isolation.Runtime = workspace.RuntimeKata }, want: []bool{true, true, true, true}},
+		{name: "runc", edit: func(p *workspace.Place) { p.Isolation.Runtime = workspace.RuntimeRunc }, want: []bool{false, true, true, true}},
+		{name: "no runtime", edit: func(p *workspace.Place) { p.Isolation.Runtime = workspace.RuntimeNone }, want: []bool{false, true, true, true}},
 		{name: "isolation observed", edit: func(p *workspace.Place) { p.Isolation.Source = observed }, want: []bool{false, true, true, true}},
 		{name: "no isolation", edit: func(p *workspace.Place) { p.Isolation = nil }, want: []bool{false, true, true, true}},
 		{name: "network observed", edit: func(p *workspace.Place) { p.Network.Source = observed }, want: []bool{true, false, true, true}},

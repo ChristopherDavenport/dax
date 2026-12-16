@@ -420,3 +420,87 @@ func TestResumingInAnotherWorkspaceSaysWhere(t *testing.T) {
 		})
 	}
 }
+
+// A session an older dax recorded behind a box host still opens by its ID and
+// is listed, by the project's place and with every session: the box host's
+// header members are ignored, the address it was reached by among them.
+// Continued in the project's place it says nothing of where it was; continued
+// here, it says so.
+func TestASessionRecordedOnABoxHostStillOpens(t *testing.T) {
+	ctx := context.Background()
+	const ref = "dax-proj-1a2b3c4d"
+	root := filepath.Join(t.TempDir(), "sessions")
+	dir := t.TempDir()
+	marshal := func(v any) json.RawMessage {
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	st, err := openStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := st.Create(ctx, agentsession.Header{CWD: "/work", Extra: map[string]json.RawMessage{
+		headerWorkspace: marshal(recordedWorkspace{Kind: workspace.KindContainer, Ref: ref, Root: "/work"}),
+		headerExecutor:  marshal(executorMark{SHA256: executorCommandID([]string{"dax", "box", "serve", "--project", dir})}),
+		"dax:box": json.RawMessage(`{"profile":"default","units":[
+			{"name":"workspace","kind":"workspace","runtime":"runsc","files":"project rw","internet":"off","guard":"on: .git read-only"},
+			{"name":"files","kind":"mcp","runtime":"runsc","files":"none","internet":"off"}]}`),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := rec.Header().ID
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	listed := func() {
+		t.Helper()
+		for _, in := range []struct{ dir, ref string }{{dir, ref}, {"", ""}} {
+			got, err := ListWorkspaces(ctx, root, in.dir, in.ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(got, func(l Listed) bool { return l.Header.ID == id && l.Workspace.Ref == ref }) {
+				t.Errorf("ListWorkspaces(%q, %q) does not list the session: %+v", in.dir, in.ref, got)
+			}
+		}
+	}
+	listed()
+
+	serve := inMemoryServe()
+	serve.Descriptor.Ref = ref
+	ex := inMemoryExecutor(t, ExecutorOptions{Name: "dax", Version: "test", TrustPlace: true}, serve)
+	for _, tc := range []struct {
+		name  string
+		o     Options
+		moved bool
+	}{
+		{name: "in the project's place", o: offeredOptions(t, &scripted{}, ex)},
+		{name: "here", o: options(t, &scripted{}), moved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var warned syncBuffer
+			defer CaptureWarnings(&warned)()
+			tc.o.Root = root
+			s, err := Resume(ctx, tc.o, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if s.ID() != id {
+				t.Errorf("resumed %s, want %s", s.ID(), id)
+			}
+			if _, err := promptOn(ctx, s, "hi", nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(warned.String(), "session was recorded in"); got != tc.moved {
+				t.Errorf("warned %q", warned.String())
+			}
+		})
+	}
+	listed()
+}

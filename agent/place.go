@@ -2,16 +2,15 @@ package agent
 
 // This file is the place statement a session works in (RFC 0001 §13): the
 // statement the session's prompt states and its record's environment entry
-// keeps. It is computed once, when the session opens, from three parts:
-// the made part the box host says of the workspace's unit, what the
-// executor serves (its own observed and declared members), and, for this
-// machine's directory, what the directory is. A made part is the maker's
-// word and only a made statement may relax policy, so nothing here is read
-// from the workspace's own say beyond what the statement's rules allow.
+// keeps. It is computed once, when the session opens: the statement of the
+// box place dax serves in process, whole; over another executor, what it
+// serves of its own observed and declared members; and for this machine's
+// directory, what the directory is. A made part is the maker's word and only
+// a made statement may relax policy, so nothing here is read from the
+// workspace's own say beyond what the statement's rules allow.
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 
@@ -21,61 +20,33 @@ import (
 )
 
 // sessionPlace is the place statement of a session whose tools act in ws,
-// opened with o. Over a box executor, the made part is the workspace unit's
-// place from the box host's answer, and the rest is what the executor
-// serves. Over another executor, the made part is none and the rest is what
-// it serves. On this machine, the made part is the local directory's, with
-// the declared ecosystems it names. A workspace that is none of these (one
-// the program gave the session, not an executor and not local) has no
-// statement, and neither has a session whose made part or served part is
-// refused: each refusal is a warning, and that part is left out.
+// opened with o. Over an executor, it is what the executor serves, without
+// its made members: whatever it says of itself, that it is a box included,
+// it is not the maker. On this machine, the made part is the local
+// directory's, with the declared ecosystems it names. A workspace that is
+// none of these (one the program gave the session, not an executor and not
+// local) has no statement, and neither has a session whose made part or
+// served part is refused: each refusal is a warning, and that part is left
+// out.
 //
 // An executor whose place is trusted (ExecutorOptions.TrustPlace) gives the
-// session its served statement whole, made members included, and no made
-// part is merged in: workspace.MergePlace keeps none of the other side's made
-// members, so a merge would drop them. With no served statement, the place
-// is as it is for any other executor.
+// session its served statement whole, made members included. With no served
+// statement, the place is as it is for any other executor.
 func sessionPlace(ctx context.Context, o Options, ws workspace.Workspace) workspace.Place {
 	if o.Executor != nil {
 		served := servedPlace(ctx, o.Executor)
 		if served != nil && o.Executor.trustPlace {
 			return *served
 		}
-		made := boxPlace(ctx, o.Executor.r.Box(), ws)
 		var kept workspace.Place
 		if served != nil {
 			kept = keepServed(*served)
 		}
-		return workspace.MergePlace(made, kept)
+		// Merged with no made part, so a made item of kept's is left out.
+		return workspace.MergePlace(workspace.Place{}, kept)
 	}
 	if l, ok := ws.(*workspace.Local); ok {
 		return localPlace(ctx, l)
-	}
-	return workspace.Place{}
-}
-
-// boxPlace is the made part of the box's workspace unit: the place its
-// envelope carries, checked as place.Statement checks a maker's part. It is
-// empty when the box says none, or says one that is refused.
-func boxPlace(ctx context.Context, raw json.RawMessage, ws workspace.Workspace) workspace.Place {
-	if len(raw) == 0 {
-		return workspace.Place{}
-	}
-	envs, err := boxEnvelopes(raw)
-	if err != nil {
-		fmt.Fprintf(warnings{}, "dax: the place statement is not used: %v\n", err)
-		return workspace.Place{}
-	}
-	for _, e := range envs {
-		if e.Kind != "workspace" || e.Place == nil {
-			continue
-		}
-		made, err := place.Statement(ctx, ws, e.Place, false, nil)
-		if err != nil {
-			fmt.Fprintf(warnings{}, "dax: the box's place statement for the workspace is not used: %v\n", err)
-			return workspace.Place{}
-		}
-		return made
 	}
 	return workspace.Place{}
 }

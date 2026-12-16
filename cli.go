@@ -7,7 +7,6 @@ package dax
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -40,7 +39,6 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/hooks"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
@@ -104,7 +102,7 @@ func newRootCmd(p program) *cobra.Command {
 	}
 	defineFlags(root.Flags(), defs)
 	root.AddCommand(newServeCmd(p), newSessionsCmd(p), newExecuteCmd(p), newAttachCmd(p), newWorkspaceCmd(p),
-		newBoxCmd(p, boxDeps{client: &box.Client{Runner: box.CLI{}}, ask: askBoxHost, start: startExecutor}),
+		newBoxCmd(p, defaultBoxDeps()),
 		newWorkspaceMCPCmd(p))
 	return root
 }
@@ -476,7 +474,6 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		from   = "--executor"
 	)
 	var (
-		boxRequest json.RawMessage
 		// boxT is the client end of the box server the session's place is,
 		// served in process; nil unless the place runs in one.
 		boxT   mcp.Transport
@@ -495,55 +492,38 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		dialed []abandoner
 	)
 	if settings.Box != nil {
-		// A local box whose profile has no MCP unit that mounts files runs in
-		// a place the place maker makes (boxplace): the session's tools run in
-		// it, the units beside it, and its end returns or abandons it.
-		// Anything else goes through the box host, which makes the box when the session connects and relays the
-		// session to the executor in it: from here it is an executor like
-		// any other.
 		hc, err := loadProjectHostConfig(settings.Box.HostConfig, dir)
 		if err != nil {
 			return fmt.Errorf("--box: %w", err)
 		}
-		maker, err := boxPath(*settings.Box, hc)
+		if settings.Box.GuardIgnored {
+			fmt.Fprintln(os.Stderr, "box: box.guard is ignored: a box protects the repository itself now. In box.mode rw a program in the box can change the hook files in .husky, and your next git command may run them; clone does not have this. Remove box.guard from your config")
+		}
+		// A box is a place the place maker makes (boxplace): the session's tools
+		// run in it, the profile's MCP units beside it, and its end returns or
+		// abandons it. The place is workspace-mcp's box server, served in
+		// process: the executor connects to it below. A unit's secrets are
+		// resolved without this machine's credentials but those pass_env and
+		// executor.pass_env name.
+		srv, project, err := p.openBox(ctx, *settings.Box, dir, hc, settings.MaxReadBytes, os.Stderr, &found,
+			slices.Concat(settings.PassEnv, settings.ExecutorPassEnv), secrets)
 		if err != nil {
 			return fmt.Errorf("--box: %w", err)
 		}
-		if maker {
-			// The place is workspace-mcp's box server, served in process: the
-			// executor connects to it below, and the session's end returns the
-			// place through the box's lifecycle tools.
-			// What a unit's secrets are resolved in is what a box host was
-			// started with.
-			srv, project, err := p.openBox(ctx, *settings.Box, dir, hc, settings.MaxReadBytes, os.Stderr, &found,
-				slices.Concat(settings.PassEnv, settings.ExecutorPassEnv), secrets)
-			if err != nil {
-				return fmt.Errorf("--box: %w", err)
-			}
-			ct, st := mcp.NewInMemoryTransports()
-			if _, err := srv.Connect(ctx, st); err != nil {
-				_ = srv.Close()
-				return fmt.Errorf("--box: %w", err)
-			}
-			// Registered before the executor's Close below, so the server
-			// closes after the executor has closed. Its close errors say a
-			// place was left behind or not returned, so they are said.
-			defer func() {
-				if err := srv.Close(); err != nil {
-					fmt.Fprintln(os.Stderr, view.Clean("box: "+err.Error()))
-				}
-			}()
-			boxSrv, boxT, from, boxProject = srv, ct, "--box", project
-		} else {
-			if note := boxHostNote(*settings.Box, hc); note != "" {
-				fmt.Fprintln(os.Stderr, view.Clean(note))
-			}
-			argv, req, err := boxLauncher(*settings.Box, dir)
-			if err != nil {
-				return fmt.Errorf("--box: %w", err)
-			}
-			settings.Executor, boxRequest, from = argv, req, "--box"
+		ct, st := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(ctx, st); err != nil {
+			_ = srv.Close()
+			return fmt.Errorf("--box: %w", err)
 		}
+		// Registered before the executor's Close below, so the server
+		// closes after the executor has closed. Its close errors say a
+		// place was left behind or not returned, so they are said.
+		defer func() {
+			if err := srv.Close(); err != nil {
+				fmt.Fprintln(os.Stderr, view.Clean("box: "+err.Error()))
+			}
+		}()
+		boxSrv, boxT, from, boxProject = srv, ct, "--box", project
 	}
 	// A directory over ssh is an executor too: this program's binary there.
 	var overSSH *config.WorkspaceSettings
@@ -551,7 +531,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		overSSH, from = w, "--workspace"
 	}
 	if len(settings.Executor) > 0 || settings.ExecutorURL != "" || boxT != nil || overSSH != nil {
-		xo := agent.ExecutorOptions{Name: p.name, Version: p.version, PassEnv: settings.PassEnv, KeyEnv: m.KeyEnv, Secrets: secrets, LauncherEnv: settings.ExecutorPassEnv, MaxReadBytes: settings.MaxReadBytes, Box: boxRequest}
+		xo := agent.ExecutorOptions{Name: p.name, Version: p.version, PassEnv: settings.PassEnv, KeyEnv: m.KeyEnv, Secrets: secrets, LauncherEnv: settings.ExecutorPassEnv, MaxReadBytes: settings.MaxReadBytes}
 		if overSSH != nil {
 			// The local ssh is given workspace.ssh_env's variables,
 			// and executor.pass_env's are not: no executor command runs.
@@ -1075,28 +1055,10 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 	if err != nil {
 		return err
 	}
-	// A box's address is its box host's command, which the settings and
-	// the directory alone make: the one a session in it was reached by.
-	// An older dax spelled that command's flags with one dash, so the
-	// sessions it ran in the box are under that spelling's address.
-	// A box whose sessions run in a place the place maker makes (listsPlace)
-	// is not one: its sessions are the place's, listed over dir below.
-	var older []string
-	if bs, err := config.BoxOf(user, f); err != nil {
+	// A box's sessions are its place's, listed over dir below. Its config is
+	// checked as a run checks it.
+	if _, err := config.BoxOf(user, f); err != nil {
 		return err
-	} else if bs != nil {
-		maker, err := listsPlace(*bs)
-		if err != nil {
-			return fmt.Errorf("sessions list: the box host config: %w", err)
-		}
-		if !maker {
-			if argv, _, err = boxLauncher(*bs, dir); err != nil {
-				return err
-			}
-			if older, err = olderBoxLauncher(*bs, dir); err != nil {
-				return err
-			}
-		}
 	}
 	var (
 		sums []agentsession.Summary
@@ -1117,8 +1079,6 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 		ws, sums, err = agent.ListWorkspaceURL(ctx, root, served.Ref())
 	case url != "":
 		ws, sums, err = agent.ListExecutorURL(ctx, root, url)
-	case older != nil:
-		ws, sums, err = listBox(ctx, root, argv, older)
 	case len(argv) > 0:
 		ws, sums, err = agent.ListExecutor(ctx, root, argv)
 	default:
@@ -1196,37 +1156,6 @@ func workspaceAt(ws workspace.Descriptor) string {
 		at += " " + ws.Ref
 	}
 	return at + ":" + ws.Root
-}
-
-// listBox is agent.ListExecutor for a box, under both addresses its box
-// host's command has had: argv, this dax's, and older, the one-dash
-// spelling of a dax before the GNU command line. Each address lists
-// the project its latest session recorded; the two lists are merged,
-// each session once, newest first, and the workspace is argv's when
-// both name one, else older's.
-func listBox(ctx context.Context, root string, argv, older []string) (workspace.Descriptor, []agentsession.Summary, error) {
-	ws, sums, err := agent.ListExecutor(ctx, root, argv)
-	if err != nil {
-		return ws, sums, err
-	}
-	ows, osums, err := agent.ListExecutor(ctx, root, older)
-	if ws.Kind == "" {
-		ws = ows
-	}
-	seen := make(map[string]bool, len(sums))
-	for _, s := range sums {
-		seen[s.Header.ID] = true
-	}
-	for _, s := range osums {
-		if !seen[s.Header.ID] {
-			seen[s.Header.ID] = true
-			sums = append(sums, s)
-		}
-	}
-	slices.SortStableFunc(sums, func(a, b agentsession.Summary) int {
-		return b.Header.CreatedAt.Compare(a.Header.CreatedAt)
-	})
-	return ws, sums, err
 }
 
 // loadUser reads the user's file: the one named, which must exist, or
@@ -1395,8 +1324,8 @@ func executorLine(ex *agent.Executor, confine string) string {
 	}
 	line := ex.String()
 	if confine == config.ConfineUnits || confine == config.ConfineWorkspace {
-		// What the user's box.confine asks of the policy, beside what
-		// the box host made.
+		// What the user's box.confine asks of the policy, beside where
+		// the tools act.
 		line += " · confine " + confine
 	}
 	return line

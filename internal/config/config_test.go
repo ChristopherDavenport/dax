@@ -12,7 +12,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
-	"github.com/ChristopherDavenport/dax/internal/box"
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 )
 
 func parse(t *testing.T, json string, project bool) Layer {
@@ -1228,30 +1228,31 @@ func TestExecutorOfIsResolves(t *testing.T) {
 }
 
 func TestBoxPrecedence(t *testing.T) {
-	// The git guard is on by default: every box asks for it.
-	local := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
-	unguarded := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(false)}}
+	// box.guard true is ignored and false is refused.
+	local := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
+	guardSet := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, GuardIgnored: true}
 	user := parse(t, `{"box":{"profile":"go","tighten":{"memory":"2g","allow":["proxy.golang.org"]}}}`, false)
 	rwPersistent := parse(t, `{"box":{"mode":"rw","lifetime":"persistent"}}`, false)
-	fromMode := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeRW, Lifetime: BoxLifetimePersistent, Request: box.Request{Guard: ptr(true)}}
+	fromMode := BoxSettings{Confine: ConfineOff, Mode: BoxModeRW, Lifetime: BoxLifetimePersistent}
 	empty := parse(t, `{"box":{}}`, false)
 	executor := parse(t, `{"executor":{"command":"ssh host dax execute"}}`, false)
 	envOnly := parse(t, `{"box":{},"executor":{"pass_env":["SSH_AUTH_SOCK"]}}`, false)
-	fromFile := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true), Profile: "go", Tighten: box.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
+	fromFile := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Profile: "go", Tighten: boxconfig.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
 	flagProfile := fromFile
 	flagProfile.Request.Profile = "big"
 	flagOn := fromFile
-	flagOn.Request.Tighten = box.Tighten{Memory: "2g", Internet: "on"}
+	flagOn.Request.Tighten = boxconfig.Tighten{Memory: "2g", Internet: "on"}
 	flagAllow := fromFile
-	flagAllow.Request.Tighten = box.Tighten{Memory: "2g", Internet: "allow", Allow: []string{"proxy.golang.org"}}
+	flagAllow.Request.Tighten = boxconfig.Tighten{Memory: "2g", Internet: "allow", Allow: []string{"proxy.golang.org"}}
 	confined := parse(t, `{"box":{"confine":"units"}}`, false)
-	fromConfined := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
-	flagConfine := BoxSettings{Host: BoxLocal, Confine: ConfineWorkspace, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
-	flagConfineOff := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
-	guardOff := parse(t, `{"box":{"guard":false}}`, false)
+	fromConfined := BoxSettings{Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
+	flagConfine := BoxSettings{Confine: ConfineWorkspace, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
+	flagConfineOff := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
+	guardOff := parse(t, `{"box":{}}`, false)
+	guardOff.Box.Guard = ptr(false)
 	guardOn := parse(t, `{"box":{"guard":true}}`, false)
-	confinedUnguarded := parse(t, `{"box":{"confine":"units","guard":false}}`, false)
-	confinedUnguardedWant := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(false)}}
+	confinedUnguarded := parse(t, `{"box":{"confine":"units"}}`, false)
+	confinedUnguarded.Box.Guard = ptr(false)
 	for _, tc := range []struct {
 		name  string
 		user  Layer
@@ -1265,11 +1266,10 @@ func TestBoxPrecedence(t *testing.T) {
 		{"--box-confine off", confined, Flags{BoxConfine: ptr("off")}, &flagConfineOff, ""},
 		{"a bad --box-confine", Layer{}, Flags{Box: ptr(true), BoxConfine: ptr("everything")}, nil, "want off, units or workspace"},
 		{"--box-confine without a box", Layer{}, Flags{BoxConfine: ptr("workspace")}, nil, "--box-confine goes with --box"},
-		{"box.confine workspace has the guard by default", parse(t, `{"box":{"confine":"workspace"}}`, false), Flags{}, &flagConfine, ""},
-		{"box.guard false in the file", guardOff, Flags{}, &unguarded, ""},
-		{"box.guard true in the file", guardOn, Flags{}, &local, ""},
-		{"box.guard false with confine units", confinedUnguarded, Flags{}, &confinedUnguardedWant, ""},
-		{"box.guard false with --box-confine workspace refused", guardOff, Flags{BoxConfine: ptr("workspace")}, nil, "box.guard false goes against box.confine workspace"},
+		{"box.confine workspace", parse(t, `{"box":{"confine":"workspace"}}`, false), Flags{}, &flagConfine, ""},
+		{"box.guard false in the file", guardOff, Flags{}, nil, "box.guard false is gone"},
+		{"box.guard true in the file is ignored", guardOn, Flags{}, &guardSet, ""},
+		{"box.guard false with confine units", confinedUnguarded, Flags{}, nil, "box.guard false is gone"},
 		{"the flag alone is a local box host's default profile", Layer{}, Flags{Box: ptr(true)}, &local, ""},
 		{"an empty box in the file", empty, Flags{}, &local, ""},
 		{"the file's profile and tightenings", user, Flags{}, &fromFile, ""},
@@ -1336,7 +1336,7 @@ func TestBoxValidation(t *testing.T) {
 		{`{"box":{"host":"ssh://me@[::1]:2222/srv/app"}}`, "use --workspace ssh://me@[::1]:2222/path,"},
 		{`{"box":{"host":"SSH://-oProxyCommand=x"}}`, "use --workspace ssh://user@host/path,"},
 		{`{"box":{"profile":"go --x"}}`, "box.profile"},
-		{`{"box":{"confine":"workspace","guard":false}}`, "box.guard false goes against box.confine workspace, which needs the guard"},
+		{`{"box":{"guard":false}}`, "box.guard false is gone: a box protects the repository itself"},
 		{`{"box":{"confine":"all"}}`, "box.confine"},
 		{`{"box":{"mcp":["git hub"]}}`, "box.mcp"},
 		{`{"box":{"tighten":{"memory":"lots"}}}`, "box.tighten.memory"},
@@ -2136,7 +2136,7 @@ func TestTheConfigThatReachesAPersistentPlace(t *testing.T) {
 	for _, mode := range []string{"clone", "rw"} {
 		user := parse(t, `{"box":{"lifetime":"persistent","mode":"`+mode+`"}}`, false)
 		bs, err := BoxOf(user, Flags{Box: ptr(true)})
-		if err != nil || bs.Lifetime != BoxLifetimePersistent || bs.Mode != mode || bs.Host != BoxLocal {
+		if err != nil || bs.Lifetime != BoxLifetimePersistent || bs.Mode != mode {
 			t.Errorf("mode %s: %+v, %v", mode, bs, err)
 		}
 	}

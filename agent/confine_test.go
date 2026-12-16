@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,8 +19,9 @@ import (
 
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/policy"
-	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/dax/tool"
 	"github.com/ChristopherDavenport/workspace-mcp/handshake"
+	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
 // boxHostAnswer is the client's end of a connection to an executor, with the
@@ -62,81 +65,80 @@ func (c boxHostConn) Read(ctx context.Context) (jsonrpc.Message, error) {
 	return m, err
 }
 
-// The box the tests' box host resolved: the workspace under gVisor with
-// no internet and its git guard on; a unit with a read-only project and
-// no internet; one with internet and a secret; one under runc.
-const confineBoxJSON = `{"profile":"default","units":[
-	{"name":"workspace","kind":"workspace","runtime":"runsc","files":"project rw","internet":"off","guard":"on: .git read-only"},
-	{"name":"files","kind":"mcp","runtime":"runsc","files":"project ro, state rw","internet":"off"},
-	{"name":"gh","kind":"mcp","runtime":"runsc","files":"none","internet":"allow","allow":["api.github.com"],"secrets":["GITHUB_TOKEN"]},
-	{"name":"weak","kind":"mcp","runtime":"runc","files":"none","internet":"off"}]}`
+// The statements of the tests' box place: the workspace under gVisor with no
+// internet; a unit with a read-only project and no internet; one with
+// internet and a secret; one under runc. The workspace's comes first, so a
+// case that replaces a member's first occurrence changes the workspace's.
+const confineBoxJSON = `{
+	"workspace":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/src","access":"rw","role":"project"}]}},
+	"units":{
+		"files":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/project","access":"ro","role":"project"},{"path":"/state","access":"rw","role":"state"}]}},
+		"gh":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"allow","hosts":["api.github.com"]},"files":{"source":"made","mounts":[]},"secrets":{"source":"made","names":["GITHUB_TOKEN"]}},
+		"weak":{"isolation":{"source":"made","runtime":"runc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[]}}}}`
 
-// The same units as confineBoxJSON, each with its made place statement
-// beside the same string fields, which agree with the places. A unit is
-// claimed only when its places and its strings both say what qualifies it.
-const confinePlaceBoxJSON = `{"profile":"default","units":[
-	{"name":"workspace","kind":"workspace","runtime":"runsc","files":"project rw","internet":"off","guard":"on: .git read-only","place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/src","access":"rw","role":"project"}]}}},
-	{"name":"files","kind":"mcp","runtime":"runsc","files":"project ro, state rw","internet":"off","place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/project","access":"ro","role":"project"},{"path":"/state","access":"rw","role":"state"}]}}},
-	{"name":"gh","kind":"mcp","runtime":"runsc","files":"none","internet":"allow","allow":["api.github.com"],"secrets":["GITHUB_TOKEN"],"place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"allow","hosts":["api.github.com"]},"files":{"source":"made","mounts":[]},"secrets":{"source":"made","names":["GITHUB_TOKEN"]}}},
-	{"name":"weak","kind":"mcp","runtime":"runc","files":"none","internet":"off","place":{"isolation":{"source":"made","runtime":"runc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[]}}}]}`
-
-// filesHead is the head of confinePlaceBoxJSON's files unit, the one the
-// cases below change a field of.
-const filesHead = `{"name":"files","kind":"mcp","runtime":"runsc","files":"project ro, state rw","internet":"off"`
-
-// editFiles is confinePlaceBoxJSON with its files unit's head replaced by
-// head.
-func editFiles(head string) string {
-	return strings.Replace(confinePlaceBoxJSON, filesHead, head, 1)
+// boxStatements is what a box place states: its workspace's statement and each
+// unit's, by name.
+type boxStatements struct {
+	Workspace *workspace.Place           `json:"workspace"`
+	Units     map[string]workspace.Place `json:"units"`
 }
 
-// confineSession is a session whose tools run in an executor behind a
-// box host that resolved raw (nil: a plain executor), under
-// box.confine mode, with settings edit applied to its policy.
-func confineSession(t *testing.T, raw string, mode string, edit func(*policy.Settings)) *Session {
+// statementsOf are the statements raw holds, none for "".
+func statementsOf(t *testing.T, raw string) boxStatements {
 	t.Helper()
-	s, err := confineSessionWith(t, raw, mode, edit, nil)
+	var box boxStatements
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &box); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return box
+}
+
+// confineSession is a session whose tools run in the box place this process
+// serves with the statements raw, said to be a clone, under box.confine mode,
+// with settings edit applied to its policy. With raw "" the executor is a
+// plain one.
+func confineSession(t *testing.T, raw string, mode string, edit func(*policy.Settings), servers ...MCPServer) *Session {
+	t.Helper()
+	s, err := New(context.Background(), confineOptions(t, raw, mode, edit, servers...))
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { s.Close() })
 	return s
 }
 
-// confineSessionWith is confineSession whose box offers only the units
-// named in offer when offer is not nil, and with mcp configured too; it
-// returns New's error.
-func confineSessionWith(t *testing.T, raw string, mode string, edit func(*policy.Settings), offer []string, servers ...MCPServer) (*Session, error) {
-	t.Helper()
-	o := confineOptions(t, raw, mode, edit, offer, servers...)
-	s, err := New(context.Background(), o)
-	if err != nil {
-		return nil, err
-	}
-	t.Cleanup(func() { s.Close() })
-	return s, nil
-}
-
-// confineOptions are confineSessionWith's session's options.
-func confineOptions(t *testing.T, raw string, mode string, edit func(*policy.Settings), offer []string, servers ...MCPServer) Options {
+// confineOptions are confineSession's session's options.
+func confineOptions(t *testing.T, raw string, mode string, edit func(*policy.Settings), servers ...MCPServer) Options {
 	t.Helper()
 	ctx := context.Background()
-	// The units' servers are what the box offers (servers.list and
-	// servers.start, which a box host answers); here the box's workspace
-	// offers each MCP unit as the test binary's own MCP server.
+	box := statementsOf(t, raw)
+	// The units' servers are what the place offers: here the box's workspace
+	// offers each as the test binary's own MCP server.
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var offered []workspace.OfferedServer
-	units := boxUnits(json.RawMessage(raw))
-	if offer != nil {
-		units = offer
-	}
-	for _, u := range units {
+	for _, u := range slices.Sorted(maps.Keys(box.Units)) {
 		offered = append(offered, workspace.OfferedServer{Server: workspace.Server{Name: u},
 			Command: workspace.Command{Args: []string{self}, Env: []string{"DAX_TEST_MCP_SERVER=1"}}})
 	}
-	b := newRemoteBoxOffering(t, offered)
+	dir := t.TempDir()
+	local, err := workspace.NewLocal(dir, tool.DefaultEnv(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { local.Close() })
+	ws, err := workspace.Offer(local, offered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newRemoteBoxServed(t, dir, ws, offer.ServeOptions{
+		Name: "dax", Version: "box", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"},
+		Place: box.Workspace, ServerStatements: box.Units,
+	})
 	for _, d := range []string{"src", ".git/hooks", ".github/workflows"} {
 		if err := os.MkdirAll(filepath.Join(b.dir, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -150,17 +152,12 @@ func confineOptions(t *testing.T, raw string, mode string, edit func(*policy.Set
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ss.Close() })
-	var tr mcp.Transport = ct
-	if raw != "" {
-		tr = boxHostAnswer{Transport: ct, box: json.RawMessage(raw)}
-	}
-	ex, err := connectExecutor(ctx, dialOnce(tr), connect.ConnectOptions{Name: "dax", Version: "test"})
+	ex, err := ConnectExecutor(ctx, ct, ExecutorOptions{Name: "dax", Version: "test", TrustPlace: raw != ""})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ex.Close() })
-	// A box host, as --box starts one, whose units need no trust.
-	ex.boxHost = raw != ""
+	ex.SetPlaceMode(workspace.ModeClone)
 	o := remoteOptions(t, &scripted{}, ex)
 	o.BoxConfine = mode
 	o.MCP = servers
@@ -171,7 +168,7 @@ func confineOptions(t *testing.T, raw string, mode string, edit func(*policy.Set
 }
 
 // unitTool stands in for a unit's MCP tool: only its name matters to
-// the claim, which is made by the box host's envelope for the unit.
+// the claim, which is made by the unit's statement.
 func unitTool(name string) agenttool.Tool {
 	return agenttool.New(name, "a unit's tool", func(context.Context, struct{}) (string, error) { return "", nil })
 }
@@ -267,14 +264,6 @@ func TestBoxConfineDecisions(t *testing.T) {
 		{name: "workspace", box: confineBoxJSON, mode: config.ConfineWorkspace, want: with(map[string]agentturn.ToolAction{
 			"go test": allow, "rm -rf src": allow, "write src/a.go": allow, "unit files": allow,
 		})},
-		// The workspace is claimed only behind its git guard: a box host
-		// that does not say it holds the repository's .git read-only (an
-		// older dax), or says there is no repository, gets
-		// the workspace's tools asked as today; its units are unchanged.
-		{name: "workspace, no guard said", box: strings.Replace(confineBoxJSON, `,"guard":"on: .git read-only"`, ``, 1), mode: config.ConfineWorkspace,
-			want: with(map[string]agentturn.ToolAction{"unit files": allow})},
-		{name: "workspace, not a repository", box: strings.Replace(confineBoxJSON, `"guard":"on: .git read-only"`, `"guard":"none: not a git repository"`, 1), mode: config.ConfineWorkspace,
-			want: with(map[string]agentturn.ToolAction{"unit files": allow})},
 		{name: "workspace, a user's deny", box: confineBoxJSON, mode: config.ConfineWorkspace,
 			edit: func(p *policy.Settings) { p.User.Deny = []string{"bash(rm:*)"} },
 			want: with(map[string]agentturn.ToolAction{
@@ -295,43 +284,21 @@ func TestBoxConfineDecisions(t *testing.T) {
 			want: refusingAsks(with(map[string]agentturn.ToolAction{
 				"go test": allow, "rm -rf src": allow, "write src/a.go": allow, "unit files": allow,
 			}))},
-		// The claim reads each unit's made place statement alone when the
-		// envelope has one: the same places claim what the string fields do.
-		{name: "places, workspace", box: confinePlaceBoxJSON, mode: config.ConfineWorkspace, want: with(map[string]agentturn.ToolAction{
-			"go test": allow, "rm -rf src": allow, "write src/a.go": allow, "unit files": allow,
-		})},
-		{name: "places, units", box: confinePlaceBoxJSON, mode: config.ConfineUnits, want: with(map[string]agentturn.ToolAction{
-			"unit files": allow,
-		})},
-		// The places and the strings must agree. A place that is not
-		// sandboxed, or has no isolation, claims nothing though the strings
-		// say runsc; and strings that say what their place does not (runc,
-		// internet, a secret) claim nothing either.
-		{name: "place: runc workspace not claimed", box: strings.Replace(confinePlaceBoxJSON, `"isolation":{"source":"made","runtime":"runsc"}`, `"isolation":{"source":"made","runtime":"runc"}`, 1), mode: config.ConfineWorkspace,
+		// A statement that does not qualify claims nothing for its unit.
+		{name: "place: runc workspace not claimed", box: strings.Replace(confineBoxJSON, `"isolation":{"source":"made","runtime":"runsc"}`, `"isolation":{"source":"made","runtime":"runc"}`, 1), mode: config.ConfineWorkspace,
 			want: with(map[string]agentturn.ToolAction{"unit files": allow})},
-		{name: "strings internet on, place none: not claimed", box: editFiles(strings.Replace(filesHead, `"internet":"off"`, `"internet":"allow"`, 1)), mode: config.ConfineUnits, want: today},
-		{name: "strings list a secret, place has no secrets: not claimed", box: editFiles(strings.Replace(filesHead, `"internet":"off"`, `"internet":"off","secrets":["TOKEN"]`, 1)), mode: config.ConfineUnits, want: today},
-		{name: "strings say runc, place runsc: not claimed", box: editFiles(strings.Replace(filesHead, `"runtime":"runsc"`, `"runtime":"runc"`, 1)), mode: config.ConfineUnits, want: today},
-		{name: "place: a tmp mount at the project's path not claimed", box: strings.Replace(confinePlaceBoxJSON, `{"path":"/state","access":"rw","role":"state"}]`, `{"path":"/state","access":"rw","role":"state"},{"path":"/project","access":"rw","role":"tmp"}]`, 1), mode: config.ConfineUnits, want: today},
-		{name: "place: a tmp mount apart from the project claimed", box: strings.Replace(confinePlaceBoxJSON, `{"path":"/state","access":"rw","role":"state"}]`, `{"path":"/state","access":"rw","role":"state"},{"path":"/scratch","access":"rw","role":"tmp"}]`, 1), mode: config.ConfineUnits,
+		{name: "place: a tmp mount at the project's path not claimed", box: strings.Replace(confineBoxJSON, `{"path":"/state","access":"rw","role":"state"}]`, `{"path":"/state","access":"rw","role":"state"},{"path":"/project","access":"rw","role":"tmp"}]`, 1), mode: config.ConfineUnits, want: today},
+		{name: "place: a tmp mount apart from the project claimed", box: strings.Replace(confineBoxJSON, `{"path":"/state","access":"rw","role":"state"}]`, `{"path":"/state","access":"rw","role":"state"},{"path":"/scratch","access":"rw","role":"tmp"}]`, 1), mode: config.ConfineUnits,
 			want: with(map[string]agentturn.ToolAction{"unit files": allow})},
-		{name: "place: no isolation not claimed", box: strings.Replace(confinePlaceBoxJSON, `"isolation":{"source":"made","runtime":"runsc"},`, ``, 1), mode: config.ConfineWorkspace,
+		{name: "place: no isolation not claimed", box: strings.Replace(confineBoxJSON, `"isolation":{"source":"made","runtime":"runsc"},`, ``, 1), mode: config.ConfineWorkspace,
 			want: with(map[string]agentturn.ToolAction{"unit files": allow})},
 		// A workspace with network allowed is not off the internet.
-		{name: "place: network allow workspace not claimed", box: strings.Replace(confinePlaceBoxJSON, `"mode":"none"`, `"mode":"allow","hosts":["api.example.com"]`, 1), mode: config.ConfineWorkspace,
+		{name: "place: network allow workspace not claimed", box: strings.Replace(confineBoxJSON, `"mode":"none"`, `"mode":"allow","hosts":["api.example.com"]`, 1), mode: config.ConfineWorkspace,
 			want: with(map[string]agentturn.ToolAction{"unit files": allow})},
 		// A unit holding a secret is not claimed, whatever its mounts say.
-		{name: "place: a secret unit not claimed", box: strings.Replace(confinePlaceBoxJSON, `"files":{"source":"made","mounts":[{"path":"/project"`,
+		{name: "place: a secret unit not claimed", box: strings.Replace(confineBoxJSON, `"files":{"source":"made","mounts":[{"path":"/project"`,
 			`"secrets":{"source":"made","names":["TOKEN"]},"files":{"source":"made","mounts":[{"path":"/project"`, 1), mode: config.ConfineUnits,
 			want: today},
-		// A place that Validate or CheckMade refuses claims nothing for its
-		// unit, even when the unit's string fields would qualify it: the
-		// files unit below has runsc, no internet and contained files in its
-		// strings, and an invalid mount path (Validate) or a toolchain, which
-		// is observed and not made (CheckMade), in its place.
-		{name: "place: an invalid place not claimed", box: strings.Replace(confinePlaceBoxJSON, `{"path":"/project"`, `{"path":"project"`, 1), mode: config.ConfineUnits, want: today},
-		{name: "place: a made place with a toolchain not claimed", box: strings.Replace(confinePlaceBoxJSON,
-			`"files":{"source":"made","mounts":[{"path":"/project"`, `"toolchains":[{"source":"observed","name":"go","version":"1.26"}],"files":{"source":"made","mounts":[{"path":"/project"`, 1), mode: config.ConfineUnits, want: today},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := confineSession(t, tc.box, tc.mode, tc.edit)
@@ -392,31 +359,46 @@ func TestAServerCannotTakeAUnitsName(t *testing.T) {
 	}
 }
 
-// What a unit's envelope must hold to be claimed.
-func TestContainedFiles(t *testing.T) {
-	for files, want := range map[string]bool{
-		"none": true, "project ro": true, "state rw": true, "project ro, state rw": true,
-		"project rw": false, "project rw, state rw": false, "": false, "everything": false,
+// A place that Validate or CheckMade refuses claims nothing for its unit,
+// though every member a predicate reads qualifies it: an invalid mount path
+// (Validate) or a toolchain, which is observed and not made (CheckMade). A
+// server of an executor refuses to serve either, so the confiner is given
+// them as read.
+func TestAPlaceThatIsRefusedClaimsNothing(t *testing.T) {
+	s := confineSession(t, confineBoxJSON, config.ConfineUnits, nil)
+	files := statementsOf(t, confineBoxJSON).Units["files"]
+	for _, tc := range []struct {
+		name  string
+		edit  func(*workspace.Place)
+		claim bool
+	}{
+		{name: "as made", claim: true},
+		{name: "an invalid mount path", edit: func(p *workspace.Place) { p.Files.Mounts[0].Path = "project" }},
+		{name: "a toolchain", edit: func(p *workspace.Place) {
+			p.Toolchains = []workspace.Toolchain{{Source: workspace.SourceObserved, Name: "go", Version: "1.26"}}
+		}},
 	} {
-		if got := containedFiles(files); got != want {
-			t.Errorf("containedFiles(%q) = %v, want %v", files, got, want)
+		p := files
+		mounts := *p.Files
+		mounts.Mounts = slices.Clone(mounts.Mounts)
+		p.Files = &mounts
+		if tc.edit != nil {
+			tc.edit(&p)
 		}
-	}
-	for rt, want := range map[string]bool{"runsc": true, "kata": true, "io.containerd.kata.v2": true, "runc": false, "io.containerd.runc.v2": false, "": false} {
-		if got := sandboxed(rt); got != want {
-			t.Errorf("sandboxed(%q) = %v, want %v", rt, got, want)
+		var warned syncBuffer
+		restore := CaptureWarnings(&warned)
+		c, err := newConfiner(config.ConfineUnits, []boxEnvelope{placeEnvelope("files", "mcp", &p)}, s.set, nil, nil, unrenamed("files"))
+		restore()
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-}
-
-// Behind an older box host, which passes servers.list through to the
-// executor and so offers none, a session whose handshake names units
-// fails to open, saying so, rather than start without its units and
-// leave their names to another server.
-func TestAnOlderBoxHostFailsTheSession(t *testing.T) {
-	_, err := confineSessionWith(t, confineBoxJSON, config.ConfineUnits, nil, []string{})
-	if err == nil || !strings.Contains(err.Error(), "the box host offers no server for unit files; it is older than this dax, update it") {
-		t.Fatalf("New = %v", err)
+		if got := c != nil && c.units["files"] != ""; got != tc.claim {
+			t.Errorf("%s: claimed %v, want %v", tc.name, got, tc.claim)
+		}
+		const said = "dax: box.confine: the unit files's place statement is not claimed"
+		if strings.Contains(warned.String(), said) == tc.claim {
+			t.Errorf("%s: warned %q", tc.name, warned.String())
+		}
 	}
 }
 
@@ -425,10 +407,7 @@ func TestAnOlderBoxHostFailsTheSession(t *testing.T) {
 // renamed, are.
 func TestAConfiguredServerAndAUnitOfOneNameAreTwo(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	s, err := confineSessionWith(t, confineBoxJSON, config.ConfineUnits, nil, nil, MCPServer{Name: "files", Command: os.Args[0], Host: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := confineSession(t, confineBoxJSON, config.ConfineUnits, nil, MCPServer{Name: "files", Command: os.Args[0], Host: true})
 	if got := would(t, s, "", "mcp__files__ping", `{}`); got != ask {
 		t.Errorf("the configured server's tool: %v, want ask", got)
 	}
@@ -438,12 +417,12 @@ func TestAConfiguredServerAndAUnitOfOneNameAreTwo(t *testing.T) {
 }
 
 // The confiner claims a unit's tools only when the unit is a server the
-// session connected, beside its envelope.
+// session connected, beside its statement.
 func TestTheConfinerClaimsOnlyConnectedUnits(t *testing.T) {
 	s := confineSession(t, confineBoxJSON, config.ConfineUnits, nil)
-	envs, err := boxEnvelopes(json.RawMessage(confineBoxJSON))
-	if err != nil {
-		t.Fatal(err)
+	var envs []boxEnvelope
+	for name, p := range statementsOf(t, confineBoxJSON).Units {
+		envs = append(envs, placeEnvelope(name, "mcp", &p))
 	}
 	c, err := newConfiner(config.ConfineUnits, envs, s.set, nil, nil, unrenamed("files", "gh", "weak"))
 	if err != nil || c == nil || c.units["files"] == "" {

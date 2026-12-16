@@ -183,11 +183,11 @@ func (s *sessionFlags) defs() []flagDef {
 			to(func(f *config.Flags) { f.Workspace = &s.workspace }),
 		flagOf(&s.serversWorkspace, "servers-workspace", "", "the https:// URL, or http:// to loopback, of a dax workspace granted servers alone (--scopes servers), whose offered MCP servers the session connects beside wherever its tools act, and nothing else: one holding a secret of that host's, say; its token from $"+config.ServersWorkspaceTokenEnv+" or the config's servers_workspace.token_env; \"\" clears the config's").
 			to(func(f *config.Flags) { f.ServersWorkspace = &s.serversWorkspace }),
-		flagOf(&s.box, "box", false, "run the tools in this project's box: a container a box host (dax box serve, here) makes or reuses from its config's profile, with the project at its own path, reached as the executor; --box=false runs here despite the config's box").
+		flagOf(&s.box, "box", false, "run the tools in this project's box: a place made from the box host config's profile, ended with the session; --box=false runs here despite the config's box").
 			to(func(f *config.Flags) { f.Box = &s.box }),
-		flagOf(&s.boxHost, "box-host", "", "with --box, where the box host runs, in place of box.host: local alone (docker over ssh is gone: use --workspace ssh://)").
+		flagOf(&s.boxHost, "box-host", "", "with --box, in place of box.host: local alone, this machine's docker (docker over ssh is gone: use --workspace ssh://)").
 			to(func(f *config.Flags) { f.BoxHost = &s.boxHost }),
-		flagOf(&s.boxProfile, "box-profile", "", "with --box, the box host's profile, in place of box.profile").
+		flagOf(&s.boxProfile, "box-profile", "", "with --box, the box host config's profile, in place of box.profile").
 			to(func(f *config.Flags) { f.BoxProfile = &s.boxProfile }),
 		flagOf(&s.boxConfine, "box-confine", "", "with --box, which of the box's tools the policy takes as confined, so a bare ask rule for them does not ask: off, units (MCP units with no internet and no files of yours beyond a read-only project) or workspace (those and bash, write and edit in a box with no internet); see docs/sandbox.md").
 			to(func(f *config.Flags) { f.BoxConfine = &s.boxConfine }),
@@ -409,9 +409,9 @@ var movedFlags = map[string]string{
 	"gc":      "dax sessions gc pack|sweep",
 }
 
-// olderCaller is the annotation of a command another dax runs (dax
-// execute in a box, dax box serve over ssh): what an old spelling there
-// means, a dax older than this one on the other end, and what to do.
+// olderCaller is the annotation of a command another program runs (dax
+// execute, from an executor command line): what an old spelling there
+// means, and what to do.
 const olderCaller = "dax.olderCaller"
 
 // flagGuidance refuses, before cmd parses args, a flag written as the

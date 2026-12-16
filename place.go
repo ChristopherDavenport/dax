@@ -1,10 +1,9 @@
 package dax
 
-// This file is a box session's place. A local box whose profile has no MCP
-// unit that mounts files runs its tools in a place agentworkspace's place
-// maker makes (internal/boxplace), not through the box host, with the units
-// beside it; the session's end returns or abandons that place, and /return and
-// /abandon say which.
+// This file is a box session's place: a --box session's tools run in a place
+// agentworkspace's place maker makes (internal/boxplace), with the profile's
+// MCP units beside it; the session's end returns or abandons that place, and
+// /return and /abandon say which.
 
 import (
 	"context"
@@ -18,7 +17,7 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 
 	"github.com/ChristopherDavenport/dax/agent"
-	"github.com/ChristopherDavenport/dax/internal/box"
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
@@ -65,78 +64,70 @@ func withPlaceEnd(ctx context.Context, e *placeEnd) context.Context {
 }
 
 // placeEndFrom is the place end ctx carries; nil when the session has no
-// place (its tools run on this machine, or on the box host).
+// place (its tools do not run in a box).
 func placeEndFrom(ctx context.Context) *placeEnd {
 	e, _ := ctx.Value(placeEndKey{}).(*placeEnd)
 	return e
 }
 
-// boxPath is whether a session's box runs in a place the place maker makes
-// (true) or through the box host (false). A unit beside a place mounts
-// nothing, so a profile with a unit that mounts files keeps the box host, and
-// so does an ssh box host; box.mode rw and box.lifetime persistent are the
-// place's alone, so the box host path refuses them. hc is the box host config,
-// loaded only for a local box (ssh's is not read here).
-func boxPath(s config.BoxSettings, hc box.HostConfig) (bool, error) {
-	if s.SSH == nil {
-		mounting, err := boxplace.MountingUnits(hc, s.Request)
-		if err != nil {
-			return false, err
-		}
-		if len(mounting) == 0 {
-			return true, nil
-		}
+// boxConfineOf is the session's box.confine, ConfineOff without a box:
+// a plain executor's tools are never taken as confined.
+func boxConfineOf(b *config.BoxSettings) string {
+	if b == nil {
+		return config.ConfineOff
 	}
-	if s.Mode == config.BoxModeRW {
-		return false, fmt.Errorf("box.mode %q needs a local box whose profile has no MCP unit that mounts files (such a unit runs on the box host)", s.Mode)
-	}
-	if s.Lifetime == config.BoxLifetimePersistent {
-		return false, fmt.Errorf("box.lifetime %q needs a local box whose profile has no MCP unit that mounts files (such a unit runs on the box host)", s.Lifetime)
-	}
-	return false, nil
+	return b.Confine
 }
 
-// boxHostNote is the line a session says when its local box goes through the
-// box host for its units' files, "" otherwise.
-func boxHostNote(s config.BoxSettings, hc box.HostConfig) string {
-	if s.SSH != nil {
-		return ""
+// projectPlace is the name and directory of the box of the project in dir,
+// by the directory alone, without running docker.
+func projectPlace(dir string) (name, projectDir string, err error) {
+	pd, err := boxplace.ProjectDir(dir)
+	if err != nil {
+		return "", "", fmt.Errorf("box: %w", err)
 	}
-	mounting, err := boxplace.MountingUnits(hc, s.Request)
-	if err != nil || len(mounting) == 0 {
-		return ""
+	return boxplace.NameFor(pd), pd, nil
+}
+
+// loadHostConfig is the box host config at path, or at its default
+// place when path is empty.
+func loadHostConfig(path string) (boxconfig.HostConfig, error) {
+	if path != "" {
+		return boxconfig.LoadHostConfig(path, true)
 	}
-	return fmt.Sprintf("box: the MCP units %s mount files, so this box runs on the box host; units that mount files go away with it", strings.Join(mounting, ", "))
+	def, err := boxconfig.HostConfigPath()
+	if err != nil {
+		return boxconfig.HostConfig{}, err
+	}
+	return boxconfig.LoadHostConfig(def, false)
+}
+
+// loadProjectHostConfig is loadHostConfig for a box over the project of dir,
+// which the config may not lie in (boxconfig.HostConfig.CheckOutside).
+func loadProjectHostConfig(path, dir string) (boxconfig.HostConfig, error) {
+	h, err := loadHostConfig(path)
+	if err != nil {
+		return boxconfig.HostConfig{}, err
+	}
+	project, err := boxplace.ProjectDir(dir)
+	if err != nil {
+		return boxconfig.HostConfig{}, fmt.Errorf("box: %w", err)
+	}
+	if err := h.CheckOutside(project); err != nil {
+		return boxconfig.HostConfig{}, err
+	}
+	return h, nil
 }
 
 // boxPlaceRef is the ref of the box place a --box session over dir records:
-// the project's box name, which projectBox gives without running docker. It
+// the project's box name, which projectPlace gives without running docker. It
 // is "" when dir has no project directory.
 func boxPlaceRef(dir string) string {
-	b, err := projectBox(dir)
+	name, _, err := projectPlace(dir)
 	if err != nil {
 		return ""
 	}
-	return b.Name
-}
-
-// listsPlace is whether a box config's sessions run in a place the place maker
-// makes, so dax sessions list lists them with the place's sessions over the
-// directory, not under the box host's address. It is boxPath's answer for the
-// config, with the host config loaded as a run loads it. A config boxPath
-// refuses keeps the box host's listing (false, nil). A host config that does
-// not load is an error: the listing would otherwise go to the wrong address.
-func listsPlace(s config.BoxSettings) (bool, error) {
-	var hc box.HostConfig
-	if s.SSH == nil {
-		h, err := lookHostConfig(s.HostConfig)
-		if err != nil {
-			return false, err
-		}
-		hc = h
-	}
-	maker, err := boxPath(s, hc)
-	return err == nil && maker, nil
+	return name
 }
 
 // openBox is the box server that makes a session's place in process, for a
@@ -149,23 +140,23 @@ func listsPlace(s config.BoxSettings) (bool, error) {
 // is told of a persistent place of another dax's that a make takes. A unit's
 // secrets are resolved without this machine's credentials but those passEnv
 // names, and without those never names.
-func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, hc box.HostConfig, maxRead int64, w io.Writer, found *boxplace.FoundPlace, passEnv, never []string) (*boxplace.Server, string, error) {
-	b, err := projectBox(dir)
+func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, hc boxconfig.HostConfig, maxRead int64, w io.Writer, found *boxplace.FoundPlace, passEnv, never []string) (*boxplace.Server, string, error) {
+	name, projectDir, err := projectPlace(dir)
 	if err != nil {
 		return nil, "", err
 	}
-	here, err := box.ProjectDir(dir)
+	here, err := boxplace.ProjectDir(dir)
 	if err != nil {
 		return nil, "", fmt.Errorf("box: %w", err)
 	}
-	workdir, err := filepath.Rel(b.Dir, here)
+	workdir, err := filepath.Rel(projectDir, here)
 	if err != nil {
 		return nil, "", fmt.Errorf("box: %w", err)
 	}
 	if workdir == ".." || strings.HasPrefix(workdir, ".."+string(filepath.Separator)) {
-		return nil, "", fmt.Errorf("box: the session's directory %s is outside its project %s", here, b.Dir)
+		return nil, "", fmt.Errorf("box: the session's directory %s is outside its project %s", here, projectDir)
 	}
-	self, err := box.Self()
+	self, err := boxplace.Self()
 	if err != nil {
 		return nil, "", fmt.Errorf("box: this dax: %w", err)
 	}
@@ -173,15 +164,19 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 	if err != nil {
 		return nil, "", fmt.Errorf("box: %w", err)
 	}
-	srv, err := boxplace.NewServer(ctx, boxplace.Options{
+	newServer := p.boxServer
+	if newServer == nil {
+		newServer = boxplace.NewServer
+	}
+	srv, err := newServer(ctx, boxplace.Options{
 		Host:       hc,
 		Request:    s.Request,
 		Mode:       workspace.MakeMode(s.Mode),
 		Persistent: s.Lifetime == config.BoxLifetimePersistent,
-		Location:   b.Dir,
+		Location:   projectDir,
 		Workdir:    workdir,
 		Dax:        self,
-		Project:    b.Name,
+		Project:    name,
 		Say:        func(line string) { fmt.Fprintln(w, view.Clean(line)) },
 		Found:      found,
 		PassEnv:    passEnv,
@@ -194,7 +189,7 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 	if err != nil {
 		return nil, "", err
 	}
-	return srv, b.Name, nil
+	return srv, name, nil
 }
 
 // placeDescriptor is the descriptor of the made place, the one

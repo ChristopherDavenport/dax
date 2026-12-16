@@ -1,4 +1,4 @@
-package box
+package boxconfig
 
 import (
 	"encoding/json"
@@ -109,9 +109,6 @@ func TestHostConfigCheck(t *testing.T) {
 	}
 }
 
-// brief is a Settings without its declaration's hash, to compare.
-func brief(s Settings) Settings { s.Decl = ""; return s }
-
 func TestHostConfigResolve(t *testing.T) {
 	h := HostConfig{
 		Runtime:        "runsc",
@@ -157,7 +154,7 @@ func TestHostConfigResolve(t *testing.T) {
 		{name: "a unit no one has", r: Request{MCP: []string{"jira"}}, err: `not one of profile go's MCP units (rag, gh)`},
 		{name: "a profile by name", r: Request{Profile: "open"}, want: open},
 		{name: "a unit's own runtime", r: Request{Profile: "vm"}, want: vm},
-		{name: "no such profile", r: Request{Profile: "big"}, err: `profile "big": this box host has go, open, vm`},
+		{name: "no such profile", r: Request{Profile: "big"}, err: `profile "big": the box host config has go, open, vm`},
 		{name: "smaller limits", r: Request{Profile: "open", Tighten: Tighten{Memory: "512m", CPUs: 1, Pids: 64}}, want: small},
 		{name: "more memory", r: Request{Tighten: Tighten{Memory: "8g"}}, err: "tighten.memory 8g is more than profile go's 4g"},
 		{name: "more cpus", r: Request{Tighten: Tighten{CPUs: 3}}, err: "tighten.cpus"},
@@ -183,18 +180,11 @@ func TestHostConfigResolve(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(brief(got.Workspace), tc.want) {
+			if !reflect.DeepEqual(got.Workspace, tc.want) {
 				t.Fatalf("Resolve's workspace = %+v, want %+v", got.Workspace, tc.want)
 			}
-			var units []Settings
-			for _, u := range got.Units {
-				if u.Decl == "" {
-					t.Errorf("unit %s has no declaration's hash", u.Unit)
-				}
-				units = append(units, brief(u))
-			}
-			if !reflect.DeepEqual(units, tc.units) {
-				t.Fatalf("Resolve's units = %+v, want %+v", units, tc.units)
+			if !reflect.DeepEqual(got.Units, tc.units) {
+				t.Fatalf("Resolve's units = %+v, want %+v", got.Units, tc.units)
 			}
 		})
 	}
@@ -203,34 +193,8 @@ func TestHostConfigResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Settings{Profile: DefaultProfile, Unit: DefaultUnit, Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Files: Files{Project: FilesRW}, Rules: Rules{Internet: InternetOff}}); !reflect.DeepEqual(brief(got.Workspace), want) || len(got.Units) != 0 {
+	if want := (Settings{Profile: DefaultProfile, Unit: DefaultUnit, Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Memory: DefaultMemory, CPUs: DefaultCPUs, Pids: DefaultPids, Files: Files{Project: FilesRW}, Rules: Rules{Internet: InternetOff}}); !reflect.DeepEqual(got.Workspace, want) || len(got.Units) != 0 {
 		t.Fatalf("built-in = %+v, want %+v and no units", got, want)
-	}
-}
-
-// The declaration's hash moves with what a container is made from, its
-// secrets by reference, and not with its internet, which a session
-// changes without making the container again.
-func TestSettingsDecl(t *testing.T) {
-	base := Unit{Image: "node:24", Command: []string{"s"}, Secrets: map[string]string{"T": "env:T"}}
-	h := HostConfig{}
-	decl := func(u Unit) string { return h.filled("s", u).Decl }
-	same := decl(base)
-	internet := base
-	internet.Allow = []string{"a.test"}
-	if decl(internet) != same {
-		t.Error("the internet moved the declaration's hash")
-	}
-	for name, u := range map[string]Unit{
-		"image":   {Image: "node:22", Command: base.Command, Secrets: base.Secrets},
-		"command": {Image: base.Image, Command: []string{"other"}, Secrets: base.Secrets},
-		"secret":  {Image: base.Image, Command: base.Command, Secrets: map[string]string{"T": "file:/t"}},
-		"files":   {Image: base.Image, Command: base.Command, Secrets: base.Secrets, Files: &Files{Project: FilesRO}},
-		"memory":  {Image: base.Image, Command: base.Command, Secrets: base.Secrets, Memory: "2g"},
-	} {
-		if decl(u) == same {
-			t.Errorf("a changed %s left the declaration's hash", name)
-		}
 	}
 }
 
@@ -282,50 +246,6 @@ func TestFilesJSON(t *testing.T) {
 	}
 	if got := (Files{Project: FilesRO, State: FilesRW}).String(); got != "project ro, state rw" {
 		t.Errorf("String = %q", got)
-	}
-}
-
-// What the session is told, and records, names a secret and never
-// holds its reference or value.
-func TestBoxInfo(t *testing.T) {
-	h := HostConfig{
-		Units: map[string]Unit{
-			"workspace": {},
-			"gh":        {Image: "node:24", Command: []string{"gh"}, Allow: []string{"api.github.com"}, Secrets: map[string]string{"GITHUB_TOKEN": "env:GH_SECRET_SOURCE"}},
-		},
-		Profiles: map[string]Profile{"default": {Workspace: "workspace", MCP: []string{"gh"}}},
-	}
-	r, err := h.Resolve(Request{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := r.BoxInfo(Where{Dir: "/home/me/src/app", UID: 1000, GID: 1000})
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, _ := json.Marshal(info)
-	if strings.Contains(string(data), "GH_SECRET_SOURCE") {
-		t.Fatalf("the envelope holds a secret's reference: %s", data)
-	}
-	// Each unit carries its place statement, its secret by name.
-	if n := strings.Count(string(data), `"place":{`); n != 2 {
-		t.Fatalf("the envelope carries %d place statements, want 2: %s", n, data)
-	}
-	if !strings.Contains(string(data), `"secrets":{"source":"made","names":["GITHUB_TOKEN"]}`) {
-		t.Fatalf("the envelope's place does not name the secret: %s", data)
-	}
-	for i := range info.Units {
-		if info.Units[i].Place == nil {
-			t.Fatalf("unit %s has no place statement", info.Units[i].Name)
-		}
-		info.Units[i].Place = nil
-	}
-	want := BoxInfo{Profile: "default", Units: []Envelope{
-		{Name: "workspace", Kind: KindWorkspace, Image: DefaultImage, Runtime: DefaultRuntime, Files: "project rw", Internet: InternetOff},
-		{Name: "gh", Kind: KindMCP, Image: "node:24", Runtime: DefaultRuntime, Files: "none", Internet: InternetAllow, Allow: []string{"api.github.com"}, Secrets: []string{"GITHUB_TOKEN"}},
-	}}
-	if !reflect.DeepEqual(info, want) {
-		t.Fatalf("BoxInfo = %+v, want %+v", info, want)
 	}
 }
 

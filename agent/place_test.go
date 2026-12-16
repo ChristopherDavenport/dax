@@ -17,9 +17,9 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/place"
 )
 
-// placeOpened is a session whose executor is served from a fresh directory
-// behind a box host that answers raw (empty: no box, and a plain executor),
-// with the box offering serve, so that the server serves what serve says.
+// placeOpened is a session whose executor is served from a fresh directory,
+// answering as a box host did with raw (empty: no box), with the server
+// serving what serve says.
 func placeOpened(t *testing.T, raw string, serve offer.ServeOptions) *Session {
 	t.Helper()
 	return placeOpenedWith(t, raw, serve, nil)
@@ -68,28 +68,23 @@ func placeOpenedWith(t *testing.T, raw string, serve offer.ServeOptions, edit fu
 	return s
 }
 
-// The session's place over an executor: the box's made place for its
-// workspace unit, merged with what the executor serves as place.go says.
-// The executor's made members never fill the session's, and a box place
-// that is refused, or none, leaves the session's made part empty.
+// The session's place over an executor that is no box place this program
+// serves: none of its made members, whether its served statement holds them
+// or it answers as a box host did, and what it observed.
 func TestTheSessionPlaceOverAnExecutor(t *testing.T) {
-	const boxed = `{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/work","access":"rw","role":"project"}]}}`
-	// An allow network names no host, which Validate refuses.
-	const refused = `{"network":{"source":"made","mode":"allow"}}`
-	unit := func(place string) string {
-		return `{"profile":"default","units":[{"name":"workspace","kind":"workspace","guard":"on: .git read-only","place":` + place + `}]}`
+	const answer = `{"profile":"default","units":[{"name":"workspace","kind":"workspace","guard":"on: .git read-only","place":{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/work","access":"rw","role":"project"}]}}}]}`
+	served := &workspace.Place{
+		Isolation:  &workspace.Isolation{Source: workspace.SourceMade, Runtime: workspace.RuntimeRunsc},
+		Network:    &workspace.Network{Source: workspace.SourceMade, Mode: workspace.NetworkNone},
+		Limits:     &workspace.Limits{Source: workspace.SourceMade, CPUs: 2},
+		Toolchains: []workspace.Toolchain{{Source: workspace.SourceObserved, Name: "go", Version: "1.26"}},
+		Notes:      []workspace.Note{{Source: workspace.SourceMade, Text: "nothing is isolated"}},
 	}
 	serve := offer.ServeOptions{Name: "dax", Version: "box", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"},
-		// A made limit the executor serves: the session keeps none of it.
-		Place: &workspace.Place{Limits: &workspace.Limits{Source: workspace.SourceMade, CPUs: 2}}}
-	for _, tc := range []struct {
-		name, raw, want string
-	}{
-		{"the box's made place, and none of the executor's", unit(boxed),
-			`{"isolation":{"source":"made","runtime":"runsc"},"network":{"source":"made","mode":"none"},"files":{"source":"made","mounts":[{"path":"/work","access":"rw","role":"project"}]}}`},
-		{"a refused box place leaves none", unit(refused), `{}`},
-		{"a box with no place for its workspace leaves none", `{"profile":"default","units":[{"name":"workspace","kind":"workspace","guard":"on: .git read-only"}]}`, `{}`},
-		{"no box: the executor's made place leaves none", "", `{}`},
+		Statement: func(context.Context) (*workspace.Place, error) { return served, nil }}
+	for _, tc := range []struct{ name, raw string }{
+		{"an executor", ""},
+		{"an executor that answers as a box host", answer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := placeOpened(t, tc.raw, serve)
@@ -97,8 +92,9 @@ func TestTheSessionPlaceOverAnExecutor(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(got) != tc.want {
-				t.Errorf("the session's place is %s, want %s", got, tc.want)
+			const want = `{"toolchains":[{"source":"observed","name":"go","version":"1.26"}]}`
+			if string(got) != want {
+				t.Errorf("the session's place is %s, want %s", got, want)
 			}
 		})
 	}
@@ -258,9 +254,8 @@ func TestServedPlaceKeepsOnlyToolchainsAndEcosystemNames(t *testing.T) {
 	}
 }
 
-// The header records no box: a session whose executor runs under a box
-// host's answer keeps the box's place in its env entry, not a header
-// member of its own.
+// The header records no box: a session whose executor answers as a box host
+// did gets no dax:box member.
 func TestTheHeaderNoLongerCarriesABox(t *testing.T) {
 	serve := offer.ServeOptions{Name: "dax", Version: "box", Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"}}
 	s := placeOpened(t, `{"profile":"default","units":[{"name":"workspace","kind":"workspace","guard":"on: .git read-only"}]}`, serve)

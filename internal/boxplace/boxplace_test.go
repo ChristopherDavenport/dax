@@ -11,7 +11,7 @@ import (
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
 	"github.com/ChristopherDavenport/agentworkspace/container"
-	"github.com/ChristopherDavenport/dax/internal/box"
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 )
 
 const testDax = "/usr/local/bin/dax"
@@ -50,8 +50,8 @@ func expectNetwork(t *testing.T, opts checkout.DockerOptions, req agentworkspace
 
 func TestPlan(t *testing.T) {
 	// withWorkspace is a host config whose profile's workspace unit is u.
-	withWorkspace := func(u box.Unit) box.HostConfig {
-		return box.HostConfig{Units: map[string]box.Unit{"workspace": u}}
+	withWorkspace := func(u boxconfig.Unit) boxconfig.HostConfig {
+		return boxconfig.HostConfig{Units: map[string]boxconfig.Unit{"workspace": u}}
 	}
 	// net is a place network of mode and hosts.
 	net := func(mode string, hosts ...string) *agentworkspace.PlaceNetwork {
@@ -62,17 +62,17 @@ func TestPlan(t *testing.T) {
 	// the built-in workspace unit's limits: 2 CPUs, 4 GiB, 512 processes.
 	builtin := agentworkspace.MakeLimits{CPUs: 2, MemoryBytes: 4 << 30, PIDs: 512}
 	// mcpHost is a profile whose workspace unit has one MCP unit, gh.
-	mcpHost := box.HostConfig{
-		Units:    map[string]box.Unit{"workspace": {}, "gh": {Image: "node:24", Command: []string{"gh-mcp"}}},
-		Profiles: map[string]box.Profile{"default": {Workspace: "workspace", MCP: []string{"gh"}}},
+	mcpHost := boxconfig.HostConfig{
+		Units:    map[string]boxconfig.Unit{"workspace": {}, "gh": {Image: "node:24", Command: []string{"gh-mcp"}}},
+		Profiles: map[string]boxconfig.Profile{"default": {Workspace: "workspace", MCP: []string{"gh"}}},
 	}
 	// fake is the docker seam a case hands Plan.
 	fake := &fakeDocker{}
 
 	for _, tc := range []struct {
 		name  string
-		host  box.HostConfig
-		req   box.Request
+		host  boxconfig.HostConfig
+		req   boxconfig.Request
 		files map[string]string // written into the location before Plan
 		edit  func(*Options)
 		err   string
@@ -82,8 +82,8 @@ func TestPlan(t *testing.T) {
 			name: "internet off, the built-in unit",
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
 				expectNetwork(t, opts, req, []string{none}, nil, net(none))
-				if req.Image != box.DefaultImage || req.Runtime != box.DefaultRuntime {
-					t.Errorf("image %q runtime %q, want the built-in %q and %q", req.Image, req.Runtime, box.DefaultImage, box.DefaultRuntime)
+				if req.Image != boxconfig.DefaultImage || req.Runtime != boxconfig.DefaultRuntime {
+					t.Errorf("image %q runtime %q, want the built-in %q and %q", req.Image, req.Runtime, boxconfig.DefaultImage, boxconfig.DefaultRuntime)
 				}
 				if req.Limits != builtin {
 					t.Errorf("Limits = %+v, want %+v", req.Limits, builtin)
@@ -95,46 +95,46 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "internet off, given the unit's own",
-			host: withWorkspace(box.Unit{Internet: box.InternetOff}),
+			host: withWorkspace(boxconfig.Unit{Internet: boxconfig.InternetOff}),
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
 				expectNetwork(t, opts, req, []string{none}, nil, net(none))
 			},
 		},
 		{
 			name: "internet allow",
-			host: withWorkspace(box.Unit{Allow: allowHosts, Exfiltration: box.ExfiltrationAccepted}),
+			host: withWorkspace(boxconfig.Unit{Allow: allowHosts, Exfiltration: boxconfig.ExfiltrationAccepted}),
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
 				expectNetwork(t, opts, req, []string{none, allow}, testSidecar(), net(allow, allowHosts...))
 			},
 		},
 		{
 			name: "internet on",
-			host: withWorkspace(box.Unit{Internet: box.InternetOn, Exfiltration: box.ExfiltrationAccepted}),
+			host: withWorkspace(boxconfig.Unit{Internet: boxconfig.InternetOn, Exfiltration: boxconfig.ExfiltrationAccepted}),
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
 				expectNetwork(t, opts, req, []string{none, allow}, testSidecar(), net(allow, "*"))
 			},
 		},
 		{
 			name: "a tightening to off",
-			host: withWorkspace(box.Unit{Allow: allowHosts, Exfiltration: box.ExfiltrationAccepted}),
-			req:  box.Request{Tighten: box.Tighten{Internet: box.InternetOff}},
+			host: withWorkspace(boxconfig.Unit{Allow: allowHosts, Exfiltration: boxconfig.ExfiltrationAccepted}),
+			req:  boxconfig.Request{Tighten: boxconfig.Tighten{Internet: boxconfig.InternetOff}},
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
 				expectNetwork(t, opts, req, []string{none}, nil, net(none))
 			},
 		},
 		{
 			name: "a tightening to fewer hosts",
-			host: withWorkspace(box.Unit{Allow: allowHosts, Exfiltration: box.ExfiltrationAccepted}),
-			req:  box.Request{Tighten: box.Tighten{Allow: []string{"*.githubusercontent.com"}}},
+			host: withWorkspace(boxconfig.Unit{Allow: allowHosts, Exfiltration: boxconfig.ExfiltrationAccepted}),
+			req:  boxconfig.Request{Tighten: boxconfig.Tighten{Allow: []string{"*.githubusercontent.com"}}},
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
 				expectNetwork(t, opts, req, []string{none, allow}, testSidecar(), net(allow, "*.githubusercontent.com"))
 			},
 		},
 		{
 			name: "limits converted, the host's as the maximum",
-			host: box.HostConfig{
-				Limits: box.Limits{Memory: "8g", CPUs: 4, Pids: 1024},
-				Units:  map[string]box.Unit{"workspace": {Memory: "2g", CPUs: 1, Pids: 64}},
+			host: boxconfig.HostConfig{
+				Limits: boxconfig.Limits{Memory: "8g", CPUs: 4, Pids: 1024},
+				Units:  map[string]boxconfig.Unit{"workspace": {Memory: "2g", CPUs: 1, Pids: 64}},
 			},
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
 				if want := (agentworkspace.MakeLimits{CPUs: 1, MemoryBytes: 2 << 30, PIDs: 64}); req.Limits != want {
@@ -147,7 +147,7 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "a tightened memory carried through",
-			req:  box.Request{Tighten: box.Tighten{Memory: "512m", CPUs: 1, Pids: 64}},
+			req:  boxconfig.Request{Tighten: boxconfig.Tighten{Memory: "512m", CPUs: 1, Pids: 64}},
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
 				if want := (agentworkspace.MakeLimits{CPUs: 1, MemoryBytes: 512 << 20, PIDs: 64}); req.Limits != want {
 					t.Errorf("Limits = %+v, want %+v", req.Limits, want)
@@ -156,22 +156,22 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "a tightening that widens memory is refused",
-			req:  box.Request{Tighten: box.Tighten{Memory: "8g"}},
+			req:  boxconfig.Request{Tighten: boxconfig.Tighten{Memory: "8g"}},
 			err:  "tighten.memory 8g is more than profile",
 		},
 		{
 			name: "a unit's bad memory",
-			host: box.HostConfig{Units: map[string]box.Unit{"workspace": {Memory: "lots"}}},
+			host: boxconfig.HostConfig{Units: map[string]boxconfig.Unit{"workspace": {Memory: "lots"}}},
 			err:  `memory "lots"`,
 		},
 		{
 			name: "the host's bad memory",
-			host: box.HostConfig{Limits: box.Limits{Memory: "1t"}},
+			host: boxconfig.HostConfig{Limits: boxconfig.Limits{Memory: "1t"}},
 			err:  `memory "1t"`,
 		},
 		{
 			name: "runtime from the unit",
-			host: withWorkspace(box.Unit{Runtime: "io.containerd.kata.v2"}),
+			host: withWorkspace(boxconfig.Unit{Runtime: "io.containerd.kata.v2"}),
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
 				if req.Runtime != "io.containerd.kata.v2" {
 					t.Errorf("Runtime = %q, want the unit's", req.Runtime)
@@ -180,7 +180,7 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "runtime from the host",
-			host: box.HostConfig{Runtime: "kata"},
+			host: boxconfig.HostConfig{Runtime: "kata"},
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
 				if req.Runtime != "kata" {
 					t.Errorf("Runtime = %q, want the host's", req.Runtime)
@@ -232,34 +232,34 @@ func TestPlan(t *testing.T) {
 			name: "a profile's MCP units run beside the place",
 			host: mcpHost,
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
-				if req.Image != box.DefaultImage {
+				if req.Image != boxconfig.DefaultImage {
 					t.Errorf("image %q, want the workspace's", req.Image)
 				}
 			},
 		},
 		{
 			name: "a unit that mounts files is refused",
-			host: box.HostConfig{
-				Units:    map[string]box.Unit{"workspace": {}, "rag": {Image: "node:24", Command: []string{"rag"}, Files: &box.Files{Project: box.FilesRO}}},
-				Profiles: map[string]box.Profile{"default": {Workspace: "workspace", MCP: []string{"rag"}}},
+			host: boxconfig.HostConfig{
+				Units:    map[string]boxconfig.Unit{"workspace": {}, "rag": {Image: "node:24", Command: []string{"rag"}, Files: &boxconfig.Files{Project: boxconfig.FilesRO}}},
+				Profiles: map[string]boxconfig.Profile{"default": {Workspace: "workspace", MCP: []string{"rag"}}},
 			},
-			err: "the MCP units rag mount files",
+			err: "units.rag.files (project ro): a unit mounts nothing now",
 		},
 		{
 			name: "a unit's secrets are refused",
-			host: withWorkspace(box.Unit{Kind: box.KindWorkspace, Secrets: map[string]string{"T": "env:T"}}),
-			err:  "the workspace unit's secrets",
+			host: withWorkspace(boxconfig.Unit{Kind: boxconfig.KindWorkspace, Secrets: map[string]string{"T": "env:T"}}),
+			err:  "units.workspace.secrets: a place is given no secrets",
 		},
 		{
 			name: "a unit's command is refused",
-			host: withWorkspace(box.Unit{Kind: box.KindWorkspace, Command: []string{"x"}}),
-			err:  "the workspace unit's command",
+			host: withWorkspace(boxconfig.Unit{Kind: boxconfig.KindWorkspace, Command: []string{"x"}}),
+			err:  "units.workspace.command: a workspace unit runs",
 		},
 		{
 			name: "a unit's build is planned: its tag is the image",
-			host: withWorkspace(box.Unit{Build: &box.Build{Base: box.DefaultImage, Run: []string{"go version"}}}),
+			host: withWorkspace(boxconfig.Unit{Build: &boxconfig.Build{Base: boxconfig.DefaultImage, Run: []string{"go version"}}}),
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
-				b := box.Build{Base: box.DefaultImage, Run: []string{"go version"}}
+				b := boxconfig.Build{Base: boxconfig.DefaultImage, Run: []string{"go version"}}
 				if req.Image != b.Tag("workspace") {
 					t.Errorf("image %q, want the build's tag %q", req.Image, b.Tag("workspace"))
 				}
@@ -267,17 +267,17 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "a unit's state directory is refused",
-			host: withWorkspace(box.Unit{Files: &box.Files{Project: box.FilesRW, State: box.FilesRW}}),
-			err:  "the workspace unit's files.state",
+			host: withWorkspace(boxconfig.Unit{Files: &boxconfig.Files{Project: boxconfig.FilesRW, State: boxconfig.FilesRW}}),
+			err:  "units.workspace.files.state: a place has no state directory",
 		},
 		{
 			name: "a unit's project read-only is refused",
-			host: withWorkspace(box.Unit{Files: &box.Files{Project: box.FilesRO}}),
-			err:  "the workspace unit's files.project",
+			host: withWorkspace(boxconfig.Unit{Files: &boxconfig.Files{Project: boxconfig.FilesRO}}),
+			err:  "units.workspace.files.project \"ro\": a place mounts",
 		},
 		{
 			name: "no such profile",
-			req:  box.Request{Profile: "big"},
+			req:  boxconfig.Request{Profile: "big"},
 			err:  `profile "big"`,
 		},
 		{
@@ -319,47 +319,6 @@ func TestPlan(t *testing.T) {
 				t.Fatalf("Plan: %v", err)
 			}
 			tc.check(t, opts, req)
-		})
-	}
-}
-
-func TestMountingUnits(t *testing.T) {
-	mcp := func(f *box.Files) box.Unit { return box.Unit{Image: "node:24", Command: []string{"x"}, Files: f} }
-	h := box.HostConfig{
-		Units: map[string]box.Unit{
-			"workspace": {}, "gh": mcp(nil), "none": mcp(&box.Files{}),
-			"rag": mcp(&box.Files{Project: box.FilesRO}), "db": mcp(&box.Files{State: box.FilesRW}),
-		},
-		Profiles: map[string]box.Profile{
-			"default": {Workspace: "workspace", MCP: []string{"gh", "rag", "db", "none"}},
-			"plain":   {Workspace: "workspace"},
-		},
-	}
-	for _, tc := range []struct {
-		name string
-		r    box.Request
-		want []string
-		err  string
-	}{
-		{name: "a project or a state directory is a mount", want: []string{"rag", "db"}},
-		{name: "a unit that mounts nothing", r: box.Request{MCP: []string{"gh", "none"}}},
-		{name: "a profile with no units", r: box.Request{Profile: "plain"}},
-		{name: "no such profile", r: box.Request{Profile: "big"}, err: `profile "big"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := MountingUnits(h, tc.r)
-			if tc.err != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.err) {
-					t.Fatalf("MountingUnits error = %v, want one naming %q", err, tc.err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("MountingUnits = %v, want %v", got, tc.want)
-			}
 		})
 	}
 }

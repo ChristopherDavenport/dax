@@ -265,7 +265,7 @@ func (w *workspaceServer) settle() error {
 			// Every server runs as the same user, in the same directory:
 			// one that runs commands or writes files would hand the
 			// session the secret through /proc or the holder's code.
-			return fmt.Errorf("workspace: --servers: server %s holds secrets (secret_env), and a secret holder is offered alone, as the box host offers each unit in a container of its own: the others run beside it as its user, and one that runs a command or writes a file reads its secret; give it a --servers file and a dax workspace of its own", o.Name)
+			return fmt.Errorf("workspace: --servers: server %s holds secrets (secret_env), and a secret holder is offered alone, as a box runs each unit in a container of its own: the others run beside it as its user, and one that runs a command or writes a file reads its secret; give it a --servers file and a dax workspace of its own", o.Name)
 		}
 		for _, sc := range []wsremote.Scope{wsremote.ScopeExec, wsremote.ScopeWrite, wsremote.ScopeRead} {
 			if slices.Contains(w.scopes, sc) {

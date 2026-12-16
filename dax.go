@@ -54,6 +54,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/ext/toolsearch"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/render"
 )
 
@@ -100,6 +101,10 @@ type program struct {
 	// args is the command line after the program's name, which the
 	// command that resumes a session in a herdr pane repeats.
 	args []string
+	// boxServer makes a --box session's box server; nil is
+	// boxplace.NewServer. A test sets it to see the options the command
+	// line gives a box, with no docker.
+	boxServer func(context.Context, boxplace.Options, boxplace.ServerSettings) (*boxplace.Server, error)
 }
 
 // Main runs dax with args, the command line after the program's name,
@@ -121,11 +126,6 @@ func Main(ctx context.Context, args []string, opts ...Option) int {
 		var said *commandExit
 		if errors.As(err, &said) {
 			return said.status
-		}
-		var st *statusError
-		if errors.As(err, &st) {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", p.name, st.err)
-			return st.status
 		}
 		// The program has ended, so no /compact is offered.
 		if s, ok := render.Explain(err, false); ok {

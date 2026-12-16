@@ -1,7 +1,7 @@
-package box
+package boxconfig
 
-// This file is the box host's config: the units `dax box serve` makes
-// on its machine, each an envelope of files, connectivity and secrets,
+// This file is the box host config: the units a box session runs,
+// each an envelope of files, connectivity and secrets,
 // the profiles a session asks for, and what a session may ask of them,
 // which only ever narrows.
 
@@ -25,12 +25,10 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	workspace "github.com/ChristopherDavenport/agentworkspace"
 )
 
-// The built-in unit and profile: a box host with no config makes the
-// workspace unit alone, as this box.
+// The built-in unit and profile: with no box host config, a box is the
+// workspace unit alone, as these say.
 const (
 	DefaultProfile = "default"
 	DefaultUnit    = "workspace"
@@ -50,8 +48,8 @@ const (
 
 // The kinds of unit.
 const (
-	// KindWorkspace is the unit dax's own tools run in: the project box,
-	// its `dax execute`.
+	// KindWorkspace is the unit dax's own tools run in: the box's
+	// place.
 	KindWorkspace = "workspace"
 	// KindMCP is a unit that runs an MCP server.
 	KindMCP = "mcp"
@@ -69,7 +67,7 @@ const (
 const ExfiltrationAccepted = "accepted"
 
 // HostConfigPath is the box host config's default place: box-host.json
-// in dax's config directory on the box host's machine.
+// in dax's config directory.
 func HostConfigPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -78,7 +76,7 @@ func HostConfigPath() (string, error) {
 	return filepath.Join(home, ".config", "dax", "box-host.json"), nil
 }
 
-// HostConfig is the box host's config, its machine's administrator's:
+// HostConfig is the box host config, the machine's administrator's:
 // what no session can widen.
 type HostConfig struct {
 	// Runtime is the OCI runtime a unit that names none runs under; any
@@ -91,7 +89,7 @@ type HostConfig struct {
 	Images []string `json:"images,omitempty"`
 	// DefaultProfile is the profile a session that names none gets.
 	DefaultProfile string `json:"default_profile,omitempty"`
-	// Units are the tool groups the box host makes, by name: each an
+	// Units are the tool groups a box may run, by name: each an
 	// envelope of files, connectivity and secrets.
 	Units map[string]Unit `json:"units,omitempty"`
 	// Profiles are what a session asks for: a workspace unit and the MCP
@@ -139,8 +137,8 @@ type Unit struct {
 	Internet string   `json:"internet,omitempty"`
 	Allow    []string `json:"allow,omitempty"`
 	// Secrets are the variables an MCP unit's server is given, each a
-	// reference the box host resolves when it makes the unit's
-	// container: env:VAR, command:LINE or file:/abs/path.
+	// reference dax resolves on this machine when it starts the unit:
+	// env:VAR, command:LINE or file:/abs/path.
 	Secrets map[string]string `json:"secrets,omitempty"`
 	// Command is an MCP unit's server, its argv in the unit's container.
 	Command []string `json:"command,omitempty"`
@@ -158,17 +156,14 @@ type Unit struct {
 // bounds an MCP server's.
 const MaxDescriptionBytes = 1024
 
-// Files is what a unit mounts: the project at its own path, read-only
-// or read-write, and a state directory the box host keeps for the unit
-// at StatePath. Zero is none. In the config it is "none" or an object.
+// Files is what a unit's "files" asks to mount: the project, read-only or
+// read-write, and a state directory. Zero is none. In the config it is
+// "none" or an object. A unit beside a place mounts nothing, so any other
+// value is refused where the unit would run.
 type Files struct {
 	Project string `json:"project,omitempty"`
 	State   string `json:"state,omitempty"`
 }
-
-// StatePath is where a unit's state directory is mounted, and the
-// value of DAX_UNIT_STATE in it.
-const StatePath = "/state"
 
 // UnmarshalJSON takes "none" or {"project", "state"}, nothing else.
 func (f *Files) UnmarshalJSON(b []byte) error {
@@ -238,20 +233,12 @@ type Profile struct {
 	MCP       []string `json:"mcp,omitempty"`
 }
 
-// Request is what a session asks of the box host, under the
-// executor's capability: a profile, which of its MCP units, and
-// tightenings of its workspace unit.
+// Request is what a session asks of the box host config: a profile,
+// which of its MCP units, and tightenings of its workspace unit.
 type Request struct {
-	Profile string   `json:"profile,omitempty"`
-	MCP     []string `json:"mcp,omitempty"`
-	Tighten Tighten  `json:"tighten,omitzero"`
-	// Guard asks for the workspace's git guard: the repository's .git
-	// read-only in the box, and what git on this machine trusts in it.
-	// nil is on: a client that sends no guard is older than the guard, and
-	// the guard is the default. The session's config and dax box up set it
-	// explicitly. The answer's workspace envelope says whether it is in
-	// place.
-	Guard *bool `json:"guard,omitempty"`
+	Profile string
+	MCP     []string
+	Tighten Tighten
 }
 
 // Tighten narrows a profile's workspace unit: smaller limits, less
@@ -264,7 +251,7 @@ type Tighten struct {
 	Allow    []string `json:"allow,omitempty"`
 }
 
-// Settings are a unit as the box host makes it: resolved and, for the
+// Settings are a unit as a session runs it: resolved and, for the
 // workspace, tightened, every field set.
 type Settings struct {
 	// Profile is the profile it was resolved from; Unit its name.
@@ -280,86 +267,16 @@ type Settings struct {
 	Rules           Rules
 	Secrets         map[string]string
 	Command         []string
-	// Description is the unit's, for the session's listing; not part
-	// of the declaration, since the container does not depend on it.
+	// Description is the unit's, for the session's listing.
 	Description string
-	// Decl is a hash of the unit's declaration, so a container made from
-	// another is refused.
-	Decl string
 }
 
-// Resolved is a session's box as the box host makes it: the workspace
-// unit, and the session's MCP units in the profile's order.
+// Resolved is a session's box: the workspace unit, and the session's MCP
+// units in the profile's order.
 type Resolved struct {
 	Profile   string
 	Workspace Settings
 	Units     []Settings
-	// Guard is the request's: the workspace box is made with its git
-	// guard.
-	Guard bool
-}
-
-// Envelope is a unit as the session and its record see it: what it
-// runs, what files it has and what it can reach, and the names of its
-// secrets, never their values.
-type Envelope struct {
-	Name     string   `json:"name"`
-	Kind     string   `json:"kind"`
-	Image    string   `json:"image"`
-	Runtime  string   `json:"runtime"`
-	Files    string   `json:"files"`
-	Internet string   `json:"internet"`
-	Allow    []string `json:"allow,omitempty"`
-	Secrets  []string `json:"secrets,omitempty"`
-	// Guard is the workspace's git guard when one was asked for: GuardOn
-	// ("on: .git read-only"), or why there is none ("none: not a git
-	// repository").
-	Guard string `json:"guard,omitempty"`
-	// Place is the unit's made place statement (place.go).
-	Place *workspace.Place `json:"place,omitempty"`
-}
-
-// BoxInfo is what the box host tells the session it resolved, in its
-// answer to the handshake, under the executor's capability as "box":
-// the profile and each unit's envelope.
-type BoxInfo struct {
-	Profile string     `json:"profile"`
-	Units   []Envelope `json:"units"`
-}
-
-// BoxInfo is r as the session is told it, made under w: the workspace
-// unit's guard is w's, and an MCP unit is made with none.
-func (r Resolved) BoxInfo(w Where) (BoxInfo, error) {
-	info := BoxInfo{Profile: r.Profile}
-	ws, err := r.Workspace.Envelope(w)
-	if err != nil {
-		return BoxInfo{}, err
-	}
-	info.Units = append(info.Units, ws)
-	w.Guard = nil
-	for _, s := range r.Units {
-		e, err := s.Envelope(w)
-		if err != nil {
-			return BoxInfo{}, err
-		}
-		info.Units = append(info.Units, e)
-	}
-	return info, nil
-}
-
-// Envelope is s as the session sees it, made under w.
-func (s Settings) Envelope(w Where) (Envelope, error) {
-	e := Envelope{Name: s.Unit, Kind: s.Kind, Image: s.Image, Runtime: s.Runtime, Files: s.Files.String(), Internet: s.Rules.Internet, Allow: s.Rules.Allow}
-	e.Secrets = sortedNames(s.Secrets)
-	if len(e.Secrets) == 0 {
-		e.Secrets = nil
-	}
-	p, err := s.Place(w)
-	if err != nil {
-		return Envelope{}, err
-	}
-	e.Place = &p
-	return e, nil
 }
 
 // LoadHostConfig reads the box host config at path. A file that is not
@@ -369,16 +286,6 @@ func (s Settings) Envelope(w Where) (Envelope, error) {
 // root can change, links followed. CheckOutside is the rest of what a config's
 // file needs before a box is made from it.
 func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
-	return readHostConfig(path, explicit, true)
-}
-
-// ReadHostConfig is LoadHostConfig without the check of who can change the
-// file: for a command that only looks, and makes, starts and attaches no box.
-func ReadHostConfig(path string, explicit bool) (HostConfig, error) {
-	return readHostConfig(path, explicit, false)
-}
-
-func readHostConfig(path string, explicit, trust bool) (HostConfig, error) {
 	f, through, links, err := openFollowing(path)
 	if errors.Is(err, fs.ErrNotExist) && !explicit {
 		return HostConfig{}, nil
@@ -395,7 +302,7 @@ func readHostConfig(path string, explicit, trust bool) (HostConfig, error) {
 	if err != nil {
 		return HostConfig{}, err
 	}
-	if trust && h.hasSecrets() {
+	if h.hasSecrets() {
 		if err := checkTrust(f, links, os.Geteuid()); err != nil {
 			return HostConfig{}, fmt.Errorf("box host config %s: it declares a secret, so it must be a regular file that you or root own and that no group or other can write, named directly or by links of yours or root's: %w", path, err)
 		}
@@ -404,7 +311,7 @@ func readHostConfig(path string, explicit, trust bool) (HostConfig, error) {
 	return h, nil
 }
 
-// decodeHostConfig is readHostConfig's reading of b, the content of path.
+// decodeHostConfig is LoadHostConfig's reading of b, the content of path.
 func decodeHostConfig(path string, b []byte) (HostConfig, error) {
 	var h HostConfig
 	d := json.NewDecoder(bytes.NewReader(b))
@@ -469,7 +376,7 @@ func (u Unit) kind() string {
 	return KindWorkspace
 }
 
-// filled is unit name as the box host makes it, the defaults for its
+// filled is unit name as a box runs it, the defaults for its
 // kind in.
 func (h HostConfig) filled(name string, u Unit) Settings {
 	kind := u.kind()
@@ -516,18 +423,6 @@ func (h HostConfig) filled(name string, u Unit) Settings {
 	}
 	s.Command = slices.Clone(u.Command)
 	s.Description = u.Description
-	// The declaration, defaults in, without the internet, which a session
-	// changes without making the container again; secrets by reference.
-	decl, _ := json.Marshal(struct {
-		Kind, Image, Runtime, Memory string
-		CPUs                         float64
-		Pids                         int64
-		Files                        Files
-		Secrets                      map[string]string
-		Command                      []string
-	}{s.Kind, s.Image, s.Runtime, s.Memory, s.CPUs, s.Pids, s.Files, s.Secrets, s.Command})
-	sum := sha256.Sum256(decl)
-	s.Decl = hex.EncodeToString(sum[:])[:16]
 	return s
 }
 
@@ -551,7 +446,7 @@ func checkDescription(d string) error {
 // digits and inner hyphens, at most 32.
 var unitName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
 
-// Check refuses a config the box host cannot run safely: a value docker
+// Check refuses a config a box cannot run safely: a value docker
 // would misread, a unit past the limits or outside the images, an
 // internet that says two things, and a unit that breaks one of the
 // three rules (checkUnit).
@@ -593,7 +488,7 @@ func (h HostConfig) Check() error {
 		}
 	}
 	if len(h.Checkouts) > 0 {
-		return errors.New("checkouts is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; give --project, a clone you keep yourself")
+		return errors.New("checkouts is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; remove it: a box works on clones of the project dax starts in")
 	}
 	if h.DefaultProfile != "" {
 		if _, ok := ps[h.DefaultProfile]; !ok {
@@ -752,7 +647,7 @@ func (h HostConfig) checkUnit(name string, u Unit) error {
 	return nil
 }
 
-// checkSecretRef refuses a secret that is not a reference the box host
+// checkSecretRef refuses a secret that is not a reference dax
 // resolves: env:VAR, command:LINE or file:/abs/path.
 func checkSecretRef(ref string) error {
 	kind, rest, ok := strings.Cut(ref, ":")
@@ -783,15 +678,15 @@ func (h HostConfig) checkImage(field, image string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s %q: not among the images this box host takes (%s)", field, image, strings.Join(h.Images, ", "))
+	return fmt.Errorf("%s %q: not among the images the box host config takes (%s)", field, image, strings.Join(h.Images, ", "))
 }
 
 // withinLimits refuses s past the config's limits.
 func (h HostConfig) withinLimits(field string, s Settings) error {
 	l := h.Limits
 	if l.Memory != "" {
-		have, _ := parseSize(s.Memory)
-		ceiling, _ := parseSize(l.Memory)
+		have, _ := ParseSize(s.Memory)
+		ceiling, _ := ParseSize(l.Memory)
 		if have > ceiling {
 			return fmt.Errorf("%s: memory %s is more than the limit, %s", field, s.Memory, l.Memory)
 		}
@@ -817,7 +712,7 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	}
 	p, ok := h.profiles()[name]
 	if !ok {
-		return Resolved{}, fmt.Errorf("profile %q: this box host has %s", name, strings.Join(sortedNames(h.profiles()), ", "))
+		return Resolved{}, fmt.Errorf("profile %q: the box host config has %s", name, strings.Join(sortedNames(h.profiles()), ", "))
 	}
 	us := h.units()
 	s := h.filled(p.Workspace, us[p.Workspace])
@@ -827,8 +722,8 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 		return Resolved{}, err
 	}
 	if t.Memory != "" {
-		want, _ := parseSize(t.Memory)
-		have, _ := parseSize(s.Memory)
+		want, _ := ParseSize(t.Memory)
+		have, _ := ParseSize(s.Memory)
 		if want > have {
 			return Resolved{}, fmt.Errorf("tighten.memory %s is more than profile %s's %s; a session only narrows", t.Memory, name, s.Memory)
 		}
@@ -851,7 +746,7 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 		return Resolved{}, err
 	}
 	s.Rules = rules
-	out := Resolved{Profile: name, Workspace: s, Guard: r.Guard == nil || *r.Guard}
+	out := Resolved{Profile: name, Workspace: s}
 	want := p.MCP
 	if len(r.MCP) > 0 {
 		for _, m := range r.MCP {
@@ -937,7 +832,7 @@ func covers(p, h string) bool {
 	return ok && strings.HasSuffix(h, "."+d)
 }
 
-// The checks the box host's config and a session's settings share.
+// The checks the box host config and a session's settings share.
 var (
 	imageRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]*$`)
 	nameRef  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -967,7 +862,7 @@ func CheckName(field, name string) error {
 
 // CheckMemory refuses a size docker does not take.
 func CheckMemory(field, size string) error {
-	if _, err := parseSize(size); err != nil {
+	if _, err := ParseSize(size); err != nil {
 		return fmt.Errorf("%s %q: want a size as docker takes it (4g, 512m)", field, size)
 	}
 	return nil
@@ -1035,8 +930,8 @@ func checkLimits(field string, l Limits) error {
 	return nil
 }
 
-// parseSize is a size as docker takes it, in bytes.
-func parseSize(s string) (int64, error) {
+// ParseSize is a size as docker takes it, in bytes.
+func ParseSize(s string) (int64, error) {
 	m := sizeRef.FindStringSubmatch(s)
 	if m == nil {
 		return 0, fmt.Errorf("size %q", s)

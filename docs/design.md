@@ -728,7 +728,7 @@ What is not equal yet, and why:
   view is a Starter, so with `--executor` this machine runs none of
   these. The servers the
   workspace offers of its own
-  (`workspace.ServerProvider`: a box host's units) are beside
+  (`workspace.ServerProvider`: a box's units) are beside
   them, started by name (`mcpworkspace.ServerTransport`), and so are those a
   servers workspace offers (`Options.ServersWorkspace`,
   `servers_workspace`): a second workspace, granted servers alone
@@ -757,10 +757,9 @@ What is not equal yet, and why:
   word) and the declaration's digest, or the listing's hash where there is
   none; a box's
   units, which the user's box config names, need none, and a box is what
-  this program served or launched, never what an executor says of itself.
-  `box.confine` goes by the same two: the resolved box of a box host this
-  program launched, or the place statements of the box place it serves in
-  process (`agent/confine.go`).
+  this program serves, never what an executor says of itself.
+  `box.confine` goes by the same: the place statements of the box place it
+  serves in process (`agent/confine.go`).
   A trusted one is given to the kit as a deferred server
   (`agent/firstuse.go`, agentkit's `WithDeferredMCP`) when an extension
   gives the session `tool_search`, and is started at its first use: a load,
@@ -1042,8 +1041,7 @@ only what its one client asks for, and holds no list and reads no
 config. The capability's `start` field names them, with their bounds,
 and its `servers` field says the executor's workspace offers MCP
 servers of its own, which `agentworkspace/servers.list` and
-`servers.start` reach; a box host in front of the executor offers its
-units whatever that says.
+`servers.start` reach.
 Each session's processes are a table of its own, and an id another
 session started is refused; at most 32 are open at once, a write is at
 most 1 MiB, a read's reply at most 64 KiB, a read waits for output (a

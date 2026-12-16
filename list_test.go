@@ -18,7 +18,7 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
-	dbox "github.com/ChristopherDavenport/dax/internal/box"
+	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
 
@@ -135,11 +135,11 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 	}
 	// A --box session over here: its place records the project's box name
 	// as its ref, and its cwd is the box's root.
-	projHere, err := dbox.ProjectDir(here)
+	projHere, err := boxplace.ProjectDir(here)
 	if err != nil {
 		t.Fatal(err)
 	}
-	placeWS := json.RawMessage(`{"kind":"container","ref":"` + dbox.NameFor(projHere) + `","root":"/work","instance":"abc"}`)
+	placeWS := json.RawMessage(`{"kind":"container","ref":"` + boxplace.NameFor(projHere) + `","root":"/work","instance":"abc"}`)
 	ps, err := st.Create(context.Background(), agentsession.Header{CWD: "/work", Extra: map[string]json.RawMessage{"dax:workspace": placeWS}})
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 	placed := ps.Header().ID
 	st.Close()
 	oldHere, oldBox := old[0], old[1]
-	placedAt := "  container " + dbox.NameFor(projHere) + ":/work"
+	placedAt := "  container " + boxplace.NameFor(projHere) + ":/work"
 
 	sorted := func(ids ...string) []string { slices.Sort(ids); return ids }
 	boxSessions := sorted(inBox, otherAddr, dOld)
@@ -219,17 +219,16 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 	}
 }
 
-// A box whose profile has no MCP unit that mounts files runs its sessions in a
-// place the place maker makes, so dax sessions list shows the project's --box
-// sessions beside this machine's, as with no box config. A box whose profile
-// has a unit that mounts files runs on the box host, whose address lists its
-// own sessions, not the place's.
+// A --box session runs in a place the place maker makes, so dax sessions list
+// shows the project's --box sessions beside this machine's, as with no box
+// config. It goes by the directory, whatever the box host config says, one a
+// run would refuse included.
 func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 	h := home(t)
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
 	here := t.TempDir()
 	local := r.recordNamed(here, nil, "", "the local one")
-	pb, err := projectBox(here)
+	pbName, _, err := projectPlace(here)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +239,7 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 	// The place's root, and a session started below it: the listing goes by
 	// the place's ref, whatever the session's cwd in the place.
 	const placeRoot = "/work"
-	placeWS := json.RawMessage(`{"kind":"container","ref":"` + pb.Name + `","root":"` + placeRoot + `","instance":"abc"}`)
+	placeWS := json.RawMessage(`{"kind":"container","ref":"` + pbName + `","root":"` + placeRoot + `","instance":"abc"}`)
 	ps, err := st.Create(context.Background(), agentsession.Header{CWD: placeRoot + "/sub", Extra: map[string]json.RawMessage{"dax:workspace": placeWS}})
 	if err != nil {
 		t.Fatal(err)
@@ -274,7 +273,7 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 	}{
 		{"a place maker box lists the place's session", boxCfg("place.json", plainHost), []string{local, placed}},
 		{"a box whose unit mounts nothing is a place too", boxCfg("mcp.json", mcpHost), []string{local, placed}},
-		{"a box with a unit that mounts files lists the box host's sessions", boxCfg("mount.json", mountHost), nil},
+		{"a box with a unit that mounts files, which a run refuses, lists the same", boxCfg("mount.json", mountHost), []string{local, placed}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r.t = t
@@ -283,7 +282,7 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("listed %v, want %v\n%s", got, tc.want, out)
 			}
-			if slices.Contains(got, placed) && !strings.Contains(out, "  container "+pb.Name+":"+placeRoot) {
+			if slices.Contains(got, placed) && !strings.Contains(out, "  container "+pbName+":"+placeRoot) {
 				t.Errorf("the place's session does not say where its tools acted:\n%s", out)
 			}
 			// Each listed session's name is on its own line, the place's
@@ -300,27 +299,6 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 	}
 }
 
-// A box whose host config does not load is an error for dax sessions list:
-// the listing cannot tell whether its sessions run in a place, so it does
-// not guess the box host's address.
-func TestListFailsOnABrokenBoxHostConfig(t *testing.T) {
-	h := home(t)
-	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
-	here := t.TempDir()
-	broken := filepath.Join(t.TempDir(), "box-host.json")
-	write(t, broken, `{"units": `)
-	cfg := filepath.Join(h, "broken.json")
-	write(t, cfg, `{"box":{"host_config":"`+broken+`"}}`)
-	var out bytes.Buffer
-	err := runList(context.Background(), &out, r.root, here, cfg, config.Flags{})
-	if err == nil || !strings.HasPrefix(err.Error(), "sessions list: the box host config: ") {
-		t.Fatalf("dax sessions list over a broken host config = %v, want the host config's error", err)
-	}
-	if out.Len() != 0 {
-		t.Errorf("dax sessions list printed %q beside the error", out.String())
-	}
-}
-
 // A --box session recorded before the place maker, by the box host's
 // `dax execute --project <box name> --ref <image digest>`: its workspace is
 // the box's container, its ref the box's name and its root the project's
@@ -330,7 +308,7 @@ func TestListShowsABoxHostSessionOfTheProject(t *testing.T) {
 	h := home(t)
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
 	here := t.TempDir()
-	pb, err := projectBox(here)
+	pbName, _, err := projectPlace(here)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,19 +328,24 @@ func TestListShowsABoxHostSessionOfTheProject(t *testing.T) {
 		}
 		return s.Header().ID
 	}
-	ours := create(pb.Name)
-	theirs := create(dbox.NameFor(filepath.Join(t.TempDir(), "other")))
+	ours := create(pbName)
+	theirs := create(boxplace.NameFor(filepath.Join(t.TempDir(), "other")))
 	st.Close()
 
 	hostPath := filepath.Join(t.TempDir(), "box-host.json")
 	write(t, hostPath, `{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"}},"profiles":{"default":{"workspace":"workspace"}}}`)
 	cfg := filepath.Join(h, "place.json")
 	write(t, cfg, `{"box":{"host_config":"`+hostPath+`"}}`)
-	got, out := r.list(here, cfg, nil)
-	if !slices.Contains(got, ours) {
-		t.Errorf("the box host's session of the project is not listed: %v\n%s", got, out)
-	}
-	if slices.Contains(got, theirs) {
-		t.Errorf("another project's box host session is listed: %v", got)
+	for _, tc := range []struct{ name, cfg string }{
+		{"with a box config", cfg},
+		{"with no box config", ""},
+	} {
+		got, out := r.list(here, tc.cfg, nil)
+		if !slices.Contains(got, ours) {
+			t.Errorf("%s: the box host's session of the project is not listed: %v\n%s", tc.name, got, out)
+		}
+		if slices.Contains(got, theirs) {
+			t.Errorf("%s: another project's box host session is listed: %v", tc.name, got)
+		}
 	}
 }
