@@ -1,7 +1,7 @@
 package dax
 
 // This file is --box and `dax box`: a session's box, made by a box host
-// (`dax box serve`, here or over ssh) whose relay is the session's
+// (`dax box serve`, on this machine) whose relay is the session's
 // executor; and the box host itself.
 
 import (
@@ -50,9 +50,9 @@ func projectBox(dir string) (box.Box, error) {
 // in dir, and what the session asks of it. It is the session's
 // executor command, and its words are the executor's address, which
 // dax sessions list derives without starting anything: they name the
-// project, so two projects on one box host are two addresses. Here it
-// is this dax as `box serve`; over ssh, ssh running the box host's dax
-// there.
+// project, so two projects on one box host are two addresses. It is
+// this dax as `box serve`: a config no longer resolves to a box host
+// over ssh.
 func boxLauncher(s config.BoxSettings, dir string) (argv []string, request json.RawMessage, err error) {
 	request, err = json.Marshal(s.Request)
 	if err != nil {
@@ -351,7 +351,7 @@ func newBoxServeCmd(p program, d boxDeps) *cobra.Command {
 	f := &boxServeFlags{}
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "the box host: a session's executor, started by --box here or over ssh",
+		Short: "the box host: a session's executor, started by --box on this machine",
 		Args:  argsAtMost(0),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if f.checkout != "" {
@@ -362,7 +362,7 @@ func newBoxServeCmd(p program, d boxDeps) *cobra.Command {
 			}
 			return serveBoxHost(cmd.Context(), f, p, cmd.InOrStdin(), cmd.OutOrStdout(), d.client, d.start)
 		},
-		Annotations: map[string]string{olderCaller: "the dax that started this box host, by --box here or over ssh, is older than this one: run one dax version on both machines"},
+		Annotations: map[string]string{olderCaller: "the dax that started this box host is older than this one: update it, and if it started this one over ssh, which dax no longer does, use --workspace ssh:// there"},
 	}
 	defineFlags(cmd.Flags(), f.defs())
 	return cmd
