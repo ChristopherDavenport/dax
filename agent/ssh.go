@@ -49,7 +49,15 @@ const sshRedial = 5 * time.Minute
 // machine's, however alike the paths: its descriptor's ref names the host
 // and port (ssh://host:port, without the user), so the sessions, the
 // memory, the saved grants and the trust of a project are one host's. A
-// session recorded there is resumed only there.
+// session recorded there is resumed only there. Its root is the one the
+// remote reports, which must be an absolute, cleaned path; where it is not
+// target's path, one line says both. A session built on it starts none of
+// the MCP servers the remote declares in its servers.json.
+//
+// A call in flight when the connection drops fails, and the next connects
+// again. The server on the remote, and what it runs, may go on until that
+// machine's sshd notices the drop, which can take hours, while a new one
+// starts beside it, so a command that was running may still finish.
 func DialSSH(ctx context.Context, target connect.SSHTarget, o ExecutorOptions) (*Executor, error) {
 	if err := checkHide(o.Hide); err != nil {
 		return nil, err
