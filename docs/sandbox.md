@@ -21,7 +21,12 @@ cd ~/src/app
 dax --box
 ```
 
-`--box` starts a **box host**, `dax box serve`, and connects to it as
+A local box none of whose MCP units mounts files is a **place**: dax
+makes it itself, from the box host config, and runs the units beside it
+(see [Units beside a place](#units-beside-a-place)). The rest of this
+section is the **box host**, which any other box goes through.
+
+There, `--box` starts `dax box serve` and connects to it as
 its executor. The box host makes or reuses the project's box from its
 own config, then relays the session to the `dax execute` inside it.
 The box host is this dax, run as a child, on this machine (for another
@@ -184,6 +189,42 @@ box host offers the units as the workspace's own servers
 itself), so its tools are `mcp__<unit>__<tool>`, and a server that ends
 is started again on the next call.
 
+#### Units beside a place
+
+A local box none of whose units mounts files is made by dax itself (a
+place, README "The tools in a sandbox"), and its MCP units run beside
+it, each process in a container of its own that ends with it, made from
+the unit's `image` or `build`, `command`, `description`, `runtime`,
+limits and `internet`. The host's `limits` and `images` hold as they do
+on a box host. A unit reaches the hosts its `allow` names (`on` is every
+host) through a sidecar of its own, which runs in the workspace's image;
+`off` is no network. It mounts nothing: a unit with `files` keeps the
+whole box on the box host, one line says so, and such units go away with
+the box host. A unit with a secret needs hosts, and not `on`, as rule 1
+says, and may not be given a variable docker itself reads (`PATH`,
+`HOME`, `DOCKER_*`, `SSH_*` and the like). A runtime other than runsc,
+kata or runc is run as it is named and stated as runc, so
+`box.confine` claims nothing of it.
+
+The units are listed with the box (`/mcp`), and each starts at its first
+use, in `/tmp` with `HOME=/home/unit`; its image needs no `sh`. Its
+image is made ready when the session opens. Its secrets are read when it
+starts, and again at each restart: `env:` reads your session's
+environment less its credentials, but those `pass_env` or
+`executor.pass_env` names, and never the model's key or another
+credential dax holds for itself (a peer's or a server's token); `file:`
+reads the file; `command:` runs the line with `sh` in your home
+directory, with that same environment, for at most a minute. A value is
+given to the one `docker create` that takes it, through docker's
+environment, and is in no argument, log, error or record; docker keeps it
+in the container's configuration while the unit runs, as a box host's
+does. What the unit writes is redacted of its values. A unit that does
+not start says why.
+
+A dax that dies leaves its units' containers, which the next session
+with a box place removes in the background (only those no live dax
+holds), saying what failed to be removed.
+
 #### The three rules
 
 1. **A secret needs an allowlist.** A unit with `secrets` has
@@ -207,7 +248,7 @@ policy and the record see it.
 
 #### Secrets
 
-A unit's secrets are resolved on the box host when its container is
+On a box host, a unit's secrets are resolved there when its container is
 made, and given to that container alone, through docker's own
 environment: its command line names them (`-e NAME`) and never holds a
 value, and no label, log, error or message to the session does. Docker
@@ -582,6 +623,17 @@ change how often you are asked. `box.confine` in your config (or
   when the workspace unit has no internet and runs under gVisor or
   Kata. It needs the git guard, which is on by default (see [The git
   guard](#the-git-guard)): `box.guard` false refuses `workspace`.
+
+dax takes a box's word for its units from two places only: the box host
+it started itself, and the box place it serves itself. An executor or a
+workspace that says it is a box is not believed, and dax warns of one
+that does. On a place, dax reads each unit's place statement, without
+starting it, and the workspace's, and judges by those alone: a member
+that is missing, or that the maker did not make, keeps the call asking,
+and so does a statement it cannot read, which it says. The maker's own
+protection of your project stands in for the git guard there: a `clone`
+place's work comes back as git objects only, and an `rw` place holds the
+repository's git read-only.
 
 What it does, in the policy's terms: the session takes those calls as
 confined (agentpolicy's `ConfinedBy`) and adds a bare ask rule for each
