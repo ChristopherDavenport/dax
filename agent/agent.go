@@ -662,8 +662,10 @@ type Session struct {
 	personOnly map[string]bool
 	env        []string // what an MCP server outside the workspace starts with
 	// serverNames are the offered servers' two names (finalNames), which
-	// the header records when one differs.
+	// the header records, and configured the config's servers the session
+	// connects.
 	serverNames []offeredName
+	configured  []MCPServer
 	// newNames is the map a resume has to record when namesChanged
 	// (changedNames).
 	newNames     []offeredName
@@ -1342,6 +1344,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// ones', decided before anything goes by one (offerednames.go).
 	_, starts := ws.(workspace.Starter)
 	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP, &unread)
+	s.configured = servers
 	var before resumedRecord
 	if resume != "" && store != nil {
 		// A header that cannot be read fails the resume below, in the

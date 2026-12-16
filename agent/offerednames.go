@@ -19,7 +19,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 
@@ -195,7 +194,7 @@ func readResumed(ctx context.Context, store agentsession.Store, id string) (resu
 	return resumedRecord{
 		names:  names,
 		was:    ServersWorkspacesOf(sess.Header()),
-		loaded: append(agentkit.ToolsInForce(path), agentkit.ToolSearchLoads(path)...),
+		loaded: loadedIn(path),
 	}, err
 }
 
