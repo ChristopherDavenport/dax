@@ -714,9 +714,10 @@ until it is sent a message, and lasts for the session.
   dax's prompt a `task` has; the project's AGENTS.md chain still
   follows them. Left out, the peer has what a `task` has.
 - `model` and `tools`: as `task` takes them (see
-  [Sub-agents](#sub-agents)): `subagent` (the default), `main` or a
-  model id, and exactly the tools named, any of the main agent's, or a
-  task's default set. A model that is not one of the session's two
+  [Sub-agents](#sub-agents)): an entry's name or a model id, or left
+  out the sub-agent default; and exactly the tools named, any of the
+  creating conversation's, or its default set, which for a peer is what
+  it holds of a task's default. A model you did not configure
   **asks you first**, as the call `peer_model` with the id;
   `"allow": ["peer_model(claude-opus-*)"]` allows one by a glob over the
   id. A `task_model(...)` rule does not cover a peer, nor a
@@ -739,13 +740,15 @@ It is tied to the session:
 - It ends when the session closes, and a resumed session builds it
   again from the record.
 
-A session may create at most 16.
+A conversation may create at most 256 (an A2A caller's at most 16).
 
 ### Background, working peers and restarts
 
 - `background: true` on `peer_send` returns the call at once with a
   task id; the peer's answer arrives later as the task's result, a
-  message that wakes the agent. At most four run at once.
+  message that wakes the agent. A conversation runs at most 4 at once,
+  and the session at most 16 (the main conversation's and its peers'
+  together; A2A callers' conversations have 16 of their own).
 - A peer that answers but leaves work running in the background keeps
   its task working, as a served dax does (see
   [Serving peers](#serving-peers-dax-serve---a2a)), and the call
@@ -780,15 +783,30 @@ of its input or a background message, nothing is refused in your
 place: the call ends naming what waits, `agent "<name>" needs input
 before it can finish: 1 pending tool call(s): …`. A question the agent
 asks after its call returned is not put to you: the task ends saying
-what it waits on.
+what it waits on, and the next message to the peer has it make the call
+again, asked then. A question a tool itself puts in a created peer's
+run, an MCP server's say, names the peer.
 
 ### Who may use them
 
-`peer_create` and `peer_send` are the main conversation's. They are
-refused to an A2A caller's conversation, to a peer's own run, to a
-sub-agent and to a fork, and the last three are told to say in their
-answer what they need of a peer; a fork may call `peers`. Peers run where the session
-runs, never in an executor.
+The main agent has the three tools. A created peer may be given
+`peer_create`, `peer_send` and `peers` by naming them in `tools` (none is
+in the default set), and then creates and uses peers of its own. Only
+the main agent and a peer that holds them can hand them on.
+
+An A2A caller's conversation (`dax serve --a2a`) creates peers of its
+own too, in a set apart from yours and without your configured peers.
+Its peers have the default tools or fewer, cannot be given the peer
+tools, and are created and sent to without asking you; a model you did
+not configure still asks, and each call they make is decided as the
+caller's. It creates at most 16, and at most 64 callers' conversations
+keep their peers in memory: past that, the one used least recently with
+nothing in motion is dropped and its peers are found again on its
+record, and with all 64 at work one more is refused until one is done.
+
+`peer_create` and `peer_send` are refused to a sub-agent and to a fork;
+a fork may call `peers`. Peers run where the session runs, never in an
+executor.
 
 ## Config
 
@@ -2547,6 +2565,9 @@ dax serve --a2a --listen 127.0.0.1:7878
   same files, as parallel sub-agents do; nothing orders them. One
   conversation runs one task at a time: a message while one is in
   flight is refused, and the caller sends it again.
+- **Peers of its own.** A conversation may create peers and converse
+  with them, apart from yours: see
+  [Who may use them](#who-may-use-them).
 - **A task waits for what it set going.** A task stays working while
   the background work its runs started is in motion: a command started
   with `background`, a sub-agent run in the background. The end of each

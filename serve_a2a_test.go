@@ -1592,10 +1592,14 @@ func TestAnEscalatedCallNobodyAnswersEndsTheCallNamingIt(t *testing.T) {
 // at the first run's end and the late result started a run on an agent
 // nobody held.
 func TestAnA2ATaskWaitsForTheTasksItsRunStarted(t *testing.T) {
-	m := &backgroundThenEnd{command: "sleep 1.5; echo DONE-P"}
+	// The command ends a while after the turn that started it has, however
+	// long that turn took.
+	m := &backgroundThenEnd{command: "while [ ! -e ended ]; do sleep 0.05; done; sleep 1.5; echo DONE-P"}
 	// The background tool's command is bash's to allow, and a caller's
 	// call that would ask is refused with no view attached.
-	rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = m }, nil, false)
+	rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) {
+		o.Streamer, m.ended = m, filepath.Join(o.Dir, "ended")
+	}, nil, false)
 	s := serveA2A(t, rig, false, t.TempDir())
 	start := time.Now()
 	task, err := send(t, s.client(aliceToken), say("c1", "go"))
@@ -1752,7 +1756,7 @@ func (callsBuilder) CreateStream(_ context.Context, req openresponses.Request, s
 // caller's model ends its turn too, and the served agent's last answer
 // reaches it as the call's late result, in a run of its own.
 func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
-	served := &backgroundThenEnd{command: "sleep 1.5; echo DONE-P"}
+	served := &backgroundThenEnd{command: "sleep 4; echo DONE-P"}
 	s := startServeFront(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = served },
 		func(f *serveFront) { f.a2a, f.a2aDir = true, t.TempDir() })
 	t.Setenv("BUILDER_TOKEN", s.a2aToken())

@@ -1,9 +1,9 @@
 package a2a
 
 // What peer_create and peer_send take and who may call them: the model
-// claim of a created peer, the limits of its definition, the runs that
-// may not create or send, and the line that tells the user of a rule
-// that names a configured peer's tool of before v0.0.71.
+// claim of a created peer, the limits of its definition and of a caller's
+// loops, and the line that tells the user of a rule that names a
+// configured peer's tool of before v0.0.71.
 
 import (
 	"context"
@@ -35,7 +35,15 @@ const modelField = "model"
 const (
 	maxPeerDescription = 200
 	maxInstructions    = 32 << 10
-	maxCreated         = 16
+	maxCreated         = 256
+)
+
+// What an A2A caller's conversation may have, since its caller, not the
+// person, asks for it: the peers it creates, and the conversations with
+// peers kept in memory over every caller (hub.roomLocked).
+const (
+	maxCallerCreated = 16
+	maxCallerSets    = 64
 )
 
 // createFacts is the claim of a peer_create call: the call itself and,
@@ -44,7 +52,7 @@ const (
 // ModelCall of that id, asked about as task's task_model is, since it
 // can raise what the session spends. A key that is model in another
 // case is refused (agents.ModelOf), and the tool refuses it again.
-func (c *peerSet) createFacts(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
+func (c *hub) createFacts(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
 	id, err := agents.ModelOf(args)
 	if err != nil {
 		return agenttool.Facts{}, err
@@ -109,30 +117,9 @@ func checkDefinition(a createArgs) error {
 	return nil
 }
 
-// mainOnly refuses tool in a run that is not the session's main
-// conversation: an A2A caller's, a peer's own (its runs carry the
-// conversation as their owner, peers_end.go's record), a sub-agent's or
-// a fork's (agents.Nested). peer_create and peer_send are the main
-// conversation's: a created peer lasts for the session, a conversation
-// is one sequence the session keeps, and a held or background task is
-// mirrored by a task of the main agent's, which no child has.
-func (c *peerSet) mainOnly(ctx context.Context, tool string) error {
-	const why = "peers are the session's main conversation's to create and converse with"
-	if _, caller := c.env.Caller(ctx); caller {
-		return fmt.Errorf("%s is refused to an A2A caller's conversation: %s", tool, why)
-	}
-	if extension.OwnerFrom(ctx) != "" {
-		return fmt.Errorf("%s is refused in a peer's own run: %s; say in your answer what you need of another peer", tool, why)
-	}
-	if agents.Nested(ctx) {
-		return fmt.Errorf("%s is refused to a sub-agent and a fork: %s; say in your answer what to send or create", tool, why)
-	}
-	return nil
-}
-
-// created counts the created peers. The caller holds c.mu.
+// created counts the created peers, built or not. The caller holds c.mu.
 func (c *peerSet) created() int {
-	n := 0
+	n := len(c.defs)
 	for _, p := range c.peers {
 		if !p.outlives {
 			n++

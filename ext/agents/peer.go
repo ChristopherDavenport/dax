@@ -59,15 +59,6 @@ func (o Options) Configured(env extension.Env, id string) bool { return o.config
 // another case is refused.
 func ModelOf(args json.RawMessage) (string, error) { return modelOf(args) }
 
-// Nested reports whether ctx is inside a call of dax-agents': a
-// sub-agent's run or a fork's, at any depth. A tool that is the main
-// conversation's alone, and that a sub-agent may be given by name,
-// refuses there.
-func Nested(ctx context.Context) bool {
-	level, _ := ctx.Value(depthKey{}).(int)
-	return level > 0
-}
-
 // peerConfig is PeerConfig.
 func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) (agentturn.Config, error) {
 	cfg := o.task(ctx, env)
@@ -80,7 +71,7 @@ func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 	if err != nil {
 		return cfg, err
 	}
-	tools, changed, err := o.grant(ctx, env, cfg.Tools, p.Tools)
+	tools, changed, err := o.grant(ctx, env, cfg.Tools, p.Tools, true)
 	if err != nil {
 		return cfg, err
 	}
@@ -89,4 +80,12 @@ func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 	}
 	cfg.BeforeToolCall = env.ChildPolicy(p.Name)
 	return cfg, nil
+}
+
+// Deeper refuses, with the words a sub-agent past max_subagent_depth
+// gets, a call of name made at a level that may start none: the check a
+// peer_create makes, which counts levels with task and fork.
+func Deeper(ctx context.Context, name string, max int) error {
+	_, err := deeper(ctx, name, max)
+	return err
 }

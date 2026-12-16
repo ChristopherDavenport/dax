@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -18,8 +19,11 @@ import (
 // answers a late result with that result's last word.
 type backgroundThenEnd struct {
 	command string
-	mu      sync.Mutex
-	saw     []string
+	// ended, when set, is a file made once the answer that ends the first
+	// turn is written, which a command can wait for.
+	ended string
+	mu    sync.Mutex
+	saw   []string
 }
 
 func (m *backgroundThenEnd) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
@@ -66,7 +70,10 @@ func (m *backgroundThenEnd) CreateStream(_ context.Context, req openresponses.Re
 	if err := msg.Close(); err != nil {
 		return err
 	}
-	return em.Complete()
+	if err := em.Complete(); err != nil || m.ended == "" {
+		return err
+	}
+	return os.WriteFile(m.ended, nil, 0o600)
 }
 
 func (m *backgroundThenEnd) sawLate() bool {

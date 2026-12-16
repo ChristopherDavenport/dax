@@ -112,6 +112,9 @@ type Options struct {
 	// http.DefaultTransport. Only this package's tests set it, to trust
 	// a test server's certificate.
 	transport http.RoundTripper
+	// watch, when set, is given the session's hub of peers. Only this
+	// package's tests set it.
+	watch func(*hub)
 }
 
 var (
@@ -177,6 +180,8 @@ func loopback(host string) bool {
 // a sub-agent's and a created peer's prompt leave it out (dax-agents'
 // ownInstructions).
 const guide = "Peers are agents you hold a conversation with; use one for an agent you will come back to, such as a reviewer you send each revision to or a worker you redirect, and " + taskTool + " for work you can brief once and want one answer from.\n" +
+	"- Create a peer and send it its first message in one response: " + CreateTool + ", then " + SendTool + " to its default conversation.\n" +
+	"- A peer given " + CreateTool + ", " + SendTool + " and " + ListTool + " in " + CreateTool + "'s tools creates and uses peers of its own; they are not in the default set, and only the main agent and a peer that holds them can hand them on. A peer's default tools are those of the creating conversation's: a peer that creates one hands on what it holds of them.\n" +
 	"- A message to a conversation that is still working is delivered into that work.\n" +
 	"- When a peer asks you a question, your next message to it is the answer.\n" +
 	"- Name the conversation when you keep several with one peer; left out, it is " + DefaultConversation + "."
@@ -216,8 +221,11 @@ func New(o Options) extension.Extension {
 	// A fork may list the peers. It may not send or create: a
 	// conversation is one sequence the session keeps, and a fork's
 	// message would enter it unseen by the main conversation, under a
-	// task (held or background) no fork keeps (peers_rules.go mainOnly).
+	// task (held or background) no fork keeps.
 	e.ForkTools = []string{ListTool}
+	// A peer a conversation creates may be given the peer tools: they act
+	// on the loop that calls them (peers_loops.go).
+	e.PeerTools = []string{CreateTool, SendTool}
 	for _, r := range o.Remotes {
 		if r.TokenEnv != "" {
 			e.Secrets = append(e.Secrets, r.TokenEnv)
@@ -252,15 +260,18 @@ func New(o Options) extension.Extension {
 		wg.Wait()
 		// A rule naming a peer's tool of before v0.0.71 says so.
 		staleRules(env, names)
-		c := newCreated(env, o.Subagent)
+		h := newHub(env, o.Subagent)
 		for i, r := range o.Remotes {
 			if errs[i] != nil {
 				env.Log("[peer %s not offered: %v]", r.Name, errs[i])
-				c.absent(r, errs[i])
-				continue
 			}
-			c.configure(r, links[i])
+			h.remotes = append(h.remotes, remotePeer{r: r, l: links[i], err: errs[i]})
 		}
+		h.main()
+		if o.watch != nil {
+			o.watch(h)
+		}
+		c := h
 		offered, err := c.tools(len(o.Remotes) > 0)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", Name, err)

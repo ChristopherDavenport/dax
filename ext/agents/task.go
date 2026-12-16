@@ -139,7 +139,7 @@ func (o Options) resolveTask(env extension.Env, composed bool) func(context.Cont
 		if err != nil {
 			return cfg, nil, err
 		}
-		tools, changed, err := o.grant(ctx, env, cfg.Tools, a.Tools)
+		tools, changed, err := o.grant(ctx, env, cfg.Tools, a.Tools, false)
 		if err != nil {
 			return cfg, nil, err
 		}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -758,6 +759,10 @@ func submitLine(t agentturn.Control, ctl agent.Controls, quit func()) func(conte
 			r, err := command(ctx, t, ctl, l.Text, l.Running)
 			if r.quit {
 				quit()
+			}
+			// The client shows an error on one row.
+			if unknown := (*unknownCommandError)(nil); errors.As(err, &unknown) {
+				err = unknown.brief()
 			}
 			if err == nil && len(r.send) > 0 {
 				if l.Running {

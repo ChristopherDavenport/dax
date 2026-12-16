@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -51,6 +52,11 @@ import (
 // nothing of it), and sharing one would need dax-agents to export its
 // count, which no other extension could reach.
 const maxBackground = 4
+
+// maxBackgroundAll is the most the person's loops run together (the main
+// conversation and the peers below it), and the most every A2A caller's
+// loops run together: a caller does not use up the person's share.
+const maxBackgroundAll = 16
 
 // steerWait is how long a message to a working conversation waits for
 // the peer to name the task it is working on, which a background
@@ -134,16 +140,27 @@ func observing(ctx context.Context, f *flight) context.Context {
 	})
 }
 
-// room refuses a background message past maxBackground.
+// room refuses a background message past maxBackground in the loop, or
+// past maxBackgroundAll in the person's loops or the callers'.
 func (c *peerSet) room() error {
-	n := 0
+	caller := strings.HasPrefix(c.key, callerPrefix)
+	n, all := 0, 0
 	for _, m := range c.mirrored() {
-		if m.owned {
-			n++
+		if m.owned && strings.HasPrefix(m.loop, callerPrefix) == caller {
+			all++
+			if m.loop == c.key {
+				n++
+			}
 		}
 	}
 	if n >= maxBackground {
 		return fmt.Errorf("%d messages to peers are running in the background, the most there may be; wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
+	}
+	if all >= maxBackgroundAll && caller {
+		return fmt.Errorf("%d messages to peers are running in the background for this session's callers, the most there may be; wait for one's answer", all)
+	}
+	if all >= maxBackgroundAll {
+		return fmt.Errorf("%d messages to peers are running in the background in this session, the most there may be; wait for one's answer", all)
 	}
 	return nil
 }
@@ -192,6 +209,14 @@ func (c *peerSet) background(ctx context.Context, call agenttool.Call, p *peer, 
 			// the call up and leaves a relation peer's, which task_cancel
 			// asked to stop too.
 			p.stopTask(tctx, f)
+		}
+		if tctx.Err() != nil && f.task != nil {
+			// A background message cancelled ends the conversation's loop:
+			// what the peer created ends with it.
+			go func(t agenttool.Task) {
+				<-t.Done()
+				p.landed(label, t)
+			}(f.task)
 		}
 		return agents.LateResult(what, call.ID, "send the message without background", started, res, err), nil
 	}, func(t agenttool.Task) agenttool.Result {
@@ -248,11 +273,11 @@ type PeerTask struct {
 
 // noteTask records k in the main session.
 func (c *peerSet) noteTask(ctx context.Context, k PeerTask) {
-	kit := c.env.Kit()
-	if kit == nil || kit.Recorder() == nil {
+	rec, _ := c.where(ctx)
+	if rec == nil {
 		return
 	}
-	if _, err := kit.Recorder().Annotate(context.WithoutCancel(ctx), TaskNS, k); err != nil {
+	if _, err := rec.Annotate(context.WithoutCancel(ctx), TaskNS, k); err != nil {
 		c.env.Log("peer %s: recording the task %s of its conversation %s: %v", k.Peer, k.Task, k.Conversation, err)
 	}
 }
@@ -265,11 +290,11 @@ func (c *peerSet) taskOf(ctx context.Context, started agenttool.Background) (k P
 		k.Task = started.ID
 		return k, true
 	}
-	kit := c.env.Kit()
-	if kit == nil || kit.Recorder() == nil {
+	rec, sid := c.where(ctx)
+	if rec == nil {
 		return k, false
 	}
-	sess, err := kit.Recorder().Store().Open(context.WithoutCancel(ctx), kit.SessionID())
+	sess, err := rec.Store().Open(context.WithoutCancel(ctx), sid)
 	if err != nil {
 		return k, false
 	}
@@ -312,9 +337,14 @@ func (c *peerSet) resume(ctx context.Context, started agenttool.Background) (age
 	}
 	c.mu.Lock()
 	p, why := c.peers[k.Peer], c.lost[k.Peer]
+	_, notBuilt := c.defs[k.Peer]
 	c.mu.Unlock()
 	whose := fmt.Sprintf("the conversation %s of the peer %s", k.Conversation, k.Peer)
 	switch {
+	case p == nil && notBuilt:
+		// A created peer the record defines and this process has not
+		// built: its work did not outlive the session either.
+		return nil, fmt.Errorf("%w: the task of %s ended when the session restarted: a created peer's work does not outlive the session, and its answer was not delivered. %s", agenttool.ErrTaskLost, whose, kept)
 	case p == nil && why != "":
 		return nil, fmt.Errorf("%w: the task of %s was cut off when the session restarted, and cannot be asked for: %s", agenttool.ErrTaskLost, whose, why)
 	case p == nil:

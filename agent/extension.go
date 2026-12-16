@@ -61,6 +61,9 @@ type assembly struct {
 	// forkRefused are the names the extensions own and do not give a
 	// fork (extension.Extension.ForkTools), sorted.
 	forkRefused []string
+	// peerRefused are the names the extensions own and give neither a
+	// fork nor a created peer (ForkTools, PeerTools), sorted.
+	peerRefused []string
 }
 
 // ownedName is a name an extension owns: whose it is, and whether its
@@ -274,9 +277,17 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 				return nil, fmt.Errorf("extension %s: gives a fork %q, which is not a tool it owns", e.Name, n)
 			}
 		}
+		for _, n := range e.PeerTools {
+			if !slices.Contains(e.Owns, n) {
+				return nil, fmt.Errorf("extension %s: gives a created peer %q, which is not a tool it owns", e.Name, n)
+			}
+		}
 		for _, n := range e.Owns {
 			if !slices.Contains(e.ForkTools, n) {
 				a.forkRefused = append(a.forkRefused, n)
+				if !slices.Contains(e.PeerTools, n) {
+					a.peerRefused = append(a.peerRefused, n)
+				}
 			}
 		}
 		for _, n := range e.Owns {
@@ -514,10 +525,18 @@ func (e *sessionEnv) SearchScope(ctx context.Context, q *agentsession.Query) err
 }
 
 func (e *sessionEnv) Caller(ctx context.Context) (string, bool) { return callerOf(ctx) }
-func (e *sessionEnv) Model() openresponses.Streamer             { return e.s.opts.Streamer }
-func (e *sessionEnv) Omit(o agentkit.Omission)                  { e.s.refused = append(e.s.refused, o) }
-func (e *sessionEnv) Log(format string, args ...any)            { e.s.opts.log("%s", logText(format, args...)) }
-func (e *sessionEnv) SystemPrompt(except ...string) string      { return e.s.systemPrompt(except...) }
+
+// CarryCaller implements extension.Env.
+func (e *sessionEnv) CarryCaller(from, to context.Context) context.Context {
+	if who, ok := callerOf(from); ok {
+		return context.WithValue(to, peerKey{}, who)
+	}
+	return to
+}
+func (e *sessionEnv) Model() openresponses.Streamer        { return e.s.opts.Streamer }
+func (e *sessionEnv) Omit(o agentkit.Omission)             { e.s.refused = append(e.s.refused, o) }
+func (e *sessionEnv) Log(format string, args ...any)       { e.s.opts.log("%s", logText(format, args...)) }
+func (e *sessionEnv) SystemPrompt(except ...string) string { return e.s.systemPrompt(except...) }
 
 // Rules implements extension.Env: the user's, the project's and the
 // saved rules the session's options carry.
@@ -578,6 +597,13 @@ func (e *sessionEnv) SubagentDepth() int {
 // ForkRefused implements extension.Env.
 func (e *sessionEnv) ForkRefused() []string {
 	out := slices.Clone(e.a.forkRefused)
+	slices.Sort(out)
+	return out
+}
+
+// PeerRefused implements extension.Env.
+func (e *sessionEnv) PeerRefused() []string {
+	out := slices.Clone(e.a.peerRefused)
 	slices.Sort(out)
 	return out
 }
