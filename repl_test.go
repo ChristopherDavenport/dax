@@ -170,14 +170,14 @@ func TestTheREPLAnswersAQuestionWithANote(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m := &steps{
-		parent: [][2]string{{"task", `{"input":"write the file"}`}},
+		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"FROM_REPL","content":"x"}`}},
 	}
 	base := t.TempDir()
 	o := agent.Options{
 		Model: "scripted", Streamer: m, Dir: filepath.Join(base, "project"), Root: filepath.Join(base, "sessions"),
 		UserDir:    filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"})},
+		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools()},
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {
@@ -213,7 +213,7 @@ func TestTheREPLAnswersAQuestionWithANote(t *testing.T) {
 	})()
 	select {
 	case q := <-asked:
-		if q.Call == nil || q.Call.Name != "write" || !strings.Contains(q.Elicitation.Message, "the task sub-agent asks") {
+		if q.Call == nil || q.Call.Name != "write" || !strings.Contains(q.Elicitation.Message, "the worker sub-agent asks") {
 			t.Fatalf("asked %+v", q)
 		}
 	case <-time.After(15 * time.Second):
@@ -240,7 +240,7 @@ func TestTheREPLAnswersAQuestionWithANote(t *testing.T) {
 	if saw := m.sawInChild(); !strings.Contains(saw, "keep it short") || strings.Contains(saw, "The user said") {
 		t.Errorf("the sub-agent saw %q, want the user's note as theirs", saw)
 	}
-	checkRecordedQuestion(t, sess, "the task sub-agent asks", "write", "accept", "keep it short", atTerminal)
+	checkRecordedQuestion(t, sess, "the worker sub-agent asks", "write", "accept", "keep it short", atTerminal)
 }
 
 // The REPL shows what a sub-agent's question is about from the asked
@@ -253,9 +253,9 @@ func TestTheREPLShowsWhatAQuestionIsAbout(t *testing.T) {
 	cases := []struct {
 		name, message, subject, want string
 	}{
-		{"a subject", "the task sub-agent asks: approval required by default", "touch CHILD", "(the task sub-agent asks: approval required by default; about: touch CHILD)"},
-		{"no subject", "the task sub-agent asks: approval required by default", "", "(the task sub-agent asks: approval required by default)"},
-		{"named already", "the task sub-agent asks: touch CHILD needs approval", "touch CHILD", "(the task sub-agent asks: touch CHILD needs approval)"},
+		{"a subject", "the worker sub-agent asks: approval required by default", "touch CHILD", "(the worker sub-agent asks: approval required by default; about: touch CHILD)"},
+		{"no subject", "the worker sub-agent asks: approval required by default", "", "(the worker sub-agent asks: approval required by default)"},
+		{"named already", "the worker sub-agent asks: touch CHILD needs approval", "touch CHILD", "(the worker sub-agent asks: touch CHILD needs approval)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -275,7 +275,7 @@ func printSession(t *testing.T, ctx context.Context, m *steps) (*agent.Session, 
 	o := agent.Options{
 		Model: "scripted", Streamer: m, Dir: filepath.Join(base, "project"), Root: filepath.Join(base, "sessions"),
 		UserDir:    filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"})},
+		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools()},
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {
@@ -295,7 +295,7 @@ func printSession(t *testing.T, ctx context.Context, m *steps) (*agent.Session, 
 func TestPrintAtTheEndOfItsInputAnswersForNobody(t *testing.T) {
 	ctx := context.Background()
 	m := &steps{
-		parent: [][2]string{{"task", `{"input":"write the file"}`}},
+		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"NEVER","content":"x"}`}},
 	}
 	sess, dir := printSession(t, ctx, m)
@@ -303,7 +303,7 @@ func TestPrintAtTheEndOfItsInputAnswersForNobody(t *testing.T) {
 	if err := f.run(ctx, sess, sess); err != nil {
 		t.Fatal(err)
 	}
-	checkRecordedQuestion(t, sess, "the task sub-agent asks", "write", "cancel", "", agentsession.Trigger{})
+	checkRecordedQuestion(t, sess, "the worker sub-agent asks", "write", "cancel", "", agentsession.Trigger{})
 	// Nobody answered, so the sub-agent is not told the user denied
 	// its call: its call stays deferred and the task call fails
 	// input-required (#163).
@@ -324,7 +324,7 @@ func TestPrintAtTheEndOfItsInputAnswersForNobody(t *testing.T) {
 func TestPrintStopsWhileAQuestionWaitsOnALine(t *testing.T) {
 	ctx := context.Background()
 	m := &steps{
-		parent: [][2]string{{"task", `{"input":"write the file"}`}},
+		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"NEVER","content":"x"}`}},
 	}
 	sess, dir := printSession(t, ctx, m)
@@ -388,7 +388,7 @@ func waitIn(t *testing.T, w *syncBuf, sub string) {
 func TestALineTypedBeforeAQuestionDoesNotAnswerIt(t *testing.T) {
 	ctx := context.Background()
 	m := &steps{
-		parent: [][2]string{{"task", `{"input":"write the file"}`}},
+		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"NEVER","content":"x"}`}},
 	}
 	sess, dir := printSession(t, ctx, m)

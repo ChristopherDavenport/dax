@@ -149,7 +149,7 @@ func (s *served) attach() *tuiRig {
 	f := &attachFront{
 		hc:      s.hc,
 		name:    "dax",
-		exts:    []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"})},
+		exts:    []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools()},
 		console: []console.Option{console.WithInput(pr), console.WithOutput(r.out), console.WithoutSignalHandler(), console.WithWindowSize(220, 50)},
 		out:     r.pre,
 	}
@@ -192,7 +192,7 @@ func TestAnAttachedViewDrivesTheServedSession(t *testing.T) {
 // answered from the attached view with a note, which reaches the child.
 func TestASubagentsQuestionIsAnsweredWithANoteFromAnAttachedView(t *testing.T) {
 	m := &steps{
-		parent: [][2]string{{"task", `{"input":"write the file"}`}},
+		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
 	}
 	s := startServe(t, m, policy.Rules{})
@@ -204,13 +204,14 @@ func TestASubagentsQuestionIsAnsweredWithANoteFromAnAttachedView(t *testing.T) {
 	r.type_("keep it short\r")
 	r.waitFile("NOTED", true)
 	r.waitOutput("all done")
-	// The note is the person's own message, not a line of the policy's.
-	if saw := m.sawInChild(); !strings.Contains(saw, "keep it short") || strings.Contains(saw, "The user said") {
-		t.Errorf("the sub-agent saw %q, want the user's note as theirs", saw)
+	// The note reaches a peer as what its caller said, not as the
+	// person's own message, which a task read.
+	if saw := m.sawInChild(); !strings.Contains(saw, "The caller session said: keep it short") {
+		t.Errorf("the peer saw %q, want the user's note as its caller's", saw)
 	}
 	// Who answered is the person at the attached view's terminal, which
 	// serve's own token may claim (#183), under its principal's name.
-	checkRecordedQuestion(t, s.rig.sess, "the task sub-agent asks", "write", "accept", "keep it short", agentsession.Trigger{Kind: "human", Ref: "attach", Source: "terminal"})
+	checkRecordedQuestion(t, s.rig.sess, "the worker sub-agent asks", "write", "accept", "keep it short", agentsession.Trigger{Kind: "human", Ref: "attach", Source: "terminal"})
 	r.quit()
 }
 

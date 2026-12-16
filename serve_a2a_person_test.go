@@ -76,14 +76,14 @@ func outputs(t *testing.T, s *a2aServed, id string) string {
 
 // An A2A caller is refused, outright and asking no one, every tool that
 // reads or changes the person's own memory or learned skills, and so is
-// its sub-agent: a view attached that would approve anything is asked
+// its peer: a view attached that would approve anything is asked
 // nothing, the memory and the learned directory are as they were, and
 // nothing the caller is told holds the person's memory (#157's review,
 // H1).
 func TestAnA2ACallerCannotUseThePersonsMemoryOrSkills(t *testing.T) {
 	for _, tc := range []struct {
 		tool, args string
-		child      bool // called by the caller's task sub-agent
+		child      bool // called by the caller's peer
 	}{
 		{"memory_search", `{"query":"zebra"}`, false},
 		{"memory_save", `{"scope":"user","name":"planted","content":"planted"}`, false},
@@ -95,14 +95,14 @@ func TestAnA2ACallerCannotUseThePersonsMemoryOrSkills(t *testing.T) {
 	} {
 		name := tc.tool
 		if tc.child {
-			name = "a sub-agent's " + tc.tool
+			name = "a peer's " + tc.tool
 		}
 		t.Run(name, func(t *testing.T) {
 			m := &steps{parent: [][2]string{{tc.tool, tc.args}}}
 			if tc.child {
-				m = &steps{parent: [][2]string{{"task", `{"input":"look"}`}}, child: [][2]string{{tc.tool, tc.args}}}
+				m = &steps{parent: askPeer("look"), child: [][2]string{{tc.tool, tc.args}}}
 			}
-			rig := startRig(t, m, policy.Rules{Allow: []string{"task"}}, withThePersonsOwn(t), nil, false)
+			rig := startRig(t, m, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, withThePersonsOwn(t), nil, false)
 			s := serveA2A(t, rig, false, t.TempDir())
 			v := &answeringView{}
 			v.attach(t, s.rig.sess, agenttool.ActionAccept)
@@ -184,13 +184,13 @@ func (m *instructionsSeen) seen() []string {
 	return out
 }
 
-// A caller's requests, its own and its sub-agents', carry no memory
+// A caller's requests, its own and its peers', carry no memory
 // block: the person's memory, their user scope across every project
 // included, is shown to the person's own requests alone, and the
 // caller's conversation records none of it (#157's review, H1).
 func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
-	m := &instructionsSeen{steps: &steps{parent: [][2]string{{"task", `{"input":"look"}`}}}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"task"}}, func(o *agent.Options) {
+	m := &instructionsSeen{steps: &steps{parent: askPeer("look")}}
+	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
 		o.Streamer = m
 	}, nil, false)
@@ -205,8 +205,8 @@ func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	theirs := m.seen()
-	if len(theirs) < 3 {
-		t.Fatalf("the caller's run made %d requests, want its own two and its sub-agent's", len(theirs))
+	if len(theirs) < 4 {
+		t.Fatalf("the caller's run made %d requests, want its own and its peer's", len(theirs))
 	}
 	for _, in := range theirs {
 		if strings.Contains(in, "zebra") || strings.Contains(in, "launch-code") {
@@ -231,11 +231,11 @@ func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
 
 // A caller's skill catalogue leaves out the skills the model wrote for
 // the person (agentkit#129's WithSkillFilter): its requests, its
-// own and its sub-agents', list the installed skill and not the learned
+// own and its peers', list the installed skill and not the learned
 // one, which the person's own requests still list.
 func TestAnA2ACallersCatalogueLeavesOutLearnedSkills(t *testing.T) {
-	m := &instructionsSeen{steps: &steps{parent: [][2]string{{"task", `{"input":"look"}`}}}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"task"}}, func(o *agent.Options) {
+	m := &instructionsSeen{steps: &steps{parent: askPeer("look")}}
+	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
 		o.Streamer = m
 	}, nil, false)
@@ -250,8 +250,8 @@ func TestAnA2ACallersCatalogueLeavesOutLearnedSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	theirs := m.seen()
-	if len(theirs) < 3 {
-		t.Fatalf("the caller's run made %d requests, want its own two and its sub-agent's", len(theirs))
+	if len(theirs) < 4 {
+		t.Fatalf("the caller's run made %d requests, want its own and its peer's", len(theirs))
 	}
 	for _, in := range theirs {
 		if strings.Contains(in, "secret-recipe") {
@@ -301,13 +301,13 @@ func TestA2AIsNotServedOverThePersonsOwnFiles(t *testing.T) {
 }
 
 // The person's own AGENTS.md (~/.dax/AGENTS.md, agents_md_global) is in
-// their requests, not a caller's or its sub-agents', while the
+// their requests, not a caller's or its peers', while the
 // project's chain reaches both; the caller's conversation records none
 // of it (#157's review, L-b).
 func TestAnA2ACallersRequestsCarryNotThePersonsAgentsMD(t *testing.T) {
 	const personal, global, project = "PERSONAL-RULE-ostrich", "GLOBAL-RULE-heron", "PROJECT-RULE-otter"
-	m := &instructionsSeen{steps: &steps{parent: [][2]string{{"task", `{"input":"look"}`}}}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"task"}}, func(o *agent.Options) {
+	m := &instructionsSeen{steps: &steps{parent: askPeer("look")}}
+	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
 		o.Streamer = m
 		o.AgentsMD = true
 		g := filepath.Join(t.TempDir(), "rules.md")
@@ -336,8 +336,8 @@ func TestAnA2ACallersRequestsCarryNotThePersonsAgentsMD(t *testing.T) {
 		t.Fatal(err)
 	}
 	theirs := m.seen()
-	if len(theirs) < 3 {
-		t.Fatalf("the caller's run made %d requests, want its own two and its sub-agent's", len(theirs))
+	if len(theirs) < 4 {
+		t.Fatalf("the caller's run made %d requests, want its own and its peer's", len(theirs))
 	}
 	for _, in := range theirs {
 		if strings.Contains(in, personal) || strings.Contains(in, global) {
@@ -390,12 +390,12 @@ func (m *toolsSeen) seen() [][]string {
 	return out
 }
 
-// A caller's task may hold its sub-agent to fewer tools and give it
+// A caller's peer_create may hold its peer to fewer tools and give it
 // none beyond the default: naming one of the person's, which a person's
-// own call may give, is refused before a sub-agent starts.
-func TestAnA2ACallersTaskGivesNoToolBeyondTheDefault(t *testing.T) {
-	m := &toolsSeen{steps: &steps{parent: [][2]string{{"task", `{"input":"look","tools":["read","memory_save"]}`}}}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"task"}}, func(o *agent.Options) {
+// own call may give, is refused, and there is no peer to send to.
+func TestAnA2ACallersPeerIsGivenNoToolBeyondTheDefault(t *testing.T) {
+	m := &toolsSeen{steps: &steps{parent: askPeer("look", map[string]any{"tools": []string{"read", "memory_save"}})}}
+	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
 		o.Streamer = m
 	}, nil, false)
@@ -404,23 +404,28 @@ func TestAnA2ACallersTaskGivesNoToolBeyondTheDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	theirs := m.seen()
-	if len(theirs) != 2 {
-		t.Fatalf("the caller's run made %d requests, want its own two and no sub-agent's: %v", len(theirs), theirs)
+	// The caller's own three: one a call, and the answer (a task was one
+	// call, and two requests).
+	if len(theirs) != 3 {
+		t.Fatalf("the caller's run made %d requests, want its own three and no peer's: %v", len(theirs), theirs)
 	}
 	for _, names := range theirs {
-		if !slices.Contains(names, "task") {
-			t.Errorf("a sub-agent started for a caller's task naming the person's tool: %v", names)
+		if !slices.Contains(names, "peer_create") {
+			t.Errorf("a peer started for a caller's peer_create naming the person's tool: %v", names)
 		}
+	}
+	if got := outputs(t, s, "c1"); !strings.Contains(got, "tools: memory_save is not yours to give") || !strings.Contains(got, `no peer named "worker"`) {
+		t.Errorf("the caller was told %q, want the tool refused and no peer", got)
 	}
 }
 
 // A caller is not offered the tools the person keeps to themselves
-// (memory_*, skill_manage): its requests and its sub-agents' leave
+// (memory_*, skill_manage): its requests and its peers' leave
 // their definitions out, and so does the agent card, while the
 // person's own requests still offer them (#157's review, L-c).
 func TestAnA2ACallerIsNotOfferedThePersonsTools(t *testing.T) {
-	m := &toolsSeen{steps: &steps{parent: [][2]string{{"task", `{"input":"look"}`}}}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"task"}}, func(o *agent.Options) {
+	m := &toolsSeen{steps: &steps{parent: askPeer("look")}}
+	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
 		o.Streamer = m
 	}, nil, false)
@@ -439,8 +444,8 @@ func TestAnA2ACallerIsNotOfferedThePersonsTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	theirs := m.seen()
-	if len(theirs) < 3 {
-		t.Fatalf("the caller's run made %d requests, want its own two and its sub-agent's", len(theirs))
+	if len(theirs) < 4 {
+		t.Fatalf("the caller's run made %d requests, want its own and its peer's", len(theirs))
 	}
 	var sub bool
 	for _, names := range theirs {

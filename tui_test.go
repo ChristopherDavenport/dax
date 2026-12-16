@@ -180,7 +180,7 @@ func startRig(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.Opti
 	o := agent.Options{
 		Model: "scripted", Streamer: m, Dir: dir, Root: filepath.Join(base, "sessions"),
 		UserDir:    filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), memory.New(filepath.Join(base, "user", "memory"))},
+		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools(), memory.New(filepath.Join(base, "user", "memory"))},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -399,7 +399,7 @@ func TestTheTUIShowsTheStartLinesOnlyWhenVerbose(t *testing.T) {
 		r := startRig(t, &steps{}, policy.Rules{}, nil, func(f *tuiFront) { f.info.Verbose = verbose }, true)
 		r.quit()
 		pre := r.pre.String()
-		for _, want := range []string{"dax · test scripted · ", "session ", "policy: ", "rule(s) from extension:dax-coding", "tools: read, write, edit, glob, grep, ls, bash", "task ["} {
+		for _, want := range []string{"dax · test scripted · ", "session ", "policy: ", "rule(s) from extension:dax-coding", "tools: read, write, edit, glob, grep, ls, bash", "fork ["} {
 			if verbose != strings.Contains(pre, want) {
 				t.Errorf("verbose=%v: start lines have %q: %v\n%s", verbose, want, !verbose, pre)
 			}
@@ -577,22 +577,27 @@ func recordedDecisions(t *testing.T, sess *agent.Session) (reasons, subjects []s
 	return reasons, subjects
 }
 
-// A task child's held calls are questions on the screen, one at a
-// time, while the run goes; refused, nothing runs and the child is told
+// A peer's held calls are questions on the screen, one at a
+// time, while the run goes; refused, nothing runs and the peer is told
 // so. They were refused unasked before the client could ask a running
 // call's question.
-func TestATaskChildsHeldCallsAreAskedOnTheScreen(t *testing.T) {
+func TestAPeersHeldCallsAreAskedOnTheScreen(t *testing.T) {
 	m := &steps{
-		parent: [][2]string{{"task", `{"input":"look"}`}},
+		parent: askPeer("look"),
 		child:  [][2]string{{"bash", `{"command":"touch CHILD"}`}, {"read", `{"path":".env"}`}},
 	}
 	r := startTUI(t, m, policy.Rules{}, nil)
 	r.type_("go\r")
 	r.waitAsked("Question (1/1): bash")
-	r.waitOutput("the task sub-agent asks")
-	// What it asks about is the decision's subject, shown beside the
-	// question rather than written into its text.
-	r.waitOutput("about: touch CHILD")
+	r.waitOutput("the worker sub-agent asks")
+	// The call is shown with its arguments. A difference from a fork's
+	// question, and from a task's: the decision's subject, shown beside
+	// the question as "about:", does not come with a call a peer
+	// escalates.
+	r.waitOutput(`bash {"command":"touch CHILD"}`)
+	if strings.Contains(r.out.String(), "about: touch CHILD") {
+		t.Error("a peer's question now carries its subject: expect it, as a fork's does")
+	}
 	r.type_("n")
 	r.waitOutput("Reason for refusing")
 	r.type_("\r")
@@ -903,13 +908,13 @@ func TestWarningsHeldBackAreShownWhenTheSessionCannotOpen(t *testing.T) {
 // could ask a running call's question.
 func TestASubagentsAskIsAnsweredOnTheScreen(t *testing.T) {
 	m := &steps{
-		parent: [][2]string{{"task", `{"input":"write the file"}`}},
+		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"FROM_TASK","content":"x"}`}},
 	}
 	r := startTUI(t, m, policy.Rules{}, nil)
 	r.type_("go\r")
 	r.waitAsked("Question (1/1): write")
-	r.waitOutput("the task sub-agent asks")
+	r.waitOutput("the worker sub-agent asks")
 	r.waitFile("FROM_TASK", false)
 	r.type_("y")
 	r.waitFile("FROM_TASK", true)
@@ -919,7 +924,7 @@ func TestASubagentsAskIsAnsweredOnTheScreen(t *testing.T) {
 
 func TestRefusingASubagentsAskOnTheScreenTellsItWhy(t *testing.T) {
 	m := &steps{
-		parent: [][2]string{{"task", `{"input":"write the file"}`}},
+		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"REFUSED","content":"x"}`}},
 	}
 	r := startTUI(t, m, policy.Rules{}, nil)
@@ -936,16 +941,18 @@ func TestRefusingASubagentsAskOnTheScreenTellsItWhy(t *testing.T) {
 	saw := strings.Join(slices.Collect(maps.Values(m.childSaw)), "\n")
 	m.mu.Unlock()
 	// dax's words for the decline (the deferral's DeclineText,
-	// agentturn#304), with what the user said after them (#150).
-	if !strings.Contains(saw, "declined when asked") || !strings.Contains(saw, policy.NoWorkAround[:40]) || !strings.Contains(saw, "the user said: wrong file") {
-		t.Errorf("the sub-agent saw %q, want dax's refusal and the user's reason", saw)
+	// agentturn#304), with what the user said after them (#150), which
+	// reaches a peer as what its caller said (front/a2a's words), where a
+	// task read "the user said".
+	if !strings.Contains(saw, "declined when asked") || !strings.Contains(saw, policy.NoWorkAround[:40]) || !strings.Contains(saw, "the caller session said: wrong file") {
+		t.Errorf("the peer saw %q, want dax's refusal and the user's reason", saw)
 	}
 	// Told as a sub-agent, which has no user of its own to let decide:
 	// its result goes to the agent that gave it the task.
 	if strings.Contains(saw, "sub-agent asks:") || strings.Contains(saw, "let the user decide") || !strings.Contains(saw, "say so in your result") {
 		t.Errorf("the sub-agent saw %q, want the refusal in a sub-agent's terms", saw)
 	}
-	checkRecordedQuestion(t, r.sess, "the task sub-agent asks", "write", "decline", "wrong file", atTerminal)
+	checkRecordedQuestion(t, r.sess, "the worker sub-agent asks", "write", "decline", "wrong file", atTerminal)
 	r.quit()
 }
 
@@ -953,7 +960,7 @@ func TestRefusingASubagentsAskOnTheScreenTellsItWhy(t *testing.T) {
 // reaches the sub-agent beside the result.
 func TestAllowingASubagentsAskWithANoteTellsIt(t *testing.T) {
 	m := &steps{
-		parent: [][2]string{{"task", `{"input":"write the file"}`}},
+		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
 	}
 	r := startTUI(t, m, policy.Rules{}, nil)
@@ -964,11 +971,12 @@ func TestAllowingASubagentsAskWithANoteTellsIt(t *testing.T) {
 	r.type_("keep it short\r")
 	r.waitFile("NOTED", true)
 	r.waitOutput("all done")
-	// The note is the person's own message, not a line of the policy's.
-	if saw := m.sawInChild(); !strings.Contains(saw, "keep it short") || strings.Contains(saw, "The user said") {
-		t.Errorf("the sub-agent saw %q, want the user's note as theirs", saw)
+	// The note reaches a peer as what its caller said, not as the
+	// person's own message, which a task read.
+	if saw := m.sawInChild(); !strings.Contains(saw, "The caller session said: keep it short") {
+		t.Errorf("the peer saw %q, want the user's note as its caller's", saw)
 	}
-	checkRecordedQuestion(t, r.sess, "the task sub-agent asks", "write", "accept", "keep it short", atTerminal)
+	checkRecordedQuestion(t, r.sess, "the worker sub-agent asks", "write", "accept", "keep it short", atTerminal)
 	r.quit()
 }
 

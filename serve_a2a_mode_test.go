@@ -37,7 +37,7 @@ func TestAnA2ACallerIsNotUnderTheUsersMode(t *testing.T) {
 			return &steps{parent: [][2]string{{"write", `{"path":"PEER","content":"x"}`}}}
 		}, "PEER"},
 		{"a sub-agent's write under /mode bypassPermissions", "", policy.ModeBypass, func() *steps {
-			return &steps{parent: [][2]string{{"task", `{"input":"write the file"}`}}, child: [][2]string{{"write", `{"path":"NOTED","content":"x"}`}}}
+			return &steps{parent: askPeer("write the file"), child: [][2]string{{"write", `{"path":"NOTED","content":"x"}`}}}
 		}, "NOTED"},
 	} {
 		for _, view := range []bool{true, false} {
@@ -46,7 +46,7 @@ func TestAnA2ACallerIsNotUnderTheUsersMode(t *testing.T) {
 				name = tc.name + ", a view declines"
 			}
 			t.Run(name, func(t *testing.T) {
-				rig := startRig(t, tc.m(), policy.Rules{Allow: []string{"task"}}, func(o *agent.Options) {
+				rig := startRig(t, tc.m(), policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
 					if tc.start != "" {
 						o.Policy.Mode = tc.start
 					}
