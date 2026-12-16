@@ -1537,7 +1537,7 @@ An MCP server can run where the workspace is and be offered from
 there: `--servers FILE` names them in your config's own shape, each a
 command run in the served directory, at its root and with its
 environment. A session that dials the workspace, or whose hub it dials,
-connects each one it is granted (`servers`) beside its own, as
+is offered each one it is granted (`servers`) beside its own, as
 `mcp__<name>__<tool>`, under your rules, restarted when it ends, its
 standard error among the session's warnings: the same server, with the
 same interface, as one your config names with a `command`. A name is 1
@@ -1550,6 +1550,24 @@ offers, so allow an offered server's tools only for a workspace you
 trust to name its servers. An entry with a `url` or `"in":
 "host"` is refused: neither is the workspace's to run. The start line
 names each offered server and the variables it is given, never a value.
+
+#### When an offered server starts
+
+With `tool_search` (dax-toolsearch, on by default) an offered server is
+not started when the session opens. It is one line of the tools loaded on
+request, "(server, not started)", with what its workspace says it is for,
+and `/mcp` lists it as not started. Loading it or one of its tools with
+`tool_search` (`"select:mcp__<name>"`) starts it, and so does a
+`peer_create` that names one of its tools, and resuming a session, or an
+A2A caller's conversation, that had loaded one. From then its tools are
+loaded on request, a small server's all at once, and its prompts and
+resources are there. A start that fails is said, and loading it again
+tries again. A server its workspace no longer lists as it did when the
+session opened is not started; a served workspace says no digest of what
+it runs, so only the name, the description and whether it has secrets are
+compared, and a command changed under them goes unseen. A resume that
+cannot give the session a tool it had loaded says which and why. Without
+`tool_search` offered servers are connected when the session opens.
 
 #### Names of offered servers
 

@@ -728,8 +728,8 @@ What is not equal yet, and why:
   view is a Starter, so with `--executor` this machine runs none of
   these. The servers the
   workspace offers of its own
-  (`workspace.ServerProvider`: a box host's units) are connected beside
-  them, by name (`mcpworkspace.ServerTransport`), and so are those a
+  (`workspace.ServerProvider`: a box host's units) are beside
+  them, started by name (`mcpworkspace.ServerTransport`), and so are those a
   servers workspace offers (`Options.ServersWorkspace`,
   `servers_workspace`): a second workspace, granted servers alone
   (the scopes its `remote` client reports are exactly `servers`),
@@ -754,6 +754,16 @@ What is not equal yet, and why:
   none; a box's
   units, which the user's box config names, need none, and a box is what
   this program served or launched, never what an executor says of itself.
+  A trusted one is given to the kit as a deferred server
+  (`agent/firstuse.go`, agentkit's `WithDeferredMCP`) when an extension
+  gives the session `tool_search`, and is started at its first use: a load,
+  a resumed or caller's conversation's loaded tools (`StartLoaded`), or
+  `Env.StartTool` for a sub-agent given one of its tools. Every start lists
+  the workspace again and is refused when the server is not listed as it
+  was. What a start tells the session (`OnStart`) waits until the session is
+  open, and nothing a waiting call needs comes of it. A resume says which
+  loaded tools it goes on without, and records them. Without `tool_search`
+  offered servers are connected at open.
   A server placed on
   the host (`"in": "host"`) or at a `url` is called from this machine
   whatever the workspace, its tools never taken as confined. A `url`'s
@@ -798,7 +808,7 @@ own are built from the same fields a program's are:
 | dax-memory | `ext/memory` | the memory tools and block; the background pass after a run |
 | dax-a2a | `ext/a2a` | `peer_create`, `peer_send`, `peers` over the user's configured peers and created ones; rules that allow the three and ask about `peer` and `peer_model`; the guide to peers; the old per-peer renderers |
 | dax-plan | `ext/plan` | `exit_plan_mode`, plan mode's one ask; its renderer |
-| dax-toolsearch | `ext/toolsearch` | agentkit's `WithToolSearch` over `Env.DeferMCP`: a large MCP server's tools listed by name and loaded with `tool_search`, which its one rule allows |
+| dax-toolsearch | `ext/toolsearch` | agentkit's `WithToolSearch` over `Env.DeferMCP`: a large MCP server's tools listed by name and loaded with `tool_search`, which its one rule allows; with it, offered servers start at their first use |
 
 `dax.Main` builds dax-coding, dax-a2a, dax-plan and dax-toolsearch always (dax-a2a's
 tools are offered with no peer configured, since the main agent may

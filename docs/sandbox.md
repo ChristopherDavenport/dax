@@ -177,7 +177,8 @@ and its own sidecar. No unit can reach another unit, or the box, or
 their files but through what both mount. Its image needs `sh` and
 `sleep` (a distroless image has neither: build one from a base that
 does); its sidecar runs dax in the workspace's image. The session
-starts each unit's server as an MCP server named after the unit: the
+starts each unit's server, at its first use (README "When an offered
+server starts"), as an MCP server named after the unit: the
 box host offers the units as the workspace's own servers
 (`agentworkspace/servers.list` and `servers.start`, which it answers
 itself), so its tools are `mcp__<unit>__<tool>`, and a server that ends
