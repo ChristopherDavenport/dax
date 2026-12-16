@@ -58,15 +58,22 @@ environment). So a session with a box, and `dax box status` and `down`
 before they run docker or git, take out of dax's own environment what
 would have your machine run something of the project's:
 
-- from `PATH`, the relative and empty entries, and those in the
-  project, by its name or with links followed. The entries kept are
-  given with their links followed, and one that is not there is
-  dropped;
-- `DOCKER_CONFIG`, when it leads into the project (docker runs plugins
-  from it);
-- each `LD_*` and `DYLD_*` variable that names the project or leads to
-  the working directory (`LD_LIBRARY_PATH=/opt/lib:`, whose last entry
-  is empty).
+- from `PATH`, the relative and empty entries, and those whose way goes
+  into the project at any step, so a link to a link in the project goes
+  even when that leads out again. The project is known by any name it
+  has: through a link, in another case on a disk that does not tell them
+  apart, through a bind mount of it. The entries kept stay as you wrote
+  them, one that is not there among them;
+- `DOCKER_CONFIG`, when its way goes into the project (docker runs
+  plugins from it). docker then uses `~/.docker`;
+- from each `LD_*_PATH` and `DYLD_*_PATH` variable but `LD_RUN_PATH`,
+  the entries `PATH` would lose: `LD_LIBRARY_PATH=/opt/lib:` becomes
+  `/opt/lib`, its empty last entry being the working directory. One with
+  nothing left is unset;
+- each other `LD_*` and `DYLD_*` variable that names the project or a
+  relative path with a slash (`LD_PRELOAD=./x.so`). `LD_RUN_PATH`, a
+  linker's, and `LD_DEBUG_OUTPUT` load nothing, and are unset only when
+  they name the project.
 
 Everything dax starts after that has this environment: the key command,
 `claude`, docker and what docker starts by name (credential helpers, a
@@ -90,8 +97,21 @@ This leaves open:
   into the project, and the project's code they run;
 - a link in a `PATH` folder that is kept which points into the project;
 - a `PATH` folder in another project that a box has written;
+- a bind mount of a folder inside the project, which is not known for
+  the project's;
 - a later session without a box, or your own shell, which finds what
-  the box left there.
+  the box left there;
+- variables of a language that name the project (`PYTHONPATH`,
+  `NODE_OPTIONS`, `PERL5LIB`, `RUBYLIB`, `BASH_ENV`): a Python, Node,
+  Perl, Ruby or shell program dax starts (the key command, a hook, an
+  MCP server) loads the project's code. They are left alone, since hooks
+  and servers may need them;
+- a version manager's shims (asdf, mise, pyenv), which read the
+  project's `.tool-versions` or the like from the working directory;
+- `dax attach`, whose `$EDITOR` and clipboard programs are looked up in
+  its own shell's `PATH`;
+- `DOCKER_HOST` and `DOCKER_CERT_PATH` naming the project, and plugin
+  folders named in your own docker config.
 
 ### How long the place lasts
 
@@ -287,8 +307,9 @@ never the model's key or another credential dax holds for itself (a
 peer's or a server's token); `file:` reads the file; `command:` runs
 the line with `/bin/sh` in your home directory (`/` when there is
 none), with that same environment, for at most a minute, its `PATH`
-without relative and empty entries and those in the project (links
-followed), where a box can write a program, and without the `LD_*` and
+without relative and empty entries and those whose way goes into the
+project ([as dax's own](#what-dax-looks-up-on-your-machine)), where a
+box can write a program, and without the `LD_*` and
 `DYLD_*` variables and any other that names the project. A value is
 given to the one `docker create` that takes it, through docker's
 environment, and is in no argument, log, error or record; docker keeps
