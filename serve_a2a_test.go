@@ -1809,8 +1809,19 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 
 // A session resumed while a peer's task it holds is still working finds
 // the task again by its ID (the peer's tool resumes its tasks), and the
-// served agent's last answer still arrives as the call's late result.
+// served agent's last answer still arrives as the call's late result. A
+// task that ended while the session was closed is found too, and gives
+// its answer.
 func TestAResumedSessionFindsAPeersHeldTaskAgain(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		ended bool // the peer's task ends while the caller is closed
+	}{{"still working", false}, {"ended while away", true}} {
+		t.Run(c.name, func(t *testing.T) { resumeAPeersHeldTask(t, c.ended) })
+	}
+}
+
+func resumeAPeersHeldTask(t *testing.T, ended bool) {
 	served := &backgroundThenEnd{command: "sleep 2; echo DONE-P"}
 	s := startServeFront(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = served },
 		func(f *serveFront) { f.a2a, f.a2aDir = true, t.TempDir() })
@@ -1837,7 +1848,10 @@ func TestAResumedSessionFindsAPeersHeldTaskAgain(t *testing.T) {
 		caller.Close()
 		t.Fatalf("the caller holds %d tasks, want the call's", n)
 	}
-	id := caller.ID()
+	id, task := caller.ID(), ""
+	for _, held := range caller.Agent().Tasks() {
+		task = held.ID()
+	}
 	// The peer's task is not the session's to end: the close leaves it
 	// working and its record open.
 	if err := caller.Close(); err != nil {
@@ -1845,6 +1859,23 @@ func TestAResumedSessionFindsAPeersHeldTaskAgain(t *testing.T) {
 	}
 	if served.sawLate() {
 		t.Fatal("the served agent's command ended before the session was closed; the test resumed nothing")
+	}
+	if ended {
+		c := (&a2aServed{t: t, url: s.url}).client(s.a2aToken())
+		for {
+			got, err := c.GetTask(ctx, &a2a.TaskQueryParams{ID: a2a.TaskID(task)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status.State == a2a.TaskStateCompleted {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("the peer's task did not end: %s", got.Status.State)
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
 	}
 	resumed, err := agent.Resume(t.Context(), o, id)
 	if err != nil {
