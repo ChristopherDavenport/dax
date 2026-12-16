@@ -43,12 +43,15 @@ colon.
   its work comes back as branches when the place is returned. Your
   files and your `.git` are not the box's to write.
 - `rw`: the box works on the project's own files. The place holds the
-  repository's `.git` config and hooks out of the box's reach, but not
-  a hook file beside the configured hooks path in your tree: husky's
-  `core.hooksPath` is `.husky/_`, and `.husky/pre-commit` is beside it.
-  A program in the box can change the hook files in `.husky`, and your
-  next git command may run them on your machine. `clone` does not have
-  this. Read what a box changed before you run git.
+  repository's `.git` config and hooks, and the hook files in `.husky`,
+  out of the box's reach, but not what a hook runs: your project's
+  scripts, its `node_modules/.bin` (which husky puts first on the
+  `PATH`, so even for `sh`), and other hook managers' files, such as
+  `lefthook.yml` and `.pre-commit-config.yaml`. A program in the box can
+  change those, and your next git command may run them on your machine.
+  `clone` does not have this. Read what a box changed before you run
+  git, or run it with hooks off (`HUSKY=0` for husky's). In the box, a
+  checkout or merge that changes a file in `.husky` fails as read-only.
 
 ### How long the place lasts
 
@@ -520,11 +523,10 @@ that is missing, or that the maker did not make, keeps the call asking,
 and so does a statement it cannot read, which it says.
 
 In an `rw` place `workspace` does nothing, and one line at start says
-so: the place holds the repository's `.git` and the configured paths
-read-only, but not hook files beside them. husky's `core.hooksPath` is
-`.husky/_`, and the hooks you write are beside it, not under it, so a
-confined command could write `.husky/pre-commit`, which your next
-commit runs on your machine. The mode is what the place was made in,
+so: the place holds the repository's `.git`, the configured hooks path
+and `.husky` read-only, but not what a hook runs, so a confined command
+could write a script or a `node_modules/.bin` program that your next
+commit's hook runs on your machine. The mode is what the place was made in,
 which for a persistent place found running may not be what `box.mode`
 says now; a mode dax cannot read is not claimed. Units are claimed in
 either mode.
