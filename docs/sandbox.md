@@ -60,6 +60,19 @@ both work from `dax attach` too and end the served session. A place
 whose session died is returned or abandoned by the next session's
 sweep, or with `dax box down`.
 
+A place with `lifetime` `session` is one session's. Two `clone`
+sessions over one project have two places, each with its own home,
+`/tmp`, processes and clones. An `rw` place and a persistent place take
+their tree alone: a second `rw` session over one tree, a second session
+on a persistent place, and any other box session over the tree of
+either, are refused.
+
+Up to v0.0.81 a box with MCP units was one container per project,
+shared by all its sessions until `dax box down`. Now what was in the
+box's home and `/tmp`, and its background processes, does not carry
+over to another session, unless `box.lifetime` `persistent` keeps the
+place.
+
 ### What the session says, and what the box host config decides
 
 What a box is made of, its image, runtime, limits, internet and
@@ -570,8 +583,8 @@ internet is what [The box's internet](#the-boxs-internet) gives it, and
 `on` is any host on the internet. Its process limit is per user: under
 gVisor and Kata, `--pids-limit` does not hold (both started 1000
 processes under a limit of 100 here), and `--ulimit nproc` does (95 and
-97); the processes of every session in a box, all the box's user's,
-count against it together. And anything mounted is reachable: in `rw`
+97); a box's processes, all the box's user's, count against it
+together. And anything mounted is reachable: in `rw`
 mode, your project's files, read-write.
 
 ## What runs where
