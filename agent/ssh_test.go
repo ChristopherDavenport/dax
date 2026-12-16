@@ -236,15 +236,15 @@ func TestADirectoryOverSSHIsNotThisMachinesOfTheSamePath(t *testing.T) {
 		want []string
 	}{{"here", local2.Descriptor(), []string{"bash(make *)"}}, {"over ssh", ex.Workspace().Descriptor(), nil}} {
 		got, err := readGrants(grants, c.d)
-		if err != nil || !slices.Equal(got, c.want) {
+		if err != nil || !slices.Equal(got.allow, c.want) {
 			t.Errorf("grants %s: %v, %v; want %v", c.what, got, err, c.want)
 		}
 	}
 	// And the other way: one saved over ssh is not this machine's.
-	if err := saveGrant(grants, ex.Workspace().Descriptor(), "bash(rm *)"); err != nil {
+	if err := saveGrant(grants, ex.Workspace().Descriptor(), "bash(rm *)", nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := readGrants(grants, local2.Descriptor()); err != nil || !slices.Equal(got, []string{"bash(make *)"}) {
+	if got, err := readGrants(grants, local2.Descriptor()); err != nil || !slices.Equal(got.allow, []string{"bash(make *)"}) {
 		t.Errorf("grants here after one over ssh: %v, %v", got, err)
 	}
 

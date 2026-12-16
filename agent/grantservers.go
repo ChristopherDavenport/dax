@@ -1,0 +1,155 @@
+package agent
+
+// Which MCP server a saved grant was given to. A rule names a server's
+// tools by the server's name alone (mcp__<name>__<tool>), and another
+// server may have that name later: another project's config, --mcp's
+// next command, one /mcp add starts, one a workspace offers. So a grant
+// kept for the project records the server it was given to, and is in
+// force only while the server that has the name is that one.
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/ChristopherDavenport/agentpolicy"
+
+	"github.com/ChristopherDavenport/dax/internal/config"
+)
+
+// The origins of an MCP server: who declares it (grantServer.Origin).
+const (
+	originUser    = "user"    // the user's config
+	originProject = "project" // the project's config
+	originFlag    = "flag"    // --mcp
+	originAdd     = "add"     // /mcp add
+	originEditor  = "editor"  // an editor over ACP
+	originOffered = "offered" // a workspace
+	originBox     = "box"     // a box's units
+)
+
+// grantServer is an MCP server as a saved grant records it: who declares
+// it and what is known of it. Two are one server when they are equal.
+// What may hold something private, a command line, a URL or an address,
+// is kept hashed only.
+type grantServer struct {
+	Origin string `json:"origin"`
+	// Name is the name its declarer knows it by.
+	Name string `json:"name"`
+	// From is, of an offered server, the servers workspace's name, "" for
+	// the session's own workspace.
+	From string `json:"from,omitempty"`
+	// Address is, of an offered server, the hash of the address dax
+	// reached its workspace at, as the trust file has it (offeredtrust.go).
+	Address string `json:"address_sha256,omitempty"`
+	// URL is, of a server of the user's config, the hash of its URL, when
+	// it has one. Its command is left out, so a new version of the server
+	// keeps its grants: the user's own config is theirs to change.
+	URL string `json:"url_sha256,omitempty"`
+	// Declaration is, of a server of the project's config, --mcp, /mcp add
+	// or an editor, the hash of its command, URL and placement ("in").
+	Declaration string `json:"declaration_sha256,omitempty"`
+}
+
+// declaredServer is the identity of a server m that a config, the command
+// line, /mcp add or an editor declares.
+func declaredServer(m MCPServer) grantServer {
+	origin := m.origin
+	switch {
+	case origin != "":
+	case m.Flag:
+		origin = originFlag
+	case m.Project:
+		origin = originProject
+	default:
+		origin = originUser
+	}
+	id := grantServer{Origin: origin, Name: m.Name}
+	url := ""
+	if m.URL != "" {
+		url = normalURL(m.URL)
+	}
+	if origin == originUser {
+		if url != "" {
+			id.URL = addressID(url)
+		}
+		return id
+	}
+	in := ""
+	if m.Host {
+		in = config.MCPInHost
+	}
+	id.Declaration = addressID(struct {
+		Command string `json:"command"`
+		URL     string `json:"url"`
+		In      string `json:"in"`
+	}{m.Command, url, in})
+	return id
+}
+
+// offeredIdentity is the identity of the server the list l offers under
+// the declared name: a box's unit, or one a workspace offers at l's
+// address. It is nil for one that cannot be identified, offered over a
+// transport the program made, which has no address (ConnectExecutor).
+func offeredIdentity(o Options, l workspaceServers, declared string) *grantServer {
+	switch {
+	case l.from == "" && o.boxUnits():
+		return &grantServer{Origin: originBox, Name: declared}
+	case l.address == "":
+		return nil
+	}
+	return &grantServer{Origin: originOffered, Name: declared, From: l.from, Address: l.address}
+}
+
+// identity is m as a saved grant records it, nil for a server that cannot
+// be identified, whose tools are granted for the session alone.
+func (m MCPServer) identity() *grantServer {
+	if m.offeredBy != nil {
+		return m.offeredID
+	}
+	id := declaredServer(m)
+	return &id
+}
+
+// setMCPIdentity keeps which server has name now, once it is one the
+// session connects.
+func (s *Session) setMCPIdentity(m MCPServer) {
+	s.serversMu.Lock()
+	defer s.serversMu.Unlock()
+	if s.mcpIDs == nil {
+		s.mcpIDs = map[string]*grantServer{}
+	}
+	s.mcpIDs[m.Name] = m.identity()
+}
+
+// ruleServer is the identity of the server that now has the name whose
+// tools rule names, nil when the session has none of that name, or one it
+// cannot identify, and for a rule that is no one server's.
+func (s *Session) ruleServer(rule string) *grantServer {
+	name, ok := serverOfRule(rule)
+	if !ok {
+		return nil
+	}
+	s.serversMu.Lock()
+	defer s.serversMu.Unlock()
+	return s.mcpIDs[name]
+}
+
+// namesMCPTool says whether rule can name a tool of an MCP server: a name
+// under mcp__, or a glob such a name can match.
+func namesMCPTool(rule string) bool {
+	parsed, err := agentpolicy.ParseRules(rule)
+	return err == nil && slices.ContainsFunc(parsed, func(r agentpolicy.Rule) bool {
+		lit, _, glob := strings.Cut(r.Tool, "*")
+		return strings.HasPrefix(lit, "mcp__") || glob && strings.HasPrefix("mcp__", lit)
+	})
+}
+
+// serverOfRule is the one server whose tools rule names, as
+// mcp__<server>__<tool> or mcp__<server>__*.
+func serverOfRule(rule string) (string, bool) {
+	parsed, err := agentpolicy.ParseRules(rule)
+	if err != nil || len(parsed) != 1 {
+		return "", false
+	}
+	return serverOfTool(parsed[0].Tool)
+}

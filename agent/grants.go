@@ -46,7 +46,9 @@ const (
 
 // GrantOffer is what dax offers beside a permission: Rule, the rule an
 // approval "always" would grant ("" offers only once), and Saved,
-// whether it can be kept for the project.
+// whether it can be kept for the project: false for a session that keeps
+// none, and for a tool of an MCP server dax cannot identify (one a
+// program connects over a transport of its own).
 type GrantOffer struct {
 	Rule  string
 	Saved bool
@@ -89,7 +91,13 @@ func (s *Session) GrantOffer(ctx context.Context, callID string) GrantOffer {
 	if r, err := agentpolicy.ParseRules(rule); rule == "" || err != nil || len(r) != 1 {
 		return GrantOffer{}
 	}
-	return GrantOffer{Rule: rule, Saved: s.opts.grantsFile() != ""}
+	return GrantOffer{Rule: rule, Saved: s.keepable(rule)}
+}
+
+// keepable says whether rule can be kept for the project: a rule of an
+// MCP server's tool only while dax can say which server it is.
+func (s *Session) keepable(rule string) bool {
+	return s.opts.grantsFile() != "" && (!namesMCPTool(rule) || s.ruleServer(rule) != nil)
 }
 
 // Grant makes the grant a person chose with their approval of the
@@ -99,7 +107,8 @@ func (s *Session) GrantOffer(ctx context.Context, callID string) GrantOffer {
 // scope), which a mode switch leaves in force and which ends with the
 // conversation. GrantSaved keeps the rule in the user's grants file
 // for the project and rebuilds the policy with it (SetPolicy, its
-// reason the rule). GrantOnce does nothing. Make it before the Resume
+// reason the rule). A rule of an MCP server's tool is kept with the
+// server it was granted for. GrantOnce does nothing. Make it before the Resume
 // that answers the call, while the engine still holds its verdict.
 func (s *Session) Grant(ctx context.Context, callID string, kind GrantKind, rule string) error {
 	if kind == GrantOnce {
@@ -110,14 +119,18 @@ func (s *Session) Grant(ctx context.Context, callID string, kind GrantKind, rule
 	case offer.Rule == "" || offer.Rule != rule:
 		return fmt.Errorf("dax offers no grant of %s for this call", rule)
 	case kind == GrantSaved && !offer.Saved:
-		return errors.New("this session keeps no grants for the project")
+		return fmt.Errorf("this session cannot keep %s for the project", rule)
 	}
 	eng := s.Kit.Engine()
 	switch kind {
 	case GrantSession:
 		return s.grantSession(ctx, rule)
 	case GrantSaved:
-		if err := saveGrant(s.opts.grantsFile(), s.ws.Descriptor(), rule); err != nil {
+		var server *grantServer
+		if namesMCPTool(rule) {
+			server = s.ruleServer(rule)
+		}
+		if err := saveGrant(s.opts.grantsFile(), s.ws.Descriptor(), rule, server); err != nil {
 			return fmt.Errorf("%s was not kept: %w", rule, err)
 		}
 		s.modes.mu.Lock()
@@ -441,28 +454,57 @@ type grantsFileData struct {
 	Projects []savedGrants `json:"projects"`
 }
 
+// savedGrants are one project's: Allow the rules of no MCP server's
+// tools, and MCP those of an MCP server's, each with the server it was
+// granted for. A dax older than mcp ignores it, so asks again rather
+// than apply such a grant by name, and drops it when it saves.
 type savedGrants struct {
 	Workspace recordedWorkspace `json:"workspace"`
 	Allow     []string          `json:"allow"`
+	MCP       []mcpGrant        `json:"mcp,omitempty"`
 }
 
-// readGrants is the rules file keeps for the project in d; a missing
-// file keeps none, and so does one another account could have written,
-// with an error that says so. A rule that does not parse is left out.
-func readGrants(file string, d workspace.Descriptor) ([]string, error) {
+// mcpGrant is a rule of an MCP server's tool and the server it was
+// granted for.
+type mcpGrant struct {
+	Rule   string      `json:"rule"`
+	Server grantServer `json:"server"`
+}
+
+// keptGrants is what the grants file keeps for one project. A rule in
+// allow that names an MCP server's tool is one saved before grants
+// recorded the server, or one written there by hand.
+type keptGrants struct {
+	allow []string
+	mcp   []mcpGrant
+}
+
+// readGrants is what file keeps for the project in d; a missing file
+// keeps none, and so does one another account could have written, with an
+// error that says so. A rule that does not parse is left out.
+func readGrants(file string, d workspace.Descriptor) (keptGrants, error) {
+	var out keptGrants
 	g, err := readGrantsFile(file)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
-	var out []string
+	granting := func(r string) bool {
+		parsed, err := agentpolicy.ParseRules(r)
+		return err == nil && len(parsed) == 1 && !strings.HasPrefix(parsed[0].Spec, "!")
+	}
 	for _, p := range g.Projects {
 		if p.Workspace != key {
 			continue
 		}
 		for _, r := range p.Allow {
-			if parsed, err := agentpolicy.ParseRules(r); err == nil && len(parsed) == 1 && !strings.HasPrefix(parsed[0].Spec, "!") {
-				out = append(out, r)
+			if granting(r) {
+				out.allow = append(out.allow, r)
+			}
+		}
+		for _, m := range p.MCP {
+			if granting(m.Rule) {
+				out.mcp = append(out.mcp, m)
 			}
 		}
 	}
@@ -488,8 +530,13 @@ func readGrantsFile(file string) (grantsFileData, error) {
 }
 
 // saveGrant adds rule to what file keeps for the project in d, in a
-// private directory, the file replaced whole.
-func saveGrant(file string, d workspace.Descriptor, rule string) error {
+// private directory, the file replaced whole. A rule of an MCP server's
+// tool is kept with server, which it then needs, and takes the place of
+// the same rule saved with none.
+func saveGrant(file string, d workspace.Descriptor, rule string, server *grantServer) error {
+	if namesMCPTool(rule) != (server != nil) {
+		return fmt.Errorf("%s: a rule of an MCP server's tool, and no other, is kept with its server", rule)
+	}
 	if err := private.SecureDir(filepath.Dir(file)); err != nil {
 		return err
 	}
@@ -503,8 +550,19 @@ func saveGrant(file string, d workspace.Descriptor, rule string) error {
 		g.Projects = append(g.Projects, savedGrants{Workspace: key})
 		i = len(g.Projects) - 1
 	}
-	if !slices.Contains(g.Projects[i].Allow, rule) {
-		g.Projects[i].Allow = append(g.Projects[i].Allow, rule)
+	p := &g.Projects[i]
+	if server == nil {
+		if !slices.Contains(p.Allow, rule) {
+			p.Allow = append(p.Allow, rule)
+		}
+	} else {
+		p.Allow = slices.DeleteFunc(p.Allow, func(r string) bool { return r == rule })
+		if m := (mcpGrant{Rule: rule, Server: *server}); !slices.Contains(p.MCP, m) {
+			p.MCP = append(p.MCP, m)
+		}
+	}
+	if p.Allow == nil {
+		p.Allow = []string{}
 	}
 	b, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {

@@ -483,6 +483,9 @@ type MCPServer struct {
 	// Project says the project's config named the server: it starts only
 	// when the user trusts the project's set (Options.TrustMCP).
 	Project bool
+	// Flag says --mcp gave the server on the command line, not a config:
+	// a grant kept for one of its tools records the server as that.
+	Flag bool
 	// Description says what the server is for, for a person reading a
 	// list of servers.
 	Description string
@@ -495,7 +498,12 @@ type MCPServer struct {
 	// declared is the name the offering workspace knows the server by,
 	// which starts it there; Name is then the session's for it
 	// (finalNames).
-	declared  string
+	declared string
+	// origin is originAdd or originEditor for a server the session
+	// started mid-way, and offeredID an offered server's identity, nil
+	// for one that has none (grantservers.go).
+	origin    string
+	offeredID *grantServer
 	offeredAs Placement
 	offeredAt string
 	// offeredSecrets is the offering's mark that it gives the server
@@ -753,6 +761,10 @@ type Session struct {
 	// as Info.MCP lists them.
 	servers   []MCPServerInfo
 	serversMu sync.Mutex
+	// mcpIDs is, by name, which server each MCP server the session
+	// connects is, as a saved grant records it, nil for one it cannot
+	// identify; serversMu guards it.
+	mcpIDs map[string]*grantServer
 	// deferred is deferMCP's answer for each server by name, decided
 	// once (mcpdefer.go), under serversMu.
 	deferred map[string]bool
@@ -1360,6 +1372,10 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			offered = append(offered, m)
 		}
 	}
+	// Which server has each name, which a saved grant goes by.
+	for _, m := range slices.Concat(servers, offered) {
+		s.setMCPIdentity(m)
+	}
 	// A recorded name stays its server's, offered now or not.
 	for _, final := range slices.Sorted(maps.Values(recorded)) {
 		if !slices.Contains(s.reserved, final) {
@@ -1372,11 +1388,14 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		// The rules the user kept for this project ("yes, always").
 		if f := o.grantsFile(); f != "" {
 			settings.SavedPath = f
-			saved, err := readGrants(f, ws.Descriptor())
+			kept, err := readGrants(f, ws.Descriptor())
 			if err != nil {
 				fmt.Fprintf(warnings{}, "dax: %v\n", err)
 			}
-			settings.Saved = append(slices.Clone(settings.Saved), saved...)
+			settings.Saved = append(slices.Clone(settings.Saved), kept.allow...)
+			for _, g := range kept.mcp {
+				settings.Saved = append(settings.Saved, g.Rule)
+			}
 		}
 		// box.confine: the box's tools the policy takes as confined, and
 		// the rules that make that matter (confine.go).
@@ -2200,7 +2219,8 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 			return "", fmt.Errorf("mcp %s: the configured server %s offers tools under that name; pick another", name, m)
 		}
 	}
-	t, mopts, info, err := s.mcpStart(ctx, MCPServer{Name: name, Command: command})
+	m := MCPServer{Name: name, Command: command, origin: originAdd}
+	t, mopts, info, err := s.mcpStart(ctx, m)
 	if err != nil {
 		return "", err
 	}
@@ -2208,6 +2228,7 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 	if err != nil {
 		return "", err
 	}
+	s.setMCPIdentity(m)
 	info.Added = label
 	s.serversMu.Lock()
 	s.servers = append(s.servers, info)
@@ -2223,6 +2244,11 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 func (s *Session) RemoveMCP(label string) error {
 	err := s.Kit.RemoveMCP(label)
 	s.serversMu.Lock()
+	for _, m := range s.servers {
+		if m.Added == label {
+			delete(s.mcpIDs, m.Name)
+		}
+	}
 	s.servers = slices.DeleteFunc(s.servers, func(m MCPServerInfo) bool { return m.Added == label })
 	s.added = slices.DeleteFunc(s.added, func(a addedMCP) bool { return a.label == label })
 	s.serversMu.Unlock()

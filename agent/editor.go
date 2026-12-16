@@ -51,7 +51,7 @@ func (s *Session) AddEditorMCP(ctx context.Context, name, program string, args [
 	for i, w := range words {
 		words[i] = shellQuote(w)
 	}
-	m := MCPServer{Name: name, Command: strings.Join(words, " "), Host: true, Description: "the editor's"}
+	m := MCPServer{Name: name, Command: strings.Join(words, " "), Host: true, Description: "the editor's", origin: originEditor}
 	if len(env) > 0 {
 		m.secretValues = env
 		for k := range env {
@@ -67,6 +67,7 @@ func (s *Session) AddEditorMCP(ctx context.Context, name, program string, args [
 	if err != nil {
 		return "", err
 	}
+	s.setMCPIdentity(m)
 	info.Added = label
 	s.serversMu.Lock()
 	s.servers = append(s.servers, info)

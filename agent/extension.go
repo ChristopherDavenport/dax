@@ -616,7 +616,11 @@ func (e *sessionEnv) Rules() []extension.Rule {
 	// it is read here too. What is wrong with it is said then.
 	path, saved := p.SavedPath, p.Saved
 	if f := e.s.opts.grantsFile(); f != "" {
-		kept, _ := readGrants(f, e.s.ws.Descriptor())
+		file, _ := readGrants(f, e.s.ws.Descriptor())
+		kept := file.allow
+		for _, g := range file.mcp {
+			kept = append(kept, g.Rule)
+		}
 		path, saved = f, slices.Clone(saved)
 		// The options may hold what the file does already, as a reopen's
 		// do: each rule is listed once.
