@@ -8,10 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
+	"github.com/ChristopherDavenport/dax/ext/tasks"
 )
 
 // roleMark finds the role a request's instructions name: ROLE-<name>.
@@ -46,30 +49,39 @@ func (s *nestScript) CreateStream(_ context.Context, req openresponses.Request, 
 	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil {
 		role = m[1]
 	}
-	outputs, last := 0, ""
+	outputs, last, lastUser, task := 0, "", "", ""
 	var outs []string
 	for _, it := range req.Input {
 		switch it := it.(type) {
 		case *openresponses.Message:
 			if it.Role == openresponses.RoleUser {
-				outputs, last, outs = 0, "", nil
+				outputs, last, outs, lastUser = 0, "", nil, it.Text()
 			}
 		case *openresponses.FunctionCallOutput:
 			outputs++
 			last = it.Output.Text
 			outs = append(outs, last)
+			// The last task a call's output names is the caller's own: a
+			// nested peer's answer passed up names its own before.
+			if all := heldTask.FindAllStringSubmatch(last, -1); len(all) > 0 {
+				task = strings.TrimSuffix(all[len(all)-1][1], ".")
+			}
 		}
 	}
+	s.mu.Lock()
+	calls := s.calls[role]
+	s.mu.Unlock()
 	s.mu.Lock()
 	s.asked = append(s.asked, role)
 	s.mu.Unlock()
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
-	if calls := s.calls[role]; outputs < len(calls) {
+	woken := strings.Contains(lastUser, "late result")
+	if outputs < len(calls) && !woken {
 		c, err := em.FunctionCall("", calls[outputs][0])
 		if err != nil {
 			return err
 		}
-		if err := c.Arguments(calls[outputs][1]); err != nil {
+		if err := c.Arguments(strings.ReplaceAll(calls[outputs][1], "$TASK", task)); err != nil {
 			return err
 		}
 		if err := c.Close(); err != nil {
@@ -78,7 +90,9 @@ func (s *nestScript) CreateStream(_ context.Context, req openresponses.Request, 
 		return em.Complete()
 	}
 	text := role + " says: " + last
-	if f := s.answers[role]; f != nil {
+	if woken {
+		text = role + " woken: " + lastUser
+	} else if f := s.answers[role]; f != nil {
 		text = f(outs)
 	}
 	msg, err := em.Message(openresponses.PhaseFinalAnswer)
@@ -92,6 +106,18 @@ func (s *nestScript) CreateStream(_ context.Context, req openresponses.Request, 
 		return err
 	}
 	return em.Complete()
+}
+
+// createPlain is a peer_create of the default tools.
+func createPlain(name, role string) string {
+	return fmt.Sprintf(`{"name":%q,"description":"the peer %s","instructions":"You are ROLE-%s."}`, name, name, role)
+}
+
+// createHolding is a peer_create giving the peer the peer tools and the
+// background tool, so the peers it creates with the default tools have
+// it: a peer hands on no more than it was given.
+func createHolding(name, role string) string {
+	return fmt.Sprintf(`{"name":%q,"description":"the peer %s","instructions":"You are ROLE-%s.","tools":["peer_create","peer_send","peers","background"]}`, name, name, role)
 }
 
 // create is the arguments of a peer_create giving the peer the peer
@@ -296,5 +322,156 @@ func TestAPeersPeersAreRecordedUnderItAndFoundAgainOnAResume(t *testing.T) {
 	}
 	if users != 2 {
 		t.Errorf("B's session holds %d user messages, want 2", users)
+	}
+}
+
+// nestedProcSession is a session over model whose rules allow the peer
+// tools and a peer's background commands and task_cancel.
+func nestedProcSession(t *testing.T, model *nestScript) *agent.Session {
+	t.Helper()
+	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+	o.Policy.User.Allow = append(o.Policy.User.Allow, "background", "bash", "task_cancel", "write")
+	o.Extensions = append(o.Extensions, tasks.New())
+	sess, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	return sess
+}
+
+// startNested runs the main agent's message that creates the chain
+// and sends down it, which leaves the nested peer's task held.
+func startNested(t *testing.T, sess *agent.Session) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	t.Cleanup(cancel)
+	end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("go"))
+	if err != nil || end.Reason != agentturn.ReasonDone {
+		t.Fatalf("the run: %+v, %v", end, err)
+	}
+	out := outputs(end)
+	if len(out) != 2 || !strings.Contains(out[1], "B started") || !strings.Contains(out[1], "is still working") {
+		t.Fatalf("outputs %q, want B's answer so far, passed up, and that it is still working", out)
+	}
+	return ctx
+}
+
+// A nested peer's background process ends after its turn: the nested
+// peer is woken, answers, and the answer travels up as the late result of
+// each call, to the main agent; the main agent is told of the process
+// nowhere.
+func TestANestedPeersProcessWakesItAndTheAnswerTravelsUp(t *testing.T) {
+	start, _ := json.Marshal(map[string]string{"action": "start", "command": "sleep 2; echo NESTED-END"})
+	model := &nestScript{calls: map[string][][2]string{
+		"main": {{daxa2a.CreateTool, createHolding("ay", "A")}, {daxa2a.SendTool, sendTo("ay", "go")}},
+		"A":    {{daxa2a.CreateTool, createPlain("bee", "B")}, {daxa2a.SendTool, sendTo("bee", "start")}},
+		"B":    {{"background", string(start)}},
+	}, answers: map[string]func([]string) string{
+		"B": func(outs []string) string { return "B started: " + strings.Join(outs, "|") },
+	}}
+	sess := nestedProcSession(t, model)
+	ctx := startNested(t, sess)
+	if err := sess.Agent().WaitForTasks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	last := lastAnswer(sess)
+	t.Logf("the main agent's last answer: %q", last)
+	for _, want := range []string{"main woken:", "A woken:", "B woken:", "NESTED-END"} {
+		if !strings.Contains(last, want) {
+			t.Errorf("the main agent's last answer lacks %q", want)
+		}
+	}
+	// The process is B's, held by B's task, and then A's: the main agent's
+	// note of work in motion names the peer A alone.
+	for _, m := range sess.InMotion() {
+		if m.Owner != "" || strings.Contains(m.What, "sleep") {
+			t.Errorf("the main agent is told of %+v", m)
+		}
+	}
+}
+
+// A nested peer's server dies with the session's close, and with the
+// task_cancel of the main agent's task for the peer that created it.
+func TestANestedPeersServerDiesWithTheSessionAndWithTheCancelOfItsCreatorsTask(t *testing.T) {
+	for _, how := range []string{"task_cancel", "close"} {
+		t.Run(how, func(t *testing.T) {
+			pidfile := filepath.Join(t.TempDir(), "server.pid")
+			start, _ := json.Marshal(map[string]string{"action": "start", "command": serverCommand(pidfile)})
+			model := &nestScript{calls: map[string][][2]string{
+				"main": {{daxa2a.CreateTool, createHolding("ay", "A")}, {daxa2a.SendTool, sendTo("ay", "go")}},
+				"A":    {{daxa2a.CreateTool, createPlain("bee", "B")}, {daxa2a.SendTool, sendTo("bee", "start")}},
+				"B":    {{"background", string(start)}},
+			}, answers: map[string]func([]string) string{
+				"B": func([]string) string { return "B started" },
+			}}
+			sess := nestedProcSession(t, model)
+			ctx := startNested(t, sess)
+			pid := readPid(t, pidfile)
+			defer syscall.Kill(pid, syscall.SIGKILL)
+			if !alive(pid) {
+				t.Fatalf("the server (pid %d) is not running before the %s", pid, how)
+			}
+			switch how {
+			case "task_cancel":
+				model.mu.Lock()
+				model.calls["main"] = [][2]string{{"task_cancel", `{"id":"$TASK"}`}}
+				model.mu.Unlock()
+				end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("cancel it"))
+				if err != nil || end.Reason != agentturn.ReasonDone {
+					t.Fatalf("the cancelling run: %+v, %v", end, err)
+				}
+				t.Logf("task_cancel: %q", outputs(end))
+			case "close":
+				if err := sess.Close(); err != nil {
+					t.Logf("close: %v", err)
+				}
+			}
+			if !gone(pid) {
+				t.Errorf("pid %d still runs after the %s", pid, how)
+			}
+		})
+	}
+}
+
+// A loop has its own four background messages: the main agent's and a
+// nested peer's are counted apart, and the fifth of one loop is refused.
+func TestBackgroundMessagesAreFourALoop(t *testing.T) {
+	start, _ := json.Marshal(map[string]string{"action": "start", "command": "sleep 20"})
+	a := [][2]string{}
+	for i := 1; i <= 5; i++ {
+		name := fmt.Sprintf("w%d", i)
+		a = append(a, [2]string{daxa2a.CreateTool, createPlain(name, "B")},
+			[2]string{daxa2a.SendTool, fmt.Sprintf(`{"peer":%q,"input":"start","background":true}`, name)})
+	}
+	model := &nestScript{calls: map[string][][2]string{
+		"main": {
+			{daxa2a.CreateTool, createHolding("ay", "A")}, {daxa2a.SendTool, sendTo("ay", "go")},
+			// The main agent's own background message, beside A's four.
+			{daxa2a.CreateTool, createPlain("mine", "B")}, {daxa2a.SendTool, `{"peer":"mine","input":"start","background":true}`},
+		},
+		"A": a,
+		"B": {{"background", string(start)}},
+	}, answers: map[string]func([]string) string{
+		"A": func(outs []string) string { return "A: " + strings.Join(outs, " || ") },
+		"B": func([]string) string { return "B started" },
+	}}
+	sess := nestedProcSession(t, model)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("go"))
+	if err != nil || end.Reason != agentturn.ReasonDone {
+		t.Fatalf("the run: %+v, %v", end, err)
+	}
+	out := outputs(end)
+	if len(out) != 4 {
+		t.Fatalf("outputs %q", out)
+	}
+	fromA := out[1]
+	if n := strings.Count(fromA, "4 messages to peers are running in the background"); n != 1 {
+		t.Errorf("A's fifth background message was refused %d times, want once: %q", n, fromA)
+	}
+	if strings.Contains(out[3], "running in the background, the most") || strings.Contains(out[3], "Error") {
+		t.Errorf("the main agent's own background message was refused: %q", out[3])
 	}
 }
