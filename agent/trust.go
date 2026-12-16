@@ -169,7 +169,8 @@ func hostDir(ws workspace.Workspace, dir string) (string, bool) {
 		return "", false
 	}
 	d := ws.Descriptor()
-	return abs, d.Kind == workspace.KindLocal && filepath.Clean(d.Root) == abs
+	// A directory over ssh is another machine's, whatever its path.
+	return abs, d.Kind == workspace.KindLocal && !config.IsSSHRef(d.Ref) && filepath.Clean(d.Root) == abs
 }
 
 // repoRoot is the nearest directory at or above dir holding a .git,

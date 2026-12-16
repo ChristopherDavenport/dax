@@ -342,11 +342,8 @@ func TestBoxProxyCheck(t *testing.T) {
 	}
 }
 
-// dax sessions list in a box lists the sessions run in it, from its address alone:
-// the box host's command, here or over ssh. The test binary stands in
-// for the box host (it serves as dax execute whatever its arguments),
-// and a stand-in ssh on PATH runs it; dax sessions list then finds each session
-// without starting either.
+// dax sessions list in a box lists the sessions run in it, from its address
+// alone, the box host's command, without starting it.
 func TestListFindsTheBoxsSessions(t *testing.T) {
 	h := home(t)
 	// The default box host config gives the profile an MCP unit, so a --box
@@ -359,20 +356,10 @@ func TestListFindsTheBoxsSessions(t *testing.T) {
 	if err := os.WriteFile(hostCfg, []byte(`{"units":{"workspace":{"kind":"workspace","image":"golang:1.26-bookworm"},"gh":{"kind":"mcp","image":"node:24","command":["gh-mcp"]}},"profiles":{"default":{"workspace":"workspace","mcp":["gh"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bin := t.TempDir()
-	ssh := filepath.Join(bin, "ssh")
-	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nexec '"+os.Args[0]+"'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
 	here := t.TempDir()
 	cfg := filepath.Join(h, "box.json")
 	if err := os.WriteFile(cfg, []byte(`{"box":{}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	sshCfg := filepath.Join(h, "box-ssh.json")
-	if err := os.WriteFile(sshCfg, []byte(`{"box":{"host":"ssh://me@build:2222","project":"/srv/app"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	launcher := func(path string) []string {
@@ -393,11 +380,6 @@ func TestListFindsTheBoxsSessions(t *testing.T) {
 	}
 	local := r.record(here, nil, "")
 	inBox := r.record(here, launcher(cfg), t.TempDir())
-	overSSH := r.record(here, launcher(sshCfg), t.TempDir())
-	// ssh is gone: dax sessions list must not need it.
-	if err := os.Remove(ssh); err != nil {
-		t.Fatal(err)
-	}
 
 	list := func(cfg string, f config.Flags) []string {
 		t.Helper()
@@ -417,8 +399,7 @@ func TestListFindsTheBoxsSessions(t *testing.T) {
 	if got := list("", config.Flags{}); !slices.Equal(got, []string{local}) {
 		t.Errorf("dax sessions list here = %q, want the local session %q", got, local)
 	}
-	// Each address finds its own session: the local box host's and the
-	// ssh one's are two addresses, each the latest of its own workspace.
+	// The box host's address finds its own session.
 	for _, tc := range []struct {
 		name, cfg string
 		f         config.Flags
@@ -426,7 +407,6 @@ func TestListFindsTheBoxsSessions(t *testing.T) {
 	}{
 		{"--box", "", config.Flags{Box: &on}, inBox},
 		{"the config's box", cfg, config.Flags{}, inBox},
-		{"the config's ssh box", sshCfg, config.Flags{}, overSSH},
 	} {
 		if got := list(tc.cfg, tc.f); !slices.Equal(got, []string{tc.want}) {
 			t.Errorf("dax sessions list with %s = %q, want %q", tc.name, got, tc.want)
@@ -443,12 +423,6 @@ func TestListFindsTheBoxsSessions(t *testing.T) {
 // sessions under both, each once, newest first.
 func TestListFindsTheBoxsSessionsAnOlderDaxRecorded(t *testing.T) {
 	h := home(t)
-	bin := t.TempDir()
-	ssh := filepath.Join(bin, "ssh")
-	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nexec '"+os.Args[0]+"'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
 	here := t.TempDir()
 	// The host config is a file that loads, with an MCP unit so the box runs
@@ -460,10 +434,6 @@ func TestListFindsTheBoxsSessionsAnOlderDaxRecorded(t *testing.T) {
 	}
 	cfg := filepath.Join(h, "box.json")
 	if err := os.WriteFile(cfg, []byte(`{"box":{"host_config":"`+hostCfg+`"}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	sshCfg := filepath.Join(h, "box-ssh.json")
-	if err := os.WriteFile(sshCfg, []byte(`{"box":{"host":"ssh://me@build:2222","project":"/srv/app"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	launchers := func(path string) (now, older []string) {
@@ -488,20 +458,11 @@ func TestListFindsTheBoxsSessionsAnOlderDaxRecorded(t *testing.T) {
 	if want := strings.Join(now, " "); strings.Join(older, " ") != strings.ReplaceAll(want, " --", " -") {
 		t.Fatalf("the older launcher %q, want %q with one dash a flag", older, now)
 	}
-	sshNow, sshOlder := launchers(sshCfg)
-	if slices.Equal(sshNow, sshOlder) || !strings.Contains(sshOlder[len(sshOlder)-1], "box serve -project /srv/app") {
-		t.Fatalf("the older ssh launcher %q (now %q)", sshOlder, sshNow)
-	}
 
-	// The ssh box's sessions were all recorded by an older dax.
-	overSSH := r.record(here, sshOlder, t.TempDir())
-	// The local box has one of each, in the same box.
+	// The box has one of each, in the same box.
 	boxRoot := t.TempDir()
 	before := r.record(here, older, boxRoot)
 	after := r.record(here, now, boxRoot)
-	if err := os.Remove(ssh); err != nil {
-		t.Fatal(err)
-	}
 
 	list := func(cfg string) []string {
 		t.Helper()
@@ -516,9 +477,6 @@ func TestListFindsTheBoxsSessionsAnOlderDaxRecorded(t *testing.T) {
 			}
 		}
 		return ids
-	}
-	if got := list(sshCfg); !slices.Equal(got, []string{overSSH}) {
-		t.Errorf("dax sessions list of the ssh box = %q, want the older dax's session %q", got, overSSH)
 	}
 	if got := list(cfg); !slices.Equal(got, []string{after, before}) {
 		t.Errorf("dax sessions list of the box = %q, want %q then %q, each once", got, after, before)
@@ -1027,7 +985,7 @@ func TestTheBoxLauncherLosesTheCredentials(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	cfg := filepath.Join(t.TempDir(), "config.json")
-	write(t, cfg, `{"box":{"host":"ssh://me@build:2222","project":"/srv/app"},
+	write(t, cfg, `{"box":{},
 		"mcp_servers":{"lin":{"command":"lin-mcp","in":"host","secret_env":["LINEAR"]},"u":{"url":"https://mcp.example/","token_env":"MCPTOK"}},
 		"peers":{"reviewer":{"url":"https://reviewer.example","token_env":"PEERTOK"}}}`)
 	_, _, env, err := boxHostOf(cfg, t.TempDir())

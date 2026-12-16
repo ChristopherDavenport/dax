@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/dax/ext/a2a"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+
 	"github.com/ChristopherDavenport/dax/internal/box"
 )
 
@@ -1232,7 +1234,6 @@ func TestBoxPrecedence(t *testing.T) {
 	user := parse(t, `{"box":{"profile":"go","tighten":{"memory":"2g","allow":["proxy.golang.org"]}}}`, false)
 	rwPersistent := parse(t, `{"box":{"mode":"rw","lifetime":"persistent"}}`, false)
 	fromMode := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeRW, Lifetime: BoxLifetimePersistent, Request: box.Request{Guard: ptr(true)}}
-	remote := parse(t, `{"box":{"host":"ssh://me@build:2222","project":"/srv/app","remote_dax":"/opt/dax","ssh":["-F","/u/.ssh/build"]}}`, false)
 	empty := parse(t, `{"box":{}}`, false)
 	executor := parse(t, `{"executor":{"command":"ssh host dax execute"}}`, false)
 	envOnly := parse(t, `{"box":{},"executor":{"pass_env":["SSH_AUTH_SOCK"]}}`, false)
@@ -1243,8 +1244,6 @@ func TestBoxPrecedence(t *testing.T) {
 	flagOn.Request.Tighten = box.Tighten{Memory: "2g", Internet: "on"}
 	flagAllow := fromFile
 	flagAllow.Request.Tighten = box.Tighten{Memory: "2g", Internet: "allow", Allow: []string{"proxy.golang.org"}}
-	fromRemote := BoxSettings{Host: "ssh://me@build:2222", Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, SSH: &SSHTarget{User: "me", Host: "build", Port: "2222"}, Project: "/srv/app", RemoteDax: "/opt/dax", SSHArgs: []string{"-F", "/u/.ssh/build"}, Request: box.Request{Guard: ptr(true)}}
-	flagHost := BoxSettings{Host: "ssh://other", Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, SSH: &SSHTarget{Host: "other"}, Request: box.Request{Guard: ptr(true)}}
 	confined := parse(t, `{"box":{"confine":"units"}}`, false)
 	fromConfined := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
 	flagConfine := BoxSettings{Host: BoxLocal, Confine: ConfineWorkspace, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
@@ -1275,17 +1274,15 @@ func TestBoxPrecedence(t *testing.T) {
 		{"an empty box in the file", empty, Flags{}, &local, ""},
 		{"the file's profile and tightenings", user, Flags{}, &fromFile, ""},
 		{"the file's mode and lifetime", rwPersistent, Flags{}, &fromMode, ""},
-		{"the file's rw with an ssh --box-host", rwPersistent, Flags{BoxHost: ptr("ssh://other")}, nil, `--box-host: box.mode "rw" needs a local box host`},
-		{"an ssh box host", remote, Flags{}, &fromRemote, ""},
 		{"--box=false runs here despite the file", user, Flags{Box: ptr(false)}, nil, ""},
 		{"--box-profile replaces the file's", user, Flags{BoxProfile: ptr("big")}, &flagProfile, ""},
-		{"--box-host replaces the file's", Layer{}, Flags{Box: ptr(true), BoxHost: ptr("ssh://other")}, &flagHost, ""},
-		{"--box-host local with the file's ssh settings", remote, Flags{BoxHost: ptr("local")}, nil, "--box-host: box.project"},
 		{"--box-internet on in place of the file's hosts", user, Flags{BoxInternet: ptr("on")}, &flagOn, ""},
 		{"--box-internet allow keeps the file's hosts", user, Flags{BoxInternet: ptr("allow")}, &flagAllow, ""},
 		{"a bad --box-internet", Layer{}, Flags{Box: ptr(true), BoxInternet: ptr("sideways")}, nil, "want off, on or allow"},
 		{"a bad --box-profile", Layer{}, Flags{Box: ptr(true), BoxProfile: ptr("go --x")}, nil, "--box-profile"},
-		{"a bad --box-host", Layer{}, Flags{Box: ptr(true), BoxHost: ptr("ssh://-oProxyCommand=x")}, nil, "box.host"},
+		{"a bad --box-host", Layer{}, Flags{Box: ptr(true), BoxHost: ptr("ssh://-oProxyCommand=x")}, nil, "--box-host: box.host: docker over ssh is gone: use --workspace ssh://user@host/path,"},
+		{"an ssh --box-host", rwPersistent, Flags{BoxHost: ptr("ssh://me@other:22")}, nil, "--box-host: box.host: docker over ssh is gone: use --workspace ssh://me@other:22/path, which runs the tools on that machine"},
+		{"--box-host local", user, Flags{BoxHost: ptr("local")}, &fromFile, ""},
 		{"executor.pass_env alone stays beside a box", envOnly, Flags{}, &local, ""},
 		{"--box-host without a box", Layer{}, Flags{BoxHost: ptr("local")}, nil, "--box-host goes with --box"},
 		{"--box-profile without a box", user, Flags{Box: ptr(false), BoxProfile: ptr("go")}, nil, "--box-profile goes with --box"},
@@ -1332,11 +1329,12 @@ func TestBoxValidation(t *testing.T) {
 		{`{"box":{"runtime":"runsc"}}`, "unknown field"},
 		{`{"box":{"host":"build-host"}}`, "box.host"},
 		{`{"box":{"host":"https://build-host"}}`, "box.host"},
-		{`{"box":{"host":"ssh://me:pw@build"}}`, "a password"},
-		{`{"box":{"host":"ssh://build/srv/app"}}`, "no path"},
-		{`{"box":{"host":"ssh://build:99999"}}`, "port"},
-		{`{"box":{"host":"ssh://-oProxyCommand=x"}}`, "box.host"},
-		{`{"box":{"host":"ssh://-me@build"}}`, "user"},
+		// Docker over ssh is gone, whatever else the URL says; the
+		// message names the --workspace URL, without a password.
+		{`{"box":{"host":"ssh://build"}}`, "box.host: docker over ssh is gone: use --workspace ssh://build/path, which runs the tools on that machine"},
+		{`{"box":{"host":"ssh://me:pw@build"}}`, "use --workspace ssh://me@build/path,"},
+		{`{"box":{"host":"ssh://me@[::1]:2222/srv/app"}}`, "use --workspace ssh://me@[::1]:2222/path,"},
+		{`{"box":{"host":"SSH://-oProxyCommand=x"}}`, "use --workspace ssh://user@host/path,"},
 		{`{"box":{"profile":"go --x"}}`, "box.profile"},
 		{`{"box":{"confine":"workspace","guard":false}}`, "box.guard false goes against box.confine workspace, which needs the guard"},
 		{`{"box":{"confine":"all"}}`, "box.confine"},
@@ -1347,23 +1345,15 @@ func TestBoxValidation(t *testing.T) {
 		{`{"box":{"tighten":{"internet":"on","allow":["a.test"]}}}`, "with box.tighten.allow"},
 		{`{"box":{"tighten":{"allow":["10.0.0.1"]}}}`, "box.tighten.allow"},
 		{`{"box":{"tighten":{"allow":["a.test:443"]}}}`, "box.tighten.allow"},
-		{`{"box":{"project":"/srv/app"}}`, "box.project: with a local box host"},
-		{`{"box":{"remote_dax":"/opt/dax"}}`, "box.remote_dax goes with an ssh"},
-		{`{"box":{"ssh":["-v"]}}`, "box.ssh goes with an ssh"},
-		{`{"box":{"host":"ssh://build","host_config":"/u/box-host.json"}}`, "box.host_config: an ssh box host"},
+		{`{"box":{"project":"/srv/app"}}`, "box.project: docker over ssh is gone: use --workspace ssh://user@host/path,"},
+		{`{"box":{"remote_dax":"/opt/dax"}}`, "box.remote_dax: docker over ssh is gone"},
+		{`{"box":{"ssh":["-v"]}}`, "box.ssh: docker over ssh is gone"},
 		{`{"box":{"host_config":"box-host.json"}}`, "absolute path"},
-		{`{"box":{"host":"ssh://build","project":"srv/app"}}`, "absolute path on the box host"},
-		{`{"box":{"host":"ssh://build","ssh":[""]}}`, "box.ssh"},
-		{`{"box":{"host":"ssh://build","remote_dax":" "}}`, "box.remote_dax"},
 		{`{"box":{},"executor":{"command":"ssh host dax execute"}}`, "box and executor both"},
 		{`{"box":{},"executor":{"url":"http://127.0.0.1:7777"}}`, "box and executor both"},
 		{`{"box":{"checkout":{"url":"https://github.com/me/app"}}}`, "box.checkout is withdrawn"},
-		{`{"box":{"host":"ssh://build","project":"/srv/app","checkout":{"url":"https://github.com/me/app"}}}`, "box.checkout is withdrawn"},
-		{`{"box":{"host":"ssh://build","checkout":{"url":"https://u:secret@github.com/me/app","ref":"-x"}}}`, "box.checkout is withdrawn"},
 		{`{"box":{"mode":"copy"}}`, "box.mode"},
 		{`{"box":{"lifetime":"forever"}}`, "box.lifetime"},
-		{`{"box":{"host":"ssh://build","mode":"rw"}}`, `box.mode "rw" needs a local box host`},
-		{`{"box":{"host":"ssh://build","lifetime":"persistent"}}`, `box.lifetime "persistent" needs a local box host`},
 	} {
 		if _, err := Parse([]byte(tc.file), "/u/config.json", false); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", tc.file, err, tc.want)
@@ -1371,10 +1361,8 @@ func TestBoxValidation(t *testing.T) {
 	}
 	for _, ok := range []string{
 		`{"box":{"host":"local","profile":"go","host_config":"/u/box-host.json","mcp":["github"],"tighten":{"memory":"512m","cpus":0.5,"pids":64,"internet":"allow","allow":["proxy.golang.org","*.githubusercontent.com"]}}}`,
-		`{"box":{"host":"ssh://me@build-host.example:2222","project":"/srv/app","remote_dax":"/opt/dax/bin/dax","ssh":["-F","/u/.ssh/build.conf"]}}`,
-		`{"box":{"host":"ssh://[::1]:2222"}}`,
 		`{"box":{"mode":"rw","lifetime":"persistent"}}`,
-		`{"box":{"host":"ssh://build","mode":"clone","lifetime":"session"}}`,
+		`{"box":{"host":"local","mode":"clone","lifetime":"session"}}`,
 	} {
 		if _, err := Parse([]byte(ok), "/u/config.json", false); err != nil {
 			t.Errorf("%s: %v", ok, err)
@@ -2050,5 +2038,106 @@ func TestHerdrPrecedence(t *testing.T) {
 				t.Fatalf("herdr %q, want %q", s.Herdr, tc.want)
 			}
 		})
+	}
+}
+
+// An ssh URL is the session's workspace: in the user's file or the flag,
+// with no token, tls_ca or hub, and never a project's or a servers
+// workspace's. It is known by the host and port without the user.
+func TestSSHWorkspaceValidation(t *testing.T) {
+	for _, tc := range []struct{ file, want string }{
+		{`{"workspace":{"url":"ssh://box"}}`, "it names no path"},
+		{`{"workspace":{"url":"ssh://me:pw@box/srv"}}`, "it holds a password"},
+		{`{"workspace":{"url":"ssh://-oProxyCommand=x/srv"}}`, "which ssh would read as an option"},
+		{`{"workspace":{"url":"ssh://box/~other/x"}}`, "only your own home"},
+		{`{"workspace":{"url":"ssh://box/srv","token_env":"T"}}`, "workspace.token_env is for an https url"},
+		{`{"workspace":{"url":"ssh://box/srv","tls_ca":"/u/ca.pem"}}`, "workspace.tls_ca is for an https url"},
+		{`{"workspace":{"url":"ssh://box/srv","hub":{"listen":"127.0.0.1:1","name":"b"}}}`, "give url (dax dials the workspace) or hub"},
+		{`{"workspace":{"url":"ssh://box/srv","ssh_env":["A-B"]}}`, `workspace.ssh_env: "A-B" is not a variable name`},
+		{`{"api_key_env":"MY_KEY","workspace":{"url":"ssh://box/srv","ssh_env":["MY_KEY"]}}`, "workspace.ssh_env: MY_KEY holds the model's key"},
+		{`{"workspace":{"url":"https://box.example","ssh_env":["A"]}}`, "workspace.ssh_env is for an ssh url"},
+		{`{"workspace":{"hub":{"listen":"127.0.0.1:1","name":"b"},"ssh_env":["A"]}}`, "workspace.ssh_env is for an ssh url"},
+		{`{"servers_workspace":{"url":"ssh://me:pw@box/srv"}}`, "servers_workspace.url: an ssh URL is for the session's workspace"},
+		{`{"servers_workspaces":{"a":{"url":"ssh://box/srv"}}}`, "servers_workspaces.a.url: an ssh URL is for the session's workspace"},
+	} {
+		_, err := Parse([]byte(tc.file), "/u/config.json", false)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.file, err, tc.want)
+		} else if strings.Contains(err.Error(), "pw") {
+			t.Errorf("%s: the password is repeated: %v", tc.file, err)
+		}
+	}
+	for _, file := range []string{`{"workspace":{"url":"ssh://box/~/src"}}`, `{"workspace":{"url":"ssh://me@box.example:2222/srv/app","ssh_env":["AWS_PROFILE"]}}`} {
+		if _, err := Parse([]byte(file), "/u/config.json", false); err != nil {
+			t.Errorf("%s: %v", file, err)
+		}
+		if _, err := Parse([]byte(file), "/work/proj/.dax/config.json", true); err == nil || !strings.Contains(err.Error(), "workspace: a project file may only tighten") {
+			t.Errorf("a project's workspace %s: %v", file, err)
+		}
+	}
+}
+
+// The flag's ssh URL replaces the file's workspace and reads no token;
+// its ssh_env is the file's, as token_env is for an https URL.
+func TestSSHWorkspacePrecedence(t *testing.T) {
+	ssh := parse(t, `{"workspace":{"url":"ssh://me@box:2222/srv/app","ssh_env":["AWS_PROFILE"]}}`, false)
+	https := parse(t, `{"workspace":{"url":"https://box.example","token_env":"BOX_TOKEN"}}`, false)
+	want := &WorkspaceSettings{URL: "ssh://me@box:2222/srv/app", SSH: &connect.SSHTarget{User: "me", Host: "box", Port: "2222", Path: "/srv/app"}, SSHEnv: []string{"AWS_PROFILE"}}
+	s, err := Resolve([]Layer{ssh}, Flags{}, "")
+	if err != nil || !reflect.DeepEqual(s.Workspace, want) {
+		t.Fatalf("file: %+v, %v", s.Workspace, err)
+	}
+	if got := s.Workspace.Ref(); got != "ssh://box:2222" {
+		t.Errorf("Ref() = %q", got)
+	}
+	if !HasWorkspace(ssh, Flags{}) || HasExecutor(ssh, Flags{}) {
+		t.Error("HasWorkspace or HasExecutor of the file's ssh workspace")
+	}
+	s, err = Resolve([]Layer{ssh}, Flags{Workspace: ptr(" ssh://other/~/x ")}, "")
+	other := &WorkspaceSettings{URL: "ssh://other/~/x", SSH: &connect.SSHTarget{Host: "other", Path: "x", Home: true}, SSHEnv: []string{"AWS_PROFILE"}}
+	if err != nil || !reflect.DeepEqual(s.Workspace, other) {
+		t.Fatalf("the flag over an ssh file: %+v, %v", s.Workspace, err)
+	}
+	s, err = Resolve([]Layer{https}, Flags{Workspace: ptr("ssh://[::1]/srv")}, "")
+	six := &WorkspaceSettings{URL: "ssh://[::1]/srv", SSH: &connect.SSHTarget{Host: "::1", Path: "/srv"}}
+	if err != nil || !reflect.DeepEqual(s.Workspace, six) || s.Workspace.Ref() != "ssh://[::1]" {
+		t.Fatalf("an ssh flag over an https file: %+v, %v", s.Workspace, err)
+	}
+	for _, tc := range []struct {
+		name  string
+		user  Layer
+		flags Flags
+		err   string
+	}{
+		{"an https flag over ssh_env", ssh, Flags{Workspace: ptr("https://box.example")}, "your config's workspace.ssh_env is for an ssh URL"},
+		{"an ssh flag over tls_ca", parse(t, `{"workspace":{"url":"https://box.example","tls_ca":"/u/ca.pem"}}`, false), Flags{Workspace: ptr("ssh://box/srv")}, "your config's workspace.tls_ca is for an https URL"},
+		{"a bad ssh flag", Layer{}, Flags{Workspace: ptr("ssh://box")}, "--workspace: ssh URL"},
+		{"an ssh servers workspace flag", Layer{}, Flags{ServersWorkspace: ptr("ssh://box/srv")}, "--servers-workspace: an ssh URL is for the session's workspace"},
+		{"ssh and a box", parse(t, `{"box":{}}`, false), Flags{Workspace: ptr("ssh://box/srv")}, "your config's box"},
+		{"ssh and --executor", Layer{}, Flags{Workspace: ptr("ssh://box/srv"), Executor: ptr("x y")}, "--executor and --workspace both"},
+		{"the key in ssh_env, by a layer of its own", parse(t, `{"provider":"openresponses","base_url":"https://x","api_key_env":"AWS_PROFILE"}`, false), Flags{}, "workspace.ssh_env: AWS_PROFILE holds the model's key"},
+		{"a peer's token in ssh_env", parse(t, `{"peers":{"p":{"url":"https://p.example","token_env":"AWS_PROFILE"}}}`, false), Flags{}, "workspace.ssh_env: AWS_PROFILE holds peer p's token"},
+		{"a server's secret in ssh_env", parse(t, `{"mcp_servers":{"m":{"command":"m","in":"host","secret_env":["AWS_PROFILE"]}}}`, false), Flags{}, "workspace.ssh_env: AWS_PROFILE is MCP server m's secret"},
+	} {
+		layers := []Layer{tc.user}
+		if strings.Contains(tc.err, "workspace.ssh_env: AWS_PROFILE") {
+			layers = []Layer{tc.user, ssh}
+		}
+		if _, err := Resolve(layers, tc.flags, ""); err == nil || !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.err)
+		}
+	}
+}
+
+// The config file the advice for another dax's persistent place has the
+// person write (internal/boxplace): it holds the box's lifetime and mode
+// alone, and with --box it asks for that place.
+func TestTheConfigThatReachesAPersistentPlace(t *testing.T) {
+	for _, mode := range []string{"clone", "rw"} {
+		user := parse(t, `{"box":{"lifetime":"persistent","mode":"`+mode+`"}}`, false)
+		bs, err := BoxOf(user, Flags{Box: ptr(true)})
+		if err != nil || bs.Lifetime != BoxLifetimePersistent || bs.Mode != mode || bs.Host != BoxLocal {
+			t.Errorf("mode %s: %+v, %v", mode, bs, err)
+		}
 	}
 }

@@ -8,7 +8,11 @@
 // (a repository cannot add code that runs), and runs them on this
 // machine whatever the workspace, in the directory the session started
 // in, with the environment every child of the session gets, less its
-// secrets (extension.Env.HostEnv).
+// secrets (extension.Env.HostEnv). What each reads names the workspace,
+// since the paths in a call are the workspace's. Over --workspace ssh://
+// they are another machine's, so PreToolUse hooks, which guard calls,
+// run as ever, and PostToolUse hooks, which act on what a call touched,
+// do not run.
 //
 // A PreToolUse hook takes part in the policy's decision of every call
 // it matches, the sub-agents' included (extension.PolicyHooks): exit 2,
@@ -51,6 +55,7 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -113,6 +118,15 @@ func New(o Options) extension.Extension {
 	if len(o.PreToolUse) > 0 {
 		e.PolicyHooks = func(env extension.Env) (extension.PolicyHooks, error) {
 			r := &runner{env: env, matchers: o.PreToolUse, memo: map[string]preResult{}}
+			if r.overSSH() {
+				// The one line a start over ssh has about the hooks, of
+				// both kinds when there are both.
+				line := "over ssh, PreToolUse hooks run on this machine and are given paths on the remote"
+				if len(o.PostToolUse) > 0 {
+					line += ", and PostToolUse hooks do not run"
+				}
+				env.Log("[%s]", line)
+			}
 			return extension.PolicyHooks{Decide: r.decide, Answer: r.answer}, nil
 		}
 	}
@@ -121,6 +135,15 @@ func New(o Options) extension.Extension {
 		// sub-agents' alike, beside any other extension's (#187).
 		e.AfterToolCall = func(env extension.Env) (func(context.Context, agentturn.ToolResultInfo) (*agentturn.ToolOverride, error), error) {
 			r := &runner{env: env, matchers: o.PostToolUse}
+			if r.overSSH() {
+				// A PostToolUse hook acts on what the call touched, a
+				// formatter on the file written: here that would be this
+				// machine's file of the same path.
+				if len(o.PreToolUse) == 0 {
+					env.Log("[over ssh, PostToolUse hooks do not run: the files they would act on are on the remote]")
+				}
+				return nil, nil
+			}
 			return r.after, nil
 		}
 	}
@@ -129,14 +152,25 @@ func New(o Options) extension.Extension {
 
 // input is what a hook reads on its standard input: Claude Code's
 // fields, for the ones dax has. cwd is the root of the workspace the
-// tools act in.
+// tools act in, and workspace, dax's own, says which workspace that is:
+// a hook runs here, and cwd and the call's paths may name another
+// machine's files.
 type input struct {
 	Event        string          `json:"hook_event_name"`
 	CWD          string          `json:"cwd"`
+	Workspace    place           `json:"workspace"`
 	Tool         string          `json:"tool_name"`
 	ToolInput    json.RawMessage `json:"tool_input"`
 	ToolUseID    string          `json:"tool_use_id,omitempty"`
 	ToolResponse *response       `json:"tool_response,omitempty"`
+}
+
+// place is the workspace the tools act in, as its descriptor names it.
+type place struct {
+	Kind string `json:"kind"`
+	Host string `json:"host"`
+	Ref  string `json:"ref"`
+	Root string `json:"root"`
 }
 
 // response is a call's result as a PostToolUse hook reads it.
@@ -225,7 +259,8 @@ func (r *runner) pre(ctx context.Context, info agentturn.ToolCallInfo) preResult
 		return p
 	}
 	r.mu.Unlock()
-	in := input{Event: "PreToolUse", CWD: r.root(), Tool: info.Call.Name, ToolInput: args, ToolUseID: info.Call.CallID}
+	at := r.place()
+	in := input{Event: "PreToolUse", CWD: at.Root, Workspace: at, Tool: info.Call.Name, ToolInput: args, ToolUseID: info.Call.CallID}
 	var p preResult
 	var notes []string
 	for _, c := range cmds {
@@ -343,7 +378,8 @@ func (r *runner) after(ctx context.Context, info agentturn.ToolResultInfo) (*age
 	if info.Err != nil {
 		resp.Error = info.Err.Error()
 	}
-	in := input{Event: "PostToolUse", CWD: r.root(), Tool: info.Call.Name, ToolInput: args, ToolUseID: info.Call.CallID, ToolResponse: resp}
+	at := r.place()
+	in := input{Event: "PostToolUse", CWD: at.Root, Workspace: at, Tool: info.Call.Name, ToolInput: args, ToolUseID: info.Call.CallID, ToolResponse: resp}
 	var said []string
 	for _, c := range cmds {
 		res := r.run(ctx, c, in)
@@ -380,12 +416,19 @@ func withNote(res agenttool.Result, text string) agenttool.Result {
 	return out
 }
 
-// root is the workspace's root, the cwd a hook is told.
-func (r *runner) root() string {
+// place is the workspace a hook is told of; its root is the cwd.
+func (r *runner) place() place {
 	if ws := r.env.ToolEnv().Workspace; ws != nil {
-		return ws.Root()
+		d := ws.Descriptor()
+		return place{Kind: d.Kind, Host: d.Host, Ref: d.Ref, Root: ws.Root()}
 	}
-	return r.env.Dir()
+	return place{Kind: workspace.KindLocal, Root: r.env.Dir()}
+}
+
+// overSSH says whether the tools act in a directory over ssh
+// (--workspace ssh://), whose workspace's ref is its ssh URL.
+func (r *runner) overSSH() bool {
+	return strings.HasPrefix(r.place().Ref, "ssh://")
 }
 
 // argsOf is a call's arguments as a hook reads them: the decoded ones,

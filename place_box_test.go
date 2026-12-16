@@ -2,6 +2,7 @@ package dax
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,13 +43,20 @@ var testPlaceDescriptor = workspace.Descriptor{
 type fakePlaces struct {
 	workspace.Maker
 	dir string
+	// root is the descriptor's root where it is not testPlaceDescriptor's:
+	// an offering run for it serves that directory.
+	root string
 
 	mu       sync.Mutex
 	returned []string
 }
 
 func (f *fakePlaces) Make(context.Context, workspace.MakeRequest) (workspace.Made, error) {
-	return workspace.Made{ID: "place-1", Workdir: f.dir, Descriptor: testPlaceDescriptor}, nil
+	d := testPlaceDescriptor
+	if f.root != "" {
+		d.Root = f.root
+	}
+	return workspace.Made{ID: "place-1", Workdir: f.dir, Descriptor: d}, nil
 }
 
 func (f *fakePlaces) Sweep(context.Context) ([]workspace.Swept, error) { return nil, nil }
@@ -58,6 +66,79 @@ func (f *fakePlaces) Return(_ context.Context, id string) (workspace.Returned, e
 	defer f.mu.Unlock()
 	f.returned = append(f.returned, id)
 	return workspace.Returned{}, nil
+}
+
+func (f *fakePlaces) Abandon(context.Context, string) (workspace.Returned, error) {
+	return workspace.Returned{}, nil
+}
+
+// The command a box's place is run by, boxplace.OfferArgs, is one dax
+// takes, and what it serves is what the box relays: a make checks every
+// tool's definition, the read tool's limit among them, so a session's
+// max_read_bytes over the default makes a place too.
+func TestThePlacesOfferingIsDaxWorkspaceMCPServe(t *testing.T) {
+	for _, maxRead := range []int64{0, 1 << 20, 4 << 20} {
+		t.Run(fmt.Sprint(maxRead), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("from the place"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			p := program{name: "dax", ext: []extension.Extension{stray}}
+			sets, err := agent.ServedSets(p.servedExtensions, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The place's program is this test binary as dax, which TestMain
+			// gives the same extension.
+			var stderr lockedBuffer
+			dial := func(_ context.Context, argv []string) (mcp.Transport, error) {
+				if argv[0] != boxplace.OfferPath {
+					return nil, fmt.Errorf("the offering is %q", argv[0])
+				}
+				cmd := asDax(ctx, argv[1:]...)
+				cmd.Stderr = &stderr
+				return &mcp.CommandTransport{Command: cmd}, nil
+			}
+			box, err := wsbox.NewServer(wsbox.Options{
+				Name: "dax", Version: "test",
+				Maker:    &fakePlaces{dir: dir, root: dir},
+				ExecArgv: func(_ context.Context, _ string, argv []string) ([]string, error) { return argv, nil },
+				Request:  workspace.MakeRequest{Location: dir},
+				Offer: func(made workspace.Made) []string {
+					return boxplace.OfferArgs(made, "app", maxRead)
+				},
+				Sets:         sets,
+				MaxReadBytes: maxRead,
+				Dial:         dial,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := box.Close(); err != nil {
+					t.Errorf("closing the box server: %v", err)
+				}
+			}()
+			st, ct := mcp.NewInMemoryTransports()
+			if _, err := box.Connect(ctx, st); err != nil {
+				t.Fatal(err)
+			}
+			ex, err := agent.ConnectExecutor(ctx, ct, agent.ExecutorOptions{Name: "dax", Version: "test", Hide: []string{wsbox.PlaceSetID}, TrustPlace: true, MaxReadBytes: maxRead})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ex.Close()
+			var out strings.Builder
+			if _, err := startPlace(ctx, boxplace.NewLifecycle(ex), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: config.BoxLifetimeSession}, &out); err != nil {
+				t.Fatalf("startPlace: %v\nthe offering said: %s", err, stderr.String())
+			}
+			if b, err := fs.ReadFile(ex.Workspace().FS(), "hello.txt"); err != nil || string(b) != "from the place" {
+				t.Errorf("the place's file reads %q, %v", b, err)
+			}
+		})
+	}
 }
 
 // TestTheSessionGoesByThePlacesIdentity is a box server built as --box builds

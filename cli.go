@@ -104,7 +104,8 @@ func newRootCmd(p program) *cobra.Command {
 	}
 	defineFlags(root.Flags(), defs)
 	root.AddCommand(newServeCmd(p), newSessionsCmd(p), newExecuteCmd(p), newAttachCmd(p), newWorkspaceCmd(p),
-		newBoxCmd(p, boxDeps{client: &box.Client{Runner: box.CLI{}}, ask: askBoxHost, start: startExecutor}))
+		newBoxCmd(p, boxDeps{client: &box.Client{Runner: box.CLI{}}, ask: askBoxHost, start: startExecutor}),
+		newWorkspaceMCPCmd(p))
 	return root
 }
 
@@ -183,12 +184,22 @@ func newSessionsCmd(p program) *cobra.Command {
 	cmd.PersistentFlags().StringVar(&root, "sessions", agent.DefaultRoot(), "session store, a content-addressed store for every project")
 
 	s := &sessionFlags{}
-	listDefs := pick(s.defs(), "config", "executor", "box", "workspace")
+	selectors := []string{"config", "executor", "box", "workspace"}
+	listDefs := pick(s.defs(), selectors...)
+	var all bool
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "list the recorded sessions of this project: this directory's, or the configured executor's or served workspace's",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if all {
+				for _, name := range selectors {
+					if cmd.Flags().Changed(name) {
+						return fmt.Errorf("--all lists every session of the store, so it goes with no --%s", name)
+					}
+				}
+				return runListAll(cmd.Context(), cmd.OutOrStdout(), root)
+			}
 			dir, err := os.Getwd()
 			if err != nil {
 				return err
@@ -200,7 +211,7 @@ func newSessionsCmd(p program) *cobra.Command {
 			return runList(cmd.Context(), cmd.OutOrStdout(), root, dir, s.config, f)
 		},
 	}
-	defineFlags(list.Flags(), listDefs)
+	defineFlags(list.Flags(), append(slices.Clone(listDefs), flagOf(&all, "all", false, "list every session of the store, each with the workspace its tools acted in; with none of --config, --executor, --box and --workspace")))
 
 	verify := &cobra.Command{
 		Use:   "verify <id>",
@@ -328,6 +339,12 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if err != nil {
 		return err
 	}
+	// An editor names directories and files of this machine, and starts
+	// its MCP servers where the tools act: over ssh that is another one.
+	// Refused before anything is dialed or started.
+	if w := settings.Workspace; fr.front == "acp" && w != nil && w.SSH != nil {
+		return errors.New("--front acp does not go with a workspace over ssh: an editor's files are on this machine")
+	}
 	// A served workspace's token leaves the environment before anything
 	// here starts a process, the key command first among them.
 	var wsToken string
@@ -335,7 +352,8 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		if wsToken, err = takeTunnelToken("workspace.hub", w.Hub.TokenEnv); err != nil {
 			return err
 		}
-	} else if w != nil {
+	} else if w != nil && w.SSH == nil {
+		// An ssh workspace has no token: ssh signs in.
 		if wsToken, err = takeWorkspaceToken("--workspace", w.TokenEnv); err != nil {
 			return err
 		}
@@ -466,6 +484,8 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// boxProject is the box's project name, the identity its place's
 		// session goes by once the place is made (Executor.Adopt).
 		boxProject string
+		// found is the persistent place of another dax's the make takes.
+		found boxplace.FoundPlace
 		// hosted is the hub workspace.hub hosts, nil without one.
 		hosted *hostedHub
 		// dialed are the workspaces dialed at a URL, the session's and the
@@ -480,13 +500,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// host, which makes the box when the session connects and relays the
 		// session to the executor in it: from here it is an executor like
 		// any other.
-		var hc box.HostConfig
-		if settings.Box.SSH == nil {
-			h, err := loadHostConfig(settings.Box.HostConfig)
-			if err != nil {
-				return fmt.Errorf("--box: %w", err)
-			}
-			hc = h
+		hc, err := loadHostConfig(settings.Box.HostConfig)
+		if err != nil {
+			return fmt.Errorf("--box: %w", err)
 		}
 		maker, err := boxPath(*settings.Box, hc)
 		if err != nil {
@@ -496,7 +512,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// The place is workspace-mcp's box server, served in process: the
 			// executor connects to it below, and the session's end returns the
 			// place through the box's lifecycle tools.
-			srv, project, err := p.openBox(ctx, *settings.Box, dir, hc, settings.MaxReadBytes, os.Stderr)
+			srv, project, err := p.openBox(ctx, *settings.Box, dir, hc, settings.MaxReadBytes, os.Stderr, &found)
 			if err != nil {
 				return fmt.Errorf("--box: %w", err)
 			}
@@ -522,9 +538,19 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			settings.Executor, boxRequest, from = argv, req, "--box"
 		}
 	}
-	if len(settings.Executor) > 0 || settings.ExecutorURL != "" || boxT != nil {
+	// A directory over ssh is an executor too: this program's binary there.
+	var overSSH *config.WorkspaceSettings
+	if w := settings.Workspace; w != nil && w.SSH != nil {
+		overSSH, from = w, "--workspace"
+	}
+	if len(settings.Executor) > 0 || settings.ExecutorURL != "" || boxT != nil || overSSH != nil {
 		xo := agent.ExecutorOptions{Name: p.name, Version: p.version, PassEnv: settings.PassEnv, KeyEnv: m.KeyEnv, Secrets: secrets, LauncherEnv: settings.ExecutorPassEnv, MaxReadBytes: settings.MaxReadBytes, Box: boxRequest}
-		if boxT != nil {
+		if overSSH != nil {
+			// The local ssh is given workspace.ssh_env's variables,
+			// and executor.pass_env's are not: no executor command runs.
+			xo.LauncherEnv = overSSH.SSHEnv
+			ex, err = agent.DialSSH(ctx, *overSSH.SSH, xo)
+		} else if boxT != nil {
 			// The box server's lifecycle tools are the harness's, not the
 			// model's, and its place statement is the session's whole.
 			xo.Hide, xo.TrustPlace = []string{wsbox.PlaceSetID}, true
@@ -551,7 +577,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			lc := boxplace.NewLifecycle(ex)
 			made, err := startPlace(ctx, lc, *settings.Box, os.Stderr)
 			if err != nil {
-				return fmt.Errorf("--box: %w", err)
+				return fmt.Errorf("--box: %w", found.Explain(err))
 			}
 			// The session goes by the place's identity from here on, as it
 			// did when dax execute served the place: the box named only
@@ -561,7 +587,13 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			defer endPlace(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr)
 			ctx = withPlaceEnd(ctx, pe)
 		}
-		if settings, err = executorSettings(ex.Workspace(), user, flags); err != nil {
+		if overSSH != nil {
+			settings, err = projectSettings(from, ex.Workspace(), user, flags)
+			wsLine = sshLine(ex.Workspace())
+		} else {
+			settings, err = executorSettings(ex.Workspace(), user, flags)
+		}
+		if err != nil {
 			return err
 		}
 		wsRoot = ex.Workspace().Root()
@@ -816,12 +848,18 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		return err
 	}
 
+	// A directory over ssh is a workspace to the person (sshLine).
+	shownExecutor := ex
+	if overSSH != nil {
+		shownExecutor = nil
+	}
+
 	// The front is chosen here: -p prints one answer, otherwise --front
 	// names the interactive one. A new front implements the front
 	// interface in front.go and gets a case in selectFront.
 	fi := frontInfo{
 		Name: p.name, Version: p.version, Renderers: renderers, Summarizers: summarizers, Origin: origin,
-		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Connection: connectionOf(settings), Model: modelNames(m, peers), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(ex, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
+		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Connection: connectionOf(settings), Model: modelNames(m, peers), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(shownExecutor, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
 		Policy: policySummary(settings.Policy, exts), Cost: cost, Price: opts.Price, Verbose: fr.verbose,
 		Status: settings.Status, Colors: settings.Colors, Windows: windowsOf(userWindows, m.Name, opts.Window),
 		UserConfig: user.Path,
@@ -1048,6 +1086,10 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 		ats []string
 	)
 	switch {
+	case served != nil && served.SSH != nil:
+		// Over ssh the sessions are those reached at this URL, listed
+		// without running ssh.
+		ws, sums, err = agent.ListExecutorSSH(ctx, root, *served.SSH)
 	case served != nil:
 		// A hub's workspace is listed by the ref its tunnel records,
 		// and nothing listens.
@@ -1066,12 +1108,39 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 			ats = append(ats, workspaceAt(l.Workspace))
 		}
 	}
-	at := workspaceAt(ws)
-	for i, s := range sums {
-		lineAt := at
-		if ats != nil {
-			lineAt = ats[i]
+	if ats == nil {
+		ats = slices.Repeat([]string{workspaceAt(ws)}, len(sums))
+	}
+	writeSessions(w, sums, ats)
+	return err
+}
+
+// runListAll prints every session of the store, whatever its project: each
+// with the workspace its tools acted in, this machine's by its directory.
+// It is how a session is found that no --workspace, --executor or config
+// names any more.
+func runListAll(ctx context.Context, w io.Writer, root string) error {
+	listed, err := agent.ListWorkspaces(ctx, root, "", "")
+	var (
+		sums []agentsession.Summary
+		ats  []string
+	)
+	for _, l := range listed {
+		at := workspaceAt(l.Workspace)
+		if at == "" {
+			at = "  " + l.Workspace.Root
 		}
+		// Another machine's word for its directory among them.
+		sums, ats = append(sums, l.Summary), append(ats, view.Clean(at))
+	}
+	writeSessions(w, sums, ats)
+	return err
+}
+
+// writeSessions prints a line a session, ats[i] saying where sums[i]'s
+// tools acted.
+func writeSessions(w io.Writer, sums []agentsession.Summary, ats []string) {
+	for i, s := range sums {
 		// A session with a servers workspace beside its own names it
 		// after where its tools ran, by its identity, as the record does.
 		servers := ""
@@ -1087,9 +1156,8 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 		if s.Name != "" {
 			name = "  " + strconv.Quote(view.Clean(s.Name))
 		}
-		fmt.Fprintf(w, "%s  %s%s  %7d B  %s%s%s\n", s.Header.CreatedAt.Local().Format("2006-01-02 15:04"), s.Header.ID, name, s.Size, s.Path, lineAt, servers)
+		fmt.Fprintf(w, "%s  %s%s  %7d B  %s%s%s\n", s.Header.CreatedAt.Local().Format("2006-01-02 15:04"), s.Header.ID, name, s.Size, s.Path, ats[i], servers)
 	}
-	return err
 }
 
 // workspaceAt is the suffix a session's line gives the workspace its
@@ -1098,6 +1166,9 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 func workspaceAt(ws workspace.Descriptor) string {
 	if ws.Kind == workspace.KindLocal && ws.Ref == "" {
 		return ""
+	}
+	if config.IsSSHRef(ws.Ref) {
+		return "  " + ws.Ref + ":" + ws.Root
 	}
 	at := "  " + ws.Kind
 	if ws.Ref != "" {

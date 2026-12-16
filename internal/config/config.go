@@ -36,6 +36,8 @@ import (
 	"github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/agentworkspace/tunnel"
 
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+
 	"github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/internal/box"
 	"github.com/ChristopherDavenport/dax/internal/cmdline"
@@ -351,7 +353,10 @@ type Peer struct {
 // one that dials the session's hub (Hub). Give one of the two.
 type Workspace struct {
 	// URL is where `dax workspace` serves: https, or http to a
-	// loopback host, with no user, password, query or fragment.
+	// loopback host, with no user, password, query or fragment. It is
+	// also ssh://[user@]host[:port]/path, for the session's workspace
+	// alone: a directory on another machine, where dax starts its own
+	// server over ssh.
 	URL string `json:"url,omitempty"`
 	// TokenEnv names the variable holding the bearer token sent with
 	// every request; default DAX_WORKSPACE_TOKEN. The token itself never
@@ -364,6 +369,12 @@ type Workspace struct {
 	// workspace dials (`dax workspace --connect`, agentworkspace's
 	// tunnel), for a workspace on a host the session cannot reach.
 	Hub *WorkspaceHub `json:"hub,omitempty"`
+	// SSHEnv, for an ssh URL, names variables of this machine's
+	// environment, credentials included, that the local ssh is given
+	// besides what it always gets (a ProxyCommand's, a cloud profile).
+	// Nothing on the remote sees them unless your ssh configuration
+	// sends them. The model's key may not be one.
+	SSHEnv []string `json:"ssh_env,omitempty"`
 }
 
 // WorkspaceHub is the hub a session hosts for its workspace to dial
@@ -436,6 +447,11 @@ func TunnelRef(name string) string { return "http://" + name + ".tunnel.invalid"
 type WorkspaceSettings struct {
 	URL, TokenEnv, TLSCA string
 	Hub                  *HubSettings
+	// SSH is URL parsed when it is an ssh URL, else nil. An ssh
+	// workspace has no TokenEnv.
+	SSH *connect.SSHTarget
+	// SSHEnv is Workspace.SSHEnv.
+	SSHEnv []string
 	// Field is what messages call the setting: empty for the session's
 	// workspace (workspace, --workspace), ServersField for the servers
 	// workspace.
@@ -479,12 +495,60 @@ func (w WorkspaceSettings) Flag() string {
 }
 
 // Ref is the identity the workspace is recorded and listed by: the
-// URL's, or a hub's TunnelRef.
+// URL's, a hub's TunnelRef or an ssh target's SSHRef.
 func (w WorkspaceSettings) Ref() string {
+	if w.SSH != nil {
+		return SSHRef(*w.SSH)
+	}
 	if w.Hub != nil {
 		return TunnelRef(w.Hub.Name)
 	}
 	return WorkspaceRef(w.URL)
+}
+
+// sshScheme starts an ssh workspace's URL, and the ref it goes by.
+const sshScheme = "ssh://"
+
+// IsSSHURL reports whether a workspace's URL is an ssh one, which
+// connect.ParseSSH reads or refuses.
+func IsSSHURL(s string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), sshScheme)
+}
+
+// SSHRef is the identity of the machine an ssh workspace is on, which dax
+// records as the ref of its workspace beside the directory: ssh://, the
+// host as it is written and the port when the URL names one, without the
+// user. A directory with a ref is never taken for one of this machine's,
+// which has none, so this is what keeps the trust, the grants, the memory
+// and the sessions of the two apart.
+func SSHRef(t connect.SSHTarget) string {
+	host := t.Host
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if t.Port != "" {
+		host += ":" + t.Port
+	}
+	return sshScheme + host
+}
+
+// IsSSHRef reports whether ref is an ssh workspace's (SSHRef).
+func IsSSHRef(ref string) bool { return strings.HasPrefix(ref, sshScheme) }
+
+// sshWorkspace is w, whose URL is an ssh one, checked: its target, or
+// the refusal. field is what messages call the setting.
+func sshWorkspace(field, url string) (*connect.SSHTarget, error) {
+	t, err := connect.ParseSSH(strings.TrimSpace(url))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", field, err)
+	}
+	return &t, nil
+}
+
+// sshForSession is the refusal of an ssh URL given for a servers
+// workspace. The URL is not repeated: it may hold a password.
+func sshForSession(field string) error {
+	return fmt.Errorf("%s: an ssh URL is for the session's workspace (workspace.url or --workspace), not for a servers workspace; give the https:// URL dax workspace serves at", field)
 }
 
 // HubSettings is workspace.hub, or servers_workspace.hub, with its
@@ -639,9 +703,27 @@ type BoxSettings struct {
 // SSHTarget is an ssh box host.
 type SSHTarget struct{ User, Host, Port string }
 
+// sshBoxGone refuses the box host over ssh, which is gone: the message
+// names the --workspace URL that runs the tools on host's machine
+// instead. host is box.host as given; only its user, host name and port
+// are repeated, and only when they are ones.
+func sshBoxGone(field, host string) error {
+	at := "user@host"
+	if u, err := url.Parse(host); err == nil && u.Scheme == "ssh" && sshHost.MatchString(u.Hostname()) {
+		t := connect.SSHTarget{Host: u.Hostname(), Port: u.Port()}
+		at = strings.TrimPrefix(SSHRef(t), sshScheme)
+		if u.User != nil && sshWord.MatchString(u.User.Username()) {
+			at = u.User.Username() + "@" + at
+		}
+	}
+	return fmt.Errorf("%s: docker over ssh is gone: use --workspace ssh://%s/path, which runs the tools on that machine", field, at)
+}
+
 // ParseBoxHost is host as Box.Host takes it: BoxLocal, or an ssh URL
 // with a user and a port at most. A host or a user ssh would read as
-// an option (one starting with -) is refused.
+// an option (one starting with -) is refused. An ssh box host is no
+// longer a setting (Box's check refuses it); this reads one for what is
+// left of the code under it.
 func ParseBoxHost(field, host string) (*SSHTarget, error) {
 	if host == "" || host == BoxLocal {
 		return nil, nil
@@ -1282,6 +1364,13 @@ func (l *Layer) validate() error {
 		if err := w.check("workspace"); err != nil {
 			return err
 		}
+		keyEnvs := []string{c.APIKeyEnv}
+		for _, n := range sortedKeys(c.Models) {
+			keyEnvs = append(keyEnvs, c.Models[n].APIKeyEnv)
+		}
+		if err := checkExecutorEnv("workspace.ssh_env", w.SSHEnv, keyEnvs...); err != nil {
+			return err
+		}
 	}
 	if w := c.ServersWorkspace; w != nil {
 		if err := w.check(ServersField); err != nil {
@@ -1398,6 +1487,9 @@ func (w Workspace) check(field string) error {
 		return fmt.Errorf("%s.token_env: %q is not a variable name", field, w.TokenEnv)
 	}
 	if w.Hub != nil {
+		if len(w.SSHEnv) > 0 {
+			return fmt.Errorf("%s.ssh_env is for an ssh url", field)
+		}
 		if w.TLSCA != "" {
 			return fmt.Errorf("%s.tls_ca is for an https url; a hub serves with tls_cert and tls_key", field)
 		}
@@ -1406,6 +1498,26 @@ func (w Workspace) check(field string) error {
 	}
 	if w.URL == "" {
 		return fmt.Errorf("%s.url is required: where dax workspace serves (or hub, for one that dials in)", field)
+	}
+	if IsSSHURL(w.URL) {
+		switch {
+		case field != "workspace":
+			return sshForSession(field + ".url")
+		case w.TokenEnv != "":
+			return fmt.Errorf("%s.token_env is for an https url: ssh signs in with its own keys", field)
+		case w.TLSCA != "":
+			return fmt.Errorf("%s.tls_ca is for an https url", field)
+		}
+		for _, v := range w.SSHEnv {
+			if !envName.MatchString(v) {
+				return fmt.Errorf("%s.ssh_env: %q is not a variable name", field, v)
+			}
+		}
+		_, err := sshWorkspace(field+".url", w.URL)
+		return err
+	}
+	if len(w.SSHEnv) > 0 {
+		return fmt.Errorf("%s.ssh_env is for an ssh url", field)
 	}
 	if err := CheckWorkspaceURL(field+".url", w.URL); err != nil {
 		return err
@@ -1827,11 +1939,26 @@ func WorkspaceOf(user Layer, f Flags) (*WorkspaceSettings, error) {
 	if f.Workspace != nil {
 		// The flag's URL is dialed, in place of the config's url or hub.
 		w.URL, w.Hub, field = strings.TrimSpace(*f.Workspace), nil, "--workspace"
-		if err := CheckWorkspaceURL("--workspace", w.URL); err != nil {
-			return nil, err
+		if IsSSHURL(w.URL) {
+			// The config's token is its own URL's: ssh is sent none.
+			w.TokenEnv = ""
+		} else {
+			if err := CheckWorkspaceURL("--workspace", w.URL); err != nil {
+				return nil, err
+			}
+			if len(w.SSHEnv) > 0 {
+				return nil, errors.New("--workspace: your config's workspace.ssh_env is for an ssh URL")
+			}
 		}
 		if w.TLSCA != "" && !strings.HasPrefix(strings.ToLower(w.URL), "https://") {
 			return nil, errors.New("--workspace: your config's workspace.tls_ca is for an https URL")
+		}
+	}
+	var target *connect.SSHTarget
+	if w.Hub == nil && IsSSHURL(w.URL) {
+		var err error
+		if target, err = sshWorkspace(field, w.URL); err != nil {
+			return nil, err
 		}
 	}
 	argv, url, err := ExecutorOf(user, f)
@@ -1854,8 +1981,8 @@ func WorkspaceOf(user Layer, f Flags) (*WorkspaceSettings, error) {
 	case len(argv) > 0 || url != "":
 		return nil, fmt.Errorf(`%s: your config's executor says where the tools run; give --executor "" to use this workspace instead`, field)
 	}
-	s := &WorkspaceSettings{URL: w.URL, TokenEnv: w.TokenEnv, TLSCA: w.TLSCA}
-	if s.TokenEnv == "" {
+	s := &WorkspaceSettings{URL: w.URL, TokenEnv: w.TokenEnv, TLSCA: w.TLSCA, SSH: target, SSHEnv: w.SSHEnv}
+	if s.TokenEnv == "" && target == nil {
 		s.TokenEnv = WorkspaceTokenEnv
 	}
 	if w.Hub != nil {
@@ -1886,6 +2013,9 @@ func ServersWorkspaceOf(user Layer, f Flags) (*WorkspaceSettings, error) {
 	if f.ServersWorkspace != nil {
 		// The flag's URL is dialed, in place of the config's url or hub.
 		w.URL, w.Hub = strings.TrimSpace(*f.ServersWorkspace), nil
+		if IsSSHURL(w.URL) {
+			return nil, sshForSession("--servers-workspace")
+		}
 		if err := CheckWorkspaceURL("--servers-workspace", w.URL); err != nil {
 			return nil, err
 		}
@@ -2086,11 +2216,19 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 // another host than the one named.
 func (b Box) check(field string) error {
 	if b.Checkout != nil {
-		return fmt.Errorf("%s.checkout is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; give box.project, a clone on the box host that you keep yourself", field)
+		return fmt.Errorf("%s.checkout is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it", field)
 	}
-	t, err := ParseBoxHost(field+".host", b.Host)
-	if err != nil {
-		return err
+	switch {
+	case IsSSHURL(b.Host):
+		return sshBoxGone(field+".host", b.Host)
+	case b.Host != "" && b.Host != BoxLocal:
+		return fmt.Errorf("%s.host %q: want local", field, b.Host)
+	case b.Project != "":
+		return sshBoxGone(field+".project", "")
+	case b.RemoteDax != "":
+		return sshBoxGone(field+".remote_dax", "")
+	case len(b.SSH) > 0:
+		return sshBoxGone(field+".ssh", "")
 	}
 	if b.Profile != "" {
 		if err := box.CheckName(field+".profile", b.Profile); err != nil {
@@ -2119,37 +2257,8 @@ func (b Box) check(field string) error {
 	if b.Guard != nil && !*b.Guard && b.Confine == ConfineWorkspace {
 		return fmt.Errorf("%s.guard false goes against %s.confine workspace, which needs the guard", field, field)
 	}
-	local := t == nil
-	switch {
-	case local && b.Project != "":
-		return fmt.Errorf("%s.project: with a local box host the project is the directory dax starts in", field)
-	case local && b.RemoteDax != "":
-		return fmt.Errorf("%s.remote_dax goes with an ssh box.host", field)
-	case local && len(b.SSH) > 0:
-		return fmt.Errorf("%s.ssh goes with an ssh box.host", field)
-	case !local && b.HostConfig != "":
-		return fmt.Errorf("%s.host_config: an ssh box host reads its own config, on its machine", field)
-	case b.HostConfig != "" && !filepath.IsAbs(b.HostConfig):
+	if b.HostConfig != "" && !filepath.IsAbs(b.HostConfig) {
 		return fmt.Errorf("%s.host_config %q: want an absolute path", field, b.HostConfig)
-	case b.Project != "" && !filepath.IsAbs(b.Project):
-		return fmt.Errorf("%s.project %q: want an absolute path on the box host", field, b.Project)
-	case b.RemoteDax != "" && (strings.TrimSpace(b.RemoteDax) == "" || strings.ContainsAny(b.RemoteDax, "\x00\n\r")):
-		return fmt.Errorf("%s.remote_dax %q: want a program's name or path", field, b.RemoteDax)
-	}
-	// Only the local box host's project is the directory here: a rw place
-	// or a persistent one is not made for an ssh host yet.
-	if !local {
-		if b.Mode == BoxModeRW {
-			return fmt.Errorf(`%s.mode %q needs a local box host (box.host ssh comes later)`, field, b.Mode)
-		}
-		if b.Lifetime == BoxLifetimePersistent {
-			return fmt.Errorf(`%s.lifetime %q needs a local box host (box.host ssh comes later)`, field, b.Lifetime)
-		}
-	}
-	for _, a := range b.SSH {
-		if a == "" || strings.ContainsAny(a, "\x00\n\r") {
-			return fmt.Errorf("%s.ssh %q: want ssh's arguments, one per string", field, a)
-		}
 	}
 	return nil
 }
@@ -3027,6 +3136,11 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	if err := checkExecutorEnv("executor.pass_env", s.ExecutorPassEnv, s.apiKeyEnvs()...); err != nil {
 		return s, err
 	}
+	if w := s.Workspace; w != nil {
+		if err := checkExecutorEnv("workspace.ssh_env", w.SSHEnv, s.apiKeyEnvs()...); err != nil {
+			return s, err
+		}
+	}
 	// The workspace's token is sent to it alone, and a hub's is
 	// compared with the one its workspace sends: no command, server or
 	// launcher here may be handed either, and the servers workspace's
@@ -3042,16 +3156,31 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	// A peer's token is the peer's alone: no command, server or
 	// launcher may be handed it.
 	for _, p := range s.Peers {
-		for _, list := range []struct {
-			field string
-			names []string
-		}{{"pass_env", s.PassEnv}, {"executor.pass_env", s.ExecutorPassEnv}} {
+		for _, list := range s.passLists() {
 			if p.TokenEnv != "" && slices.Contains(list.names, p.TokenEnv) {
 				return s, fmt.Errorf("%s: %s holds peer %s's token (token_env), which only that peer is sent; take it out of %s", list.field, p.TokenEnv, p.Name, list.field)
 			}
 		}
 	}
 	return s, nil
+}
+
+// passList is a setting that hands variables of this machine to a
+// program that is not this process.
+type passList struct {
+	field string
+	names []string
+}
+
+// passLists are s's: what the tools' processes get (pass_env), what the
+// executor's command gets (executor.pass_env) and what the local ssh
+// gets (workspace.ssh_env). No other credential may be named in one.
+func (s Settings) passLists() []passList {
+	lists := []passList{{"pass_env", s.PassEnv}, {"executor.pass_env", s.ExecutorPassEnv}}
+	if s.Workspace != nil {
+		lists = append(lists, passList{"workspace.ssh_env", s.Workspace.SSHEnv})
+	}
+	return lists
 }
 
 // connectionToken is the variable a served workspace's or a hub's token
@@ -3068,6 +3197,9 @@ func tokenOf(w *WorkspaceSettings) []connectionToken {
 		return nil
 	case w.Hub != nil:
 		return []connectionToken{{w.Hub.Setting() + ".token_env", w.Hub.TokenEnv, "the token that enrolls the workspace at the hub"}}
+	case w.TokenEnv == "":
+		// An ssh workspace: no token.
+		return nil
 	}
 	return []connectionToken{{w.Name() + ".token_env", w.TokenEnv, "the workspace's token, which only the workspace is sent"}}
 }
@@ -3086,10 +3218,7 @@ func checkConnectionTokens(s Settings) error {
 		all = append(all, tokenOf(sw.WorkspaceSettings)...)
 	}
 	for i, t := range all {
-		for _, list := range []struct {
-			field string
-			names []string
-		}{{"pass_env", s.PassEnv}, {"executor.pass_env", s.ExecutorPassEnv}} {
+		for _, list := range s.passLists() {
 			if slices.Contains(list.names, t.env) {
 				return fmt.Errorf("%s: %s holds %s; take it out of %s", list.field, t.env, t.what, list.field)
 			}
@@ -3218,10 +3347,7 @@ func checkSecretEnv(s Settings) error {
 			if what, ok := others[v]; ok {
 				return fmt.Errorf("mcp_servers.%s: secret_env: %s is %s, which no server is given; name a variable of the server's own", m.Name, v, what)
 			}
-			for _, list := range []struct {
-				field string
-				names []string
-			}{{"pass_env", s.PassEnv}, {"executor.pass_env", s.ExecutorPassEnv}} {
+			for _, list := range s.passLists() {
 				if slices.Contains(list.names, v) {
 					return fmt.Errorf("%s: %s is MCP server %s's secret (secret_env), which only that server is given; take it out of %s", list.field, v, m.Name, list.field)
 				}

@@ -284,8 +284,11 @@ func executorWarning(line string) string {
 // again when the connection is lost: a reconnection, and an executor
 // refused on one, are dax's warnings.
 func connectExecutor(ctx context.Context, dial connect.Dialer, o connect.ConnectOptions) (*Executor, error) {
-	o.Warn = func(line string) {
-		fmt.Fprintf(warnings{}, "dax: %s\n", executorWarning(line))
+	// DialSSH says its own.
+	if o.Warn == nil {
+		o.Warn = func(line string) {
+			fmt.Fprintf(warnings{}, "dax: %s\n", executorWarning(line))
+		}
 	}
 	r, err := connect.Dial(ctx, dial, o)
 	if err != nil {

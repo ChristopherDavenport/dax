@@ -41,6 +41,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/internal/authn"
+	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/private"
 )
 
@@ -144,7 +145,9 @@ func newA2APeers(sess *agent.Session, o a2aOptions) (*a2aPeers, error) {
 // elsewhere (a box, an executor, a served one) is not this machine's
 // directory and holds none of them.
 func checkA2AWorkspace(ws workspace.Descriptor, own ...string) error {
-	if ws.Kind != workspace.KindLocal || ws.Ref != "" || ws.Root == "" {
+	// A directory over ssh is checked too: the host may be this machine
+	// (ssh://localhost), which nothing here can tell.
+	if ws.Kind != workspace.KindLocal || ws.Ref != "" && !config.IsSSHRef(ws.Ref) || ws.Root == "" {
 		return nil
 	}
 	root := resolved(ws.Root)

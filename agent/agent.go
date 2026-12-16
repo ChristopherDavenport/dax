@@ -1273,14 +1273,22 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// for it.
 	var offered []MCPServer
 	if sp, ok := ws.(workspace.ServerProvider); ok {
-		list, err := offeredServers(ctx, sp, "the workspace", PlacedOffered, where(ws.Descriptor()))
-		if err != nil {
-			return nil, err
+		if d := ws.Descriptor(); config.IsSSHRef(d.Ref) {
+			// Over ssh they are the remote's own to declare, and none is
+			// connected (ssh.go).
+			if err := leaveOffered(ctx, sp, where(d)); err != nil {
+				return nil, err
+			}
+		} else {
+			list, err := offeredServers(ctx, sp, "the workspace", PlacedOffered, where(d))
+			if err != nil {
+				return nil, err
+			}
+			for _, m := range list {
+				s.offered = append(s.offered, m.Name)
+			}
+			offered = append(offered, list...)
 		}
-		for _, m := range list {
-			s.offered = append(s.offered, m.Name)
-		}
-		offered = append(offered, list...)
 	}
 	s.reserved = slices.Clone(s.offered)
 	if o.Executor != nil {
@@ -1814,6 +1822,11 @@ func (s *Session) resumed(id string) error {
 	// first prompt's append.
 	if err := sess.RaiseRefused(agentsession.Format); err != nil {
 		return fmt.Errorf("session %s cannot be continued: %w", id, err)
+	}
+	// A session of this machine's is not continued over ssh, nor one over
+	// ssh here or on another host; refused before anything is written.
+	if err := acrossSSH(id, workspaceOf(sess.Header()), s.identity()); err != nil {
+		return err
 	}
 	// The model its record last ran is the one it goes on with, before
 	// anything is written (recorded.go).

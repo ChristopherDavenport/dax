@@ -24,11 +24,9 @@ dax --box
 `--box` starts a **box host**, `dax box serve`, and connects to it as
 its executor. The box host makes or reuses the project's box from its
 own config, then relays the session to the `dax execute` inside it.
-Here the box host is this dax, run as a child; on another machine it
-is that machine's dax, over ssh (see [A box on another
-machine](#a-box-on-another-machine)). Either way the box is made the
-same way, from the same kind of config, and the session sees the same
-box: only the connection differs. The design is
+The box host is this dax, run as a child, on this machine (for another
+machine, see [A box on another machine](#a-box-on-another-machine)).
+The design is
 [docs/plans/proposals/box-host.md](plans/proposals/box-host.md).
 
 The first time, the box host pulls the image and makes
@@ -59,7 +57,7 @@ project, its sessions and its memory stay the box's name's. `dax sessions list` 
 
 What a box is made of, its image, runtime, limits, files, internet
 and secrets, is the box host's: its config,
-`~/.config/dax/box-host.json` on the machine it runs on. The session
+`~/.config/dax/box-host.json`. The session
 names one of its profiles, which of the profile's MCP units it wants,
 and may only narrow the rest. Your config's `box`:
 
@@ -75,17 +73,16 @@ and may only narrow the rest. Your config's `box`:
 
 | `box.` | |
 |---|---|
-| `host` | `local` (the default) or `ssh://[user@]host[:port]` |
+| `host` | `local`, the default and the one value |
 | `profile` | one of the box host's profiles; empty is its default |
 | `tighten` | `memory`, `cpus`, `pids`, `internet` (`off` < `allow` < `on`), `allow` (hosts within the profile's): each only narrows; the box host refuses a widening and says why |
 | `mcp` | which of the profile's MCP units this session gets; empty is all of them, and one the profile does not have is refused (see [Units](#units)) |
 | `host_config` | with `local`: the box host config the local box host reads in place of `~/.config/dax/box-host.json` (an absolute path) |
-| `project`, `remote_dax`, `ssh` | with an ssh host: see below |
 
 | Flag | |
 |---|---|
 | `--box`, `--box=false` | run in a box, or here despite the config's `box` |
-| `--box-host local\|ssh://…` | in place of `box.host` |
+| `--box-host local` | in place of `box.host` |
 | `--box-profile NAME` | in place of `box.profile` |
 | `--box-internet off\|allow\|on` | narrow the profile's internet for this run |
 
@@ -335,67 +332,50 @@ dax box up        # make or start it from this machine's box host config, and pr
 this machine's docker; against a box host elsewhere is the design's
 step 3.
 
+### A persistent place made by another dax
+
+A persistent place keeps the dax that made it mounted, at
+`/usr/local/bin/workspace-offer`. One of another version goes on working.
+When this dax cannot serve it, the error says how to copy that dax out of
+the running container and return or abandon the place with it. It copies
+with `docker exec <container> cat`: `docker cp` would give the file now at
+the mounted path on this machine, which an upgrade has replaced.
+
+That older dax reads your `~/.config/dax/box-host.json`, the project's
+`.dax/config.json` and the session store strictly, and may refuse what a
+newer dax wrote:
+
+- If it refuses the session store, run it with `--sessions "" --front
+  repl`, where `/return` and `/abandon` work.
+- If it refuses a config file, take out the member it names while you run
+  it, and put it back afterwards.
+- If the container was restarted since the upgrade, it now mounts the
+  newer dax. Install the version that made the place apart (`GOBIN=<dir>
+  go install github.com/ChristopherDavenport/dax/cmd/dax@<version>`) and
+  use that binary.
+
 ### A box on another machine
 
-Install dax on that machine (`go install`), with Docker Engine 28 or
-newer and the runtime its config names, and give it a
-`~/.config/dax/box-host.json` if the built-in profile is not what you
-want: on that machine it is the administrator's file, and no session can
-widen it. Then:
+A box host over ssh is gone. `box.host` and `--box-host` take `local`
+alone, and `box.project`, `box.remote_dax` and `box.ssh` are refused.
 
-```json
-{
-  "box": {
-    "host": "ssh://me@build-host:2222",
-    "profile": "go",
-    "project": "/srv/src/app",
-    "remote_dax": "/home/me/go/bin/dax"
-  },
-  "executor": { "pass_env": ["SSH_AUTH_SOCK"] }
-}
-```
+To work in a directory on another machine, use `--workspace
+ssh://user@host/path` (the README's [A directory over
+ssh](../README.md#a-directory-over-ssh---workspace-ssh)). The tools then
+run on that machine as you, with no box. For a box there, log in and run
+`dax --box` on that machine.
 
-dax runs
+To remove what a box host left on that machine, log in to it and run:
 
 ```sh
-ssh -T -o BatchMode=yes -p 2222 -- me@build-host '/home/me/go/bin/dax' box serve --project '/srv/src/app'
+dax box ls                      # its boxes and units
+dax box down <name> --state     # remove each, and its state
 ```
 
-and the session is otherwise as here. `project` is the project's path
-on that machine (default: the same path as here). `checkout` is withdrawn
-and refused (below). `remote_dax` is the
-dax there (default `dax` on the login's PATH, which a non-interactive
-ssh often lacks). `ssh` adds arguments before the host, such as
-`["-F", "/home/me/.ssh/build.conf"]`, for a port forward, a jump host
-or a known-hosts file of its own. As for any ssh executor, `BatchMode`
-means ssh fails rather than asks, so connect by hand once first.
-
-The box host there resolves the profile against its own config, makes
-the box with its own docker, and runs it as the user you log in as.
-`dax sessions list` keys the project by the ssh command's words, which name the
-host and the project, and by the box's descriptor.
-
-#### A key that can only start the box host
-
-The user you log in as makes boxes with that machine's docker, and
-whoever can run docker there can make themselves root there. On a
-machine you share, give each person a key that can do nothing but
-start the box host, with sshd's own forced command, in that user's
-`~/.ssh/authorized_keys` on the box host's machine:
-
-```
-command="/home/me/go/bin/dax box serve --project /srv/src/app",restrict ssh-ed25519 AAAA… alice
-```
-
-sshd then runs that command whatever the session asks for: the words
-dax sends (its `remote_dax` and `--project`) are not run, `restrict`
-refuses a terminal, port and agent forwarding, and the project is the
-one the line names, so a key stands for one project. A login with the
-key that asks for a shell, or for `id; cat ~/.ssh/id_ed25519`, gets the
-box host, which refuses anything but a session's first message
-(`dax: box host: the session's first message: EOF`); a dax session with
-the key works as with any other. The administrator's `box-host.json`
-still decides the box; the key only decides who may ask for it.
+Delete any forced command for the box host from that machine's
+`~/.ssh/authorized_keys` (`command="… dax box serve …"`): a key held to
+it gets the box host, not a workspace. The sessions recorded on such a
+box are still opened by ID, and `dax sessions list --all` lists them.
 
 #### Box host checkouts are withdrawn
 
@@ -404,8 +384,7 @@ in that directory. A box writes that directory, so it could plant git
 config (`core.fsmonitor`, filters, hooks) that the box host's git then ran
 outside the box. So `box.checkout`, `dax box serve --checkout` and
 `--ref`, and the box host config's `checkouts` section, are refused, and
-no box host runs git in a directory a box writes. Keep a clone on the box
-host yourself and name its path as `project`.
+no box host runs git in a directory a box writes.
 
 If you used a box host checkout, delete it and clone it again, and check
 `.git/config` and the hooks of any project a box has used, since either
@@ -413,20 +392,17 @@ may hold a planted command.
 
 #### Status and removing
 
-These go through the box host your config's `box` names, here or over
-ssh, and act on its one project:
+These go through the box host, and act on this directory's project:
 
 ```sh
 dax box status            # the box and its units
-dax box down [--state]    # remove the box and its units there, and the box host's state for them
+dax box down [--state]    # remove the box and its units, and the box host's state for them
 ```
 
 `dax box pull` is withdrawn: it ran git on the box host in a directory a
 box writes, so the command and the box host refuse it. Commit outside the
-box. `dax box down NAME` and `dax box ls` still act on this machine's
-docker directly, for whoever administers it; `dax box down` with no name
-asks the box host, which is the only way to remove what a box host on
-another machine keeps (its rules files, the units' state).
+box. `dax box down NAME` and `dax box ls` act on this machine's docker
+directly, for whoever administers it.
 
 ### The box's internet
 
@@ -848,6 +824,13 @@ container and name it: `-e GITHUB_TOKEN` on `docker run`, and
 environment reaches them.
 
 ## ssh
+
+For a directory on a machine you reach with ssh, use `--workspace
+ssh://user@host/path`: dax copies itself there and starts the server (the
+README's [A directory over
+ssh](../README.md#a-directory-over-ssh---workspace-ssh)). The recipe
+below is the longer way, with a command of your own. Use it when you need
+words the URL does not carry.
 
 Install dax on the host with the same `go install`, then:
 

@@ -21,7 +21,7 @@ type fakeDocker struct{ container.Docker }
 
 // testSidecar is the egress sidecar Plan makes for testDax.
 func testSidecar() *container.ProxySidecar {
-	return &container.ProxySidecar{Binary: testDax, Args: []string{"box", "egress"}}
+	return &container.ProxySidecar{Binary: testDax, Args: []string{Word, "box", "egress"}}
 }
 
 // options is a session over a fresh directory, under the built-in box host,

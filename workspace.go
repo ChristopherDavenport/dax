@@ -728,6 +728,13 @@ func workspaceLine(ws workspace.Workspace) string {
 	return view.Clean(d.Kind+" "+d.Ref+" · "+d.Root) + startsNoProcess(ws)
 }
 
+// sshLine is the banner's word for a workspace over ssh: its host, with
+// the port when the URL names one, and its root.
+func sshLine(ws workspace.Workspace) string {
+	d := ws.Descriptor()
+	return view.Clean("ssh " + strings.TrimPrefix(d.Ref, "ssh://") + " · " + d.Root)
+}
+
 // startsNoProcess is the banner's note on a served workspace that
 // cannot start a process, and "" for one that can.
 func startsNoProcess(ws workspace.Workspace) string {

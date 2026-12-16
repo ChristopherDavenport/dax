@@ -118,6 +118,10 @@ func Main(ctx context.Context, args []string, opts ...Option) int {
 		if errors.As(err, &ended) {
 			return ended.status
 		}
+		var said *commandExit
+		if errors.As(err, &said) {
+			return said.status
+		}
 		var st *statusError
 		if errors.As(err, &st) {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", p.name, st.err)

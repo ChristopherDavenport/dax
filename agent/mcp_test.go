@@ -22,7 +22,8 @@ import (
 // directory and process id, and addPlacementTools' ping and secret; or, with
 // executorRoot set, `dax execute` over that directory; or, with
 // restartableServer and a directory as its arguments, the server
-// serveRestartable makes of that directory.
+// serveRestartable makes of that directory; or, as a fake ssh runs
+// it, dax workspace-mcp (serveWorkspaceMCP).
 func TestMain(m *testing.M) {
 	// Asked for by its arguments before the environment, since a server
 	// an executor starts inherits the executor's.
@@ -31,6 +32,9 @@ func TestMain(m *testing.M) {
 	}
 	if len(os.Args) == 3 && os.Args[1] == eventsStdioServer {
 		os.Exit(serveEventsStdio(os.Args[2]))
+	}
+	if len(os.Args) > 2 && os.Args[1] == "workspace-mcp" {
+		os.Exit(serveWorkspaceMCP(os.Args[2:]))
 	}
 	if dir := os.Getenv(executorRoot); dir != "" {
 		if err := serveExecutor(dir); err != nil {

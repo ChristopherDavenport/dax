@@ -61,6 +61,13 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(Main(context.Background(), args, WithExtension(stray)))
 	}
+	if os.Getenv(workspaceMCPEnv) == "1" {
+		os.Exit(Main(context.Background(), os.Args[1:], WithExtension(stray)))
+	}
+	// What a fake ssh runs of this binary's copy (ssh_test.go).
+	if len(os.Args) > 1 && os.Args[1] == workspaceMCPWord {
+		os.Exit(Main(context.Background(), os.Args[1:]))
+	}
 	// The tests may run in a herdr pane: no front of theirs reports to it.
 	herdrGetenv = func(string) string { return "" }
 	os.Exit(m.Run())
