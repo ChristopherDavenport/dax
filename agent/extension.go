@@ -534,6 +534,11 @@ func (e *sessionEnv) Tool(name string) (agenttool.Tool, bool) {
 
 // StartTool implements extension.Env (firstuse.go).
 func (e *sessionEnv) StartTool(ctx context.Context, name string) (agenttool.Tool, error) {
+	// A name a record gave, resolved again, is not given where it is now
+	// another server's than the one it was (movedNames), there or not.
+	if server, ok := serverOfTool(name); ok && extension.IsRestoring(ctx) && slices.Contains(e.s.moved, server) {
+		return nil, fmt.Errorf("%s: the record does not show that the server of that name is the one it was given from; a peer you create now may be given it", view.CleanLine(name))
+	}
 	if t, ok := e.Tool(name); ok {
 		return t, nil
 	}

@@ -44,6 +44,7 @@ import (
 	"github.com/a2aproject/a2a-go/a2aclient"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
@@ -485,7 +486,8 @@ func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*
 		return nil, fmt.Sprintf("the peer %s is not run: %s", name, off)
 	}
 	delete(c.defs, name)
-	p, err := c.establish(ctx, kit, d)
+	// Its tools are the names the record gave it, resolved again.
+	p, err := c.establish(extension.Restoring(ctx), kit, d)
 	if err != nil {
 		if c.lost == nil {
 			c.lost = map[string]string{}
