@@ -34,6 +34,10 @@ func (c *peerSet) list(ctx context.Context, _ agenttool.Call) (agenttool.Result,
 	for _, p := range c.peers {
 		ps = append(ps, p)
 	}
+	var unbuilt []Definition
+	for _, d := range c.defs {
+		unbuilt = append(unbuilt, d)
+	}
 	var lost []string
 	for name, why := range c.lost {
 		lost = append(lost, name+": not available: "+why)
@@ -41,23 +45,44 @@ func (c *peerSet) list(ctx context.Context, _ agenttool.Call) (agenttool.Result,
 	c.mu.Unlock()
 	sort.Slice(ps, func(i, j int) bool { return ps[i].name < ps[j].name })
 	sort.Strings(lost)
+	sort.Slice(unbuilt, func(i, j int) bool { return unbuilt[i].Name < unbuilt[j].Name })
 	var b strings.Builder
-	switch len(ps) {
+	switch total := len(ps) + len(unbuilt); total {
 	case 0:
 		b.WriteString("No peers: create one with " + CreateTool + ".\n")
 	case 1:
 		b.WriteString("1 peer. Send it a message with " + SendTool + ".\n")
 	default:
-		fmt.Fprintf(&b, "%d peers. Send one a message with %s.\n", len(ps), SendTool)
+		fmt.Fprintf(&b, "%d peers. Send one a message with %s.\n", total, SendTool)
 	}
 	for _, p := range ps {
 		b.WriteString("\n")
 		p.listing(&b)
 	}
+	for _, d := range unbuilt {
+		b.WriteString("\n")
+		d.listing(&b)
+	}
 	for _, l := range lost {
 		b.WriteString("\n" + l + "\n")
 	}
 	return text(strings.TrimRight(b.String(), "\n")), nil
+}
+
+// listing writes what peers says of a created peer the record defines
+// and this process has not built: it has no conversation in memory.
+func (d Definition) listing(b *strings.Builder) {
+	fmt.Fprintf(b, "%s: created, in this session\n", d.Name)
+	b.WriteString("  " + strings.TrimSpace(d.Description) + "\n")
+	tools := "the default tools"
+	if len(d.Tools) > 0 {
+		tools = strings.Join(d.Tools, ", ")
+	}
+	model := d.ResolvedModel
+	if model == "" {
+		model = d.Model
+	}
+	fmt.Fprintf(b, "  model %s; tools %s\n  not built in this process; a message to it builds it\n", model, tools)
 }
 
 // listing writes what peers says of p: its name and where it runs, what

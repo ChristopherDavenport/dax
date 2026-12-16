@@ -312,9 +312,14 @@ func (c *peerSet) resume(ctx context.Context, started agenttool.Background) (age
 	}
 	c.mu.Lock()
 	p, why := c.peers[k.Peer], c.lost[k.Peer]
+	_, notBuilt := c.defs[k.Peer]
 	c.mu.Unlock()
 	whose := fmt.Sprintf("the conversation %s of the peer %s", k.Conversation, k.Peer)
 	switch {
+	case p == nil && notBuilt:
+		// A created peer the record defines and this process has not
+		// built: its work did not outlive the session either.
+		return nil, fmt.Errorf("%w: the task of %s ended when the session restarted: a created peer's work does not outlive the session, and its answer was not delivered. %s", agenttool.ErrTaskLost, whose, kept)
 	case p == nil && why != "":
 		return nil, fmt.Errorf("%w: the task of %s was cut off when the session restarted, and cannot be asked for: %s", agenttool.ErrTaskLost, whose, why)
 	case p == nil:

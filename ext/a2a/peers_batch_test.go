@@ -241,3 +241,33 @@ func TestACreateTheUserIsAskedAboutAndItsSend(t *testing.T) {
 		})
 	}
 }
+
+// A session may create 256 peers, and the 257th is refused, naming the
+// limit.
+func TestASessionMayCreate256Peers(t *testing.T) {
+	var calls [][2]string
+	for i := range 257 {
+		calls = append(calls, [2]string{daxa2a.CreateTool, createJSON(fmt.Sprintf("p%d", i))})
+	}
+	sess := newSession(t, &batchScript{calls: calls}, agentsession.NewMemoryStore())
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	if err != nil || end.Reason != agentturn.ReasonDone {
+		t.Fatalf("the run: %+v, %v", end, err)
+	}
+	made, refused := 0, 0
+	for _, o := range outputs(end) {
+		switch {
+		case strings.Contains(o, "Created the peer"):
+			made++
+		case strings.Contains(o, "this session has created 256 peers, the most it may; send to one of them with peer_send"):
+			refused++
+		default:
+			t.Errorf("output %.200q", o)
+		}
+	}
+	if made != 256 || refused != 1 {
+		t.Errorf("%d peers created and %d refused, want 256 and 1", made, refused)
+	}
+}

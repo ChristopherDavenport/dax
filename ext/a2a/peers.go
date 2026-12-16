@@ -130,6 +130,16 @@ type peerSet struct {
 	// could not be built again.
 	restored bool
 	lost     map[string]string
+	// defs are the created peers the record holds a definition of and
+	// that are not built yet, by name: a peer is built when it is first
+	// sent to (ensure), not when the session is read (restore), so a
+	// session with many peers has the ones it uses. defOrder is where
+	// the definition stands on the path, which says how recent it is;
+	// spawned are the spawn IDs of the conversations on the path, which
+	// a peer built later is given (remember).
+	defs     map[string]Definition
+	defOrder map[string]int
+	spawned  []string
 	// reserved are the names the user's config gives a peer, connected
 	// or not, which no created peer takes.
 	reserved map[string]bool
@@ -194,10 +204,17 @@ type peer struct {
 	flights map[string]*flight
 	flown   map[string]chan struct{}
 
+	// used is when a message last went to the peer (touch), which peers
+	// orders by. Guarded by the peer set's mu.
+	used time.Time
+
 	// stop, set for an unnamed peer alone (peers_unnamed.go), ends the
 	// peer's runs when the task call it serves is over.
 	stop context.Context
 }
+
+// touch notes that a message goes to p now. The caller holds c.mu.
+func (c *peerSet) touch(p *peer) { p.used = time.Now() }
 
 // newPeer is a peer of the session with no conversation, for
 // establishing to fill.
@@ -306,7 +323,7 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if c.reserved[a.Name] {
 		return agenttool.Result{}, fmt.Errorf("the name %s is a peer the user configured; send to it with %s, or choose another name", a.Name, SendTool)
 	}
-	if _, ok := c.peers[a.Name]; ok {
+	if _, ok := c.defs[a.Name]; ok || c.peers[a.Name] != nil {
 		return agenttool.Result{}, fmt.Errorf("a peer named %s exists; send to it with %s, or choose another name", a.Name, SendTool)
 	}
 	if n := c.created(); n >= maxCreated {
@@ -327,6 +344,7 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 		}
 	}
 	c.peers[a.Name] = p
+	c.touch(p)
 	delete(c.lost, a.Name)
 	var names []string
 	for _, t := range p.cfg.ResolveTools(ctx) {
@@ -340,15 +358,14 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 		a.Name, p.cfg.ModelName, strings.Join(names, ", "), own, SendTool)), nil
 }
 
-// restore builds again, once a process, the peers whose definitions the
-// path to the main session's leaf holds: the session as the store has
-// it now, read at the first peer_create or peer_send, since the kit is
-// not built when the extension's tools are. A definition on a branch
-// the session left is not on the path, and its peer is not built. The
-// last definition of a name is the one in force. A peer that cannot be
-// built again (a tool it was given is gone, its model is no longer one
-// of the session's) is kept in lost, and a send to it says why. The
-// caller holds c.mu.
+// restore reads, once a process, the definitions the path to the main
+// session's leaf holds: the session as the store has it now, read at
+// the first peer_create or peer_send, since the kit is not built when
+// the extension's tools are. A definition on a branch the session left
+// is not on the path, and is not kept. The last definition of a name is
+// the one in force. It builds no peer: each is built when it is first
+// sent to (ensure), so a session with many created peers costs what the
+// ones it uses cost. The caller holds c.mu.
 func (c *peerSet) restore(ctx context.Context, kit *agentkit.Kit) error {
 	if c.restored {
 		return nil
@@ -404,7 +421,7 @@ func (c *peerSet) restore(ctx context.Context, kit *agentkit.Kit) error {
 		}
 		defs[d.Name] = d
 	}
-	for _, name := range order {
+	for i, name := range order {
 		if _, ok := c.peers[name]; ok || c.reserved[name] {
 			continue
 		}
@@ -415,23 +432,46 @@ func (c *peerSet) restore(ctx context.Context, kit *agentkit.Kit) error {
 		if slices.Contains(roles, d.Model) && d.ResolvedModel != "" {
 			d.Model = d.ResolvedModel
 		}
-		p, err := c.establish(ctx, kit, d)
-		if err != nil {
-			if c.lost == nil {
-				c.lost = map[string]string{}
-			}
-			c.lost[name] = fmt.Sprintf("the peer %s could not be built again from its definition on the record: %v; create it again with %s", name, err, CreateTool)
-			c.env.Log("peer %s: not built again from its definition: %v", name, err)
-			continue
+		if c.defs == nil {
+			c.defs, c.defOrder = map[string]Definition{}, map[string]int{}
 		}
-		if p.cfg.ModelName != d.ResolvedModel {
-			c.env.Log("peer %s: created on model %s, goes on with %s", name, d.ResolvedModel, p.cfg.ModelName)
-		}
-		c.peers[name] = p
+		c.defs[name], c.defOrder[name] = d, i
 	}
+	c.spawned = spawned
 	c.remember(found, spawned)
 	c.restored = true
 	return nil
+}
+
+// ensure is the created peer name: the one built, or the one its
+// definition on the record builds now, and why not when it cannot be
+// (a tool it was given is gone, its model is no longer one of the
+// session's): that is kept in lost, as a peer that cannot be connected
+// is. nil and "" for no peer of the name. The caller holds c.mu.
+func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*peer, string) {
+	if p := c.peers[name]; p != nil {
+		return p, ""
+	}
+	d, ok := c.defs[name]
+	if !ok {
+		return nil, c.lost[name]
+	}
+	delete(c.defs, name)
+	p, err := c.establish(ctx, kit, d)
+	if err != nil {
+		if c.lost == nil {
+			c.lost = map[string]string{}
+		}
+		c.lost[name] = fmt.Sprintf("the peer %s could not be built again from its definition on the record: %v; create it again with %s", name, err, CreateTool)
+		c.env.Log("peer %s: not built again from its definition: %v", name, err)
+		return nil, c.lost[name]
+	}
+	if p.cfg.ModelName != d.ResolvedModel {
+		c.env.Log("peer %s: created on model %s, goes on with %s", name, d.ResolvedModel, p.cfg.ModelName)
+	}
+	c.peers[name] = p
+	c.remember(nil, c.spawned)
+	return p, ""
 }
 
 // establish builds and serves the peer d defines, and runs nothing:
@@ -689,10 +729,16 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		c.mu.Unlock()
 		return agenttool.Result{}, err
 	}
-	p, why := c.peers[a.Peer], c.lost[a.Peer]
-	names := make([]string, 0, len(c.peers))
+	p, why := c.ensure(ctx, kit, a.Peer)
+	names := make([]string, 0, len(c.peers)+len(c.defs))
 	for n := range c.peers {
 		names = append(names, n)
+	}
+	for n := range c.defs {
+		names = append(names, n)
+	}
+	if p != nil {
+		c.touch(p)
 	}
 	c.mu.Unlock()
 	if p == nil {

@@ -35,7 +35,7 @@ const modelField = "model"
 const (
 	maxPeerDescription = 200
 	maxInstructions    = 32 << 10
-	maxCreated         = 16
+	maxCreated         = 256
 )
 
 // createFacts is the claim of a peer_create call: the call itself and,
@@ -130,9 +130,9 @@ func (c *peerSet) mainOnly(ctx context.Context, tool string) error {
 	return nil
 }
 
-// created counts the created peers. The caller holds c.mu.
+// created counts the created peers, built or not. The caller holds c.mu.
 func (c *peerSet) created() int {
-	n := 0
+	n := len(c.defs)
 	for _, p := range c.peers {
 		if !p.outlives {
 			n++
