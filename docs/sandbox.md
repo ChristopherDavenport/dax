@@ -151,9 +151,11 @@ refused when the box host starts, before anything is made.
 
 A config that declares a `command:` or `file:` secret says what runs on
 your machine and which file is sent to a unit, so it is refused unless
-it is a regular file, not a link, that you or root own, that no group or
-other can write, and that lies outside the session's project (links
-followed).
+it is a regular file that you or root own and that no group or other can
+write. It may be named by a link, as stow and home-manager make: the
+file at the end is what is checked, each link on the way must be yours
+or root's, and none of them, nor the file, may lie in the session's
+project.
 
 ### Units
 

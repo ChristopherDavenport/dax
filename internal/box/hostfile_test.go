@@ -28,7 +28,8 @@ func TestAHostConfigThatRunsOrReadsHereNeedsItsOwnFile(t *testing.T) {
 		{name: "a command, readable by all", ref: run, mode: 0o644},
 		{name: "a command, writable by the group", ref: run, mode: 0o620, err: "writable by group or others (mode 0620)"},
 		{name: "a file, writable by others", ref: read, mode: 0o602, err: "writable by group or others (mode 0602)"},
-		{name: "a command, named by a link", ref: run, mode: 0o600, link: true, err: "it is a link"},
+		{name: "a command, named by a link", ref: run, mode: 0o600, link: true},
+		{name: "a command, a link to a file others can write", ref: run, mode: 0o622, link: true, err: "writable by group or others (mode 0622)"},
 		{name: "env alone, writable by all", ref: env, mode: 0o666},
 		{name: "env alone, named by a link", ref: env, mode: 0o600, link: true},
 	} {
@@ -73,17 +74,47 @@ func TestAHostConfigThatRunsOrReadsHereNeedsItsOwnFile(t *testing.T) {
 		}
 	}
 	into, alias := filepath.Join(root, "into"), filepath.Join(root, "alias")
-	if err := os.Symlink(filepath.Join(project, "cfg"), into); err != nil {
-		t.Fatal(err)
+	link := func(to, name string) {
+		t.Helper()
+		if err := os.Symlink(to, name); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.Symlink(project, alias); err != nil {
-		t.Fatal(err)
+	link(filepath.Join(project, "cfg"), into)
+	link(project, alias)
+	// Links to a config: a good chain, relative and absolute, as a dotfile
+	// manager makes; one into the project; one in the project that leads out;
+	// and a chain through the project.
+	links, inside := filepath.Join(root, "links"), filepath.Join(project, "links")
+	for _, d := range []string{links, inside} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
+	good, toProject := filepath.Join(links, "good"), filepath.Join(links, "to-project")
+	fromProject, through := filepath.Join(inside, "from-project"), filepath.Join(links, "through")
+	for _, d := range []string{good, toProject, fromProject, through} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const name = "box-host.json"
+	link(filepath.Join(outside, name), filepath.Join(links, "hop"))
+	link("../hop", filepath.Join(good, name))
+	link(filepath.Join(project, "cfg", name), filepath.Join(toProject, name))
+	link(filepath.Join(outside, name), filepath.Join(fromProject, name))
+	link(filepath.Join(fromProject, name), filepath.Join(through, name))
 	for _, tc := range []struct {
 		name, dir, ref, project string
-		in                      bool
+		// at is where the file is, when dir only holds a link to it.
+		at string
+		in bool
 	}{
 		{name: "outside", dir: outside, ref: run, project: project},
+		{name: "a good link", dir: good, at: outside, ref: run, project: project},
+		{name: "a link into the project", dir: toProject, at: filepath.Join(project, "cfg"), ref: run, project: project, in: true},
+		{name: "a link in the project that leads out", dir: fromProject, at: outside, ref: run, project: project, in: true},
+		{name: "a chain through the project", dir: through, at: outside, ref: run, project: project, in: true},
 		{name: "in the project", dir: filepath.Join(project, "cfg"), ref: run, project: project, in: true},
 		{name: "reached through a link into it", dir: into, ref: read, project: project, in: true},
 		{name: "the project named by a link", dir: filepath.Join(project, "cfg"), ref: run, project: alias, in: true},
@@ -91,8 +122,12 @@ func TestAHostConfigThatRunsOrReadsHereNeedsItsOwnFile(t *testing.T) {
 		{name: "no project known", dir: filepath.Join(project, "cfg"), ref: run},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(tc.dir, "box-host.json")
-			if err := os.WriteFile(path, []byte(config(tc.ref)), 0o600); err != nil {
+			path := filepath.Join(tc.dir, name)
+			file := path
+			if tc.at != "" {
+				file = filepath.Join(tc.at, name)
+			}
+			if err := os.WriteFile(file, []byte(config(tc.ref)), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			h, err := LoadHostConfig(path, true)
@@ -139,6 +174,12 @@ func TestCheckOwn(t *testing.T) {
 		err := checkOwn(tc.f, 1000)
 		if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
 			t.Errorf("%s: %v, want %q", tc.name, err, tc.err)
+		}
+	}
+	// A link's owner is held to the same, whatever its mode says.
+	for uid, ok := range map[uint32]bool{1000: true, 0: true, 1001: false} {
+		if err := checkOwner(ownedFile{fs.ModeSymlink | 0o777, uid}, 1000); (err == nil) != ok {
+			t.Errorf("a link of user %d: %v", uid, err)
 		}
 	}
 }

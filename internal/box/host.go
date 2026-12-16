@@ -102,9 +102,11 @@ type HostConfig struct {
 	// refused, saying why, when it loads.
 	Checkouts json.RawMessage `json:"checkouts,omitempty"`
 
-	// path is the file LoadHostConfig read it from, "" for the built-in one
-	// (CheckOutside).
-	path string
+	// path is the file LoadHostConfig was given, "" for the built-in one, and
+	// through the paths it went through to read one that declares a secret
+	// read here (CheckOutside).
+	path    string
+	through []string
 }
 
 // Limits bound a unit. A zero field is no bound.
@@ -365,7 +367,8 @@ func (s Settings) Envelope(w Where) (Envelope, error) {
 // there is the built-in config unless explicit, when it is an error;
 // a field the config does not know, or a value it refuses, is an error.
 // One that declares a secret read by command: or file: is read only from a
-// file openOwn takes. CheckOutside is the rest of what such a file needs.
+// file openOwn takes, links followed. CheckOutside is the rest of what such a
+// file needs.
 func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) && !explicit {
@@ -378,11 +381,13 @@ func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
 	if err != nil {
 		return HostConfig{}, err
 	}
+	var through []string
 	if h.readsHere() {
-		own, err := openOwn(path)
+		own, went, err := openOwn(path)
 		if err != nil {
-			return HostConfig{}, fmt.Errorf("box host config %s: it declares a secret read by command: or file:, so it must be a regular file, not a link, that you or root own and that no group or other can write: %w", path, err)
+			return HostConfig{}, fmt.Errorf("box host config %s: it declares a secret read by command: or file:, so it must be a regular file that you or root own and that no group or other can write, named directly or by links of yours or root's: %w", path, err)
 		}
+		through = went
 		defer own.Close()
 		// What is used is read from the file that was checked.
 		if b, err = io.ReadAll(own); err != nil {
@@ -392,7 +397,7 @@ func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
 			return HostConfig{}, err
 		}
 	}
-	h.path = path
+	h.path, h.through = path, through
 	return h, nil
 }
 
