@@ -199,7 +199,7 @@ func TestARulesApprovalMakesNoGrant(t *testing.T) {
 	}
 }
 
-// exploring is perPrompt for the main agent, whose task child runs
+// exploring is perPrompt for the main agent, whose peer runs
 // child's calls.
 type exploring struct {
 	perPrompt
@@ -221,7 +221,7 @@ func TestASessionGrantReachesTheSubagents(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			model := exploring{
-				perPrompt: perPrompt{"go": {{"bash", `{"command":"touch a"}`}}, "look": {{"task", `{"input":"make b"}`}}},
+				perPrompt: perPrompt{"go": {{"bash", `{"command":"touch a"}`}}, "look": askPeer("make b")},
 				child:     [][2]string{{"bash", `{"command":"touch a"}`}, {"bash", `{"command":"touch x"}`}},
 			}
 			o := withAgents(options(t, model), "")

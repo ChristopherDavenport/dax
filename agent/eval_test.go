@@ -36,7 +36,7 @@ func runnerOf(store agentsession.Store, o Options) *agenteval.Runner {
 // session links to the run's, and Compare reads two such runs (#144).
 func TestADaxConfigurationRunsUnderAnEvaluationRunner(t *testing.T) {
 	ctx := context.Background()
-	model := &scripted{calls: [][2]string{{"task", `{"input":"what is here?"}`}}}
+	model := &scripted{calls: askPeer("what is here?")}
 	o := withAgents(options(t, model), "")
 	o.Root = ""
 	store := agentsession.NewMemoryStore()

@@ -2228,8 +2228,8 @@ func (s *Session) MemoryDir() string { return s.opts.MemoryDir }
 func (s *Session) Dir() string { return s.opts.Dir }
 
 // SetThink turns reasoning on or off for later runs, fitted to the
-// model in force, and keeps the setting for a later SetModel. The
-// sub-agents follow it from their next call.
+// model in force, and keeps the setting for a later SetModel. Forks
+// follow it from their next call, and peers created from now on.
 func (s *Session) SetThink(on bool) error {
 	s.switching.Lock()
 	defer s.switching.Unlock()

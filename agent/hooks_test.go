@@ -187,14 +187,14 @@ echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"
 }
 
 // A PostToolUse hook runs for a sub-agent's tool calls too, as a
-// PreToolUse hook does (#187): the task sub-agent's ls reaches it.
+// PreToolUse hook does (#187): the peer's ls reaches it.
 func TestAPostToolUseHookSeesASubagentsCall(t *testing.T) {
 	ctx := context.Background()
 	seen := filepath.Join(t.TempDir(), "seen")
 	post := hookScript(t, `cat >> '`+seen+`'
 echo >> '`+seen+`'
 `)
-	model := exploring{perPrompt: perPrompt{"go": {{"task", `{"input":"list"}`}}}, child: [][2]string{{"ls", `{}`}}}
+	model := exploring{perPrompt: perPrompt{"go": askPeer("list")}, child: [][2]string{{"ls", `{}`}}}
 	o := withHooks(withAgents(options(t, model), ""), "ls", nil, post)
 	o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
 	s, err := New(ctx, o)

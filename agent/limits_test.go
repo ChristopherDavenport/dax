@@ -19,8 +19,9 @@ import (
 type thrashing struct {
 	perCall     int
 	calls, kids atomic.Int64
-	// task, when set, has the main agent's first call start a task.
-	task bool
+	// peer, when set, has the main agent's first two calls create a peer
+	// and send it work.
+	peer bool
 }
 
 func (m *thrashing) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
@@ -33,8 +34,9 @@ func (m *thrashing) CreateStream(_ context.Context, req openresponses.Request, s
 	resp.Usage = &openresponses.Usage{InputTokens: m.perCall, OutputTokens: 1, TotalTokens: m.perCall + 1}
 	em := openresponses.NewEmitter(sink, resp)
 	name, args := "read", `{"path":"go.mod"}`
-	if m.task && !child && n == 1 {
-		name, args = "task", `{"input":"read go.mod until told to stop"}`
+	if m.peer && !child && n <= 2 {
+		c := askPeer("read go.mod until told to stop")[n-1]
+		name, args = c[0], c[1]
 	}
 	call, err := em.FunctionCall("", name)
 	if err != nil {
@@ -99,7 +101,7 @@ func TestLimitsStopAThrashingRun(t *testing.T) {
 // and once the limit is reached it makes none either.
 func TestASubagentsCallsCountTowardTheLimit(t *testing.T) {
 	ctx := context.Background()
-	m := &thrashing{perCall: 1000, task: true}
+	m := &thrashing{perCall: 1000, peer: true}
 	o := withAgents(options(t, m), "")
 	o.MaxTokens = 4500
 	s, err := New(ctx, o)
@@ -114,10 +116,11 @@ func TestASubagentsCallsCountTowardTheLimit(t *testing.T) {
 	if end.Reason != agentturn.ReasonStopped || end.Cause != agentturn.StopGuard {
 		t.Fatalf("ended %s (%s): %v, want stopped by the guard", end.Reason, end.Cause, end.Err)
 	}
-	// The main agent's one call, then the child's four reach 5000: its
-	// fifth is refused, and the main agent's next turn stops.
-	if kids, all := m.kids.Load(), m.calls.Load(); kids != 4 || all != 5 {
-		t.Errorf("%d model calls, %d of them the child's; want 5 and 4", all, kids)
+	// The main agent's two calls, peer_create and peer_send (a task was
+	// one), then the peer's three reach 5000: its fourth is refused, and
+	// the main agent's next turn stops.
+	if kids, all := m.kids.Load(), m.calls.Load(); kids != 3 || all != 5 {
+		t.Errorf("%d model calls, %d of them the peer's; want 5 and 3", all, kids)
 	}
 }
 

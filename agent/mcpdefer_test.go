@@ -217,17 +217,15 @@ func TestALoadBeforeAStopIsKeptOnResume(t *testing.T) {
 	}
 }
 
-// The main agent gives a sub-agent a tool of a deferred server by name,
-// without loading it: the sub-agent is sent the tool, its call is
+// The main agent gives a peer a tool of a deferred server by name,
+// without loading it: the peer is sent the tool, its call is
 // decided by the policy as the main agent's would be, and the main
 // conversation's own tool list, which a load would have changed, stays
 // as it was.
 func TestADeferredServersToolIsGivenToASubagentUnloaded(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	yes := true
-	parent := &requestLog{scripted: &scripted{calls: [][2]string{
-		{"task", `{"input":"find where it runs","tools":["read","mcp__held__where"]}`},
-	}}}
+	parent := &requestLog{scripted: &scripted{calls: askPeer("find where it runs", map[string]any{"tools": []string{"read", "mcp__held__where"}})}}
 	model := &taskModels{child: scripted{calls: [][2]string{{"mcp__held__where", `{}`}}}}
 	o := options(t, nil)
 	o.Streamer = splitModels{parent: parent, child: model}
@@ -251,7 +249,7 @@ func TestADeferredServersToolIsGivenToASubagentUnloaded(t *testing.T) {
 	model.mu.Lock()
 	defer model.mu.Unlock()
 	if len(model.childReqs) != 2 {
-		t.Fatalf("%d sub-agent requests, want 2; the main agent was told %q", len(model.childReqs), itemsOutputsOf(s))
+		t.Fatalf("%d peer requests, want 2; the main agent was told %q", len(model.childReqs), itemsOutputsOf(s))
 	}
 	var sent []string
 	for _, tl := range model.childReqs[0].Tools {
@@ -259,16 +257,19 @@ func TestADeferredServersToolIsGivenToASubagentUnloaded(t *testing.T) {
 			sent = append(sent, f.Name)
 		}
 	}
-	if !slices.Equal(sent, []string{"read", "mcp__held__where"}) {
-		t.Errorf("the sub-agent was sent %v, want read and the held tool", sent)
+	// Its own task tools come with being a peer.
+	if !slices.Equal(sent, []string{"read", "mcp__held__where", "tasks", "task_output", "task_cancel"}) {
+		t.Errorf("the peer was sent %v, want read, the held tool and its task tools", sent)
 	}
 	if !slices.Equal(asked, []string{"mcp__held__where"}) {
-		t.Errorf("asked about %v, want the sub-agent's call of the held tool", asked)
+		t.Errorf("asked about %v, want the peer's call of the held tool", asked)
 	}
 	parent.mu.Lock()
 	defer parent.mu.Unlock()
-	if len(parent.tools) != 2 || !slices.Equal(parent.tools[0], parent.tools[1]) {
-		t.Errorf("the main agent's tools changed across the call: %v", parent.tools)
+	// Three requests: one for each of the two calls, and the answer (a
+	// task was one call, and two requests).
+	if len(parent.tools) != 3 || !slices.Equal(parent.tools[0], parent.tools[1]) || !slices.Equal(parent.tools[0], parent.tools[2]) {
+		t.Errorf("the main agent's tools changed across the calls: %v", parent.tools)
 	}
 	if slices.Contains(parent.tools[1], "mcp__held__where") || len(s.Info().Loaded) != 0 {
 		t.Errorf("the held tool was loaded into the main conversation: %v, loaded %v", parent.tools[1], s.Info().Loaded)
