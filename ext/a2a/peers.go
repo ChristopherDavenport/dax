@@ -232,10 +232,15 @@ func (c *peerSet) tools(open bool) ([]agenttool.Tool, error) {
 	if c.sub.SubagentDefault(c.env) != "" {
 		out = append(out, agenttool.NewFunc(CreateTool,
 			"Establish a peer: an agent of its own that you converse with through "+SendTool+", which keeps each conversation between your messages. "+
-				"It runs nothing until you send it a message. A peer lasts for this session.",
+				"It runs nothing until you send it a message. A peer lasts for this session. "+
+				"A "+SendTool+" to its default conversation may follow in the same response: the two run in that order.",
 			// The model argument lists the session's entries, as task's
 			// does.
 			withModelDesc(createSchema, c.sub.ModelDescription(c.env)), c.create,
+			// The state a send to the peer's default conversation names
+			// (conversationOf), so a create and that send written in one
+			// response run in that order.
+			agenttool.WithCallResource(createResource),
 			// A model the user did not choose is asked about (ModelCall,
 			// peers_rules.go).
 			agenttool.WithFacts(c.createFacts)))
@@ -891,6 +896,18 @@ func text(s string) agenttool.Result {
 
 // peerTools are the tools dax-a2a offers.
 func peerTools() []string { return []string{CreateTool, SendTool, ListTool} }
+
+// createResource names the state a peer_create call touches: the
+// default conversation of the peer it creates, which is what a
+// peer_send naming no conversation touches (conversationOf). A model
+// may write the two in one response, in that order.
+func createResource(args json.RawMessage) string {
+	var a createArgs
+	if json.Unmarshal(args, &a) != nil || !peerName.MatchString(a.Name) {
+		return ""
+	}
+	return "peer:" + a.Name + ":" + DefaultConversation
+}
 
 // conversationOf names the conversation a peer_send call is part of, as
 // the shared state the call touches, or nothing for arguments that

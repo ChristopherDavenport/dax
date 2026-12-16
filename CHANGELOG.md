@@ -5,6 +5,10 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: `peer_create` and a `peer_send` to the new peer's default conversation may be written in one response and run in that order (`peer_create` names the call resource `peer:<name>:main`).
+
 ## v0.0.79 - 2026-12-15
 
 - Changed: dax again says when `--box` found a running persistent place, which the box's make now answers.
