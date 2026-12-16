@@ -226,3 +226,101 @@ func (namedOnly) Parameters() json.RawMessage { return nil }
 func (n namedOnly) Execute(context.Context, agenttool.Call) (agenttool.Result, error) {
 	return agenttool.Result{}, fmt.Errorf("%s stands for a tool's name and runs nothing", string(n))
 }
+
+// serverOfTool is the server a tool's name is under, mcp__<server>__<tool>,
+// false for a name of no server's.
+func serverOfTool(name string) (string, bool) {
+	rest, ok := strings.CutPrefix(name, "mcp__")
+	if !ok {
+		return "", false
+	}
+	server, _, ok := strings.Cut(rest, "__")
+	return server, ok
+}
+
+// noteResumed keeps of a resumed record before what missingTools reads: the
+// loaded tools of servers offered to the record or to this session, and the
+// names of those left out untrusted.
+func (s *Session) noteResumed(before resumedRecord, left []workspaceServers) {
+	offered := map[string]bool{}
+	for _, name := range before.names {
+		offered[name] = true
+	}
+	if before.names == nil {
+		for _, b := range before.was {
+			for _, name := range b.Servers {
+				offered[name] = true
+			}
+		}
+	}
+	for _, n := range s.serverNames {
+		offered[n.final] = true
+	}
+	s.untrusted = map[string]bool{}
+	for _, l := range left {
+		for _, m := range l.servers {
+			name, ok := before.names[offeredKey{l.from, m.declared}]
+			if !ok {
+				name = m.declared
+			}
+			s.untrusted[name], offered[name] = true, true
+		}
+	}
+	s.wasLoaded = nil
+	for _, tool := range before.loaded {
+		if server, ok := serverOfTool(tool); ok && offered[server] && !slices.Contains(s.wasLoaded, tool) {
+			s.wasLoaded = append(s.wasLoaded, tool)
+		}
+	}
+}
+
+// missingTool is a tool a resumed record had loaded that the session does
+// not have, and why.
+type missingTool struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// missingTools says, once, which tools of offered servers the record had
+// loaded that the session does not have now, and records them: a dax entry
+// of kind servers. The kit goes on without them, and its list of the loaded
+// tools leaves them out, so this reads the record's own names.
+func (s *Session) missingTools(ctx context.Context) {
+	var missing []missingTool
+	env := &sessionEnv{s: s}
+	for _, name := range s.wasLoaded {
+		if _, ok := env.Tool(name); ok {
+			continue
+		}
+		server, _ := serverOfTool(name)
+		s.serversMu.Lock()
+		listed := slices.ContainsFunc(s.servers, func(m MCPServerInfo) bool { return m.Name == server })
+		s.serversMu.Unlock()
+		_, runs := s.Kit.MCP("mcp:" + server)
+		reason := "its server has no such tool now"
+		switch {
+		case slices.Contains(s.moved, server):
+			reason = "its server's name is another server's now"
+		case s.untrusted[server]:
+			reason = "its server is not trusted"
+		case !listed:
+			reason = "its server is not offered"
+		case s.startedLater(server) && !runs:
+			reason = "its server did not start"
+		}
+		missing = append(missing, missingTool{Name: view.CleanLine(name), Reason: reason})
+	}
+	if len(missing) == 0 {
+		return
+	}
+	said := make([]string, len(missing))
+	for i, m := range missing {
+		said[i] = m.Name + " (" + m.Reason + ")"
+	}
+	fmt.Fprintf(warnings{}, "dax: the session had loaded tools it goes on without: %s\n", strings.Join(said, ", "))
+	if rec := s.Kit.Recorder(); rec != nil {
+		if _, err := rec.Annotate(context.WithoutCancel(ctx), contextNS, map[string]any{"kind": "servers", "tools": missing}); err != nil {
+			fmt.Fprintf(warnings{}, "dax: recording the tools the session goes on without: %v\n", err)
+		}
+	}
+}

@@ -508,3 +508,60 @@ func TestStartTool(t *testing.T) {
 		})
 	}
 }
+
+// A resume says once which tools the record loaded that it goes on without,
+// and why, and records them; a resume with all of them says nothing.
+func TestAResumeSaysWhichLoadedToolsAreGone(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	for _, c := range []struct {
+		name string
+		then func(o *Options, ws *countedOffer)
+		want string // "" for no line
+	}{
+		{"all there", func(*Options, *countedOffer) {}, ""},
+		{"not trusted", func(o *Options, ws *countedOffer) { o.TrustMCP = false; ws.change("something else") }, "mcp__p__ping (its server is not trusted)"},
+		{"does not start", func(_ *Options, ws *countedOffer) { ws.failures = 1 }, "mcp__p__ping (its server did not start)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var warned syncBuffer
+			defer CaptureWarnings(&warned)()
+			o, ws, _ := firstUseOptions(t, loadPing, [2]string{"mcp__p__ping", `{}`})
+			s, err := New(t.Context(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Prompt(t.Context(), openresponses.UserText("go")); err != nil {
+				t.Fatal(err)
+			}
+			id := s.ID()
+			s.Close()
+
+			c.then(&o, ws)
+			warned.Reset()
+			r, err := Resume(t.Context(), o, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := warned.String()
+			r.Close()
+			if c.want == "" {
+				if strings.Contains(said, "goes on without") {
+					t.Errorf("said %q", said)
+				}
+			} else if strings.Count(said, "goes on without") != 1 || !strings.Contains(said, c.want) {
+				t.Errorf("said %q, want %q", said, c.want)
+			}
+			path, err := Project(t.Context(), o.Root, id, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			record, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(string(record), `"kind":"servers"`); got != (c.want != "") {
+				t.Errorf("an entry of kind servers: %v", got)
+			}
+		})
+	}
+}

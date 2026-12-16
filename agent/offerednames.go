@@ -18,6 +18,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 
@@ -160,10 +161,18 @@ func nameOffered(configured []MCPServer, lists []workspaceServers, recorded map[
 	return names, nil
 }
 
-// resumedNames are the final names the record of the session id in store
-// holds (recordedNames), and the servers workspaces its header records,
-// whose offered servers a record from before the names were kept names.
-func resumedNames(ctx context.Context, store agentsession.Store, id string) (map[offeredKey]string, []ServersBeside, error) {
+// resumedRecord is what the record of the session id in store says of its
+// servers: the final names it holds (recordedNames), the servers workspaces
+// its header records, whose offered servers a record from before the names
+// were kept names, and the tools its path has in force or loaded, which a
+// resume starts servers for.
+type resumedRecord struct {
+	names  map[offeredKey]string
+	was    []ServersBeside
+	loaded []string
+}
+
+func readResumed(ctx context.Context, store agentsession.Store, id string) (resumedRecord, error) {
 	var (
 		sess *agentsession.Session
 		err  error
@@ -174,10 +183,15 @@ func resumedNames(ctx context.Context, store agentsession.Store, id string) (map
 		sess, err = store.Open(ctx, id)
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("session %s: %w", id, err)
+		return resumedRecord{}, fmt.Errorf("session %s: %w", id, err)
 	}
-	names, err := recordedNames(sess.Header(), sess.Path(sess.Leaf()))
-	return names, ServersWorkspacesOf(sess.Header()), err
+	path := sess.Path(sess.Leaf())
+	names, err := recordedNames(sess.Header(), path)
+	return resumedRecord{
+		names:  names,
+		was:    ServersWorkspacesOf(sess.Header()),
+		loaded: append(agentkit.ToolsInForce(path), agentkit.ToolSearchLoads(path)...),
+	}, err
 }
 
 // finalNames is the final name of every server lists offer, in the order of

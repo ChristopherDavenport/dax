@@ -672,6 +672,11 @@ type Session struct {
 	// moved are the server names that mean another server than in the
 	// record a resume goes on from (movedNames).
 	moved []string
+	// wasLoaded are the tools of offered servers a resumed record had
+	// loaded, and untrusted the names of the servers left out whose list
+	// the user has not trusted (missingTools).
+	wasLoaded []string
+	untrusted map[string]bool
 	// firstUse are the offered servers started at their first use, by
 	// name, under serversMu (firstuse.go). ready is closed once the
 	// session is open or closed, and shut says which.
@@ -1337,24 +1342,23 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// ones', decided before anything goes by one (offerednames.go).
 	_, starts := ws.(workspace.Starter)
 	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP)
-	var (
-		recorded map[offeredKey]string
-		was      []ServersBeside
-	)
+	var before resumedRecord
 	if resume != "" && store != nil {
 		// A header that cannot be read fails the resume below, in the
 		// kit's words, unless there are offered servers to name by it.
-		recorded, was, err = resumedNames(ctx, store, resume)
+		before, err = readResumed(ctx, store, resume)
 		if err != nil && slices.ContainsFunc(lists, func(l workspaceServers) bool { return len(l.servers) > 0 }) {
 			return nil, err
 		}
 	}
+	recorded := before.names
 	if s.serverNames, err = nameOffered(servers, lists, recorded); err != nil {
 		return nil, err
 	}
 	if resume != "" {
 		s.newNames, s.namesChanged = changedNames(recorded, s.serverNames, servers)
-		s.moved = movedNames(recorded, was, s.serverNames, servers)
+		s.moved = movedNames(recorded, before.was, s.serverNames, servers)
+		s.noteResumed(before, admitted.left)
 	}
 	var offered []MCPServer
 	for _, l := range lists {
@@ -1910,6 +1914,8 @@ func (s *Session) resumed(id string) error {
 	if s.namesChanged {
 		s.recordServerNames(context.Background(), s.newNames)
 	}
+	// The loaded tools of offered servers the session no longer has.
+	s.missingTools(context.Background())
 	// Background work its calls started ended with the dax that ran it.
 	s.endLostBackground(context.Background())
 	return nil
