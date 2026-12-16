@@ -97,6 +97,13 @@ func (s *Session) Reopen(ctx context.Context, id string) (*Session, error) {
 		n.Close()
 		return nil, err
 	}
+	// The servers /mcp add started come first: a resume gives a session
+	// grant back only to a server that is there.
+	for _, a := range added {
+		if _, err := n.AddMCP(ctx, a.server.Name, a.server.Command); err != nil {
+			return fail(fmt.Errorf("mcp %s: %w", a.server.Name, err))
+		}
+	}
 	recorded := ""
 	if id != "" {
 		if err := n.resumed(id); err != nil {
@@ -118,11 +125,6 @@ func (s *Session) Reopen(ctx context.Context, id string) (*Session, error) {
 	if (model != n.Model() || entry != n.ModelEntry()) && recorded == "" {
 		if err := n.setModelOn(target, model, true); err != nil {
 			return fail(err)
-		}
-	}
-	for _, a := range added {
-		if _, err := n.AddMCP(ctx, a.server.Name, a.server.Command); err != nil {
-			return fail(fmt.Errorf("mcp %s: %w", a.server.Name, err))
 		}
 	}
 	if s.recorded {

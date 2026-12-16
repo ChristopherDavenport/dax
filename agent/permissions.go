@@ -111,7 +111,9 @@ func (s *Session) policyInfo() *PolicyInfo {
 	s.grants.mu.Lock()
 	scopes := slices.Sorted(maps.Keys(s.grants.own))
 	for _, sc := range scopes {
-		info.Grants = append(info.Grants, PolicyGrant{Source: policy.SourceSession, Scope: sc, Allow: slices.Clone(s.grants.own[sc])})
+		if now := s.grantedNow(sc, s.grants.own[sc]); len(now) > 0 {
+			info.Grants = append(info.Grants, PolicyGrant{Source: policy.SourceSession, Scope: sc, Allow: now})
+		}
 	}
 	s.grants.mu.Unlock()
 	return info

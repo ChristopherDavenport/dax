@@ -61,6 +61,12 @@ type grants struct {
 	mu      sync.Mutex
 	session []string
 	own     map[string][]string
+	// bound is the server that had the name of each MCP server's rule
+	// when it was granted under a scope, and active the rules of each
+	// scope in the engine now, those whose server still has the name
+	// (grantssession.go).
+	bound  map[grantedRule]*grantServer
+	active map[string][]string
 }
 
 // GrantOffer is the grant dax offers for the pending call callID: a rule
@@ -150,12 +156,12 @@ func (s *Session) grantSession(ctx context.Context, rule string) error {
 	return s.grantUnder(ctx, "", rule)
 }
 
-// grantUnder activates the grants under scope, rule among them, as one
-// set: scope "" is the conversation's, any other a sub-agent's own
-// (extension.WithOwnGrants), which decides that sub-agent's calls
-// alone.
+// grantUnder grants rule under scope: scope "" is the conversation's,
+// any other a sub-agent's own (extension.WithOwnGrants), which decides
+// that sub-agent's calls alone. A rule of an MCP server's tool is bound
+// to the server that has the name now, which the record says too for the
+// conversation's, so that a resume binds it to no other.
 func (s *Session) grantUnder(ctx context.Context, scope, rule string) error {
-	eng := s.Kit.Engine()
 	s.grants.mu.Lock()
 	defer s.grants.mu.Unlock()
 	rules := s.grants.session
@@ -165,26 +171,33 @@ func (s *Session) grantUnder(ctx context.Context, scope, rule string) error {
 	if !slices.Contains(rules, rule) {
 		rules = append(slices.Clone(rules), rule)
 	}
-	parsed, err := agentpolicy.ParseRules(strings.Join(rules, " "))
-	if err != nil {
-		return err
+	key := grantedRule{scope, rule}
+	was, had := s.grants.bound[key]
+	var server *grantServer
+	if namesMCPTool(rule) {
+		if s.grants.bound == nil {
+			s.grants.bound = map[grantedRule]*grantServer{}
+		}
+		server = s.ruleServer(rule)
+		s.grants.bound[key] = server
 	}
-	in := scope
-	if in == "" {
-		in = s.Kit.GrantScope(ctx)
-	}
-	sctx := agentpolicy.ContextWithGrantScope(ctx, in)
-	_, refused := eng.GrantSet(sctx, agentpolicy.RuleSet{
-		Source: agentpolicy.Source{Name: policy.SourceSession, Trusted: true, Rank: policy.RankGrant},
-		Allow:  parsed,
-	})
+	refused, err := s.activate(ctx, scope, rules)
 	for _, r := range refused {
 		if ruleString(r.Rule) == rule {
-			return fmt.Errorf("%s was not granted: %s", rule, r.Reason)
+			err = fmt.Errorf("%s was not granted: %s", rule, r.Reason)
 		}
+	}
+	if err != nil {
+		if delete(s.grants.bound, key); had {
+			s.grants.bound[key] = was
+		}
+		return err
 	}
 	if scope == "" {
 		s.grants.session = rules
+		if namesMCPTool(rule) {
+			s.recordGrantServer(ctx, rule, server)
+		}
 		return nil
 	}
 	if s.grants.own == nil {
@@ -202,17 +215,23 @@ func (s *Session) grantUnder(ctx context.Context, scope, rule string) error {
 // rules came back. A sub-agent's own grants (extension.WithOwnGrants)
 // are not: its scope is the call's, which a resume does not keep. Nor is a
 // rule that can name a tool of a server whose name means another one now
-// (movedNames): the set made again leaves it out, so no later resume brings
-// it back, and the person is asked again.
+// (movedNames), or of an MCP server that is not the one the record says it
+// was granted for, or is not there: the set made again leaves it out, so
+// no later resume brings it back, and the person is asked again.
 func (s *Session) regrant(ctx context.Context) {
 	if s.Kit == nil || s.Kit.Engine() == nil || s.Kit.Session() == nil {
 		return
 	}
 	sess := s.Kit.Session()
-	rules := sessionGrantsOf(sess.Path(sess.Leaf()), s.Kit.GrantScope(ctx))
+	path := sess.Path(sess.Leaf())
+	rules := sessionGrantsOf(path, s.Kit.GrantScope(ctx))
+	recorded := grantServersOf(path)
 	var back, held []string
 	for _, rule := range rules {
-		if namesAny(rule, s.moved) {
+		// A rule of an MCP server's tool comes back only to the server
+		// the record says it was granted for.
+		was, ok := recorded[rule]
+		if namesAny(rule, s.moved) || namesMCPTool(rule) && !(ok && sameGrantServer(was, s.ruleServer(rule))) {
 			held = append(held, rule)
 			continue
 		}
@@ -307,9 +326,9 @@ func (s *Session) ownGrantsHeld(ctx context.Context) {
 		return
 	}
 	s.grants.mu.Lock()
+	defer s.grants.mu.Unlock()
 	rules := s.grants.own[scope]
-	s.grants.mu.Unlock()
-	if len(rules) == 0 {
+	if len(s.grantedNow(scope, rules)) == 0 {
 		return
 	}
 	eng := s.Kit.Engine()
@@ -320,7 +339,7 @@ func (s *Session) ownGrantsHeld(ctx context.Context) {
 			return
 		}
 	}
-	if err := s.grantUnder(ctx, scope, rules[len(rules)-1]); err != nil {
+	if _, err := s.activate(ctx, scope, rules); err != nil {
 		fmt.Fprintf(warnings{}, "dax: a sub-agent's grant for the session was not made again: %v\n", err)
 	}
 }
