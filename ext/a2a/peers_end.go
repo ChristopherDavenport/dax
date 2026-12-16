@@ -241,6 +241,22 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	if err != nil {
 		return nil, nil, err
 	}
+	// The run holds the context of the call that sent its message, which
+	// its questions go to, and counts as its loop's work.
+	owner := p.c.ownerOf(contextID)
+	rest, ran := p.c.holdOrigin(owner), p.c.running()
+	counted := release
+	release = func() {
+		rest()
+		ran()
+		counted()
+	}
+	// A caller's peer runs as the caller, which the call's context says:
+	// with none to say it, it would run as the person's.
+	if strings.HasPrefix(p.c.key, callerPrefix) && p.c.originCtx(owner) == nil {
+		release()
+		return nil, nil, fmt.Errorf("%s: no call to carry the caller from, so the peer does not run", p.name)
+	}
 	// A nested loop's peer is a child of the creating peer's session,
 	// which the call that sent the message names and the request does not.
 	ctx = p.originOf(ctx, contextID)
@@ -262,7 +278,6 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	// the main agent's (peers_moving.go).
 	// The run is cut when the loop that created the peer ends (loopCtx),
 	// which the session's close ends too.
-	owner := p.c.ownerOf(contextID)
 	// What the conversation's own peer tools go by (loopNote).
 	note := loopNote{held: p.given, level: p.level}
 	if err == nil {

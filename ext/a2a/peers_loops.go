@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -88,15 +89,22 @@ type hub struct {
 	// origins are the contexts of the calls that last sent to each
 	// created peer's conversation, by the owner its runs carry
 	// (startedBy): where a question a peer's own call asks is put.
-	originMu sync.Mutex
-	origins  map[string]context.Context
+	// originHolds counts, for each, what may still use it: the calls
+	// sending to the conversation, its mirrored task or background
+	// message, and its runs. An entry nothing holds is deleted.
+	originMu    sync.Mutex
+	origins     map[string]context.Context
+	originHolds map[string]int
 
-	// setsMu guards sets, notes, and each set's note.
+	// setsMu guards sets, notes, seq, and each set's note and counts.
 	setsMu sync.Mutex
 	sets   map[string]*peerSet
 	// notes are the loops of created peers' conversations, by key, as
 	// their last run left them.
 	notes map[string]loopNote
+	// seq orders the calls made, for the caller's loop used least
+	// recently.
+	seq uint64
 }
 
 // newHub is the peers of the session env is, ending with it.
@@ -124,8 +132,18 @@ func (h *hub) main() *peerSet {
 	return h.setLocked("", loopNote{})
 }
 
-// of is the set of the loop a call on ctx is made in.
-func (h *hub) of(ctx context.Context) (*peerSet, error) {
+// errCallersFull is what a caller's conversation that has no set gets
+// when every set kept is at work.
+var errCallersFull = fmt.Errorf("this session keeps the peers of %d callers' conversations, and all of them are at work: try again later", maxCallerSets)
+
+// callerRoot reports whether key is an A2A caller's conversation's own.
+func callerRoot(key string) bool {
+	return strings.HasPrefix(key, callerPrefix) && !strings.Contains(key, "/")
+}
+
+// of is the set of the loop a call on ctx is made in; done says the call
+// is over.
+func (h *hub) of(ctx context.Context) (c *peerSet, done func(), err error) {
 	key := extension.OwnerFrom(ctx)
 	var note loopNote
 	if who, ok := h.env.Caller(ctx); ok && key == "" {
@@ -142,21 +160,100 @@ func (h *hub) of(ctx context.Context) (*peerSet, error) {
 			note.rec, note.sid = rec, rec.SessionID()
 		}
 	}
+	var dropped []*peerSet
+	defer func() {
+		for _, d := range dropped {
+			d.loopEnd()
+		}
+	}()
 	h.setsMu.Lock()
 	defer h.setsMu.Unlock()
 	if nestedKey(key) {
 		var ok bool
 		if note, ok = h.notes[key]; !ok {
-			return nil, errNoNote
+			return nil, nil, errNoNote
 		}
 	}
-	c := h.setLocked(key, note)
+	if callerRoot(key) && h.sets[key] == nil {
+		if dropped, err = h.roomLocked(); err != nil {
+			return nil, nil, err
+		}
+	}
+	c = h.setLocked(key, note)
 	// A caller's conversation is recorded by a recorder of each task's
 	// own: the set goes by the one of the latest call.
-	if key != "" && !nestedKey(key) && note.rec != nil {
+	if callerRoot(key) && note.rec != nil {
 		c.noted = note
 	}
-	return c, nil
+	h.seq++
+	c.used = h.seq
+	c.calls++
+	return c, func() {
+		h.setsMu.Lock()
+		defer h.setsMu.Unlock()
+		c.calls--
+	}, nil
+}
+
+// roomLocked makes room for one more caller's loop, when maxCallerSets
+// are kept: it drops the one used least recently that has nothing in
+// motion, with the loops under it, and returns them for the caller to
+// end. A dropped loop's peers are found again on its conversation's
+// record when it next calls. With every one in motion it is
+// errCallersFull. The caller holds h.setsMu.
+func (h *hub) roomLocked() ([]*peerSet, error) {
+	mirrors := h.mirrored()
+	under := func(k, root string) bool { return k == root || strings.HasPrefix(k, root+"/") }
+	moving := func(root string) bool {
+		for k, c := range h.sets {
+			if under(k, root) && (c.calls > 0 || c.runs > 0) {
+				return true
+			}
+		}
+		return slices.ContainsFunc(mirrors, func(m *mirror) bool { return under(m.loop, root) })
+	}
+	kept, oldest := 0, ""
+	for k, c := range h.sets {
+		if !callerRoot(k) {
+			continue
+		}
+		kept++
+		if (oldest == "" || c.used < h.sets[oldest].used) && !moving(k) {
+			oldest = k
+		}
+	}
+	switch {
+	case kept < maxCallerSets:
+		return nil, nil
+	case oldest == "":
+		return nil, errCallersFull
+	}
+	var dropped []*peerSet
+	for k, c := range h.sets {
+		if under(k, oldest) {
+			dropped = append(dropped, c)
+			delete(h.sets, k)
+		}
+	}
+	for k := range h.notes {
+		if under(k, oldest) {
+			delete(h.notes, k)
+		}
+	}
+	return dropped, nil
+}
+
+// running counts a run of a peer the loop created, until the func it
+// returns is called.
+func (c *peerSet) running() func() {
+	c.setsMu.Lock()
+	defer c.setsMu.Unlock()
+	c.runs++
+	return func() {
+		c.setsMu.Lock()
+		defer c.setsMu.Unlock()
+		c.runs--
+	}
 }
 
 // note keeps what a run of the conversation key says of its loop, and
@@ -313,60 +410,103 @@ func (p *peer) landed(label string, t agenttool.Task) {
 // context.
 
 func (h *hub) createCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	c, err := h.of(ctx)
+	c, done, err := h.of(ctx)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
+	defer done()
 	return c.create(ctx, call)
 }
 
 func (h *hub) sendCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	c, err := h.of(ctx)
+	c, done, err := h.of(ctx)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
+	defer done()
 	return c.send(ctx, call)
 }
 
 func (h *hub) listCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	c, err := h.of(ctx)
+	c, done, err := h.of(ctx)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
+	defer done()
 	return c.list(ctx, call)
 }
 
 func (h *hub) factsCall(ctx context.Context, args json.RawMessage) (agenttool.Facts, error) {
-	c, err := h.of(ctx)
+	c, done, err := h.of(ctx)
 	if err != nil {
 		return agenttool.Facts{}, err
 	}
+	defer done()
 	return c.facts(ctx, args)
 }
 
 func (h *hub) resumeCall(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
-	c, err := h.of(ctx)
+	c, done, err := h.of(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
 	}
+	defer done()
 	return c.resume(ctx, started)
 }
 
 // startedBy notes the context of the call that sends to the
 // conversation label, without its cancellation, for the run the message
 // starts (originOf) and for the questions the peer's calls put up
-// (asking).
-func (p *peer) startedBy(ctx context.Context, label string) {
+// (asking). rest gives up the send's hold on it, once the message is
+// answered and no mirror or background message of the conversation is
+// left (originHolds).
+func (p *peer) startedBy(ctx context.Context, label string) (rest func()) {
 	if p.choose == nil || p.outlives {
-		return
+		return func() {}
 	}
 	o := context.WithoutCancel(ctx)
+	owner := p.c.ownerOf(SpawnID(p.name, label))
 	p.c.originMu.Lock()
+	defer p.c.originMu.Unlock()
 	if p.c.origins == nil {
 		p.c.origins = map[string]context.Context{}
 	}
-	p.c.origins[p.c.ownerOf(SpawnID(p.name, label))] = o
-	p.c.originMu.Unlock()
+	p.c.origins[owner] = o
+	p.c.holdLocked(owner)
+	return func() { p.c.restOrigin(owner) }
+}
+
+// holdOrigin keeps the origin of the conversation owner, if there is
+// one, until rest is called: a run that may outlive the call that
+// started it holds it.
+func (h *hub) holdOrigin(owner string) (rest func()) {
+	h.originMu.Lock()
+	defer h.originMu.Unlock()
+	if h.origins[owner] == nil {
+		return func() {}
+	}
+	h.holdLocked(owner)
+	return func() { h.restOrigin(owner) }
+}
+
+// holdLocked counts one more hold on owner's origin. The caller holds
+// h.originMu.
+func (h *hub) holdLocked(owner string) {
+	if h.originHolds == nil {
+		h.originHolds = map[string]int{}
+	}
+	h.originHolds[owner]++
+}
+
+// restOrigin gives up one hold on owner's origin, and deletes it with
+// the last.
+func (h *hub) restOrigin(owner string) {
+	h.originMu.Lock()
+	defer h.originMu.Unlock()
+	if h.originHolds[owner]--; h.originHolds[owner] <= 0 {
+		delete(h.originHolds, owner)
+		delete(h.origins, owner)
+	}
 }
 
 // originOf is req naming the conversation that last sent to the

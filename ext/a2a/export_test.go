@@ -32,3 +32,11 @@ func (w *Watch) Loops() []string {
 	slices.Sort(keys)
 	return keys
 }
+
+// Origins is how many conversations of created peers the hub keeps the
+// context of a call of.
+func (w *Watch) Origins() int {
+	w.h.originMu.Lock()
+	defer w.h.originMu.Unlock()
+	return len(w.h.origins)
+}

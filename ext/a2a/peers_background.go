@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,7 +53,9 @@ import (
 // count, which no other extension could reach.
 const maxBackground = 4
 
-// maxBackgroundAll is the most over the session, every loop's together.
+// maxBackgroundAll is the most the person's loops run together (the main
+// conversation and the peers below it), and the most every A2A caller's
+// loops run together: a caller does not use up the person's share.
 const maxBackgroundAll = 16
 
 // steerWait is how long a message to a working conversation waits for
@@ -137,11 +140,13 @@ func observing(ctx context.Context, f *flight) context.Context {
 	})
 }
 
-// room refuses a background message past maxBackground.
+// room refuses a background message past maxBackground in the loop, or
+// past maxBackgroundAll in the person's loops or the callers'.
 func (c *peerSet) room() error {
+	caller := strings.HasPrefix(c.key, callerPrefix)
 	n, all := 0, 0
 	for _, m := range c.mirrored() {
-		if m.owned {
+		if m.owned && strings.HasPrefix(m.loop, callerPrefix) == caller {
 			all++
 			if m.loop == c.key {
 				n++
@@ -150,6 +155,9 @@ func (c *peerSet) room() error {
 	}
 	if n >= maxBackground {
 		return fmt.Errorf("%d messages to peers are running in the background, the most there may be; wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
+	}
+	if all >= maxBackgroundAll && caller {
+		return fmt.Errorf("%d messages to peers are running in the background for this session's callers, the most there may be; wait for one's answer", all)
 	}
 	if all >= maxBackgroundAll {
 		return fmt.Errorf("%d messages to peers are running in the background in this session, the most there may be; wait for one's answer", all)

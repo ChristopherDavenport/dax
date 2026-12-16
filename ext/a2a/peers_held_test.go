@@ -287,3 +287,41 @@ func TestANestedPeerBuiltAgainIsAtTheLevelItWas(t *testing.T) {
 		t.Errorf("after the resume: %q, want %q", got, refused)
 	}
 }
+
+// The context of the call that sent to a conversation is kept while the
+// conversation can still run, and no longer.
+func TestACallsContextIsKeptOnlyWhileItsConversationMayRun(t *testing.T) {
+	model := loopScripted(map[string][][2]string{
+		"main": {{daxa2a.CreateTool, create("ay", "A")}, {daxa2a.SendTool, sendTo("ay", "go")}},
+		"A":    {{daxa2a.CreateTool, create("bee", "B")}, {daxa2a.SendTool, sendTo("bee", "go")}},
+	})
+	w := new(daxa2a.Watch)
+	sess, err := agent.New(t.Context(), loopOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir(), 3, w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	atRest := func(when string) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); w.Origins() > 0; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: %d calls' contexts are kept, want none", when, w.Origins())
+			}
+		}
+	}
+	driveMain(t, sess, "go")
+	atRest("after the messages were answered")
+
+	model.script(map[string][][2]string{"main": {{daxa2a.SendTool, `{"peer":"ay","input":"hang","background":true}`}}})
+	out := driveMain(t, sess, "start it")
+	m := startedTask.FindStringSubmatch(strings.Join(out, "\n"))
+	if m == nil {
+		t.Fatalf("no task started: %q", out)
+	}
+	if n := w.Origins(); n != 1 {
+		t.Errorf("%d calls' contexts are kept while a background message runs, want one", n)
+	}
+	model.script(map[string][][2]string{"main": {{"task_cancel", `{"id":"` + m[1] + `"}`}}})
+	driveMain(t, sess, "cancel it")
+	atRest("after the background message was cancelled")
+}

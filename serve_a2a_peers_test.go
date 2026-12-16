@@ -485,3 +485,21 @@ func TestAnA2ACallersPeerCreatedInALaterTaskIsFoundAfterARestart(t *testing.T) {
 		t.Errorf("after the restart: %q, want scout found", out)
 	}
 }
+
+// A caller's conversation creates at most 16 peers.
+func TestAnA2ACallersConversationCreatesAtMostSixteenPeers(t *testing.T) {
+	var calls [][2]string
+	for i := range 17 {
+		calls = append(calls, [2]string{"peer_create", fmt.Sprintf(`{"name":"p%d","description":"d"}`, i)})
+	}
+	rig := startRig(t, &steps{}, peerRules, func(o *agent.Options) {
+		withPeers(o)
+		o.Streamer = byMessage{calls: map[string][][2]string{"many": calls}}
+	}, nil, false)
+	s := serveA2A(t, rig, false, t.TempDir())
+	say1(s, "c1", "many")
+	out := callerOutputs(s, "c1")
+	if len(out) != 17 || !strings.Contains(out[15], "Created the peer p15") || !strings.Contains(out[16], "this conversation has created 16 peers, the most it may") {
+		t.Errorf("the creations: %q, want the seventeenth refused", out)
+	}
+}

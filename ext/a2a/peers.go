@@ -129,6 +129,12 @@ type peerSet struct {
 	// noted is what the loop's conversation gives it, when it is not the
 	// main conversation's (loopNote): guarded by the hub's setsMu.
 	noted loopNote
+	// calls and runs count the peer tools' calls going in the loop and
+	// the runs of the peers it created, and used is when a call was last
+	// made in it (hub.seq): a caller's loop with neither, and no mirror,
+	// may be dropped for another (hub.roomLocked). Guarded by setsMu.
+	calls, runs int
+	used        uint64
 	// loopCtx ends when the loop ends for good: its conversation's task
 	// was cancelled, or the session closed. A run of a peer this loop
 	// created is cut by it.
@@ -347,8 +353,12 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if _, ok := c.defs[a.Name]; ok || c.peers[a.Name] != nil {
 		return agenttool.Result{}, fmt.Errorf("a peer named %s exists; send to it with %s, or choose another name", a.Name, SendTool)
 	}
-	if n := c.created(); n >= maxCreated {
-		return agenttool.Result{}, fmt.Errorf("this session has created %d peers, the most it may; send to one of them with %s", n, SendTool)
+	most, whose := maxCreated, "this session"
+	if strings.HasPrefix(c.key, callerPrefix) {
+		most, whose = maxCallerCreated, "this conversation"
+	}
+	if n := c.created(); n >= most {
+		return agenttool.Result{}, fmt.Errorf("%s has created %d peers, the most it may; send to one of them with %s", whose, n, SendTool)
 	}
 	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: a.Tools}
 	p, err := c.establish(ctx, kit, def)
@@ -813,7 +823,14 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		if flown {
 			continue
 		}
-		p.startedBy(ctx, label)
+		// The call's context is kept until the message is answered and no
+		// mirror or background message of the conversation is left, which
+		// is when the turn is given back.
+		rest, turnDone := p.startedBy(ctx, label), done
+		done = func() {
+			rest()
+			turnDone()
+		}
 		if a.Background {
 			return c.background(ctx, call, p, label, done)
 		}

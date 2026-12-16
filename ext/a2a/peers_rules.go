@@ -38,6 +38,14 @@ const (
 	maxCreated         = 256
 )
 
+// What an A2A caller's conversation may have, since its caller, not the
+// person, asks for it: the peers it creates, and the conversations with
+// peers kept in memory over every caller (hub.roomLocked).
+const (
+	maxCallerCreated = 16
+	maxCallerSets    = 64
+)
+
 // createFacts is the claim of a peer_create call: the call itself and,
 // when it names a model the user did not choose (not an entry, by name
 // or id, nor the sub-agent model: agents.Options.Configured), a
