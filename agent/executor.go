@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,7 +36,7 @@ func ConnectExecutor(ctx context.Context, t mcp.Transport, o ExecutorOptions) (*
 	if err := checkHide(o.Hide); err != nil {
 		return nil, err
 	}
-	ex, err := connectExecutor(ctx, dialOnce(t), connect.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes, Box: o.Box})
+	ex, err := connectExecutor(ctx, dialOnce(t), connect.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes})
 	if err != nil {
 		return nil, err
 	}
@@ -89,10 +88,6 @@ type Executor struct {
 	// ConnectExecutor.
 	hide       []string
 	trustPlace bool
-	// boxHost says it was started as a box host: the command DialExecutor
-	// was given, asked for a box (ExecutorOptions.Box). The units such a
-	// box host names need no trust (Options.boxUnit).
-	boxHost bool
 	// placeMode is what SetPlaceMode said.
 	placeMode workspace.MakeMode
 }
@@ -137,12 +132,6 @@ type ExecutorOptions struct {
 	// setting and the setting is not the default, dax warns
 	// (CaptureWarnings).
 	MaxReadBytes int64
-	// Box, when set, is what the session asks of a box host (`dax box
-	// serve`, which makes the box the tools run in): a profile and its
-	// tightenings, as JSON, sent on every connection. Any other
-	// executor ignores it. Given to DialExecutor it says the command is
-	// a box host, whose units' servers need no trust (Options.TrustMCP).
-	Box json.RawMessage
 	// Hide names sets whose tools the session keeps out of the model's
 	// tools: the model never sees or calls them, and Executor.Call still
 	// reaches them. A set an extension claims is refused by New; an
@@ -215,13 +204,12 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 		cmd.Stderr = render.CleanWriter(warnings{})
 		return &mcp.CommandTransport{Command: cmd}, nil
 	}
-	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes, Box: o.Box})
+	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes})
 	if err != nil {
 		return nil, err
 	}
 	ex.addr = executorCommandID(argv)
 	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
-	ex.boxHost = o.Box != nil
 	return ex, nil
 }
 
@@ -244,7 +232,7 @@ func DialExecutorURL(ctx context.Context, endpoint string, o ExecutorOptions) (*
 		return nil, err
 	}
 	dial := func(context.Context) (mcp.Transport, error) { return connect.HTTPTransport(endpoint), nil }
-	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{Name: o.Name, Version: o.Version, KeepAlive: connect.KeepAlive, MaxReadBytes: o.MaxReadBytes, Box: o.Box})
+	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{Name: o.Name, Version: o.Version, KeepAlive: connect.KeepAlive, MaxReadBytes: o.MaxReadBytes})
 	if err != nil {
 		return nil, err
 	}
@@ -397,19 +385,7 @@ func (e *Executor) String() string {
 	if d.Ref != "" {
 		where += " " + d.Ref
 	}
-	line := fmt.Sprintf("%s %s · %s · %s", name, version, where, d.Root)
-	// Behind a box host: the profile it made, and the session's MCP
-	// units beside the workspace.
-	var info struct {
-		Profile string `json:"profile"`
-	}
-	if raw := e.r.Box(); len(raw) > 0 && json.Unmarshal(raw, &info) == nil && info.Profile != "" {
-		line += " · profile " + info.Profile
-		if units := boxUnits(raw); len(units) > 0 {
-			line += ", units " + strings.Join(units, ", ")
-		}
-	}
-	return line
+	return fmt.Sprintf("%s %s · %s · %s", name, version, where, d.Root)
 }
 
 // errViewOnly is what the executor's view says to anything that would
@@ -491,7 +467,7 @@ func (v *executorView) Connect(ctx context.Context, port int) (workspace.PortCon
 func (v *executorView) ServersDigest() string { return v.r.ServersDigest() }
 
 // Servers lists the MCP servers the executor's workspace offers: a box
-// host's units for the session, or none.
+// place's units for the session, those of another executor's, or none.
 func (v *executorView) Servers(ctx context.Context) ([]workspace.Server, error) {
 	return v.r.Servers(ctx)
 }
@@ -542,28 +518,6 @@ func (e *Executor) runs(exts []extension.Extension) error {
 		return fmt.Errorf("the executor (%s %s) does not run %s", name, ver, x.Name)
 	}
 	return nil
-}
-
-// boxUnits names the MCP units in raw, what a box host resolved, for
-// the banner; the servers themselves are what the box host offers
-// (executorView.Servers).
-func boxUnits(raw json.RawMessage) []string {
-	var info struct {
-		Units []struct {
-			Name string `json:"name"`
-			Kind string `json:"kind"`
-		} `json:"units"`
-	}
-	if len(raw) == 0 || json.Unmarshal(raw, &info) != nil {
-		return nil
-	}
-	var out []string
-	for _, u := range info.Units {
-		if u.Kind == "mcp" {
-			out = append(out, u.Name)
-		}
-	}
-	return out
 }
 
 // collidesWithOffered reports whether a server called name would offer

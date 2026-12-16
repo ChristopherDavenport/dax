@@ -242,11 +242,12 @@ type Options struct {
 	// are read through it. It is the caller's to close, after the
 	// session.
 	Executor *Executor
-	// BoxConfine is the session's box.confine, with a box host in front
-	// of Executor: config.ConfineUnits or config.ConfineWorkspace has the
-	// policy take that box's tools as confined (confine.go), so a bare
-	// ask rule for them does not ask. Empty or config.ConfineOff, and
-	// any value without a box host's envelope, claims nothing.
+	// BoxConfine is the session's box.confine, for an Executor that is a
+	// box place this program serves (ExecutorOptions.TrustPlace):
+	// config.ConfineUnits or config.ConfineWorkspace has the policy take
+	// that box's tools as confined (confine.go), so a bare ask rule for
+	// them does not ask. Empty or config.ConfineOff, and any value with
+	// another executor or none, claims nothing.
 	BoxConfine string
 	// Store records the session: a store the caller opened, which it
 	// closes after the session; a remote one (agentsession RFC 0003)
@@ -368,7 +369,7 @@ type Options struct {
 	// process fails the session. A server placed on the host runs on
 	// this machine whatever the workspace, and one at a URL is called
 	// from this machine. The servers the workspace offers of its own
-	// (workspace.ServerProvider: a box host's units) are connected
+	// (workspace.ServerProvider: a box's units) are connected
 	// beside these; one whose name is a server's here is renamed
 	// <name>-ws. A project's servers, and the offered ones but a box's
 	// units, start only when TrustMCP is set or the trust file holds
@@ -546,7 +547,7 @@ const (
 	// PlacedURL is a streamable HTTP server, called from this machine.
 	PlacedURL Placement = "url"
 	// PlacedOffered is a server the session's workspace offers of its
-	// own: a box host's unit, or a served or tunnelled workspace's
+	// own: a box's unit, or a served or tunnelled workspace's
 	// --servers.
 	PlacedOffered Placement = "offered"
 	// PlacedServersWorkspace is a server the servers workspace offers
@@ -694,7 +695,7 @@ type Session struct {
 	// descriptor and the MCP servers it offered, connected at open.
 	beside []ServersBeside
 	// reserved are the names no other server may take: the offered
-	// servers' final names, a box host's units' among them, and those a
+	// servers' final names, a box's units' among them, and those a
 	// resumed session recorded.
 	reserved []string
 	mcpNames []string // the configured servers connected at open
@@ -1312,30 +1313,14 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if m != nil {
 		kopts = append(kopts, agentkit.WithBeforeTurn(m.beforeTurn))
 	}
-	// The servers the workspace offers of its own, a box host's units
-	// among them, and the servers workspaces', each connected below as the
-	// config's are. Behind a box host, every MCP unit its handshake names
-	// must be one: an older box host passes servers.list through to the
-	// executor, which offers none, so its units would not start, and a
-	// server of another kind could take a unit's name and the confinement
-	// box.confine claims for it.
+	// The servers the workspace offers of its own, a box's units among
+	// them, and the servers workspaces', each connected below as the
+	// config's are.
 	lists, beside, err := offeringsOf(ctx, o, ws)
 	if err != nil {
 		return nil, err
 	}
 	s.beside = beside
-	var units []string
-	if o.Executor != nil {
-		units = boxUnits(o.Executor.r.Box())
-	}
-	for _, u := range units {
-		offers := slices.ContainsFunc(lists, func(l workspaceServers) bool {
-			return l.from == "" && slices.ContainsFunc(l.servers, func(m MCPServer) bool { return m.declared == u })
-		})
-		if !offers {
-			return nil, fmt.Errorf("the box host offers no server for unit %s; it is older than this dax, update it", view.CleanLine(u))
-		}
-	}
 	// What the workspaces offer starts only once the user trusts it
 	// (offeredtrust.go); a box's units are the user's own.
 	var unread unreadTrust
@@ -2711,8 +2696,8 @@ func mcpServer(ws workspace.Workspace, command string, env []string) (mcpDial, e
 }
 
 // mcpOffered is the dial of the server called name that the workspace
-// offers (workspace.ServerProvider): a box host's unit, started where
-// the box host runs it, its diagnostics cleaned onto dax's stderr.
+// offers (workspace.ServerProvider): a box's unit, started where the box
+// runs it, its diagnostics cleaned onto dax's stderr.
 func mcpOffered(sp workspace.ServerProvider, name string) mcpDial {
 	// A cleaner of each start's own, as mcpServer's.
 	return func(context.Context) (mcp.Transport, error) {

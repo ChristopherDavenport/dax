@@ -87,22 +87,12 @@ func offeredHash(sp workspace.ServerProvider, list []MCPServer) string {
 	return "list:" + hex.EncodeToString(sum[:])
 }
 
-// boxUnit says whether the server called name, offered by the session's own
-// workspace, is a unit of a box of o's: one the user's own box config
-// names, which needs no trust. That is a box's place, a server this program
-// serves itself, or a box host, the command the user's config gives
-// (--box). What any other executor says of itself, that it is a box host
-// included, is the far side's word.
-func (o Options) boxUnit(name string) bool {
-	switch ex := o.Executor; {
-	case ex == nil:
-		return false
-	case ex.trustPlace:
-		return true
-	case ex.boxHost:
-		return slices.Contains(boxUnits(ex.r.Box()), name)
-	}
-	return false
+// boxUnits says whether the servers the session's own workspace offers are a
+// box's units, which need no trust: they are in the user's own box config.
+// That is a box's place, a server this program serves itself. What any other
+// executor says of itself, that it is a box included, is the far side's word.
+func (o Options) boxUnits() bool {
+	return o.Executor != nil && o.Executor.trustPlace
 }
 
 // offeredAdmission is what trust makes of the offered lists.
@@ -131,12 +121,10 @@ func admitOffered(o Options, d workspace.Descriptor, lists []workspaceServers) (
 	}
 	for _, l := range lists {
 		var units, others []MCPServer
-		for _, m := range l.servers {
-			if l.from == "" && o.boxUnit(m.declared) {
-				units = append(units, m)
-			} else {
-				others = append(others, m)
-			}
+		if l.from == "" && o.boxUnits() {
+			units = l.servers
+		} else {
+			others = l.servers
 		}
 		entry := trustedOffered{Workspace: key, From: l.from, Address: l.address, Servers: l.hash}
 		switch {
