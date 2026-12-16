@@ -482,6 +482,124 @@ func TestBackgroundMessagesAreFourALoop(t *testing.T) {
 	}
 }
 
+// gatedScript is a nestScript whose agents of role W answer only once
+// the gate their message names is opened. woken, by role, is closed when
+// that agent first reads a late result.
+type gatedScript struct {
+	*nestScript
+	gates map[string]chan struct{}
+
+	wake  sync.Once
+	woken chan struct{}
+}
+
+func (s *gatedScript) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	role, last := "main", ""
+	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil {
+		role = m[1]
+	}
+	for _, it := range req.Input {
+		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
+			last = m.Text()
+		}
+	}
+	if role == "A1" && strings.Contains(last, "late result") {
+		s.wake.Do(func() { close(s.woken) })
+	}
+	if gate := s.gates[last]; role == "W" && gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return s.nestScript.CreateStream(ctx, req, sink)
+}
+
+// The background messages of every loop are at most 16 together: four
+// loops of four leave a fifth loop, which holds none, refused with the
+// session's words, and one of the sixteen ending frees one slot.
+func TestBackgroundMessagesAreSixteenOverTheSession(t *testing.T) {
+	const full = "16 messages to peers are running in the background in this session"
+	// bg is a background send to the peer's conversation, which also is
+	// the message, the gate its answer waits on.
+	bg := func(peer, conversation, input string) [2]string {
+		return [2]string{daxa2a.SendTool, fmt.Sprintf(`{"peer":%q,"conversation":%q,"input":%q,"background":true}`, peer, conversation, input)}
+	}
+	gates := map[string]chan struct{}{}
+	roles := map[string][][2]string{}
+	answers := map[string]func([]string) string{}
+	var main [][2]string
+	for a := 1; a <= 4; a++ {
+		name, role := fmt.Sprintf("a%d", a), fmt.Sprintf("A%d", a)
+		main = append(main, [2]string{daxa2a.CreateTool, create(name, role)}, [2]string{daxa2a.SendTool, sendTo(name, "go")})
+		roles[role] = [][2]string{{daxa2a.CreateTool, createPlain("w", "W")}}
+		for c := 1; c <= 4; c++ {
+			input := fmt.Sprintf("hold-%d-%d", a, c)
+			gates[input] = make(chan struct{})
+			roles[role] = append(roles[role], bg("w", fmt.Sprintf("c%d", c), input))
+		}
+		answers[role] = func(outs []string) string { return strings.Join(outs, " || ") }
+	}
+	for _, input := range []string{"seventeenth", "freed", "over"} {
+		gates[input] = make(chan struct{})
+	}
+	roles["main"] = append(main, [2]string{daxa2a.CreateTool, createPlain("mine", "W")}, bg("mine", "one", "seventeenth"))
+	model := &gatedScript{nestScript: &nestScript{calls: roles, answers: answers}, gates: gates, woken: make(chan struct{})}
+
+	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+	o.Extensions = append(o.Extensions, tasks.New())
+	sess, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	drive := func(input string) []string {
+		t.Helper()
+		end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText(input))
+		if err != nil || end.Reason != agentturn.ReasonDone {
+			t.Fatalf("the run: %+v, %v", end, err)
+		}
+		return outputs(end)
+	}
+
+	out := drive("go")
+	if len(out) != 10 {
+		t.Fatalf("outputs %q", out)
+	}
+	for a := 1; a <= 4; a++ {
+		from := out[2*a-1]
+		if n := strings.Count(from, "delivered into the work"); n != 4 {
+			t.Fatalf("loop a%d started %d background messages, want 4: %q", a, n, from)
+		}
+	}
+	if !strings.Contains(out[9], full) {
+		t.Errorf("the seventeenth background message = %q, want it refused: %q", out[9], full)
+	}
+
+	close(gates["hold-1-1"])
+	select {
+	case <-model.woken:
+	case <-ctx.Done():
+		t.Fatal("a1 was not woken with its message's answer")
+	}
+	model.mu.Lock()
+	model.calls["main"] = [][2]string{bg("mine", "one", "freed"), bg("mine", "two", "over")}
+	model.mu.Unlock()
+	out = drive("again")
+	if len(out) != 2 {
+		t.Fatalf("outputs %q", out)
+	}
+	if !strings.Contains(out[0], "delivered into the work") {
+		t.Errorf("after one ended, a background message = %q, want it started", out[0])
+	}
+	if !strings.Contains(out[1], full) {
+		t.Errorf("the message after it = %q, want it refused: %q", out[1], full)
+	}
+}
+
 // toolsOptions are the options of a session with the extensions whose
 // tools a peer may or may not be given.
 func grantSession(t *testing.T, model *nestScript) *agent.Session {
