@@ -1430,8 +1430,11 @@ apply there.
 **It is another project.** A directory over ssh has its own trust
 (`--trust-mcp`), its own saved grants, its own memory and its own session
 list, apart from a directory of the same path here. They go by the host
-and port as you write them, without the user, and the path. So an alias,
-the full host name and an explicit `:22` are three different projects.
+and port as you write them, without the user, and the path. The path is
+the one that machine reports, which must be absolute and clean; if it is
+not the one in the URL, as when a link is resolved there, one line at
+start says both. So an alias, the full host name and an explicit `:22`
+are three different projects.
 An alias that you point at another machine keeps the old machine's trust
 and memory. `dax sessions list --workspace ssh://…` lists the sessions
 without connecting, and `dax sessions list --all` lists every session

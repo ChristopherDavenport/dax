@@ -57,6 +57,8 @@ func fakeSSH(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A file "$d/rewrite" makes the remote one that reports another word
+	// for itself: a sed script its server's messages go through.
 	script := strings.ReplaceAll(`#!/bin/sh
 d='@DIR@'
 env > "$d/env"
@@ -70,7 +72,11 @@ while [ $# -gt 0 ]; do
 done
 shift
 cd "$d/home" || exit 255
-HOME="$d/home" PATH=/usr/bin:/bin exec sh -c "$1"
+export HOME="$d/home" PATH=/usr/bin:/bin
+case $1 in
+  *ws-ready*) if [ -f "$d/rewrite" ]; then sh -c "$1" | sed -u -f "$d/rewrite"; exit; fi;;
+esac
+exec sh -c "$1"
 `, "@DIR@", dir)
 	write(t, filepath.Join(dir, "home", ".keep"), "")
 	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o700); err != nil {
@@ -454,6 +460,72 @@ func TestHooksOverSSH(t *testing.T) {
 	}
 	if n := strings.Count(strings.Join(said, "\n"), "PostToolUse hooks do not run over ssh"); n != 1 {
 		t.Errorf("said %d times in %q, want once", n, said)
+	}
+}
+
+// The directory the remote reports is what the project goes by, so it must
+// be an absolute, clean path. One that is not the URL's, as of a remote that
+// resolves a link, is gone on with and said once.
+func TestTheRootARemoteReports(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, link := filepath.Join(base, "real"), filepath.Join(base, "link")
+	write(t, filepath.Join(real, "a"), "a")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	says := func(from, to string) string { return `s|"root":"` + from + `"|"root":"` + to + `"|g` }
+	for _, tc := range []struct {
+		name, url, rewrite string
+		root, refused      string
+		moved              bool
+	}{
+		{name: "the URL's own", url: real + "/", root: real},
+		{name: "a link, kept as written", url: link, root: link},
+		{name: "a link, resolved there", url: link, rewrite: says(link, real), root: real, moved: true},
+		{name: "relative", url: real, rewrite: says(real, "srv/app"), refused: `"srv/app", which is not an absolute, clean path`},
+		{name: "not clean", url: real, rewrite: says(real, real+"/../real"), refused: "which is not an absolute, clean path"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := fakeSSH(t)
+			if tc.rewrite != "" {
+				write(t, filepath.Join(fake, "rewrite"), tc.rewrite+"\n")
+			}
+			var held syncBuffer
+			defer CaptureWarnings(&held)()
+			target, err := connect.ParseSSH("ssh://box" + tc.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			ex, err := DialSSH(ctx, target, ExecutorOptions{Name: "dax", Version: "test"})
+			if err == nil {
+				defer ex.Close()
+			}
+			if tc.refused != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.refused) {
+					t.Fatalf("DialSSH: %v, want %q", err, tc.refused)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ex.Workspace().Descriptor().Root; got != tc.root {
+				t.Errorf("root %s, want %s", got, tc.root)
+			}
+			want := 0
+			if tc.moved {
+				want = 1
+			}
+			said := held.String()
+			if n := strings.Count(said, "asked for"); n != want || tc.moved && !strings.Contains(said, `asked for "`+tc.url+`", and the remote reports its directory as "`+tc.root+`"`) {
+				t.Errorf("said %q", said)
+			}
+		})
 	}
 }
 

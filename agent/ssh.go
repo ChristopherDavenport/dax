@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -88,12 +89,36 @@ func DialSSH(ctx context.Context, target connect.SSHTarget, o ExecutorOptions) (
 	}
 	// The identity is ours, not the remote's word: a remote that reported
 	// no ref, or another machine's, would be taken for a directory of this
-	// one, with its trust and its memory.
+	// one, with its trust and its memory. The root is the remote's, and is
+	// held to what a directory's path is.
 	d := ex.view.descriptor()
+	moved, err := checkRemoteRoot(target, d.Root)
+	if err != nil {
+		ex.Close()
+		return nil, err
+	}
+	if moved != "" {
+		fmt.Fprintf(warnings{}, "dax: %s\n", moved)
+	}
 	ex.view.setDescriptor(workspace.Descriptor{Kind: workspace.KindLocal, Ref: ref, Host: target.Host, Instance: d.Instance, Root: d.Root})
 	ex.addr = sshID(target)
 	ex.hide = o.Hide
 	return ex, nil
+}
+
+// checkRemoteRoot holds root, what the remote reached at t reports as its
+// directory, to an absolute, cleaned path, since the session is recorded,
+// trusted and remembered under it. A root that is not the URL's path, one a
+// remote that resolves a link reports, is gone on with, and moved says both.
+// A /~/ URL names no path to hold it to.
+func checkRemoteRoot(t connect.SSHTarget, root string) (moved string, err error) {
+	if !path.IsAbs(root) || path.Clean(root) != root {
+		return "", fmt.Errorf("ssh: the remote reports its directory as %q, which is not an absolute, clean path", root)
+	}
+	if !t.Home && root != path.Clean(t.Path) {
+		moved = fmt.Sprintf("ssh: asked for %q, and the remote reports its directory as %q, which the session goes by", t.Path, root)
+	}
+	return moved, nil
 }
 
 // leaveOffered says which MCP servers sp, a directory over ssh at at,
