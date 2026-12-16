@@ -216,10 +216,6 @@ type peer struct {
 	// orders by. Guarded by the peer set's mu.
 	used time.Time
 
-	// origin is, for a peer of a nested loop, the context of the call that
-	// last sent to a conversation, by context ID (startedBy).
-	origin map[string]context.Context
-
 	// stop, set for an unnamed peer alone (peers_unnamed.go), ends the
 	// peer's runs when the task call it serves is over.
 	stop context.Context
