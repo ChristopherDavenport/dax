@@ -183,9 +183,9 @@ func (s *sessionFlags) defs() []flagDef {
 			to(func(f *config.Flags) { f.Workspace = &s.workspace }),
 		flagOf(&s.serversWorkspace, "servers-workspace", "", "the https:// URL, or http:// to loopback, of a dax workspace granted servers alone (--scopes servers), whose offered MCP servers the session connects beside wherever its tools act, and nothing else: one holding a secret of that host's, say; its token from $"+config.ServersWorkspaceTokenEnv+" or the config's servers_workspace.token_env; \"\" clears the config's").
 			to(func(f *config.Flags) { f.ServersWorkspace = &s.serversWorkspace }),
-		flagOf(&s.box, "box", false, "run the tools in this project's box: a container a box host (dax box serve, here or over ssh) makes or reuses from its config's profile, with the project at its own path, reached as the executor; --box=false runs here despite the config's box").
+		flagOf(&s.box, "box", false, "run the tools in this project's box: a container a box host (dax box serve, here) makes or reuses from its config's profile, with the project at its own path, reached as the executor; --box=false runs here despite the config's box").
 			to(func(f *config.Flags) { f.Box = &s.box }),
-		flagOf(&s.boxHost, "box-host", "", "with --box, where the box host runs, in place of box.host: local, or ssh://[user@]host[:port]").
+		flagOf(&s.boxHost, "box-host", "", "with --box, where the box host runs, in place of box.host: local alone (docker over ssh is gone: use --workspace ssh://)").
 			to(func(f *config.Flags) { f.BoxHost = &s.boxHost }),
 		flagOf(&s.boxProfile, "box-profile", "", "with --box, the box host's profile, in place of box.profile").
 			to(func(f *config.Flags) { f.BoxProfile = &s.boxProfile }),

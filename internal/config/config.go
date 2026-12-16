@@ -703,9 +703,27 @@ type BoxSettings struct {
 // SSHTarget is an ssh box host.
 type SSHTarget struct{ User, Host, Port string }
 
+// sshBoxGone refuses the box host over ssh, which is gone: the message
+// names the --workspace URL that runs the tools on host's machine
+// instead. host is box.host as given; only its user, host name and port
+// are repeated, and only when they are ones.
+func sshBoxGone(field, host string) error {
+	at := "user@host"
+	if u, err := url.Parse(host); err == nil && u.Scheme == "ssh" && sshHost.MatchString(u.Hostname()) {
+		t := connect.SSHTarget{Host: u.Hostname(), Port: u.Port()}
+		at = strings.TrimPrefix(SSHRef(t), sshScheme)
+		if u.User != nil && sshWord.MatchString(u.User.Username()) {
+			at = u.User.Username() + "@" + at
+		}
+	}
+	return fmt.Errorf("%s: docker over ssh is gone: use --workspace ssh://%s/path, which runs the tools on that machine", field, at)
+}
+
 // ParseBoxHost is host as Box.Host takes it: BoxLocal, or an ssh URL
 // with a user and a port at most. A host or a user ssh would read as
-// an option (one starting with -) is refused.
+// an option (one starting with -) is refused. An ssh box host is no
+// longer a setting (Box's check refuses it); this reads one for what is
+// left of the code under it.
 func ParseBoxHost(field, host string) (*SSHTarget, error) {
 	if host == "" || host == BoxLocal {
 		return nil, nil
@@ -2198,11 +2216,19 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 // another host than the one named.
 func (b Box) check(field string) error {
 	if b.Checkout != nil {
-		return fmt.Errorf("%s.checkout is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; give box.project, a clone on the box host that you keep yourself", field)
+		return fmt.Errorf("%s.checkout is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it", field)
 	}
-	t, err := ParseBoxHost(field+".host", b.Host)
-	if err != nil {
-		return err
+	switch {
+	case IsSSHURL(b.Host):
+		return sshBoxGone(field+".host", b.Host)
+	case b.Host != "" && b.Host != BoxLocal:
+		return fmt.Errorf("%s.host %q: want local", field, b.Host)
+	case b.Project != "":
+		return sshBoxGone(field+".project", "")
+	case b.RemoteDax != "":
+		return sshBoxGone(field+".remote_dax", "")
+	case len(b.SSH) > 0:
+		return sshBoxGone(field+".ssh", "")
 	}
 	if b.Profile != "" {
 		if err := box.CheckName(field+".profile", b.Profile); err != nil {
@@ -2231,37 +2257,8 @@ func (b Box) check(field string) error {
 	if b.Guard != nil && !*b.Guard && b.Confine == ConfineWorkspace {
 		return fmt.Errorf("%s.guard false goes against %s.confine workspace, which needs the guard", field, field)
 	}
-	local := t == nil
-	switch {
-	case local && b.Project != "":
-		return fmt.Errorf("%s.project: with a local box host the project is the directory dax starts in", field)
-	case local && b.RemoteDax != "":
-		return fmt.Errorf("%s.remote_dax goes with an ssh box.host", field)
-	case local && len(b.SSH) > 0:
-		return fmt.Errorf("%s.ssh goes with an ssh box.host", field)
-	case !local && b.HostConfig != "":
-		return fmt.Errorf("%s.host_config: an ssh box host reads its own config, on its machine", field)
-	case b.HostConfig != "" && !filepath.IsAbs(b.HostConfig):
+	if b.HostConfig != "" && !filepath.IsAbs(b.HostConfig) {
 		return fmt.Errorf("%s.host_config %q: want an absolute path", field, b.HostConfig)
-	case b.Project != "" && !filepath.IsAbs(b.Project):
-		return fmt.Errorf("%s.project %q: want an absolute path on the box host", field, b.Project)
-	case b.RemoteDax != "" && (strings.TrimSpace(b.RemoteDax) == "" || strings.ContainsAny(b.RemoteDax, "\x00\n\r")):
-		return fmt.Errorf("%s.remote_dax %q: want a program's name or path", field, b.RemoteDax)
-	}
-	// Only the local box host's project is the directory here: a rw place
-	// or a persistent one is not made for an ssh host yet.
-	if !local {
-		if b.Mode == BoxModeRW {
-			return fmt.Errorf(`%s.mode %q needs a local box host (box.host ssh comes later)`, field, b.Mode)
-		}
-		if b.Lifetime == BoxLifetimePersistent {
-			return fmt.Errorf(`%s.lifetime %q needs a local box host (box.host ssh comes later)`, field, b.Lifetime)
-		}
-	}
-	for _, a := range b.SSH {
-		if a == "" || strings.ContainsAny(a, "\x00\n\r") {
-			return fmt.Errorf("%s.ssh %q: want ssh's arguments, one per string", field, a)
-		}
 	}
 	return nil
 }

@@ -482,13 +482,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// host, which makes the box when the session connects and relays the
 		// session to the executor in it: from here it is an executor like
 		// any other.
-		var hc box.HostConfig
-		if settings.Box.SSH == nil {
-			h, err := loadHostConfig(settings.Box.HostConfig)
-			if err != nil {
-				return fmt.Errorf("--box: %w", err)
-			}
-			hc = h
+		hc, err := loadHostConfig(settings.Box.HostConfig)
+		if err != nil {
+			return fmt.Errorf("--box: %w", err)
 		}
 		maker, err := boxPath(*settings.Box, hc)
 		if err != nil {

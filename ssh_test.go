@@ -159,7 +159,7 @@ func TestTheWorkspaceOverSSHOnTheCommandLine(t *testing.T) {
 		t.Errorf("listing ran ssh: %v\n%s", err, after[len(calls):])
 	}
 
-	// The same session is not resumed here.
+	// The same session is not resumed here, and box.host's ssh is gone.
 	id := strings.Fields(list("", config.Flags{Workspace: str(url)}))[2]
 	err = run(context.Background(), []string{
 		"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
@@ -168,9 +168,18 @@ func TestTheWorkspaceOverSSHOnTheCommandLine(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "is not continued in") {
 		t.Errorf("--resume here of a session over ssh: %v", err)
 	}
-	err = run(context.Background(), []string{"--workspace", "ssh://box/x", "--servers-workspace", "ssh://box/y", "--sessions", "", "-p", "hi"}, program{name: "dax", version: "test"})
-	if err == nil || !strings.Contains(err.Error(), "--servers-workspace: an ssh URL is for the session's workspace") {
-		t.Errorf("an ssh servers workspace: %v", err)
+	for _, args := range [][]string{
+		{"--box", "--box-host", "ssh://me@build"},
+		{"--workspace", "ssh://box/x", "--servers-workspace", "ssh://box/y"},
+	} {
+		err := run(context.Background(), append(args, "--sessions", "", "-p", "hi"), program{name: "dax", version: "test"})
+		want := "docker over ssh is gone: use --workspace ssh://me@build/path"
+		if args[0] == "--workspace" {
+			want = "--servers-workspace: an ssh URL is for the session's workspace"
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v, want %q", args, err, want)
+		}
 	}
 }
 

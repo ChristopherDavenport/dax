@@ -1234,7 +1234,6 @@ func TestBoxPrecedence(t *testing.T) {
 	user := parse(t, `{"box":{"profile":"go","tighten":{"memory":"2g","allow":["proxy.golang.org"]}}}`, false)
 	rwPersistent := parse(t, `{"box":{"mode":"rw","lifetime":"persistent"}}`, false)
 	fromMode := BoxSettings{Host: BoxLocal, Confine: ConfineOff, Mode: BoxModeRW, Lifetime: BoxLifetimePersistent, Request: box.Request{Guard: ptr(true)}}
-	remote := parse(t, `{"box":{"host":"ssh://me@build:2222","project":"/srv/app","remote_dax":"/opt/dax","ssh":["-F","/u/.ssh/build"]}}`, false)
 	empty := parse(t, `{"box":{}}`, false)
 	executor := parse(t, `{"executor":{"command":"ssh host dax execute"}}`, false)
 	envOnly := parse(t, `{"box":{},"executor":{"pass_env":["SSH_AUTH_SOCK"]}}`, false)
@@ -1245,8 +1244,6 @@ func TestBoxPrecedence(t *testing.T) {
 	flagOn.Request.Tighten = box.Tighten{Memory: "2g", Internet: "on"}
 	flagAllow := fromFile
 	flagAllow.Request.Tighten = box.Tighten{Memory: "2g", Internet: "allow", Allow: []string{"proxy.golang.org"}}
-	fromRemote := BoxSettings{Host: "ssh://me@build:2222", Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, SSH: &SSHTarget{User: "me", Host: "build", Port: "2222"}, Project: "/srv/app", RemoteDax: "/opt/dax", SSHArgs: []string{"-F", "/u/.ssh/build"}, Request: box.Request{Guard: ptr(true)}}
-	flagHost := BoxSettings{Host: "ssh://other", Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, SSH: &SSHTarget{Host: "other"}, Request: box.Request{Guard: ptr(true)}}
 	confined := parse(t, `{"box":{"confine":"units"}}`, false)
 	fromConfined := BoxSettings{Host: BoxLocal, Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
 	flagConfine := BoxSettings{Host: BoxLocal, Confine: ConfineWorkspace, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: box.Request{Guard: ptr(true)}}
@@ -1277,17 +1274,15 @@ func TestBoxPrecedence(t *testing.T) {
 		{"an empty box in the file", empty, Flags{}, &local, ""},
 		{"the file's profile and tightenings", user, Flags{}, &fromFile, ""},
 		{"the file's mode and lifetime", rwPersistent, Flags{}, &fromMode, ""},
-		{"the file's rw with an ssh --box-host", rwPersistent, Flags{BoxHost: ptr("ssh://other")}, nil, `--box-host: box.mode "rw" needs a local box host`},
-		{"an ssh box host", remote, Flags{}, &fromRemote, ""},
 		{"--box=false runs here despite the file", user, Flags{Box: ptr(false)}, nil, ""},
 		{"--box-profile replaces the file's", user, Flags{BoxProfile: ptr("big")}, &flagProfile, ""},
-		{"--box-host replaces the file's", Layer{}, Flags{Box: ptr(true), BoxHost: ptr("ssh://other")}, &flagHost, ""},
-		{"--box-host local with the file's ssh settings", remote, Flags{BoxHost: ptr("local")}, nil, "--box-host: box.project"},
 		{"--box-internet on in place of the file's hosts", user, Flags{BoxInternet: ptr("on")}, &flagOn, ""},
 		{"--box-internet allow keeps the file's hosts", user, Flags{BoxInternet: ptr("allow")}, &flagAllow, ""},
 		{"a bad --box-internet", Layer{}, Flags{Box: ptr(true), BoxInternet: ptr("sideways")}, nil, "want off, on or allow"},
 		{"a bad --box-profile", Layer{}, Flags{Box: ptr(true), BoxProfile: ptr("go --x")}, nil, "--box-profile"},
-		{"a bad --box-host", Layer{}, Flags{Box: ptr(true), BoxHost: ptr("ssh://-oProxyCommand=x")}, nil, "box.host"},
+		{"a bad --box-host", Layer{}, Flags{Box: ptr(true), BoxHost: ptr("ssh://-oProxyCommand=x")}, nil, "--box-host: box.host: docker over ssh is gone: use --workspace ssh://user@host/path,"},
+		{"an ssh --box-host", rwPersistent, Flags{BoxHost: ptr("ssh://me@other:22")}, nil, "--box-host: box.host: docker over ssh is gone: use --workspace ssh://me@other:22/path, which runs the tools on that machine"},
+		{"--box-host local", user, Flags{BoxHost: ptr("local")}, &fromFile, ""},
 		{"executor.pass_env alone stays beside a box", envOnly, Flags{}, &local, ""},
 		{"--box-host without a box", Layer{}, Flags{BoxHost: ptr("local")}, nil, "--box-host goes with --box"},
 		{"--box-profile without a box", user, Flags{Box: ptr(false), BoxProfile: ptr("go")}, nil, "--box-profile goes with --box"},
@@ -1334,11 +1329,12 @@ func TestBoxValidation(t *testing.T) {
 		{`{"box":{"runtime":"runsc"}}`, "unknown field"},
 		{`{"box":{"host":"build-host"}}`, "box.host"},
 		{`{"box":{"host":"https://build-host"}}`, "box.host"},
-		{`{"box":{"host":"ssh://me:pw@build"}}`, "a password"},
-		{`{"box":{"host":"ssh://build/srv/app"}}`, "no path"},
-		{`{"box":{"host":"ssh://build:99999"}}`, "port"},
-		{`{"box":{"host":"ssh://-oProxyCommand=x"}}`, "box.host"},
-		{`{"box":{"host":"ssh://-me@build"}}`, "user"},
+		// Docker over ssh is gone, whatever else the URL says; the
+		// message names the --workspace URL, without a password.
+		{`{"box":{"host":"ssh://build"}}`, "box.host: docker over ssh is gone: use --workspace ssh://build/path, which runs the tools on that machine"},
+		{`{"box":{"host":"ssh://me:pw@build"}}`, "use --workspace ssh://me@build/path,"},
+		{`{"box":{"host":"ssh://me@[::1]:2222/srv/app"}}`, "use --workspace ssh://me@[::1]:2222/path,"},
+		{`{"box":{"host":"SSH://-oProxyCommand=x"}}`, "use --workspace ssh://user@host/path,"},
 		{`{"box":{"profile":"go --x"}}`, "box.profile"},
 		{`{"box":{"confine":"workspace","guard":false}}`, "box.guard false goes against box.confine workspace, which needs the guard"},
 		{`{"box":{"confine":"all"}}`, "box.confine"},
@@ -1349,23 +1345,15 @@ func TestBoxValidation(t *testing.T) {
 		{`{"box":{"tighten":{"internet":"on","allow":["a.test"]}}}`, "with box.tighten.allow"},
 		{`{"box":{"tighten":{"allow":["10.0.0.1"]}}}`, "box.tighten.allow"},
 		{`{"box":{"tighten":{"allow":["a.test:443"]}}}`, "box.tighten.allow"},
-		{`{"box":{"project":"/srv/app"}}`, "box.project: with a local box host"},
-		{`{"box":{"remote_dax":"/opt/dax"}}`, "box.remote_dax goes with an ssh"},
-		{`{"box":{"ssh":["-v"]}}`, "box.ssh goes with an ssh"},
-		{`{"box":{"host":"ssh://build","host_config":"/u/box-host.json"}}`, "box.host_config: an ssh box host"},
+		{`{"box":{"project":"/srv/app"}}`, "box.project: docker over ssh is gone: use --workspace ssh://user@host/path,"},
+		{`{"box":{"remote_dax":"/opt/dax"}}`, "box.remote_dax: docker over ssh is gone"},
+		{`{"box":{"ssh":["-v"]}}`, "box.ssh: docker over ssh is gone"},
 		{`{"box":{"host_config":"box-host.json"}}`, "absolute path"},
-		{`{"box":{"host":"ssh://build","project":"srv/app"}}`, "absolute path on the box host"},
-		{`{"box":{"host":"ssh://build","ssh":[""]}}`, "box.ssh"},
-		{`{"box":{"host":"ssh://build","remote_dax":" "}}`, "box.remote_dax"},
 		{`{"box":{},"executor":{"command":"ssh host dax execute"}}`, "box and executor both"},
 		{`{"box":{},"executor":{"url":"http://127.0.0.1:7777"}}`, "box and executor both"},
 		{`{"box":{"checkout":{"url":"https://github.com/me/app"}}}`, "box.checkout is withdrawn"},
-		{`{"box":{"host":"ssh://build","project":"/srv/app","checkout":{"url":"https://github.com/me/app"}}}`, "box.checkout is withdrawn"},
-		{`{"box":{"host":"ssh://build","checkout":{"url":"https://u:secret@github.com/me/app","ref":"-x"}}}`, "box.checkout is withdrawn"},
 		{`{"box":{"mode":"copy"}}`, "box.mode"},
 		{`{"box":{"lifetime":"forever"}}`, "box.lifetime"},
-		{`{"box":{"host":"ssh://build","mode":"rw"}}`, `box.mode "rw" needs a local box host`},
-		{`{"box":{"host":"ssh://build","lifetime":"persistent"}}`, `box.lifetime "persistent" needs a local box host`},
 	} {
 		if _, err := Parse([]byte(tc.file), "/u/config.json", false); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", tc.file, err, tc.want)
@@ -1373,10 +1361,8 @@ func TestBoxValidation(t *testing.T) {
 	}
 	for _, ok := range []string{
 		`{"box":{"host":"local","profile":"go","host_config":"/u/box-host.json","mcp":["github"],"tighten":{"memory":"512m","cpus":0.5,"pids":64,"internet":"allow","allow":["proxy.golang.org","*.githubusercontent.com"]}}}`,
-		`{"box":{"host":"ssh://me@build-host.example:2222","project":"/srv/app","remote_dax":"/opt/dax/bin/dax","ssh":["-F","/u/.ssh/build.conf"]}}`,
-		`{"box":{"host":"ssh://[::1]:2222"}}`,
 		`{"box":{"mode":"rw","lifetime":"persistent"}}`,
-		`{"box":{"host":"ssh://build","mode":"clone","lifetime":"session"}}`,
+		`{"box":{"host":"local","mode":"clone","lifetime":"session"}}`,
 	} {
 		if _, err := Parse([]byte(ok), "/u/config.json", false); err != nil {
 			t.Errorf("%s: %v", ok, err)
