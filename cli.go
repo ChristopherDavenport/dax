@@ -184,12 +184,22 @@ func newSessionsCmd(p program) *cobra.Command {
 	cmd.PersistentFlags().StringVar(&root, "sessions", agent.DefaultRoot(), "session store, a content-addressed store for every project")
 
 	s := &sessionFlags{}
-	listDefs := pick(s.defs(), "config", "executor", "box", "workspace")
+	selectors := []string{"config", "executor", "box", "workspace"}
+	listDefs := pick(s.defs(), selectors...)
+	var all bool
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "list the recorded sessions of this project: this directory's, or the configured executor's or served workspace's",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if all {
+				for _, name := range selectors {
+					if cmd.Flags().Changed(name) {
+						return fmt.Errorf("--all lists every session of the store, so it goes with no --%s", name)
+					}
+				}
+				return runListAll(cmd.Context(), cmd.OutOrStdout(), root)
+			}
 			dir, err := os.Getwd()
 			if err != nil {
 				return err
@@ -201,7 +211,7 @@ func newSessionsCmd(p program) *cobra.Command {
 			return runList(cmd.Context(), cmd.OutOrStdout(), root, dir, s.config, f)
 		},
 	}
-	defineFlags(list.Flags(), listDefs)
+	defineFlags(list.Flags(), append(slices.Clone(listDefs), flagOf(&all, "all", false, "list every session of the store, each with the workspace its tools acted in; with none of --config, --executor, --box and --workspace")))
 
 	verify := &cobra.Command{
 		Use:   "verify <id>",
@@ -1098,12 +1108,39 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 			ats = append(ats, workspaceAt(l.Workspace))
 		}
 	}
-	at := workspaceAt(ws)
-	for i, s := range sums {
-		lineAt := at
-		if ats != nil {
-			lineAt = ats[i]
+	if ats == nil {
+		ats = slices.Repeat([]string{workspaceAt(ws)}, len(sums))
+	}
+	writeSessions(w, sums, ats)
+	return err
+}
+
+// runListAll prints every session of the store, whatever its project: each
+// with the workspace its tools acted in, this machine's by its directory.
+// It is how a session is found that no --workspace, --executor or config
+// names any more.
+func runListAll(ctx context.Context, w io.Writer, root string) error {
+	listed, err := agent.ListWorkspaces(ctx, root, "", "")
+	var (
+		sums []agentsession.Summary
+		ats  []string
+	)
+	for _, l := range listed {
+		at := workspaceAt(l.Workspace)
+		if at == "" {
+			at = "  " + l.Workspace.Root
 		}
+		// Another machine's word for its directory among them.
+		sums, ats = append(sums, l.Summary), append(ats, view.Clean(at))
+	}
+	writeSessions(w, sums, ats)
+	return err
+}
+
+// writeSessions prints a line a session, ats[i] saying where sums[i]'s
+// tools acted.
+func writeSessions(w io.Writer, sums []agentsession.Summary, ats []string) {
+	for i, s := range sums {
 		// A session with a servers workspace beside its own names it
 		// after where its tools ran, by its identity, as the record does.
 		servers := ""
@@ -1119,9 +1156,8 @@ func runList(ctx context.Context, w io.Writer, root, dir, cfgPath string, f conf
 		if s.Name != "" {
 			name = "  " + strconv.Quote(view.Clean(s.Name))
 		}
-		fmt.Fprintf(w, "%s  %s%s  %7d B  %s%s%s\n", s.Header.CreatedAt.Local().Format("2006-01-02 15:04"), s.Header.ID, name, s.Size, s.Path, lineAt, servers)
+		fmt.Fprintf(w, "%s  %s%s  %7d B  %s%s%s\n", s.Header.CreatedAt.Local().Format("2006-01-02 15:04"), s.Header.ID, name, s.Size, s.Path, ats[i], servers)
 	}
-	return err
 }
 
 // workspaceAt is the suffix a session's line gives the workspace its

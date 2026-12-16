@@ -204,6 +204,63 @@ func TestACPIsRefusedOverSSH(t *testing.T) {
 	}
 }
 
+// --all lists every session of the store, each with where its tools acted,
+// one recorded over ssh among them, and goes with no flag that would pick a
+// project.
+func TestSessionsListAll(t *testing.T) {
+	ctx := context.Background()
+	home(t)
+	root := filepath.Join(t.TempDir(), "sessions")
+	one, two := t.TempDir(), t.TempDir()
+	server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(&writer{})))
+	defer server.Close()
+	fakeSSH(t)
+	there, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []struct {
+		dir  string
+		over []string
+	}{{one, nil}, {two, nil}, {two, []string{"--workspace", "ssh://box" + there}}} {
+		t.Chdir(r.dir)
+		args := append([]string{"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m", "--sessions", root, "--mode", "bypassPermissions", "-p", "write it"}, r.over...)
+		if err := run(ctx, args, program{name: "dax", version: "test"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	all := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		cmd := newSessionsCmd(program{name: "dax", version: "test"})
+		cmd.SetArgs(append([]string{"list", "--all", "--sessions", root}, args...))
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		err := cmd.ExecuteContext(ctx)
+		return strings.TrimSpace(out.String()), err
+	}
+	out, err := all()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != 3 {
+		t.Fatalf("--all lists:\n%s\nwant three sessions", out)
+	}
+	// Newest first.
+	for i, want := range []string{"  ssh://box:" + there, "  " + two, "  " + one} {
+		if !strings.HasSuffix(lines[i], want) {
+			t.Errorf("line %d is %q, want it to end %q", i, lines[i], want)
+		}
+	}
+	for _, args := range [][]string{{"--workspace", "ssh://box/x"}, {"--workspace", ""}, {"--executor", "ssh host dax execute"}, {"--box"}, {"--config", "c.json"}} {
+		if _, err := all(args...); err == nil || !strings.Contains(err.Error(), "goes with no "+args[0]) {
+			t.Errorf("--all %v: %v", args, err)
+		}
+	}
+}
+
 // The banner of a run over ssh names the host, with its port, and the
 // directory.
 func TestTheSSHBanner(t *testing.T) {
