@@ -337,6 +337,14 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if err != nil {
 		return err
 	}
+	// A box may write the project, so no program of this machine's is
+	// looked up there: not the key command or claude, which the provider
+	// below looks up, nor docker and git, nor what they start.
+	if settings.Box != nil {
+		if err := leaveProjects(os.Stderr, dir, dir); err != nil {
+			return err
+		}
+	}
 	// An editor names directories and files of this machine, and starts
 	// its MCP servers where the tools act: over ssh that is another one.
 	// Refused before anything is dialed or started.

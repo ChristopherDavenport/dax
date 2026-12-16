@@ -4,9 +4,105 @@ package boxplace
 // project, which a box may write.
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 )
+
+// Environment is a process's environment, as LeaveProjects reads and changes
+// it.
+type Environment struct {
+	Environ  func() []string
+	Setenv   func(name, value string) error
+	Unsetenv func(name string) error
+}
+
+// OSEnvironment is this process's environment.
+func OSEnvironment() Environment {
+	return Environment{Environ: os.Environ, Setenv: os.Setenv, Unsetenv: os.Unsetenv}
+}
+
+// LeaveProjects takes out of env what would have this process, or a program it
+// starts, run something of projects, the directories a box may write: the PATH
+// entries CleanPath drops, DOCKER_CONFIG when it leads into one (docker runs
+// its plugins from it), and each LD_* and DYLD_* variable that names one. dir
+// is the process's working directory, where a relative DOCKER_CONFIG leads.
+// Every other variable is kept. It returns the line that says what was left
+// out, "" when nothing was.
+//
+// A project that is / or holds the home directory is not one: no box is made
+// over it, and most of the PATH is in it.
+func LeaveProjects(env Environment, dir string, projects ...string) (string, error) {
+	vars := map[string]string{}
+	for _, kv := range env.Environ() {
+		name, value, _ := strings.Cut(kv, "=")
+		vars[name] = value
+	}
+	home := vars["HOME"]
+	projects = slices.DeleteFunc(slices.Clone(projects), func(p string) bool {
+		if p == "" {
+			return true
+		}
+		at := resolved(p)
+		return at == string(filepath.Separator) || filepath.IsAbs(home) && within(resolved(home), at)
+	})
+	if len(projects) == 0 {
+		return "", nil
+	}
+
+	var said []string
+	if path, ok := vars["PATH"]; ok {
+		kept, left := CleanPath(path, projects...)
+		if err := env.Setenv("PATH", kept); err != nil {
+			return "", err
+		}
+		if len(left) > 0 {
+			quoted := make([]string, len(left))
+			for i, entry := range left {
+				quoted[i] = strconv.Quote(entry)
+			}
+			s := "left out of PATH " + strings.Join(quoted, ", ")
+			if kept == "" {
+				s += " (nothing is left of PATH)"
+			}
+			said = append(said, s)
+		}
+	}
+
+	var unset []string
+	for name, value := range vars {
+		var leads bool
+		switch {
+		case name == "DOCKER_CONFIG" && value != "":
+			at := value
+			if !filepath.IsAbs(at) {
+				at = filepath.Join(dir, at)
+			}
+			leads = leadsInto(filepath.Clean(at), followedAsFar(at), projects)
+		case strings.HasPrefix(name, "LD_"), strings.HasPrefix(name, "DYLD_"):
+			leads = slices.ContainsFunc(projects, func(p string) bool { return namesDir(value, filepath.Clean(p), resolved(p)) })
+		}
+		if leads {
+			unset = append(unset, name)
+		}
+	}
+	slices.Sort(unset)
+	for _, name := range unset {
+		if err := env.Unsetenv(name); err != nil {
+			return "", err
+		}
+	}
+	if len(unset) > 0 {
+		said = append(said, "unset "+strings.Join(unset, ", "))
+	}
+
+	if len(said) == 0 {
+		return "", nil
+	}
+	return "box: a box may write the project, so nothing is looked up there: " + strings.Join(said, "; "), nil
+}
 
 // CleanPath is path, a PATH, with nothing in it that is looked up in projects,
 // the directories a box may write: the entries that are absolute and, as named
