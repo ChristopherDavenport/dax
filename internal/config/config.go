@@ -569,38 +569,33 @@ func (h HubSettings) Setting() string {
 	return "workspace.hub"
 }
 
-// Box runs the tools in a box a box host makes: `dax box serve`, here
-// or on another machine over ssh. What the box is (its image, runtime,
-// limits and internet) is the box host's config's; the session names a
-// profile there and may only narrow it.
+// Box runs the tools in a box: a place on this machine's docker. What the
+// box is (its image, runtime, limits and internet) is the box host
+// config's; the session names a profile there and may only narrow it.
 type Box struct {
-	// Host is where the box host runs: local (the default), or
-	// ssh://[user@]host[:port].
+	// Host is local (the default), the one value. An ssh URL is refused,
+	// with the --workspace URL to use instead.
 	Host string `json:"host,omitempty"`
-	// Profile is one of the box host's profiles; empty is its default.
+	// Profile is one of the box host config's profiles; empty is its
+	// default.
 	Profile string `json:"profile,omitempty"`
-	// MCP narrows which of the profile's MCP units the session gets,
-	// each run by the box host in a container of its own; empty is all
-	// of them. A unit the profile has not is refused by the box host.
+	// MCP narrows which of the profile's MCP units the session gets, each
+	// in a container of its own; empty is all of them. A unit the profile
+	// has not is refused.
 	MCP []string `json:"mcp,omitempty"`
 	// Tighten narrows the profile: less memory, CPUs or processes, less
-	// internet, fewer hosts. The box host refuses a widening.
+	// internet, fewer hosts. A widening is refused.
 	Tighten *boxconfig.Tighten `json:"tighten,omitempty"`
-	// HostConfig, with host local, is the box host config the local box
-	// host reads in place of ~/.config/dax/box-host.json.
+	// HostConfig is the box host config to read in place of
+	// ~/.config/dax/box-host.json.
 	HostConfig string `json:"host_config,omitempty"`
-	// Project, with an ssh host, is the project's path on that host;
-	// default the same path as here.
-	Project string `json:"project,omitempty"`
-	// Checkout is withdrawn and refused: the box host ran git in a
-	// directory a box writes. The field stays so the refusal names it.
-	Checkout *BoxCheckout `json:"checkout,omitempty"`
-	// RemoteDax, with an ssh host, is dax there; default dax on the
-	// login's PATH.
-	RemoteDax string `json:"remote_dax,omitempty"`
-	// SSH, with an ssh host, are more arguments for ssh, before the
-	// host: ["-F", "/home/me/.ssh/build.conf"].
-	SSH []string `json:"ssh,omitempty"`
+	// Project, RemoteDax and SSH went with docker over ssh, and Checkout
+	// was withdrawn before it. All are refused; the fields stay so the
+	// refusals name them.
+	Project   string       `json:"project,omitempty"`
+	Checkout  *BoxCheckout `json:"checkout,omitempty"`
+	RemoteDax string       `json:"remote_dax,omitempty"`
+	SSH       []string     `json:"ssh,omitempty"`
 	// Confine says which of the box's tools the session's policy takes
 	// as confined, so a bare ask rule for them does not ask: off (the
 	// default), units (the MCP units whose place statements give them no
@@ -611,17 +606,16 @@ type Box struct {
 	Confine string `json:"confine,omitempty"`
 	// Mode is how the project is given to the box: clone (the default)
 	// has the box work on clones of it, and its work comes back as
-	// branches; rw has the box work on the project's own files. Local
-	// box host only.
+	// branches; rw has the box work on the project's own files.
 	Mode string `json:"mode,omitempty"`
 	// Lifetime is how long the box's place lasts: session (the default)
 	// makes it at the session's start and returns it at its end;
 	// persistent keeps one place per project running across sessions,
-	// until it is returned or abandoned. Local box host only.
+	// until it is returned or abandoned.
 	Lifetime string `json:"lifetime,omitempty"`
-	// Guard was the box host's git guard. A box protects the repository
-	// itself now (mode), so false is refused and true is ignored, with a line
-	// that says so. The field stays so the refusal names it.
+	// Guard asked for a box's git guard, which is gone: a box protects the
+	// repository itself now (mode), so false is refused and true is ignored,
+	// with a line that says so. The field stays so the refusal names it.
 	Guard *bool `json:"guard,omitempty"`
 }
 
@@ -673,7 +667,7 @@ type BoxCheckout struct {
 	Ref string `json:"ref,omitempty"`
 }
 
-// BoxLocal is a box host on this machine.
+// BoxLocal is box.host's one value: this machine.
 const BoxLocal = "local"
 
 // BoxSettings is the box a session runs its tools in: what the session
@@ -693,7 +687,7 @@ type BoxSettings struct {
 	GuardIgnored bool
 }
 
-// sshBoxGone refuses the box host over ssh, which is gone: the message
+// sshBoxGone refuses docker over ssh, which is gone: the message
 // names the --workspace URL that runs the tools on host's machine
 // instead. host is box.host as given; only its user, host name and port
 // are repeated, and only when they are ones.
@@ -2159,7 +2153,7 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 // another host than the one named.
 func (b Box) check(field string) error {
 	if b.Checkout != nil {
-		return fmt.Errorf("%s.checkout is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it", field)
+		return fmt.Errorf("%s.checkout is withdrawn: dax ran git in a directory the box writes, which let a box run commands outside it; remove it", field)
 	}
 	if b.Guard != nil && !*b.Guard {
 		return fmt.Errorf("%s.guard false is gone: a box protects the repository itself (%s.mode clone works on clones; rw keeps .git's hooks and config out of reach); remove %s.guard", field, field, field)
@@ -2516,9 +2510,8 @@ type Settings struct {
 	Executor        []string // the executor's program and arguments; empty: ExecutorURL, or the tools run in this process
 	ExecutorURL     string   // where the executor serves, when it is not started here
 	ExecutorPassEnv []string // what only the executor's command is given
-	// Box is the box the tools run in, nil for none; the caller starts
-	// its box host and sets Executor to that command, since nothing here
-	// runs one.
+	// Box is the box the tools run in, nil for none; the caller makes
+	// its place, since nothing here runs one.
 	Box *BoxSettings
 	// Workspace is the served workspace the tools act in, nil for none;
 	// the caller dials it, and reads the project's layer through it.
@@ -3304,7 +3297,7 @@ func checkSecretEnv(s Settings) error {
 // peers, besides the model's key: each MCP server's token_env and
 // secret_env and each peer's token_env, and the key variable of each
 // entry of models (ModelKeyEnvs). They are theirs alone, so a child
-// that is none of them (the key command, the box host's launcher)
+// that is none of them (the key command among them)
 // loses them.
 func (s Settings) Credentials() []string {
 	out := s.ModelKeyEnvs()

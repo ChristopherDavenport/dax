@@ -185,9 +185,9 @@ func (s *sessionFlags) defs() []flagDef {
 			to(func(f *config.Flags) { f.ServersWorkspace = &s.serversWorkspace }),
 		flagOf(&s.box, "box", false, "run the tools in this project's box: a place made from the box host config's profile, ended with the session; --box=false runs here despite the config's box").
 			to(func(f *config.Flags) { f.Box = &s.box }),
-		flagOf(&s.boxHost, "box-host", "", "with --box, where the box host runs, in place of box.host: local alone (docker over ssh is gone: use --workspace ssh://)").
+		flagOf(&s.boxHost, "box-host", "", "with --box, in place of box.host: local alone, this machine's docker (docker over ssh is gone: use --workspace ssh://)").
 			to(func(f *config.Flags) { f.BoxHost = &s.boxHost }),
-		flagOf(&s.boxProfile, "box-profile", "", "with --box, the box host's profile, in place of box.profile").
+		flagOf(&s.boxProfile, "box-profile", "", "with --box, the box host config's profile, in place of box.profile").
 			to(func(f *config.Flags) { f.BoxProfile = &s.boxProfile }),
 		flagOf(&s.boxConfine, "box-confine", "", "with --box, which of the box's tools the policy takes as confined, so a bare ask rule for them does not ask: off, units (MCP units with no internet and no files of yours beyond a read-only project) or workspace (those and bash, write and edit in a box with no internet); see docs/sandbox.md").
 			to(func(f *config.Flags) { f.BoxConfine = &s.boxConfine }),

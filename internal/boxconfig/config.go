@@ -1,7 +1,7 @@
 package boxconfig
 
-// This file is the box host's config: the units `dax box serve` makes
-// on its machine, each an envelope of files, connectivity and secrets,
+// This file is the box host config: the units a box session runs,
+// each an envelope of files, connectivity and secrets,
 // the profiles a session asks for, and what a session may ask of them,
 // which only ever narrows.
 
@@ -27,8 +27,8 @@ import (
 	"unicode/utf8"
 )
 
-// The built-in unit and profile: a box host with no config makes the
-// workspace unit alone, as this box.
+// The built-in unit and profile: with no box host config, a box is the
+// workspace unit alone, as these say.
 const (
 	DefaultProfile = "default"
 	DefaultUnit    = "workspace"
@@ -48,8 +48,8 @@ const (
 
 // The kinds of unit.
 const (
-	// KindWorkspace is the unit dax's own tools run in: the project box,
-	// its `dax execute`.
+	// KindWorkspace is the unit dax's own tools run in: the box's
+	// place.
 	KindWorkspace = "workspace"
 	// KindMCP is a unit that runs an MCP server.
 	KindMCP = "mcp"
@@ -67,7 +67,7 @@ const (
 const ExfiltrationAccepted = "accepted"
 
 // HostConfigPath is the box host config's default place: box-host.json
-// in dax's config directory on the box host's machine.
+// in dax's config directory.
 func HostConfigPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -76,7 +76,7 @@ func HostConfigPath() (string, error) {
 	return filepath.Join(home, ".config", "dax", "box-host.json"), nil
 }
 
-// HostConfig is the box host's config, its machine's administrator's:
+// HostConfig is the box host config, the machine's administrator's:
 // what no session can widen.
 type HostConfig struct {
 	// Runtime is the OCI runtime a unit that names none runs under; any
@@ -89,7 +89,7 @@ type HostConfig struct {
 	Images []string `json:"images,omitempty"`
 	// DefaultProfile is the profile a session that names none gets.
 	DefaultProfile string `json:"default_profile,omitempty"`
-	// Units are the tool groups the box host makes, by name: each an
+	// Units are the tool groups a box may run, by name: each an
 	// envelope of files, connectivity and secrets.
 	Units map[string]Unit `json:"units,omitempty"`
 	// Profiles are what a session asks for: a workspace unit and the MCP
@@ -137,8 +137,8 @@ type Unit struct {
 	Internet string   `json:"internet,omitempty"`
 	Allow    []string `json:"allow,omitempty"`
 	// Secrets are the variables an MCP unit's server is given, each a
-	// reference the box host resolves when it makes the unit's
-	// container: env:VAR, command:LINE or file:/abs/path.
+	// reference dax resolves on this machine when it starts the unit:
+	// env:VAR, command:LINE or file:/abs/path.
 	Secrets map[string]string `json:"secrets,omitempty"`
 	// Command is an MCP unit's server, its argv in the unit's container.
 	Command []string `json:"command,omitempty"`
@@ -376,7 +376,7 @@ func (u Unit) kind() string {
 	return KindWorkspace
 }
 
-// filled is unit name as the box host makes it, the defaults for its
+// filled is unit name as a box runs it, the defaults for its
 // kind in.
 func (h HostConfig) filled(name string, u Unit) Settings {
 	kind := u.kind()
@@ -446,7 +446,7 @@ func checkDescription(d string) error {
 // digits and inner hyphens, at most 32.
 var unitName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
 
-// Check refuses a config the box host cannot run safely: a value docker
+// Check refuses a config a box cannot run safely: a value docker
 // would misread, a unit past the limits or outside the images, an
 // internet that says two things, and a unit that breaks one of the
 // three rules (checkUnit).
@@ -488,7 +488,7 @@ func (h HostConfig) Check() error {
 		}
 	}
 	if len(h.Checkouts) > 0 {
-		return errors.New("checkouts is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; give --project, a clone you keep yourself")
+		return errors.New("checkouts is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; remove it: a box works on clones of the project dax starts in")
 	}
 	if h.DefaultProfile != "" {
 		if _, ok := ps[h.DefaultProfile]; !ok {
@@ -647,7 +647,7 @@ func (h HostConfig) checkUnit(name string, u Unit) error {
 	return nil
 }
 
-// checkSecretRef refuses a secret that is not a reference the box host
+// checkSecretRef refuses a secret that is not a reference dax
 // resolves: env:VAR, command:LINE or file:/abs/path.
 func checkSecretRef(ref string) error {
 	kind, rest, ok := strings.Cut(ref, ":")
@@ -678,7 +678,7 @@ func (h HostConfig) checkImage(field, image string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s %q: not among the images this box host takes (%s)", field, image, strings.Join(h.Images, ", "))
+	return fmt.Errorf("%s %q: not among the images the box host config takes (%s)", field, image, strings.Join(h.Images, ", "))
 }
 
 // withinLimits refuses s past the config's limits.
@@ -712,7 +712,7 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	}
 	p, ok := h.profiles()[name]
 	if !ok {
-		return Resolved{}, fmt.Errorf("profile %q: this box host has %s", name, strings.Join(sortedNames(h.profiles()), ", "))
+		return Resolved{}, fmt.Errorf("profile %q: the box host config has %s", name, strings.Join(sortedNames(h.profiles()), ", "))
 	}
 	us := h.units()
 	s := h.filled(p.Workspace, us[p.Workspace])
@@ -832,7 +832,7 @@ func covers(p, h string) bool {
 	return ok && strings.HasSuffix(h, "."+d)
 }
 
-// The checks the box host's config and a session's settings share.
+// The checks the box host config and a session's settings share.
 var (
 	imageRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]*$`)
 	nameRef  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)

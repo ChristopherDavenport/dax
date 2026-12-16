@@ -242,7 +242,7 @@ func parseMemory(s string) (int64, error) {
 // prepare is what a session's place is made or found over, before any place is
 // swept, found or made: o planned, the workspace unit's image made ready (its
 // progress said through say), the location checked against the home directory
-// and the mounts, and the place maker over it. Open and NewServer both run it.
+// and the mounts, and the place maker over it. NewServer runs it.
 func prepare(ctx context.Context, o Options, say func(string)) (*checkout.DockerMaker, agentworkspace.MakeRequest, error) {
 	opts, req, err := Plan(o)
 	if err != nil {

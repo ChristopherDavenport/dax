@@ -154,7 +154,7 @@ func TestHostConfigResolve(t *testing.T) {
 		{name: "a unit no one has", r: Request{MCP: []string{"jira"}}, err: `not one of profile go's MCP units (rag, gh)`},
 		{name: "a profile by name", r: Request{Profile: "open"}, want: open},
 		{name: "a unit's own runtime", r: Request{Profile: "vm"}, want: vm},
-		{name: "no such profile", r: Request{Profile: "big"}, err: `profile "big": this box host has go, open, vm`},
+		{name: "no such profile", r: Request{Profile: "big"}, err: `profile "big": the box host config has go, open, vm`},
 		{name: "smaller limits", r: Request{Profile: "open", Tighten: Tighten{Memory: "512m", CPUs: 1, Pids: 64}}, want: small},
 		{name: "more memory", r: Request{Tighten: Tighten{Memory: "8g"}}, err: "tighten.memory 8g is more than profile go's 4g"},
 		{name: "more cpus", r: Request{Tighten: Tighten{CPUs: 3}}, err: "tighten.cpus"},

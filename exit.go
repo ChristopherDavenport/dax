@@ -60,18 +60,6 @@ type runEnded struct {
 
 func (e *runEnded) Error() string { return "the run ended " + e.reason }
 
-// statusError is a failure whose exit status is not 1: its message is
-// printed as any error's, and Main exits with status. dax execute refuses
-// a place statement it cannot serve with 2, which a box host reads as a
-// refused start, not a crash.
-type statusError struct {
-	status int
-	err    error
-}
-
-func (e *statusError) Error() string { return e.err.Error() }
-func (e *statusError) Unwrap() error { return e.err }
-
 // endReason is how -p names a run's end: agentturn's reason, but
 // refused for a run the provider's content filter stopped and cut for
 // one whose answer its output limit cut, which agentturn ends stopped.

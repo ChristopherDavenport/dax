@@ -188,12 +188,12 @@ func newUnits(ctx context.Context, o Options, resolved []boxconfig.Settings, sid
 	return u, nil
 }
 
-// resolver resolves a unit's secret reference as the box host does, in the
-// environment a box host was started with: this process's without its
-// credentials, but those o.PassEnv names, and without o.Never's whatever
-// names them. A command runs in the home directory, or in / when that is
-// unknown, with that environment less what leads into the project
-// (commandEnviron): neither is where a box may have written.
+// resolver resolves a unit's secret reference on this machine, in this
+// process's environment without its credentials, but those o.PassEnv names,
+// and without o.Never's whatever names them. A command runs in the home
+// directory, or in / when that is unknown, with that environment less what
+// leads into the project (commandEnviron): neither is where a box may have
+// written.
 func resolver(o Options) func(context.Context, string) (string, error) {
 	base := o.Environ
 	if base == nil {

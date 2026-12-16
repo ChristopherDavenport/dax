@@ -122,11 +122,6 @@ func Main(ctx context.Context, args []string, opts ...Option) int {
 		if errors.As(err, &said) {
 			return said.status
 		}
-		var st *statusError
-		if errors.As(err, &st) {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", p.name, st.err)
-			return st.status
-		}
 		// The program has ended, so no /compact is offered.
 		if s, ok := render.Explain(err, false); ok {
 			// The provider's raw JSON is the record's, not the user's.

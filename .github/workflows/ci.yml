@@ -127,8 +127,7 @@ jobs:
   # model is given, and its container gone after.
   #
   # Not covered: the runsc runtime, which is the default, and kata, so what
-  # box.confine claims is tested offline; units with files, which the box host
-  # runs; rw mode and persistent places.
+  # box.confine claims is tested offline; rw mode and persistent places.
   box:
     name: Box place (docker)
     runs-on: ubuntu-latest
