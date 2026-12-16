@@ -73,9 +73,9 @@ type offeredList struct {
 type workspaceServers struct {
 	from, by string
 	servers  []MCPServer
-	// hash identifies the list as the workspace gave it (offeredHash),
-	// which trust goes by.
-	hash string
+	// hash identifies the list as the workspace gave it (offeredHash), and
+	// address where dax reached the workspace, which trust goes by.
+	hash, address string
 }
 
 // offeringsOf are the servers a session in ws is offered, in the order their
@@ -89,7 +89,7 @@ func offeringsOf(ctx context.Context, o Options, ws workspace.Workspace) ([]work
 		if err != nil {
 			return nil, nil, err
 		}
-		lists = append(lists, workspaceServers{by: "the workspace", servers: list, hash: offeredHash(sp, list)})
+		lists = append(lists, workspaceServers{by: "the workspace", servers: list, hash: offeredHash(sp, list), address: o.sessionAddress(ws)})
 	}
 	// The servers workspaces', beside them.
 	named, err := serversWorkspaces(o)
@@ -121,7 +121,7 @@ func offeringsOf(ctx context.Context, o Options, ws workspace.Workspace) ([]work
 			rec.Servers = append(rec.Servers, m.declared)
 		}
 		beside = append(beside, rec)
-		lists = append(lists, workspaceServers{from: b.name, by: this, servers: list, hash: offeredHash(sp, list)})
+		lists = append(lists, workspaceServers{from: b.name, by: this, servers: list, hash: offeredHash(sp, list), address: workspaceAddress(d)})
 	}
 	return lists, beside, nil
 }

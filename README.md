@@ -1574,8 +1574,12 @@ starts, the session opens without it, and one line names the servers,
 where they run and `--trust-mcp`. An unattended `-p` run drops them the
 same way. `dax --trust-mcp` starts them and records the trust in
 `~/.dax/mcp-trust.json`, beside the projects' own, for this project (its
-workspace and machine) and that workspace, by the name of the servers
-workspace for one of those. It goes by the digest of the declaration,
+workspace and machine), the offering workspace (a servers workspace by
+its name) and the address dax reached it at: the executor's command or
+URL, the ssh URL, a served workspace's URL, a hub workspace's name or a
+servers workspace's URL, kept as a hash. What the far side says of
+itself could be said at another address, so the same list there is
+untrusted. It goes by the digest of the declaration,
 commands included, where the workspace gives one (an executor, a
 directory over ssh), and otherwise by what it lists: names, descriptions
 and whether they have secrets. A list that changes is untrusted again.
@@ -1661,8 +1665,8 @@ project's config and `AGENTS.md` are not the session's.
 - **Trust.** Like the servers the session's own workspace offers, its
   list needs `--trust-mcp` once ([Trusting offered
   servers](#trusting-offered-servers)). The trust is kept for the
-  session's own project under the servers workspace's name, so pointing
-  that name at another address that lists the same servers keeps it.
+  session's own project under the servers workspace's name and address,
+  so pointing that name at another address needs `--trust-mcp` again.
 - **The record.** The session's header records it as
   `dax:servers_workspace`, by its identity (a URL as `workspace`'s is
   normalised, a hub's workspace by its name) and the servers it

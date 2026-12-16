@@ -35,7 +35,7 @@ func TestOfferedListsNeedTrust(t *testing.T) {
 		if from != "" {
 			by = "the servers workspace " + from
 		}
-		return workspaceServers{from: from, by: by, hash: hash, servers: servers(names...)}
+		return workspaceServers{from: from, by: by, hash: hash, address: "at-" + from, servers: servers(names...)}
 	}
 	// connected are the servers trust leaves of lists, from/name.
 	connected := func(o Options, d workspace.Descriptor, lists ...workspaceServers) string {
@@ -50,6 +50,10 @@ func TestOfferedListsNeedTrust(t *testing.T) {
 	trust := Options{MCPTrustFile: file, TrustMCP: true}
 	plain := Options{MCPTrustFile: file}
 	own, a, b := list("", "h1", "x", "w"), list("a", "h2", "y"), list("b", "h3", "z")
+	at := func(l workspaceServers, address string) workspaceServers {
+		l.address = address
+		return l
+	}
 
 	if got := connected(plain, project, own, a, b); got != "" {
 		t.Errorf("untrusted: %q connected", got)
@@ -112,6 +116,8 @@ func TestOfferedListsNeedTrust(t *testing.T) {
 		{"another machine", workspace.Descriptor{Kind: project.Kind, Ref: project.Ref, Host: "other", Root: project.Root}, []workspaceServers{own, a}, ""},
 		{"another directory", workspace.Descriptor{Kind: project.Kind, Ref: project.Ref, Host: project.Host, Root: "/srv/other"}, []workspaceServers{own, a}, ""},
 		{"another workspace's", project, []workspaceServers{list("c", "h2", "y")}, ""},
+		{"another address", project, []workspaceServers{at(own, "elsewhere"), at(a, "elsewhere")}, ""},
+		{"no address", project, []workspaceServers{at(own, ""), a}, "a/y"},
 		{"the session's list as a servers workspace's", project, []workspaceServers{list("", "h2", "y")}, ""},
 	} {
 		if got := connected(plain, c.d, c.lists...); got != c.want {
@@ -352,4 +358,72 @@ func TestWhichExecutorIsABoxHost(t *testing.T) {
 		}
 		ex.Close()
 	}
+}
+
+// A list trusted at one address is untrusted at another, though the
+// descriptor and the list are the same: what a far side says of itself, any
+// other could say too. Where dax has no address, nothing is kept.
+func TestTrustIsForTheAddressDaxUsed(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	var warned syncBuffer
+	defer CaptureWarnings(&warned)()
+	// open is a session under o, and whether it holds p's ping.
+	open := func(t *testing.T, o Options, trust bool) bool {
+		t.Helper()
+		o.TrustMCP = trust
+		s, err := New(t.Context(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		return slices.Contains(toolNames(s), "mcp__p__ping")
+	}
+	t.Run("a servers workspace", func(t *testing.T) {
+		offering := offeringOf(t, t.TempDir(), serversFile(t))
+		one, other := serveWS(t, offering, remote.ScopeServers), serveWS(t, offering, remote.ScopeServers)
+		o := options(t, &scripted{})
+		for i, step := range []struct {
+			ws           remote.Workspace
+			trust, tools bool
+		}{
+			{one, true, true},
+			{one, false, true},
+			{other, false, false},
+			{one, false, true},
+		} {
+			o.ServersWorkspace = step.ws
+			if got := open(t, o, step.trust); got != step.tools {
+				t.Errorf("step %d, at %s: tools %v, want %v", i, step.ws.Descriptor().Ref, got, step.tools)
+			}
+		}
+	})
+	t.Run("an executor", func(t *testing.T) {
+		box := newRemoteBoxOffering(t, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"},
+			Command: workspace.Command{Args: []string{os.Args[0]}, Env: []string{"DAX_TEST_MCP_SERVER=1"}}}})
+		o := remoteOptions(t, &scripted{}, nil)
+		for i, step := range []struct {
+			command      string // "" for a transport with no address
+			trust, tools bool
+		}{
+			{"one", true, true},
+			{"one", false, true},
+			{"other", false, false},
+			{"one", false, true},
+			{"", true, true},
+			{"", false, false},
+		} {
+			ex, _ := box.dial(t)
+			if step.command != "" {
+				ex.addr = executorCommandID([]string{step.command})
+			}
+			o.Executor = ex
+			if got := open(t, o, step.trust); got != step.tools {
+				t.Errorf("step %d, the command %q: tools %v, want %v; said %q", i, step.command, got, step.tools, warned.String())
+			}
+		}
+		kept, err := readTrust(o.MCPTrustFile)
+		if err != nil || len(kept.Offered) != 1 || kept.Offered[0].Address != executorCommandID([]string{"one"}) {
+			t.Errorf("the trust file: %+v, %v", kept, err)
+		}
+	})
 }

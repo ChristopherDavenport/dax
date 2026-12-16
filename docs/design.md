@@ -745,8 +745,10 @@ What is not equal yet, and why:
   is connected only once the user has trusted it (`agent/offeredtrust.go`):
   the far side chose it, and over ssh it is a file the model's own bash can
   write. The trust is kept in `mcp-trust.json`'s `offered`, by the
-  project's workspace and machine, the offering one's name and the
-  declaration's digest, or the listing's hash where there is none; a box's
+  project's workspace and machine, the offering one's name, the hash of
+  the address dax reached it at (the descriptor is the far side's own
+  word) and the declaration's digest, or the listing's hash where there is
+  none; a box's
   units, which the user's box config names, need none, and a box is what
   this program served or launched, never what an executor says of itself.
   A server placed on

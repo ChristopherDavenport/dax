@@ -4,8 +4,10 @@ package agent
 // side chose the list: a served or tunnelled workspace's --servers, an
 // executor's, or the file a directory over ssh declares them in, which the
 // model's own bash can write. So a list is connected only once the user
-// has trusted it, for this project and from that workspace. A box's units
-// are not such a list: they are in the user's own config.
+// has trusted it, for this project, from that workspace and at the address
+// dax reached it at: what the far side says of itself, its descriptor, any
+// other address could say too. A box's units are not such a list: they are
+// in the user's own config.
 
 import (
 	"crypto/sha256"
@@ -23,11 +25,37 @@ import (
 // trustedOffered is one offered list the user trusted: the project it was
 // trusted for, by its workspace and the machine it is on, the workspace
 // that offered it (From, "" for the project's own, else a servers
-// workspace's name), and the list's hash (offeredHash).
+// workspace's name), the hash of the address dax reached that workspace at
+// (addressOf, workspaceAddress; hashed, since a command line may hold what
+// is private), and the list's hash (offeredHash). An entry with no
+// address, or another, trusts nothing.
 type trustedOffered struct {
 	Workspace recordedWorkspace `json:"workspace"`
 	From      string            `json:"from"`
+	Address   string            `json:"address_sha256,omitempty"`
 	Servers   string            `json:"servers_sha256"`
+}
+
+// sessionAddress identifies the address dax reached the session's workspace
+// ws at: an executor's command, URL or ssh target, as the header marks it,
+// which is "" for one reached over a transport the program made
+// (ConnectExecutor); else ws's own (workspaceAddress).
+func (o Options) sessionAddress(ws workspace.Workspace) string {
+	if o.Executor != nil {
+		return o.Executor.addr
+	}
+	return workspaceAddress(ws.Descriptor())
+}
+
+// workspaceAddress identifies the address of a workspace that is no
+// executor's by the kind and ref of its descriptor d: a served or
+// tunnelled workspace's client writes them from the URL or the hub name it
+// was given, not from what the far side says.
+func workspaceAddress(d workspace.Descriptor) string {
+	return addressID(struct {
+		Kind string `json:"kind"`
+		Ref  string `json:"ref"`
+	}{d.Kind, d.Ref})
 }
 
 // digester is a workspace that says the digest of the declaration of the
@@ -108,12 +136,12 @@ func admitOffered(o Options, d workspace.Descriptor, lists []workspaceServers) (
 				others = append(others, m)
 			}
 		}
-		entry := trustedOffered{Workspace: key, From: l.from, Servers: l.hash}
+		entry := trustedOffered{Workspace: key, From: l.from, Address: l.address, Servers: l.hash}
 		switch {
 		case len(others) == 0:
 		case o.TrustMCP && !o.offeredSpent:
 			a.now = append(a.now, entry)
-		case slices.Contains(o.offeredTrust, entry) || slices.Contains(kept.Offered, entry):
+		case slices.Contains(o.offeredTrust, entry), entry.Address != "" && slices.Contains(kept.Offered, entry):
 		default:
 			out := l
 			out.servers = others
@@ -144,8 +172,13 @@ func trustOffered(o Options, d workspace.Descriptor, lists []workspaceServers) o
 }
 
 // recordOffered keeps each of entries in file as the list trusted for its
-// project and workspace, in place of any before.
+// project and workspace, in place of any before. One with no address would
+// trust nothing, and is not kept.
 func recordOffered(file string, entries []trustedOffered) error {
+	entries = slices.DeleteFunc(slices.Clone(entries), func(e trustedOffered) bool { return e.Address == "" })
+	if len(entries) == 0 {
+		return nil
+	}
 	return updateTrust(file, func(t *mcpTrustFile) {
 		for _, e := range entries {
 			t.Offered = slices.DeleteFunc(t.Offered, func(o trustedOffered) bool { return o.Workspace == e.Workspace && o.From == e.From })

@@ -455,6 +455,13 @@ func TestTheServersARemoteDeclaresNeedTrust(t *testing.T) {
 	if got, want := kept.Offered[0].Workspace, (recordedWorkspace{Kind: workspace.KindLocal, Ref: "ssh://box", Host: "box", Root: dir}); got != want {
 		t.Errorf("trusted for %+v, want %+v", got, want)
 	}
+	target, err := connect.ParseSSH("ssh://box" + dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := kept.Offered[0].Address; got != sshID(target) {
+		t.Errorf("trusted at %q, want the ssh target's %q", got, sshID(target))
+	}
 	if h := kept.Offered[0].Servers; !strings.HasPrefix(h, "decl:sha256:") {
 		t.Errorf("trusted by %q, want the declaration's digest", h)
 	}
