@@ -2128,3 +2128,16 @@ func TestSSHWorkspacePrecedence(t *testing.T) {
 		}
 	}
 }
+
+// The config file the advice for another dax's persistent place has the
+// person write (internal/boxplace): it holds the box's lifetime and mode
+// alone, and with --box it asks for that place.
+func TestTheConfigThatReachesAPersistentPlace(t *testing.T) {
+	for _, mode := range []string{"clone", "rw"} {
+		user := parse(t, `{"box":{"lifetime":"persistent","mode":"`+mode+`"}}`, false)
+		bs, err := BoxOf(user, Flags{Box: ptr(true)})
+		if err != nil || bs.Lifetime != BoxLifetimePersistent || bs.Mode != mode || bs.Host != BoxLocal {
+			t.Errorf("mode %s: %+v, %v", mode, bs, err)
+		}
+	}
+}

@@ -136,13 +136,13 @@ func (foundMaker) Persistent(context.Context, string) (agentworkspace.Made, bool
 // The advice for a persistent place another dax made is something the user
 // can do: copy that dax out of the container and run it.
 func TestTheAdviceForAnotherDaxsPlace(t *testing.T) {
-	const older = "box: the persistent place place-1 was made by an older dax, whose tools are not this one's. To keep its work, copy that dax out with `docker cp c1:/usr/local/bin/workspace-offer <file>`, run `<file> --box` in this directory with box.lifetime \"persistent\" in your config, and /return or /abandon the place there. Nothing in the place was changed."
-	if got := anotherDax("dax", "place-1", "c1", "", nil).Error(); got != older {
+	const older = "box: the persistent place place-1 was made by an older dax, whose tools are not this one's. To keep its work, copy that dax out with `docker cp c1:/usr/local/bin/workspace-offer <file>`, write a config file holding only {\"box\":{\"lifetime\":\"persistent\",\"mode\":\"rw\"}}, run `<file> --config <that file> --box` in this directory, then /return or /abandon the place there. Nothing in the place was changed."
+	if got := anotherDax("dax", "place-1", "c1", "", agentworkspace.ModeRW, nil).Error(); got != older {
 		t.Errorf("an older dax:\n%s\nwant\n%s", got, older)
 	}
 	cause := errors.New("make place: the place's offering's tool \"read\" is not the one this server relays")
-	got := anotherDax("dax", "place-1", "", "v0.0.80", cause)
-	for _, want := range []string{"made by dax v0.0.80, whose", "docker cp <the place's container>:", "was changed. The cause: make place: "} {
+	got := anotherDax("dax", "place-1", "", "v0.0.80", "", cause)
+	for _, want := range []string{"made by dax v0.0.80, whose", "docker cp <the place's container>:", `"mode":"clone"}}`, "was changed. The cause: make place: "} {
 		if !strings.Contains(got.Error(), want) {
 			t.Errorf("%q does not say %q", got, want)
 		}
@@ -175,7 +175,8 @@ func TestAPersistentPlaceOfAnotherDax(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var ran []string
 			var learned FoundPlace
-			o := Options{Found: &learned, Run: func(_ context.Context, argv []string) ([]byte, error) {
+			var said []string
+			o := Options{Found: &learned, Say: func(line string) { said = append(said, line) }, Run: func(_ context.Context, argv []string) ([]byte, error) {
 				ran = argv
 				return []byte(tc.out), tc.err
 			}}
@@ -185,7 +186,7 @@ func TestAPersistentPlaceOfAnotherDax(t *testing.T) {
 				t.Errorf("asked %q, want %q", ran, want)
 			}
 			if tc.refused {
-				want := anotherDax("dax", "place-1", "c1", "", nil).Error()
+				want := anotherDax("dax", "place-1", "c1", "", "", nil).Error()
 				if found || made.ID != "" || err == nil || err.Error() != want {
 					t.Errorf("Persistent = %+v, %v, %v; want %q", made, found, err, want)
 				}
@@ -194,11 +195,19 @@ func TestAPersistentPlaceOfAnotherDax(t *testing.T) {
 			if err != nil || !found || made.ID != "place-1" {
 				t.Errorf("Persistent = %+v, %v, %v; want the place", made, found, err)
 			}
+			// Another version is said once, and only that.
+			var line []string
+			if tc.by != "" {
+				line = []string{"box: the persistent place place-1 was made by " + tc.by + " and runs its tools and their safety checks, not this dax's: return or abandon it (/return or /abandon) and make a new one to get these"}
+			}
+			if !slices.Equal(said, line) {
+				t.Errorf("said %q, want %q", said, line)
+			}
 			explained := learned.Explain(failed)
 			switch {
 			case tc.by == "" && explained != failed:
 				t.Errorf("Explain = %v, want the error as it was", explained)
-			case tc.by != "" && explained.Error() != anotherDax("dax", "place-1", "c1", strings.TrimPrefix(tc.by, "dax "), failed).Error():
+			case tc.by != "" && explained.Error() != anotherDax("dax", "place-1", "c1", strings.TrimPrefix(tc.by, "dax "), "", failed).Error():
 				t.Errorf("Explain = %v, want it made by %s", explained, tc.by)
 			}
 		})

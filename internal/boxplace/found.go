@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 )
 
 // FoundPlace is what was learned of the persistent place a make took rather
@@ -19,15 +21,16 @@ import (
 type FoundPlace struct {
 	mu                            sync.Mutex
 	name, id, instance, otherThan string // otherThan is the other version
+	mode                          agentworkspace.MakeMode
 }
 
-func (f *FoundPlace) set(name, id, instance, version string) {
+func (f *FoundPlace) set(name, id, instance, version string, mode agentworkspace.MakeMode) {
 	if f == nil {
 		return
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.name, f.id, f.instance, f.otherThan = name, id, instance, version
+	f.name, f.id, f.instance, f.otherThan, f.mode = name, id, instance, version, mode
 }
 
 // Explain is err, the failure of a session's make. When the make took a
@@ -44,16 +47,19 @@ func (f *FoundPlace) Explain(err error) error {
 	if f.otherThan == "" {
 		return err
 	}
-	return anotherDax(f.name, f.id, f.instance, f.otherThan, err)
+	return anotherDax(f.name, f.id, f.instance, f.otherThan, f.mode, err)
 }
 
 // anotherDax is the error of the persistent place id, whose program is
 // another name (this program's) than this one: its version, "" for one too
-// old to say, its container instance, and cause, nil for none. It says how
-// to reach the place with the program that made it, which is often gone from
-// this machine but is in the container. A session over a persistent place is
-// `--box` with box.lifetime persistent: there is no flag for the lifetime.
-func anotherDax(name, id, instance, version string, cause error) error {
+// old to say, its container instance, the mode this session asked for, and
+// cause, nil for none. It says how to reach the place with the program that
+// made it, which is often gone from this machine but is in the container.
+// That program reads the config strictly and refuses a field it does not
+// know, so it is given a file of its own with --config, and there is no flag
+// for a persistent lifetime, so the file names it: box.lifetime and box.mode
+// are all it holds.
+func anotherDax(name, id, instance, version string, mode agentworkspace.MakeMode, cause error) error {
 	by := "an older " + name
 	if version != "" {
 		by = name + " " + version
@@ -61,8 +67,11 @@ func anotherDax(name, id, instance, version string, cause error) error {
 	if instance == "" {
 		instance = "<the place's container>"
 	}
-	advice := fmt.Sprintf("box: the persistent place %s was made by %s, whose tools are not this one's. To keep its work, copy that %s out with `docker cp %s:%s <file>`, run `<file> --box` in this directory with box.lifetime \"persistent\" in your config, and /return or /abandon the place there. Nothing in the place was changed.",
-		id, by, name, instance, OfferPath)
+	if mode == "" {
+		mode = agentworkspace.ModeClone
+	}
+	advice := fmt.Sprintf("box: the persistent place %s was made by %s, whose tools are not this one's. To keep its work, copy that %s out with `docker cp %s:%s <file>`, write a config file holding only {\"box\":{\"lifetime\":\"persistent\",\"mode\":%q}}, run `<file> --config <that file> --box` in this directory, then /return or /abandon the place there. Nothing in the place was changed.",
+		id, by, name, instance, OfferPath, mode)
 	if cause == nil {
 		return fmt.Errorf("%s", advice)
 	}

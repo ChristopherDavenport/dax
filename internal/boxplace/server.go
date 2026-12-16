@@ -62,7 +62,7 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 			if err != nil || !found {
 				return made, found, err
 			}
-			o.Found.set("", "", "", "")
+			o.Found.set("", "", "", "", "")
 			if err := checkOffering(ctx, m, o, s, made); err != nil {
 				return agentworkspace.Made{}, false, err
 			}
@@ -83,9 +83,12 @@ const probeTimeout = 30 * time.Second
 // version. A place keeps the binary of the dax that made it mounted, so after
 // an upgrade a persistent place may still hold one with no workspace-mcp
 // command, which is refused, saying how to end it. One that has the command
-// and names another version than s's is taken, and noted in o.Found: most
-// upgrades change no tool, and a make that then fails is explained by it.
-// Any other failure is left to the offering's start, which reports it.
+// and names another version than s's is taken, since most upgrades change no
+// tool: the person is told one line, that it runs that version's tools and
+// safety checks, and it is noted in o.Found, by which a make that then fails
+// is explained. Two builds from working trees both say 0.1.0-dev, so neither
+// appears between them. Any other failure is left to the offering's start,
+// which reports it.
 func checkOffering(ctx context.Context, m serverMaker, o Options, s ServerSettings, made agentworkspace.Made) error {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -100,7 +103,7 @@ func checkOffering(ctx context.Context, m serverMaker, o Options, s ServerSettin
 	out, err := run(ctx, argv)
 	if err != nil {
 		if strings.Contains(string(out), fmt.Sprintf("unknown command %q", Word)) {
-			return anotherDax(s.Name, made.ID, made.Descriptor.Instance, "", nil)
+			return anotherDax(s.Name, made.ID, made.Descriptor.Instance, "", o.Mode, nil)
 		}
 		return nil
 	}
@@ -108,7 +111,8 @@ func checkOffering(ctx context.Context, m serverMaker, o Options, s ServerSettin
 		if !versionWord.MatchString(v) {
 			v = "of another version"
 		}
-		o.Found.set(s.Name, made.ID, made.Descriptor.Instance, v)
+		sayOf(o)(fmt.Sprintf("box: the persistent place %s was made by %s %s and runs its tools and their safety checks, not this %s's: return or abandon it (/return or /abandon) and make a new one to get these", made.ID, s.Name, v, s.Name))
+		o.Found.set(s.Name, made.ID, made.Descriptor.Instance, v, o.Mode)
 	}
 	return nil
 }
