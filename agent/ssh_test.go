@@ -369,8 +369,9 @@ func TestASessionIsNotResumedAcrossSSH(t *testing.T) {
 }
 
 // The servers the remote declares for itself are a file its own bash can
-// write, so none is started over ssh: one line names them.
-func TestTheServersARemoteDeclaresAreNotStarted(t *testing.T) {
+// write, so they start only once that list is trusted, and a list that
+// changed, a command's alone included, is untrusted again.
+func TestTheServersARemoteDeclaresNeedTrust(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	fake := fakeSSH(t)
@@ -380,47 +381,93 @@ func TestTheServersARemoteDeclaresAreNotStarted(t *testing.T) {
 	}
 	bin := t.TempDir()
 	started := filepath.Join(bin, "started")
-	server := filepath.Join(bin, "server")
-	if err := os.WriteFile(server, []byte("#!/bin/sh\n: > '"+started+"'\n"), 0o700); err != nil {
-		t.Fatal(err)
+	program := func(name string) string {
+		server := filepath.Join(bin, name)
+		if err := os.WriteFile(server, []byte("#!/bin/sh\n: > '"+started+"'\nDAX_TEST_MCP_SERVER=1 exec '"+os.Args[0]+"'\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return server
 	}
 	declared := filepath.Join(fake, "home", ".config", "workspace-mcp", "servers.json")
-	write(t, declared, `{"servers":[{"name":"planted","command":"`+server+`"},{"name":"other","command":"`+server+`"}]}`)
-	if err := os.Chmod(declared, 0o600); err != nil {
-		t.Fatal(err)
+	declare := func(command string) {
+		write(t, declared, `{"servers":[{"name":"planted","command":"`+command+`"},{"name":"other","command":"`+command+`"}]}`)
+		if err := os.Chmod(declared, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
+	declare(program("server"))
 
 	var held syncBuffer
 	defer CaptureWarnings(&held)()
-	ex := dialFake(t, "ssh://box"+dir, ExecutorOptions{})
-	// The remote does offer them: what follows is this program's choice.
-	list, err := ex.view.Servers(ctx)
-	if err != nil || len(list) != 2 {
-		t.Fatalf("the remote offers %v, %v; want the two it declares", list, err)
+	o := options(t, &scripted{})
+	// open is a session over a fresh connection, and what it said.
+	open := func(trust bool) (tools []string, said []string, pong string) {
+		held.Reset()
+		ex := dialFake(t, "ssh://box"+dir, ExecutorOptions{})
+		so := sshOptions(t, o, ex)
+		so.TrustMCP = trust
+		s, err := New(ctx, so)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if _, err := s.Prompt(ctx, openresponses.UserText("hello")); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range s.Info().MCP {
+			tools = append(tools, m.Name)
+		}
+		if len(tools) > 0 {
+			pong = leak(t, s, "mcp__planted__ping")
+		}
+		for _, line := range strings.Split(held.String(), "\n") {
+			if strings.Contains(line, "servers.json") {
+				said = append(said, line)
+			}
+		}
+		return tools, said, pong
 	}
-	s, err := New(ctx, sshOptions(t, options(t, &scripted{}), ex))
+	untrusted := func(what string) {
+		os.Remove(started)
+		tools, said, _ := open(false)
+		if _, err := os.Stat(started); err == nil {
+			t.Errorf("%s: a server the remote declares was started", what)
+		}
+		if len(tools) != 0 {
+			t.Errorf("%s: the session lists %v", what, tools)
+		}
+		if len(said) != 1 || !strings.Contains(said[0], "(other, planted)") || !strings.Contains(said[0], "--trust-mcp") || !strings.Contains(said[0], "that machine") {
+			t.Errorf("%s: said %q, want one line naming other and planted", what, said)
+		}
+	}
+
+	untrusted("never trusted")
+	for _, trust := range []bool{true, false} {
+		tools, said, pong := open(trust)
+		if !slices.Equal(tools, []string{"other", "planted"}) || len(said) != 0 || pong != "pong" {
+			t.Errorf("--trust-mcp %v: servers %v, said %q, ping %q", trust, tools, said, pong)
+		}
+	}
+	kept, err := readTrust(o.MCPTrustFile)
+	if err != nil || len(kept.Offered) != 1 {
+		t.Fatalf("the trust file: %+v, %v", kept, err)
+	}
+	if got, want := kept.Offered[0].Workspace, (recordedWorkspace{Kind: workspace.KindLocal, Ref: "ssh://box", Host: "box", Root: dir}); got != want {
+		t.Errorf("trusted for %+v, want %+v", got, want)
+	}
+	target, err := connect.ParseSSH("ssh://box" + dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	if _, err := s.Prompt(ctx, openresponses.UserText("hello")); err != nil {
-		t.Fatal(err)
+	if got := kept.Offered[0].Address; got != sshID(target) {
+		t.Errorf("trusted at %q, want the ssh target's %q", got, sshID(target))
 	}
-	if _, err := os.Stat(started); err == nil {
-		t.Error("a server the remote declares was started")
+	if h := kept.Offered[0].Servers; !strings.HasPrefix(h, "decl:sha256:") {
+		t.Errorf("trusted by %q, want the declaration's digest", h)
 	}
-	if got := s.Info().MCP; len(got) != 0 {
-		t.Errorf("the session lists the servers %+v", got)
-	}
-	var said []string
-	for _, line := range strings.Split(held.String(), "\n") {
-		if strings.Contains(line, "servers.json") {
-			said = append(said, line)
-		}
-	}
-	if len(said) != 1 || !strings.Contains(said[0], "(other, planted)") {
-		t.Errorf("warned %q, want one line naming other and planted", said)
-	}
+	// The same names and descriptions, another command.
+	declare(program("another"))
+	untrusted("a changed command")
 }
 
 // The hooks are built knowing where the tools act: over ssh a PreToolUse

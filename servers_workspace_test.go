@@ -55,21 +55,50 @@ func TestAServersWorkspaceOnTheCommandLine(t *testing.T) {
 			t.Errorf("dax workspace's lines lack %q:\n%s", want, out)
 		}
 	}
-	t.Setenv(config.ServersWorkspaceTokenEnv, s.token(t))
 	p := program{name: "dax", version: "test"}
-	err = run(context.Background(), []string{"--servers-workspace", s.url, "--sessions", root, "-p", "hi"}, p)
-	if err == nil || strings.Contains(err.Error(), "servers workspace") {
-		t.Fatalf("run: %v; want the model's failure alone", err)
+	// session is one unattended run over the servers workspace, and what it
+	// warned of.
+	session := func(args ...string) string {
+		t.Helper()
+		var warned syncBuffer
+		defer agent.CaptureWarnings(&warned)()
+		t.Setenv(config.ServersWorkspaceTokenEnv, s.token(t))
+		err := run(context.Background(), append(args, "--servers-workspace", s.url, "--sessions", root, "-p", "hi"), p)
+		if err == nil || strings.Contains(err.Error(), "servers workspace") {
+			t.Fatalf("run: %v; want the model's failure alone", err)
+		}
+		if v := os.Getenv(config.ServersWorkspaceTokenEnv); v != "" {
+			t.Errorf("$%s is still %q", config.ServersWorkspaceTokenEnv, v)
+		}
+		return warned.String()
 	}
-	if v := os.Getenv(config.ServersWorkspaceTokenEnv); v != "" {
-		t.Errorf("$%s is still %q", config.ServersWorkspaceTokenEnv, v)
+	// An unattended run starts none of a list it has not been told to
+	// trust, says so, and keeps nothing; --trust-mcp keeps the trust, for
+	// the runs after it.
+	trustFile := filepath.Join(h, ".dax", "mcp-trust.json")
+	left := "not starting the MCP servers the servers workspace remote " + config.WorkspaceRef(s.url)
+	if said := session(); !strings.Contains(said, left) || !strings.Contains(said, "offers (p)") || !strings.Contains(said, "--trust-mcp") {
+		t.Errorf("-p untrusted said %q", said)
+	}
+	if _, err := os.Stat(trustFile); err == nil {
+		t.Error("-p without --trust-mcp wrote a trust file")
+	}
+	for _, args := range [][]string{{"--trust-mcp"}, nil} {
+		if said := session(args...); strings.Contains(said, "not starting") {
+			t.Errorf("-p %v said %q", args, said)
+		}
+	}
+	if b, err := os.ReadFile(trustFile); err != nil || !strings.Contains(string(b), `"from": "servers"`) {
+		t.Errorf("the trust file: %s, %v", b, err)
 	}
 	var listed bytes.Buffer
 	if err := runList(context.Background(), &listed, root, here, "", config.Flags{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.TrimSpace(listed.String()); strings.Count(got, "\n") != 0 || !strings.HasSuffix(got, "  servers remote "+config.WorkspaceRef(s.url)) {
-		t.Errorf("dax sessions list: %q, want this directory's session, naming the servers workspace", got)
+	for _, got := range strings.Split(strings.TrimSpace(listed.String()), "\n") {
+		if !strings.HasSuffix(got, "  servers remote "+config.WorkspaceRef(s.url)) {
+			t.Errorf("dax sessions list: %q, want this directory's sessions, naming the servers workspace", got)
+		}
 	}
 
 	// A grant with exec and write is refused, whatever it offers.
@@ -247,7 +276,7 @@ func TestADialedServersWorkspaceThatHangsDoesNotHoldTheClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sw.Close()
-	sess, err := agent.New(t.Context(), agent.Options{Streamer: &echo.Adapter{}, Model: "echo", Dir: t.TempDir(), Root: filepath.Join(t.TempDir(), "sessions"), UserDir: t.TempDir(), ServersWorkspace: sw})
+	sess, err := agent.New(t.Context(), agent.Options{Streamer: &echo.Adapter{}, Model: "echo", Dir: t.TempDir(), Root: filepath.Join(t.TempDir(), "sessions"), UserDir: t.TempDir(), ServersWorkspace: sw, TrustMCP: true, NoMCPTrustFile: true})
 	if err != nil {
 		t.Fatal(err)
 	}

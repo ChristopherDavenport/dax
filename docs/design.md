@@ -726,17 +726,49 @@ What is not equal yet, and why:
   environment; in a workspace that cannot start a process, it runs on
   this machine, with this machine's environment scrubbed. An executor's
   view is a Starter, so with `--executor` this machine runs none of
-  these. Over `--workspace ssh://` the servers the remote declares of
-  its own are not started yet, and one line names them. The servers the
+  these. The servers the
   workspace offers of its own
-  (`workspace.ServerProvider`: a box host's units) are connected beside
-  them, by name (`mcpworkspace.ServerTransport`), and so are those a
+  (`workspace.ServerProvider`: a box host's units) are beside
+  them, started by name (`mcpworkspace.ServerTransport`), and so are those a
   servers workspace offers (`Options.ServersWorkspace`,
   `servers_workspace`): a second workspace, granted servers alone
   (the scopes its `remote` client reports are exactly `servers`),
   beside the one the tools act in, which nothing else uses; or several,
   by name (`Options.ServersWorkspaces`, `servers_workspaces`), each so
-  held, sharing no server name, workspace, token or hub port. A server placed on
+  held, sharing no workspace, token or hub port. An offered server has two
+  names: the one its workspace declares, which starts it, and its final
+  one, which its tools, the rules and the record go by
+  (`agent/offerednames.go`). A configured server keeps its name; an offered
+  one whose name is taken is renamed `<name>-<label>` (`ws` for the
+  session's workspace, else the servers workspace's name), and the header's
+  `dax:server_names` keeps the map of the offered servers; a resume that
+  decides a name the record does not hold writes it again as a `dax`
+  entry, and the last on the path holds. A session grant whose server name
+  the map shows as another server's is not made again (`movedNames`). Tool names
+  a record holds are held to the same: a created peer is built again under
+  `extension.Restoring`, where `StartTool` refuses a moved name, and an A2A
+  caller's conversation drops the loaded tools its own record shows as
+  another server's (`agent/callermoved.go`). An offered list
+  is connected only once the user has trusted it (`agent/offeredtrust.go`):
+  the far side chose it, and over ssh it is a file the model's own bash can
+  write. The trust is kept in `mcp-trust.json`'s `offered`, by the
+  project's workspace and machine, the offering one's name, the hash of
+  the address dax reached it at (the descriptor is the far side's own
+  word) and the declaration's digest, or the listing's hash where there is
+  none; a box's
+  units, which the user's box config names, need none, and a box is what
+  this program served or launched, never what an executor says of itself.
+  A trusted one is given to the kit as a deferred server
+  (`agent/firstuse.go`, agentkit's `WithDeferredMCP`) when an extension
+  gives the session `tool_search`, and is started at its first use: a load,
+  a resumed or caller's conversation's loaded tools (`StartLoaded`), or
+  `Env.StartTool` for a sub-agent given one of its tools. Every start lists
+  the workspace again and is refused when the server is not listed as it
+  was. What a start tells the session (`OnStart`) waits until the session is
+  open, and nothing a waiting call needs comes of it. A resume says which
+  loaded tools it goes on without, and records them. Without `tool_search`
+  offered servers are connected at open.
+  A server placed on
   the host (`"in": "host"`) or at a `url` is called from this machine
   whatever the workspace, its tools never taken as confined. A `url`'s
   OAuth is dax's (the library is the capability, the app does auth):
@@ -780,7 +812,7 @@ own are built from the same fields a program's are:
 | dax-memory | `ext/memory` | the memory tools and block; the background pass after a run |
 | dax-a2a | `ext/a2a` | `peer_create`, `peer_send`, `peers` over the user's configured peers and created ones; rules that allow the three and ask about `peer` and `peer_model`; the guide to peers; the old per-peer renderers |
 | dax-plan | `ext/plan` | `exit_plan_mode`, plan mode's one ask; its renderer |
-| dax-toolsearch | `ext/toolsearch` | agentkit's `WithToolSearch` over `Env.DeferMCP`: a large MCP server's tools listed by name and loaded with `tool_search`, which its one rule allows |
+| dax-toolsearch | `ext/toolsearch` | agentkit's `WithToolSearch` over `Env.DeferMCP`: a large MCP server's tools listed by name and loaded with `tool_search`, which its one rule allows; with it, offered servers start at their first use |
 
 `dax.Main` builds dax-coding, dax-a2a, dax-plan and dax-toolsearch always (dax-a2a's
 tools are offered with no peer configured, since the main agent may
@@ -1027,8 +1059,8 @@ fails (the session, or the `/mcp add`), saying to update `dax execute`,
 rather than start on this machine. Only control says which servers
 start: the user's config, the flags and `/mcp add`, the project's
 config once the user has trusted its set (`--trust-mcp`), and the
-servers the workspace offers of its own (a box host's units), which the
-session connects to; the executor keeps no list. Their tools are
+servers the workspace offers of its own, trusted in the same way but for
+a box's units, which the session connects to; the executor keeps no list. Their tools are
 the kit's MCP client's, which takes no facts claims, so they are
 decided by name under the user's rules (they ask by default), make no
 facts request of the executor, and are recorded here as on this

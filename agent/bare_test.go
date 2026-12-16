@@ -64,7 +64,7 @@ func TestABareSessionIgnoresTheMCPTrustFile(t *testing.T) {
 	d := workspace.Descriptor{Kind: "local", Root: "/p"}
 	servers := []MCPServer{{Name: "mine", Command: "a"}, {Name: "theirs", Command: "b", Project: true}}
 	key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
-	if err := recordTrust(file, key, serverSetHash(servers[1:], false)); err != nil {
+	if err := recordTrust(file, key, serverSetHash(servers[1:], false), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := trusted(servers, d, false, file, false); len(got) != 2 {

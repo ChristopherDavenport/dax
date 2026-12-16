@@ -532,6 +532,29 @@ func (e *sessionEnv) Tool(name string) (agenttool.Tool, bool) {
 	return e.s.heldTool(name)
 }
 
+// StartTool implements extension.Env (firstuse.go).
+func (e *sessionEnv) StartTool(ctx context.Context, name string) (agenttool.Tool, error) {
+	// A name a record gave, resolved again, is not given where it is now
+	// another server's than the one it was (movedNames), there or not.
+	if server, ok := serverOfTool(name); ok && extension.IsRestoring(ctx) && slices.Contains(e.s.moved, server) {
+		return nil, fmt.Errorf("%s: the record does not show that the server of that name is the one it was given from; a peer you create now may be given it", view.CleanLine(name))
+	}
+	if t, ok := e.Tool(name); ok {
+		return t, nil
+	}
+	server, ok := e.s.serverToStart(ctx, name)
+	if !ok {
+		return nil, nil
+	}
+	if err := e.s.startServer(ctx, server); err != nil {
+		return nil, err
+	}
+	if t, ok := e.Tool(name); ok {
+		return t, nil
+	}
+	return nil, fmt.Errorf("the MCP server %s has no tool %s", server, view.CleanLine(name))
+}
+
 // Kit implements extension.Env: nil until open has built it.
 func (e *sessionEnv) Kit() *agentkit.Kit { return e.s.Kit }
 

@@ -1208,6 +1208,13 @@ func stateText(m agent.MCPServerInfo) string {
 	switch m.State {
 	case "":
 		return ""
+	case "not started":
+		if m.Failure != "" {
+			return "not started (" + oneLine(m.Failure, maxField) + "); loading it tries again"
+		}
+		return "not started; its first use starts it"
+	case "changed":
+		return "not started, since its workspace changed what it offers; restart dax, and trust the list again"
 	case "ended":
 		return "ended; the next call to one of its tools starts it again"
 	case "failed":

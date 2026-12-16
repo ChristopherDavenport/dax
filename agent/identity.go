@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
@@ -49,7 +50,7 @@ const (
 	// "servers"}, the form every dax reads; its identity (a served workspace's URL as
 	// config.WorkspaceRef writes it, a hub's workspace's
 	// config.TunnelRef of its name) and the names of the servers it
-	// offered, which the session connected. Its root is not kept: a
+	// offered, those the session did not trust among them. Its root is not kept: a
 	// servers-only grant is told the served directory's last name
 	// alone, and nothing of the session acts there.
 	headerServers = "dax:servers_workspace"
@@ -230,12 +231,13 @@ type recordedProfile struct {
 // extras are the header members dax records of a new session: its
 // workspace, and the address of the executor its tools run through.
 func (s *Session) extras() map[string]json.RawMessage {
-	return extrasOf(s.opts, s.identity(), s.beside)
+	return extrasOf(s.opts, s.identity(), s.beside, s.serverNames)
 }
 
 // extrasOf are the header members of a session under o whose project
-// is d, with the servers workspaces beside it.
-func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside) map[string]json.RawMessage {
+// is d, with the servers workspaces beside it and the names of the offered
+// servers.
+func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside, names []offeredName) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
 	if ws, err := json.Marshal(recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root, Host: d.Host, Instance: d.Instance}); err == nil {
 		out[headerWorkspace] = ws
@@ -285,12 +287,16 @@ func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside) map[str
 	if named != nil {
 		out[headerServersNamed] = named
 	}
+	if raw := serverNamesRecord(names); raw != nil {
+		out[headerServerNames] = raw
+	}
 	return out
 }
 
 // ServersBeside is a servers workspace as a session's header records
 // it: its name (config.ServersName for servers_workspace), its identity
-// (kind and ref; the root is not kept) and the servers it offered.
+// (kind and ref; the root is not kept) and the servers it offered, trusted
+// or not, by the names it knows them by.
 type ServersBeside struct {
 	Name      string
 	Workspace workspace.Descriptor
@@ -408,7 +414,7 @@ func sameWorkspace(a, b workspace.Descriptor) bool {
 
 // placed names a workspace for the resume warning: where, and its
 // host and instance when it names them, so a move between machines on
-// one path reads as one.
+// one path reads as one. It is for a person to read, cleaned as where is.
 func placed(d workspace.Descriptor) string {
 	w := where(d)
 	if d.Host != "" {
@@ -417,24 +423,27 @@ func placed(d workspace.Descriptor) string {
 	if d.Instance != "" {
 		w += " (instance " + d.Instance + ")"
 	}
-	return w
+	return view.CleanLine(w)
 }
 
-// where names a workspace for a line: this machine's as its root
-// alone, any other as its kind, its ref and its root ("container
-// box:/work").
+// where names a workspace for a line a person reads: this machine's as its
+// root alone, any other as its kind, its ref and its root ("container
+// box:/work"). It is cleaned and on one line, since a far side reports its
+// root, and more; it identifies nothing.
 func where(d workspace.Descriptor) string {
-	if d.Kind == workspace.KindLocal && d.Ref == "" {
-		return d.Root
+	w := d.Root
+	switch {
+	case d.Kind == workspace.KindLocal && d.Ref == "":
+	case config.IsSSHRef(d.Ref):
+		w = d.Ref + ":" + d.Root
+	default:
+		w = d.Kind
+		if d.Ref != "" {
+			w += " " + d.Ref
+		}
+		w += ":" + d.Root
 	}
-	if config.IsSSHRef(d.Ref) {
-		return d.Ref + ":" + d.Root
-	}
-	w := d.Kind
-	if d.Ref != "" {
-		w += " " + d.Ref
-	}
-	return w + ":" + d.Root
+	return view.CleanLine(w)
 }
 
 // List returns the sessions recorded under root whose tools acted in

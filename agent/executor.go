@@ -88,6 +88,10 @@ type Executor struct {
 	// ConnectExecutor.
 	hide       []string
 	trustPlace bool
+	// boxHost says it was started as a box host: the command DialExecutor
+	// was given, asked for a box (ExecutorOptions.Box). The units such a
+	// box host names need no trust (Options.boxUnit).
+	boxHost bool
 }
 
 // ExecutorOptions say how to start an executor and what to call the
@@ -126,7 +130,8 @@ type ExecutorOptions struct {
 	// Box, when set, is what the session asks of a box host (`dax box
 	// serve`, which makes the box the tools run in): a profile and its
 	// tightenings, as JSON, sent on every connection. Any other
-	// executor ignores it.
+	// executor ignores it. Given to DialExecutor it says the command is
+	// a box host, whose units' servers need no trust (Options.TrustMCP).
 	Box json.RawMessage
 	// Hide names sets whose tools the session keeps out of the model's
 	// tools: the model never sees or calls them, and Executor.Call still
@@ -194,6 +199,7 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 	}
 	ex.addr = executorCommandID(argv)
 	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
+	ex.boxHost = o.Box != nil
 	return ex, nil
 }
 
@@ -452,6 +458,10 @@ func (v *executorView) Start(ctx context.Context, cmd workspace.Command) (worksp
 func (v *executorView) Connect(ctx context.Context, port int) (workspace.PortConn, error) {
 	return v.r.Connect(ctx, port)
 }
+
+// ServersDigest is the digest of the declaration of those servers, ""
+// when the executor gives none.
+func (v *executorView) ServersDigest() string { return v.r.ServersDigest() }
 
 // Servers lists the MCP servers the executor's workspace offers: a box
 // host's units for the session, or none.

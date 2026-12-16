@@ -69,7 +69,7 @@ func (s *Session) PeerConfig() agentturn.Config {
 	// offered them, and the agent card does not name them.
 	cfg.Tools = s.offeredToCallers(cfg.Tools)
 	if p := cfg.ToolProvider; p != nil {
-		cfg.ToolProvider = func(ctx context.Context) []agenttool.Tool { return s.offeredToCallers(p(ctx)) }
+		cfg.ToolProvider = func(ctx context.Context) []agenttool.Tool { return withoutHeld(ctx, s.offeredToCallers(p(ctx))) }
 	}
 	// The person's mode switches are told to the session's model, not
 	// a caller's (modeTurn).
@@ -161,6 +161,12 @@ func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string)
 	ctx = agentmemory.WithSession(ctx, id)
 	ctx = context.WithValue(ctx, peerKey{}, who+" (session "+id+")")
 	p.s.pinCaller(ctx, cfg.ModelName)
+	// The tools of its record it goes on without (callermoved.go), and the
+	// servers its other loaded tools are on, which run before its run: New
+	// starts only the person's (agentkit's WithDeferredMCP).
+	held, from := p.heldBack(ctx)
+	ctx = context.WithValue(ctx, heldToolsKey{}, heldRun{p: p, held: held, from: from})
+	p.startLoaded(ctx, held)
 	grants := context.WithoutCancel(ctx)
 	return ctx, func() {
 		unsubscribe()

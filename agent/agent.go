@@ -214,7 +214,8 @@ type Options struct {
 	// secret of another machine's is used while the tools act in the
 	// session's own workspace. Its servers are connected as the
 	// workspace's offered ones are, through mcpStart, under the same
-	// names, collisions, rules and restarts; no tool acts in it, no file
+	// names, rules and restarts (one whose name is taken is renamed, as
+	// the workspace's are); no tool acts in it, no file
 	// of it is read, and its servers are recorded under its identity in
 	// the session's header. One that offers none, that is the
 	// workspace, or that grants more than servers (exec, which reads a
@@ -224,8 +225,9 @@ type Options struct {
 	// ServersWorkspaces are more servers workspaces, by name (config's
 	// servers_workspaces), each held to ServersWorkspace's rules, which
 	// is named ServersName beside them: and across them, no two are one
-	// workspace and no server name is offered by two. A name is a DNS
-	// label. Each is the caller's to close, after the session.
+	// workspace. A server name two of them offer is one's and, renamed
+	// name-<workspace>, the other's. A name is a DNS label. Each is the
+	// caller's to close, after the session.
 	ServersWorkspaces map[string]workspace.Workspace
 	// Executor runs the extensions' tools elsewhere, in `dax execute`
 	// (DialExecutor), in place of building them in this process over a
@@ -367,20 +369,30 @@ type Options struct {
 	// this machine whatever the workspace, and one at a URL is called
 	// from this machine. The servers the workspace offers of its own
 	// (workspace.ServerProvider: a box host's units) are connected
-	// beside these. A project's servers start only when TrustMCP is set
-	// or the trust file holds their set for this workspace. Their stderr
-	// is dax's, cleaned.
+	// beside these; one whose name is a server's here is renamed
+	// <name>-ws. A project's servers, and the offered ones but a box's
+	// units, start only when TrustMCP is set or the trust file holds
+	// their set for this workspace. Their stderr is dax's, cleaned.
 	MCP []MCPServer
 	// TrustMCP trusts the set of MCP servers the project's config names
 	// for this workspace, starts them, and records the trust in
 	// MCPTrustFile, so a later session of the project with the same set
-	// starts them without it (--trust-mcp).
+	// starts them without it (--trust-mcp). It trusts in the same way the
+	// servers the workspace and the servers workspaces offer, but a box's
+	// units, which need no trust; a later Reopen of the session takes a
+	// list that has changed since as untrusted.
 	TrustMCP bool
+	// offeredTrust are the offered lists TrustMCP trusted in the session
+	// this one is reopened from, and offeredSpent says that it has been
+	// used on them (admitOffered).
+	offeredTrust []trustedOffered
+	offeredSpent bool
 	// MCPTrustFile is where the trusted sets are kept; empty is
 	// DefaultMCPTrustFile under DefaultUserDir.
 	MCPTrustFile string
 	// NoMCPTrustFile neither reads nor writes the trust file (dax --bare):
-	// a project's servers start only with TrustMCP, for this session.
+	// a project's servers, and offered ones, start only with TrustMCP, for
+	// this session.
 	NoMCPTrustFile bool
 	// MaxReadBytes is the most bytes of a file a tool should read,
 	// which extension.ToolEnv carries; zero is tool.DefaultMaxRead.
@@ -479,6 +491,10 @@ type MCPServer struct {
 	// never a caller. offeredAs and offeredAt are that placement as
 	// Info.MCP lists it.
 	offeredBy workspace.ServerProvider
+	// declared is the name the offering workspace knows the server by,
+	// which starts it there; Name is then the session's for it
+	// (finalNames).
+	declared  string
 	offeredAs Placement
 	offeredAt string
 	// offeredSecrets is the offering's mark that it gives the server
@@ -564,8 +580,11 @@ type MCPServerInfo struct {
 	// Added is the label RemoveMCP takes, for a server AddMCP started;
 	// empty for one the session opened with.
 	Added string
-	// State is where the server's session is when Info is read
-	// (mcpclient's Remote.State): live, ended (its process exited or its
+	// State is where the server's session is when Info is read: "not
+	// started", for an offered server until its first use, with Failure
+	// when a start failed; "changed", with Failure, when a start was
+	// refused because its workspace no longer lists it as it did; and
+	// then mcpclient's Remote.State: live, ended (its process exited or its
 	// connection dropped; the next call to one of its tools starts it
 	// again), restarting, failed (its last restart, with Failure, the
 	// error; the next call tries again) or closed. Empty from a dax
@@ -644,12 +663,39 @@ type Session struct {
 	// (personOnlyRefusal).
 	personOnly map[string]bool
 	env        []string // what an MCP server outside the workspace starts with
-	offered    []string // the MCP servers the workspace offers, connected at open
+	// serverNames are the offered servers' two names (finalNames), which
+	// the header records, and configured the config's servers the session
+	// connects.
+	serverNames []offeredName
+	configured  []MCPServer
+	// newNames is the map a resume has to record when namesChanged
+	// (changedNames).
+	newNames     []offeredName
+	namesChanged bool
+	// moved are the server names that mean another server than in the
+	// record a resume goes on from (movedNames).
+	moved []string
+	// wasLoaded are the tools of offered servers a resumed record had
+	// loaded, and untrusted the names of the servers left out whose list
+	// the user has not trusted (missingTools).
+	wasLoaded []string
+	untrusted map[string]bool
+	// unmapped says the resumed record holds no map of the offered
+	// servers' names, so it does not say which server a name was.
+	unmapped bool
+	// firstUse are the offered servers started at their first use, by
+	// name, under serversMu (firstuse.go). ready is closed once the
+	// session is open or closed, and shut says which.
+	firstUse  map[string]bool
+	ready     chan struct{}
+	readyOnce sync.Once
+	shut      atomic.Bool
 	// beside are the servers workspaces, by name, each with its
 	// descriptor and the MCP servers it offered, connected at open.
 	beside []ServersBeside
 	// reserved are the names no other server may take: the offered
-	// servers' and a box host's units'.
+	// servers' final names, a box host's units' among them, and those a
+	// resumed session recorded.
 	reserved []string
 	mcpNames []string // the configured servers connected at open
 	// added are the servers AddMCP started, by label, in the order they
@@ -1028,7 +1074,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// sent; a fold's summary and a server's compaction, which no hook
 	// sees, here (images.go).
 	o.Streamer, o.SubagentStreamer = textOnly(o.TakesImages, o.Streamer), textOnly(o.TakesImages, o.SubagentStreamer)
-	s := &Session{opts: o, base: base, store: store, own: own, ws: ws, ownWS: ownWS, files: tool.NewFiles(ws)}
+	s := &Session{opts: o, base: base, store: store, own: own, ws: ws, ownWS: ownWS, files: tool.NewFiles(ws), ready: make(chan struct{})}
 	s.place = sessionPlace(ctx, o, ws)
 	// A servers-only workspace's project config was not read either
 	// (the program reading it leaves it out the same way); say so, as
@@ -1056,6 +1102,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	ok := false
 	defer func() {
 		if !ok {
+			s.shut.Store(true)
+			s.markReady()
 			s.releaseCallbacks()
 			s.closeTools()
 			s.closeHost()
@@ -1265,87 +1313,73 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		kopts = append(kopts, agentkit.WithBeforeTurn(m.beforeTurn))
 	}
 	// The servers the workspace offers of its own, a box host's units
-	// among them, each connected below as the config's are. Behind a box
-	// host, every MCP unit its handshake names must be one: an older box
-	// host passes servers.list through to the executor, which offers
-	// none, so its units would not start, and a server of another kind
-	// could take a unit's name and the confinement box.confine claims
-	// for it.
-	var offered []MCPServer
-	if sp, ok := ws.(workspace.ServerProvider); ok {
-		if d := ws.Descriptor(); config.IsSSHRef(d.Ref) {
-			// Over ssh they are the remote's own to declare, and none is
-			// connected (ssh.go).
-			if err := leaveOffered(ctx, sp, where(d)); err != nil {
-				return nil, err
-			}
-		} else {
-			list, err := offeredServers(ctx, sp, "the workspace", PlacedOffered, where(d))
-			if err != nil {
-				return nil, err
-			}
-			for _, m := range list {
-				s.offered = append(s.offered, m.Name)
-			}
-			offered = append(offered, list...)
-		}
-	}
-	s.reserved = slices.Clone(s.offered)
-	if o.Executor != nil {
-		for _, u := range boxUnits(o.Executor.r.Box()) {
-			if !slices.Contains(s.offered, u) {
-				return nil, fmt.Errorf("the box host offers no server for unit %s; it is older than this dax, update it", u)
-			}
-			if !slices.Contains(s.reserved, u) {
-				s.reserved = append(s.reserved, u)
-			}
-		}
-	}
-	// The servers workspace's, beside them under the same rules: a name
-	// the workspace offers, or a box host's unit, is refused, since the
-	// two servers' tools would be one name and box.confine claims a
-	// unit's by its name.
-	besides, err := serversWorkspaces(o)
+	// among them, and the servers workspaces', each connected below as the
+	// config's are. Behind a box host, every MCP unit its handshake names
+	// must be one: an older box host passes servers.list through to the
+	// executor, which offers none, so its units would not start, and a
+	// server of another kind could take a unit's name and the confinement
+	// box.confine claims for it.
+	lists, beside, err := offeringsOf(ctx, o, ws)
 	if err != nil {
 		return nil, err
 	}
-	// Who offered each reserved name, for a collision's message.
-	by := map[string]string{}
-	for _, r := range s.reserved {
-		by[r] = "the workspace"
+	s.beside = beside
+	var units []string
+	if o.Executor != nil {
+		units = boxUnits(o.Executor.r.Box())
 	}
-	for _, b := range besides {
-		sp, err := checkServersWorkspace(b.ws, ws)
-		if err != nil {
+	for _, u := range units {
+		offers := slices.ContainsFunc(lists, func(l workspaceServers) bool {
+			return l.from == "" && slices.ContainsFunc(l.servers, func(m MCPServer) bool { return m.declared == u })
+		})
+		if !offers {
+			return nil, fmt.Errorf("the box host offers no server for unit %s; it is older than this dax, update it", view.CleanLine(u))
+		}
+	}
+	// What the workspaces offer starts only once the user trusts it
+	// (offeredtrust.go); a box's units are the user's own.
+	var unread unreadTrust
+	admitted := trustOffered(o, ws.Descriptor(), lists, &unread)
+	lists = admitted.lists
+	// --trust-mcp trusts the lists as they are at this start: one that has
+	// changed by a /new or a /resume needs it again.
+	s.base.offeredTrust = append(slices.Clone(o.offeredTrust), admitted.now...)
+	s.base.offeredSpent = o.offeredSpent || o.TrustMCP
+	// The config's servers, which keep their names, and then the offered
+	// ones', decided before anything goes by one (offerednames.go).
+	_, starts := ws.(workspace.Starter)
+	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP, &unread)
+	s.configured = servers
+	var before resumedRecord
+	if resume != "" && store != nil {
+		// A header that cannot be read fails the resume below, in the
+		// kit's words, unless there are offered servers to name by it.
+		before, err = readResumed(ctx, store, resume)
+		if err != nil && (!errors.Is(err, errUnread) || slices.ContainsFunc(lists, func(l workspaceServers) bool { return len(l.servers) > 0 })) {
 			return nil, err
 		}
-		d := b.ws.Descriptor()
-		this := "the servers workspace " + where(d)
-		if b.name != config.ServersName || len(besides) > 1 {
-			this = "the servers workspace " + b.name + " (" + where(d) + ")"
+	}
+	recorded := before.names
+	if s.serverNames, err = nameOffered(servers, lists, recorded); err != nil {
+		return nil, err
+	}
+	if resume != "" {
+		s.newNames, s.namesChanged = changedNames(recorded, s.serverNames, servers)
+		s.moved = movedNames(recorded, before.was, s.serverNames, servers)
+		s.noteResumed(before, admitted.left)
+	}
+	var offered []MCPServer
+	for _, l := range lists {
+		for _, m := range l.servers {
+			s.reserved = append(s.reserved, m.Name)
+			offered = append(offered, m)
 		}
-		for _, o := range s.beside {
-			if o.Workspace.Kind == d.Kind && o.Workspace.Ref == d.Ref {
-				return nil, fmt.Errorf("%s is the servers workspace %s too; name each once", this, o.Name)
-			}
+	}
+	// A recorded name stays its server's, offered now or not.
+	for _, final := range slices.Sorted(maps.Values(recorded)) {
+		if !slices.Contains(s.reserved, final) {
+			s.reserved = append(s.reserved, final)
 		}
-		list, err := offeredServers(ctx, sp, this, PlacedServersWorkspace, where(d))
-		if err != nil {
-			return nil, err
-		}
-		rec := ServersBeside{Name: b.name, Workspace: workspace.Descriptor{Kind: d.Kind, Ref: d.Ref, Root: d.Root}, Servers: []string{}}
-		for _, m := range list {
-			if i := slices.IndexFunc(s.reserved, func(r string) bool { return config.MCPNamesCollide(r, m.Name) }); i >= 0 {
-				return nil, fmt.Errorf("mcp %s: %s and %s both offer a server by that name; offer it from one", m.Name, by[s.reserved[i]], this)
-			}
-			rec.Servers = append(rec.Servers, m.Name)
-		}
-		for _, n := range rec.Servers {
-			s.reserved = append(s.reserved, n)
-			by[n] = this
-		}
-		s.beside = append(s.beside, rec)
-		offered = append(offered, list...)
 	}
 	if o.Policy != nil {
 		settings := *o.Policy
@@ -1361,7 +1395,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		// box.confine: the box's tools the policy takes as confined, and
 		// the rules that make that matter (confine.go).
-		confine, err := confineBox(o, a.set, &settings, a.matchers, a.aliases, s.offered)
+		confine, err := confineBox(o, a.set, &settings, a.matchers, a.aliases, sessionNames(s.serverNames))
 		if err != nil {
 			return nil, err
 		}
@@ -1421,25 +1455,15 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	kopts = append(kopts, agentkit.WithToolElicitor(agentpolicy.ByHuman, s.elicit))
 	// Set whether or not a server is configured, since /mcp may add one.
 	kopts = append(kopts, agentkit.WithMCPStderr(os.Stderr))
-	_, starts := ws.(workspace.Starter)
-	servers := trusted(o.MCP, ws.Descriptor(), !starts, o.trustFile(), o.TrustMCP)
 	// Two servers whose tools would be named alike are refused: a rule
 	// for one's tools would be the other's (the --mcp flag's "cli"
-	// beside a configured "cli" among them).
+	// beside a configured "cli" among them). An offered server's name is
+	// never one of theirs (nameOffered).
 	for i, a := range servers {
 		for _, b := range servers[i+1:] {
 			if config.MCPNamesCollide(a.Name, b.Name) {
 				return nil, fmt.Errorf("mcp %s and %s: their tools would be named alike; rename one", a.Name, b.Name)
 			}
-		}
-	}
-	// A configured server whose tools would be named as a reserved one's
-	// (one the workspace offers, or a box host's unit) is refused: their
-	// tools' names would be one, and box.confine claims a unit's tools by
-	// their name.
-	for _, r := range s.reserved {
-		if slices.ContainsFunc(servers, func(m MCPServer) bool { return collidesWithOffered(m.Name, r) }) {
-			return nil, fmt.Errorf("mcp %s: a server your config names and one the workspace offers have the name; rename the server", r)
 		}
 	}
 	if err := checkEvents(servers); err != nil {
@@ -1459,14 +1483,28 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// The offered servers are connected as the configured ones are,
 	// through mcpStart, so a server's tools, their names, its restarts,
 	// how its output reaches the session and how Info lists it are one
-	// wherever it runs.
+	// wherever it runs; with tool_search, not until their first use
+	// (firstuse.go).
+	var later []agentkit.DeferredMCP
 	for _, m := range offered {
+		if o.startsAtFirstUse() {
+			d, info, err := s.atFirstUse(m)
+			if err != nil {
+				return nil, fmt.Errorf("mcp %s: %w", m.Name, err)
+			}
+			later = append(later, d)
+			s.servers = append(s.servers, info)
+			continue
+		}
 		t, mopts, info, err := s.mcpStart(ctx, m)
 		if err != nil {
 			return nil, fmt.Errorf("mcp %s: %w", m.Name, err)
 		}
 		kopts = append(kopts, agentkit.WithMCPTransport(t, mopts...))
 		s.servers = append(s.servers, info)
+	}
+	if len(later) > 0 {
+		kopts = append(kopts, agentkit.WithDeferredMCP(later...))
 	}
 	if o.Compact > 0 || compactsByWindow(o) {
 		fold := agentkit.WithFoldObserver(func(_ context.Context, f compact.Fold) {
@@ -1609,6 +1647,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	ok = true
 	s.opened.Store(true)
 	s.releaseCallbacks()
+	s.markReady()
 	return s, nil
 }
 
@@ -1855,7 +1894,7 @@ func (s *Session) resumed(id string) error {
 		}
 		fmt.Fprintf(warnings{}, "dax: session was recorded in %s, continuing in %s\n", name(was), name(now))
 	} else if cwd := sess.Header().CWD; !ok && cwd != "" && cwd != now.Root {
-		fmt.Fprintf(warnings{}, "dax: session was recorded in %s, continuing in %s\n", cwd, where(now))
+		fmt.Fprintf(warnings{}, "dax: session was recorded in %s, continuing in %s\n", view.CleanLine(cwd), where(now))
 	}
 	// So is the servers workspace: the header keeps the one the session
 	// started with, which dax sessions list names.
@@ -1873,6 +1912,15 @@ func (s *Session) resumed(id string) error {
 	if sub := s.SubagentModel(); sub != recordedSubagentModel(sess, sess.Leaf()) {
 		s.recordSubagentModel(context.Background(), sub)
 	}
+	// The offered servers' names, where this resume decided other than the
+	// record held (offerednames.go), after the grants are made again, so a
+	// name is not recorded as meaning its new server while a grant given to
+	// the old one still stands.
+	if s.namesChanged {
+		s.recordServerNames(context.Background(), s.newNames)
+	}
+	// The loaded tools of offered servers the session no longer has.
+	s.missingTools(context.Background())
 	// Background work its calls started ended with the dax that ran it.
 	s.endLostBackground(context.Background())
 	return nil
@@ -2219,11 +2267,11 @@ func (s *Session) mcpServers() []MCPServerInfo {
 			continue
 		}
 		st, err := r.State()
-		out[i].State = st.String()
+		out[i].State, out[i].Failure = st.String(), ""
 		if err != nil {
 			out[i].Failure = err.Error()
 		}
-		if s.deferDecided(out[i].Name) {
+		if s.deferDecided(out[i].Name) || s.startedLater(out[i].Name) {
 			out[i].Deferred = len(r.Tools())
 			prefix := "mcp__" + out[i].Name + "__"
 			for _, n := range loaded {
@@ -2335,6 +2383,8 @@ func (s *Session) Forward(ctx context.Context, port int) (string, error) {
 // store. A second Close returns the first's error and does nothing: a
 // front that moved to another session (Reopen) has closed this one.
 func (s *Session) Close() error {
+	s.shut.Store(true)
+	s.markReady()
 	s.closing.Do(func() { s.closeErr = s.close() })
 	return s.closeErr
 }
@@ -2584,7 +2634,7 @@ func offeredServers(ctx context.Context, sp workspace.ServerProvider, by string,
 		if slices.ContainsFunc(out, func(m MCPServer) bool { return m.Name == u.Name }) {
 			return nil, fmt.Errorf("%s offers two MCP servers called %s", by, u.Name)
 		}
-		out = append(out, MCPServer{Name: u.Name, Description: u.Description, offeredBy: sp, offeredAs: placed, offeredAt: at, offeredSecrets: u.Secrets})
+		out = append(out, MCPServer{Name: u.Name, declared: u.Name, Description: u.Description, offeredBy: sp, offeredAs: placed, offeredAt: at, offeredSecrets: u.Secrets})
 	}
 	return out, nil
 }
@@ -2708,7 +2758,7 @@ func (s *Session) mcpDialOf(m MCPServer) (mcpDial, MCPServerInfo, error) {
 	}
 	switch {
 	case m.offeredBy != nil:
-		return placed(m.offeredAs, m.offeredAt, mcpOffered(m.offeredBy, m.Name), nil)
+		return placed(m.offeredAs, m.offeredAt, offeredDial(m), nil)
 	case m.URL != "":
 		dial, err := s.mcpURL(context.Background(), m)
 		return placed(PlacedURL, urlPlace(m.URL), dial, err)
@@ -2872,24 +2922,30 @@ func (s *Session) mcpConnect(ctx context.Context, name string, dial mcpDial, eve
 	if err != nil {
 		return nil, nil, err
 	}
-	opts := []mcpclient.Option{
-		mcpclient.WithPrefix(prefix),
-		mcpclient.WithReconnect(dial),
-		mcpclient.WithReconnected(s.mcpRestarted(name)),
-		mcpclient.WithEnded(s.mcpEnded(name)),
-	}
+	opts := append([]mcpclient.Option{mcpclient.WithPrefix(prefix)}, s.mcpOptions(name, dial)...)
 	if events {
 		// The extension is offered only to a server the user's events
 		// block names.
 		opts = append(opts, mcpclient.WithEvents())
 	}
-	// Every server is offered MCP Tasks (agenttool RFC 0002,
-	// experimental). A call takes a task only when the agent put its
-	// tasks on the call's context, so a server's slow tool answers at
-	// once and its result arrives as the call's late result, as a dax
-	// tool's task does.
-	opts = append(opts, mcpclient.WithTasks())
 	return t, opts, nil
+}
+
+// mcpOptions are the client's options of the server called name besides its
+// prefix: it is started again over dial when its session ends, each restart
+// and end reported, and offered MCP Tasks.
+func (s *Session) mcpOptions(name string, dial mcpDial) []mcpclient.Option {
+	return []mcpclient.Option{
+		mcpclient.WithReconnect(dial),
+		mcpclient.WithReconnected(s.mcpRestarted(name)),
+		mcpclient.WithEnded(s.mcpEnded(name)),
+		// Every server is offered MCP Tasks (agenttool RFC 0002,
+		// experimental). A call takes a task only when the agent put its
+		// tasks on the call's context, so a server's slow tool answers at
+		// once and its result arrives as the call's late result, as a dax
+		// tool's task does.
+		mcpclient.WithTasks(),
+	}
 }
 
 // mcpEnded is the hook of the server called name for the end of each of

@@ -1,9 +1,11 @@
 package agent
 
-// The trust a project's MCP servers need before they start: a
-// repository's config may name servers, which run commands or reach
-// URLs the repository chose, so they start only once the user has
-// trusted that project's exact set (--trust-mcp), recorded here.
+// The trust MCP servers need before they start, when their list is not
+// the user's own: a repository's config may name servers, which run
+// commands or reach URLs the repository chose, and a workspace may offer
+// servers of its own, which whoever is on the far side chose. A list of
+// either kind starts only once the user has trusted that exact list
+// (--trust-mcp), recorded here.
 
 import (
 	"crypto/sha256"
@@ -29,9 +31,13 @@ import (
 func DefaultMCPTrustFile(dir string) string { return filepath.Join(dir, "mcp-trust.json") }
 
 // mcpTrustFile is the trust file's contents: one entry per project, the
-// set the user last trusted for it.
+// set of its config's servers the user last trusted for it, and one per
+// project and offering workspace, the list it offered that the user last
+// trusted. A dax from before offered lists needed trust rewrites the file
+// without Offered when it records a project's trust.
 type mcpTrustFile struct {
 	Projects []trustedProject `json:"projects"`
+	Offered  []trustedOffered `json:"offered,omitempty"`
 }
 
 // trustedProject is a project, by its workspace (its identity, as dax sessions list
@@ -83,20 +89,19 @@ func (o Options) trustFile() string {
 	return DefaultMCPTrustFile(DefaultUserDir())
 }
 
+// said is the opening's, so a file that cannot be read is said once.
+//
 // file "" is no trust file: nothing is read or recorded, and only
 // trust starts the project's servers. Over ssh the project is another
 // machine's, and the lines, that of a set left out and that of one being
 // trusted, name its servers that are this machine's all the same: those
 // placed on the host and those at a URL.
-func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string, trust bool) []MCPServer {
-	var mine, project []MCPServer
-	for _, m := range servers {
-		if m.Project {
-			project = append(project, m)
-		} else {
-			mine = append(mine, m)
-		}
+func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string, trust bool, said ...*unreadTrust) []MCPServer {
+	var unread *unreadTrust
+	if len(said) > 0 {
+		unread = said[0]
 	}
+	mine, project := splitProject(servers)
 	if len(project) == 0 {
 		return servers
 	}
@@ -117,7 +122,7 @@ func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string
 		return servers
 	}
 	if trust {
-		if err := recordTrust(file, key, h); err != nil {
+		if err := recordTrust(file, key, h, unread); err != nil {
 			fmt.Fprintf(warnings{}, "dax: the project's MCP servers are trusted for this session, but the trust could not be kept: %v\n", err)
 		}
 		return servers
@@ -126,7 +131,7 @@ func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string
 	if file != "" {
 		var err error
 		if t, err = readTrust(file); err != nil {
-			fmt.Fprintf(warnings{}, "dax: %v\n", err)
+			unread.say(err)
 		}
 	}
 	if slices.Contains(t.Projects, trustedProject{Workspace: key, Servers: h}) {
@@ -142,6 +147,34 @@ func trusted(servers []MCPServer, d workspace.Descriptor, here bool, file string
 	}
 	fmt.Fprintf(warnings{}, "dax: not starting the MCP servers this project's config names (%s), since you have not trusted this set for %s; read them in its .dax/config.json and run with --trust-mcp to start them%s\n", strings.Join(names, ", "), where(d), also)
 	return mine
+}
+
+// startedServers is what trusted gives of servers, with nothing said or
+// recorded.
+func startedServers(servers []MCPServer, d workspace.Descriptor, here bool, file string, trust bool) []MCPServer {
+	mine, project := splitProject(servers)
+	if len(project) == 0 || trust {
+		return servers
+	}
+	if file != "" {
+		key := recordedWorkspace{Kind: d.Kind, Ref: d.Ref, Root: d.Root}
+		if t, err := readTrust(file); err == nil && slices.Contains(t.Projects, trustedProject{Workspace: key, Servers: serverSetHash(project, here)}) {
+			return servers
+		}
+	}
+	return mine
+}
+
+// splitProject is servers as the user's and the project's.
+func splitProject(servers []MCPServer) (mine, project []MCPServer) {
+	for _, m := range servers {
+		if m.Project {
+			project = append(project, m)
+		} else {
+			mine = append(mine, m)
+		}
+	}
+	return mine, project
 }
 
 // readTrust is file's contents; a missing file trusts nothing, and so
@@ -164,10 +197,33 @@ func readTrust(file string) (mcpTrustFile, error) {
 	return t, nil
 }
 
+// unreadTrust says, once in an opening, that the trust file cannot be read,
+// however many read it. A nil one says it each time.
+type unreadTrust struct{ said bool }
+
+func (u *unreadTrust) say(err error) {
+	if u != nil {
+		if u.said {
+			return
+		}
+		u.said = true
+	}
+	fmt.Fprintf(warnings{}, "dax: %v\n", err)
+}
+
 // recordTrust keeps h as the set trusted for the project key in file,
-// in place of any set before, in a private directory, the file
-// replaced whole.
-func recordTrust(file string, key recordedWorkspace, h string) error {
+// in place of any set before.
+func recordTrust(file string, key recordedWorkspace, h string, said *unreadTrust) error {
+	return updateTrust(file, said, func(t *mcpTrustFile) {
+		t.Projects = slices.DeleteFunc(t.Projects, func(p trustedProject) bool { return p.Workspace == key })
+		t.Projects = append(t.Projects, trustedProject{Workspace: key, Servers: h})
+	})
+}
+
+// updateTrust rewrites file as edit leaves its contents, in a private
+// directory, the file replaced whole. One that cannot be read is written
+// anew, which is said.
+func updateTrust(file string, said *unreadTrust, edit func(*mcpTrustFile)) error {
 	if err := private.SecureDir(filepath.Dir(file)); err != nil {
 		return err
 	}
@@ -175,10 +231,11 @@ func recordTrust(file string, key recordedWorkspace, h string) error {
 	// trust alone: what it held was untrusted anyway.
 	t, err := readTrust(file)
 	if err != nil {
+		said.say(err)
+		fmt.Fprintf(warnings{}, "dax: the MCP trust file %s is written anew, and the trust it held is gone\n", file)
 		t = mcpTrustFile{}
 	}
-	t.Projects = slices.DeleteFunc(t.Projects, func(p trustedProject) bool { return p.Workspace == key })
-	t.Projects = append(t.Projects, trustedProject{Workspace: key, Servers: h})
+	edit(&t)
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return err

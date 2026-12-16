@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -53,8 +52,9 @@ const sshRedial = 5 * time.Minute
 // memory, the saved grants and the trust of a project are one host's. A
 // session recorded there is resumed only there. Its root is the one the
 // remote reports, which must be an absolute, cleaned path; where it is not
-// target's path, one line says both. A session built on it starts none of
-// the MCP servers the remote declares in its servers.json.
+// target's path, one line says both. The MCP servers the remote declares in
+// its servers.json start only once that list is trusted (Options.TrustMCP):
+// the model's own bash can write the file.
 //
 // A call in flight when the connection drops fails, and the next connects
 // again. The server on the remote, and what it runs, may go on until that
@@ -133,31 +133,6 @@ func checkRemoteRoot(t connect.SSHTarget, root string) (moved string, err error)
 		moved = fmt.Sprintf("ssh: asked for %q, and the remote reports its directory as %q, which the session goes by", t.Path, root)
 	}
 	return moved, nil
-}
-
-// leaveOffered says which MCP servers sp, a directory over ssh at at,
-// offers, and connects none. They are the ones the remote's
-// ~/.config/workspace-mcp/servers.json declares, a file the model's own bash
-// can write there, so what one session wrote would be a command the next
-// runs unasked. Until an offered server needs trust, as a project's does,
-// none is started.
-func leaveOffered(ctx context.Context, sp workspace.ServerProvider, at string) error {
-	list, err := sp.Servers(ctx)
-	if err != nil {
-		return fmt.Errorf("the workspace's MCP servers: %w", err)
-	}
-	if len(list) == 0 {
-		return nil
-	}
-	names := make([]string, len(list))
-	for i, u := range list {
-		// The remote's word, and one line.
-		if names[i] = u.Name; !workspace.ValidServerName(u.Name) {
-			names[i] = strconv.Quote(u.Name)
-		}
-	}
-	fmt.Fprintf(warnings{}, "dax: not starting the MCP servers %s declares in its ~/.config/workspace-mcp/servers.json (%s): they are not started over ssh yet\n", at, strings.Join(names, ", "))
-	return nil
 }
 
 // sshLauncherEnv is what the local ssh is given besides what it always

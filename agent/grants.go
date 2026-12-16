@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentturn"
@@ -204,15 +205,22 @@ func (s *Session) grantUnder(ctx context.Context, scope, rule string) error {
 // record holds (agentpolicy RFC 0001, The record), is granted again
 // under the resumed conversation's scope, and the person is told which
 // rules came back. A sub-agent's own grants (extension.WithOwnGrants)
-// are not: its scope is the call's, which a resume does not keep.
+// are not: its scope is the call's, which a resume does not keep. Nor is a
+// rule that can name a tool of a server whose name means another one now
+// (movedNames): the set made again leaves it out, so no later resume brings
+// it back, and the person is asked again.
 func (s *Session) regrant(ctx context.Context) {
 	if s.Kit == nil || s.Kit.Engine() == nil || s.Kit.Session() == nil {
 		return
 	}
 	sess := s.Kit.Session()
 	rules := sessionGrantsOf(sess.Path(sess.Leaf()), s.Kit.GrantScope(ctx))
-	var back []string
+	var back, held []string
 	for _, rule := range rules {
+		if namesAny(rule, s.moved) {
+			held = append(held, rule)
+			continue
+		}
 		if err := s.grantUnder(ctx, "", rule); err != nil {
 			fmt.Fprintf(warnings{}, "dax: %s was not granted again for the session: %v\n", rule, err)
 			continue
@@ -222,6 +230,24 @@ func (s *Session) regrant(ctx context.Context) {
 	if len(back) > 0 {
 		fmt.Fprintf(warnings{}, "dax: granted again for the session, as before the resume: %s\n", strings.Join(back, ", "))
 	}
+	if len(held) == 0 {
+		return
+	}
+	// Each grant above recorded the set without them; with none, the empty
+	// set is recorded, so the one before is not read again.
+	if len(back) == 0 {
+		s.Kit.Engine().GrantSet(agentpolicy.ContextWithGrantScope(ctx, s.Kit.GrantScope(ctx)), agentpolicy.RuleSet{
+			Source: agentpolicy.Source{Name: policy.SourceSession, Trusted: true, Rank: policy.RankGrant},
+		})
+	}
+	fmt.Fprintf(warnings{}, "dax: not granted again for the session, since the server it named is not the one it was granted for, and you will be asked: %s\n", view.CleanLine(strings.Join(held, ", ")))
+}
+
+// namesAny says whether rule can name a tool of one of the servers called
+// names.
+func namesAny(rule string, names []string) bool {
+	parsed, err := agentpolicy.ParseRules(rule)
+	return err == nil && slices.ContainsFunc(names, bareAsks{parsed}.unit)
 }
 
 // sessionGrantsOf is the allow rules policy.SourceSession's set held

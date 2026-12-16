@@ -177,7 +177,8 @@ and its own sidecar. No unit can reach another unit, or the box, or
 their files but through what both mount. Its image needs `sh` and
 `sleep` (a distroless image has neither: build one from a base that
 does); its sidecar runs dax in the workspace's image. The session
-starts each unit's server as an MCP server named after the unit: the
+starts each unit's server, at its first use (README "When an offered
+server starts"), as an MCP server named after the unit: the
 box host offers the units as the workspace's own servers
 (`agentworkspace/servers.list` and `servers.start`, which it answers
 itself), so its tools are `mcp__<unit>__<tool>`, and a server that ends
@@ -983,9 +984,9 @@ daxbox() { dax --executor "docker exec -i $(basename "$PWD")-box dax execute --r
   `/mcp add <name> <command>` (in `--front repl`) starts one there
   mid-session. A server with `"in": "host"`, or a `url`, is called from
   this machine instead, beside the sandbox; its tools are never taken
-  as confined. The sandbox keeps no list of its own (a box host offers
-  its units), and a project's config names servers only you trusted
-  with `--trust-mcp`.
+  as confined. A project's config names servers only you trusted
+  with `--trust-mcp`, and so does what an executor offers; a box host's
+  units, which your own config names, need no trust.
 - Your `pass_env` and `executor.pass_env` apply only to the command
   that starts the executor (and `pass_env` to the tools when you run
   dax without one); what the sandbox's commands get is `dax execute`'s
@@ -1345,8 +1346,9 @@ one that offers
 none, one that is its own workspace, and one token for both
 connections. Its
 servers' names are held to the same rules as the workspace's offered
-ones, and they start without `--trust-mcp`, as those do, since only your
-config and the flags name it. A drop of it is a server that stopped:
+ones (one that is taken is renamed `<name>-<servers workspace>`, README
+"Names of offered servers"), and its list, as theirs, starts only once
+you have trusted it (README "Trusting offered servers"). A drop of it is a server that stopped:
 the next call tries to start it again, with the same warning and
 restart entry, and the session goes on in its own workspace; at exit,
 a dialed one is given up after the same 3 seconds a hub is. A hub

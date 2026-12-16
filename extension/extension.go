@@ -670,6 +670,17 @@ type Env interface {
 	// nothing: a sub-agent's calls go through ChildPolicy. False before
 	// the session's kit is built, and for a name that is no tool.
 	Tool(name string) (agenttool.Tool, bool)
+	// StartTool is Tool, and first starts the server a name is under when
+	// that server is one the session starts at its first use (an MCP server
+	// a workspace offers, in a session with tool_search) and does not run
+	// yet: how an extension that builds a sub-agent gives it a tool its call
+	// names, ctx bounding the wait. Nil with no error for a name that is no
+	// tool, and for one the policy leaves out of what is offered, whose
+	// server is not started for it; an error naming the server for one that
+	// did not start or has no such tool, and, under Restoring, for a name
+	// that is another server's than the record's. Call it only once the
+	// policy has admitted the call that asks, since it may run a command.
+	StartTool(ctx context.Context, name string) (agenttool.Tool, error)
 	// ForkRefused names the tools a fork of the main agent is sent and
 	// may not call, sorted: every extension's Owns but its ForkTools.
 	// An extension that offers a fork refuses them in the fork's
@@ -952,4 +963,22 @@ func FixedMatchers(m map[string]agentpolicy.ToolMatcher) func(ToolEnv) map[strin
 // session.
 func FixedHook(h func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)) func(ToolEnv) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 	return func(ToolEnv) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) { return h }
+}
+
+// restoringKey marks a context as Restoring's.
+type restoringKey struct{}
+
+// Restoring is ctx as one that resolves again the tools a record names,
+// rather than ones a call names now: what an extension passes to
+// Env.StartTool when it builds again a sub-agent its record defines
+// (dax-a2a's created peers). The session refuses there a tool of a server
+// whose name means another server than it did in the record.
+func Restoring(ctx context.Context) context.Context {
+	return context.WithValue(ctx, restoringKey{}, true)
+}
+
+// IsRestoring says whether ctx is Restoring's.
+func IsRestoring(ctx context.Context) bool {
+	on, _ := ctx.Value(restoringKey{}).(bool)
+	return on
 }

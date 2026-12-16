@@ -46,8 +46,12 @@ func (s *Session) deferMCP(source string, tools []agenttool.Tool) bool {
 		// deferral, and asked again next time.
 		return false
 	}
+	// A server started at its first use has its tools held whatever is
+	// decided here, which is only whether loading the server loads them
+	// all: they are kept for a sub-agent given one.
+	later := s.firstUse[info.Name]
 	if d, ok := s.deferred[info.Name]; ok {
-		if d {
+		if d || later {
 			s.hold(info.Name, tools)
 		}
 		return d
@@ -60,10 +64,18 @@ func (s *Session) deferMCP(source string, tools []agenttool.Tool) bool {
 		s.deferred = map[string]bool{}
 	}
 	s.deferred[info.Name] = d
-	if d {
+	if d || later {
 		s.hold(info.Name, tools)
 	}
 	return d
+}
+
+// startedLater says whether the server called name is one started at its
+// first use, whose tools are all held until loaded.
+func (s *Session) startedLater(name string) bool {
+	s.serversMu.Lock()
+	defer s.serversMu.Unlock()
+	return s.firstUse[name]
 }
 
 // hold keeps the tools of a deferred server as the kit last listed

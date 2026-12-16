@@ -91,9 +91,12 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 			return nil, false, fmt.Errorf("tools: %s is not yours to give; a peer you create has its default tools, or fewer of them", n)
 		}
 		if t == nil {
-			if k, ok := env.Tool(n); ok {
-				t = k
+			// A server started at its first use is started for it.
+			k, err := env.StartTool(ctx, n)
+			if err != nil {
+				return nil, false, fmt.Errorf("tools: %w", err)
 			}
+			t = k
 		}
 		if t == nil {
 			return nil, false, fmt.Errorf("tools: %s is not one of your tools", n)

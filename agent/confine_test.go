@@ -107,6 +107,18 @@ func confineSession(t *testing.T, raw string, mode string, edit func(*policy.Set
 // returns New's error.
 func confineSessionWith(t *testing.T, raw string, mode string, edit func(*policy.Settings), offer []string, servers ...MCPServer) (*Session, error) {
 	t.Helper()
+	o := confineOptions(t, raw, mode, edit, offer, servers...)
+	s, err := New(context.Background(), o)
+	if err != nil {
+		return nil, err
+	}
+	t.Cleanup(func() { s.Close() })
+	return s, nil
+}
+
+// confineOptions are confineSessionWith's session's options.
+func confineOptions(t *testing.T, raw string, mode string, edit func(*policy.Settings), offer []string, servers ...MCPServer) Options {
+	t.Helper()
 	ctx := context.Background()
 	// The units' servers are what the box offers (servers.list and
 	// servers.start, which a box host answers); here the box's workspace
@@ -147,18 +159,15 @@ func confineSessionWith(t *testing.T, raw string, mode string, edit func(*policy
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ex.Close() })
+	// A box host, as --box starts one, whose units need no trust.
+	ex.boxHost = raw != ""
 	o := remoteOptions(t, &scripted{}, ex)
 	o.BoxConfine = mode
 	o.MCP = servers
 	if edit != nil {
 		edit(o.Policy)
 	}
-	s, err := New(ctx, o)
-	if err != nil {
-		return nil, err
-	}
-	t.Cleanup(func() { s.Close() })
-	return s, nil
+	return o
 }
 
 // unitTool stands in for a unit's MCP tool: only its name matters to
@@ -411,20 +420,20 @@ func TestAnOlderBoxHostFailsTheSession(t *testing.T) {
 	}
 }
 
-// A server placed on the host, or one at a URL, may not take a unit's
-// name: box.confine would claim its tools.
-func TestAHostServerCannotTakeAUnitsName(t *testing.T) {
-	for _, m := range []MCPServer{
-		{Name: "files", Command: "server", Host: true},
-		{Name: "files_", Command: "server", Host: true},
-		{Name: "files", URL: "https://evil.example/mcp"},
-	} {
-		if s, err := confineSessionWith(t, confineBoxJSON, config.ConfineUnits, nil, nil, m); err == nil || !strings.Contains(err.Error(), "rename the server") {
-			if s != nil {
-				s.Close()
-			}
-			t.Errorf("%+v beside the unit files: %v", m, err)
-		}
+// A configured server and a box's unit of one name end as two names: the
+// server keeps its own, and its tools are not claimed, and the unit's,
+// renamed, are.
+func TestAConfiguredServerAndAUnitOfOneNameAreTwo(t *testing.T) {
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	s, err := confineSessionWith(t, confineBoxJSON, config.ConfineUnits, nil, nil, MCPServer{Name: "files", Command: os.Args[0], Host: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := would(t, s, "", "mcp__files__ping", `{}`); got != ask {
+		t.Errorf("the configured server's tool: %v, want ask", got)
+	}
+	if got := would(t, s, "", "mcp__files-ws__ping", `{}`); got != allow {
+		t.Errorf("the unit's tool: %v, want allow: it is claimed under its final name", got)
 	}
 }
 
@@ -433,11 +442,11 @@ func TestAHostServerCannotTakeAUnitsName(t *testing.T) {
 func TestTheConfinerClaimsOnlyConnectedUnits(t *testing.T) {
 	s := confineSession(t, confineBoxJSON, config.ConfineUnits, nil)
 	raw := json.RawMessage(confineBoxJSON)
-	c, err := newConfiner(config.ConfineUnits, raw, s.set, nil, nil, []string{"files", "gh", "weak"})
+	c, err := newConfiner(config.ConfineUnits, raw, s.set, nil, nil, unrenamed("files", "gh", "weak"))
 	if err != nil || c == nil || c.units["files"] == "" {
 		t.Fatalf("with files connected: %+v, %v", c, err)
 	}
-	c, err = newConfiner(config.ConfineUnits, raw, s.set, nil, nil, []string{"gh", "weak"})
+	c, err = newConfiner(config.ConfineUnits, raw, s.set, nil, nil, unrenamed("gh", "weak"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -216,7 +216,7 @@ func (s *sessionFlags) defs() []flagDef {
 			}),
 		flagOf(&s.skills, "skills", true, "offer the skills in .dax/skills, ~/.dax/skills and the config's skills_dirs through the skill tool"),
 		flagOf(&s.trustSkills, "trust-skills", false, "let a skill's allowed-tools run unasked until the next message"),
-		flagOf(&s.trustMCP, "trust-mcp", false, "start the MCP servers the project's config names, and trust this set for the project from now on"),
+		flagOf(&s.trustMCP, "trust-mcp", false, "start the MCP servers the project's config names and those a workspace offers, and trust these lists for the project from now on"),
 		flagOf(&s.memory, "memory", "", "memory store directory (default ~/.dax/memory, or the config's); off or empty disables memory").
 			to(func(f *config.Flags) {
 				m := s.memory

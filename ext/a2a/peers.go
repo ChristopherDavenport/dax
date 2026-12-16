@@ -44,6 +44,7 @@ import (
 	"github.com/a2aproject/a2a-go/a2aclient"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
@@ -337,26 +338,51 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if err := c.ended(); err != nil {
 		return agenttool.Result{}, err
 	}
+	// The name and the limit are checked before the tools are resolved, so
+	// that a call they refuse starts nothing, and again after: a tool may
+	// be of a server that has to be started, which takes a while, and the
+	// loop's other peer calls wait on c.mu. refused is called with it held.
+	refused := func() error {
+		if err := c.restore(ctx, kit); err != nil {
+			return err
+		}
+		if c.reserved[a.Name] {
+			return fmt.Errorf("the name %s is a peer the user configured; send to it with %s, or choose another name", a.Name, SendTool)
+		}
+		if _, ok := c.defs[a.Name]; ok || c.peers[a.Name] != nil {
+			return fmt.Errorf("a peer named %s exists; send to it with %s, or choose another name", a.Name, SendTool)
+		}
+		most, whose := maxCreated, "this session"
+		if strings.HasPrefix(c.key, callerPrefix) {
+			most, whose = maxCallerCreated, "this conversation"
+		}
+		if n := c.created(); n >= most {
+			return fmt.Errorf("%s has created %d peers, the most it may; send to one of them with %s", whose, n, SendTool)
+		}
+		return nil
+	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.restore(ctx, kit); err != nil {
+	err = refused()
+	c.mu.Unlock()
+	if err != nil {
 		return agenttool.Result{}, err
 	}
-	if c.reserved[a.Name] {
-		return agenttool.Result{}, fmt.Errorf("the name %s is a peer the user configured; send to it with %s, or choose another name", a.Name, SendTool)
-	}
-	if _, ok := c.defs[a.Name]; ok || c.peers[a.Name] != nil {
-		return agenttool.Result{}, fmt.Errorf("a peer named %s exists; send to it with %s, or choose another name", a.Name, SendTool)
-	}
-	most, whose := maxCreated, "this session"
-	if strings.HasPrefix(c.key, callerPrefix) {
-		most, whose = maxCallerCreated, "this conversation"
-	}
-	if n := c.created(); n >= most {
-		return agenttool.Result{}, fmt.Errorf("%s has created %d peers, the most it may; send to one of them with %s", whose, n, SendTool)
-	}
 	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: a.Tools}
-	p, err := c.establish(ctx, kit, def)
+	cfg, err := c.configOf(ctx, def)
+	if err != nil {
+		return agenttool.Result{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ended(); err != nil {
+		return agenttool.Result{}, err
+	}
+	// A server started for a create refused here stays running until the
+	// session ends, as any server does once started.
+	if err := refused(); err != nil {
+		return agenttool.Result{}, err
+	}
+	p, err := c.serveDefined(ctx, kit, def, cfg)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
@@ -485,7 +511,8 @@ func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*
 		return nil, fmt.Sprintf("the peer %s is not run: %s", name, off)
 	}
 	delete(c.defs, name)
-	p, err := c.establish(ctx, kit, d)
+	// Its tools are the names the record gave it, resolved again.
+	p, err := c.establish(extension.Restoring(ctx), kit, d)
 	if err != nil {
 		if c.lost == nil {
 			c.lost = map[string]string{}
@@ -503,18 +530,30 @@ func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*
 }
 
 // establish builds and serves the peer d defines, and runs nothing:
-// peer_create's work, and restore's for a definition on the record. ctx
-// is the context of the call that makes it, which says whose call it is
-// (agents.Options.PeerConfig); what the loop may give the peer is the
-// loop's, whichever call that is (holding). A definition naming a tool
-// the loop does not hold is refused.
+// restore's work for a definition on the record, and peer_create's in its
+// two halves. ctx is the context of the call that makes it, which says
+// whose call it is (agents.Options.PeerConfig).
 func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition) (*peer, error) {
-	cfg, err := c.sub.PeerConfig(c.holding(ctx), c.env, agents.PeerSpec{
-		Name: d.Name, Description: d.Description, Instructions: d.Instructions, Model: d.Model, Tools: d.Tools,
-	})
+	cfg, err := c.configOf(ctx, d)
 	if err != nil {
 		return nil, err
 	}
+	return c.serveDefined(ctx, kit, d, cfg)
+}
+
+// configOf is the configuration of the peer d defines. What the loop may
+// give the peer is the loop's, whichever call ctx is of (holding); a
+// definition naming a tool the loop does not hold is refused. Resolving a
+// tool may start a server, so peer_create calls this without c.mu.
+func (c *peerSet) configOf(ctx context.Context, d Definition) (agentturn.Config, error) {
+	return c.sub.PeerConfig(c.holding(ctx), c.env, agents.PeerSpec{
+		Name: d.Name, Description: d.Description, Instructions: d.Instructions, Model: d.Model, Tools: d.Tools,
+	})
+}
+
+// serveDefined serves cfg, the configuration of the peer d defines
+// (configOf).
+func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config) (*peer, error) {
 	// The tools the peer is given, before what serving adds of its own.
 	given := toolNames(cfg.ResolveTools(ctx))
 	p, err := c.serve(ctx, kit, d.Name, cfg)
