@@ -305,7 +305,7 @@ func TestPrintAtTheEndOfItsInputAnswersForNobody(t *testing.T) {
 	}
 	checkRecordedQuestion(t, sess, "the worker sub-agent asks", "write", "cancel", "", agentsession.Trigger{})
 	// Nobody answered, so the sub-agent is not told the user denied
-	// its call: its call stays deferred and the task call fails
+	// its call: its call stays deferred and the call that sent it the work fails
 	// input-required (#163).
 	m.mu.Lock()
 	saw := strings.Join(slices.Collect(maps.Values(m.childSaw)), "\n")
@@ -404,7 +404,7 @@ func TestALineTypedBeforeAQuestionDoesNotAnswerIt(t *testing.T) {
 	defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
 		switch e := ev.(type) {
 		case *agentturn.ToolStart:
-			if e.Name == "task" {
+			if e.Name == "peer_send" {
 				busy.Do(func() { go pw.Write([]byte("!sleep 1\n")) })
 			}
 		case *agentturn.Question:

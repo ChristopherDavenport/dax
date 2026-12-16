@@ -766,7 +766,7 @@ func TestASubagentsQuestionInAnA2AConversationNeedsAView(t *testing.T) {
 					}
 				}
 				// Nobody could be asked: the sub-agent's call stays held,
-				// and its task call fails input-required (#163).
+				// and the call that sent it the work fails input-required (#163).
 				if got := strings.Join(got, "\n"); !strings.Contains(got, "hold by policy: the worker sub-agent asks") || strings.Contains(got, "allow by") {
 					t.Errorf("the conversation's decisions:\n%s\nwant the sub-agent's call held, unrun", got)
 				}

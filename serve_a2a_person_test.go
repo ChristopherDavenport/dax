@@ -449,7 +449,7 @@ func TestAnA2ACallerIsNotOfferedThePersonsTools(t *testing.T) {
 	}
 	var sub bool
 	for _, names := range theirs {
-		sub = sub || !slices.Contains(names, "task")
+		sub = sub || !slices.Contains(names, "peer_create")
 		for _, name := range append(kept, "memory_patch", "memory_forget", "memory_insert") {
 			if slices.Contains(names, name) {
 				t.Errorf("a caller's request offers %s: %v", name, names)
