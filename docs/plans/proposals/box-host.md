@@ -1,5 +1,9 @@
 # The box host: a box behaves the same here and on another machine
 
+**Removed** in the release after v0.0.81: every `--box` session runs in
+a place made by agentworkspace's maker (docs/sandbox.md). What follows
+is the design as it was.
+
 Repository: dax. No sibling release is needed: the box host is a dax
 mode, `dax box serve`, over the executor protocol dax already speaks
 (execution-boundary.md), and `internal/box` (#98) is its engine.

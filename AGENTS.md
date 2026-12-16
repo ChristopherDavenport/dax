@@ -51,8 +51,8 @@ package's shape.
   serve`), `execute.go` (`dax execute`), `workspacemcp.go` (`dax
   workspace-mcp`, hidden: workspace-mcp's command serving dax's tool
   sets, which a box's place and a directory over ssh run), `workspace.go` (`dax
-  workspace`, `--workspace`), `tunnel.go` (`--connect`, `workspace.hub`)
-  and `box.go` (`--box`, `dax box`).
+  workspace`, `--workspace`), `tunnel.go` (`--connect`, `workspace.hub`),
+  `place.go` (a `--box` session's place) and `boxcmd.go` (`dax box`).
 - `cmd/dax`: `dax.Main` with no options, nothing else.
 - `extension`: the `Extension` type and `Env`, what every extension,
   dax's own included, is built from.
@@ -93,9 +93,7 @@ package's shape.
   client (`agent/executor.go`, `agent.Executor`). dax's tool sets for
   them are `agent/toolsets.go`.
 - `internal/boxconfig`: the box host config and its validation, a session's request of it and what it resolves to; the standard library alone.
-- `internal/box`: a project's box over docker, the box host and its
-  relay (`docs/plans/proposals/box-host.md`).
-- `internal/boxplace`: the project a box is of, its images and secret references, and a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options, the MCP units beside the place (workspace-mcp's `unit`) with their secrets and the sweep of dead ones, and the harness's lifecycle client.
+- `internal/boxplace`: the project a box is of, its images and secret references, and a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options, the MCP units beside the place (workspace-mcp's `unit`) with their secrets and the sweep of dead ones, the names of containers an older dax's box host left, and the harness's lifecycle client.
 - `internal/config`: the JSON config layers, validation, `Resolve`.
 - `internal/offer`: MCP servers that hold secrets, and those `dax
   workspace --servers` offers.
@@ -163,8 +161,8 @@ an `Unreleased` changelog line:
   `agent.New` otherwise), and `dax workspace --servers` gives its own
   servers their values on its own host, offers a secret holder alone,
   under a grant without `exec` or `write`. No secret is sent to a
-  workspace; every other child (bash, the key command, the box host's
-  launcher) loses the variables.
+  workspace; every other child (bash, the key command among them)
+  loses the variables.
 - A project config field is refused unless it can only tighten. The one
   exception is `mcp_servers`: a project's servers start only once the
   user trusts that project's exact set (`--trust-mcp`), and a project's
@@ -215,7 +213,6 @@ an `Unreleased` changelog line:
   and never go through the executor. Every command dax runs from a line
   (`--executor`, MCP servers, the key command) goes through
   `internal/cmdline`'s `Split`. `internal/authn` and `internal/acp` are
-  standard library only, and so is `internal/boxconfig`; `internal/box` is too but for
-  agentworkspace's root (the place statement's types), its `mcpworkspace/wire`, agentredact's `secrets`, `internal/boxconfig` and `internal/boxplace`, so
-  it can move to agentworkspace. `internal/boxplace` may import agentworkspace's root, `checkout`, `container` and `ecosystem`, `agenttool`, workspace-mcp's `box`, `connect`, `maker`, `tools`, `toolset` and `unit` (the box server, its units and its lifecycle client) and `internal/boxconfig`, never `internal/box`. `internal/config` takes its box types from `internal/boxconfig`, so it stays free of the maker and docker. Bearer tokens are `internal/authn`'s:
+  standard library only, and so is `internal/boxconfig`.
+  `internal/boxplace` may import agentworkspace's root, `checkout`, `container` and `ecosystem`, `agenttool`, workspace-mcp's `box`, `connect`, `maker`, `tools`, `toolset` and `unit` (the box server, its units and its lifecycle client) and `internal/boxconfig`. `internal/config` takes its box types from `internal/boxconfig`, so it stays free of the maker and docker. Bearer tokens are `internal/authn`'s:
   no dax code uses a library's `BearerTokens` or `WithBearerToken`.
