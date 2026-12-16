@@ -285,6 +285,11 @@ func (s *Session) noteResumed(before resumedRecord, left []workspaceServers) {
 	}
 }
 
+// offeredNow says whether the session is offered a server it knows by name.
+func (s *Session) offeredNow(name string) bool {
+	return slices.ContainsFunc(s.serverNames, func(n offeredName) bool { return n.final == name })
+}
+
 // missingTool is a tool a resumed record had loaded that the session does
 // not have, and why.
 type missingTool struct {
@@ -309,9 +314,8 @@ func (s *Session) missingTools(ctx context.Context) {
 		s.serversMu.Unlock()
 		_, runs := s.Kit.MCP("mcp:" + server)
 		reason := "its server has no such tool now"
-		offeredNow := slices.ContainsFunc(s.serverNames, func(n offeredName) bool { return n.final == server })
 		switch {
-		case slices.Contains(s.moved, server) && s.unmapped && offeredNow:
+		case slices.Contains(s.moved, server) && s.unmapped && s.offeredNow(server):
 			reason = "the record does not say which server it was; load it again"
 		case slices.Contains(s.moved, server):
 			reason = "its server's name is another server's now"
