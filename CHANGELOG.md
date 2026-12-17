@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.85 - 2026-12-17
 
 - Added: in the terminal client, and in `dax attach`, ctrl+x lists the peers and sub-agents, those running first, Enter watches one's conversation live, read only, and Esc goes back. A created peer's conversation is named by its peer and label. A configured remote peer publishes no session and cannot be opened.
 - Dependencies: agentconsole v0.0.39 to v0.0.40, which lists a session's children and follows one as it is recorded. In a read-only view of another session ctrl+c goes back and never cancels the main run, and the banner says when the main session waits for an answer. A very long line, such as an error of several kilobytes, no longer slows drawing.
