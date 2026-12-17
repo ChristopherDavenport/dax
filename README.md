@@ -800,6 +800,13 @@ A conversation may create at most 256 (an A2A caller's at most 16).
   conversation, which is kept. A task the session closed on is told at
   the resumed session's first run.
 
+### Watching one
+
+In the terminal client, ctrl+x lists the peers and sub-agents, those
+running first. Enter opens one's conversation and follows it live, read
+only; Esc goes back. A configured remote peer publishes no session, so it
+cannot be opened.
+
 ### Questions and approvals
 
 A call a peer's policy asks about is put to you, naming the peer and
@@ -2803,6 +2810,10 @@ dax attach --token-file ~/.dax/serve/01a112e5-....token http://127.0.0.1:41753
   prompt, from any view, continues from there. A move the session
   refuses, while a run goes or from a call whose output is not on the
   path, is shown in the view that asked.
+- **Peers and sub-agents.** ctrl+x in an attached view lists them,
+  those running first; Enter watches one's conversation live, read only,
+  and Esc goes back. A configured remote peer, which publishes no
+  session, cannot be opened.
 
 ### Serving peers: `dax serve --a2a`
 

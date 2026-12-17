@@ -5,6 +5,11 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: in the terminal client, and in `dax attach`, ctrl+x lists the peers and sub-agents, those running first, Enter watches one's conversation live, read only, and Esc goes back. A created peer's conversation is named by its peer and label. A configured remote peer publishes no session and cannot be opened. Needs the agentconsole release after v0.0.39.
+- Changed: `ext/a2a` has `ParseSpawnID`, `SpawnID` read back, and `ext/memory` has `PassSpawnID`, the spawn ID of the background memory pass.
+
 ## v0.0.84 - 2026-12-16
 
 - Fixed: a `--box` session that started while another one's place was being made could take that place for a dead one, and the other session then failed to start. It now waits for the other's place to be made and leaves it alone (agentworkspace v0.0.19).
