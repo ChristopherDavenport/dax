@@ -303,7 +303,9 @@ configuration is made (the main agent's, the sub-agents', a fold's
 summary, `/think` and `/model`), never to a request on its way out, so
 the session records the effort that was sent. When the vendor cannot be
 asked, or does not know the model, the effort is asked for as
-configured. `--think` (default on)
+configured, but for a Claude model that always thinks under `anthropic`
+(Opus 5.5 and later, Fable, Mythos): its ID says so, and none becomes
+low, also behind a gateway that serves no `/v1/models/{id}`. `--think` (default on)
 asks for the `--effort` (`minimal`, `low` by default, `medium`, `high` or
 `xhigh`) with summaries and shows the reasoning; `--think=false` turns
 reasoning off. The effort is fitted like any other, so `medium` on a model

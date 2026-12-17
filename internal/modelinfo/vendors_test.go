@@ -193,6 +193,11 @@ func TestAnthropic(t *testing.T) {
 		"claude-thinks": `{"id":"claude-thinks","type":"model","display_name":"T","created_at":"2026-01-01T00:00:00Z",
 			"max_input_tokens":200000,"max_tokens":64000,
 			"capabilities":{"thinking":{"supported":true},"effort":{"supported":false}}}`,
+		"claude-opus-5-7": `{"id":"claude-opus-5-7","type":"model","display_name":"O","created_at":"2026-09-01T00:00:00Z"}`,
+		"claude-opus-5-5": `{"id":"claude-opus-5-5","type":"model","display_name":"O","created_at":"2026-09-01T00:00:00Z",
+			"max_input_tokens":1000000,"max_tokens":128000,
+			"capabilities":{"thinking":{"supported":true},"effort":{"supported":true,"low":{"supported":true},
+			"medium":{"supported":true},"high":{"supported":true},"xhigh":{"supported":true},"max":{"supported":true}}}}`,
 	}
 	srv := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/v1/models/")
@@ -222,6 +227,32 @@ func TestAnthropic(t *testing.T) {
 	}
 	if _, err := d.Describe(ctx, "nope"); err == nil {
 		t.Error("unknown model: no error")
+	}
+	// A model that always thinks has no none, which the adapter refuses:
+	// the endpoint does not say so, and a gateway may not serve it.
+	info, err = d.Describe(ctx, "claude-opus-5-5")
+	if err != nil || info.Source != "anthropic" || !slices.Equal(info.Efforts, []E{"low", "medium", "high", "xhigh", "max"}) {
+		t.Errorf("always-on model: %+v %v", info, err)
+	}
+	info, err = d.Describe(ctx, "claude-opus-5-7")
+	if err != nil || info.Reasons != Yes || info.Fit("none") != "low" {
+		t.Errorf("always-on model without capabilities: %+v %v", info, err)
+	}
+	for _, tc := range []struct {
+		model         string
+		asked, fitted E
+		known         bool
+	}{
+		{"claude-opus-5-6", "none", "low", true},
+		{"claude-fable-5", "none", "low", true},
+		{"claude-fable-5", "xhigh", "xhigh", true},
+		{"claude-sonnet-5-5", "none", "none", false},
+		{"claude-haiku-5-5", "none", "none", false},
+	} {
+		info, err := d.Describe(ctx, tc.model)
+		if err == nil || info.Known() != tc.known || info.Fit(tc.asked) != tc.fitted || info.ContextWindow != 0 {
+			t.Errorf("%s without the endpoint: %+v %v, %s fits to %s", tc.model, info, err, tc.asked, info.Fit(tc.asked))
+		}
 	}
 }
 

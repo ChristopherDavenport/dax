@@ -210,8 +210,10 @@ func tokens(n int64) string {
 }
 
 // Describer asks a vendor about a model. An error means the vendor
-// could not be asked or does not know the model; the caller then sends
-// requests as they were asked.
+// could not be asked or does not know the model. The Info beside it is
+// what is known of the model all the same, the zero Info for nothing;
+// requests are then fitted to that, and sent as they were asked where
+// it says nothing.
 type Describer interface {
 	Describe(ctx context.Context, model string) (Info, error)
 }

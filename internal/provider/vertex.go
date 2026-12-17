@@ -8,6 +8,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
 	"github.com/ChristopherDavenport/openresponses"
+	"github.com/ChristopherDavenport/openresponses/providers/anthropic"
 )
 
 // Vertex AI serves more than one vendor's models behind one project,
@@ -83,6 +84,12 @@ func (vertexDescriber) Describe(_ context.Context, model string) (modelinfo.Info
 	info := modelinfo.Info{Source: "vertex", Reasons: modelinfo.Yes}
 	switch vertexFamily(model) {
 	case familyClaude:
+		if anthropic.ThinkingFor(model) == anthropic.ThinkingAlwaysOn {
+			// The adapter refuses none for these, some of them (Fable 5)
+			// older than 5.5.
+			info.Efforts = claude55
+			return info, nil
+		}
 		major, minor, ok := claudeGeneration(model)
 		switch v := major*100 + minor; {
 		case !ok:

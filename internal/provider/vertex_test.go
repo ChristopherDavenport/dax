@@ -66,6 +66,8 @@ func TestVertexFitsEffortsByGeneration(t *testing.T) {
 		{"claude-opus-5", nil},
 		{"claude-opus-5-5", map[string]string{"none": "minimal", "xhigh": "xhigh", "high": "high"}},
 		{"claude-sonnet-5-5", map[string]string{"none": "minimal", "low": "low"}},
+		{"claude-fable-5", map[string]string{"none": "minimal", "xhigh": "xhigh"}},
+		{"claude-mythos-preview", map[string]string{"none": "minimal"}},
 		{"claude-opus-6", map[string]string{"none": "minimal"}},
 		{"claude-sonnet-5-5-20261001", map[string]string{"none": "minimal"}},
 		{"claude-next", nil},

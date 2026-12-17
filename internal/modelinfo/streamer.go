@@ -80,7 +80,8 @@ func Of(s openresponses.Streamer) *Streamer {
 // Describe returns what is known about model, asking the vendor the
 // first time. A failure is kept like an answer, so a vendor that is
 // down is asked once, not on every request; a cancelled ctx is not
-// kept.
+// kept. The Info beside an error is what is known without the vendor
+// (see Describer).
 func (s *Streamer) Describe(ctx context.Context, model string) (Info, error) {
 	if s.describe == nil {
 		return Info{Model: model}, nil
@@ -95,10 +96,7 @@ func (s *Streamer) Describe(ctx context.Context, model string) (Info, error) {
 	info, err := s.describe.Describe(dctx, model)
 	info.Model = model
 	if err != nil && ctx.Err() != nil {
-		return Info{Model: model}, err
-	}
-	if err != nil {
-		info = Info{Model: model}
+		return info, err
 	}
 	s.seen[model] = result{info, err}
 	return info, err
@@ -121,7 +119,11 @@ func (s *Streamer) Fit(ctx context.Context, model string, want openresponses.Rea
 	}
 	info, err := s.Describe(ctx, model)
 	if err != nil && ctx.Err() == nil {
-		s.tell(model+"\x00err", fmt.Sprintf("[model info for %s unavailable: %v; reasoning is asked for as configured]", model, err))
+		msg := fmt.Sprintf("[model info for %s unavailable: %v", model, err)
+		if info.Efforts == nil {
+			msg += "; reasoning is asked for as configured"
+		}
+		s.tell(model+"\x00err", msg+"]")
 	}
 	got := info.Fit(want)
 	if got != want {
@@ -160,10 +162,11 @@ func (o over) CreateStream(ctx context.Context, req openresponses.Request, sink 
 // check reports a request whose effort its model does not take.
 func (s *Streamer) check(ctx context.Context, req openresponses.Request) {
 	if want := req.Reasoning.Effort; want != "" {
-		if info, err := s.Describe(ctx, req.Model); err == nil {
-			if got := info.Fit(want); got != want {
-				s.tell(req.Model+"\x00unfitted"+string(want), fmt.Sprintf("[%s: a request asks for reasoning effort %s, which %s says is not accepted; sent as asked]", req.Model, want, info.Source))
-			}
+		// An error leaves the efforts unknown or what is known without
+		// the vendor; Fit changes nothing on unknown ones.
+		info, _ := s.Describe(ctx, req.Model)
+		if got := info.Fit(want); got != want {
+			s.tell(req.Model+"\x00unfitted"+string(want), fmt.Sprintf("[%s: a request asks for reasoning effort %s, which %s says is not accepted; sent as asked]", req.Model, want, info.Source))
 		}
 	}
 }
