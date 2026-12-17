@@ -186,6 +186,27 @@ func TestAFailureIsKeptAndToldOnce(t *testing.T) {
 	}
 }
 
+// partly says what it knows of a model beside the error it got.
+type partly struct{ info Info }
+
+func (d partly) Describe(context.Context, string) (Info, error) {
+	return d.info, errors.New("404 no such route")
+}
+
+func TestAFailureKeepsWhatIsKnownWithoutTheVendor(t *testing.T) {
+	var notes []string
+	s := Of(Wrap(&recorder{}, partly{Info{Source: "model ID", Efforts: []E{"low", "high"}}}, func(m string) { notes = append(notes, m) }))
+	for range 2 {
+		if got := s.Fit(context.Background(), "m", "none"); got != "low" {
+			t.Errorf("none fitted to %q, want low", got)
+		}
+	}
+	if len(notes) != 2 || notes[0] != "[model info for m unavailable: 404 no such route]" ||
+		!strings.Contains(notes[1], "asking for low (model ID)") {
+		t.Errorf("notes: %q", notes)
+	}
+}
+
 func TestACancelledDescribeIsNotKept(t *testing.T) {
 	d := &table{infos: vary.infos}
 	var notes []string

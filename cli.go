@@ -1448,6 +1448,9 @@ func describeModel(ctx context.Context, s openresponses.Streamer, m provider.Mod
 		return modelinfo.Info{}, ""
 	}
 	info, err := w.Describe(ctx, m.Name)
+	if err != nil && info.Known() {
+		return info, info.String() + "; the rest is unknown (" + err.Error() + ")"
+	}
 	if err != nil {
 		return modelinfo.Info{}, "unknown (" + err.Error() + "); reasoning is sent as asked"
 	}

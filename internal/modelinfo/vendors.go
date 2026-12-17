@@ -16,6 +16,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/ChristopherDavenport/openresponses"
+	"github.com/ChristopherDavenport/openresponses/providers/anthropic"
 )
 
 const none = openresponses.ReasoningEffortNone
@@ -23,17 +24,37 @@ const none = openresponses.ReasoningEffortNone
 // noReasoning is a model that takes no effort but none.
 var noReasoning = []openresponses.ReasoningEffort{none}
 
+// alwaysOnEfforts are the efforts of a Claude model that always thinks,
+// when only its ID is known. Every such model takes low, the one none
+// is fitted to; the rest are listed so an effort the person asked for
+// goes out as asked.
+var alwaysOnEfforts = []openresponses.ReasoningEffort{
+	openresponses.ReasoningEffortLow,
+	openresponses.ReasoningEffortMedium,
+	openresponses.ReasoningEffortHigh,
+	openresponses.ReasoningEffortXHigh,
+	"max",
+}
+
 // Anthropic describes a model from GET /v1/models/{id}. The efforts are
 // those the anthropic adapter can send: it maps an effort onto
 // output_config.effort, so a model without effort support takes only
 // none (thinking disabled), whatever thinking it supports otherwise.
+// The endpoint does not say whether thinking can be turned off, so that
+// is the adapter's to say: it refuses none for a model whose ID reads
+// as one that always thinks. That much is known without the endpoint
+// too, which a gateway may not serve, and comes with the error.
 func Anthropic(models *sdk.ModelService) Describer { return anthropicDescriber{models} }
 
 type anthropicDescriber struct{ models *sdk.ModelService }
 
 func (d anthropicDescriber) Describe(ctx context.Context, model string) (Info, error) {
 	m, err := d.models.Get(ctx, model, sdk.ModelGetParams{})
+	alwaysOn := anthropic.ThinkingFor(model) == anthropic.ThinkingAlwaysOn
 	if err != nil {
+		if alwaysOn {
+			return Info{Source: "model ID", Reasons: Yes, Efforts: slices.Clone(alwaysOnEfforts)}, err
+		}
 		return Info{}, err
 	}
 	c := m.Capabilities
@@ -46,7 +67,10 @@ func (d anthropicDescriber) Describe(ctx context.Context, model string) (Info, e
 		info.Images = Yes
 	}
 	if c.Effort.Supported {
-		efforts := []openresponses.ReasoningEffort{none}
+		efforts := []openresponses.ReasoningEffort{}
+		if !alwaysOn {
+			efforts = append(efforts, none)
+		}
 		for _, l := range []struct {
 			e  openresponses.ReasoningEffort
 			ok bool
@@ -64,6 +88,10 @@ func (d anthropicDescriber) Describe(ctx context.Context, model string) (Info, e
 			}
 		}
 		info.Efforts = efforts
+	} else if alwaysOn {
+		// An answer without the capabilities, as a gateway's own models
+		// endpoint may give: the ID still says it thinks.
+		info.Reasons, info.Efforts = Yes, slices.Clone(alwaysOnEfforts)
 	}
 	return info, nil
 }
