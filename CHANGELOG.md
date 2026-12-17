@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.86 - 2026-12-17
 
 - Fixed: compaction, `/compact` included, failed on every Claude model that always thinks (Opus 5.5 and later, Fable, Mythos) under the `anthropic` provider, with "always thinks and cannot turn thinking off": dax asked for the summary at effort `none`, which these refuse. It is now asked at `low`, as is any other request with thinking off. This holds behind a gateway that does not serve `/v1/models/{id}`, where dax reads it from the model ID; the window stays unknown there, so set `context_window` for the conversation to fold by size. Under `vertex` the same is fixed for Fable 5 and 5.1 and Mythos Preview.
 - Dependencies: openresponses and its anthropic and gemini providers v0.0.24 to v0.0.25, whose `ThinkingFor` says how a Claude model ID takes an effort.
