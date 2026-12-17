@@ -273,7 +273,7 @@ func (f *tuiFront) session(ctx context.Context, sess *agent.Session, hh *herdrHo
 	}
 	// The client answers the questions asked while a call runs.
 	defer sess.Answering()()
-	opts := append([]console.Option{console.WithToolRenderers(f.info.Renderers), console.WithToolSummarizers(f.info.Summarizers)}, f.console...)
+	opts := append([]console.Option{console.WithToolRenderers(f.info.Renderers), console.WithToolSummarizers(f.info.Summarizers), console.WithChildLabel(childLabel)}, f.console...)
 	if f.info.Origin != nil {
 		opts = append(opts, console.WithToolOrigin(f.info.Origin))
 	}

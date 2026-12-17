@@ -68,9 +68,10 @@ type Background struct {
 	Model string
 }
 
-// passSpawn is the spawn ID of every pass of a conversation: the first
-// starts the child, each later one continues it, after a restart too.
-const passSpawn = "dax-memory-pass"
+// PassSpawnID is the spawn ID of every pass of a conversation: the first
+// starts the child, each later one continues it, after a restart too. It
+// is exported for a client that names the session's children.
+const PassSpawnID = "dax-memory-pass"
 
 // passSource is the pass's own policy source, granted under its grant
 // scope: the memory writers allowed where nothing else asks.
@@ -222,9 +223,9 @@ func (p *passer) pass(ctx context.Context, items openresponses.Items, auto bool)
 		return err
 	}
 	arch := archives(scopes)
-	cctx, err := kit.ContinueChild(ctx, passSpawn)
+	cctx, err := kit.ContinueChild(ctx, PassSpawnID)
 	if errors.Is(err, session.ErrNoSpawn) {
-		cctx, err = kit.StartChild(ctx, passSpawn)
+		cctx, err = kit.StartChild(ctx, PassSpawnID)
 	}
 	if err != nil {
 		return err
@@ -232,7 +233,7 @@ func (p *passer) pass(ctx context.Context, items openresponses.Items, auto bool)
 	// The person's "yes, always" to a write is the pass's alone, kept
 	// under its grant scope for the session: never the main agent's.
 	cctx = extension.WithOwnGrants(cctx)
-	passID := agentsession.SpawnedSessionID(kit.SessionID(), passSpawn)
+	passID := agentsession.SpawnedSessionID(kit.SessionID(), PassSpawnID)
 	from, err := lastSeq(cctx, mem)
 	if err != nil {
 		return err

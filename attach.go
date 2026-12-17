@@ -221,6 +221,7 @@ func (f *attachFront) Run(ctx context.Context, base, token string) error {
 		console.WithToolRenderers(renderers),
 		console.WithToolSummarizers(summarizers),
 		console.WithToolOrigin(origin),
+		console.WithChildLabel(childLabel),
 		console.WithDrainTimeout(0),
 		console.WithWarn(func(string) {}),
 	}, f.console...)
@@ -305,6 +306,18 @@ func (r *remoteRecord) Follow(ctx context.Context, from agentsession.Cursor) ite
 	id, err := r.id(ctx)
 	if err != nil {
 		return func(yield func(agentsession.Change, error) bool) { yield(agentsession.Change{}, err) }
+	}
+	return r.store.Follow(ctx, id, from)
+}
+
+var _ client.SessionFollower = (*remoteRecord)(nil)
+
+// FollowSession follows another session of the served store, a child's
+// whose record grows while it runs; the empty ID is the served session,
+// as in Read.
+func (r *remoteRecord) FollowSession(ctx context.Context, id string, from agentsession.Cursor) iter.Seq2[agentsession.Change, error] {
+	if id == "" {
+		return r.Follow(ctx, from)
 	}
 	return r.store.Follow(ctx, id, from)
 }

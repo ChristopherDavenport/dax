@@ -1,0 +1,91 @@
+package dax
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/ChristopherDavenport/agentconsole/view"
+	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agentsession/remote"
+	"github.com/ChristopherDavenport/agentturn/front/control"
+
+	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
+	"github.com/ChristopherDavenport/dax/ext/memory"
+	"github.com/ChristopherDavenport/dax/internal/authn"
+	"github.com/ChristopherDavenport/dax/policy"
+)
+
+func TestChildLabel(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		link view.Link
+		want string
+	}{
+		{"a created peer", view.Link{SpawnID: daxa2a.SpawnID("scout", "main")}, "scout · main"},
+		{"another conversation", view.Link{SpawnID: daxa2a.SpawnID("code-review", "round-2")}, "code-review · round-2"},
+		{"the memory pass", view.Link{SpawnID: memory.PassSpawnID}, "memory pass"},
+		{"a call's child", view.Link{CallID: "call_1"}, ""},
+		{"a remote peer", view.Link{URL: "http://localhost:9000", CallID: "call_1"}, ""},
+		{"another spawn ID", view.Link{SpawnID: "peer_Scout_main"}, ""},
+		{"nothing", view.Link{}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := childLabel(c.link); got != c.want {
+				t.Errorf("childLabel(%+v) = %q, want %q", c.link, got, c.want)
+			}
+		})
+	}
+}
+
+// The attached view's record follows a child's session over the wire,
+// and the served session's under the empty ID.
+func TestAnAttachedViewFollowsAChildsSession(t *testing.T) {
+	s := startServe(t, &steps{parent: askPeer("look")}, policy.Rules{})
+	r := s.attach()
+	r.type_("go\r")
+	r.waitOutput("all done")
+	r.quit()
+
+	hc, err := authn.Client(http.DefaultClient, s.url, s.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctl, err := control.Dial(t.Context(), s.url+controlPrefix, control.WithHTTPClient(hc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := remote.Dial(s.url+storePrefix, remote.WithHTTPClient(hc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &remoteRecord{store: store, controls: &remoteControls{c: ctl}}
+	served := s.rig.sess.ID()
+	child := agentsession.SpawnedSessionID(served, daxa2a.SpawnID("worker", "main"))
+	for _, c := range []struct{ name, id, want string }{
+		{"the served session", "", served},
+		{"a child", child, child},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			for ch, err := range rec.FollowSession(ctx, c.id, "") {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ch.Kind != agentsession.Snapshot {
+					t.Fatalf("first change is %v, want a snapshot", ch.Kind)
+				}
+				if got := ch.Session.Header().ID; got != c.want {
+					t.Errorf("followed %q, want %q", got, c.want)
+				}
+				if len(ch.Session.Entries()) == 0 {
+					t.Error("the snapshot holds no entries")
+				}
+				return
+			}
+			t.Fatal("the follow yielded nothing")
+		})
+	}
+}

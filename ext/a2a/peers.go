@@ -79,6 +79,22 @@ func SpawnID(peer, conversation string) string {
 	return "peer_" + peer + "_" + conversation
 }
 
+// ParseSpawnID is SpawnID read back: the created peer and the
+// conversation a spawn ID names, for a client that lists a session's
+// children. ok is false for any other spawn ID, and for one whose name or
+// label is not one a peer or a conversation can have.
+func ParseSpawnID(spawnID string) (peer, conversation string, ok bool) {
+	rest, found := strings.CutPrefix(spawnID, "peer_")
+	if !found {
+		return "", "", false
+	}
+	peer, conversation, found = strings.Cut(rest, "_")
+	if !found || !peerName.MatchString(peer) || !peerName.MatchString(conversation) {
+		return "", "", false
+	}
+	return peer, conversation, true
+}
+
 // PeerNS is the namespace of the custom entry peer_create writes in the
 // main session: a created peer's Definition.
 const PeerNS = "dax.peer"
