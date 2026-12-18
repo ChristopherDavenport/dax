@@ -5,6 +5,11 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: a bash command that exits non-zero, or is killed, is an error result: its row shows as failed and the model's provider is told so where it has a flag; the text is unchanged.
+- Dependencies: workspace-mcp v0.0.9 to v0.0.10 (the `bash` tool's non-zero or killed result is an error result); agenttool, mcpclient and mcpserver v0.0.40 to v0.0.41, which carry an error result over MCP as a result, not a Go error.
+
 ## v0.0.89 - 2026-12-18
 
 - Fixed: `peer_create` with `"tools": []` gave the peer the default tools, as if `tools` were left out; it is refused with "name at least one tool, or leave tools out for the default". `tools` sent as a string holding the array (`"[\"read\"]"`) is taken as the array.

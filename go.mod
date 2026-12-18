@@ -14,9 +14,9 @@ require (
 	github.com/ChristopherDavenport/agentsession v0.0.48
 	github.com/ChristopherDavenport/agentskill v0.0.14
 	github.com/ChristopherDavenport/agentsmd v0.0.6
-	github.com/ChristopherDavenport/agenttool v0.0.40
-	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.40
-	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.40
+	github.com/ChristopherDavenport/agenttool v0.0.41
+	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.41
+	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.41
 	github.com/ChristopherDavenport/agentturn v0.0.57
 	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.57
 	github.com/ChristopherDavenport/agentturn/session v0.0.57
@@ -28,7 +28,7 @@ require (
 	github.com/ChristopherDavenport/openresponses v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27
-	github.com/ChristopherDavenport/workspace-mcp v0.0.9
+	github.com/ChristopherDavenport/workspace-mcp v0.0.10
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
 	github.com/charmbracelet/x/ansi v0.11.8

@@ -327,3 +327,21 @@ func TestALateResultMarkedAsAnErrorIsDrawnAsFailed(t *testing.T) {
 		t.Errorf("a process end marked as an error was not drawn as one: %+v", last)
 	}
 }
+
+// A bash call whose output is marked as an error (the client's Failed) is
+// drawn as a failed exit as before: the status label as an error line, the
+// output shown, and no "Error:" line made up.
+func TestABashCallMarkedFailedIsDrawnAsAFailedExit(t *testing.T) {
+	r := Renderers("")["bash"]
+	c := view.Call{CallID: "c", Name: "bash", Args: `{"command":"make test"}`, State: view.CallEnded, Output: "boom\n[exit 3]", Committed: true}
+	before, _ := r.Body(c, true)
+	c.Failed = true
+	after, ok := r.Body(c, true)
+	if !ok || !slices.Equal(drawn(after, ok), drawn(before, true)) {
+		t.Errorf("drawn %q, want as unmarked %q", drawn(after, ok), drawn(before, true))
+	}
+	got := drawn(after, ok)
+	if len(got) != 2 || got[0] != "boom" || got[1] != "exit 3" || after[1][0].Role != toolview.Error {
+		t.Errorf("drawn %q", got)
+	}
+}
