@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"github.com/ChristopherDavenport/agentsession"
 	"io/fs"
 	"path"
 	"syscall"
@@ -314,6 +315,10 @@ func outputs(s *Session) []string {
 	var out []string
 	for _, it := range s.ag.State().Transcript {
 		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			// A late output is a call's second output, not an answer to a call.
+			if _, late := agentsession.LateOf(o); late {
+				continue
+			}
 			out = append(out, o.Output.Text)
 		}
 	}
