@@ -27,6 +27,7 @@
 package a2a
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -239,44 +240,66 @@ func (o Options) creates() bool {
 	return !o.NoCreate && o.Subagent.HasDefault()
 }
 
-// reportMargin is what a framed report may take past a2atool's
-// ReportTextBytes: the line saying it was cut, and the bytes that
-// neutralising the frame's markers adds.
-const reportMargin = 4 << 10
-
-// reportTextBytes is the room a report's text is given in a frame (step C reworks it).
-const reportTextBytes = 16 << 10
-
 // frameReport words a held peer's further answer (a2atool.ReportEvent)
-// to a message peer_send sent: the header names the peer and its task,
-// and the text is the answer itself, not the JSON that carries it, whole.
+// to a message peer_send sent, as the offer the loop builds from the
+// event item at every request: the header names the peer and its task,
+// and the text is the answer itself, not the JSON that carries it. The
+// report's artifacts follow the text as their compact JSON (a file part
+// is its URI and size, never its bytes); a report whose text the peer's
+// event was too large for says how much of it is shown ("text_cut").
 // Data that is not that object is left to the session's frame.
 func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEvent, bool) {
 	if tool != SendTool || ev.Name != a2atool.ReportEvent {
 		return extension.FramedEvent{}, false
 	}
 	var d struct {
-		Agent string `json:"agent"`
-		Task  string `json:"task"`
-		Text  string `json:"text"`
-		Last  bool   `json:"last"`
+		Agent   string `json:"agent"`
+		Task    string `json:"task"`
+		Text    string `json:"text"`
+		TextCut *struct {
+			Shown int `json:"shown_bytes"`
+			Of    int `json:"of_bytes"`
+		} `json:"text_cut"`
+		Artifacts json.RawMessage `json:"artifacts"`
+		Last      bool            `json:"last"`
 	}
-	if err := json.Unmarshal(ev.Data, &d); err != nil || d.Agent == "" || d.Task == "" || d.Text == "" {
+	if err := json.Unmarshal(ev.Data, &d); err != nil || d.Agent == "" || d.Task == "" {
+		return extension.FramedEvent{}, false
+	}
+	var artifacts []json.RawMessage
+	if json.Unmarshal(d.Artifacts, &artifacts) != nil || len(artifacts) == 0 {
+		artifacts = nil
+	}
+	if d.Text == "" && artifacts == nil {
 		return extension.FramedEvent{}, false
 	}
 	// The task's ID is the remote server's text, and About is outside
 	// the untrusted markers: it is quoted, as the name is.
 	about := fmt.Sprintf("a further answer of the agent %q, on its task %q", d.Agent, d.Task)
+	if d.TextCut != nil {
+		about += fmt.Sprintf("; its text is cut to %d of %d bytes", d.TextCut.Shown, d.TextCut.Of)
+	}
 	if d.Last {
 		// First, since About is cut at its end.
 		about = lastReport + "; " + about
 	}
-	return extension.FramedEvent{
-		About:    about,
-		Text:     d.Text,
-		MaxBytes: reportTextBytes + reportMargin,
-	}, true
+	text := d.Text
+	if artifacts != nil {
+		var buf bytes.Buffer
+		if json.Compact(&buf, d.Artifacts) == nil {
+			if text != "" {
+				text += "\n"
+			}
+			text += "[artifacts: " + buf.String() + "]"
+		}
+	}
+	return extension.FramedEvent{About: about, Text: text, MaxBytes: reportFrameBytes}, true
 }
+
+// reportFrameBytes is the most of a report a frame holds: a report is
+// whole in the record (up to the agent's event size), and the model is
+// sent this much of it, as much as any delivery.
+const reportFrameBytes = 64 << 10
 
 // New is dax-a2a over the remotes in o. It owns the peer tools
 // (peer_create, peer_send, peers), the calls a message to a configured
@@ -542,25 +565,33 @@ func (c *reportCap) Emit(ctx context.Context, ev agenttool.EventOccurrence) erro
 		case n > maxReports:
 			return fmt.Errorf("more than %d reports of one call", maxReports)
 		case n == maxReports:
-			ev.Data = marked(ev.Data)
+			// The member is a few bytes more than tools/a2a sized the
+			// report to: a report the mark would push over the agent's
+			// bound goes unmarked, never lost (agentturn.ErrEventTooLarge).
+			last := ev
+			last.Data = marked(ev.Data)
+			err := c.EventSink.Emit(ctx, last)
+			if !errors.Is(err, agentturn.ErrEventTooLarge) {
+				return err
+			}
 		}
 	}
 	return c.EventSink.Emit(ctx, ev)
 }
 
-// marked is a report's data with the member "last" set, or data as it is
-// when it is no object.
+// marked is a report's data with the member "last" set, written at the
+// end so that the members keep their order (the text first), or data as it
+// is when it is no object.
 func marked(data json.RawMessage) json.RawMessage {
-	var members map[string]json.RawMessage
-	if err := json.Unmarshal(data, &members); err != nil || members == nil {
+	trim := bytes.TrimSpace(data)
+	if len(trim) < 2 || trim[0] != '{' || trim[len(trim)-1] != '}' || !json.Valid(trim) {
 		return data
 	}
-	members["last"] = json.RawMessage("true")
-	out, err := json.Marshal(members)
-	if err != nil {
-		return data
+	body := bytes.TrimSpace(trim[1 : len(trim)-1])
+	if len(body) == 0 {
+		return json.RawMessage(`{"last":true}`)
 	}
-	return out
+	return json.RawMessage(string(trim[:len(trim)-1]) + `,"last":true}`)
 }
 
 // positionedCap is a reportCap over a sink that takes positions.
