@@ -19,6 +19,11 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
+// lateAnswerBytes is the most of a sub-agent's or a peer message's answer
+// the model is sent (the record holds the whole): what a background job's
+// answer was cut at before late results were recorded raw.
+const lateAnswerBytes = 16 << 10
+
 // frameLateResult is agentkit.WithLateResultFrame's function: one header
 // naming the call, the tool, the task and how it ended, then what the
 // task produced between deliveryFrame's markers, cut as a delivery is.
@@ -79,7 +84,13 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 		header += "]"
 		max = 2 * deliveryHeaderBytes
 	}
-	text := deliveryFrame.text("", clipLine(header, max), deliveryFrame.payload(payload, deliveryMaxBytes))
+	limit := deliveryMaxBytes
+	if haveDetails {
+		// What a sub-agent's or a peer's answer was cut at before the
+		// record held it whole: the model is sent as much as it was.
+		limit = lateAnswerBytes
+	}
+	text := deliveryFrame.text("", clipLine(header, max), deliveryFrame.payload(payload, limit))
 	if len(rest) == 0 {
 		return openresponses.UserText(text), nil
 	}

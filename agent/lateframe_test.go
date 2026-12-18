@@ -63,3 +63,30 @@ func TestFrameLateResult(t *testing.T) {
 		})
 	}
 }
+
+// The model is sent as much of an answer as it was before the record held
+// it whole: 16 KiB of a sub-agent's or a peer's, 64 KiB of any other.
+func TestFrameLateResultCutsWhereItAlwaysDid(t *testing.T) {
+	big := strings.Repeat("a", 100<<10)
+	for _, tc := range []struct {
+		name    string
+		details any
+		want    string
+	}{
+		{"a sub-agent", extension.LateDetails{Kind: extension.LateSubAgent, Name: "fork", Outcome: extension.LateFinished}, "[cut: 16384 of 102400 bytes]"},
+		{"a peer message", extension.LateDetails{Kind: extension.LatePeerMessage, Peer: "p", Conversation: "c", Outcome: extension.LateFinished}, "[cut: 16384 of 102400 bytes]"},
+		{"no details", nil, "[cut: 65536 of 102400 bytes]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := agenttool.Text(big)
+			res.Details = tc.details
+			it, err := frameLateResult(agentturn.LateResult{CallID: "c1", Tool: "fork", State: agenttool.TaskState{ID: "t", Status: agenttool.TaskCompleted, Result: &res}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text := it.(*openresponses.Message).Text(); !strings.Contains(text, tc.want) {
+				t.Errorf("frame lacks %q (len %d)", tc.want, len(text))
+			}
+		})
+	}
+}

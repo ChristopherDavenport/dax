@@ -50,8 +50,9 @@ func TestOnlyAPeerSendReportIsWorded(t *testing.T) {
 			if got.Text != "one\ntwo" || got.About != about {
 				t.Errorf("framed = %+v", got)
 			}
-			if got.MaxBytes < 16<<10 {
-				t.Errorf("MaxBytes = %d, want room for a whole report", got.MaxBytes)
+			// The model is sent what a report always was: 16 KiB and a margin.
+			if got.MaxBytes != 16<<10+4<<10 {
+				t.Errorf("MaxBytes = %d, want 16 KiB of text and the margin", got.MaxBytes)
 			}
 		})
 	}

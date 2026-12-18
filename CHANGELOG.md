@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: the record holds the whole answer of a background sub-agent, fork or peer message and the whole of a peer's report, and the model is sent the same amount as before (16 KiB of a job's answer, 16 KiB of a report's text), cut with the same "cut" line.
 - Changed: sessions recorded from this version are written in agentsession format 0.26 and need this dax or later to resume; an earlier dax refuses them.
 - Changed: a background task's end (a process, a sub-agent, a fork, a peer's answer) reaches the model as the call's late result, with one header instead of two, and is recorded as the raw answer, unclipped, as a second output of the call (marked late; the first output is marked interim) instead of a user message. A tool's or task's event is recorded as an `agenttool:event` item, a missed stretch as an `agenttool:event_gap`. The terminal client draws them from the record and shows what the model was sent in place of them. Over ACP a late result updates its tool call and events are not replayed as user messages. Sessions recorded before still resume.
 - Changed: `agents.LateResult` takes an `extension.LateDetails` (`LateResult(d extension.LateDetails, started, res, err)`) and returns the raw answer, with the facts in the result's `Details`; `extension.LateDetails` and `extension.LateDetailsOf` are new, and the tool descriptions say a background answer arrives as the call's late result.

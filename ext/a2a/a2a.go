@@ -298,8 +298,10 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 
 // reportFrameBytes is the most of a report a frame holds: a report is
 // whole in the record (up to the agent's event size), and the model is
-// sent this much of it, as much as any delivery.
-const reportFrameBytes = 64 << 10
+// sent what it was before reports were whole: 16 KiB of text, and a margin
+// for the line saying it was cut and the bytes that neutralising the
+// frame's markers adds.
+const reportFrameBytes = 16<<10 + 4<<10
 
 // New is dax-a2a over the remotes in o. It owns the peer tools
 // (peer_create, peer_send, peers), the calls a message to a configured
