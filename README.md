@@ -394,7 +394,7 @@ it is done with it. A task of `dax serve --a2a` stays working the same
 way, until its caller cancels it, which ends the work too (see
 [Serving peers](#serving-peers-dax-serve---a2a)).
 
-**What a person sees of a late result.** A background task's end is recorded as it is, the raw answer, unclipped, as a second output of the call that started it, marked late, beside the first, marked interim. The model is sent one header and the answer between untrusted-data markers (dax's frame, built at each request from the record, so what is stored is never the frame). The terminal client draws the late output as that call's result, in its tool's own way (a background process's end as command output with its exit status, a sub-agent's, fork's or peer's answer as markdown), an event as a row of its own, and a collapsed "sent to the model" line, opened with the output switch (ctrl+o) and kept collapsed while thinking is expanded, for what the model was sent in its place. A result marked as an error (a background process that exited non-zero or was killed, a sub-agent, fork or peer message that failed) is drawn as failed ("completed with an error"), and the model is told "completed, with an error"; the interim receipt is hidden once the late result is there. Over ACP a late result updates its tool call (the call stays in progress after the interim output, then completes or fails), and events are not replayed as user messages. A session recorded before this, which holds a late result as a user message under dax's old header, still resumes and continues. The same holds for peers (a peer message's answer), forks and tool and server events: an event is an `agenttool:event` item (a missed stretch an `agenttool:event_gap`) on the record, framed as an untrusted notification.
+**What a person sees of a late result.** A background task's end is recorded as it is, the raw answer, unclipped, as a second output of the call that started it, marked late, beside the first, marked interim. The model is sent one header and the answer between untrusted-data markers (dax's frame, built at each request from the record, so what is stored is never the frame). The terminal client draws the late output as that call's result, in its tool's own way (a background process's end as command output with its exit status, a sub-agent's, fork's or peer's answer as markdown), an event as a row of its own, and a collapsed "sent to the model" line, opened with its own key, ctrl+s,, for what the model was sent in its place. A result marked as an error (a background process that exited non-zero or was killed, a sub-agent, fork or peer message that failed) is drawn as failed ("completed with an error"), and the model is told "completed, with an error"; the interim receipt is hidden once the late result is there. Over ACP a late result updates its tool call (the call stays in progress after the interim output, then completes or fails), and events are not replayed as user messages. A session recorded before this, which holds a late result as a user message under dax's old header, still resumes and continues. The same holds for peers (a peer message's answer), forks and tool and server events: an event is an `agenttool:event` item (a missed stretch an `agenttool:event_gap`) on the record, framed as an untrusted notification.
 
 The sub-agent model is the session's, as the main model is. A created
 peer naming no model runs it. `subagent_model` (or `--subagent-model`)
@@ -2371,12 +2371,14 @@ make the line up:
   processes and sub-agents among them, and the servers' event
   subscriptions being watched, `bg 2`, cyan; hidden when none is). `model`
   names the model dax runs next, by its name alone, and `context`
-  divides by the window dax believes that model has (`ctx 41%
-  410k/1.0M`). `tokens` is the session's totals, what was sent and
-  received; once the provider served any input from its cache it
-  splits what was sent into cached and uncached (`tokens 412k sent =
-  398k cached + 14.0k uncached · 9.1k received`), and the split goes
-  first on a narrow line. `cost` prices them by model.
+  divides by the window dax believes that model has and shows the
+  context's new and cached input apart (`ctx 41% 12.0k↑ 398k⚡`, ↑ being
+  the input less what the cache served). `tokens` shows the same split for
+  the run (`14.0k↑ 398k⚡ / 9.1k↓`: new input, cached input, output).
+  `tokens` and `cost` are totals over the session and every child session
+  it controls, peers and sub-agents to any depth; a model with no price
+  anywhere in that tree turns `cost` into `unpriced: <model>`. `cost`
+  prices them by model.
 - `colors`, by segment: a color (`black`, `red`, `green`, `yellow`,
   `blue`, `magenta`, `cyan`, `white`, `gray`, the `bright-` ones, a
   number from 0 to 255, or `#rrggbb`), or for `context`, `tokens`,
