@@ -159,7 +159,9 @@ func (m *bgModels) parentSaw(text string) bool {
 func sentInput(req openresponses.Request) openresponses.Items {
 	out, _, err := openresponses.Present(req, "test")
 	if err != nil {
-		return req.Input
+		// A fake model has no t: a panic in its stream fails the test
+		// loudly, which a fallback to the true input would not.
+		panic("sentInput: openresponses.Present: " + err.Error())
 	}
 	return out.Input
 }
