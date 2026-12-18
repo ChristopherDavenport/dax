@@ -633,6 +633,12 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg
 	// held: that report arrives as an event on the call's inbox, and
 	// wakes this peer as one wakes the main agent.
 	cfg.Events, cfg.FrameEvent = main.Events, main.FrameEvent
+	// A late output or an event of the peer's own is offered in its
+	// frame, and the presentation the adapter reports is handed back by
+	// the recorder of the conversation the request is for: the kit's
+	// hook finds it on the run's context (kit.StartChild put it there),
+	// as it does the session's own.
+	cfg.PresentRequest = main.PresentRequest
 	// The consent is from the verdicts of the peer's own calls
 	// (Env.ChildPolicy), not the main agent's observer.
 	cfg.Consent = peerConsent(c.env.ChildConsent())
