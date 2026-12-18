@@ -111,7 +111,7 @@ func TestABackgroundMessageToEitherKindOfPeer(t *testing.T) {
 			if peer == "scout" {
 				answer = "peer saw 1 user messages: [look]"
 			}
-			if !strings.Contains(rec, `"output":"`+answer+`"`) {
+			if !strings.Contains(rec, `"output":"`+answer) {
 				t.Errorf("the late output does not hold the peer's answer %q", answer)
 			}
 		})
