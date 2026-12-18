@@ -124,6 +124,26 @@ func TestAPeerIsGivenTheToolsItsCreationNames(t *testing.T) {
 	}
 }
 
+// A tools list sent as a string holding the array is the array, and tools
+// left out, or null, is the default set.
+func TestAPeerIsGivenToolsSentAsAStringHoldingTheList(t *testing.T) {
+	var ran int
+	calls := peerCalls("one", "look", map[string]any{"tools": `["read"]`})
+	calls = append(calls, peerCalls("two", "as ever", nil)...)
+	calls = append(calls, peerCalls("three", "by null", map[string]any{"tools": nil})...)
+	model := &byBrief{parent: scripted{calls: calls}}
+	runGrant(t, model, &ran)
+	if got := model.toolsOf("look"); got != "read,tasks,task_output,task_cancel" {
+		t.Errorf("a peer given the string [\"read\"] was sent %s", got)
+	}
+	const def = "read,write,edit,glob,grep,ls,bash,background,tasks,task_output,task_cancel"
+	for _, brief := range []string{"as ever", "by null"} {
+		if got := model.toolsOf(brief); got != def {
+			t.Errorf("%s: a peer given no tools was sent %s, want the default", brief, got)
+		}
+	}
+}
+
 // What a creation may not give: a tool that is the main conversation's
 // own, fork, and a name that is no tool of the caller's. Each is refused
 // and no peer of the name is there to send to.
@@ -134,6 +154,8 @@ func TestAPeerIsRefusedToolsThatAreNotItsCreatorsToGive(t *testing.T) {
 		`["read","nonesuch"]`:    "tools: nonesuch is not one of your tools",
 		`["read","explore"]`:     "tools: explore is not one of your tools",
 		`[" "]`:                  "tools: name at least one tool",
+		`[]`:                     "tools: name at least one tool",
+		`"[]"`:                   "tools: name at least one tool",
 	} {
 		var ran int
 		model := &byBrief{parent: scripted{calls: [][2]string{

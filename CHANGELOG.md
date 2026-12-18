@@ -5,6 +5,10 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: `peer_create` with `"tools": []` gave the peer the default tools, as if `tools` were left out; it is refused with "name at least one tool, or leave tools out for the default". `tools` sent as a string holding the array (`"[\"read\"]"`) is taken as the array.
+
 ## v0.0.88 - 2026-12-18
 
 - Changed: the terminal client draws a late result with its tool's renderer, as the tool's ordinary result is drawn: a background process's end as command output with its exit status and duration (`exit 3 after 2s`, `killed by signal after 1m30s`), a sub-agent's, fork's or peer's answer as markdown, and a failed, cancelled or waiting one as a short line. `toolrender`'s renderers read `view.Call.Late`.
