@@ -398,3 +398,48 @@ func TestABackgroundProcessExitWakesTheSession(t *testing.T) {
 		t.Errorf("trust = %+v", it.Trust)
 	}
 }
+
+// A session recorded before late results were outputs holds one as a user
+// message under the callee trigger, carrying dax's old header. It still
+// resumes, the message stays in what the model reads, and a run goes on.
+func TestAnOldFormatLateResultAsAUserMessageStillResumes(t *testing.T) {
+	model := &echo.Adapter{}
+	o := options(t, model)
+	s, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := extension.Delivery{
+		Trigger: agentturn.CalleeTrigger("call_old", "task-old"),
+		Header:  "[Background task sub-agent (call call_old) finished after 3s]",
+		Payload: "OLD-SHAPE-ANSWER",
+	}
+	if err := s.deliver(old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ag.Prompt(t.Context(), openresponses.UserText("first")); err != nil {
+		t.Fatal(err)
+	}
+	waitCond(t, "the run to take it", func() bool { return transcriptHas(s, "OLD-SHAPE-ANSWER") && idle(s) })
+	id := s.ID()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	it := deliveryEntry(t, o, id, "OLD-SHAPE-ANSWER")
+	if m, ok := it.Item.(*openresponses.Message); !ok || !strings.Contains(m.Text(), "[Background task sub-agent (call call_old) finished after 3s]") {
+		t.Fatalf("the old-format record is %T %+v", it.Item, it.Item)
+	}
+
+	r, err := Resume(t.Context(), o, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	end, err := r.ag.Prompt(t.Context(), openresponses.UserText("go on"))
+	if err != nil || end.Reason != agentturn.ReasonDone {
+		t.Fatalf("the resumed run: %v, %v", end, err)
+	}
+	if !transcriptHas(r, "OLD-SHAPE-ANSWER") || !transcriptHas(r, "go on") {
+		t.Errorf("the resumed transcript lost the old late result or the new prompt")
+	}
+}
