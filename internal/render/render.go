@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -59,8 +60,22 @@ func (p *Printer) Handle(_ context.Context, ev agentturn.Event) error {
 		// some turns ago and has not seen take effect.
 		if e.Turn > 1 {
 			for _, it := range e.Inputs {
-				if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
-					fmt.Fprintf(p.w(), "  ↳ picked up: %s\n", firstLine(m.Text()))
+				switch it := it.(type) {
+				case *openresponses.Message:
+					if it.Role == openresponses.RoleUser {
+						fmt.Fprintf(p.w(), "  ↳ picked up: %s\n", firstLine(it.Text()))
+					}
+				case *openresponses.FunctionCallOutput:
+					// A background task's end: the call's second output.
+					if l, ok := openresponses.ItemLate(it); ok {
+						fmt.Fprintf(p.w(), "  ↳ picked up: the late result (%s) of call %s: %s\n", l.Status, it.CallID, firstLine(it.Output.String()))
+					}
+				default:
+					if ev, ok := agenttool.EventOf(it); ok {
+						fmt.Fprintf(p.w(), "  ↳ picked up: event %s\n", firstLine(ev.Name))
+					} else if _, ok := agenttool.EventGapOf(it); ok {
+						fmt.Fprintf(p.w(), "  ↳ picked up: a note that events were lost\n")
+					}
 				}
 			}
 		}
