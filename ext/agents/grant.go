@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -104,10 +105,14 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 		out = append(out, t)
 	}
 	if len(out) == 0 {
-		return nil, false, fmt.Errorf("tools: name at least one tool, or leave tools out for the default")
+		return nil, false, errors.New(NoToolsNamed)
 	}
 	return out, true, nil
 }
+
+// NoToolsNamed is the refusal of a tools list that names no tool: leaving
+// tools out is how a call asks for the default.
+const NoToolsNamed = "tools: name at least one tool, or leave tools out for the default"
 
 // named is the tool of ts called name, or nil.
 func named(ts []agenttool.Tool, name string) agenttool.Tool {

@@ -437,12 +437,12 @@ func outputStatus(out *openresponses.FunctionCallOutput, failed bool) string {
 		return acp.StatusInProgress
 	}
 	if l, ok := openresponses.ItemLate(out); ok {
-		if l.Status == openresponses.LateCompleted {
+		if l.Status == openresponses.LateCompleted && !openresponses.ItemIsError(out) {
 			return acp.StatusCompleted
 		}
 		return acp.StatusFailed
 	}
-	if failed {
+	if failed || openresponses.ItemIsError(out) {
 		return acp.StatusFailed
 	}
 	return acp.StatusCompleted
@@ -480,6 +480,9 @@ func (a *acpSession) event(ctx context.Context, ev agentturn.Event) error {
 			status, text = acp.StatusFailed, e.Reason
 		case e.Err != nil:
 			status, text = acp.StatusFailed, e.Err.Error()
+		case e.Result.IsError && e.Task == "":
+			// The tool ran and its answer says it failed.
+			status = acp.StatusFailed
 		}
 		a.update(acp.SessionUpdate{SessionUpdate: acp.UpdateToolCallUpdate, ToolCallID: e.CallID, Status: status, ToolOutput: textContent(text)})
 	case *agentturn.ItemEnd:

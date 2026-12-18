@@ -204,7 +204,7 @@ func (s *Session) resume(ctx context.Context, answers ...agentturn.Answer) (*age
 			// A held call of a removed tool waits on nobody
 			// (HeldPermissions): the model is told what it is told of any
 			// unknown tool, in agentturn's words.
-			out := openresponses.NewFunctionCallOutput(p.Call.CallID, "Error: "+unknownTool(p.Call.Name))
+			out := openresponses.MarkError(openresponses.NewFunctionCallOutput(p.Call.CallID, "Error: "+unknownTool(p.Call.Name)))
 			answers = append(answers, agentturn.Output(out))
 		}
 	}
@@ -646,7 +646,7 @@ func Drive(ctx context.Context, c agentturn.Control, r Rules, items ...openrespo
 		}
 		stop := pa.Stop
 		if by != agentpolicy.ByHuman {
-			o := openresponses.NewFunctionCallOutput(call.CallID, unansweredOutput)
+			o := openresponses.MarkError(openresponses.NewFunctionCallOutput(call.CallID, unansweredOutput))
 			if stop {
 				return agentturn.Refuse(o).WithBy(by)
 			}
@@ -695,7 +695,7 @@ func Refusal(callID, note string, stop bool) agentturn.Answer {
 	if note != "" {
 		out += " Reason: " + note
 	}
-	o := openresponses.NewFunctionCallOutput(callID, out)
+	o := openresponses.MarkError(openresponses.NewFunctionCallOutput(callID, out))
 	a := agentturn.Output(o)
 	if stop {
 		a = agentturn.Refuse(o)

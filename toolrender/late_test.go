@@ -301,3 +301,29 @@ func TestNoRendererFailsOnALateCall(t *testing.T) {
 		}
 	}
 }
+
+// A completed task whose result is marked as an error (the client sets
+// Failed) is drawn as the failure it is: a sub-agent's or a peer's error
+// as error lines, and a process that exited non-zero as a failed command.
+func TestALateResultMarkedAsAnErrorIsDrawnAsFailed(t *testing.T) {
+	sub := SubAgents()["task"]
+	c := lateCall("task", `{"input":"x","background":true}`, agentsession.LateCompleted, "the sub-agent hit its turn limit")
+	c.Failed = true
+	if got, ok := answerOf(sub, c); ok {
+		t.Errorf("an error answered %q", got)
+	}
+	if got, want := drawn(sub.Body(c, false)), []string{"the sub-agent hit its turn limit"}; !slices.Equal(got, want) {
+		t.Errorf("drawn %q, want %q", got, want)
+	}
+	bg := Renderers("")["background"]
+	p := lateCall("background", `{"action":"start","command":"make test"}`, agentsession.LateCompleted, "[1] exited 0 after 2s: make test\n[no unread output]")
+	if got := drawn(bg.Body(p, true)); len(got) == 0 || got[len(got)-1] != "exit 0 after 2s" {
+		t.Fatalf("an ordinary end drawn %q", got)
+	}
+	ok, _ := bg.Body(p, true)
+	p.Failed = true
+	bad, _ := bg.Body(p, true)
+	if last := bad[len(bad)-1]; last[0].Role != toolview.Error || ok[len(ok)-1][0].Role == toolview.Error {
+		t.Errorf("a process end marked as an error was not drawn as one: %+v", last)
+	}
+}

@@ -19,6 +19,7 @@ package a2a
 // session (recordedConversations).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -118,12 +119,42 @@ type Definition struct {
 	Tools []string `json:"tools,omitempty"`
 }
 
+// toolList is the tools argument of peer_create. A list that was given
+// is not nil, even when empty, so a call that names no tool is told
+// from one that leaves tools out. A model that sends the list as a JSON
+// string holding the array is taken as if it had sent the array.
+type toolList []string
+
+// UnmarshalJSON reads an array of names, or a string holding one; null
+// is left out.
+func (l *toolList) UnmarshalJSON(b []byte) error {
+	*l = nil
+	if string(bytes.TrimSpace(b)) == "null" {
+		return nil
+	}
+	var names []string
+	if err := json.Unmarshal(b, &names); err != nil {
+		var inner string
+		if json.Unmarshal(b, &inner) != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(inner), &names); err != nil {
+			return fmt.Errorf("tools: a string must hold a JSON array of tool names: %w", err)
+		}
+	}
+	if names == nil {
+		names = []string{}
+	}
+	*l = names
+	return nil
+}
+
 type createArgs struct {
 	Name         string   `json:"name" desc:"The peer's name, which peer_send names: lowercase letters, digits and hyphens, a letter first. Unique in this session"`
 	Description  string   `json:"description" desc:"What the peer is for, in one line of at most 200 bytes"`
 	Instructions string   `json:"instructions,omitempty" desc:"The peer's instructions, written by you: who it is and how it works. Given, they stand in place of the default sub-agent preamble and prompt; the project's AGENTS.md still follows them. Leave out and the peer has the default"`
 	Model        string   `json:"model,omitempty" desc:"The model the peer runs: an entry's name, or a model id as the provider spells it, which asks the user first. Leave out for the sub-agent default"`
-	Tools        []string `json:"tools,omitempty" desc:"The tools the peer is given, by name, any of your own. Leave out for your own default set: the coding tools, or, if you are a peer, those of them you hold. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours. A peer given peer_create, peer_send and peers creates and uses peers of its own; none of the three is in the default set, and only the main agent and a peer that holds them can give them, not an A2A caller"`
+	Tools        toolList `json:"tools,omitempty" desc:"The tools the peer is given, by name, any of your own. Leave out for your own default set: the coding tools, or, if you are a peer, those of them you hold. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours. A peer given peer_create, peer_send and peers creates and uses peers of its own; none of the three is in the default set, and only the main agent and a peer that holds them can give them, not an A2A caller"`
 }
 
 type sendArgs struct {
@@ -330,6 +361,9 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if err != nil {
 		return agenttool.Result{}, err
 	}
+	if a.Tools != nil && !slices.ContainsFunc(a.Tools, func(n string) bool { return strings.TrimSpace(n) != "" }) {
+		return agenttool.Result{}, errors.New(agents.NoToolsNamed)
+	}
 	if !peerName.MatchString(a.Name) {
 		return agenttool.Result{}, fmt.Errorf("name %q: want lowercase letters, digits and hyphens, a letter first, at most 32", a.Name)
 	}
@@ -383,7 +417,7 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: a.Tools}
+	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: []string(a.Tools)}
 	cfg, err := c.configOf(ctx, def)
 	if err != nil {
 		return agenttool.Result{}, err

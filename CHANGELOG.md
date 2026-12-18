@@ -5,6 +5,13 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: `peer_create` with `"tools": []` gave the peer the default tools, as if `tools` were left out; it is refused with "name at least one tool, or leave tools out for the default". `tools` sent as a string holding the array (`"[\"read\"]"`) is taken as the array.
+- Fixed: a background sub-agent, fork or peer message that failed, and a background process that exited non-zero, was killed or could not be waited on, now ends as an error result: the terminal client draws it as failed, and the model is told "completed, with an error" (or "failed", for work that failed). A task with an error result still ends completed.
+- Changed: in the terminal client the "sent to the model" line is opened with the output switch (ctrl+o) and stays collapsed while thinking is expanded; a failing background job shows as failed ("completed with an error"); the interim receipt of a call is hidden once its late result is there.
+- Dependencies: agentconsole v0.0.43 to v0.0.45 and workspace-mcp v0.0.8 to v0.0.9 (a background process that exits non-zero, is killed or whose wait fails ends as an error result); agenttool, mcpclient and mcpserver v0.0.39 to v0.0.40 (`Result.IsError`, carried through a task's end); openresponses and its anthropic and gemini providers v0.0.26 to v0.0.27 (`is_error` member, ", with an error" in the late frame); agentsession v0.0.47 to v0.0.48 (format 0.27); agentturn, session, front/a2a and tools/a2a v0.0.56 to v0.0.57, which marks an error result's output and writes it as failed.
+
 ## v0.0.88 - 2026-12-18
 
 - Changed: the terminal client draws a late result with its tool's renderer, as the tool's ordinary result is drawn: a background process's end as command output with its exit status and duration (`exit 3 after 2s`, `killed by signal after 1m30s`), a sub-agent's, fork's or peer's answer as markdown, and a failed, cancelled or waiting one as a short line. `toolrender`'s renderers read `view.Call.Late`.

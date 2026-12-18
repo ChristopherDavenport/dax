@@ -103,3 +103,40 @@ func TestFrameLateResultWithoutAToolName(t *testing.T) {
 		t.Errorf("header = %q", text)
 	}
 }
+
+// A completed result marked as an error says so after the status, as
+// agentturn's and openresponses' frames do; a work error already says
+// "failed" and does not say it twice; an unmarked one is as it was.
+func TestFrameLateResultSaysAnErrorResultIsOne(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		isErr   bool
+		details *extension.LateDetails
+		want    string
+		absent  string
+	}{
+		{"a process that exited non-zero", true, nil, "task t1: completed, with an error.]", ""},
+		{"a finished job marked as an error", true, &extension.LateDetails{Kind: extension.LateSubAgent, Name: "task", Outcome: extension.LateFinished, DurationMS: 1000}, "task t1: completed, with an error. It was the task sub-agent, and it finished", ""},
+		{"a failed job", true, &extension.LateDetails{Kind: extension.LateSubAgent, Name: "task", Outcome: extension.LateFailed, DurationMS: 1000}, "task t1: failed. It was the task sub-agent, and it failed", "with an error"},
+		{"an unmarked result", false, nil, "task t1: completed.]", "with an error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := agenttool.Text("boom")
+			res.IsError = tc.isErr
+			if tc.details != nil {
+				res.Details = *tc.details
+			}
+			it, err := frameLateResult(agentturn.LateResult{CallID: "call_1", Tool: "background", State: agenttool.TaskState{ID: "t1", Status: agenttool.TaskCompleted, Result: &res}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := it.(*openresponses.Message).Text()
+			if !strings.Contains(text, tc.want) {
+				t.Errorf("frame lacks %q:\n%s", tc.want, text)
+			}
+			if tc.absent != "" && strings.Contains(text, tc.absent) {
+				t.Errorf("frame has %q:\n%s", tc.absent, text)
+			}
+		})
+	}
+}
