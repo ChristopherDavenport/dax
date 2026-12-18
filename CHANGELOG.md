@@ -9,7 +9,7 @@ versions may break flags and the config file.
 
 - Changed: the terminal client draws a late result with its tool's renderer, as the tool's ordinary result is drawn: a background process's end as command output with its exit status and duration (`exit 3 after 2s`, `killed by signal after 1m30s`), a sub-agent's, fork's or peer's answer as markdown, and a failed, cancelled or waiting one as a short line. `toolrender`'s renderers read `view.Call.Late`.
 - Fixed: the background tool's start was drawn with the client's plain head, not its command, since the tool no longer offers `id`.
-- Dependencies: agentconsole v0.0.41 to v0.0.42, which hands a late result's call to the tool's renderer (`view.Call.Late`).
+- Dependencies: agentconsole v0.0.41 to v0.0.43, which hands a late result's call to the tool's renderer (`view.Call.Late`) and draws a bare renderer's late head without the tool's name twice.
 
 ## v0.0.87 - 2026-12-18
 
