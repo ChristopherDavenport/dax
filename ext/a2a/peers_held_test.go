@@ -44,7 +44,7 @@ func (s *loopScript) CreateStream(ctx context.Context, req openresponses.Request
 	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil {
 		role = m[1]
 	}
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
 			last = m.Text()
 		}

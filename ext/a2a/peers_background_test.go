@@ -81,7 +81,8 @@ func TestABackgroundMessageToEitherKindOfPeer(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := outputs(end)
-			if len(got) != 3 {
+			// The peer's answer may already be the call's second output.
+			if len(got) < 3 || len(got) > 4 {
 				t.Fatalf("outputs %q", got)
 			}
 			t.Logf("started: %s", got[1])
@@ -96,18 +97,22 @@ func TestABackgroundMessageToEitherKindOfPeer(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec := recordText(t, store, s.ID())
-			late := fmt.Sprintf(`[Background message to the peer %s, conversation main (call `, peer)
-			i := strings.Index(rec, late)
-			if i < 0 || !strings.Contains(rec[i:], "finished after") {
-				t.Fatalf("the record holds no late result %q", late)
+			// The record holds the true late output, marked late, with the
+			// peer's answer as it is: no header of dax's in it.
+			i := strings.Index(rec, `"openresponses-experimental.late"`)
+			if i < 0 {
+				t.Fatalf("the record holds no late output:\n%.400s", rec)
 			}
-			t.Logf("late result: %.200s", rec[i:])
+			if strings.Contains(rec, "[Background ") {
+				t.Errorf("the record holds a header of dax's")
+			}
+			t.Logf("late output: %.300s", rec[i:])
 			answer := "echo: look"
 			if peer == "scout" {
 				answer = "peer saw 1 user messages: [look]"
 			}
-			if !strings.Contains(rec[i:], answer) {
-				t.Errorf("the late result does not hold the peer's answer %q", answer)
+			if !strings.Contains(rec, `"output":"`+answer+`"`) {
+				t.Errorf("the late output does not hold the peer's answer %q", answer)
 			}
 		})
 	}

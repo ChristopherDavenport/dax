@@ -34,7 +34,7 @@ type readingScript struct {
 
 func (s *readingScript) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil && m[1] == "A" {
-		for _, it := range req.Input {
+		for _, it := range sentInput(req) {
 			if o, ok := it.(*openresponses.FunctionCallOutput); ok {
 				b, err := json.Marshal(o)
 				if err != nil {

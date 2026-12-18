@@ -272,7 +272,7 @@ type scripted struct{ calls [][2]string }
 
 func (m *scripted) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	step := 0
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if _, ok := it.(*openresponses.FunctionCallOutput); ok {
 			step++
 		}

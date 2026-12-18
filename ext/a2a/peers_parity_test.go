@@ -40,7 +40,7 @@ func (s *parityScript) CreateStream(ctx context.Context, req openresponses.Reque
 	}
 	em := openresponses.NewEmitter(sink, resp)
 	outs := 0
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if _, ok := it.(*openresponses.FunctionCallOutput); ok {
 			outs++
 		}

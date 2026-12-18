@@ -38,7 +38,7 @@ type askingScript struct {
 func (s *askingScript) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
 	outputs, last, lastIsOutput := 0, "", false
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		o, ok := it.(*openresponses.FunctionCallOutput)
 		lastIsOutput = ok
 		if ok {

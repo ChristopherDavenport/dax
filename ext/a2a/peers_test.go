@@ -55,7 +55,7 @@ type peerScript struct {
 func (s *peerScript) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
 	outputs, last := 0, ""
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
 			outputs++
 			last = o.Output.Text
@@ -125,7 +125,7 @@ func (s *peerScript) CreateStream(_ context.Context, req openresponses.Request, 
 		return say("peer read: " + last)
 	}
 	var users, roles []string
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		switch it := it.(type) {
 		case *openresponses.Message:
 			roles = append(roles, string(it.Role))

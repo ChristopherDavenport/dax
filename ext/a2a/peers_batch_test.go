@@ -41,7 +41,7 @@ func (s *batchScript) CreateStream(ctx context.Context, req openresponses.Reques
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
 	outputs := 0
 	var lastUser string
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		switch it := it.(type) {
 		case *openresponses.FunctionCallOutput:
 			outputs++

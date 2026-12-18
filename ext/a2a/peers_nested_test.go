@@ -74,7 +74,7 @@ func (s *nestScript) CreateStream(_ context.Context, req openresponses.Request, 
 	}
 	outputs, last, lastUser, task := 0, "", "", ""
 	var outs, users []string
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		switch it := it.(type) {
 		case *openresponses.Message:
 			if it.Role == openresponses.RoleUser {
@@ -561,7 +561,7 @@ func (s *gatedScript) CreateStream(ctx context.Context, req openresponses.Reques
 	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil {
 		role = m[1]
 	}
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
 			last = m.Text()
 		}

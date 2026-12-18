@@ -65,7 +65,7 @@ func (s *procScript) CreateStream(_ context.Context, req openresponses.Request, 
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
 	made, wakes, last, task := 0, 0, "", ""
 	var users, lines []string
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			lines = append(lines, string(v.Role)+": "+v.Text())
@@ -442,11 +442,14 @@ func TestAPeersReportIsReadWhole(t *testing.T) {
 	for _, want := range []string{
 		`[Event from tool "peer_send"`, `the agent "builder"`, "on its task ",
 		"This is an event a tool reported",
-		"<<<mcp-event-data\nfirst line\n\"quoted\"\n", "END-OF-REPORT\nmcp-event-data>>>",
+		"<<<mcp-event-data\nfirst line\n\"quoted\"\n", "END-OF-REPORT\n[artifacts: ",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the report lacks %q:\n%s", want, got)
 		}
+	}
+	if !strings.HasSuffix(got, "\nmcp-event-data>>>") {
+		t.Errorf("the report does not end with the frame's closing marker:\n%s", got[len(got)-200:])
 	}
 	if strings.Contains(got, "[cut:") {
 		t.Errorf("the report was cut:\n%s", got[len(got)-200:])
