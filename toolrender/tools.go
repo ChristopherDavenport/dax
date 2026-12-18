@@ -586,23 +586,31 @@ func (bashRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		}
 		return nil, false
 	}
-	ls = ls[:len(ls)-1]
-	ok := m[2] == "0"
+	return finished(ls[:len(ls)-1], nil, m[1], m[2] == "0", expanded), true
+}
+
+// finished draws a command's end: its output lines and its status label
+// ("[exit N]", "[killed after D]"). Expanded, the output and the label
+// under it; collapsed, a success as a count of lines and a failure as its
+// label and last lines. note, when set, is a dim line that goes before the
+// output where the output is shown.
+func finished(ls []string, note []toolview.Line, label string, ok, expanded bool) []toolview.Line {
 	if expanded {
-		out := toolview.Text(toolview.Plain, strings.Join(ls, "\n"))
+		out := append(note[:len(note):len(note)], toolview.Text(toolview.Plain, strings.Join(ls, "\n"))...)
 		role := toolview.Dim
 		if !ok {
 			role = toolview.Error
 		}
-		return append(out, toolview.Line{toolview.S(role, m[1])}), true
+		return append(out, toolview.Line{toolview.S(role, label)})
 	}
 	if ok {
 		if len(ls) == 0 {
-			return nil, true
+			return nil
 		}
-		return []toolview.Line{dim("· " + plural(len(ls), "line", "lines") + " (ctrl+o)")}, true
+		return []toolview.Line{dim("· " + plural(len(ls), "line", "lines") + " (ctrl+o)")}
 	}
-	out := []toolview.Line{{toolview.S(toolview.Error, m[1])}}
+	out := []toolview.Line{{toolview.S(toolview.Error, label)}}
+	out = append(out, note...)
 	if n := len(ls) - tailLines; n > 0 {
 		out = append(out, dim(fmt.Sprintf("… %d lines before", n)))
 		ls = ls[n:]
@@ -610,7 +618,7 @@ func (bashRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	for _, l := range ls {
 		out = append(out, toolview.Line{toolview.S(toolview.Plain, clip(l))})
 	}
-	return out, true
+	return out
 }
 
 // ---- fork, and the task and explore calls of older records
@@ -626,6 +634,9 @@ type agentRenderer struct{ props []string }
 // empty report, or a background start (whose output is a receipt and
 // not a report) declines, so Body draws the call.
 func (r agentRenderer) Answer(c view.Call) (string, bool) {
+	if c.Late != nil {
+		return lateAnswer(c)
+	}
 	if _, failed := failure(c); failed || c.Failed || c.State != view.CallEnded || !fits(c.Schema, r.props...) {
 		return "", false
 	}
@@ -683,6 +694,9 @@ func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 }
 
 func (r agentRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if c.Late != nil {
+		return lateBody(c, expanded)
+	}
 	if msg, failed := failure(c); failed {
 		return errorLines(msg, expanded), true
 	}
@@ -785,7 +799,19 @@ func (peerRenderer) Head(c view.Call) (toolview.Line, bool) {
 	return agentRenderer{props: []string{"input"}}.Head(c)
 }
 
+// Answer is a late answer as markdown; an ordinary call's answer is drawn
+// as lines by Body.
+func (peerRenderer) Answer(c view.Call) (string, bool) {
+	if c.Late == nil {
+		return "", false
+	}
+	return lateAnswer(c)
+}
+
 func (peerRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if c.Late != nil {
+		return lateBody(c, expanded)
+	}
 	if msg, failed := failure(c); failed {
 		if q, ok := strings.CutPrefix(msg, needsInput); ok {
 			q = strings.TrimSpace(strings.TrimPrefix(q, ":"))
@@ -820,7 +846,12 @@ func (backgroundRenderer) Bare() bool { return true }
 func (backgroundRenderer) Head(c view.Call) (toolview.Line, bool) {
 	a := parseArgs(c.Args)
 	action := a.str("action")
-	if !fits(c.Schema, "action", "command", "id") || action == "" {
+	// The model is offered start alone (no id): a start needs no more.
+	props := []string{"action", "command", "id"}
+	if action == "start" {
+		props = props[:2]
+	}
+	if !fits(c.Schema, props...) || action == "" {
 		return nil, false
 	}
 	switch action {
@@ -839,6 +870,12 @@ func (backgroundRenderer) Head(c view.Call) (toolview.Line, bool) {
 }
 
 func (backgroundRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if c.Late != nil {
+		if parseArgs(c.Args).str("action") != "start" {
+			return nil, false
+		}
+		return processEnd(c, expanded)
+	}
 	if msg, failed := failure(c); failed {
 		return errorLines(msg, expanded), true
 	}
