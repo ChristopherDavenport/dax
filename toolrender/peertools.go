@@ -135,6 +135,12 @@ func (sendRenderer) Head(c view.Call) (toolview.Line, bool) {
 	return head, true
 }
 
+// Answer is a late answer as markdown; an ordinary call's answer is drawn
+// as lines by Body.
+func (sendRenderer) Answer(c view.Call) (string, bool) {
+	return peerRenderer{}.Answer(c)
+}
+
 func (sendRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	if _, failed := failure(c); !failed && c.State == view.CallEnded {
 		if strings.HasPrefix(c.Output, deliveredPrefix) {
