@@ -5,6 +5,10 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Dependencies: agentturn v0.0.55 to v0.0.56 (with session, front/a2a and tools/a2a), which delivers and records a background task's late result as a second `function_call_output` of its call (marked `late`, the first marked `interim`) instead of a user message, and a tool's or task's event as an `agenttool:event` item, both framed by an offer built at each request; agentsession v0.0.46 to v0.0.47, which records the presentation of those items; agenttool, mcpclient and mcpserver v0.0.38 to v0.0.39, with the event items; openresponses and its anthropic and gemini providers v0.0.25 to v0.0.26, whose adapters send the offered frame and report the presentation; claude-cli-openresponses-provider v0.0.4 to v0.0.6.
+
 ## v0.0.86 - 2026-12-17
 
 - Fixed: compaction, `/compact` included, failed on every Claude model that always thinks (Opus 5.5 and later, Fable, Mythos) under the `anthropic` provider, with "always thinks and cannot turn thinking off": dax asked for the summary at effort `none`, which these refuse. It is now asked at `low`, as is any other request with thinking off. This holds behind a gateway that does not serve `/v1/models/{id}`, where dax reads it from the model ID; the window stays unknown there, so set `context_window` for the conversation to fold by size. Under `vertex` the same is fixed for Fable 5 and 5.1 and Mythos Preview.

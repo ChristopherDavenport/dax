@@ -244,6 +244,9 @@ func (o Options) creates() bool {
 // neutralising the frame's markers adds.
 const reportMargin = 4 << 10
 
+// reportTextBytes is the room a report's text is given in a frame (step C reworks it).
+const reportTextBytes = 16 << 10
+
 // frameReport words a held peer's further answer (a2atool.ReportEvent)
 // to a message peer_send sent: the header names the peer and its task,
 // and the text is the answer itself, not the JSON that carries it, whole.
@@ -271,7 +274,7 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 	return extension.FramedEvent{
 		About:    about,
 		Text:     d.Text,
-		MaxBytes: a2atool.ReportTextBytes + reportMargin,
+		MaxBytes: reportTextBytes + reportMargin,
 	}, true
 }
 
