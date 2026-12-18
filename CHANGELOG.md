@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.91 - 2026-12-18
 
 - Changed: with the `claude-cli` provider a tool's error result reaches the model flagged as an error (the tool result's `is_error`), as it does with the Anthropic provider; before, the model saw only the text, such as bash's `[exit N]`. The text is unchanged.
 - Dependencies: claude-cli-openresponses-provider v0.0.6 to v0.0.7, which answers an output marked `openresponses-experimental.is_error` as an MCP result with `isError` set.
