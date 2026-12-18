@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -12,7 +13,12 @@ import (
 
 	"github.com/ChristopherDavenport/openresponses"
 
+	"github.com/ChristopherDavenport/dax/agent"
+	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/ext/coding"
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/acp"
+	"github.com/ChristopherDavenport/dax/policy"
 )
 
 // backgroundThenEnd starts a background command, then ends its turn; it
@@ -142,4 +148,70 @@ func TestAnACPPromptWaitsForTheTasksItsRunStarted(t *testing.T) {
 	if us := e.updates(); !has(us, acp.UpdateAgentMessage, "it said DONE-P") {
 		t.Errorf("the run the late result started did not reach the editor inside the turn: %+v", us)
 	}
+}
+
+// A late result is replayed to an editor as the call's own update: the
+// interim output leaves the call in progress, the late output is a
+// tool_call_update on the same id that ends it, and neither the frame the
+// model read nor an event item is replayed as a user message.
+func TestAnACPReplayUpdatesTheCallWithItsLateResult(t *testing.T) {
+	base := t.TempDir()
+	o := agent.Options{
+		Model: "scripted", Streamer: &backgroundThenEnd{command: "sleep 1; echo DONE-P"},
+		Dir: filepath.Join(base, "project"), Root: filepath.Join(base, "sessions"), UserDir: filepath.Join(base, "user"),
+		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools()},
+		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
+	}
+	if err := os.MkdirAll(o.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := startACP(t, sess, o.Dir)
+	e.setPermit(func(acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		return acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: acp.AllowOnce}}
+	})
+	e.call(acp.MethodInitialize, acp.InitializeRequest{ProtocolVersion: 1})
+	var created acp.NewSessionResponse
+	json.Unmarshal(e.call(acp.MethodSessionNew, acp.NewSessionRequest{CWD: o.Dir}).Result, &created)
+	e.call(acp.MethodSessionPrompt, acp.PromptRequest{SessionID: created.SessionID, Prompt: []acp.ContentBlock{acp.Text("go")}})
+	e.stop()
+	sess.Close()
+
+	o.Streamer = &steps{}
+	sess2, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess2.Close()
+	e2 := startACP(t, sess2, o.Dir)
+	e2.call(acp.MethodInitialize, acp.InitializeRequest{ProtocolVersion: 1})
+	if m := e2.call(acp.MethodSessionLoad, acp.LoadSessionRequest{SessionID: created.SessionID, CWD: o.Dir}); m.Error != nil {
+		t.Fatalf("session/load: %+v", m.Error)
+	}
+	us := e2.updates()
+	var id string
+	var statuses []string
+	for _, u := range us {
+		switch u.SessionUpdate {
+		case acp.UpdateToolCall:
+			id = u.ToolCallID
+		case acp.UpdateToolCallUpdate:
+			if u.ToolCallID != id {
+				t.Errorf("update for call %q, want the one call %q", u.ToolCallID, id)
+			}
+			statuses = append(statuses, u.Status)
+		case acp.UpdateUserMessage:
+			b, _ := json.Marshal(u)
+			if strings.Contains(string(b), "late result") || strings.Contains(string(b), "delivered-data") {
+				t.Errorf("the late result's frame was replayed as a user message: %s", b)
+			}
+		}
+	}
+	if id == "" || len(statuses) != 2 || statuses[0] != acp.StatusInProgress || statuses[1] != acp.StatusCompleted {
+		t.Errorf("call %q updates = %v, want in_progress then completed: %+v", id, statuses, us)
+	}
+	e2.stop()
 }
