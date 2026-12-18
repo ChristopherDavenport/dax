@@ -44,7 +44,7 @@ const instructions = "Use the tools to inspect and change files and run commands
 	"File tools reach only the working directory. " +
 	"Read before you edit. " +
 	"Start a server, a watcher or a long build, test run or release with the background tool, not with & in bash, and stop a server when done. " +
-	"Its end comes to you by itself as a message and wakes you if your turn has ended: go on with other work, and when what is left needs the end, end your turn; never sleep in bash to poll it. " +
+	"Its end comes to you by itself as the call's late result and wakes you if your turn has ended: go on with other work, and when what is left needs the end, end your turn; never sleep in bash to poll it. " +
 	"Keep shell searches to the working directory and paths you name; never search from / or $HOME. " +
 	"After a change, run the checks the project's instructions name (AGENTS.md, a Makefile target) before calling it done, and say which ran and how they ended."
 

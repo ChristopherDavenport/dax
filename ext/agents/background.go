@@ -58,7 +58,7 @@ const (
 // backgroundArg is the property added to the tools' arguments.
 const backgroundArg = "background"
 
-const backgroundDesc = "true: return at once with a task id and go on; the fork's answer is delivered to you as a message when it ends, so do not wait for it or poll. " +
+const backgroundDesc = "true: return at once with a task id and go on; the fork's answer is delivered to you as the call's late result when it ends, so do not wait for it or poll. " +
 	"At most 4 run at once; " + taskguide.ListTool + " lists them and " + taskguide.CancelTool + " stops one. It ends with the session."
 
 // backgrounds is one session's background sub-agents.

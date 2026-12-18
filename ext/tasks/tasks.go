@@ -263,9 +263,9 @@ func (r *registry) cancelTool(ctx context.Context, in cancelArgs) (string, error
 	defer t.Stop()
 	select {
 	case <-e.task.Done():
-		return e.line(ctx) + "\n[cancelled; its end comes to you as a message]", nil
+		return e.line(ctx) + "\n[cancelled; its end comes to you as the call's late result]", nil
 	case <-t.C:
-		return e.line(ctx) + "\n[cancel asked; it has not ended yet, and its end comes to you as a message]", nil
+		return e.line(ctx) + "\n[cancel asked; it has not ended yet, and its end comes to you as the call's late result]", nil
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}

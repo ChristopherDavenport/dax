@@ -203,7 +203,7 @@ const (
 		"Several such pairs in one response run side by side; give them separate files.\n" +
 		"- Send more work on the same subject to the peer that has the context: the next revision to a reviewer, a correction to the worker that made the change. " +
 		"For unrelated work create another; an idle peer costs nothing.\n" +
-		"- background: true on " + SendTool + " returns at once and delivers the answer later, as a message that wakes you; use it for work that is not on the path of your next step. " +
+		"- background: true on " + SendTool + " returns at once and delivers the answer later, as the call's late result, which wakes you; use it for work that is not on the path of your next step. " +
 		"When all that is left is its answer, end your turn: that is how you wait. " + taskguide.ListTool + " lists what runs and " + taskguide.CancelTool + " stops one. " +
 		"A background peer asks the user as a foreground one does; if nobody answers, a call the policy asks about stops it.\n" +
 		"- Work directly when you know the file or symbol, when the change is small, or when you need to see the code to decide.\n" +

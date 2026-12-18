@@ -940,7 +940,7 @@ const PartOneShot = "one-shot"
 const oneShotLine = "This is a one-shot run: nobody will reply to your last message, and the run ends with it. " +
 	"Act on your best judgement and finish the task rather than ending with a question or a list of options; " +
 	"say what you chose and why in your final report. " +
-	"Work you started as a task is the exception: the run stays open until it ends, and its result comes to you as a message, " +
+	"Work you started as a task is the exception: the run stays open until it ends, and its result comes to you as the call's late result, " +
 	"so you may end your turn and report when it arrives."
 
 // PartCoAuthor is the id of the instructions part Options.CoAuthor

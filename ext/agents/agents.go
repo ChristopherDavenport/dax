@@ -81,7 +81,7 @@ const (
 	forkWhen = "fork: work that depends on what was said and decided here, where a brief would leave that out. " +
 		"It is you, continued on a side branch, and it costs this whole conversation with every request it makes"
 	preferPeer     = ": prefer a peer whenever a brief can be complete"
-	forkBackground = ". background: true returns at once and delivers the answer later, as a message that wakes you."
+	forkBackground = ". background: true returns at once and delivers the answer later, as the call's late result, which wakes you."
 )
 
 // New is dax-agents. Its rules allow starting a fork, since starting one
