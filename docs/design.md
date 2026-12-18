@@ -1323,7 +1323,7 @@ than marked with provenance because it is the session's own notice, not
 text composed from a file. Being the input's last item it costs only its
 own tokens and keeps the provider's cached prefix, and being recorded it
 keeps the request hash. No note is added mid-run (a steer), and none
-when nothing is in motion, since each end is delivered as a message.
+when nothing is in motion, since each end is delivered as the call's late result.
 Whether the last note was compacted away is not tracked: the set is
 told again only when it changes. A process under an executor elsewhere
 is not listed (`ToolEnv.InMotion` is nil there).
@@ -1407,3 +1407,7 @@ remote workspace (agentworkspace has the interface and `Local`, not
 those); a model catalogue with context windows; extension points
 for slash commands, the REPL's renderer, or the config's schema. Each
 would be a front or an assembly option, not a change to the rules above.
+
+## Late results and events on the record
+
+A background task's end is the call's second output: the record holds the raw answer (`agents.LateResult` returns it with the job's facts, `extension.LateDetails`, in the result's `Details`), marked late, and the first output is marked interim. An event is an `agenttool:event` or `agenttool:event_gap` item. dax's words for them (`agent/lateframe.go` `frameLateResult`, `agent/eventframe.go` `frameEvent`) are an offer attached to each request; a model adapter applies it with `openresponses.Present`, so the stored record is the truth and what the model reads is rebuilt from it. Fronts and the console draw from the true items; ACP maps an interim output to in-progress, a late output to an update of the same call, and skips events.
