@@ -120,10 +120,9 @@ func transcriptHas(s *Session, text string) bool {
 // its text, any other input a late output or an event item is, by its
 // wire form (the true item, not the frame the model is sent).
 func itemHolds(it openresponses.Item, text string) bool {
-	switch it.(type) {
+	switch v := it.(type) {
 	case *openresponses.Message:
-		m := it.(*openresponses.Message)
-		return m.Role == openresponses.RoleUser && strings.Contains(m.Text(), text)
+		return v.Role == openresponses.RoleUser && strings.Contains(v.Text(), text)
 	case *openresponses.FunctionCall:
 		return false
 	case *openresponses.FunctionCallOutput:
@@ -407,7 +406,7 @@ func TestEventsResumeFromTheSavedCursorAcrossASession(t *testing.T) {
 	}
 	defer s2.Close()
 	waitCond(t, "r2", func() bool { return transcriptHas(s2, "r2") && idle(s2) })
-	if transcriptHas(s2, `"id":"r1"`) || transcriptHas(s2, `"id":"r1"`) {
+	if transcriptHas(s2, `"id":"r1"`) {
 		t.Error("r1 was delivered again")
 	}
 	for _, it := range s2.State().Transcript {
