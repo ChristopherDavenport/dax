@@ -64,7 +64,12 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 		}
 	}
 	status := string(st.Status)
-	header := fmt.Sprintf("[The late result of your call %s (%s), task %s: %s.]", late.CallID, late.Tool, st.ID, status)
+	// A call compacted away has no tool name to give.
+	call := late.CallID
+	if late.Tool != "" {
+		call += " (" + late.Tool + ")"
+	}
+	header := fmt.Sprintf("[The late result of your call %s, task %s: %s.]", call, st.ID, status)
 	max := deliveryHeaderBytes
 	if haveDetails {
 		// The task is completed, whatever the work ended in (a work
@@ -76,7 +81,7 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 		case extension.LateNeedsApproval:
 			status = "stopped"
 		}
-		header = fmt.Sprintf("[The late result of your call %s (%s), task %s: %s.", late.CallID, late.Tool, st.ID, status)
+		header = fmt.Sprintf("[The late result of your call %s, task %s: %s.", call, st.ID, status)
 		header += " " + lateSentence(details)
 		if details.Note != "" {
 			header += " " + details.Note

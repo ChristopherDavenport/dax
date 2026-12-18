@@ -90,3 +90,16 @@ func TestFrameLateResultCutsWhereItAlwaysDid(t *testing.T) {
 		})
 	}
 }
+
+// A call whose tool name is gone (compacted away) has no empty parentheses.
+func TestFrameLateResultWithoutAToolName(t *testing.T) {
+	res := agenttool.Text("x")
+	it, err := frameLateResult(agentturn.LateResult{CallID: "call_9", State: agenttool.TaskState{ID: "t", Status: agenttool.TaskCompleted, Result: &res}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := it.(*openresponses.Message).Text()
+	if strings.Contains(text, "()") || !strings.Contains(text, "[The late result of your call call_9, task t: completed.]") {
+		t.Errorf("header = %q", text)
+	}
+}
