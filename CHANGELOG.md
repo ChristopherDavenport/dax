@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.89 - 2026-12-18
 
 - Fixed: `peer_create` with `"tools": []` gave the peer the default tools, as if `tools` were left out; it is refused with "name at least one tool, or leave tools out for the default". `tools` sent as a string holding the array (`"[\"read\"]"`) is taken as the array.
 - Fixed: a background sub-agent, fork or peer message that failed, and a background process that exited non-zero, was killed or could not be waited on, now ends as an error result: the terminal client draws it as failed, and the model is told "completed, with an error" (or "failed", for work that failed). A task with an error result still ends completed.
