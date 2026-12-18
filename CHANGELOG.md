@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.87 - 2026-12-18
 
 - Changed: the record holds the whole answer of a background sub-agent, fork or peer message and the whole of a peer's report, and the model is sent the same amount as before (16 KiB of a job's answer, 16 KiB of a report's text), cut with the same "cut" line.
 - Changed: sessions recorded from this version are written in agentsession format 0.26 and need this dax or later to resume; an earlier dax refuses them.
