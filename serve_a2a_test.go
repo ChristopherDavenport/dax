@@ -822,7 +822,7 @@ type byPrompt map[string]*steps
 
 func (b byPrompt) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	last := ""
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
 			last = m.Text()
 		}

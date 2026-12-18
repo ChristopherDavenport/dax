@@ -329,7 +329,7 @@ type byMessage struct {
 func (m byMessage) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	var users []string
 	outputs := 0
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			if v.Role == openresponses.RoleUser {
