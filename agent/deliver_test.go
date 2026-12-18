@@ -308,7 +308,7 @@ func (m *startThenNote) CreateStream(_ context.Context, req openresponses.Reques
 	m.mu.Lock()
 	last := ""
 	started := false
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			if v.Role == openresponses.RoleUser {

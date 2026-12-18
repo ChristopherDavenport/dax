@@ -20,7 +20,7 @@ type byOutputs struct {
 
 func (m *byOutputs) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	var outs []string
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
 			outs = append(outs, o.Output.Text)
 		}

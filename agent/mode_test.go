@@ -26,7 +26,7 @@ type told struct {
 
 func (m *told) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	m.mu.Lock()
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if msg, ok := it.(*openresponses.Message); ok && msg.Role == openresponses.RoleDeveloper {
 			m.devs = append(m.devs, msg.Text())
 		}

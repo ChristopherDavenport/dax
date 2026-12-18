@@ -39,7 +39,7 @@ func isChild(req openresponses.Request) bool {
 	if strings.Contains(req.Instructions, "You are a sub-agent of dax") {
 		return true
 	}
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser && strings.Contains(m.Text(), forkMark) {
 			return true
 		}

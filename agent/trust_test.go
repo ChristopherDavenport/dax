@@ -298,7 +298,7 @@ func (m *twoModels) CreateStream(ctx context.Context, req openresponses.Request,
 		if m.seen == nil {
 			m.seen = map[string]string{}
 		}
-		for _, it := range req.Input {
+		for _, it := range sentInput(req) {
 			if o, ok := it.(*openresponses.FunctionCallOutput); ok {
 				m.seen[o.CallID] = o.Output.Text
 			}

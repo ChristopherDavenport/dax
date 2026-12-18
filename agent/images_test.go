@@ -44,7 +44,7 @@ type imageSeen struct {
 
 func (m *imageSeen) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	var b strings.Builder
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		data, _ := json.Marshal(it)
 		b.Write(data)
 		b.WriteString("\n")
@@ -362,7 +362,7 @@ func lastRecorded(t *testing.T, root, id string) string {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		data, _ := json.Marshal(it)
 		b.Write(data)
 		b.WriteString("\n")

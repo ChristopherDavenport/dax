@@ -19,7 +19,7 @@ type seen struct {
 
 func (m *seen) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	var b strings.Builder
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if msg, ok := it.(*openresponses.Message); ok {
 			b.WriteString(msg.Text() + "\n")
 		}
@@ -107,7 +107,7 @@ func (m *byAgent) CreateStream(ctx context.Context, req openresponses.Request, s
 		return m.main.CreateStream(ctx, req, sink)
 	}
 	var b strings.Builder
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if msg, ok := it.(*openresponses.Message); ok {
 			b.WriteString(msg.Text() + "\n")
 		}
