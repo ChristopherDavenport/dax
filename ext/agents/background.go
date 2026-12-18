@@ -199,6 +199,7 @@ func LateResult(d extension.LateDetails, started time.Time, res agenttool.Result
 		// cancelled, whatever this says.
 		d.Outcome = extension.LateFailed
 		res.Output = openresponses.FunctionCallOutputData{Text: err.Error()}
+		res.IsError = true
 	default:
 		d.Outcome = extension.LateFinished
 	}

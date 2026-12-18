@@ -35,7 +35,7 @@ func lateAnswer(c view.Call) (string, bool) {
 
 // lateBody draws a late output that is not an answer: the error of a
 // failed one, a short line for a cancelled one and for one that waits on a
-// call. An answer is declined here too, so the client draws it itself
+// call, and a completed one that is marked as an error. An answer is declined here too, so the client draws it itself
 // through Answer, or in plain text if it has none.
 func lateBody(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	switch c.Late.Status {
@@ -64,6 +64,11 @@ func lateBody(c view.Call, expanded bool) ([]toolview.Line, bool) {
 			}
 		}
 		return out, true
+	}
+	// A completed task whose result says it is an error: a sub-agent's or
+	// a peer's work that failed, drawn as the error it is.
+	if c.Failed && text != "" {
+		return errorLines(text, expanded), true
 	}
 	return nil, false
 }
@@ -123,7 +128,7 @@ func processEnd(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		note = []toolview.Line{dim("… " + n + " bytes left out")}
 		ls = ls[1:]
 	}
-	return finished(ls, note, label, status == 0, expanded), true
+	return finished(ls, note, label, status == 0 && !c.Failed, expanded), true
 }
 
 // noUnread and unreadLeftOut are the notes a process's late output carries

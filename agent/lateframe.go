@@ -64,12 +64,16 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 		}
 	}
 	status := string(st.Status)
+	// A completed task whose result says it is an error (a process that
+	// exited non-zero) is told so, in the words agentturn's and
+	// openresponses' frames use; a work error says "failed" already.
+	isErr := st.Status == agenttool.TaskCompleted && st.Result != nil && st.Result.IsError
 	// A call compacted away has no tool name to give.
 	call := late.CallID
 	if late.Tool != "" {
 		call += " (" + late.Tool + ")"
 	}
-	header := fmt.Sprintf("[The late result of your call %s, task %s: %s.]", call, st.ID, status)
+	header := fmt.Sprintf("[The late result of your call %s, task %s: %s.]", call, st.ID, status+withError(isErr))
 	max := deliveryHeaderBytes
 	if haveDetails {
 		// The task is completed, whatever the work ended in (a work
@@ -78,10 +82,11 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 		switch details.Outcome {
 		case extension.LateFailed:
 			status = "failed"
+			isErr = false
 		case extension.LateNeedsApproval:
 			status = "stopped"
 		}
-		header = fmt.Sprintf("[The late result of your call %s, task %s: %s.", call, st.ID, status)
+		header = fmt.Sprintf("[The late result of your call %s, task %s: %s.", call, st.ID, status+withError(isErr))
 		header += " " + lateSentence(details)
 		if details.Note != "" {
 			header += " " + details.Note
@@ -100,6 +105,14 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 		return openresponses.UserText(text), nil
 	}
 	return openresponses.UserMessage(append(openresponses.Contents{&openresponses.InputText{Text: text}}, rest...)...), nil
+}
+
+// withError is the words after a status for a result marked as an error.
+func withError(isErr bool) string {
+	if isErr {
+		return ", with an error"
+	}
+	return ""
 }
 
 // lateSentence says what ran, how it ended and after how long, and for
