@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
@@ -177,6 +178,27 @@ func TestAnACPReplayUpdatesTheCallWithItsLateResult(t *testing.T) {
 	var created acp.NewSessionResponse
 	json.Unmarshal(e.call(acp.MethodSessionNew, acp.NewSessionRequest{CWD: o.Dir}).Result, &created)
 	e.call(acp.MethodSessionPrompt, acp.PromptRequest{SessionID: created.SessionID, Prompt: []acp.ContentBlock{acp.Text("go")}})
+	// An event item on the record, as a tool's event is.
+	ev := agenttool.EventItem(agenttool.EventOccurrence{ID: "ev-77", Name: "deploy", Data: json.RawMessage(`{"env":"prod"}`)})
+	// A run that takes it records it as an item of the path.
+	if _, err := sess.Prompt(t.Context(), ev); err != nil {
+		t.Fatalf("a run over the event: %v", err)
+	}
+	// The event is on the record, and the replay skips it.
+	conv, err := sess.Conversation(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	onRecord := false
+	for _, r := range conv {
+		b, _ := json.Marshal(r.Item)
+		if strings.Contains(string(b), "ev-77") {
+			onRecord = true
+		}
+	}
+	if !onRecord {
+		t.Error("the event item is not on the record")
+	}
 	e.stop()
 	sess.Close()
 
@@ -205,7 +227,7 @@ func TestAnACPReplayUpdatesTheCallWithItsLateResult(t *testing.T) {
 			statuses = append(statuses, u.Status)
 		case acp.UpdateUserMessage:
 			b, _ := json.Marshal(u)
-			if strings.Contains(string(b), "late result") || strings.Contains(string(b), "delivered-data") {
+			if strings.Contains(string(b), "late result") || strings.Contains(string(b), "delivered-data") || strings.Contains(string(b), "ev-77") {
 				t.Errorf("the late result's frame was replayed as a user message: %s", b)
 			}
 		}
