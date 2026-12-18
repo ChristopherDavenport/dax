@@ -72,19 +72,7 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 			status = "stopped"
 		}
 		header = fmt.Sprintf("[The late result of your call %s (%s), task %s: %s.", late.CallID, late.Tool, st.ID, status)
-		if what := lateWhat(details); what != "" {
-			header += " " + what
-		}
-		if after := time.Duration(details.DurationMS) * time.Millisecond; details.DurationMS > 0 {
-			header += fmt.Sprintf(" It took %s.", after.Round(time.Second))
-		}
-		if details.Outcome == extension.LateNeedsApproval {
-			header += " It stopped: it needs approval for a call, and nobody answered"
-			if details.ForegroundHint != "" {
-				header += "; " + details.ForegroundHint + ", or allow the call"
-			}
-			header += "."
-		}
+		header += " " + lateSentence(details)
 		if details.Note != "" {
 			header += " " + details.Note
 		}
@@ -98,15 +86,31 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 	return openresponses.UserMessage(append(openresponses.Contents{&openresponses.InputText{Text: text}}, rest...)...), nil
 }
 
-// lateWhat names what ran, from the job's details.
-func lateWhat(d extension.LateDetails) string {
+// lateSentence says what ran, how it ended and after how long, and for
+// work that stopped on a call nobody could approve, how to have it asked.
+func lateSentence(d extension.LateDetails) string {
+	what := "It"
 	switch {
 	case d.Kind == extension.LatePeerMessage && d.Peer != "":
-		return fmt.Sprintf("It was a message to the peer %s, conversation %s.", d.Peer, d.Conversation)
+		what = fmt.Sprintf("It was a message to the peer %s, conversation %s, and it", d.Peer, d.Conversation)
 	case d.Kind != "" && d.Name != "":
-		return fmt.Sprintf("It was the %s %s.", d.Name, d.Kind)
+		what = fmt.Sprintf("It was the %s %s, and it", d.Name, d.Kind)
 	}
-	return ""
+	verb := "finished"
+	switch d.Outcome {
+	case extension.LateFailed:
+		verb = "failed"
+	case extension.LateNeedsApproval:
+		verb = "stopped"
+	}
+	s := fmt.Sprintf("%s %s after %s", what, verb, (time.Duration(d.DurationMS) * time.Millisecond).Round(time.Second))
+	if d.Outcome == extension.LateNeedsApproval {
+		s += ": it needs approval for a call, and nobody answered"
+		if d.ForegroundHint != "" {
+			s += "; " + d.ForegroundHint + ", or allow the call"
+		}
+	}
+	return s + "."
 }
 
 // lateText is the text of a part that is text.
