@@ -57,7 +57,7 @@ func wasTask() extension.Extension {
 type oldTaskSeen struct{ inputs []openresponses.Items }
 
 func (m *oldTaskSeen) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	m.inputs = append(m.inputs, req.Input)
+	m.inputs = append(m.inputs, sentInput(req))
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
 	msg, err := em.Message(openresponses.PhaseFinalAnswer)
 	if err != nil {
