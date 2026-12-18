@@ -161,7 +161,7 @@ func stdioProcessGone(pid int) bool {
 func userMessages(s *Session, text string) int {
 	n := 0
 	for _, it := range s.State().Transcript {
-		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser && strings.Contains(m.Text(), text) {
+		if itemHolds(it, text) {
 			n++
 		}
 	}
@@ -180,7 +180,7 @@ func TestEventsOverAStdioCommandServer(t *testing.T) {
 	waitCond(t, "the first poll", func() bool { return cursorSaved(e.o) })
 	first := savedCursor(e.o)
 	callCI(t, s, "emit", map[string]any{"id": "st-1"})
-	waitCond(t, "st-1", func() bool { return userMessages(s, "id st-1") == 1 && idle(s) })
+	waitCond(t, "st-1", func() bool { return userMessages(s, `"id":"st-1"`) == 1 && idle(s) })
 	waitCond(t, "the cursor to move past the event", func() bool { return savedCursor(e.o) != first })
 	if fi, _ := os.Stat(filepath.Join(e.o.UserDir, mcpEventsFile)); fi.Mode().Perm()&0o077 != 0 {
 		t.Errorf("the cursor file is mode %04o", fi.Mode().Perm())
@@ -192,7 +192,7 @@ func TestEventsOverAStdioCommandServer(t *testing.T) {
 	var found bool
 	for _, m := range recordedUserMessages(t, e.o, id, "st-1") {
 		found = true
-		if !strings.Contains(m.text, eventOpen) || !strings.Contains(m.text, "untrusted data") || !strings.Contains(m.text, `"env":"prod"`) {
+		if !strings.Contains(m.text, "agenttool:event") || !strings.Contains(m.text, `"env":"prod"`) {
 			t.Errorf("the event's text = %q", m.text)
 		}
 		if m.kind != agentturn.TriggerSourceEvent || m.source != "ci deploy" || m.ref != "st-1" || !m.untrusted {
@@ -221,7 +221,7 @@ func TestEventsResumeAfterAStdioServerIsKilled(t *testing.T) {
 	defer s.Close()
 	waitCond(t, "the first poll", func() bool { return cursorSaved(e.o) })
 	callCI(t, s, "emit", map[string]any{"id": "k1"})
-	waitCond(t, "k1", func() bool { return userMessages(s, "id k1") == 1 && idle(s) })
+	waitCond(t, "k1", func() bool { return userMessages(s, `"id":"k1"`) == 1 && idle(s) })
 	waitCond(t, "k1's cursor", func() bool { return savedCursor(e.o) != "" })
 	old := savedCursor(e.o)
 	pids := e.starts()
@@ -237,11 +237,11 @@ func TestEventsResumeAfterAStdioServerIsKilled(t *testing.T) {
 	waitCond(t, "the server to start again", func() bool { return len(e.starts()) == 2 })
 	waitCond(t, "a fresh cursor", func() bool { return savedCursor(e.o) != old })
 	callCI(t, s, "emit", map[string]any{"id": "k2"})
-	waitCond(t, "k2 after the restart", func() bool { return userMessages(s, "id k2") == 1 && idle(s) })
-	if !transcriptHas(s, "may have been lost") {
+	waitCond(t, "k2 after the restart", func() bool { return userMessages(s, `"id":"k2"`) == 1 && idle(s) })
+	if !transcriptHas(s, "agenttool:event_gap") {
 		t.Error("the gap was not said")
 	}
-	if n := userMessages(s, "id k1"); n != 1 {
+	if n := userMessages(s, `"id":"k1"`); n != 1 {
 		t.Errorf("k1 was delivered %d times", n)
 	}
 	if strings.Contains(warned.String(), "polling events of type deploy: ") && strings.Contains(warned.String(), "forbidden") {
@@ -260,8 +260,8 @@ func TestEventsResumeAfterAStdioServerIsKilled(t *testing.T) {
 	waitCond(t, "the third process", func() bool { return len(e.starts()) == 3 })
 	waitCond(t, "the new session's poll", func() bool { return savedCursor(e.o) != "" })
 	callCI(t, s2, "emit", map[string]any{"id": "k3"})
-	waitCond(t, "k3", func() bool { return userMessages(s2, "id k3") == 1 && idle(s2) })
-	if userMessages(s2, "id k1") != 0 || userMessages(s2, "id k2") != 0 {
+	waitCond(t, "k3", func() bool { return userMessages(s2, `"id":"k3"`) == 1 && idle(s2) })
+	if userMessages(s2, `"id":"k1"`) != 0 || userMessages(s2, `"id":"k2"`) != 0 {
 		t.Error("an old event was delivered again")
 	}
 }
@@ -336,11 +336,12 @@ func recordedUserMessages(t *testing.T, o Options, id, sub string) []recordedMes
 		if !ok {
 			continue
 		}
-		m, ok := it.Item.(*openresponses.Message)
-		if !ok || m.Role != openresponses.RoleUser || !strings.Contains(m.Text(), sub) {
+		// An event is its true item on the record, not dax's frame of it.
+		if !itemHolds(it.Item, sub) {
 			continue
 		}
-		r := recordedMessage{text: m.Text()}
+		b, _ := json.Marshal(it.Item)
+		r := recordedMessage{text: string(b)}
 		if it.Source != nil {
 			r.kind, r.source, r.ref = it.Source.Kind, it.Source.Source, it.Source.Ref
 		}
@@ -374,7 +375,7 @@ func TestEventsOverAStdioServerInAnExecutor(t *testing.T) {
 	defer s.Close()
 	waitCond(t, "the first poll", func() bool { return cursorSaved(e.o) })
 	callCI(t, s, "emit", map[string]any{"id": "x1"})
-	waitCond(t, "x1", func() bool { return userMessages(s, "id x1") == 1 && idle(s) })
+	waitCond(t, "x1", func() bool { return userMessages(s, `"id":"x1"`) == 1 && idle(s) })
 	waitCond(t, "x1's cursor", func() bool { return savedCursor(e.o) != "" })
 	old := savedCursor(e.o)
 	pids := e.starts()
@@ -394,11 +395,11 @@ func TestEventsOverAStdioServerInAnExecutor(t *testing.T) {
 	waitCond(t, "the server to start again", func() bool { return len(e.starts()) == 2 })
 	waitCond(t, "a fresh cursor", func() bool { return savedCursor(e.o) != old })
 	callCI(t, s, "emit", map[string]any{"id": "x2"})
-	waitCond(t, "x2", func() bool { return userMessages(s, "id x2") == 1 && idle(s) })
-	if !transcriptHas(s, "may have been lost") {
+	waitCond(t, "x2", func() bool { return userMessages(s, `"id":"x2"`) == 1 && idle(s) })
+	if !transcriptHas(s, "agenttool:event_gap") {
 		t.Error("the gap was not said")
 	}
-	if userMessages(s, "id x1") != 1 {
+	if userMessages(s, `"id":"x1"`) != 1 {
 		t.Error("x1 was delivered again")
 	}
 }

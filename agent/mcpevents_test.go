@@ -407,11 +407,11 @@ func TestEventsResumeFromTheSavedCursorAcrossASession(t *testing.T) {
 	}
 	defer s2.Close()
 	waitCond(t, "r2", func() bool { return transcriptHas(s2, "r2") && idle(s2) })
-	if transcriptHas(s2, "id r1") || transcriptHas(s2, "id r1,") {
+	if transcriptHas(s2, `"id":"r1"`) || transcriptHas(s2, `"id":"r1"`) {
 		t.Error("r1 was delivered again")
 	}
 	for _, it := range s2.State().Transcript {
-		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser && strings.Contains(m.Text(), "id r1") {
+		if itemHolds(it, `"id":"r1"`) {
 			t.Error("r1 was delivered again")
 		}
 	}
@@ -429,13 +429,13 @@ func TestEventsResumeAfterTheServerRestarts(t *testing.T) {
 	defer s.Close()
 	waitCond(t, "the first poll", func() bool { return cursorSaved(o) })
 	es.emit(t, "k1", `{}`)
-	waitCond(t, "k1", func() bool { return transcriptHas(s, "id k1") && idle(s) })
+	waitCond(t, "k1", func() bool { return transcriptHas(s, `"id":"k1"`) && idle(s) })
 
 	for ss := range es.srv.Sessions() {
 		ss.Close()
 	}
 	es.emit(t, "k2", `{}`)
-	waitCond(t, "k2 after the restart", func() bool { return transcriptHas(s, "id k2") && idle(s) })
+	waitCond(t, "k2 after the restart", func() bool { return transcriptHas(s, `"id":"k2"`) && idle(s) })
 }
 
 // A server that does not offer the extension, or lacks a type, is
@@ -741,7 +741,7 @@ func TestASubscriptionIsWatchedAgainAfterAnOutage(t *testing.T) {
 	es.down.Store(false)
 	waitCond(t, "the watch again", func() bool { return len(s.ag.Watched()) == 1 })
 	es.emit(t, "after", `{}`)
-	waitCond(t, "the event after the outage", func() bool { return transcriptHas(s, "id after") && idle(s) })
+	waitCond(t, "the event after the outage", func() bool { return transcriptHas(s, `"id":"after"`) && idle(s) })
 }
 
 // transcriptTextHas reports whether any item of the transcript, as the
