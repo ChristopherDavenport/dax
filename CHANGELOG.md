@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.90 - 2026-12-18
 
 - Changed: a bash command that exits non-zero, or is killed, is an error result: its row shows as failed and the model's provider is told so where it has a flag; the text is unchanged.
 - Changed: in the terminal client the "sent to the model" line has a key of its own, ctrl+s (ctrl+o and ctrl+r no longer open it), and the keys screen lists it.
