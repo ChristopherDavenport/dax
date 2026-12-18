@@ -102,7 +102,7 @@ func TestTheToolsOverOneTask(t *testing.T) {
 		{"read by call id", "line one\n", taskguide.OutputTool, outputArgs{ID: "call_1"}, []string{"working", "\nline one"}},
 		{"read again by prefix", "", taskguide.OutputTool, outputArgs{ID: id[:8]}, []string{"[no new output]"}},
 		{"only the last kept", strings.Repeat("x", 100), taskguide.OutputTool, outputArgs{ID: id}, []string{"[36 bytes of new output left out; the last 64 follow]\n" + strings.Repeat("x", 64)}},
-		{"cancel", "", taskguide.CancelTool, cancelArgs{ID: id}, []string{"cancelled: by the model", "[cancelled; its end comes to you as a message]"}},
+		{"cancel", "", taskguide.CancelTool, cancelArgs{ID: id}, []string{"cancelled: by the model", "[cancelled; its end comes to you as the call's late result]"}},
 		{"read after the end", "", taskguide.OutputTool, outputArgs{ID: id}, []string{"cancelled: by the model"}},
 		{"cancel after the end", "", taskguide.CancelTool, cancelArgs{ID: id}, []string{"[already ended; nothing to cancel]"}},
 		{"unknown", "", taskguide.OutputTool, outputArgs{ID: "nope"}, []string{"ERR no task \"nope\"; tasks lists them"}},

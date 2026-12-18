@@ -67,7 +67,7 @@ func TestInstructionsHoldWhileTheCacheIsWarm(t *testing.T) {
 				t.Errorf("second instructions hold the new entry = %v, want %v", got, !c.held)
 			}
 			notes := 0
-			for _, it := range second.Input {
+			for _, it := range sentInput(second) {
 				if m, ok := it.(*openresponses.Message); ok && strings.Contains(m.Text(), fact) {
 					notes++
 				}

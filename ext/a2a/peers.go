@@ -130,7 +130,7 @@ type sendArgs struct {
 	Peer         string `json:"peer" desc:"The peer's name: one the user configured or one you created, as peers lists them"`
 	Input        string `json:"input" desc:"The message. The peer sees it after the earlier messages of the same conversation and their answers, and nothing of your own conversation"`
 	Conversation string `json:"conversation,omitempty" desc:"A label for the conversation: lowercase letters, digits and hyphens. Leave out for the peer's default conversation. The same label continues that conversation; a new label starts another, which sees nothing of the others"`
-	Background   bool   `json:"background,omitempty" desc:"Send the message in the background: the call returns at once with a task id and the peer's answer arrives later as a message, which wakes you if your turn has ended; an answer it gives while other work of its still runs arrives the same way as it gives it. Use it to go on with other work while the peer works; a message you send to the same conversation meanwhile is delivered into the work. Leave out to wait for the answer"`
+	Background   bool   `json:"background,omitempty" desc:"Send the message in the background: the call returns at once with a task id and the peer's answer arrives later as the call's late result, which wakes you if your turn has ended; an answer it gives while other work of its still runs arrives the same way as it gives it. Use it to go on with other work while the peer works; a message you send to the same conversation meanwhile is delivered into the work. Leave out to wait for the answer"`
 }
 
 // peerSet are the peers of one loop: the main conversation's, or a
@@ -633,6 +633,12 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg
 	// held: that report arrives as an event on the call's inbox, and
 	// wakes this peer as one wakes the main agent.
 	cfg.Events, cfg.FrameEvent = main.Events, main.FrameEvent
+	// A late output or an event of the peer's own is offered in its
+	// frame, and the presentation the adapter reports is handed back by
+	// the recorder of the conversation the request is for: the kit's
+	// hook finds it on the run's context (kit.StartChild put it there),
+	// as it does the session's own.
+	cfg.PresentRequest = main.PresentRequest
 	// The consent is from the verdicts of the peer's own calls
 	// (Env.ChildPolicy), not the main agent's observer.
 	cfg.Consent = peerConsent(c.env.ChildConsent())

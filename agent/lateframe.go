@@ -10,47 +10,134 @@ package agent
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
+
+	"github.com/ChristopherDavenport/dax/extension"
 )
 
-// frameLateResult is agentkit.WithLateResultFrame's function: a header
+// lateAnswerBytes is the most of a sub-agent's or a peer message's answer
+// the model is sent (the record holds the whole): what a background job's
+// answer was cut at before late results were recorded raw.
+const lateAnswerBytes = 16 << 10
+
+// frameLateResult is agentkit.WithLateResultFrame's function: one header
 // naming the call, the tool, the task and how it ended, then what the
 // task produced between deliveryFrame's markers, cut as a delivery is.
-// Parts other than text, an image a tool returned, follow the frame.
+// The output is the task's own, raw: the late output the record holds.
+// When the result still carries the job's extension.LateDetails (the
+// process that ran the job lives; after a restart it does not), the
+// header says as well what it was, how it ended and after how long, and
+// the job's own note; without them it is the plain header. Parts other
+// than text, an image a tool returned, follow the frame.
+//
+// It is an offer built at every request from the late output as it
+// stands, so the same item gives the same words until a restart.
 func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 	st := late.State
-	header := fmt.Sprintf("[The late result of your call %s (%s), task %s: %s.]", late.CallID, late.Tool, st.ID, st.Status)
 	var payload string
 	var rest openresponses.Contents
+	var details extension.LateDetails
+	var haveDetails bool
 	switch st.Status {
 	case agenttool.TaskCompleted:
 		if st.Result != nil {
 			payload = st.Result.Output.Text
 			for _, p := range st.Result.Output.Parts {
-				if t, ok := p.(*openresponses.InputText); ok {
-					payload += t.Text
+				if t, ok := lateText(p); ok {
+					payload += t
 					continue
 				}
 				rest = append(rest, p)
 			}
+			details, haveDetails = extension.LateDetailsOf(st.Result)
 		}
 	case agenttool.TaskFailed:
 		payload = st.Message
-		if st.Err != nil {
-			payload = st.Err.Error()
-		}
 	case agenttool.TaskCancelled:
 		payload = "The task was cancelled before it produced a result."
 		if st.Message != "" {
 			payload = fmt.Sprintf("The task was cancelled (%s) before it produced a result.", st.Message)
 		}
 	}
-	text := deliveryFrame.text("", clipLine(header, deliveryHeaderBytes), deliveryFrame.payload(payload, deliveryMaxBytes))
+	status := string(st.Status)
+	// A call compacted away has no tool name to give.
+	call := late.CallID
+	if late.Tool != "" {
+		call += " (" + late.Tool + ")"
+	}
+	header := fmt.Sprintf("[The late result of your call %s, task %s: %s.]", call, st.ID, status)
+	max := deliveryHeaderBytes
+	if haveDetails {
+		// The task is completed, whatever the work ended in (a work
+		// error is the result of a completed task): the outcome is what
+		// the header says it ended in.
+		switch details.Outcome {
+		case extension.LateFailed:
+			status = "failed"
+		case extension.LateNeedsApproval:
+			status = "stopped"
+		}
+		header = fmt.Sprintf("[The late result of your call %s, task %s: %s.", call, st.ID, status)
+		header += " " + lateSentence(details)
+		if details.Note != "" {
+			header += " " + details.Note
+		}
+		header += "]"
+		max = 2 * deliveryHeaderBytes
+	}
+	limit := deliveryMaxBytes
+	if haveDetails {
+		// What a sub-agent's or a peer's answer was cut at before the
+		// record held it whole: the model is sent as much as it was.
+		limit = lateAnswerBytes
+	}
+	text := deliveryFrame.text("", clipLine(header, max), deliveryFrame.payload(payload, limit))
 	if len(rest) == 0 {
 		return openresponses.UserText(text), nil
 	}
 	return openresponses.UserMessage(append(openresponses.Contents{&openresponses.InputText{Text: text}}, rest...)...), nil
+}
+
+// lateSentence says what ran, how it ended and after how long, and for
+// work that stopped on a call nobody could approve, how to have it asked.
+func lateSentence(d extension.LateDetails) string {
+	what := "It"
+	switch {
+	case d.Kind == extension.LatePeerMessage && d.Peer != "":
+		what = fmt.Sprintf("It was a message to the peer %s, conversation %s, and it", d.Peer, d.Conversation)
+	case d.Kind != "" && d.Name != "":
+		what = fmt.Sprintf("It was the %s %s, and it", d.Name, d.Kind)
+	}
+	verb := "finished"
+	switch d.Outcome {
+	case extension.LateFailed:
+		verb = "failed"
+	case extension.LateNeedsApproval:
+		verb = "stopped"
+	}
+	s := fmt.Sprintf("%s %s after %s", what, verb, (time.Duration(d.DurationMS) * time.Millisecond).Round(time.Second))
+	if d.Outcome == extension.LateNeedsApproval {
+		s += ": it needs approval for a call, and nobody answered"
+		if d.ForegroundHint != "" {
+			s += "; " + d.ForegroundHint + ", or allow the call"
+		}
+	}
+	return s + "."
+}
+
+// lateText is the text of a part that is text.
+func lateText(p openresponses.Content) (string, bool) {
+	switch t := p.(type) {
+	case *openresponses.InputText:
+		return t.Text, true
+	case *openresponses.Text:
+		return t.Text, true
+	case *openresponses.OutputText:
+		return t.Text, true
+	}
+	return "", false
 }

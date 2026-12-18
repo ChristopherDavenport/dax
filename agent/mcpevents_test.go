@@ -109,11 +109,29 @@ func idle(s *Session) bool {
 // text.
 func transcriptHas(s *Session, text string) bool {
 	for _, it := range s.State().Transcript {
-		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser && strings.Contains(m.Text(), text) {
+		if itemHolds(it, text) {
 			return true
 		}
 	}
 	return false
+}
+
+// itemHolds reports whether an input item holds text: a user message by
+// its text, any other input a late output or an event item is, by its
+// wire form (the true item, not the frame the model is sent).
+func itemHolds(it openresponses.Item, text string) bool {
+	switch v := it.(type) {
+	case *openresponses.Message:
+		return v.Role == openresponses.RoleUser && strings.Contains(v.Text(), text)
+	case *openresponses.FunctionCall:
+		return false
+	case *openresponses.FunctionCallOutput:
+		if _, late := agentsession.LateOf(it); !late {
+			return false
+		}
+	}
+	b, err := json.Marshal(it)
+	return err == nil && strings.Contains(string(b), text)
 }
 
 // record is the entries of the closed session id.
@@ -175,13 +193,18 @@ func TestAnEventWhileIdleStartsARunAndIsRecordedAsUntrusted(t *testing.T) {
 		if !ok {
 			continue
 		}
-		m, ok := it.Item.(*openresponses.Message)
-		if !ok || m.Role != openresponses.RoleUser || !strings.Contains(m.Text(), "dep-1") {
+		// The record holds the true event item, not dax's frame of it.
+		u, ok := it.Item.(*openresponses.UnknownItem)
+		if !ok || !itemHolds(u, `"agenttool:event"`) || !itemHolds(u, "dep-1") {
 			continue
 		}
 		found = true
-		if !strings.Contains(m.Text(), eventOpen) || !strings.Contains(m.Text(), "untrusted data") || !strings.Contains(m.Text(), `"env":"prod"`) {
-			t.Errorf("the event's text = %q", m.Text())
+		if !itemHolds(u, `"env":"prod"`) || itemHolds(u, eventOpen) {
+			t.Errorf("the event item = %+v", u)
+		}
+		// What the model was sent is the frame: the echo model repeats it.
+		if !transcriptTextHas(s, "mcp-event-data") {
+			t.Errorf("the model was not sent the framed event")
 		}
 		if it.Source == nil || it.Source.Kind != agentturn.TriggerSourceEvent || it.Source.Source != "ci deploy" || it.Source.Ref != "dep-1" {
 			t.Errorf("source = %+v", it.Source)
@@ -193,8 +216,8 @@ func TestAnEventWhileIdleStartsARunAndIsRecordedAsUntrusted(t *testing.T) {
 		if it.Trust == nil || len(it.Trust.Reads) != 1 || it.Trust.Reads[0] != agentsession.TrustUntrusted {
 			t.Errorf("trust = %+v", it.Trust)
 		}
-		if w := agentsession.WordsOf(it); w != agentsession.WordsComposed {
-			t.Errorf("WordsOf = %v, want composed: an event is never the person's words", w)
+		if w := agentsession.WordsOf(it); w == agentsession.WordsPerson {
+			t.Errorf("WordsOf = %v: an event is never the person's words", w)
 		}
 	}
 	if !found {
@@ -235,7 +258,7 @@ func TestAnEventDuringARunIsAFollowUp(t *testing.T) {
 	id := s.ID()
 	s.Close()
 	for _, e := range record(t, o, id) {
-		if q, ok := e.(*agentsession.QueuedEntry); ok && strings.Contains(q.Item.(*openresponses.Message).Text(), "dep-2") {
+		if q, ok := e.(*agentsession.QueuedEntry); ok && itemHolds(q.Item, "dep-2") {
 			if q.Mode != agentsession.ModeFollowUp || q.Trigger == nil || q.Trigger.Kind != agentturn.TriggerSourceEvent {
 				t.Errorf("queued as %q under %+v", q.Mode, q.Trigger)
 			}
@@ -269,9 +292,9 @@ func TestEventsWaitingForABusySessionAreNotLost(t *testing.T) {
 	// They are polled while the first still waits, past the bound.
 	time.Sleep(100 * time.Millisecond)
 	close(model.gate)
-	waitCond(t, "the last event", func() bool { return transcriptHas(s, fmt.Sprintf("id e%02d", n-1)) && idle(s) })
+	waitCond(t, "the last event", func() bool { return transcriptHas(s, fmt.Sprintf(`"id":"e%02d"`, n-1)) && idle(s) })
 	for i := range n {
-		if !transcriptHas(s, fmt.Sprintf("id e%02d,", i)) {
+		if !transcriptHas(s, fmt.Sprintf(`"id":"e%02d"`, i)) {
 			t.Errorf("e%02d was lost", i)
 		}
 	}
@@ -383,11 +406,11 @@ func TestEventsResumeFromTheSavedCursorAcrossASession(t *testing.T) {
 	}
 	defer s2.Close()
 	waitCond(t, "r2", func() bool { return transcriptHas(s2, "r2") && idle(s2) })
-	if transcriptHas(s2, "id r1") || transcriptHas(s2, "id r1,") {
+	if transcriptHas(s2, `"id":"r1"`) {
 		t.Error("r1 was delivered again")
 	}
 	for _, it := range s2.State().Transcript {
-		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser && strings.Contains(m.Text(), "id r1") {
+		if itemHolds(it, `"id":"r1"`) {
 			t.Error("r1 was delivered again")
 		}
 	}
@@ -405,13 +428,13 @@ func TestEventsResumeAfterTheServerRestarts(t *testing.T) {
 	defer s.Close()
 	waitCond(t, "the first poll", func() bool { return cursorSaved(o) })
 	es.emit(t, "k1", `{}`)
-	waitCond(t, "k1", func() bool { return transcriptHas(s, "id k1") && idle(s) })
+	waitCond(t, "k1", func() bool { return transcriptHas(s, `"id":"k1"`) && idle(s) })
 
 	for ss := range es.srv.Sessions() {
 		ss.Close()
 	}
 	es.emit(t, "k2", `{}`)
-	waitCond(t, "k2 after the restart", func() bool { return transcriptHas(s, "id k2") && idle(s) })
+	waitCond(t, "k2 after the restart", func() bool { return transcriptHas(s, `"id":"k2"`) && idle(s) })
 }
 
 // A server that does not offer the extension, or lacks a type, is
@@ -717,5 +740,18 @@ func TestASubscriptionIsWatchedAgainAfterAnOutage(t *testing.T) {
 	es.down.Store(false)
 	waitCond(t, "the watch again", func() bool { return len(s.ag.Watched()) == 1 })
 	es.emit(t, "after", `{}`)
-	waitCond(t, "the event after the outage", func() bool { return transcriptHas(s, "id after") && idle(s) })
+	waitCond(t, "the event after the outage", func() bool { return transcriptHas(s, `"id":"after"`) && idle(s) })
+}
+
+// transcriptTextHas reports whether any item of the transcript, as the
+// model produced or was sent it, holds text on the wire: a fake model
+// that repeats its input puts what it was sent into the transcript.
+func transcriptTextHas(s *Session, text string) bool {
+	for _, it := range s.State().Transcript {
+		b, err := json.Marshal(it)
+		if err == nil && strings.Contains(string(b), text) {
+			return true
+		}
+	}
+	return false
 }

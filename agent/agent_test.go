@@ -55,7 +55,7 @@ func (m *scripted) CreateStream(_ context.Context, req openresponses.Request, si
 	// with an answer, said after the batch (agentturn v0.0.24), not a
 	// new prompt.
 	step, afterOutput := 0, false
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			switch {
@@ -652,7 +652,7 @@ type thinker struct{ sent [][]string }
 
 func (m *thinker) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	var carried []string
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if r, ok := it.(*openresponses.ReasoningItem); ok {
 			carried = append(carried, r.EncryptedContent)
 		}

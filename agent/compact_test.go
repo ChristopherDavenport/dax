@@ -26,7 +26,7 @@ func (m *folds) CreateStream(ctx context.Context, req openresponses.Request, sin
 	if compact.IsFold(ctx) {
 		var b strings.Builder
 		b.WriteString(req.Instructions)
-		for _, it := range req.Input {
+		for _, it := range sentInput(req) {
 			if msg, ok := it.(*openresponses.Message); ok {
 				b.WriteString("\n" + msg.Text())
 			}

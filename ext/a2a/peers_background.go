@@ -42,6 +42,7 @@ import (
 	"github.com/a2aproject/a2a-go/a2a"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
@@ -201,8 +202,9 @@ func (c *peerSet) background(ctx context.Context, call agenttool.Call, p *peer, 
 		// peer's task to its end. The call's elicitor is on tctx.
 		rctx := observing(agenttool.ContextWithTasks(tctx, nil), f)
 		res, err := p.conversation(label).Execute(rctx, call)
+		var note string
 		if !p.learn(tctx, label, res, err) && err == nil {
-			appendText(&res, fmt.Sprintf("[%s answered without naming a conversation, so it keeps nothing of this message: the next message to its conversation %s starts anew.]", p.name, label))
+			note = fmt.Sprintf("%s answered without naming a conversation, so it keeps nothing of this message: the next message to its conversation %s starts anew.", p.name, label)
 		}
 		if tctx.Err() != nil {
 			// Cancelled: tools/a2a stops a subsession's task as it gives
@@ -218,7 +220,14 @@ func (c *peerSet) background(ctx context.Context, call agenttool.Call, p *peer, 
 				p.landed(label, t)
 			}(f.task)
 		}
-		return agents.LateResult(what, call.ID, "send the message without background", started, res, err), nil
+		return agents.LateResult(extension.LateDetails{
+			Kind:           extension.LatePeerMessage,
+			Name:           p.name,
+			Peer:           p.name,
+			Conversation:   label,
+			ForegroundHint: "send the message without background",
+			Note:           note,
+		}, started, res, err), nil
 	}, func(t agenttool.Task) agenttool.Result {
 		f.task = t
 		p.fly(label, f)

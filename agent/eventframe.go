@@ -109,7 +109,11 @@ func (s *sourceServers) get(id string) (string, bool) {
 }
 
 // frameEvent is the session's frame of a delivered event
-// (agentkit.WithEventFrame): a note alone as it is, a tool's event in
+// (agentkit.WithEventFrame), an offer the loop builds at every request
+// from the event item as it stands: a gap (a note, no event: agentturn's
+// own gap note, which still comes through here) as it is, an event whose
+// origin the agent no longer knows (an item of an earlier process) as
+// agentturn frames it, a tool's event in
 // toolEventFrame, in its extension's words where it gives them
 // (extension.Extension.FrameEvent), an MCP subscription's in eventFrame naming the server,
 // and any other source's as agentturn frames it. The item is a user
@@ -120,6 +124,10 @@ func (s *Session) frameEvent(de agentturn.DeliveredEvent) (openresponses.Item, e
 	switch {
 	case ev.ID == "" && ev.Name == "":
 		text = toolEventFrame.note(de.Note)
+	case de.Origin == (agentturn.EventOrigin{}):
+		// After a restart the agent knows no origin of an old item:
+		// there is no tool to name, and no server.
+		return agentturn.EventItem(de)
 	case de.Origin.SourceID == "":
 		text = toolEventText(de.Origin, ev, de.Note, s.framed(de.Origin, ev))
 	default:

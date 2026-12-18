@@ -293,7 +293,7 @@ func (m *inOne) CreateStream(_ context.Context, req openresponses.Request, sink 
 	if strings.Contains(req.Instructions, "You are a sub-agent of dax") {
 		calls = m.child
 	}
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if _, ok := it.(*openresponses.FunctionCallOutput); ok {
 			calls = nil
 		}

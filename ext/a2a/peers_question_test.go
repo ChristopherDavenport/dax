@@ -119,7 +119,7 @@ func (s *lateAsking) noteSent(role string) error {
 
 func (s *lateAsking) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	last, outputs := "", 0
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			if v.Role == openresponses.RoleUser {
@@ -264,7 +264,7 @@ type hangingB struct{ *nestScript }
 
 func (s hangingB) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil && m[1] == "B" {
-		for _, it := range req.Input {
+		for _, it := range sentInput(req) {
 			if _, ok := it.(*openresponses.FunctionCallOutput); ok {
 				<-ctx.Done()
 				return ctx.Err()

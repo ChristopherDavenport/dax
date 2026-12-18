@@ -342,8 +342,8 @@ in one response run side by side.
 - **Cancelling.** Interrupting the run stops the message it waits on.
   `task_cancel` stops one sent in the background.
 - **In the background.** `background: true` on `peer_send` returns at
-  once with a task id. The answer arrives later as a message that wakes
-  the agent. `tasks` lists such messages, `task_output` reads one
+  once with a task id. The answer arrives later as the call's late result,
+  which wakes the agent. `tasks` lists such tasks, `task_output` reads one
   early. The limits are in
   [Background, working peers and restarts](#background-working-peers-and-restarts).
 - **An investigation** is a peer given only the tools that look
@@ -379,8 +379,8 @@ has not read, framed as untrusted data. (Not with an executor elsewhere,
 where the tool is polled.)
 
 **The agent waits by ending its turn.** No tool waits for a task, a
-background process or a background sub-agent: its end arrives as a
-message and starts the next run, so an agent with nothing left to do but
+background process or a background sub-agent: its end arrives as the call's late result
+(the call's own second output on the record) and starts the next run, so an agent with nothing left to do but
 wait says so and stops, and is woken with the result. Until v0.0.69
 `task_wait`, and `task_output`'s `wait_seconds`, held a call open for up
 to two minutes at a time, and a model waited in a loop of them, each a
@@ -393,6 +393,8 @@ never stopped holds either open, so the agent is told to stop one when
 it is done with it. A task of `dax serve --a2a` stays working the same
 way, until its caller cancels it, which ends the work too (see
 [Serving peers](#serving-peers-dax-serve---a2a)).
+
+**What a person sees of a late result.** A background task's end is recorded as it is, the raw answer, unclipped, as a second output of the call that started it, marked late, beside the first, marked interim. The model is sent one header and the answer between untrusted-data markers (dax's frame, built at each request from the record, so what is stored is never the frame). The terminal client draws the late output as that call's result, an event as a row of its own, and a collapsed "sent to the model" line, opened with the reasoning switch, for what the model was sent in its place. Over ACP a late result updates its tool call (the call stays in progress after the interim output, then completes or fails), and events are not replayed as user messages. A session recorded before this, which holds a late result as a user message under dax's old header, still resumes and continues. The same holds for peers (a peer message's answer), forks and tool and server events: an event is an `agenttool:event` item (a missed stretch an `agenttool:event_gap`) on the record, framed as an untrusted notification.
 
 The sub-agent model is the session's, as the main model is. A created
 peer naming no model runs it. `subagent_model` (or `--subagent-model`)
@@ -2892,7 +2894,7 @@ dax serve --a2a --listen 127.0.0.1:7878
   the background work its runs started is in motion: a command started
   with `background`, a fork or a message to a peer sent in the
   background. The end of each
-  comes to the model as a message and starts a run of the same task, as
+  comes to the model as the call's late result and starts a run of the same task, as
   under `-p` and an editor's prompt. An answer given while other work is
   still running is sent on as it is given (a dax calling it reads it as a
   report), and the task's result is what has not been sent on. When the

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"github.com/ChristopherDavenport/agentsession"
 	"io/fs"
 	"path"
 	"syscall"
@@ -298,7 +299,7 @@ func (m *twoModels) CreateStream(ctx context.Context, req openresponses.Request,
 		if m.seen == nil {
 			m.seen = map[string]string{}
 		}
-		for _, it := range req.Input {
+		for _, it := range sentInput(req) {
 			if o, ok := it.(*openresponses.FunctionCallOutput); ok {
 				m.seen[o.CallID] = o.Output.Text
 			}
@@ -314,6 +315,10 @@ func outputs(s *Session) []string {
 	var out []string
 	for _, it := range s.ag.State().Transcript {
 		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			// A late output is a call's second output, not an answer to a call.
+			if _, late := agentsession.LateOf(o); late {
+				continue
+			}
 			out = append(out, o.Output.Text)
 		}
 	}

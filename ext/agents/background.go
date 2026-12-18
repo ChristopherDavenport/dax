@@ -39,10 +39,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
@@ -53,14 +53,12 @@ const (
 	maxBackground = 4
 	// keepEnded is how many ended background sub-agents the list keeps.
 	keepEnded = 16
-	// answerBytes is the most of a background child's answer delivered.
-	answerBytes = 16 << 10
 )
 
 // backgroundArg is the property added to the tools' arguments.
 const backgroundArg = "background"
 
-const backgroundDesc = "true: return at once with a task id and go on; the fork's answer is delivered to you as a message when it ends, so do not wait for it or poll. " +
+const backgroundDesc = "true: return at once with a task id and go on; the fork's answer is delivered to you as the call's late result when it ends, so do not wait for it or poll. " +
 	"At most 4 run at once; " + taskguide.ListTool + " lists them and " + taskguide.CancelTool + " stops one. It ends with the session."
 
 // backgrounds is one session's background sub-agents.
@@ -158,45 +156,53 @@ func (b *backgrounds) trim() {
 }
 
 // result is the child's call result as the task's result: the late
-// result the harness delivers. The header is dax's words.
+// result the harness delivers. The output is the child's answer, raw; what
+// ran, how it ended and after how long travel as the result's
+// extension.LateDetails, which the session's frame words.
 func (j *job) result(res agenttool.Result, err error) (agenttool.Result, error) {
-	return LateResult(j.name+" sub-agent", j.call, "run the fork in the foreground", j.started, res, err), nil
+	return LateResult(extension.LateDetails{
+		Kind:           extension.LateSubAgent,
+		Name:           j.name,
+		ForegroundHint: "run the " + j.name + " in the foreground",
+	}, j.started, res, err), nil
 }
 
 // LateResult is the result of a call's work that ran as a task, as the
-// model reads it when the harness delivers it: a header in dax's words
-// saying what ran (what: "fork sub-agent", or dax-a2a's "message to the
-// peer staging, conversation main"), which call started it, how it ended
-// and after how long, then the answer, cut. Work that stopped on a call
-// nobody could approve says so, names the call, and says how to have it
-// asked (foreground: "run the fork in the foreground"). It is exported
-// so that every tool with a background argument, dax-agents' fork and
-// dax-a2a's peer_send, ends in one shape.
-func LateResult(what, callID, foreground string, started time.Time, res agenttool.Result, err error) agenttool.Result {
-	took := time.Since(started).Round(time.Second)
-	var how, payload string
+// task returns it: the answer itself in the output, whole (the frame the
+// model reads is the session's, which cuts it once), and the facts the
+// model is told beside it as the result's [extension.LateDetails]: d is
+// what the job knows (Kind, Name, Peer, Conversation, ForegroundHint,
+// Note), and LateResult adds the outcome and how long it took since
+// started. A job that ended in an error returns the error's text as its
+// output; one that stopped on a call nobody could approve returns
+// "[waiting on: ...]" naming the call. The task is completed in each
+// case, as agenttool.RunAsTask makes a work error: Outcome says how the
+// work ended. It is exported so that every tool with a background
+// argument, dax-agents' fork and dax-a2a's peer_send, ends in one shape.
+func LateResult(d extension.LateDetails, started time.Time, res agenttool.Result, err error) agenttool.Result {
+	d.DurationMS = time.Since(started).Milliseconds()
 	// Whatever engine ran the child, a child agent or a peer: the error
 	// names what it waits on in one shape (agentturn.InputRequired).
 	var ire agentturn.InputRequired
 	switch {
 	case errors.As(err, &ire):
-		how = "stopped: it needs approval for a call, and nobody answered; " + foreground + ", or allow the call"
+		d.Outcome = extension.LateNeedsApproval
 		var calls []string
 		for _, p := range ire.PendingCalls() {
 			if p.Name != "" {
 				calls = append(calls, p.Name+" "+string(p.Args))
 			}
 		}
-		payload = "[waiting on: " + strings.Join(calls, "; ") + "]"
+		res.Output = openresponses.FunctionCallOutputData{Text: "[waiting on: " + strings.Join(calls, "; ") + "]"}
 	case err != nil:
 		// The task's own cancel or the session's close: the task ends
 		// cancelled, whatever this says.
-		how, payload = "failed", err.Error()
+		d.Outcome = extension.LateFailed
+		res.Output = openresponses.FunctionCallOutputData{Text: err.Error()}
 	default:
-		how, payload = "finished", res.Output.Text
+		d.Outcome = extension.LateFinished
 	}
-	header := fmt.Sprintf("[Background %s (call %s) %s after %s.]", what, callID, how, took)
-	res.Output.Text = header + "\n" + clip(payload, answerBytes)
+	res.Details = d
 	return res
 }
 
@@ -316,15 +322,4 @@ func splitBackground(args json.RawMessage) (bool, json.RawMessage) {
 // dispatchers.
 func (b *backgrounds) wrap(t agenttool.Tool) agenttool.Tool {
 	return &dispatch{fg: t, b: b}
-}
-
-// clip is s cut to at most n bytes at a character.
-func clip(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "..."
 }

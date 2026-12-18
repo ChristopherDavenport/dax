@@ -421,14 +421,31 @@ func (a *acpSession) replay(ctx context.Context) error {
 		case *openresponses.FunctionCall:
 			a.update(acp.SessionUpdate{SessionUpdate: acp.UpdateToolCall, ToolCallID: it.CallID, Title: it.Name, Kind: toolKind(it.Name), Status: acp.StatusPending, RawInput: rawJSON(it.Arguments)})
 		case *openresponses.FunctionCallOutput:
-			status := acp.StatusCompleted
-			if r.Failed {
-				status = acp.StatusFailed
-			}
+			status := outputStatus(it, r.Failed)
 			a.update(acp.SessionUpdate{SessionUpdate: acp.UpdateToolCallUpdate, ToolCallID: it.CallID, Status: status, ToolOutput: textContent(it.Output.String())})
 		}
 	}
 	return nil
+}
+
+// outputStatus is the status of the ACP tool call an output of the record
+// is for: an interim output (the call handed back a task) leaves the call
+// in progress, a late output ends it as the task ended, and any other is
+// the call's end, failed when failed says so.
+func outputStatus(out *openresponses.FunctionCallOutput, failed bool) string {
+	if _, ok := openresponses.ItemInterim(out); ok {
+		return acp.StatusInProgress
+	}
+	if l, ok := openresponses.ItemLate(out); ok {
+		if l.Status == openresponses.LateCompleted {
+			return acp.StatusCompleted
+		}
+		return acp.StatusFailed
+	}
+	if failed {
+		return acp.StatusFailed
+	}
+	return acp.StatusCompleted
 }
 
 // event turns the session's events into updates: the model's text and
@@ -453,6 +470,11 @@ func (a *acpSession) event(ctx context.Context, ev agentturn.Event) error {
 			return nil
 		}
 		status, text := acp.StatusCompleted, tool.Text(e.Result)
+		if e.Task != "" {
+			// A call that handed back a task: its output is the interim
+			// one, and the task's end follows as the late output.
+			status = acp.StatusInProgress
+		}
 		switch {
 		case e.Blocked:
 			status, text = acp.StatusFailed, e.Reason
@@ -460,6 +482,15 @@ func (a *acpSession) event(ctx context.Context, ev agentturn.Event) error {
 			status, text = acp.StatusFailed, e.Err.Error()
 		}
 		a.update(acp.SessionUpdate{SessionUpdate: acp.UpdateToolCallUpdate, ToolCallID: e.CallID, Status: status, ToolOutput: textContent(text)})
+	case *agentturn.ItemEnd:
+		// A task's late output ends the call the interim output left in
+		// progress: the same tool call, with the late text. An event or
+		// gap item says nothing to an editor, and is skipped.
+		if out, ok := e.Item.(*openresponses.FunctionCallOutput); ok {
+			if _, late := openresponses.ItemLate(out); late {
+				a.update(acp.SessionUpdate{SessionUpdate: acp.UpdateToolCallUpdate, ToolCallID: out.CallID, Status: outputStatus(out, false), ToolOutput: textContent(out.Output.String())})
+			}
+		}
 	case *agentturn.TurnStart, *agentturn.RunEnd:
 		a.modeChanged()
 	case *agentturn.Question:

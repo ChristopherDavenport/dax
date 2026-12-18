@@ -22,7 +22,7 @@ type batched struct{ calls [][2]string }
 
 func (m *batched) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	answered := false
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if _, ok := it.(*openresponses.FunctionCallOutput); ok {
 			answered = true
 		}

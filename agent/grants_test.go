@@ -35,7 +35,7 @@ type perPrompt map[string][][2]string
 
 func (m perPrompt) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	var last string
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if msg, ok := it.(*openresponses.Message); ok && msg.Role == openresponses.RoleUser {
 			if _, ok := m[msg.Text()]; ok {
 				last = msg.Text()

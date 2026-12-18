@@ -101,7 +101,7 @@ func (s *heldScript) CreateStream(_ context.Context, req openresponses.Request, 
 	}
 	made, last, task := 0, "", ""
 	var users, outs, lines []string
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			lines = append(lines, fmt.Sprintf("%s: %s", v.Role, v.Text()))
@@ -112,7 +112,7 @@ func (s *heldScript) CreateStream(_ context.Context, req openresponses.Request, 
 			lines = append(lines, fmt.Sprintf("output: %s", v.Output.Text))
 		}
 	}
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			if v.Role == openresponses.RoleUser {
@@ -300,7 +300,7 @@ func TestACreatedPeersBackgroundWorkIsHeldAndMirrored(t *testing.T) {
 	late := false
 	for _, e := range child.Path(child.Leaf()) {
 		b, _ := agentsession.MarshalEntry(e)
-		if s := string(b); strings.Contains(s, "late result") && strings.Contains(s, "DONE-P") {
+		if s := string(b); strings.Contains(s, `"openresponses-experimental.late"`) && strings.Contains(s, "DONE-P") {
 			late = true
 		}
 	}

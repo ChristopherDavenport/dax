@@ -822,7 +822,7 @@ type byPrompt map[string]*steps
 
 func (b byPrompt) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	last := ""
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
 			last = m.Text()
 		}
@@ -1718,7 +1718,7 @@ type callsBuilder struct{}
 func (callsBuilder) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
 	text := ""
-	switch it := req.Input[len(req.Input)-1].(type) {
+	switch in := sentInput(req); it := in[len(in)-1].(type) {
 	case *openresponses.Message:
 		if text = it.Text(); text == "go" {
 			call, err := em.FunctionCall("", daxa2a.SendTool)

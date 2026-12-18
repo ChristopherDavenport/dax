@@ -94,7 +94,7 @@ type listener struct {
 
 func (m *listener) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	m.mu.Lock()
-	for _, it := range req.Input {
+	for _, it := range sentInput(req) {
 		if msg, ok := it.(*openresponses.Message); ok && msg.Role == openresponses.RoleUser {
 			m.texts = append(m.texts, msg.Text())
 		}
