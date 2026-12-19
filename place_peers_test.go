@@ -3,8 +3,11 @@ package dax
 import (
 	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -451,5 +454,74 @@ func TestPlaceCloneNeedsABoxSession(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("place %q: %q, want %q", place, out, want)
 		}
+	}
+}
+
+// toolLister is a model that answers at once and keeps the names of the tools its
+// first request offered.
+type toolLister struct {
+	echo.Adapter
+	mu    sync.Mutex
+	names []string
+}
+
+func (m *toolLister) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	m.mu.Lock()
+	if m.names == nil {
+		for _, tl := range req.Tools {
+			if f, ok := tl.(*openresponses.FunctionTool); ok {
+				m.names = append(m.names, f.Name)
+			}
+		}
+	}
+	m.mu.Unlock()
+	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	msg, err := em.Message(openresponses.PhaseFinalAnswer)
+	if err != nil {
+		return err
+	}
+	if err := msg.Text("ok"); err != nil {
+		return err
+	}
+	if err := msg.Close(); err != nil {
+		return err
+	}
+	return em.Complete()
+}
+
+// peer_create is offered only when the session has a sub-agent model: a run with --model
+// alone offers peers and send but not create, so a run that means to create peers (a docker
+// test of a peer in a place of its own) names --subagent-model.
+func TestPeerCreateNeedsASubagentModel(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"a model alone", nil, false},
+		{"with a sub-agent model", []string{"--subagent-model", "m"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home(t)
+			here, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(here)
+			model := &toolLister{}
+			server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
+			defer server.Close()
+			args := append([]string{"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
+				"--sessions", filepath.Join(t.TempDir(), "sessions"), "--mode", "bypassPermissions"}, tc.args...)
+			if err := run(context.Background(), append(args, "-p", "hi"), program{name: "dax", version: "test"}); err != nil {
+				t.Fatal(err)
+			}
+			model.mu.Lock()
+			names := model.names
+			model.mu.Unlock()
+			if got := slices.Contains(names, "peer_create"); got != tc.want {
+				t.Errorf("peer_create offered: %v, want %v (tools %v)", got, tc.want, names)
+			}
+		})
 	}
 }
