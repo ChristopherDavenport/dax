@@ -7,6 +7,7 @@ package dax
 // its branch into the parent under the handle.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -43,6 +44,9 @@ type peerFakeMaker struct {
 	order  []string
 	// ended are the parents that ended, and how.
 	ended map[string]string
+	// limit is how many places derived from one parent may be working or resting at
+	// once; zero is four.
+	limit int
 }
 
 func peerGit(t *testing.T, dir string, args ...string) string {
@@ -157,7 +161,7 @@ func (m *peerFakeMaker) Derive(_ context.Context, from string, _ workspace.Deriv
 			live++
 		}
 	}
-	if live >= 4 {
+	if max := cmp.Or(m.limit, 4); live >= max {
 		return workspace.Made{}, workspace.ErrTooManyPlaces
 	}
 	return m.made(m.newPlace(from, src.dir)), nil

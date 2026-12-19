@@ -606,7 +606,23 @@ type Places interface {
 	// session finds a resting place again: the session's store is private to
 	// the user and the place persists.
 	Keep() bool
+	// State is the state the box tells of the place with the handle, which no
+	// session holds open: offered, working, resting, held, brought or gone.
+	State(ctx context.Context, handle string) (string, error)
+	// Drop drops the place with the handle, in whatever state it is, without
+	// opening it. A place that is gone is no error.
+	Drop(ctx context.Context, handle string) error
 }
+
+// The states Places.State tells, as the box's derived tool names them.
+const (
+	PlaceStateOffered = "offered"
+	PlaceStateWorking = "working"
+	PlaceStateResting = "resting"
+	PlaceStateHeld    = "held"
+	PlaceStateBrought = "brought"
+	PlaceStateGone    = "gone"
+)
 
 // Place is a peer's own place, open.
 type Place interface {

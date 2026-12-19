@@ -135,6 +135,9 @@ type Definition struct {
 	// and in nothing the model reads.
 	PlaceHandle string `json:"place_handle,omitempty"`
 	PlaceSecret string `json:"place_secret,omitempty"`
+	// Closed says the peer was closed (peer_close): the last entry of a name on the
+	// path being a closed one, a resumed session has no such peer, and the name is free.
+	Closed bool `json:"closed,omitempty"`
 }
 
 // toolList is the tools argument of peer_create. A list that was given
@@ -298,6 +301,10 @@ type peer struct {
 	def Definition
 	// clone is the peer's own place, nil for a peer that shares its creator's.
 	clone *cloneState
+	// stop ends every run of the peer when it is closed (peer_close); endRuns
+	// cancels it.
+	stop    context.Context
+	endRuns context.CancelFunc
 }
 
 // touch notes that a message goes to p now. The caller holds c.mu.
@@ -306,10 +313,12 @@ func (c *peerSet) touch(p *peer) { p.used = time.Now() }
 // newPeer is a peer of the session with no conversation, for
 // establishing to fill.
 func (c *peerSet) newPeer(name string) *peer {
+	stop, end := context.WithCancel(context.Background())
 	return &peer{c: c, name: name,
 		tools: map[string]agenttool.Tool{}, contexts: map[string]string{},
 		turns: map[string]chan struct{}{}, since: map[string]time.Time{},
-		flights: map[string]*flight{}, flown: map[string]chan struct{}{}}
+		flights: map[string]*flight{}, flown: map[string]chan struct{}{},
+		stop: stop, endRuns: end}
 }
 
 // tools are the peer tools over the session env is. open says a
@@ -326,6 +335,10 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 		return nil, err
 	}
 	listSchema, err := agenttool.SchemaFor[listArgs]()
+	if err != nil {
+		return nil, err
+	}
+	closeSchema, err := agenttool.SchemaFor[closeArgs]()
 	if err != nil {
 		return nil, err
 	}
@@ -353,6 +366,13 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 			// A model the user did not choose is asked about (ModelCall,
 			// peers_rules.go).
 			agenttool.WithFacts(c.createFacts)))
+	}
+	if c.creates {
+		out = append(out, agenttool.NewFunc(CloseTool, closeDescription, closeSchema, c.closeCall,
+			// Closing a peer touches the peer's conversations, in order with a message to it.
+			agenttool.WithCallResource(closeResource),
+			// What closing claims, and drop_work too (peers_close.go).
+			agenttool.WithFacts(c.closeFacts)))
 	}
 	return append(out,
 		agenttool.NewFunc(SendTool,
@@ -568,6 +588,9 @@ func (c *peerSet) restore(ctx context.Context, kit *agentkit.Kit) error {
 			continue
 		}
 		d := defs[name]
+		if d.Closed {
+			continue
+		}
 		// A peer created before the catalogue may name a role, which a
 		// call may no longer: it goes on with the model the role
 		// resolved to then.
@@ -1231,6 +1254,16 @@ func conversationOf(args json.RawMessage) string {
 		label = DefaultConversation
 	}
 	return "peer:" + a.Peer + ":" + label
+}
+
+// closeResource names the state a peer_close call touches: the peer's default
+// conversation, so a close written after a message to it in one response runs after it.
+func closeResource(args json.RawMessage) string {
+	var a closeArgs
+	if json.Unmarshal(args, &a) != nil || !peerName.MatchString(a.Name) {
+		return ""
+	}
+	return "peer:" + a.Name + ":" + DefaultConversation
 }
 
 // workdirOf is the directory a peer created by the call on ctx works from,

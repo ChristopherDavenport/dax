@@ -25,6 +25,11 @@ type PeerPlaces interface {
 	Reopen(ctx context.Context, handle, secret string) (PeerPlace, error)
 	// Keep says the redeem secret may be put on the record.
 	Keep() bool
+	// State is the state the box tells of the derived place with the handle:
+	// offered, working, resting, held, brought or gone.
+	State(ctx context.Context, handle string) (string, error)
+	// Drop drops the derived place with the handle, whatever state it is in.
+	Drop(ctx context.Context, handle string) error
 }
 
 // PeerPlace is a derived place, open as a session of its own.
@@ -74,6 +79,12 @@ func (s *places) Reopen(ctx context.Context, cell *extension.PlaceCell, handle, 
 }
 
 func (s *places) Keep() bool { return s.p.Keep() }
+
+func (s *places) State(ctx context.Context, handle string) (string, error) {
+	return s.p.State(ctx, handle)
+}
+
+func (s *places) Drop(ctx context.Context, handle string) error { return s.p.Drop(ctx, handle) }
 
 // attach routes the cell's calls to pp's executor.
 func (s *places) attach(cell *extension.PlaceCell, pp PeerPlace) extension.Place {

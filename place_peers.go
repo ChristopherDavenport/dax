@@ -39,6 +39,29 @@ type boxPeers struct {
 
 func (b *boxPeers) Keep() bool { return b.keep }
 
+// State implements agent.PeerPlaces: the box's own word for the place with the handle,
+// "gone" for one it no longer lists.
+func (b *boxPeers) State(ctx context.Context, handle string) (string, error) {
+	views, err := b.parent.Derived(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, v := range views {
+		if v.Handle == handle {
+			return v.State, nil
+		}
+	}
+	return "gone", nil
+}
+
+// Drop implements agent.PeerPlaces: a place that is gone is no error.
+func (b *boxPeers) Drop(ctx context.Context, handle string) error {
+	if st, err := b.State(ctx, handle); err == nil && st == "gone" {
+		return nil
+	}
+	return b.parent.Drop(ctx, handle)
+}
+
 // Derive implements agent.PeerPlaces.
 func (b *boxPeers) Derive(ctx context.Context) (agent.PeerPlace, error) {
 	d, err := b.parent.Derive(ctx)
