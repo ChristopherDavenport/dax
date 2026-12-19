@@ -246,7 +246,7 @@ func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSetting
 	} else {
 		network := ""
 		if made.Place.Network != nil {
-			network = string(made.Place.Network.Mode)
+			network = networkWord(made.Place.Network.Mode)
 		}
 		mode := s.Mode
 		if mode == "" {
@@ -338,4 +338,13 @@ func dropPeersAnswer(batch bool) func(list string) bool {
 		}
 		return false
 	}
+}
+
+// networkWord is a place's network mode as the person reads it: internal is a place
+// with services and no internet.
+func networkWord(m workspace.NetworkMode) string {
+	if m == workspace.NetworkInternal {
+		return "internal (services only, no internet)"
+	}
+	return string(m)
 }
