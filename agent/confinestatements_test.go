@@ -343,6 +343,8 @@ func TestAStatedEnvelopeNeedsMadeMembers(t *testing.T) {
 		{name: "isolation observed", edit: func(p *workspace.Place) { p.Isolation.Source = observed }, want: []bool{false, true, true, true}},
 		{name: "no isolation", edit: func(p *workspace.Place) { p.Isolation = nil }, want: []bool{false, true, true, true}},
 		{name: "network observed", edit: func(p *workspace.Place) { p.Network.Source = observed }, want: []bool{true, false, true, true}},
+		{name: "network internal", edit: func(p *workspace.Place) { p.Network.Mode = workspace.NetworkInternal }, want: []bool{true, true, true, true}},
+		{name: "network allow", edit: func(p *workspace.Place) { p.Network.Mode = workspace.NetworkAllow }, want: []bool{true, false, true, true}},
 		{name: "no network", edit: func(p *workspace.Place) { p.Network = nil }, want: []bool{true, false, true, true}},
 		{name: "files observed", edit: func(p *workspace.Place) { p.Files.Source = observed }, want: []bool{true, true, true, false}},
 		{name: "no files", edit: func(p *workspace.Place) { p.Files = nil }, want: []bool{true, true, true, false}},

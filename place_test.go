@@ -244,3 +244,15 @@ func TestReturnAndAbandon(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkWord(t *testing.T) {
+	for in, want := range map[agentworkspace.NetworkMode]string{
+		agentworkspace.NetworkNone:     "none",
+		agentworkspace.NetworkAllow:    "allow",
+		agentworkspace.NetworkInternal: "internal (services only, no internet)",
+	} {
+		if got := networkWord(in); got != want {
+			t.Errorf("networkWord(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
