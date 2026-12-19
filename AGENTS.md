@@ -27,7 +27,7 @@ before changing the shape.
   `WithExtension`, `WithoutExtension`), `agent`, `extension`, `policy`,
   `tool`, `toolrender`, and `ext/coding`, `ext/agents`, `ext/skills`,
   `ext/memory`, `ext/a2a`, `ext/hooks`, `ext/plan`, `ext/toolsearch`,
-  `ext/tasks`, `ext/language`, `ext/boxcheck`, `ext/boxpeer`. Where the tools act is agentworkspace's
+  `ext/tasks`, `ext/language`, `ext/boxcheck`, `ext/boxpeer`, `ext/boxservice`. Where the tools act is agentworkspace's
   `Workspace`, which the public API names directly (imported as
   `workspace`); dax keeps no copy or alias of it. Everything else is in `internal/`. Before v1.0.0 the public API may change in a minor
   version; a change to it gets a `Changed:` line in the changelog. Keep
@@ -76,6 +76,7 @@ package's shape.
 - `ext/boxfetch` (dax-box): claims a box's `fetch` (set workspace-mcp/fetch), asked of the person by default.
 - `ext/boxpeer` (dax-peer): claims a box's `bring` and `derived` (set workspace-mcp/peer), allowed unasked, and hands an idle peer's place over before `bring` runs; the registry dax-a2a fills.
 - `ext/boxcheck` (dax-check): owns the check set (workspace-mcp/check: `check`, `check_status`, `check_output`), allowed unasked: claims a box's, an executor's or ssh's, or builds the in-place set in process (`checks_local.go` in the root): the checks file's and, by default, those derived from the project's ecosystem, whose run asks first.
+- `ext/boxservice` (dax-service): claims a box's service set (workspace-mcp/service: `services`, `service_logs`, `service_restart`), served only when the box host config has `services`; allowed unasked (a restart touches only the place's own throwaway service, which starts empty).
 - `ext/language` (dax-language): language servers as tools (workspace-mcp's `language` set), off unless `language_servers` turns them on; its rules allow every call but a server's start, which asks.
 - `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
   over the agent's open tasks (agenttool RFC 0002).

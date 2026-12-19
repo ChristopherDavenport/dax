@@ -175,6 +175,13 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		Run        int    `json:"run"`
 		State      string `json:"state"`
 		Definitive *bool  `json:"definitive"`
+		// Services are the services the run had, its own instances.
+		Services []struct {
+			Name        string `json:"name"`
+			State       string `json:"state"`
+			ExitCode    *int   `json:"exit_code"`
+			OutOfMemory bool   `json:"out_of_memory"`
+		} `json:"services"`
 		// Tests is what the check's reader made of its output, when it has one.
 		Tests *struct {
 			Passed      int      `json:"passed"`
@@ -233,6 +240,9 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		style = toolview.Error
 	}
 	out := []toolview.Line{{toolview.S(style, text)}}
+	if sl := servicesLine(r.Services); sl != "" {
+		out = append(out, dim(sl))
+	}
 	if expanded {
 		out = append(out, toolview.Text(toolview.Plain, c.Output)...)
 	}
