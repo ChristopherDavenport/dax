@@ -1616,8 +1616,8 @@ out, so a place with services and no internet (`network internal`, shown as
 | `check.services` | the services a check's runs get, by name: each run has fresh instances of its own. It needs a `services` member in the host's or the profile's config (the profile's replaces the host's whole), or the config is refused, naming the check |
 
 Only the compose keys the maker can keep are honoured, a closed list of them
-(image, command, environment, expose, healthcheck, volumes, depends_on and
-resource limits); others are overridden or refused, and a service has no
+(image, command, entrypoint, environment, expose, healthcheck, volumes, tmpfs,
+depends_on and resource limits); others are overridden or refused, and a service has no
 published port, no host mount and no privilege. [agentworkspace's
 `docs/services.md`](https://github.com/ChristopherDavenport/agentworkspace/blob/main/docs/services.md)
 has the list. Error messages name the service, the key and the line, never a
