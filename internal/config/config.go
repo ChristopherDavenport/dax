@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -30,12 +31,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	ecochecks "github.com/ChristopherDavenport/agentecosystem/checks"
 	"github.com/ChristopherDavenport/agentpolicy"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/agentworkspace/tunnel"
 
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/language"
 
 	"github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/internal/boxconfig"
@@ -221,11 +224,32 @@ type Config struct {
 	// (*_API_KEY, *_TOKEN, *_SECRET) which bash commands and MCP
 	// servers are nevertheless given. By default they get none.
 	PassEnv []string `json:"pass_env,omitempty"`
+	// LanguageServers are the ecosystems whose language servers the model's
+	// language tools may start (go, rust, ...), or "all"; none, the default,
+	// offers no language tools. A language server runs the project's code to
+	// analyse it, so a project's file may not turn one on. Each start asks
+	// the person unless a rule allows it.
+	LanguageServers []string `json:"language_servers,omitempty"`
+	// LanguageServersMax is the most language servers that run at once; 0 is
+	// the library's default (4). The user's only, as language_servers is.
+	LanguageServersMax int `json:"language_servers_max,omitempty"`
 	// Policy decides which tool calls run, ask or are refused.
 	Policy *Policy `json:"policy,omitempty"`
 	// PricingFile is a JSON file of model prices, for the terminal
 	// client's session cost. The user sets it; a project cannot.
 	PricingFile string `json:"pricing_file,omitempty"`
+	// EcosystemChecks says which ecosystems' checks a session whose tools run on
+	// this machine derives from the project in its directory, with no config:
+	// "all" (the default), "off", or a list (go, rust, typescript, python). They run
+	// in place, as you, and are never definitive. A project's file may only turn it
+	// off or narrow it.
+	EcosystemChecks boxconfig.EcosystemChecks `json:"ecosystem_checks,omitzero"`
+	// ChecksFile is a JSON file of checks (checks, check_kept_runs,
+	// check_clip_bytes, as the box host config has them) that a session whose
+	// tools run on this machine offers the model as check, check_status and
+	// check_output, run in place. The commands run here as you, so it is yours
+	// alone: a project cannot set it, and it must lie outside the project.
+	ChecksFile string `json:"checks_file,omitempty"`
 	// Executor runs the tools elsewhere: the command that starts `dax
 	// execute` where they are to act, or the URL where it serves. The
 	// user sets it; a project cannot, since it says where the session's
@@ -298,6 +322,9 @@ type Memory struct {
 }
 
 // MemoryIndexScopes are memory.index_scopes' values.
+// MaxLanguageServers bounds language_servers_max.
+const MaxLanguageServers = 16
+
 var MemoryIndexScopes = []string{"user", "project"}
 
 // MemoryModes are memory.background's values.
@@ -1179,6 +1206,15 @@ func (l *Layer) validate() error {
 			return fmt.Errorf("pass_env: %q is not a variable name", v)
 		}
 	}
+	if err := checkEcosystemChecks("ecosystem_checks", c.EcosystemChecks.Enabled()); err != nil {
+		return err
+	}
+	if c.LanguageServersMax < 0 || c.LanguageServersMax > MaxLanguageServers {
+		return fmt.Errorf("language_servers_max %d: between 0 (the default) and %d", c.LanguageServersMax, MaxLanguageServers)
+	}
+	if _, err := language.Resolve(c.LanguageServers); err != nil {
+		return fmt.Errorf("language_servers: %w", err)
+	}
 	if err := checkPaths("agents_md_global", c.AgentsMDGlobal); err != nil {
 		return err
 	}
@@ -1253,8 +1289,8 @@ func (l *Layer) validate() error {
 			{"cache_ttl", c.CacheTTL != ""}, {"subagent_cache_ttl", c.SubagentCacheTTL != ""},
 			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
-			{"pass_env", len(c.PassEnv) > 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
-			{"pricing_file", c.PricingFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
+			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"language_servers_max", c.LanguageServersMax != 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
+			{"pricing_file", c.PricingFile != ""}, {"checks_file", c.ChecksFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
 		} {
 			if f.set {
 				return fmt.Errorf("%s: a project file may only tighten the policy; put %s in your own config (%s)", f.name, f.name, Path())
@@ -2362,6 +2398,7 @@ func (l *Layer) resolvePaths() {
 		l.MemoryDir = &m
 	}
 	l.PricingFile = fix(l.PricingFile)
+	l.ChecksFile = fix(l.ChecksFile)
 	for _, w := range append([]*Workspace{l.Workspace, l.ServersWorkspace}, mapValues(l.ServersWorkspaces)...) {
 		if w == nil {
 			continue
@@ -2421,6 +2458,11 @@ type Flags struct {
 	// APIKeyCommand is the program and arguments; nil was not given.
 	APIKeyCommand                    []string
 	APIKeyLogin, PricingFile, Effort *string
+	// EcosystemChecks replaces ecosystem_checks: the names, or all; nil was not
+	// given and an empty list is off.
+	EcosystemChecks []string
+	// ChecksFile replaces checks_file; "" turns checks in place off.
+	ChecksFile *string
 	// InstructionRefresh is --instruction-refresh; "" gives the default
 	// back.
 	InstructionRefresh          *string
@@ -2433,6 +2475,11 @@ type Flags struct {
 	// ExecutorPassEnv replaces executor.pass_env; nil was not given and
 	// empty clears it.
 	ExecutorPassEnv []string
+	// LanguageServers replaces language_servers: the ecosystems, or all; nil
+	// was not given and empty turns language tools off.
+	LanguageServers []string
+	// LanguageServersMax replaces language_servers_max; nil was not given.
+	LanguageServersMax *int
 	// Box replaces whether the config's box is used: --box, --box=false.
 	// BoxHost and BoxProfile replace its host and profile, and
 	// BoxInternet its tightened internet, for the run.
@@ -2504,9 +2551,13 @@ type Settings struct {
 	// ReadRoots are the directories outside the workspace the file
 	// tools may read and never write, absolute and cleaned: the last
 	// user file whose allowed section names them.
-	ReadRoots       []string
-	MemoryDir       string   // empty: off; Resolve fills the default in
-	PricingFile     string   // empty: no terminal-client cost
+	ReadRoots   []string
+	MemoryDir   string // empty: off; Resolve fills the default in
+	PricingFile string // empty: no terminal-client cost
+	ChecksFile  string // empty: no checks in place; the user's only
+	// EcosystemChecks are the ecosystems whose checks are derived from the
+	// session's directory: "all" by default, none for off.
+	EcosystemChecks []string
 	Executor        []string // the executor's program and arguments; empty: ExecutorURL, or the tools run in this process
 	ExecutorURL     string   // where the executor serves, when it is not started here
 	ExecutorPassEnv []string // what only the executor's command is given
@@ -2526,7 +2577,15 @@ type Settings struct {
 	MCP              []MCP
 	Peers            []a2a.Remote // the user's, sorted by name
 	PassEnv          []string
-	MaxReadBytes     int64
+	// LanguageServers are the ecosystems whose language servers may start,
+	// as the language package resolves them (sorted, "all" expanded); none
+	// offers no language tools. The user's config and --language-servers
+	// only: a project's file may not set it.
+	LanguageServers []string
+	// LanguageServersMax is the most language servers running at once; 0 is
+	// the library's default.
+	LanguageServersMax int
+	MaxReadBytes       int64
 	// MaxTurns is the limit on a run's turns, 0 for none.
 	MaxTurns int
 	// MaxSubagentDepth is how many levels of sub-agents may nest below
@@ -2597,7 +2656,7 @@ type Rules = policy.Rules
 // defaultMemory is the memory directory when no layer names one.
 func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	s := Settings{
-		Provider: "ollama", Think: true, Effort: "low", InstructionRefresh: "when_cold", Agents: true, MemoryDir: defaultMemory, Herdr: "auto",
+		EcosystemChecks: []string{"all"}, Provider: "ollama", Think: true, Effort: "low", InstructionRefresh: "when_cold", Agents: true, MemoryDir: defaultMemory, Herdr: "auto",
 		Memory:        Memory{Background: "off", BackgroundEvery: 1, BackgroundMaxTokens: 8000, BackgroundTrivialTokens: 500},
 		BashMaxOutput: DefaultBashMaxOutput, ToolMaxOutput: DefaultToolMaxOutput, AgentsMDBudget: DefaultAgentsMDBudget,
 		MaxSubagentDepth: DefaultSubagentDepth,
@@ -2753,6 +2812,9 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		if l.PricingFile != "" {
 			s.PricingFile = l.PricingFile
 		}
+		if l.ChecksFile != "" {
+			s.ChecksFile = l.ChecksFile
+		}
 		if x := l.Executor; x != nil && x.PassEnv != nil {
 			s.ExecutorPassEnv = x.PassEnv
 		}
@@ -2813,6 +2875,22 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 			if !slices.Contains(s.PassEnv, v) {
 				s.PassEnv = append(s.PassEnv, v)
 			}
+		}
+		if l.EcosystemChecks.Given() {
+			en := l.EcosystemChecks.Enabled()
+			if l.Project {
+				// A project's file only turns it off or narrows it.
+				en = narrowEcosystems(s.EcosystemChecks, en)
+			}
+			s.EcosystemChecks = en
+		}
+		if l.LanguageServersMax != 0 {
+			s.LanguageServersMax = l.LanguageServersMax
+		}
+		if l.LanguageServers != nil {
+			// A project's is refused (Parse); the last user file that names
+			// it replaces the list, and [] turns it off.
+			s.LanguageServers, _ = language.Resolve(l.LanguageServers)
 		}
 		for n, m := range l.MCPServers {
 			if l.Project {
@@ -2970,6 +3048,18 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	if f.PricingFile != nil {
 		s.PricingFile = *f.PricingFile
 	}
+	if f.ChecksFile != nil {
+		s.ChecksFile = *f.ChecksFile
+	}
+	if f.EcosystemChecks != nil {
+		if err := checkEcosystemChecks("--ecosystem-checks", f.EcosystemChecks); err != nil {
+			return s, err
+		}
+		s.EcosystemChecks = slices.Clone(f.EcosystemChecks)
+		if len(f.EcosystemChecks) == 1 && f.EcosystemChecks[0] == "off" {
+			s.EcosystemChecks = nil
+		}
+	}
 	if f.MaxTurns != nil {
 		s.MaxTurns = *f.MaxTurns
 	}
@@ -3017,6 +3107,19 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		if s.ExecutorURL != "" && len(f.ExecutorPassEnv) > 0 {
 			return s, errors.New("--executor-pass-env: an executor at a URL is started by no command here, so nothing is given them")
 		}
+	}
+	if f.LanguageServersMax != nil {
+		if *f.LanguageServersMax < 0 || *f.LanguageServersMax > MaxLanguageServers {
+			return s, fmt.Errorf("--language-servers-max %d: between 0 (the default) and %d", *f.LanguageServersMax, MaxLanguageServers)
+		}
+		s.LanguageServersMax = *f.LanguageServersMax
+	}
+	if f.LanguageServers != nil {
+		l, err := language.Resolve(f.LanguageServers)
+		if err != nil {
+			return s, fmt.Errorf("--language-servers: %w", err)
+		}
+		s.LanguageServers = l
 	}
 	if f.AgentsMDGlobal != nil {
 		if err := checkPaths("--agents-md-global", f.AgentsMDGlobal); err != nil {
@@ -3354,4 +3457,36 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// checkEcosystemChecks refuses an ecosystem that has no checks shipped: names is what
+// ecosystem_checks or --ecosystem-checks gave (all, off and the shipped names).
+func checkEcosystemChecks(field string, names []string) error {
+	for _, n := range names {
+		if _, ok := ecochecks.Shipped()[n]; !ok && n != "all" && n != "off" {
+			return fmt.Errorf("%s: no checks are shipped for %q: want all, off or one of %s", field, n, strings.Join(slices.Sorted(maps.Keys(ecochecks.Shipped())), ", "))
+		}
+	}
+	return nil
+}
+
+// narrowEcosystems is what a project's ecosystem_checks leaves of the ecosystems in
+// force: never more than they were. "all" in force is whatever the project names.
+func narrowEcosystems(have, project []string) []string {
+	if len(project) == 0 || len(have) == 0 {
+		return nil
+	}
+	if slices.Contains(have, "all") {
+		return project
+	}
+	if slices.Contains(project, "all") {
+		return have
+	}
+	var out []string
+	for _, n := range project {
+		if slices.Contains(have, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }

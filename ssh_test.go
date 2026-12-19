@@ -51,6 +51,11 @@ case $1 in
       exit
     fi;;
 esac
+# A file "nolang" makes the remote's program one with no language tools: the
+# probe of its serve flags finds none.
+if [ -f "$d/nolang" ]; then
+  exec sh -c "$(printf '%s\n' "$1" | sed 's/\*language-servers\*/*nothing-of-the-kind*/')"
+fi
 exec sh -c "$1"
 `, "@DIR@", dir)
 	write(t, filepath.Join(dir, "home", ".keep"), "")
@@ -299,3 +304,49 @@ type described struct {
 }
 
 func (w described) Descriptor() workspace.Descriptor { return w.d }
+
+// The session's language_servers go to the remote's serve (--language-servers,
+// with its cap), where the tools act, and a remote whose program does not
+// serve language tools is said so in plain words, before the session starts.
+func TestLanguageServersOverSSH(t *testing.T) {
+	home(t)
+	here, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(here)
+	fake := fakeSSH(t)
+	server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(&writer{})))
+	defer server.Close()
+	args := []string{
+		"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
+		"--sessions", filepath.Join(t.TempDir(), "sessions"), "--mode", "bypassPermissions",
+		"--workspace", "ssh://me@box" + here, "--language-servers", "go", "--language-servers-max", "2", "-p", "write it",
+	}
+	if err := run(context.Background(), args, program{name: "dax", version: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	calls, err := os.ReadFile(filepath.Join(fake, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--language-servers=go", "--language-servers-max=2"} {
+		if !strings.Contains(string(calls), want) {
+			t.Errorf("ssh was not asked for %s:\n%s", want, calls)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(here, "made")); err != nil || string(b) != "over ssh\n" {
+		t.Errorf("made there = %q, %v", b, err)
+	}
+
+	// The same session against a remote program that has no such flag.
+	write(t, filepath.Join(fake, "nolang"), "")
+	err = run(context.Background(), args, program{name: "dax", version: "test"})
+	if err == nil || !strings.Contains(err.Error(), "the remote program does not serve language tools") {
+		t.Errorf("a remote with no language tools: %v", err)
+	}
+	// Without the setting the same remote is fine.
+	if err := run(context.Background(), append(args[:len(args)-6:len(args)-6], "-p", "write it"), program{name: "dax", version: "test"}); err != nil {
+		t.Errorf("a remote with no language tools, none asked: %v", err)
+	}
+}

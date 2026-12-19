@@ -99,6 +99,32 @@ type HostConfig struct {
 	// directory a box writes. The field stays so a config naming it is
 	// refused, saying why, when it loads.
 	Checkouts json.RawMessage `json:"checkouts,omitempty"`
+	// Checks are the named checks every profile has, which a profile's own
+	// checks of the same name replace: plans the model runs by name over a
+	// throwaway place derived from the session's tree (see Check).
+	Checks map[string]Check `json:"checks,omitempty"`
+	// CheckKeptRuns is how many runs' output the place maker keeps for each
+	// place, which check_output reads; 0 is the maker's default.
+	CheckKeptRuns int `json:"check_kept_runs,omitempty"`
+	// CheckClipBytes is how much of the end of a command's output a check's
+	// result carries; 0 is the library's default.
+	CheckClipBytes int `json:"check_clip_bytes,omitempty"`
+	// LanguageServers are the ecosystems whose language servers the place's
+	// own program may run inside the container, or "all"; none, the default,
+	// offers no language tools. The config is the consent for what runs in the
+	// place: a profile's own list replaces this one, [] turning it off.
+	LanguageServers []string `json:"language_servers,omitempty"`
+	// LanguageServersMax is the most that run at once; 0 is the library's.
+	LanguageServersMax int `json:"language_servers_max,omitempty"`
+	// EcosystemChecks says which ecosystems' checks the box derives from the place's
+	// projects with no config: "all" (the default), "off", or a list of ecosystems. A
+	// profile's own replaces the host's when it gives one. A check in checks of the
+	// same name replaces a derived one.
+	EcosystemChecks EcosystemChecks `json:"ecosystem_checks,omitzero"`
+	// PeersMax is how many places of their own (place: clone) a session's
+	// created peers hold at once; 0 is the library's default, 4. A profile's own
+	// replaces the host's when it gives one.
+	PeersMax int `json:"peers_max,omitempty"`
 
 	// path is the file LoadHostConfig was given, "" for the built-in one, and
 	// through the paths it went through to read it (CheckOutside).
@@ -231,6 +257,18 @@ func (b Build) Dockerfile() string {
 type Profile struct {
 	Workspace string   `json:"workspace"`
 	MCP       []string `json:"mcp,omitempty"`
+	// Checks are this profile's checks, beside the host's: one of the same
+	// name replaces the host's.
+	Checks map[string]Check `json:"checks,omitempty"`
+	// LanguageServers and LanguageServersMax replace the host's when the
+	// profile gives LanguageServers (even empty, which turns them off); the
+	// two go together.
+	LanguageServers    []string `json:"language_servers,omitempty"`
+	LanguageServersMax int      `json:"language_servers_max,omitempty"`
+	// PeersMax replaces the host's when it is not 0.
+	PeersMax int `json:"peers_max,omitempty"`
+	// EcosystemChecks replaces the host's when it is given.
+	EcosystemChecks EcosystemChecks `json:"ecosystem_checks,omitzero"`
 }
 
 // Request is what a session asks of the box host config: a profile,
@@ -277,6 +315,18 @@ type Resolved struct {
 	Profile   string
 	Workspace Settings
 	Units     []Settings
+	// Checks are the profile's checks over the host's, by name.
+	Checks map[string]Check
+	// LanguageServers and LanguageServersMax are the profile's, else the
+	// host's: the ecosystems as written ("all" unexpanded), none for off.
+	LanguageServers    []string
+	LanguageServersMax int
+	// PeersMax is how many places of their own the session's peers hold at once;
+	// 0 is the library's default.
+	PeersMax int
+	// EcosystemChecks are the ecosystems whose checks are derived: "all" for every
+	// shipped one, none for off.
+	EcosystemChecks []string
 }
 
 // LoadHostConfig reads the box host config at path. A file that is not
@@ -487,6 +537,18 @@ func (h HostConfig) Check() error {
 			return err
 		}
 	}
+	if err := checkLanguage("", h.LanguageServers, h.LanguageServersMax); err != nil {
+		return err
+	}
+	if err := checkPeersMax("", h.PeersMax); err != nil {
+		return err
+	}
+	if err := h.EcosystemChecks.checkShape(""); err != nil {
+		return err
+	}
+	if err := h.checkCheckSettings(); err != nil {
+		return err
+	}
 	if len(h.Checkouts) > 0 {
 		return errors.New("checkouts is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; remove it: a box works on clones of the project dax starts in")
 	}
@@ -513,6 +575,18 @@ func (h HostConfig) checkProfile(name string, p Profile) error {
 		return fmt.Errorf("%s.workspace %q: no such unit", field, p.Workspace)
 	case w.kind() != KindWorkspace:
 		return fmt.Errorf("%s.workspace %q: a unit of kind %s, not workspace", field, p.Workspace, w.kind())
+	}
+	if err := checkChecks(field+".checks", p.Checks); err != nil {
+		return err
+	}
+	if err := checkLanguage(field+".", p.LanguageServers, p.LanguageServersMax); err != nil {
+		return err
+	}
+	if err := checkPeersMax(field+".", p.PeersMax); err != nil {
+		return err
+	}
+	if err := p.EcosystemChecks.checkShape(field + "."); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, m := range p.MCP {
@@ -746,7 +820,18 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 		return Resolved{}, err
 	}
 	s.Rules = rules
-	out := Resolved{Profile: name, Workspace: s}
+	out := Resolved{Profile: name, Workspace: s, Checks: h.mergeChecks(p), LanguageServers: slices.Clone(h.LanguageServers), LanguageServersMax: h.LanguageServersMax}
+	if p.LanguageServers != nil {
+		out.LanguageServers, out.LanguageServersMax = slices.Clone(p.LanguageServers), p.LanguageServersMax
+	}
+	out.EcosystemChecks = h.EcosystemChecks.Enabled()
+	if p.EcosystemChecks.Given() {
+		out.EcosystemChecks = p.EcosystemChecks.Enabled()
+	}
+	out.PeersMax = h.PeersMax
+	if p.PeersMax != 0 {
+		out.PeersMax = p.PeersMax
+	}
 	want := p.MCP
 	if len(r.MCP) > 0 {
 		for _, m := range r.MCP {

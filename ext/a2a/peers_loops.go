@@ -33,6 +33,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn/session"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/ext/boxpeer"
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
@@ -91,6 +92,9 @@ type remotePeer struct {
 type hub struct {
 	env extension.Env
 	sub agents.Options
+	// clones is where the peers with a place of their own are registered, for
+	// dax-peer's step before bring; nil registers none.
+	clones *boxpeer.Registry
 	// noCreate is Options.NoCreate (off).
 	noCreate bool
 	// creates says peer_create is offered (Options.creates). It implies

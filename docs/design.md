@@ -160,7 +160,7 @@ Where dax does not keep to this yet, and what each needs:
 | Wire types, the provider client | `openresponses` and its `providers/anthropic`, `providers/gemini` | `internal/provider` picks one from the config; `vertex` routes each request by model family to the anthropic or the gemini adapter over Vertex AI clients |
 | The agent loop, events, steering, follow-ups, retry | `agentturn` | `agent` configures and drives it |
 | Assembling a loop from parts | `agentkit` | `agent.open` is one `agentkit.New` call over the session's options and every extension's |
-| What the model can do | dax's extensions; a program's | `extension` is the type; `ext/coding` (dax-coding), `ext/agents` (dax-agents), `ext/skills` (dax-skills), `ext/memory` (dax-memory), `ext/a2a` (dax-a2a) |
+| What the model can do | dax's extensions; a program's | `extension` is the type; `ext/coding` (dax-coding), `ext/agents` (dax-agents), `ext/skills` (dax-skills), `ext/memory` (dax-memory), `ext/a2a` (dax-a2a), `ext/language` (dax-language, off unless `language_servers`, or a box's config names them), `ext/boxcheck` (dax-check, where a check set can exist) |
 | A peer, remote or created | `agentturn/tools/a2a` over a2a-go's client; `agentturn/front/a2a` for a created peer, joined in memory | dax-a2a: `peer_create`, `peer_send`, `peers`; the user's `peers`, the card fetched at start, the client's token guard and `ObserveEndpoint`, the relation, the remote's question put to the session's; a created peer's configuration from dax-agents (`agents.Options.PeerConfig`), its conversations recorded as subsessions |
 | The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the mount, the A2A token, the card, a session per conversation, the conversations kept on disk under a lock; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
 | Tool contract, MCP client, the facts claim | `agenttool` | `tool`: dax-coding's read, write, edit, glob, grep, ls, bash, each making the facts claim (`agenttool.Factual`), and `Files`, the tools' view of a workspace; `facts/factspolicy`: the policy's subjects and the rewrite hook from those claims |
@@ -303,6 +303,34 @@ message. A created peer does the same work and can be sent to again, so
 it was removed. It can come back if sessions show peers mostly created
 for one message and costing noticeably more turns or tokens than a task
 did. A record that holds its calls still resumes and draws.
+
+A `peer_create` may name a working directory, `workdir`, for its peer: focus
+and not isolation. It is carried on the context of the peer's run
+(`extension.WithWorkdir`), set by `agents.PeerConfig`, which wraps the peer's
+policy hook and tools, and the session's binding of the executor
+(`agent/indir.go`) has a call, its claim and its replay made from that directory
+by the extension's `InDir` (dax-coding's `ext/coding/indir.go`: the file tools'
+paths joined to it, a command prefixed with `cd`), so the policy decides on the
+paths the call touches in the workspace and the tool runs the same call, on any
+executor. The directory is in the peer's `Definition` on the record; a peer of
+the peer inherits it or names one relative to it. The AGENTS.md of a directory
+below the session's is delivered to a peer as to the main agent (`nestedmd.go`),
+after a tool touches a path in it; the peer's first request does not hold it.
+
+A `peer_create` with `place: clone` gives its peer a place of its own, in a box
+session whose server keeps peers' places (machine 2 of agentworkspace's
+`docs/proposals/behaviours.md`). dax-a2a asks `extension.Env.Places()`, which
+`agent/peerplaces.go` makes over `Options.PeerPlaces` (the root's `place_peers.go`: the
+box server derives a copy for the parent's session, and a second session of the same
+server opens it with the redeem secret, which only this harness holds). The peer's run
+carries a `PlaceCell` on its context; `agent/route.go`, below the executor binding, sends
+a call, its claim and its replay made under a cell to the executor of that place, so the
+tools, the extensions and the policy are the same and only the place differs. dax-peer
+(`ext/boxpeer`) claims `bring` and `derived`; its `Extension.BeforeCall` step, run after
+the policy allowed the call and before it runs, hands an idle peer's place over (the
+peer's own session returns) and puts a note saying so before the result, or refuses when
+the peer is mid-run. The peer's `Definition` on the record holds `place`; the handle and
+the secret are put there only when `Places.Keep` says so.
 
 A `peer_create` may name its peer's tools (`ext/agents/grant.go`):
 any of the creating conversation's, resolved by name through `Env.Tool`,

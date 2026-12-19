@@ -242,6 +242,10 @@ type Options struct {
 	// are read through it. It is the caller's to close, after the
 	// session.
 	Executor *Executor
+	// PeerPlaces, when set, gives the session's created peers places of their
+	// own (peer_create's place clone): the program that serves the session's place
+	// derives them. Nil is a session whose peers share its place.
+	PeerPlaces PeerPlaces
 	// BoxConfine is the session's box.confine, for an Executor that is a
 	// box place this program serves (ExecutorOptions.TrustPlace):
 	// config.ConfineUnits or config.ConfineWorkspace has the policy take

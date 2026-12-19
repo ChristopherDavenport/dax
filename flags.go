@@ -114,6 +114,10 @@ type sessionFlags struct {
 	box                                                     bool
 	boxHost, boxProfile, boxConfine, boxInternet            string
 	executorPassEnv                                         string
+	languageServers                                         string
+	checksFile                                              string
+	ecosystemChecks                                         string
+	languageServersMax                                      int
 	agents, compactServer, agentsMD                         bool
 	agentsMDGlobal                                          string
 	skills, trustSkills, trustMCP                           bool
@@ -202,6 +206,17 @@ func (s *sessionFlags) defs() []flagDef {
 					}
 				}
 			}),
+		flagOf(&s.languageServers, "language-servers", "", "turn on the language server tools for these ecosystems, separated by commas, or all (go, rust, ...): definition, references, hover, symbols, rename, diagnostics and language_server. A language server runs the project's code to analyse it, so each start asks you unless a rule allows it; overrides language_servers, \"\" turns them off").
+			to(func(f *config.Flags) {
+				f.LanguageServers = []string{}
+				if strings.TrimSpace(s.languageServers) != "" {
+					for _, v := range strings.Split(s.languageServers, ",") {
+						f.LanguageServers = append(f.LanguageServers, strings.TrimSpace(v))
+					}
+				}
+			}),
+		flagOf(&s.languageServersMax, "language-servers-max", 0, "the most language servers that run at once (0 is the library's default, 4); overrides language_servers_max").
+			to(func(f *config.Flags) { f.LanguageServersMax = &s.languageServersMax }),
 		flagOf(&s.agents, "agents", true, "offer peer_create, for agents the main agent creates, and fork (default on)").
 			to(func(f *config.Flags) { f.Agents = &s.agents }),
 		flagOf(&s.compactServer, "compact-server", false, "with --compact, use the server's compaction endpoint instead of a local summary"),
@@ -229,6 +244,17 @@ func (s *sessionFlags) defs() []flagDef {
 			to(func(f *config.Flags) { f.MemoryBackground = &s.memoryBackground }),
 		flagOf(&s.pricingFile, "pricing-file", "", "JSON file of model prices for the terminal client's session cost, and for --max-cost").
 			to(func(f *config.Flags) { f.PricingFile = &s.pricingFile }),
+		flagOf(&s.ecosystemChecks, "ecosystem-checks", "", "the ecosystems (go, rust, typescript, python, or all; a comma list) whose checks a session in a local directory derives from its project with no config: go-test and go-vet for a Go module, run in place as you, never definitive, and asked about before the first run. Default all; off turns them off; overrides ecosystem_checks").
+			to(func(f *config.Flags) {
+				f.EcosystemChecks = []string{}
+				for _, v := range strings.Split(s.ecosystemChecks, ",") {
+					if v = strings.TrimSpace(v); v != "" {
+						f.EcosystemChecks = append(f.EcosystemChecks, v)
+					}
+				}
+			}),
+		flagOf(&s.checksFile, "checks", "", "a JSON file of checks (checks, check_kept_runs, check_clip_bytes, as the box host config has them) offered to the model as check, check_status and check_output, run in place on this machine as you; it must lie outside the project; overrides checks_file, \"\" turns them off. Where the tools run elsewhere (an executor, ssh, a box) the checks are that side's own").
+			to(func(f *config.Flags) { f.ChecksFile = &s.checksFile }),
 		flagOf(&s.contextWindow, "context-window", 0, "the context window, in tokens, the model is served at, which sizes the default compaction budget; overrides the config's context_window for the model and what the vendor says, 0 leaves them"),
 		flagOf(&s.maxTurns, "max-turns", 0, "stop each run after this many turns (stopped, max_turns); overrides max_turns, 0 is no limit").
 			to(func(f *config.Flags) { f.MaxTurns = &s.maxTurns }),

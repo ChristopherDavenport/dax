@@ -226,11 +226,16 @@ type placeMaker struct {
 	mu       sync.Mutex
 	made     []string
 	returned []string
+	argv     []string
 }
 
 // newPlaceMaker is a place maker over a fresh directory, whose offering serves
 // the standard set there.
-func newPlaceMaker(t *testing.T) *placeMaker {
+func newPlaceMaker(t *testing.T) *placeMaker { return newPlaceMakerWith(t) }
+
+// newPlaceMakerWith is newPlaceMaker whose offering serves more sets than the
+// standard one, as the place's program does when the box asks for them.
+func newPlaceMakerWith(t *testing.T, more ...toolset.Builder) *placeMaker {
 	t.Helper()
 	dir := t.TempDir()
 	ws, err := agentworkspace.NewLocal(dir, tools.DefaultEnv(nil))
@@ -239,7 +244,7 @@ func newPlaceMaker(t *testing.T) *placeMaker {
 	}
 	t.Cleanup(func() { ws.Close() })
 	inner, err := offer.NewServer(offer.ServeOptions{Name: "place", Version: "test", Processes: true},
-		toolset.Env{Workspace: ws, Files: tools.NewFiles(ws)}, toolset.Standard())
+		toolset.Env{Workspace: ws, Files: tools.NewFiles(ws)}, append([]toolset.Builder{toolset.Standard()}, more...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,8 +269,18 @@ func (p *placeMaker) Return(_ context.Context, id string) (agentworkspace.Return
 
 func (p *placeMaker) Sweep(context.Context) ([]agentworkspace.Swept, error) { return nil, nil }
 
-func (p *placeMaker) ExecArgv(_ context.Context, id string, _ checkout.ExecRequest) ([]string, error) {
+func (p *placeMaker) ExecArgv(_ context.Context, id string, req checkout.ExecRequest) ([]string, error) {
+	p.mu.Lock()
+	p.argv = append([]string(nil), req.Argv...)
+	p.mu.Unlock()
 	return []string{"inner", id}, nil
+}
+
+// lastArgv is the command the last place's program was asked to run as.
+func (p *placeMaker) lastArgv() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.argv...)
 }
 
 func (p *placeMaker) Persistent(context.Context, string) (agentworkspace.Made, bool, error) {

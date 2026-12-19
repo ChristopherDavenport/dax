@@ -423,3 +423,19 @@ func TestParseMemory(t *testing.T) {
 		})
 	}
 }
+
+// The session's directory being the project's own ("." below the location) asks for no
+// working directory: the box derives checks only for a place that starts at its location,
+// and an echoed "." made it start "below" it.
+func TestAWorkdirOfDotIsNoWorkdir(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{{"", ""}, {".", ""}, {"src", "src"}} {
+		o := Options{Location: t.TempDir(), Dax: "/usr/bin/dax", Workdir: tc.in}
+		_, req, err := Plan(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if req.Workdir != tc.want {
+			t.Errorf("Workdir %q: the request's is %q, want %q", tc.in, req.Workdir, tc.want)
+		}
+	}
+}

@@ -132,6 +132,14 @@ type ExecutorOptions struct {
 	// setting and the setting is not the default, dax warns
 	// (CaptureWarnings).
 	MaxReadBytes int64
+	// LanguageServers are the ecosystems whose language servers the server
+	// over ssh may start (workspace-mcp's --language-servers), with
+	// LanguageServersMax the most that run at once (0: its default). Only
+	// DialSSH applies them; the other dialers' servers are started with
+	// their own flags. A remote program that cannot serve them is an error of
+	// the dial.
+	LanguageServers    []string
+	LanguageServersMax int
 	// Hide names sets whose tools the session keeps out of the model's
 	// tools: the model never sees or calls them, and Executor.Call still
 	// reaches them. A set an extension claims is refused by New; an
@@ -359,6 +367,16 @@ func (e *Executor) Workspace() workspace.Workspace { return e.view }
 // safe, but a session built before the call keeps the descriptor it read.
 func (e *Executor) Adopt(d workspace.Descriptor, project string) {
 	e.view.setDescriptor(named(d, project))
+}
+
+// Backend is the connection the session's calls go through, as the session routes
+// a peer's calls to the place of its own (route.go).
+func (e *Executor) Backend() connect.Executor { return e.r }
+
+// Serves says whether the executor offers the tool set id (workspace-mcp/language,
+// say), as its offering lists its sets now.
+func (e *Executor) Serves(id string) bool {
+	return slices.ContainsFunc(e.r.Sets(), func(s handshake.SetID) bool { return s.ID == id })
 }
 
 // Close ends the calls in flight and the connection, which stops the

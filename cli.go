@@ -30,6 +30,7 @@ import (
 	wsremote "github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/openresponses"
 	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	wslanguage "github.com/ChristopherDavenport/workspace-mcp/language"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
@@ -39,6 +40,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/hooks"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
@@ -451,15 +453,51 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if len(catalogue) > 0 {
 		subagent = ""
 	}
+	// In a box the box host config decides whether language servers exist
+	// (it is the consent for what runs inside the container), so it is read
+	// here, before the extensions are chosen, and not again at the box.
+	var boxHC boxconfig.HostConfig
+	languageServers, languageMax := settings.LanguageServers, settings.LanguageServersMax
+	boxChecks := 0
+	if settings.Box != nil {
+		hc, err := loadProjectHostConfig(settings.Box.HostConfig, dir)
+		if err != nil {
+			return fmt.Errorf("--box: %w", err)
+		}
+		boxHC = hc
+		var note string
+		if languageServers, languageMax, boxChecks, note, err = boxLanguage(settings, hc); err != nil {
+			return fmt.Errorf("--box: %w", err)
+		}
+		if note != "" {
+			fmt.Fprintln(os.Stderr, note)
+		}
+	}
+	// The checks: this machine's file in a local session, a box's or the other
+	// side's otherwise.
+	checks, err := checksFor(settings, dir, boxChecks)
+	if err != nil {
+		return err
+	}
+	if checks.Note != "" {
+		fmt.Fprintln(os.Stderr, checks.Note)
+	}
 	exts, err := p.selected(choice{
 		MaxReadBytes: settings.MaxReadBytes,
 		Agents:       settings.Agents, SubagentModel: subagent, Models: catalogue,
 		Skills: s.skills, SkillsDirs: settings.SkillsDirs, TrustSkills: s.trustSkills,
-		MemoryDir:        settings.MemoryDir,
-		MemoryBackground: backgroundPass(settings.Memory, m.SubagentName, fr.prompt != "", serving),
-		MemoryIndex:      settings.Memory.IndexScopes,
-		Peers:            settings.Peers,
-		Hooks:            hookOpts,
+		MemoryDir:          settings.MemoryDir,
+		MemoryBackground:   backgroundPass(settings.Memory, m.SubagentName, fr.prompt != "", serving),
+		MemoryIndex:        settings.Memory.IndexScopes,
+		Peers:              settings.Peers,
+		Hooks:              hookOpts,
+		LanguageServers:    languageServers,
+		LanguageServersMax: languageMax,
+		LanguageServed:     settings.Box != nil,
+		Checks:             checks.Local,
+		CheckSet:           checks.Claim,
+		CheckOffered:       checks.Offered,
+		BoxPeers:           settings.Box != nil,
 	})
 	if err != nil {
 		return err
@@ -481,6 +519,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		wsRoot = dir
 		from   = "--executor"
 	)
+	var peerPlaces agent.PeerPlaces
 	var (
 		// boxT is the client end of the box server the session's place is,
 		// served in process; nil unless the place runs in one.
@@ -500,10 +539,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		dialed []abandoner
 	)
 	if settings.Box != nil {
-		hc, err := loadProjectHostConfig(settings.Box.HostConfig, dir)
-		if err != nil {
-			return fmt.Errorf("--box: %w", err)
-		}
+		hc := boxHC
 		if settings.Box.GuardIgnored {
 			fmt.Fprintln(os.Stderr, "box: box.guard is ignored: a box protects the repository itself now. In box.mode rw a program in the box can change what your git hooks run, such as node_modules/.bin, and your next git command may run it; clone does not have this. Remove box.guard from your config")
 		}
@@ -544,6 +580,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// The local ssh is given workspace.ssh_env's variables,
 			// and executor.pass_env's are not: no executor command runs.
 			xo.LauncherEnv = overSSH.SSHEnv
+			// The remote's serve offers the language tools, in its own
+			// directory, when the session turned them on.
+			xo.LanguageServers, xo.LanguageServersMax = settings.LanguageServers, settings.LanguageServersMax
 			ex, err = agent.DialSSH(ctx, *overSSH.SSH, xo)
 		} else if boxT != nil {
 			// The box server's lifecycle tools are the harness's, not the
@@ -589,11 +628,24 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// did when dax execute served the place: the box named only
 			// "box" before it made one.
 			ex.Adopt(placeDescriptor(made), boxProject)
+			// The box host config asks for language servers; a place whose
+			// program cannot serve them is a session without them (the box says
+			// so in its statement), and the person is told in a line.
+			if len(languageServers) > 0 && !ex.Serves(wslanguage.ID) {
+				fmt.Fprintln(os.Stderr, "language servers: the box host config asks for them, but this place's program does not serve them (is its dax older than this one?): the session goes on without them")
+			}
 			// What box.confine goes by: the maker's record, since a found
 			// persistent place keeps its own mode, whatever box.mode says.
 			ex.SetPlaceMode(boxSrv.PlaceMode(made.ID))
+			// A server that keeps peers' places gives the session's peers one
+			// each (place clone). The redeem secret goes on the record only where
+			// the store is private (dax's always is) and the place persists, so a
+			// resumed session can find a resting place again.
+			if ex.Serves(wsbox.PeerSetID) {
+				peerPlaces = &boxPeers{srv: boxSrv, parent: lc, xo: xo, keep: s.sessions != "" && settings.Box.Lifetime == config.BoxLifetimePersistent}
+			}
 			pe := &placeEnd{}
-			defer endPlace(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr)
+			defer endPlaceWith(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr, dropPeersAnswer(fr.prompt != ""))
 			ctx = withPlaceEnd(ctx, pe)
 		}
 		if overSSH != nil {
@@ -702,6 +754,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		ModelGiven: given("model"), Provider: settings.Provider,
 		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Root: s.sessions, Sync: policyMode,
 		BoxConfine:     boxConfineOf(settings.Box),
+		PeerPlaces:     peerPlaces,
 		UserDir:        agent.DefaultUserDir(),
 		MemoryDir:      settings.MemoryDir,
 		PlanModel:      settings.PlanModel,
@@ -1590,4 +1643,31 @@ func instructionRefresh(mode string, ttl time.Duration) agentkit.Refresh {
 		return agentkit.RefreshEachCall()
 	}
 	return agentkit.RefreshWhenCold(ttl)
+}
+
+// boxLanguage is the language servers a box session has: the box host config's
+// for the session's profile, never the session's own language_servers, with a
+// line, when the session gave its own, saying which applies.
+func boxLanguage(settings config.Settings, hc boxconfig.HostConfig) (servers []string, max int, checks int, note string, err error) {
+	r, err := hc.Resolve(settings.Box.Request)
+	if err != nil {
+		return nil, 0, 0, "", fmt.Errorf("box: %w", err)
+	}
+	names, err := boxplace.LanguageServers(r)
+	if err != nil {
+		return nil, 0, 0, "", err
+	}
+	switch {
+	case len(settings.LanguageServers) > 0 && len(names) > 0:
+		note = fmt.Sprintf("language servers: in a box the box host config's language_servers (profile %s: %s) applies, not yours or --language-servers", r.Profile, strings.Join(names, ", "))
+	case len(settings.LanguageServers) > 0:
+		note = fmt.Sprintf("language servers: a box offers none, since the box host config's profile %s names no language_servers; yours (or --language-servers) does not apply in a box", r.Profile)
+	}
+	// A box that can derive checks from the project offers the check set though no
+	// check is configured.
+	derived, err := boxplace.EcosystemChecks(r)
+	if err != nil {
+		return nil, 0, 0, "", err
+	}
+	return names, r.LanguageServersMax, len(r.Checks) + len(derived), note, nil
 }

@@ -167,6 +167,17 @@ func (c *hub) close() {
 	c.setsMu.Lock()
 	sets := slices.Collect(maps.Values(c.sets))
 	c.setsMu.Unlock()
+	// A peer's own place ends with its session: the box keeps or drops the place, by how
+	// the session's own place ends (its return asks which).
+	for _, set := range sets {
+		set.mu.Lock()
+		for _, p := range set.peers {
+			if p.clone != nil {
+				p.clone.closePlace()
+			}
+		}
+		set.mu.Unlock()
+	}
 	if err := closeExecutors(ctx, sets); err != nil {
 		c.env.Log("created peers: agents parked for an answer had not ended %v after the session's close: %v", closeWait, err)
 	}

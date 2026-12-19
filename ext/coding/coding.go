@@ -100,6 +100,7 @@ func New(maxRead int64) extension.Extension {
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			return []agentkit.Option{agentkit.WithTools(tool.ReadOutput())}, nil
 		},
+		InDir:    inDir,
 		Matchers: extension.FixedMatchers(matchers()),
 		Aliases:  aliases,
 		Policy:   policy.Rules{Allow: strings.Fields(allowRules), Ask: strings.Fields(askRules())},

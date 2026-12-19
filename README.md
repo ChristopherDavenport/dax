@@ -717,6 +717,52 @@ until it is sent a message, and lasts for the session.
   Left out, the peer has dax's prompt and your `instructions_file`, the
   memory block and the AGENTS.md chain, without skills and without the
   main agent's guide to peers and forks.
+- `workdir`: a directory of the workspace to work from, relative to the
+  creator's own (the session's directory for the main agent) or absolute
+  inside the workspace; it must exist and be a directory, and is checked
+  through the workspace, so over an executor, ssh or a box it is that
+  workspace's. The peer's relative paths and the commands it runs start
+  there, and its instructions name it as its working directory. It is
+  **focus, not isolation**: the peer shares the same workspace and the same
+  policy, and can still read and write all of it; a rule such as
+  `write(sub/**)` applies to what a peer's `./x` in `sub` names. A peer it
+  creates works from the same directory unless it names one, relative to
+  its own, and a resumed session finds the directory again. Not given, the
+  peer works where the main agent does.
+- `place`: `shared` (the default) or `clone`. A shared peer works in the main
+  agent's workspace, as above. A `clone` peer works in **a copy of the main
+  agent's place that is its alone**, and only a `--box` session whose box
+  server keeps peers' places offers it (`peers_max` in the box host config
+  is how many at once, default 4, 0 is the default; a session that cannot says
+  so in plain words, and a peer that works in a clone creates only shared
+  peers, which share its copy). Isolation here means two things: the main agent
+  cannot read the copy (no tool of it takes a handle and returns a file), and
+  the peer cannot reach the main agent's files; both run under the same policy
+  and extensions as any peer. The copy is taken when the peer is first sent a
+  message, as the main agent's tree stands then, and the peer keeps it across
+  messages. Its instructions say so: commit your work on the current branch;
+  what you leave uncommitted is committed for you when your work is handed
+  over; you hand nothing over yourself. Every `peer_send` result from a clone
+  peer ends with one line: its handle (`p1`), its state, and that
+  `bring p1` writes its work to `refs/remotes/derived/p1/...`, which the main
+  agent merges itself, since unbrought work is dropped when the session ends.
+  `bring` and `derived` are the box's own tools, allowed unasked (`bring`
+  moves no trust: it writes refs under that name and merges nothing, and
+  merging is the model's own git, decided as any command). Bringing a peer that
+  is idle hands its place over first and says so in the result; the peer then
+  has no place, and its next message derives a fresh copy and tells it so
+  ("your earlier work was handed over as p1"). A peer in the middle of a run
+  is not brought: "the peer is still working; wait for its answer". When the
+  session ends with peers' work unbrought, the box refuses to return the place
+  and lists what would be lost: a terminal shows the list and asks once to drop
+  it; a run with `-p` cannot ask and drops them, printing the list to standard
+  error. Answer no and the place is kept, with the peers' work on the box's
+  one-hour timer: after an hour the place and that work are dropped. A
+  redeem secret (what opens a peer's copy, which the model never sees) is kept
+  in memory; on the record only when the session store is private to you (dax's
+  always is) and the box's place is persistent (`box.lifetime`), so that a
+  resumed session can find a copy a closed session left resting, and otherwise
+  not at all: a resumed session then finds the peer's copy gone and says so.
 - `model`: an entry's name, or a model id as your provider spells it,
   or left out for the sub-agent default. A model you did not configure
   **asks you first**, as the call `peer_model` with the id, since it can
@@ -942,6 +988,10 @@ names the file and the field.
 | `snapshot_max_bytes` | the most bytes of a run-end snapshot's patch (`-p`'s `--snapshot`) the session keeps; default 8388608 (8 MiB). A patch past it is recorded with its size and no patch, its error `too large`. 1024 to 268435456. Your file only: a repository cannot raise what goes into every session |
 | `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |
+| `language_servers_max` | the most language servers running at once (default 4, at most 16) |
+| `ecosystem_checks` | `"all"` (default), `"off"` or a list (`go`, `rust`, `typescript`, `python`): the ecosystems whose checks a session in a local directory derives from its project, in place, never definitive, and asked about before each run (see [Checks](#checks)). A project's file may only turn it off or narrow it |
+| `checks_file` | a JSON file of [checks](#checks) (`checks`, `check_kept_runs`, `check_clip_bytes`) a session whose tools run on this machine offers the model, run in place as you; it must lie outside the project. See [Checks](#checks) |
+| `language_servers` | the ecosystems whose language servers the model's [language tools](#language-servers) may start (`go`, `rust`, ...), or `["all"]`; default none, which offers no language tool. A language server runs the project's code to analyse it, so a start asks you unless a rule allows it. The last of your files that names it replaces the list, and `[]` turns it off |
 | `executor` | `{"command": "docker exec -i box dax execute --root /work"}`: run the tools, and the MCP servers, in `dax execute` started by that command (see below), or `{"url": "http://127.0.0.1:7777"}` in `dax execute --listen` already serving there; one or the other. `command` is a command line, split as a shell splits words (`'…'`, `"…"`, `\`) with nothing expanded (no `$VAR`, `~` or globs), or an array, `["docker", "exec", "-i", "box", "dax", "execute", "--root", "/my work"]`, used exactly; no shell runs either |
 | `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, a place on this machine's docker made from the box host config, `~/.config/dax/box-host.json` (see below); `{}` is its default profile. `host` is `local`, the one value (an `ssh://` host is refused: see [A directory over ssh](#a-directory-over-ssh---workspace-ssh)); `profile` names one of the config's; `mcp` which of the profile's MCP units (each an MCP server in a container of its own, with its own internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. `host_config` names another box host config. `project`, `remote_dax`, `ssh` and `checkout` are refused. The image, runtime and internet's ceiling are the box host config's. `confine` (`off`, `units`, `workspace`) has the policy take the box's tools as confined where their place allows, so a bare ask for them does not ask; `workspace` claims a `clone` place alone, and does nothing for an `rw` one, where a command can write what your git hooks run (docs/sandbox.md, "Fewer questions in a box"). `mode` (`clone`, the default, or `rw`) is how the project is given to the box: `clone` has it work on clones, its work coming back as branches; `rw` has it work on the project's own files. `lifetime` (`session`, the default, or `persistent`) is how long the box's place lasts: `session` makes it at the session's start and returns it at its end; `persistent` keeps one place per project running across sessions, until it is returned or abandoned. A project's file may not set a `box` at all. Not with `executor` (its `pass_env` alone may stay) |
 | `box.guard` | gone: `false` is refused and `true` is ignored with one line, so remove the setting. `box.mode` `clone` works on clones. `rw` keeps the hooks and config under `.git` and the hook files in `.husky` out of the box's reach, but a program in the box can change what a hook runs, such as `node_modules/.bin`, and your next git command may run it; `clone` does not have this |
@@ -966,7 +1016,7 @@ drop the shipped allow rules (their asks and denies stay), and set
 that is stricter than yours. It cannot bring back what you dropped or
 loosen what you set, and its rules rank below yours so they cannot cancel
 one of yours. It may **not** set `provider`, `model`, `subagent_model`, `models`, `subagent_default`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `instruction_refresh`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
-`instructions_file`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors` or `hooks`: dax
+`instructions_file`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors`, `hooks`, `language_servers`, `language_servers_max` or `checks_file`: dax
 refuses the file with an error naming the field and saying to put it in
 your own config. (Where the model runs, what it is told and remembers, and
 what programs start are decisions that send your code, your files and your
@@ -1004,6 +1054,10 @@ servers](#trusting-offered-servers)).
 | `--memory dir` | memory directory; `off` or empty disables it |
 | `--executor 'command ...'` | overrides `executor`: the command line that starts `dax execute` where the tools act, split as a shell splits words (`--root "/my work"`) with nothing expanded, or the `http://` or `https://` URL where `dax execute --listen` serves; `""` clears it |
 | `--executor-pass-env NAME,NAME` | overrides `executor.pass_env`; `""` clears it |
+| `--language-servers-max N` | overrides `language_servers_max` |
+| `--ecosystem-checks NAMES` | overrides `ecosystem_checks`: a comma list, `all` or `off` |
+| `--checks FILE` | overrides `checks_file`; `""` turns checks in place off |
+| `--language-servers NAME,NAME` | overrides `language_servers`: the ecosystems, or `all`; `""` turns the language tools off |
 | `--workspace URL` | overrides `workspace.url` (or `workspace.hub`, dialing the URL in its place): the URL where `dax workspace` serves, its token from `$DAX_WORKSPACE_TOKEN` or `workspace.token_env`, or `ssh://[user@]host[:port]/path` (`/~/` for your home there), which takes no token; `""` clears the config's. Refused with an executor or a box: clear the config's with `--executor ""` or `--box=false` |
 | `--servers-workspace URL` | overrides `servers_workspace.url` (or its `hub`): a `dax workspace` granted servers alone, whose offered MCP servers the session connects beside wherever its tools act, its token from `$DAX_SERVERS_WORKSPACE_TOKEN` or `servers_workspace.token_env`; `""` clears the config's. Stands beside `--workspace`, `--executor` and `--box` |
 | `--box` | run the tools in this project's box (see below), with `box`'s settings or the box host config's default profile; `--box=false` runs here despite the config's `box`. Refused with an executor: clear the config's with `--executor ""` |
@@ -1042,6 +1096,8 @@ servers](#trusting-offered-servers)).
 | `grep` | a regular expression over files: `path`, `include` (a glob), `ignore_case`, `max_results`; prints `path:line:text` |
 | `ls` | one directory, sorted, directories with `/`, files with their size |
 | `bash` | a command in the working directory with a timeout; runs one at a time, its output reported as progress while it runs. A command that exits while a job it started still holds its output ends the call with the command's own exit status and a note that the job runs on; a workspace with no bash says so as the call's output, on this machine and over a served workspace alike |
+| `language_server`, `definition`, `references`, `hover`, `symbols`, `rename`, `diagnostics` | language servers as tools, off unless `language_servers` or `--language-servers` turns them on; see [Language servers](#language-servers) |
+| `check`, `check_status`, `check_output` | a box's named checks, from the box host config; see [Checks](#checks). Allowed unasked |
 | `fetch` | a box place's fetch of an ecosystem's dependencies through the place maker (the box's own tool); asked of you each time unless you allow it |
 | `read_output` | the whole of a result that was cut to `bash_max_output` or `mcp_max_output`, by the output id (`out_…`) it names: numbered lines from an offset, or the lines matching a pattern. It reads only an output this session kept, never a blob by its hash or another session's, where the session runs |
 | `background` | a long-lived command (a dev server, a watcher) started in the background (`start`), listed (`list`), its new output read (`output`, the last 16 KiB of what came since the last read) and stopped (`stop`); at most 8 running, each ended with the session. A start is decided as `bash`'s call of its line (the same rules, the same stamp), so `git status` starts unasked and `npm run dev` asks; `list`, `output` and `stop` of the session's own processes run. In a workspace that cannot start a process, run the command with `bash` |
@@ -1054,6 +1110,52 @@ reach); the policy is what stands in front of it. `glob` and `grep` skip
 `.git`, `node_modules`, `vendor`, `.venv`, `__pycache__` and similar trees
 by name; there is no `.gitignore` support. Search a skipped directory by
 naming it as `path`.
+
+### Language servers
+
+With `language_servers` (or `--language-servers go`, `--language-servers all`)
+the model gets `definition`, `references`, `hover`, `symbols`, `rename` and
+`diagnostics` over a language server of the project (gopls for Go, and the
+others agentecosystem ships), and `language_server`, which lists, starts, stops
+and rescans the servers. They are tools and nothing more: no diagnostics are
+pushed to the model and nothing is attached to a write's result. `rename`
+returns the edits and applies none; the model applies them with `edit`.
+
+A language server runs the project's code to analyse it, so a server that is
+not running is started only after you say so: a query on one asks (the
+question names `language_server:start:<ecosystem>:<dir>`), as does
+`language_server` with action `start`, and once it runs every query is allowed.
+`language_server` status, stop and rescan run unasked. To say yes beforehand,
+allow the start in your config: `definition(language_server:start:go:*)`, one
+rule for each tool, or `language_server(language_server:start:*)` for the
+explicit start. A deny rule refuses it. The servers end with the session.
+
+Where the tools run decides who starts the servers and what turns them on:
+
+- **On this machine** (the default), dax builds the tools over the session's
+  directory, and `language_servers` is the consent to start those ecosystems'
+  servers.
+- **Over ssh** (`--workspace ssh://`), `language_servers` and
+  `language_servers_max` go to the remote's `serve`, which runs the servers
+  there, where the files are. A remote program too old to serve language tools
+  is an error of the connection, in so many words.
+- **Over an executor** (`--executor`), the executor must serve the set:
+  `dax workspace-mcp serve --language-servers=go` does. A session that turns the
+  tools on against one that does not is refused at the start.
+- **In a box** (`--box`), the box host config decides, not your own
+  `language_servers`: it has `language_servers` and `language_servers_max` at the
+  top and in a profile (the profile's list replaces the host's, `[]` turns them
+  off), and the place's own program runs the servers inside the container, so
+  the image needs the server (gopls for Go). That config is the consent for what
+  runs there. When both your config and the box's say something, one line at the
+  start says which applies. A start still asks you, so you know; to have none
+  asked in a box, allow it with a rule of yours:
+  `definition(language_server:start:go:*)` and its siblings, or
+  `language_server(language_server:start:*)`.
+
+The extension is named dax-language, and its calls are drawn in the terminal
+client as what they ask (`definition a.go:12:5`) with the first line of the
+answer and a count of the rest.
 
 ### Read roots
 
@@ -1377,6 +1479,142 @@ Standard output carries MCP and nothing else. While it serves,
 `os.Stdout` is standard error, so a stray print from a tool cannot
 corrupt the stream; commands get no standard input and their output is
 captured. Logs and errors go to standard error.
+
+## Checks
+
+**With no configuration at all** a session over a project has checks. dax finds
+the project's ecosystem from its marker files (a `go.mod`, a `Cargo.toml`, a
+`package.json`, a `pyproject.toml`) and offers `go-test` and `go-vet` for a Go
+module (`go-test-<dir>` for a module in a directory, one pair for each module),
+with entries for Rust, Node and Python that are not yet tested against a real
+project. The model runs one by name with `check`, `check_status` lists them, and
+a failed `go-test` names the failing tests (`tests` in the result: counts, and
+each failure's package, test and the end of its output). The model names a check
+and never gives a plan; what runs is fixed by the ecosystem or by your config.
+The one thing that differs between a box and your machine is stated plainly here
+and in every result: **a check in a box is definitive, a check in place is not.**
+
+- **In a box** (`--box`), derived checks are on by default
+  (`ecosystem_checks` in the box host config, below). The plan runs in a
+  throwaway copy of the session's tree, with the project's test files
+  (`**/*_test.go`, `**/testdata/**`) laid back from the commit the session
+  started at, so the model cannot have weakened them: a pass is proof for the
+  tree it names. Nothing is asked.
+- **On this machine** a session in a directory with a project is offered the same
+  checks by default (`ecosystem_checks` in your config, `--ecosystem-checks`).
+  They run the project's tests in the session's own directory, as you, over
+  files the model can write, so a pass is not proof against edits to the tests
+  or to what they run: the result says `definitive: false` and why, and
+  nothing says "verified". Looking for the project reads directory entries and
+  runs nothing; **running a derived check asks you first**, as `go test`
+  through bash would, since it runs the project's code. The question names
+  `check:derived:go` and offers `a`, yes for this session, and `A`, yes kept for
+  the project: each stores the rule `check(check:derived:*)` (every derived run;
+  the checks of your own file already run unasked), so the first answer holds.
+  To say yes for good for one ecosystem write
+  `"allow": ["check(check:derived:go)"]`; a deny refuses. A check from
+  your own file (below) runs unasked, as do `check_status` and `check_output`.
+- **Over ssh or an executor**, the checks are the other side's: dax cannot yet
+  pass `--ecosystem-checks` to a remote's `serve`, so over ssh no checks are
+  derived and one line at the start says so; a `serve` started with the flag
+  there offers them, and dax claims them.
+
+`ecosystem_checks` is `"all"` (the default), `"off"` or a list of ecosystems
+(`go`, `rust`, `typescript`, `python`). In your config a project's file may only
+turn it off or narrow it. A check you configure (`checks`, `checks_file`) with the
+name of a derived one replaces it. When any check is offered the prompt says, in
+a few words, that checks exist, to run the relevant one before saying work is done,
+and what box and local checks mean.
+
+Your own checks, when the ecosystem's are not what you want:
+
+### In a box
+
+In a box the checks are in the box host config.
+`check` runs one, `check_status` says whether the tree the box has now is the
+tree a check last ran on, and `check_output` reads the rest of a command's
+output. The model gives a name and never a plan: what runs, and which files
+are laid back from your tree first (your test files, say), is fixed by your
+config, a file outside the project that no repository can write.
+
+```json
+{
+  "check_kept_runs": 8,
+  "check_clip_bytes": 4096,
+  "checks": {
+    "vet": { "description": "go vet over the tree", "plan": { "run": [{ "argv": ["go", "vet", "./..."] }] } }
+  },
+  "profiles": {
+    "default": {
+      "workspace": "workspace",
+      "checks": {
+        "test": {
+          "description": "go test over the tree, with the test files as you have them",
+          "refuse_writes": true,
+          "plan": {
+            "build": [{ "argv": ["go", "test", "-c", "-o", "{out}/t.test", "."] }],
+            "run": [{ "argv": ["{out}/t.test", "-test.v"] }],
+            "restore": ["**/*_test.go"],
+            "timeout_seconds": 600
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+| field | |
+|---|---|
+| `checks` (host, and in a profile) | the checks by name (lower-case letters, digits, `-` and `_`, at most 32 bytes, at most 16 in a scope). A profile's check of the host's name replaces it |
+| `check.description` | one line the model and the place statement are told |
+| `check.plan` | `build` (commands run in order in one container, stopped at the first that fails), `run` (at least one command, each in a container of its own), `restore` and `remove` (path patterns laid from your tree or taken out), `baseline`, `timeout_seconds` and `max_output_bytes`. A command is an `argv` list, never a shell line, with an optional `dir` inside the project and `env`; `{out}` is a directory of the run's own |
+| `check.refuse_writes` | with `restore`, the box refuses the model's `write` and `edit` of the paths the plan restores, for the files you have |
+| `check_kept_runs` | how many runs' output the box keeps, which `check_output` reads (default 8) |
+| `check_clip_bytes` | how much of the end of a command's output a result carries (default 4096) |
+
+A check runs over a throwaway place derived from the session's tree, so
+nothing it does reaches the session's files, and its result says which tree
+it is of. The extension that offers the tools, dax-check, allows all three
+without asking: the plans are yours, they run in that copy, and the model
+supplies no more than a name from your list. An ask or deny rule of your own
+for `check` still holds.
+
+When the session's place is returned, dax says for each check whether it
+passed or failed, and whether the tree that came back is the tree it ran on:
+`check test: passed (run 2) on the tree returned`, or, when the work changed
+after the run, `check test: passed (run 2), but the tree returned is not the
+tree it ran on: the work changed after it`. A check never run says so. A
+box's checks need a docker place maker that can run plans; a box started
+without any check offers no check tools.
+
+### On this machine, in place
+
+With `checks_file` (or `--checks FILE`) a session whose tools run on this
+machine has the same three tools, over a file of the same shape as the box host
+config's checks (`checks`, `check_kept_runs`, `check_clip_bytes`):
+
+```json
+{ "checks": { "test": { "description": "go test", "plan": { "run": [{ "argv": ["go", "test", "./..."] }] } } } }
+```
+
+The commands run here, as you, in the session's directory (`{out}` is a
+directory of the run's own), one after another; the plan may not use what only a
+made place can honour: `restore`, `remove`, `baseline` and `refuse_writes` are
+refused when the file loads. The file must lie outside the project (links
+followed): inside it the model could rewrite the plan, and a project's own file
+cannot set `checks_file` at all. `check_status` compares the tree (git's HEAD and
+the content of every file git shows) with the run's, `tree_is_run` saying whether
+the work changed since, and `unknown` outside a git repository. Every result is
+`definitive: false`.
+
+The file is this machine's and is never sent: where the tools run elsewhere
+(`--executor`, `--workspace ssh://`, a served workspace) the checks are that
+side's own, served there with `workspace-mcp serve --checks FILE`, and dax says
+so in a line when you named a file; in a box they are the box host config's. The
+three tool names are claimed (by dax-check, which allows them unasked) only in a
+session that can have them: with a file, a box with checks, or an executor or
+ssh.
 
 ## A directory over ssh: `--workspace ssh://`
 

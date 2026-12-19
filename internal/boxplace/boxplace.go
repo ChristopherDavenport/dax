@@ -87,6 +87,12 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 	if err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
 	}
+	if _, err := EcosystemChecks(r); err != nil {
+		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
+	}
+	if _, err := LanguageServers(r); err != nil {
+		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
+	}
 	if err := refuseMounts(r.Profile, r.Units); err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
 	}
@@ -115,9 +121,15 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 	if err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
 	}
+	// The session's directory is the project's own: "." is no directory below the
+	// location, and the box derives checks only for a place that starts at it.
+	workdir := o.Workdir
+	if workdir == "." {
+		workdir = ""
+	}
 	req := agentworkspace.MakeRequest{
 		Location:   o.Location,
-		Workdir:    o.Workdir,
+		Workdir:    workdir,
 		Mode:       o.Mode,
 		Image:      w.Image,
 		Runtime:    rt,
@@ -138,6 +150,8 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 		Offering:   o.Dax,
 		Docker:     o.Docker,
 		StateDir:   o.StateDir,
+		// How many runs' output a place keeps, which check_output reads.
+		MaxKeptRuns: o.Host.CheckKeptRuns,
 	}
 	return opts, req, nil
 }

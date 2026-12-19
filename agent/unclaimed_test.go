@@ -258,8 +258,14 @@ func TestAnUnclaimedToolsNameIsCheckedBeforeItIsOffered(t *testing.T) {
 // tasks cross it.
 func offerOver(t *testing.T, sets ...toolset.Builder) *Executor {
 	t.Helper()
+	return offerOverDir(t, t.TempDir(), sets...)
+}
+
+// offerOverDir is offerOver acting in dir.
+func offerOverDir(t *testing.T, dir string, sets ...toolset.Builder) *Executor {
+	t.Helper()
 	ctx := context.Background()
-	ws, err := workspace.NewLocal(t.TempDir(), tool.DefaultEnv(nil))
+	ws, err := workspace.NewLocal(dir, tool.DefaultEnv(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

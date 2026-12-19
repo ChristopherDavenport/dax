@@ -45,9 +45,12 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/ext/boxcheck"
 	"github.com/ChristopherDavenport/dax/ext/boxfetch"
+	"github.com/ChristopherDavenport/dax/ext/boxpeer"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/hooks"
+	"github.com/ChristopherDavenport/dax/ext/language"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/ext/plan"
 	"github.com/ChristopherDavenport/dax/ext/skills"
@@ -191,6 +194,26 @@ type choice struct {
 	Peers []a2a.Remote
 	// Hooks are the user's hooks: dax-hooks is built when there is one.
 	Hooks hooks.Options
+	// LanguageServers are the ecosystems whose language servers dax-language
+	// may start: it is built when there is one. A served command never has
+	// them (the library's own --language-servers serves the set there).
+	LanguageServers []string
+	// LanguageServersMax is the most that run at once; 0 is the library's.
+	LanguageServersMax int
+	// LanguageServed says whoever runs the tools serves the language set (a
+	// box's place): dax-language builds none in process and offers nothing where
+	// the place cannot serve it.
+	LanguageServed bool
+	// CheckSet builds dax-check, which owns the names check, check_status and
+	// check_output: with Checks the set is built in process, in place; without,
+	// it is claimed where a box or an executor serves it.
+	CheckSet bool
+	// CheckOffered says a check set is known to be offered: the instructions
+	// about checks are in the prompt.
+	CheckOffered bool
+	// BoxPeers builds dax-peer, which claims the box's bring and derived.
+	BoxPeers bool
+	Checks   *boxcheck.Local
 }
 
 // selected are dax's extensions as c chooses them, less those the
@@ -207,7 +230,17 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	if c.MemoryDir != "" {
 		defaults = append(defaults, memory.New(c.MemoryDir, memory.WithBackground(c.MemoryBackground), memory.WithIndex(c.MemoryIndex...)))
 	}
-	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
+	clones := boxpeer.NewRegistry()
+	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents, Clones: clones}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
+	if c.BoxPeers {
+		defaults = append(defaults, boxpeer.New(clones))
+	}
+	if c.CheckSet || c.Checks != nil {
+		defaults = append(defaults, boxcheck.New(boxcheck.Options{Local: c.Checks, Offered: c.CheckOffered}))
+	}
+	if len(c.LanguageServers) > 0 {
+		defaults = append(defaults, language.New(language.Options{Servers: c.LanguageServers, MaxRunning: c.LanguageServersMax, Served: c.LanguageServed}))
+	}
 	if len(c.Hooks.PreToolUse) > 0 || len(c.Hooks.PostToolUse) > 0 {
 		defaults = append(defaults, hooks.New(c.Hooks))
 	}
