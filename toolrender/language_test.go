@@ -253,3 +253,12 @@ func TestACheckWithTestsThatDidNotRun(t *testing.T) {
 		t.Errorf("%q, want %q", got, want)
 	}
 }
+
+// Tests of the person's that were skipped though their own body has no skip are said too.
+func TestACheckWithTestsSkippedUnexpectedly(t *testing.T) {
+	r := Checks()["check"]
+	c := view.Call{Name: "check", Args: `{"name":"go-test"}`, State: view.CallEnded, Output: `{"check":"go-test","run":1,"state":"failed","tests":{"passed":3,"failed":0,"skipped":2,"skipped_unexpectedly":["m.TestA"],"more_skipped":1}}`}
+	if got, want := drawn(r.Body(c, false)), []string{"go-test failed: 3 passed, 2 skipped, 2 skipped unexpectedly"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}

@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.8
 	github.com/ChristopherDavenport/agentconsole v0.0.46
-	github.com/ChristopherDavenport/agentecosystem v0.0.3-0.20261219153241-18dfc8302c0e
+	github.com/ChristopherDavenport/agentecosystem v0.0.3-0.20261219155432-da0d2240b193
 	github.com/ChristopherDavenport/agenteval v0.0.21
 	github.com/ChristopherDavenport/agentkit v0.0.32
 	github.com/ChristopherDavenport/agentmemory v0.0.15
@@ -29,7 +29,7 @@ require (
 	github.com/ChristopherDavenport/openresponses v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27
-	github.com/ChristopherDavenport/workspace-mcp v0.0.13-0.20261219154759-f3853d1c054e
+	github.com/ChristopherDavenport/workspace-mcp v0.0.13-0.20261219160111-260ed1ff14ae
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
 	github.com/charmbracelet/x/ansi v0.11.8

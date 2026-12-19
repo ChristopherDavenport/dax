@@ -182,7 +182,10 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 			Skipped     int      `json:"skipped"`
 			Missing     []string `json:"missing"`
 			MoreMissing int      `json:"more_missing"`
-			Failures    []struct {
+			// SkippedUnexpectedly are the person's tests reported skipped with no skip in their own body.
+			SkippedUnexpectedly []string `json:"skipped_unexpectedly"`
+			MoreSkipped         int      `json:"more_skipped"`
+			Failures            []struct {
 				Package string `json:"package"`
 				Test    string `json:"test"`
 			} `json:"failures"`
@@ -196,7 +199,7 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	if r.Run > 0 {
 		text += fmt.Sprintf(" (run %d)", r.Run)
 	}
-	if t := r.Tests; t != nil && t.Passed+t.Failed+t.Skipped+len(t.Missing) > 0 {
+	if t := r.Tests; t != nil && t.Passed+t.Failed+t.Skipped+len(t.Missing)+len(t.SkippedUnexpectedly) > 0 {
 		text = fmt.Sprintf("%s %s:", clipTo(r.Check, 40), clipTo(r.State, 20))
 		if t.Failed > 0 {
 			text += fmt.Sprintf(" %d failed,", t.Failed)
@@ -207,6 +210,9 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		}
 		if n := len(t.Missing) + t.MoreMissing; n > 0 {
 			text += fmt.Sprintf(", %d did not run", n)
+		}
+		if n := len(t.SkippedUnexpectedly) + t.MoreSkipped; n > 0 {
+			text += fmt.Sprintf(", %d skipped unexpectedly", n)
 		}
 		var names []string
 		for _, f := range t.Failures {
