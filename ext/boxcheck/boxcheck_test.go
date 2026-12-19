@@ -12,6 +12,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/facts/factspolicy"
 	"github.com/ChristopherDavenport/dax/policy"
 )
@@ -35,12 +36,12 @@ func claiming(name string, calls []string) agenttool.Tool {
 func decide(t *testing.T, s policy.Settings, tool agenttool.Tool) (agentpolicy.Verdict, error) {
 	t.Helper()
 	x := New(Options{})
-	s.Shipped = append(s.Shipped, policy.Shipped{Name: x.Name, Rules: x.Policy, Owns: Tools})
+	s.Shipped = append(s.Shipped, policy.Shipped{Name: x.Name, Rules: x.Policy, Owns: Tools, Lifts: x.Lifts})
 	p, err := policy.Build(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ms, err := factspolicy.Matchers([]agenttool.Tool{tool}, Tools, nil, nil)
+	ms, err := factspolicy.Matchers([]agenttool.Tool{tool}, Tools, nil, x.Matchers(extension.ToolEnv{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestDaxCheckClaimsTheCheckSet(t *testing.T) {
 // check's program is dax-coding's to decide, not this extension's).
 func TestTheShippedRulesAllowTheThreeTools(t *testing.T) {
 	r := Rules()
-	if !slices.Equal(r.Allow, []string{"check", "check_status", "check_output"}) || len(r.Ask) != 0 || len(r.Deny) != 0 {
+	if !slices.Equal(r.Allow, []string{"check", "check_status", "check_output"}) || !slices.Equal(r.Ask, []string{"check(check:derived:*)"}) || len(r.Deny) != 0 {
 		t.Errorf("rules %+v", r)
 	}
 }
@@ -120,5 +121,50 @@ func TestAClaimWithNoCallsIsAllowedOnceTheLibraryIsFixed(t *testing.T) {
 	}
 	if v.Action != agentturn.Allow {
 		t.Errorf("verdict %v (%s), want allowed", v.Action, v.Reason)
+	}
+}
+
+// A run of a check derived from the project in place, which runs its code on this machine
+// as the user, asks; a check from the user's own file (check:run only), a derived one in a
+// box (a place, a throwaway copy) and the other two tools run unasked. A user's allow rule
+// for the derived subject lifts the ask for that ecosystem alone, their deny refuses it.
+// No grant is offered for the ask (a grant never answers a rule's ask): the person's
+// "yes" is for the one call, and the rule is the way to say yes for good.
+func TestARunOfADerivedCheckInPlaceAsks(t *testing.T) {
+	derived := claiming("check", []string{"check:run:go-test", "check:derived:go"})
+	file := claiming("check", []string{"check:run:lint"})
+	inBox := claiming("check", []string{"place:p1", "check:run:go-test"})
+	user := func(allow, deny string) policy.Settings {
+		var r policy.Rules
+		if allow != "" {
+			r.Allow = []string{allow}
+		}
+		if deny != "" {
+			r.Deny = []string{deny}
+		}
+		return policy.Settings{Builtin: true, Fallback: "ask", User: r}
+	}
+	for _, tc := range []struct {
+		name string
+		s    policy.Settings
+		tool agenttool.Tool
+		want agentturn.ToolAction
+	}{
+		{"derived in place asks", defaults, derived, agentturn.Defer},
+		{"a file's check runs", defaults, file, agentturn.Allow},
+		{"a derived check in a box runs", defaults, inBox, agentturn.Allow},
+		{"derived: a user's allow of its ecosystem lifts the ask", user("check(check:derived:go)", ""), derived, agentturn.Allow},
+		{"derived: another ecosystem's allow does not", user("check(check:derived:rust)", ""), derived, agentturn.Defer},
+		{"derived: a user's deny refuses it", user("", "check(check:derived:*)"), derived, agentturn.Block},
+		{"a file's check stays allowed beside a derived deny", user("", "check(check:derived:*)"), file, agentturn.Allow},
+		{"status runs", defaults, claiming("check_status", []string{"check:status"}), agentturn.Allow},
+		{"output runs", defaults, claiming("check_output", []string{"check:output"}), agentturn.Allow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, err := decide(t, tc.s, tc.tool)
+			if err != nil || v.Action != tc.want {
+				t.Errorf("%v (%s) %v, want %v", v.Action, v.Reason, err, tc.want)
+			}
+		})
 	}
 }

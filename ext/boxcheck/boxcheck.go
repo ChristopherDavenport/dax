@@ -32,7 +32,11 @@
 package boxcheck
 
 import (
+	"encoding/json"
+	"strings"
+
 	"github.com/ChristopherDavenport/agentconsole/toolview"
+	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 
 	"github.com/ChristopherDavenport/workspace-mcp/box"
@@ -50,9 +54,32 @@ const Name = "dax-check"
 // names them.
 var Tools = []string{"check", "check_status", "check_output"}
 
-// Rules are the rules the extension ships: every check tool runs unasked.
+// DerivedSpec is the specifier that matches the subject of a run of a derived check in
+// place, which runs the project's own code on this machine as the user.
+const DerivedSpec = "check:derived:*"
+
+// Rules are the rules the extension ships: every check tool runs unasked, but a run of a
+// check derived from the project in place (its claim names check:derived:<ecosystem>),
+// which asks the person as `go test` through bash would. A check from the user's own file
+// names no such subject and runs unasked; so does a derived one in a box, which runs in a
+// throwaway copy.
 func Rules() policy.Rules {
-	return policy.Rules{Allow: append([]string(nil), Tools...)}
+	return policy.Rules{Allow: append([]string(nil), Tools...), Ask: []string{"check(" + DerivedSpec + ")"}}
+}
+
+// subjectMatcher matches a rule's specifier against a claim's subject: a specifier that
+// ends in :* is a prefix of it, any other is the whole.
+func subjectMatcher(spec string, args json.RawMessage) bool {
+	var m struct {
+		Subject *string `json:"subject"`
+	}
+	if err := json.Unmarshal(args, &m); err != nil || m.Subject == nil {
+		return false
+	}
+	if p, ok := strings.CutSuffix(spec, "*"); ok && strings.HasSuffix(p, ":") {
+		return strings.HasPrefix(*m.Subject, p)
+	}
+	return *m.Subject == spec
 }
 
 // Local is a checks file's checks, run in place in a local session.
@@ -68,6 +95,10 @@ type Local struct {
 	StateDir string
 	// OnError is told the full text of an error a result shows as a reference.
 	OnError func(ref string, err error)
+	// Derived are the checks the session's project has by its ecosystem (go-test,
+	// go-vet for a Go module), in their in-place form: the checks above of the same
+	// name replace them. Their runs ask the person (Rules).
+	Derived []check.Derived
 }
 
 // Options say how the extension has the set. The zero value claims the set
@@ -91,7 +122,10 @@ func New(o Options) extension.Extension {
 		SetTools: Tools,
 		ReadOnly: []string{"check_status", "check_output"},
 		Policy:   Rules(),
-		Origins:  origins,
+		Matchers: extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{"check": {Match: subjectMatcher}}),
+		// A user's allow rule with a specifier, check(check:derived:go), lifts the ask.
+		Lifts:   []string{"check"},
+		Origins: origins,
 		// The calls drawn in the terminal client, from the record alone.
 		Renderers: func(string) toolview.Renderers { return toolrender.Checks() },
 	}
@@ -111,6 +145,7 @@ func (l *Local) tools(te extension.ToolEnv) []agenttool.Tool {
 		KeptRuns:  l.KeptRuns,
 		ClipBytes: l.ClipBytes,
 		OnError:   l.OnError,
+		Derived:   l.Derived,
 	})
 	if err != nil {
 		return nil
