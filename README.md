@@ -989,6 +989,7 @@ names the file and the field.
 | `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |
 | `language_servers_max` | the most language servers running at once (default 4, at most 16) |
+| `ecosystem_checks` | `"all"` (default), `"off"` or a list (`go`, `rust`, `typescript`, `python`): the ecosystems whose checks a session in a local directory derives from its project, in place, never definitive, and asked about before each run (see [Checks](#checks)). A project's file may only turn it off or narrow it |
 | `checks_file` | a JSON file of [checks](#checks) (`checks`, `check_kept_runs`, `check_clip_bytes`) a session whose tools run on this machine offers the model, run in place as you; it must lie outside the project. See [Checks](#checks) |
 | `language_servers` | the ecosystems whose language servers the model's [language tools](#language-servers) may start (`go`, `rust`, ...), or `["all"]`; default none, which offers no language tool. A language server runs the project's code to analyse it, so a start asks you unless a rule allows it. The last of your files that names it replaces the list, and `[]` turns it off |
 | `executor` | `{"command": "docker exec -i box dax execute --root /work"}`: run the tools, and the MCP servers, in `dax execute` started by that command (see below), or `{"url": "http://127.0.0.1:7777"}` in `dax execute --listen` already serving there; one or the other. `command` is a command line, split as a shell splits words (`'…'`, `"…"`, `\`) with nothing expanded (no `$VAR`, `~` or globs), or an array, `["docker", "exec", "-i", "box", "dax", "execute", "--root", "/my work"]`, used exactly; no shell runs either |
@@ -1054,6 +1055,7 @@ servers](#trusting-offered-servers)).
 | `--executor 'command ...'` | overrides `executor`: the command line that starts `dax execute` where the tools act, split as a shell splits words (`--root "/my work"`) with nothing expanded, or the `http://` or `https://` URL where `dax execute --listen` serves; `""` clears it |
 | `--executor-pass-env NAME,NAME` | overrides `executor.pass_env`; `""` clears it |
 | `--language-servers-max N` | overrides `language_servers_max` |
+| `--ecosystem-checks NAMES` | overrides `ecosystem_checks`: a comma list, `all` or `off` |
 | `--checks FILE` | overrides `checks_file`; `""` turns checks in place off |
 | `--language-servers NAME,NAME` | overrides `language_servers`: the ecosystems, or `all`; `""` turns the language tools off |
 | `--workspace URL` | overrides `workspace.url` (or `workspace.hub`, dialing the URL in its place): the URL where `dax workspace` serves, its token from `$DAX_WORKSPACE_TOKEN` or `workspace.token_env`, or `ssh://[user@]host[:port]/path` (`/~/` for your home there), which takes no token; `""` clears the config's. Refused with an executor or a box: clear the config's with `--executor ""` or `--box=false` |
@@ -1480,16 +1482,51 @@ captured. Logs and errors go to standard error.
 
 ## Checks
 
-A session can have **checks**: named plans you write, which the model runs by
-name to know whether its work passes, in a box or on this machine. They differ in
-one thing that matters, said plainly here and in every result: **a check in a
-box is definitive, a check in place is not.** In a box the plan runs in a
-throwaway copy of the session's tree, with your test files laid back from your
-own tree first, so the model cannot have weakened them: a pass is proof for the
-tree it names. In place the commands run in the session's own directory, over
-files the model can write, so a pass is not proof against edits to the tests or to
-what they run: the result says `definitive: false` and why, and the person-facing
-words never call it verified.
+**With no configuration at all** a session over a project has checks. dax finds
+the project's ecosystem from its marker files (a `go.mod`, a `Cargo.toml`, a
+`package.json`, a `pyproject.toml`) and offers `go-test` and `go-vet` for a Go
+module (`go-test-<dir>` for a module in a directory, one pair for each module),
+with entries for Rust, Node and Python that are not yet tested against a real
+project. The model runs one by name with `check`, `check_status` lists them, and
+a failed `go-test` names the failing tests (`tests` in the result: counts, and
+each failure's package, test and the end of its output). The model names a check
+and never gives a plan; what runs is fixed by the ecosystem or by your config.
+The one thing that differs between a box and your machine is stated plainly here
+and in every result: **a check in a box is definitive, a check in place is not.**
+
+- **In a box** (`--box`), derived checks are on by default
+  (`ecosystem_checks` in the box host config, below). The plan runs in a
+  throwaway copy of the session's tree, with the project's test files
+  (`**/*_test.go`, `**/testdata/**`) laid back from the commit the session
+  started at, so the model cannot have weakened them: a pass is proof for the
+  tree it names. Nothing is asked.
+- **On this machine** a session in a directory with a project is offered the same
+  checks by default (`ecosystem_checks` in your config, `--ecosystem-checks`).
+  They run the project's tests in the session's own directory, as you, over
+  files the model can write, so a pass is not proof against edits to the tests
+  or to what they run: the result says `definitive: false` and why, and
+  nothing says "verified". Looking for the project reads directory entries and
+  runs nothing; **running a derived check asks you first**, as `go test`
+  through bash would, since it runs the project's code. The question names
+  `check:derived:go` and offers `a`, yes for this session, and `A`, yes kept for
+  the project: each stores the rule `check(check:derived:*)` (every derived run;
+  the checks of your own file already run unasked), so the first answer holds.
+  To say yes for good for one ecosystem write
+  `"allow": ["check(check:derived:go)"]`; a deny refuses. A check from
+  your own file (below) runs unasked, as do `check_status` and `check_output`.
+- **Over ssh or an executor**, the checks are the other side's: dax cannot yet
+  pass `--ecosystem-checks` to a remote's `serve`, so over ssh no checks are
+  derived and one line at the start says so; a `serve` started with the flag
+  there offers them, and dax claims them.
+
+`ecosystem_checks` is `"all"` (the default), `"off"` or a list of ecosystems
+(`go`, `rust`, `typescript`, `python`). In your config a project's file may only
+turn it off or narrow it. A check you configure (`checks`, `checks_file`) with the
+name of a derived one replaces it. When any check is offered the prompt says, in
+a few words, that checks exist, to run the relevant one before saying work is done,
+and what box and local checks mean.
+
+Your own checks, when the ecosystem's are not what you want:
 
 ### In a box
 

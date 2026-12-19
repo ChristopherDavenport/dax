@@ -727,6 +727,55 @@ func TestChecksFile(t *testing.T) {
 	}
 }
 
+// ecosystem_checks is "all" by default; the user's file and the flag set it; a project's
+// file may only turn it off or narrow it, never widen it; a name with no checks shipped is
+// refused.
+func TestEcosystemChecks(t *testing.T) {
+	resolve := func(t *testing.T, f Flags, layers ...Layer) []string {
+		t.Helper()
+		s, err := Resolve(layers, f, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.EcosystemChecks
+	}
+	user := func(text string) Layer { return parse(t, text, false) }
+	project := func(text string) Layer {
+		l, err := Parse([]byte(text), "/p/.dax/config.json", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	for _, tc := range []struct {
+		name   string
+		flags  Flags
+		layers []Layer
+		want   string
+	}{
+		{"default", Flags{}, nil, "all"},
+		{"the user's list", Flags{}, []Layer{user(`{"ecosystem_checks":["go","rust"]}`)}, "go,rust"},
+		{"the user's off", Flags{}, []Layer{user(`{"ecosystem_checks":"off"}`)}, ""},
+		{"a project turns it off", Flags{}, []Layer{user(`{}`), project(`{"ecosystem_checks":"off"}`)}, ""},
+		{"a project narrows all", Flags{}, []Layer{user(`{}`), project(`{"ecosystem_checks":["go"]}`)}, "go"},
+		{"a project cannot widen", Flags{}, []Layer{user(`{"ecosystem_checks":["go"]}`), project(`{"ecosystem_checks":["go","rust"]}`)}, "go"},
+		{"a project cannot widen to all", Flags{}, []Layer{user(`{"ecosystem_checks":["go"]}`), project(`{"ecosystem_checks":"all"}`)}, "go"},
+		{"a project cannot undo the user's off", Flags{}, []Layer{user(`{"ecosystem_checks":"off"}`), project(`{"ecosystem_checks":"all"}`)}, ""},
+		{"the flag over the file", Flags{EcosystemChecks: []string{"rust"}}, []Layer{user(`{"ecosystem_checks":["go"]}`)}, "rust"},
+		{"the flag off", Flags{EcosystemChecks: []string{"off"}}, []Layer{user(`{}`)}, ""},
+	} {
+		if got := strings.Join(resolve(t, tc.flags, tc.layers...), ","); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if _, err := Parse([]byte(`{"ecosystem_checks":["cobol"]}`), "/u/c.json", false); err == nil || !strings.Contains(err.Error(), "cobol") {
+		t.Errorf("an unshipped name: %v", err)
+	}
+	if _, err := Resolve(nil, Flags{EcosystemChecks: []string{"cobol"}}, ""); err == nil || !strings.Contains(err.Error(), "--ecosystem-checks") {
+		t.Errorf("an unshipped name by flag: %v", err)
+	}
+}
+
 // max_turns is the user's, the project's only when lower, and the
 // flag's over both (#139).
 func TestMaxTurnsPrecedence(t *testing.T) {

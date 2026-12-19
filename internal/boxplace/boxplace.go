@@ -87,6 +87,9 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 	if err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
 	}
+	if _, err := EcosystemChecks(r); err != nil {
+		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
+	}
 	if _, err := LanguageServers(r); err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
 	}
@@ -118,9 +121,15 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 	if err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
 	}
+	// The session's directory is the project's own: "." is no directory below the
+	// location, and the box derives checks only for a place that starts at it.
+	workdir := o.Workdir
+	if workdir == "." {
+		workdir = ""
+	}
 	req := agentworkspace.MakeRequest{
 		Location:   o.Location,
-		Workdir:    o.Workdir,
+		Workdir:    workdir,
 		Mode:       o.Mode,
 		Image:      w.Image,
 		Runtime:    rt,

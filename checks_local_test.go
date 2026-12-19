@@ -1,12 +1,15 @@
 package dax
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +18,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses/echo"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
+	"github.com/ChristopherDavenport/dax/ext/boxcheck"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
 
@@ -29,6 +33,9 @@ type flow struct {
 	mu    sync.Mutex
 	outs  []string
 	texts []string
+	// tools are the names the first request offered, and instructions its instructions.
+	tools        []string
+	instructions string
 }
 
 type flowStep struct {
@@ -40,6 +47,18 @@ type flowStep struct {
 func (m *flow) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	calls := 0
 	var outs, texts []string
+	m.mu.Lock()
+	if m.instructions == "" {
+		m.instructions = req.Instructions
+	}
+	if m.tools == nil {
+		for _, tl := range req.Tools {
+			if f, ok := tl.(*openresponses.FunctionTool); ok {
+				m.tools = append(m.tools, f.Name)
+			}
+		}
+	}
+	m.mu.Unlock()
 	for _, it := range req.Input {
 		switch v := it.(type) {
 		case *openresponses.FunctionCall:
@@ -234,6 +253,106 @@ func TestChecksFilesDoNotCrossToWhereTheToolsRun(t *testing.T) {
 			}
 			if (m.Local != nil) != (tc.name == "local") {
 				t.Errorf("local checks %v", m.Local != nil)
+			}
+		})
+	}
+}
+
+// A local session over a Go module with no config at all has the check tools: check_status
+// lists go-test and go-vet, running go-test asks the person once (it runs the project's
+// code here), the failing test is named in the result, and the result says it is not
+// definitive. With ecosystem_checks off there are no check tools.
+func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go is not on PATH")
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		on   bool
+	}{{"no config", nil, true}, {"off", []string{"--ecosystem-checks", "off"}, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			home(t)
+			project, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(project)
+			write(t, filepath.Join(project, "go.mod"), "module example.com/m\n\ngo 1.21\n")
+			write(t, filepath.Join(project, "m.go"), "package m\n\nfunc Add(a, b int) int { return a - b }\n")
+			write(t, filepath.Join(project, "m_test.go"), "package m\n\nimport \"testing\"\n\nfunc TestAddAddsTwoNumbers(t *testing.T) {\n\tif Add(2, 3) != 5 {\n\t\tt.Fatal(\"Add(2, 3) is not 5\")\n\t}\n}\n")
+			model := &flow{steps: []flowStep{
+				{name: "check_status", args: `{}`},
+				{name: "check", args: `{"name":"go-test"}`},
+				// The check runs as a task; its result comes by itself.
+				{name: "check_status", args: `{}`, after: `"state":"failed"`},
+				// A second run: the first answer, "a" (for this session), holds.
+				{name: "check", args: `{"name":"go-test"}`},
+			}}
+			server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
+			defer server.Close()
+			// The person's answers: yes, once.
+			in, err := os.CreateTemp(t.TempDir(), "stdin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.WriteString("a\n")
+			in.Seek(0, 0)
+			old := os.Stdin
+			os.Stdin = in
+			defer func() { os.Stdin = old }()
+			var out bytes.Buffer
+			oldOut := os.Stdout
+			r, w, _ := os.Pipe()
+			os.Stdout = w
+			done := make(chan struct{})
+			go func() { io.Copy(&out, r); close(done) }()
+			args := append([]string{"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
+				"--sessions", filepath.Join(t.TempDir(), "sessions"), "--mode", "default"}, tc.args...)
+			err = run(context.Background(), append(args, "-p", "check my work"), program{name: "dax", version: "test"})
+			w.Close()
+			<-done
+			os.Stdout = oldOut
+			if err != nil {
+				t.Fatal(err)
+			}
+			model.mu.Lock()
+			tools := model.tools
+			model.mu.Unlock()
+			has := slices.Contains(tools, "check") && slices.Contains(tools, "check_status") && slices.Contains(tools, "check_output")
+			if has != tc.on {
+				t.Fatalf("the check tools offered: %v, want %v (%v)", has, tc.on, tools)
+			}
+			model.mu.Lock()
+			told := strings.Contains(model.instructions, boxcheck.Instructions)
+			model.mu.Unlock()
+			if told != tc.on {
+				t.Errorf("the paragraph about checks is in the prompt: %v, want %v", told, tc.on)
+			}
+			if !tc.on {
+				return
+			}
+			outs := model.outputs()
+			if len(outs) != 4 {
+				t.Fatalf("outputs %q", outs)
+			}
+			flat := func(s string) string { return strings.ReplaceAll(s, " ", "") }
+			model.mu.Lock()
+			result := strings.Join(model.texts, "\n")
+			model.mu.Unlock()
+			if !strings.Contains(outs[0], "go-test") || !strings.Contains(outs[0], "go-vet") {
+				t.Errorf("check_status does not list go-test and go-vet: %s", outs[0])
+			}
+			if n := strings.Count(out.String(), "about: check:derived:go"); n != 1 {
+				t.Errorf("the run of go-test asked %d times, want once:\n%s", n, out.String())
+			}
+			if strings.Contains(outs[3], "denied") || strings.Contains(outs[3], "Error") {
+				t.Errorf("the second run, after a session grant, was not allowed: %s", outs[3])
+			}
+			for _, want := range []string{`"state":"failed"`, `"definitive":false`, "TestAddAddsTwoNumbers"} {
+				if !strings.Contains(flat(result), flat(want)) {
+					t.Errorf("the check result lacks %s: %s", want, result)
+				}
 			}
 		})
 	}

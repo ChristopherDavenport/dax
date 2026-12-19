@@ -75,7 +75,7 @@ package's shape.
   A2A peers and those the main agent creates in process.
 - `ext/boxfetch` (dax-box): claims a box's `fetch` (set workspace-mcp/fetch), asked of the person by default.
 - `ext/boxpeer` (dax-peer): claims a box's `bring` and `derived` (set workspace-mcp/peer), allowed unasked, and hands an idle peer's place over before `bring` runs; the registry dax-a2a fills.
-- `ext/boxcheck` (dax-check): owns the check set (workspace-mcp/check: `check`, `check_status`, `check_output`), allowed unasked: claims a box's, an executor's or ssh's, or builds the in-place set of a checks file in process (`checks_local.go` in the root).
+- `ext/boxcheck` (dax-check): owns the check set (workspace-mcp/check: `check`, `check_status`, `check_output`), allowed unasked: claims a box's, an executor's or ssh's, or builds the in-place set in process (`checks_local.go` in the root): the checks file's and, by default, those derived from the project's ecosystem, whose run asks first.
 - `ext/language` (dax-language): language servers as tools (workspace-mcp's `language` set), off unless `language_servers` turns them on; its rules allow every call but a server's start, which asks.
 - `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
   over the agent's open tasks (agenttool RFC 0002).

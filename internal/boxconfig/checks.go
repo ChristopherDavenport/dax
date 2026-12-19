@@ -9,9 +9,12 @@ package boxconfig
 // model never writes a plan.
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -233,4 +236,78 @@ func (h HostConfig) checkCheckSettings() error {
 		return fmt.Errorf("check_clip_bytes %d: between 0 (the default) and %d", h.CheckClipBytes, MaxCheckClipBytes)
 	}
 	return checkChecks("checks", h.Checks)
+}
+
+// EcosystemChecks is the config's ecosystem_checks: which ecosystems' checks the box
+// derives from the place's projects, with no config. In the file it is "all" (the default
+// when it is absent), "off", or a list of ecosystem names.
+type EcosystemChecks struct {
+	set   bool
+	names []string
+}
+
+// UnmarshalJSON reads a string or a list of strings.
+func (e *EcosystemChecks) UnmarshalJSON(b []byte) error {
+	e.set = true
+	var one string
+	if json.Unmarshal(b, &one) == nil {
+		e.names = []string{one}
+		return nil
+	}
+	if err := json.Unmarshal(b, &e.names); err != nil {
+		return errors.New(`ecosystem_checks is "all", "off" or a list of ecosystems`)
+	}
+	return nil
+}
+
+// MarshalJSON is the form the file had.
+func (e EcosystemChecks) MarshalJSON() ([]byte, error) {
+	if !e.set || len(e.names) == 1 {
+		return json.Marshal(e.Enabled()[:min(1, len(e.Enabled()))])
+	}
+	return json.Marshal(e.names)
+}
+
+// IsZero says the field was not given, so a profile that leaves it out has the host's.
+func (e EcosystemChecks) IsZero() bool { return !e.set }
+
+// Given says the file named a value.
+func (e EcosystemChecks) Given() bool { return e.set }
+
+// Enabled are the ecosystems to derive checks for, "all" among them for every shipped
+// one: all when the field was not given, none when it is "off" or an empty list.
+func (e EcosystemChecks) Enabled() []string {
+	switch {
+	case !e.set:
+		return []string{"all"}
+	case len(e.names) == 1 && e.names[0] == "off", len(e.names) == 0:
+		return nil
+	}
+	return slices.Clone(e.names)
+}
+
+// checkShape refuses a value that is not "all", "off" or a list of ecosystem names. That
+// a name has checks shipped is the library's to say (internal/boxplace).
+func (e EcosystemChecks) checkShape(prefix string) error {
+	if !e.set {
+		return nil
+	}
+	if len(e.names) > MaxLanguageServers {
+		return fmt.Errorf("%secosystem_checks: %d names; at most %d", prefix, len(e.names), MaxLanguageServers)
+	}
+	for _, n := range e.names {
+		switch {
+		case n == "off" && len(e.names) > 1:
+			return fmt.Errorf(`%secosystem_checks: "off" is not a name in a list`, prefix)
+		case !languageName.MatchString(n):
+			return fmt.Errorf("%secosystem_checks: %q is not an ecosystem's name, all or off", prefix, n)
+		}
+	}
+	return nil
+}
+
+// NewEcosystemChecks is the value for names, as the file would give them: for a program
+// that builds a config.
+func NewEcosystemChecks(names ...string) EcosystemChecks {
+	return EcosystemChecks{set: true, names: names}
 }

@@ -8,6 +8,7 @@ package dax
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
@@ -43,6 +45,9 @@ type checkMode struct {
 	// Claim says dax-check is among the extensions: the checks are run here, a
 	// box's or the other side's.
 	Claim bool
+	// Offered says the set is known to be offered here (a box that has or derives
+	// checks, or checks run here), where an executor's may be absent.
+	Offered bool
 	// Note is a line to say at the start, "" for none.
 	Note string
 }
@@ -57,6 +62,7 @@ func checksFor(settings config.Settings, dir string, boxChecks int) (checkMode, 
 	switch {
 	case settings.Box != nil:
 		m.Claim = boxChecks > 0
+		m.Offered = m.Claim
 		if file != "" {
 			m.Note = "checks: in a box the box host config's checks apply (its checks, profile or host); your checks_file (or --checks) does not"
 		}
@@ -67,19 +73,38 @@ func checksFor(settings config.Settings, dir string, boxChecks int) (checkMode, 
 		if file != "" {
 			m.Note = "checks: the tools run elsewhere, so your checks_file (or --checks) is not used: the checks there are that side's own (workspace-mcp serve --checks FILE on it)"
 		}
+		if settings.Workspace != nil && settings.Workspace.SSH != nil && len(settings.EcosystemChecks) > 0 {
+			// workspace-mcp's SSHOptions has no way to pass --ecosystem-checks to the remote's serve.
+			if m.Note != "" {
+				m.Note += "\n"
+			}
+			m.Note += "checks: over ssh no checks are derived from the remote's project: the remote's serve takes --ecosystem-checks, which dax cannot pass it yet; start the checks there yourself (workspace-mcp serve --ecosystem-checks)"
+		}
 	case settings.Workspace != nil:
 		if file != "" {
 			m.Note = "checks: the tools act in a served workspace, which runs no checks of this machine's: your checks_file (or --checks) is not used"
 		}
-	case file != "":
-		l, err := loadChecksFile(file, dir)
-		if err != nil {
-			return m, err
+	default:
+		// This machine's directory: the user's own file, and what its project's
+		// ecosystem has, in place.
+		var l *boxcheck.Local
+		if file != "" {
+			var err error
+			if l, err = loadChecksFile(file, dir); err != nil {
+				return m, err
+			}
 		}
-		l.OnError = func(ref string, err error) {
-			fmt.Fprintln(agent.Warnings(), view.Clean(fmt.Sprintf("check %s: %q", ref, err.Error())))
+		derived := deriveHere(dir, settings.EcosystemChecks)
+		if l == nil && len(derived) > 0 {
+			l = &boxcheck.Local{}
 		}
-		m.Local, m.Claim = l, true
+		if l != nil {
+			l.Derived = derived
+			l.OnError = func(ref string, err error) {
+				fmt.Fprintln(agent.Warnings(), view.Clean(fmt.Sprintf("check %s: %q", ref, err.Error())))
+			}
+			m.Local, m.Claim, m.Offered = l, true, true
+		}
 	}
 	return m, nil
 }
@@ -160,4 +185,21 @@ func liesWithin(path, dir string) (bool, error) {
 
 func lies(p, d string) bool {
 	return p == d || strings.HasPrefix(p, strings.TrimSuffix(d, string(filepath.Separator))+string(filepath.Separator))
+}
+
+// deriveHere is the checks the project in dir has by its ecosystem, for the ecosystems
+// enabled ("all" for every shipped one): found from the marker files by reading
+// directory entries within the library's bounds, running nothing. A directory with no
+// project, or one it cannot read, has none.
+func deriveHere(dir string, enabled []string) []check.Derived {
+	if len(enabled) == 0 || dir == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	derived, _, err := check.DiscoverEcosystem(ctx, os.DirFS(dir), check.EcosystemOptions{Enabled: enabled})
+	if err != nil {
+		return nil
+	}
+	return derived
 }

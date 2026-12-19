@@ -208,6 +208,9 @@ type choice struct {
 	// check_output: with Checks the set is built in process, in place; without,
 	// it is claimed where a box or an executor serves it.
 	CheckSet bool
+	// CheckOffered says a check set is known to be offered: the instructions
+	// about checks are in the prompt.
+	CheckOffered bool
 	// BoxPeers builds dax-peer, which claims the box's bring and derived.
 	BoxPeers bool
 	Checks   *boxcheck.Local
@@ -233,7 +236,7 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 		defaults = append(defaults, boxpeer.New(clones))
 	}
 	if c.CheckSet || c.Checks != nil {
-		defaults = append(defaults, boxcheck.New(boxcheck.Options{Local: c.Checks}))
+		defaults = append(defaults, boxcheck.New(boxcheck.Options{Local: c.Checks, Offered: c.CheckOffered}))
 	}
 	if len(c.LanguageServers) > 0 {
 		defaults = append(defaults, language.New(language.Options{Servers: c.LanguageServers, MaxRunning: c.LanguageServersMax, Served: c.LanguageServed}))

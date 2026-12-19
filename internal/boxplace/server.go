@@ -136,6 +136,7 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 	// resolve was refused before, by prepare.
 	var checks map[string]box.Check
 	var lang box.Language
+	var eco box.EcosystemChecks
 	peersMax := o.Host.PeersMax
 	if r, err := o.Host.Resolve(o.Request); err == nil {
 		checks = boxChecks(r.Checks)
@@ -143,6 +144,9 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 			lang = box.Language{Servers: names, Max: r.LanguageServersMax}
 		}
 		peersMax = r.PeersMax
+		if names, err := EcosystemChecks(r); err == nil {
+			eco = box.EcosystemChecks{Enabled: names}
+		}
 	}
 	// Options.Language is applied whole by the box server: it adds the language
 	// set to what it relays and the flags to the place's program's argv.
@@ -175,6 +179,9 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		Checks:    checks,
 		ClipBytes: o.Host.CheckClipBytes,
 		Peers:     box.Peers{Max: peersMax},
+		// The checks the project has, derived at make; a configured check of the same
+		// name replaces one.
+		EcosystemChecks: eco,
 		// The config is the consent for the servers the place's own program
 		// runs inside the container; a start still asks the person, through
 		// dax-language's rules.

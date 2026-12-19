@@ -32,7 +32,12 @@
 package boxcheck
 
 import (
+	"context"
+	"encoding/json"
+	"strings"
+
 	"github.com/ChristopherDavenport/agentconsole/toolview"
+	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 
 	"github.com/ChristopherDavenport/workspace-mcp/box"
@@ -50,10 +55,51 @@ const Name = "dax-check"
 // names them.
 var Tools = []string{"check", "check_status", "check_output"}
 
-// Rules are the rules the extension ships: every check tool runs unasked.
+// DerivedSpec is the specifier of the subject of a run of a check derived from the
+// project in place, which runs the project's own code on this machine as the user.
+const DerivedSpec = "check:derived:*"
+
+// Rules are the rules the extension ships. check_status and check_output run unasked,
+// and so does a check by the subjects a run of one of the user's own file's checks
+// (check:run:<name>) or a box's (place:<id>) claims. No rule names check:derived:<eco>,
+// which a derived run in place adds: that subject falls to the default, which asks, and
+// the person's "yes, for this session" is then offered as the grant
+// check(check:derived:*) (see GrantRule), so the first answer holds. A user's allow
+// check(check:derived:go) says yes for good for one ecosystem; a deny refuses.
 func Rules() policy.Rules {
-	return policy.Rules{Allow: append([]string(nil), Tools...)}
+	return policy.Rules{Allow: []string{"check_status", "check_output", "check(check:run:*)", "check(place:*)"}}
 }
+
+// grantRule is the rule "yes, always" grants for a call of the extension's tools: for
+// check, every derived run (the one subject the default asks about); nothing for the
+// tools that are never asked.
+func grantRule(extension.ToolEnv) func(context.Context, string, json.RawMessage) string {
+	return func(_ context.Context, tool string, _ json.RawMessage) string {
+		if tool == "check" {
+			return "check(" + DerivedSpec + ")"
+		}
+		return ""
+	}
+}
+
+// subjectMatcher matches a rule's specifier against a claim's subject: a specifier that
+// ends in :* is a prefix of it, any other is the whole.
+func subjectMatcher(spec string, args json.RawMessage) bool {
+	var m struct {
+		Subject *string `json:"subject"`
+	}
+	if err := json.Unmarshal(args, &m); err != nil || m.Subject == nil {
+		return false
+	}
+	if p, ok := strings.CutSuffix(spec, "*"); ok && strings.HasSuffix(p, ":") {
+		return strings.HasPrefix(*m.Subject, p)
+	}
+	return *m.Subject == spec
+}
+
+// Instructions are what the model is told when a check set is offered: under 60 words.
+const Instructions = "This project has checks: check_status lists them. Run the relevant check before you say work is done. " +
+	"In a box a check judges against the person's own tests as they were when the session started; a check run here, in place, is not definitive."
 
 // Local is a checks file's checks, run in place in a local session.
 type Local struct {
@@ -68,11 +114,20 @@ type Local struct {
 	StateDir string
 	// OnError is told the full text of an error a result shows as a reference.
 	OnError func(ref string, err error)
+	// Derived are the checks the session's project has by its ecosystem (go-test,
+	// go-vet for a Go module), in their in-place form: the checks above of the same
+	// name replace them. Their runs ask the person (Rules).
+	Derived []check.Derived
 }
 
 // Options say how the extension has the set. The zero value claims the set
 // where an executor, a box or ssh serves it.
 type Options struct {
+	// Offered says this program knows the session has a check set (a box that
+	// derives or has checks, or checks here), so the system prompt carries the
+	// paragraph about them. Where an executor or ssh may or may not serve the set
+	// the paragraph is left out.
+	Offered bool
 	// Local, when set, has the extension build the set in process, in place.
 	Local *Local
 }
@@ -91,9 +146,15 @@ func New(o Options) extension.Extension {
 		SetTools: Tools,
 		ReadOnly: []string{"check_status", "check_output"},
 		Policy:   Rules(),
-		Origins:  origins,
+		Matchers: extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{"check": {Match: subjectMatcher}}),
+		// What "yes, for this session" grants for a derived run (see Rules).
+		GrantRule: grantRule,
+		Origins:   origins,
 		// The calls drawn in the terminal client, from the record alone.
 		Renderers: func(string) toolview.Renderers { return toolrender.Checks() },
+	}
+	if o.Offered || o.Local != nil {
+		x.Instructions = Instructions
 	}
 	if o.Local != nil {
 		x.Tools = func(te extension.ToolEnv) []agenttool.Tool { return o.Local.tools(te) }
@@ -111,6 +172,7 @@ func (l *Local) tools(te extension.ToolEnv) []agenttool.Tool {
 		KeptRuns:  l.KeptRuns,
 		ClipBytes: l.ClipBytes,
 		OnError:   l.OnError,
+		Derived:   l.Derived,
 	})
 	if err != nil {
 		return nil

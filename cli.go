@@ -496,6 +496,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		LanguageServed:     settings.Box != nil,
 		Checks:             checks.Local,
 		CheckSet:           checks.Claim,
+		CheckOffered:       checks.Offered,
 		BoxPeers:           settings.Box != nil,
 	})
 	if err != nil {
@@ -1662,5 +1663,11 @@ func boxLanguage(settings config.Settings, hc boxconfig.HostConfig) (servers []s
 	case len(settings.LanguageServers) > 0:
 		note = fmt.Sprintf("language servers: a box offers none, since the box host config's profile %s names no language_servers; yours (or --language-servers) does not apply in a box", r.Profile)
 	}
-	return names, r.LanguageServersMax, len(r.Checks), note, nil
+	// A box that can derive checks from the project offers the check set though no
+	// check is configured.
+	derived, err := boxplace.EcosystemChecks(r)
+	if err != nil {
+		return nil, 0, 0, "", err
+	}
+	return names, r.LanguageServersMax, len(r.Checks) + len(derived), note, nil
 }

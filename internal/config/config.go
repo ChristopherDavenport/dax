@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -30,6 +31,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	ecochecks "github.com/ChristopherDavenport/agentecosystem/checks"
 	"github.com/ChristopherDavenport/agentpolicy"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/remote"
@@ -236,6 +238,12 @@ type Config struct {
 	// PricingFile is a JSON file of model prices, for the terminal
 	// client's session cost. The user sets it; a project cannot.
 	PricingFile string `json:"pricing_file,omitempty"`
+	// EcosystemChecks says which ecosystems' checks a session whose tools run on
+	// this machine derives from the project in its directory, with no config:
+	// "all" (the default), "off", or a list (go, rust, typescript, python). They run
+	// in place, as you, and are never definitive. A project's file may only turn it
+	// off or narrow it.
+	EcosystemChecks boxconfig.EcosystemChecks `json:"ecosystem_checks,omitzero"`
 	// ChecksFile is a JSON file of checks (checks, check_kept_runs,
 	// check_clip_bytes, as the box host config has them) that a session whose
 	// tools run on this machine offers the model as check, check_status and
@@ -1197,6 +1205,9 @@ func (l *Layer) validate() error {
 		if !envName.MatchString(v) {
 			return fmt.Errorf("pass_env: %q is not a variable name", v)
 		}
+	}
+	if err := checkEcosystemChecks("ecosystem_checks", c.EcosystemChecks.Enabled()); err != nil {
+		return err
 	}
 	if c.LanguageServersMax < 0 || c.LanguageServersMax > MaxLanguageServers {
 		return fmt.Errorf("language_servers_max %d: between 0 (the default) and %d", c.LanguageServersMax, MaxLanguageServers)
@@ -2447,6 +2458,9 @@ type Flags struct {
 	// APIKeyCommand is the program and arguments; nil was not given.
 	APIKeyCommand                    []string
 	APIKeyLogin, PricingFile, Effort *string
+	// EcosystemChecks replaces ecosystem_checks: the names, or all; nil was not
+	// given and an empty list is off.
+	EcosystemChecks []string
 	// ChecksFile replaces checks_file; "" turns checks in place off.
 	ChecksFile *string
 	// InstructionRefresh is --instruction-refresh; "" gives the default
@@ -2537,10 +2551,13 @@ type Settings struct {
 	// ReadRoots are the directories outside the workspace the file
 	// tools may read and never write, absolute and cleaned: the last
 	// user file whose allowed section names them.
-	ReadRoots       []string
-	MemoryDir       string   // empty: off; Resolve fills the default in
-	PricingFile     string   // empty: no terminal-client cost
-	ChecksFile      string   // empty: no checks in place; the user's only
+	ReadRoots   []string
+	MemoryDir   string // empty: off; Resolve fills the default in
+	PricingFile string // empty: no terminal-client cost
+	ChecksFile  string // empty: no checks in place; the user's only
+	// EcosystemChecks are the ecosystems whose checks are derived from the
+	// session's directory: "all" by default, none for off.
+	EcosystemChecks []string
 	Executor        []string // the executor's program and arguments; empty: ExecutorURL, or the tools run in this process
 	ExecutorURL     string   // where the executor serves, when it is not started here
 	ExecutorPassEnv []string // what only the executor's command is given
@@ -2639,7 +2656,7 @@ type Rules = policy.Rules
 // defaultMemory is the memory directory when no layer names one.
 func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	s := Settings{
-		Provider: "ollama", Think: true, Effort: "low", InstructionRefresh: "when_cold", Agents: true, MemoryDir: defaultMemory, Herdr: "auto",
+		EcosystemChecks: []string{"all"}, Provider: "ollama", Think: true, Effort: "low", InstructionRefresh: "when_cold", Agents: true, MemoryDir: defaultMemory, Herdr: "auto",
 		Memory:        Memory{Background: "off", BackgroundEvery: 1, BackgroundMaxTokens: 8000, BackgroundTrivialTokens: 500},
 		BashMaxOutput: DefaultBashMaxOutput, ToolMaxOutput: DefaultToolMaxOutput, AgentsMDBudget: DefaultAgentsMDBudget,
 		MaxSubagentDepth: DefaultSubagentDepth,
@@ -2859,6 +2876,14 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 				s.PassEnv = append(s.PassEnv, v)
 			}
 		}
+		if l.EcosystemChecks.Given() {
+			en := l.EcosystemChecks.Enabled()
+			if l.Project {
+				// A project's file only turns it off or narrows it.
+				en = narrowEcosystems(s.EcosystemChecks, en)
+			}
+			s.EcosystemChecks = en
+		}
 		if l.LanguageServersMax != 0 {
 			s.LanguageServersMax = l.LanguageServersMax
 		}
@@ -3025,6 +3050,15 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	}
 	if f.ChecksFile != nil {
 		s.ChecksFile = *f.ChecksFile
+	}
+	if f.EcosystemChecks != nil {
+		if err := checkEcosystemChecks("--ecosystem-checks", f.EcosystemChecks); err != nil {
+			return s, err
+		}
+		s.EcosystemChecks = slices.Clone(f.EcosystemChecks)
+		if len(f.EcosystemChecks) == 1 && f.EcosystemChecks[0] == "off" {
+			s.EcosystemChecks = nil
+		}
 	}
 	if f.MaxTurns != nil {
 		s.MaxTurns = *f.MaxTurns
@@ -3423,4 +3457,36 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// checkEcosystemChecks refuses an ecosystem that has no checks shipped: names is what
+// ecosystem_checks or --ecosystem-checks gave (all, off and the shipped names).
+func checkEcosystemChecks(field string, names []string) error {
+	for _, n := range names {
+		if _, ok := ecochecks.Shipped()[n]; !ok && n != "all" && n != "off" {
+			return fmt.Errorf("%s: no checks are shipped for %q: want all, off or one of %s", field, n, strings.Join(slices.Sorted(maps.Keys(ecochecks.Shipped())), ", "))
+		}
+	}
+	return nil
+}
+
+// narrowEcosystems is what a project's ecosystem_checks leaves of the ecosystems in
+// force: never more than they were. "all" in force is whatever the project names.
+func narrowEcosystems(have, project []string) []string {
+	if len(project) == 0 || len(have) == 0 {
+		return nil
+	}
+	if slices.Contains(have, "all") {
+		return project
+	}
+	if slices.Contains(project, "all") {
+		return have
+	}
+	var out []string
+	for _, n := range project {
+		if slices.Contains(have, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }

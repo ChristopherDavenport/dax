@@ -238,3 +238,40 @@ func TestPeersMaxInTheHostConfig(t *testing.T) {
 		}
 	}
 }
+
+// ecosystem_checks is "all" by default, "off", or a list; a profile's replaces the
+// host's when it gives one, even "off".
+func TestEcosystemChecksInTheHostConfig(t *testing.T) {
+	parse := func(s string) HostConfig {
+		t.Helper()
+		h, err := decodeHostConfig("box-host.json", []byte(s))
+		if err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+		return h
+	}
+	got := func(h HostConfig, profile string) string {
+		r, err := h.Resolve(Request{Profile: profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(r.EcosystemChecks, ",")
+	}
+	if g := got(parse(`{}`), ""); g != "all" {
+		t.Errorf("default %q, want all", g)
+	}
+	h := parse(`{"ecosystem_checks":["go","rust"],"profiles":{"default":{"workspace":"workspace"},"off":{"workspace":"workspace","ecosystem_checks":"off"},"all":{"workspace":"workspace","ecosystem_checks":"all"}},"default_profile":"default"}`)
+	for p, want := range map[string]string{"default": "go,rust", "off": "", "all": "all"} {
+		if g := got(h, p); g != want {
+			t.Errorf("profile %s: %q, want %q", p, g, want)
+		}
+	}
+	if g := got(parse(`{"ecosystem_checks":"off"}`), ""); g != "" {
+		t.Errorf("off: %q", g)
+	}
+	for _, bad := range []string{`{"ecosystem_checks":["go","off"]}`, `{"ecosystem_checks":["Go;x"]}`, `{"ecosystem_checks":3}`} {
+		if _, err := decodeHostConfig("x", []byte(bad)); err == nil || !strings.Contains(err.Error(), "ecosystem_checks") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

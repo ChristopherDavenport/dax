@@ -230,6 +230,15 @@ func TestCheckLines(t *testing.T) {
 	if strings.ContainsRune(got, 0x1b) {
 		t.Errorf("a control character reached the lines: %q", got)
 	}
+	more := strings.Join(checkLines([]returnedCheck{
+		{Check: "go-test", State: "passed", LastRun: 2, TreeIsRun: "true", Manifests: []string{"go.mod", "go.sum"}},
+		{Check: "go-vet", State: "missing", TreeIsRun: "unknown"},
+	}), "\n")
+	for _, want := range []string{"check go-test: passed (run 2) on the tree returned; go.mod, go.sum changed since the session started, so a pass may rest on that", "check go-vet: missing: it existed when the place was made, but its project marker is gone"} {
+		if !strings.Contains(more, want) {
+			t.Errorf("lines %q lack %q", more, want)
+		}
+	}
 	if checkLines(nil) != nil {
 		t.Error("no checks, no lines")
 	}
@@ -385,5 +394,27 @@ func TestABoxWithLanguageServersMakesItsPlace(t *testing.T) {
 				t.Errorf("notes %q: the not-offered note is %v, want %v", notes, got, tc.note != "")
 			}
 		})
+	}
+}
+
+// The box derives checks from the project with no config, a name with no shipped checks
+// is refused naming the profile, and a configured check replaces a derived one of its
+// name through the box's own options.
+func TestEcosystemChecksReachTheBox(t *testing.T) {
+	r, _ := boxconfig.HostConfig{}.Resolve(boxconfig.Request{})
+	if names, err := EcosystemChecks(r); err != nil || len(names) != 1 || names[0] != "all" {
+		t.Errorf("default %v, %v", names, err)
+	}
+	got := serverOptions(fakeServerMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, Options{}, ServerSettings{Name: "dax"})
+	if len(got.EcosystemChecks.Enabled) != 1 || got.EcosystemChecks.Enabled[0] != "all" {
+		t.Errorf("options %+v", got.EcosystemChecks)
+	}
+	off := serverOptions(fakeServerMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, Options{Host: boxconfig.HostConfig{EcosystemChecks: boxconfig.NewEcosystemChecks("off")}}, ServerSettings{Name: "dax"})
+	if len(off.EcosystemChecks.Enabled) != 0 {
+		t.Errorf("off: %+v", off.EcosystemChecks)
+	}
+	bad, _ := boxconfig.HostConfig{EcosystemChecks: boxconfig.NewEcosystemChecks("cobol")}.Resolve(boxconfig.Request{})
+	if _, err := EcosystemChecks(bad); err == nil || !strings.Contains(err.Error(), "cobol") {
+		t.Errorf("an unshipped ecosystem: %v", err)
 	}
 }
