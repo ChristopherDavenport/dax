@@ -81,6 +81,9 @@ func (m *servicesFlow) CreateStream(_ context.Context, req openresponses.Request
 			calls = append(calls, v.Name)
 		case *openresponses.FunctionCallOutput:
 			texts = append(texts, strings.ReplaceAll(v.Output.Text, " ", ""))
+		case *openresponses.Message:
+			// A task's result comes to the model by itself, as a message (as checkFlow reads it).
+			texts = append(texts, strings.ReplaceAll(v.Text(), " ", ""))
 		}
 	}
 	m.mu.Lock()
