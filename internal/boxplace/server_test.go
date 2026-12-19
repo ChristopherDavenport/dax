@@ -226,6 +226,7 @@ type placeMaker struct {
 	mu       sync.Mutex
 	made     []string
 	returned []string
+	argv     []string
 }
 
 // newPlaceMaker is a place maker over a fresh directory, whose offering serves
@@ -268,8 +269,18 @@ func (p *placeMaker) Return(_ context.Context, id string) (agentworkspace.Return
 
 func (p *placeMaker) Sweep(context.Context) ([]agentworkspace.Swept, error) { return nil, nil }
 
-func (p *placeMaker) ExecArgv(_ context.Context, id string, _ checkout.ExecRequest) ([]string, error) {
+func (p *placeMaker) ExecArgv(_ context.Context, id string, req checkout.ExecRequest) ([]string, error) {
+	p.mu.Lock()
+	p.argv = append([]string(nil), req.Argv...)
+	p.mu.Unlock()
 	return []string{"inner", id}, nil
+}
+
+// lastArgv is the command the last place's program was asked to run as.
+func (p *placeMaker) lastArgv() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.argv...)
 }
 
 func (p *placeMaker) Persistent(context.Context, string) (agentworkspace.Made, bool, error) {

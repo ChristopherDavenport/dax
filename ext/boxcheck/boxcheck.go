@@ -34,7 +34,6 @@ package boxcheck
 import (
 	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agenttool"
-	workspace "github.com/ChristopherDavenport/agentworkspace"
 
 	"github.com/ChristopherDavenport/workspace-mcp/box"
 	"github.com/ChristopherDavenport/workspace-mcp/check"
@@ -106,45 +105,15 @@ func New(o Options) extension.Extension {
 // session that cannot be given them offers none; the file was validated
 // before.
 func (l *Local) tools(te extension.ToolEnv) []agenttool.Tool {
-	state := l.StateDir
-	if state == "" {
-		dir := te.Workspace.Descriptor().Root
-		var err error
-		if state, err = check.InPlaceStateDir(dir); err != nil {
-			return nil
-		}
-	}
-	src, err := check.NewInPlace(te.Files, state, l.KeptRuns)
-	if err != nil {
-		return nil
-	}
-	eng, err := check.New(check.Options{
-		Checks:    l.Checks,
-		Source:    src,
+	eng, err := check.NewInPlaceEngine(te.Files, l.Checks, check.InPlaceOptions{
+		Dir:       te.Workspace.Descriptor().Root,
+		StateDir:  l.StateDir,
 		KeptRuns:  l.KeptRuns,
 		ClipBytes: l.ClipBytes,
 		OnError:   l.OnError,
-		Intro:     inPlaceIntro,
-		Covers:    inPlaceCovers,
-		Definitive: func(workspace.RunResult) (bool, string) {
-			return false, "the check ran in place, over files this session can write"
-		},
-		Mark: func(_ string, _ check.Check, note bool) string {
-			if note {
-				return " (runs in place over files this session can write: not definitive; the checks file and its commands are out of reach of the file tools, not of bash, which runs as the same user here)"
-			}
-			return ""
-		},
 	})
 	if err != nil {
 		return nil
 	}
 	return eng.Set().Tools
 }
-
-// The words an in-place check carries, as workspace-mcp's serve --checks has
-// them.
-const (
-	inPlaceIntro  = "Run a named check in this directory: the person's commands, run in place through the workspace with the plan the person's own checks file gives. You name a check; you never give its plan. The result says definitive:false: the check ran over files this session can write, so a pass is not proof against edits to the tests or what they run. The result gives the run's number and each command's status and the end of its output; check_output reads the rest. The checks:"
-	inPlaceCovers = "tracked files and untracked files git does not ignore in the served repository, as they were when the run began, by content; not files git ignores (fixtures, .env, what .gitignore, .git/info/exclude or core.excludesFile hide), not changes inside a nested repository or submodule, not a change of mode alone; a file outside that was in neither the run nor the tree it names"
-)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -265,20 +266,58 @@ func TestBoxLanguageServers(t *testing.T) {
 	}
 }
 
-// The command the box runs the place's program by carries the language servers
-// the box host config names: Options.Language alone does not start them, so
-// without these flags the place's program serves no language set.
+// The command the box runs the place's program by carries the language servers the
+// box host config names, put after serve by the box server (Options.Language), and a
+// place of a box with none gets none.
 func TestTheOfferingIsStartedWithTheLanguageServers(t *testing.T) {
-	made := serverMade()
-	o := Options{Host: boxconfig.HostConfig{LanguageServers: []string{"go"}, LanguageServersMax: 2}, Project: "app"}
-	got := serverOptions(fakeServerMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, o, ServerSettings{Name: "dax", Version: "v1", MaxReadBytes: 4096}).Offer(made)
-	want := append(OfferArgs(made, "app", 4096), "--language-servers=go", "--language-servers-max=2")
-	if strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Errorf("Offer = %q, want %q", got, want)
-	}
-	none := serverOptions(fakeServerMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, Options{Project: "app"}, ServerSettings{Name: "dax", MaxReadBytes: 4096}).Offer(made)
-	if strings.Contains(strings.Join(none, " "), "language") {
-		t.Errorf("a box with no language servers offers %q", none)
+	for _, tc := range []struct {
+		name string
+		host boxconfig.HostConfig
+		want []string
+	}{
+		{"servers and a cap", boxconfig.HostConfig{LanguageServers: []string{"go"}, LanguageServersMax: 2}, []string{"--language-servers", "go", "--language-servers-max", "2"}},
+		{"none", boxconfig.HostConfig{}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			p := newPlaceMaker(t)
+			bo := serverOptions(p, agentworkspace.MakeRequest{Location: p.dir}, Options{Mode: agentworkspace.ModeClone, Host: tc.host},
+				ServerSettings{Name: "dax", Version: "test", Sets: []toolset.Builder{toolset.Standard()}})
+			bo.Dial = p.dial
+			srv, err := box.NewServer(bo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer srv.Close()
+			st, ct := sdk.NewInMemoryTransports()
+			if _, err := srv.Connect(ctx, st); err != nil {
+				t.Fatal(err)
+			}
+			r, err := connect.Connect(ctx, ct, connect.ConnectOptions{Name: "harness", Version: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			if _, _, err := NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, false); err != nil {
+				t.Fatalf("Make: %v", err)
+			}
+			argv := p.lastArgv()
+			at := slices.Index(argv, "serve")
+			if at < 0 {
+				t.Fatalf("the place's program was run as %q", argv)
+			}
+			got := argv[at+1:]
+			if len(tc.want) == 0 {
+				if slices.Contains(argv, "--language-servers") {
+					t.Errorf("a box with no language servers runs %q", argv)
+				}
+				return
+			}
+			if len(got) < len(tc.want) || !slices.Equal(got[:len(tc.want)], tc.want) {
+				t.Errorf("the place's program is run as %q; want %q right after serve", argv, tc.want)
+			}
+		})
 	}
 }
 

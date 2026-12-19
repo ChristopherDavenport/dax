@@ -11,17 +11,13 @@ import (
 	"testing"
 	"time"
 
-	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
-	"github.com/ChristopherDavenport/workspace-mcp/connect"
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/language"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/boxconfig"
-	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/policy"
 )
@@ -206,59 +202,6 @@ func TestABoxsLanguageServersAreTheBoxHostConfigs(t *testing.T) {
 			got, _, _, note, err := boxLanguage(s, tc.hc)
 			if err != nil || !slices.Equal(got, tc.want) || !strings.Contains(note, tc.note) || (tc.note == "") != (note == "") {
 				t.Errorf("boxLanguage = %v, %q, %v; want %v, %q", got, note, err, tc.want, tc.note)
-			}
-		})
-	}
-}
-
-// The command the box runs a place's program by, run as the program it names,
-// serves the language set when the box host config asks for it, and not
-// otherwise: what the box server relays is only what this offers.
-func TestTheBoxsOfferingArgvServesTheLanguageSet(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		servers []string
-		want    bool
-	}{{"asked for", []string{"go"}, true}, {"not asked for", nil, false}} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			dir := t.TempDir()
-			made := workspace.Made{Descriptor: workspace.Descriptor{Kind: "local", Root: dir}}
-			argv := boxplace.OfferArgsFor(made, "", 0, tc.servers, 2*len(tc.servers))
-			if argv[0] != boxplace.OfferPath {
-				t.Fatalf("argv %q", argv)
-			}
-			// The same words, run as this program in place of the binary in the place.
-			cmd := asDax(ctx, argv[1:]...)
-			stdin, err := cmd.StdinPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			stdout, err := cmd.StdoutPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			var stderr lockedBuffer
-			cmd.Stderr = &stderr
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer func() {
-				cmd.Process.Kill()
-				cmd.Wait()
-			}()
-			r, err := connect.Connect(ctx, &sdk.IOTransport{Reader: stdout, Writer: stdin}, connect.ConnectOptions{Name: "dax", Version: "test"})
-			if err != nil {
-				t.Fatalf("connect: %v\n%s", err, stderr.String())
-			}
-			defer r.Close()
-			has := false
-			for _, s := range r.Sets() {
-				has = has || s.ID == "workspace-mcp/language"
-			}
-			if has != tc.want {
-				t.Errorf("the program serves the language set: %v, want %v", has, tc.want)
 			}
 		})
 	}

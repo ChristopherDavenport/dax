@@ -50,8 +50,8 @@ github.com/ChristopherDavenport/agentturn/session v0.0.57 h1:32uCUDGNfg3/OgAl52i
 github.com/ChristopherDavenport/agentturn/session v0.0.57/go.mod h1:3K7bfmNwIZ8TDzsZ7mg0lAX8y1+wnR2v2n0QOC80GOE=
 github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.57 h1:S2KSTnxmWsQ80Tb1Ltow2dJsjnsW6FTRHcLFOkvaNXk=
 github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.57/go.mod h1:9dh6+sxkxx86vXOXsyQZNfrB3uwe+hge8K+thDVTahg=
-github.com/ChristopherDavenport/agentworkspace v0.0.22 h1:nZoVuHyO9CWXEygJ+kwvWqdyN3q7/0EkAJKcMg3Tz9k=
-github.com/ChristopherDavenport/agentworkspace v0.0.22/go.mod h1:SvUSPNOIoOBhmtDKnGn1QBdgaDXTUwutX49JKjIkpQs=
+github.com/ChristopherDavenport/agentworkspace v0.0.23-0.20261219095415-bba0be545f9a h1:gYf+nuS23A6O7oHJ4j6ApGg89BEYQg5RlQyoLHVG3SY=
+github.com/ChristopherDavenport/agentworkspace v0.0.23-0.20261219095415-bba0be545f9a/go.mod h1:SvUSPNOIoOBhmtDKnGn1QBdgaDXTUwutX49JKjIkpQs=
 github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.22 h1:68njKlZPgoMTTs4TwyafA7SsDSXKCztqu5LY39dzfks=
 github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.22/go.mod h1:om7OEnot8oinhmePuTIHykeliFOWN0c0ulOgcVWlwF4=
 github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.22 h1:pK7ZIjrD9vQim3dTsLZtVRQLiZncVFiiLq/TRzf5N8M=
@@ -64,8 +64,8 @@ github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27 h1:wxe
 github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27/go.mod h1:dvCn3e57Vt3I7vk7hfeCed3NcQ+j0jkwlTTLFwCkvQA=
 github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27 h1:EdJDH8ulxzQ8Ltpb02fkGeNUKs64AvIq+T2HnDLWE2U=
 github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27/go.mod h1:gtAuDsh828uAsQ/WTRkwwjblTbrLjxWiTkRreZ5fekM=
-github.com/ChristopherDavenport/workspace-mcp v0.0.13-0.20261219070616-5964a6d4f6a2 h1:v8KcC6ELXwnC5Y2w24PERjiWuqOmurYxCkVK26m4qeg=
-github.com/ChristopherDavenport/workspace-mcp v0.0.13-0.20261219070616-5964a6d4f6a2/go.mod h1:GgHrc3rNC4MA/uMA2XoU/4g2i7kF1fWAeCJ+MVkgWDs=
+github.com/ChristopherDavenport/workspace-mcp v0.0.13-0.20261219100902-c7231b221c4d h1:dio7ahz0E/MblEHAc98Fw6nql/9Ix4c5m4EoBNoPvtk=
+github.com/ChristopherDavenport/workspace-mcp v0.0.13-0.20261219100902-c7231b221c4d/go.mod h1:RNJm3dvr19aSwetNAXimyi71X/xyshNv+kn3gERNsxo=
 github.com/MakeNowJust/heredoc v1.0.0 h1:cXCdzVdstXyiTqTvfqk9SDHpKNjxuom+DOlyEeQ4pzQ=
 github.com/MakeNowJust/heredoc v1.0.0/go.mod h1:mG5amYoWBHf8vpLOuehzbGGw0EHxpZZ6lCpQ4fNJ8LE=
 github.com/a2aproject/a2a-go v0.3.15 h1:h5YpCiPq3jxQ5rIns7oDjPag3ivP8u817AzdA4F+NiI=

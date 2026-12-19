@@ -21,14 +21,14 @@ require (
 	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.57
 	github.com/ChristopherDavenport/agentturn/session v0.0.57
 	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.57
-	github.com/ChristopherDavenport/agentworkspace v0.0.22
+	github.com/ChristopherDavenport/agentworkspace v0.0.23-0.20261219095415-bba0be545f9a
 	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.22
 	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.22
 	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.7
 	github.com/ChristopherDavenport/openresponses v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27
-	github.com/ChristopherDavenport/workspace-mcp v0.0.13-0.20261219070616-5964a6d4f6a2
+	github.com/ChristopherDavenport/workspace-mcp v0.0.13-0.20261219100902-c7231b221c4d
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
 	github.com/charmbracelet/x/ansi v0.11.8

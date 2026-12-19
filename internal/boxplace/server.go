@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,7 +12,6 @@ import (
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
 	"github.com/ChristopherDavenport/workspace-mcp/box"
-	"github.com/ChristopherDavenport/workspace-mcp/language"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 )
 
@@ -144,16 +142,8 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 			lang = box.Language{Servers: names, Max: r.LanguageServersMax}
 		}
 	}
-	// The box relays the language set from the place, whose own program serves it
-	// (OfferArgsFor), and holds the relayed set to the sets it knows: the set is
-	// built here, as the place builds it, for its definitions alone. Nothing here
-	// starts a server.
-	sets := s.Sets
-	if len(lang.Servers) > 0 {
-		if prov, err := language.New(language.Options{Enabled: lang.Servers, MaxRunning: lang.Max}); err == nil {
-			sets = append(slices.Clone(sets), prov.Builder())
-		}
-	}
+	// Options.Language is applied whole by the box server: it adds the language
+	// set to what it relays and the flags to the place's program's argv.
 	return box.Options{
 		Name:    s.Name,
 		Version: s.Version,
@@ -172,12 +162,10 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 			}
 			return made, true, nil
 		},
-		Request: req,
-		Allow:   box.Allow{RW: o.Mode == agentworkspace.ModeRW, Persistent: o.Persistent},
-		Offer: func(made agentworkspace.Made) []string {
-			return OfferArgsFor(made, o.Project, s.MaxReadBytes, lang.Servers, lang.Max)
-		},
-		Sets:         sets,
+		Request:      req,
+		Allow:        box.Allow{RW: o.Mode == agentworkspace.ModeRW, Persistent: o.Persistent},
+		Offer:        func(made agentworkspace.Made) []string { return OfferArgs(made, o.Project, s.MaxReadBytes) },
+		Sets:         s.Sets,
 		MaxReadBytes: s.MaxReadBytes,
 		// The check set is offered when the maker can run plans and name
 		// trees (the place maker can) and there is a check; the maker's own
