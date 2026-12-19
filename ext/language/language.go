@@ -64,6 +64,12 @@ type Options struct {
 	// MaxRunning is the most servers that run at once; zero is the library's
 	// default.
 	MaxRunning int
+	// Served says the set is served by whoever runs the tools (a box's place, an
+	// executor), never built in process: the extension builds no tool, claims the
+	// set where it is offered and offers nothing where it is not, so a box
+	// whose place cannot serve the servers is a session without them, not one
+	// that fails to start.
+	Served bool
 }
 
 // Rules are the rules the extension ships: every tool runs, and a call whose
@@ -107,7 +113,7 @@ func New(o Options) extension.Extension {
 		matchers[t] = agentpolicy.ToolMatcher{Match: subjectMatcher}
 		origins[t] = toolview.Workspace
 	}
-	return extension.Extension{
+	x := extension.Extension{
 		Name:     Name,
 		Set:      extension.ToolSet{ID: lang.ID, Version: lang.Version},
 		SetTools: Tools,
@@ -123,6 +129,10 @@ func New(o Options) extension.Extension {
 		// The calls drawn in the terminal client, from the record alone.
 		Renderers: toolrender.Language,
 	}
+	if o.Served {
+		x.Tools, x.Kit = nil, nil
+	}
+	return x
 }
 
 // state is the providers of the sessions the extension's tools were built

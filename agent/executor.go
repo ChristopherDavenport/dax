@@ -369,6 +369,12 @@ func (e *Executor) Adopt(d workspace.Descriptor, project string) {
 	e.view.setDescriptor(named(d, project))
 }
 
+// Serves says whether the executor offers the tool set id (workspace-mcp/language,
+// say), as its offering lists its sets now.
+func (e *Executor) Serves(id string) bool {
+	return slices.ContainsFunc(e.r.Sets(), func(s handshake.SetID) bool { return s.ID == id })
+}
+
 // Close ends the calls in flight and the connection, which stops the
 // executor's process.
 func (e *Executor) Close() error { return e.r.Close() }

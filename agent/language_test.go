@@ -203,6 +203,25 @@ func TestLanguageToolsOnAnExecutorWithoutTheSetAreRefused(t *testing.T) {
 	}
 }
 
+// A box configured for language servers whose place's program cannot serve them
+// is a session without them, not one that fails to start: the extension, served
+// by whoever runs the tools, builds none and claims the set where it is offered.
+func TestLanguageToolsServedByAPlaceThatDoesNotServeThemStartTheSession(t *testing.T) {
+	ctx := context.Background()
+	o := offeredOptions(t, &scripted{}, offerOver(t, fetchSet))
+	o.Extensions = append(o.Extensions, language.New(language.Options{Servers: []string{"go"}, Served: true}))
+	s, err := New(ctx, o)
+	if err != nil {
+		t.Fatalf("the session did not start: %v", err)
+	}
+	defer s.Close()
+	for _, n := range toolNames(s) {
+		if slices.Contains(language.Tools, n) {
+			t.Errorf("the session offers %s though the place serves no language set", n)
+		}
+	}
+}
+
 // An extension whose tools are not built (SetTools names them, and Tools
 // builds none) may still have rules, matchers and a read-only list that name
 // them: the session starts and offers none of them.

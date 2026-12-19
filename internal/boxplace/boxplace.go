@@ -307,6 +307,15 @@ func sayOf(o Options) func(string) {
 // limit, which is the offering's ceiling (--max-read) so that a session
 // that asks for more than the default gets it; zero omits it.
 func OfferArgs(made agentworkspace.Made, project string, maxRead int64) []string {
+	return OfferArgsFor(made, project, maxRead, nil, 0)
+}
+
+// OfferArgsFor is OfferArgs for a box that offers language servers: the place's
+// own program runs them, inside the container, so its serve is given
+// --language-servers (the ecosystems, as language.Resolve gives them) and, when
+// max is not zero, --language-servers-max. The box server relays the set only
+// from a program started so: Options.Language alone does not start it.
+func OfferArgsFor(made agentworkspace.Made, project string, maxRead int64, servers []string, max int) []string {
 	d := made.Descriptor
 	args := []string{OfferPath, Word, "serve", "--dir=" + d.Root, "--processes", "--kind=" + d.Kind, "--ref=" + d.Ref, "--instance=" + d.Instance}
 	if d.Host != "" {
@@ -318,6 +327,12 @@ func OfferArgs(made agentworkspace.Made, project string, maxRead int64) []string
 	args = append(args, "--observe")
 	if maxRead > 0 {
 		args = append(args, "--max-read="+strconv.FormatInt(maxRead, 10))
+	}
+	if len(servers) > 0 {
+		args = append(args, "--language-servers="+strings.Join(servers, ","))
+		if max > 0 {
+			args = append(args, "--language-servers-max="+strconv.Itoa(max))
+		}
 	}
 	return args
 }

@@ -230,7 +230,11 @@ type placeMaker struct {
 
 // newPlaceMaker is a place maker over a fresh directory, whose offering serves
 // the standard set there.
-func newPlaceMaker(t *testing.T) *placeMaker {
+func newPlaceMaker(t *testing.T) *placeMaker { return newPlaceMakerWith(t) }
+
+// newPlaceMakerWith is newPlaceMaker whose offering serves more sets than the
+// standard one, as the place's program does when the box asks for them.
+func newPlaceMakerWith(t *testing.T, more ...toolset.Builder) *placeMaker {
 	t.Helper()
 	dir := t.TempDir()
 	ws, err := agentworkspace.NewLocal(dir, tools.DefaultEnv(nil))
@@ -239,7 +243,7 @@ func newPlaceMaker(t *testing.T) *placeMaker {
 	}
 	t.Cleanup(func() { ws.Close() })
 	inner, err := offer.NewServer(offer.ServeOptions{Name: "place", Version: "test", Processes: true},
-		toolset.Env{Workspace: ws, Files: tools.NewFiles(ws)}, toolset.Standard())
+		toolset.Env{Workspace: ws, Files: tools.NewFiles(ws)}, append([]toolset.Builder{toolset.Standard()}, more...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

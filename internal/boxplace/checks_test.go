@@ -14,6 +14,7 @@ import (
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/workspace-mcp/box"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/language"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -261,5 +262,89 @@ func TestBoxLanguageServers(t *testing.T) {
 	none := serverOptions(fakeServerMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, Options{}, ServerSettings{Name: "dax"})
 	if len(none.Language.Servers) != 0 {
 		t.Errorf("no config, Language = %+v", none.Language)
+	}
+}
+
+// The command the box runs the place's program by carries the language servers
+// the box host config names: Options.Language alone does not start them, so
+// without these flags the place's program serves no language set.
+func TestTheOfferingIsStartedWithTheLanguageServers(t *testing.T) {
+	made := serverMade()
+	o := Options{Host: boxconfig.HostConfig{LanguageServers: []string{"go"}, LanguageServersMax: 2}, Project: "app"}
+	got := serverOptions(fakeServerMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, o, ServerSettings{Name: "dax", Version: "v1", MaxReadBytes: 4096}).Offer(made)
+	want := append(OfferArgs(made, "app", 4096), "--language-servers=go", "--language-servers-max=2")
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("Offer = %q, want %q", got, want)
+	}
+	none := serverOptions(fakeServerMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, Options{Project: "app"}, ServerSettings{Name: "dax", MaxReadBytes: 4096}).Offer(made)
+	if strings.Contains(strings.Join(none, " "), "language") {
+		t.Errorf("a box with no language servers offers %q", none)
+	}
+}
+
+// A box asked for language servers makes its place when the place's program
+// serves the language set (the box holds the relay to the sets it knows, so dax
+// must hand it that set), and when the program serves none the make still
+// succeeds, with a note and no language tools.
+func TestABoxWithLanguageServersMakesItsPlace(t *testing.T) {
+	prov, err := language.New(language.Options{Enabled: []string{"go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		more  []toolset.Builder
+		offer bool
+		note  string
+	}{
+		{"the place serves them", []toolset.Builder{prov.Builder()}, true, ""},
+		{"the place's program is older", nil, true, "language servers are configured but not offered"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			p := newPlaceMakerWith(t, tc.more...)
+			o := Options{Mode: agentworkspace.ModeClone, Host: boxconfig.HostConfig{LanguageServers: []string{"go"}}}
+			bo := serverOptions(p, agentworkspace.MakeRequest{Location: p.dir}, o,
+				ServerSettings{Name: "dax", Version: "test", Sets: []toolset.Builder{toolset.Standard()}})
+			bo.Dial = p.dial
+			srv, err := box.NewServer(bo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer srv.Close()
+			st, ct := sdk.NewInMemoryTransports()
+			if _, err := srv.Connect(ctx, st); err != nil {
+				t.Fatal(err)
+			}
+			r, err := connect.Connect(ctx, ct, connect.ConnectOptions{Name: "harness", Version: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			if _, _, err := NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, false); err != nil {
+				t.Fatalf("Make: %v", err)
+			}
+			offered := false
+			for _, s := range r.Sets() {
+				offered = offered || s.ID == "workspace-mcp/language"
+			}
+			// The box lists the set either way; with an older program its tools
+			// answer that they are not available, and the statement says so.
+			if offered != tc.offer {
+				t.Errorf("the language set is listed: %v, want %v", offered, tc.offer)
+			}
+			place, err := r.Place(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var notes []string
+			for _, n := range place.Notes {
+				notes = append(notes, n.Text)
+			}
+			if got := strings.Contains(strings.Join(notes, "\n"), "language servers are configured but not offered"); got != (tc.note != "") {
+				t.Errorf("notes %q: the not-offered note is %v, want %v", notes, got, tc.note != "")
+			}
+		})
 	}
 }

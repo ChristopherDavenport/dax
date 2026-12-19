@@ -11,6 +11,8 @@ package dax
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,10 +80,9 @@ func (m *callSeq) outputs() []string {
 }
 
 // A box whose host config turns on the go language server: the model asks where
-// Hello is defined (the server starts in the container), asks the servers' state
-// (ready), the session returns, and no container is left. The run is
-// bypassPermissions, so the question a start asks is not observed here; the
-// agent's own test has the person asked once.
+// Hello is defined (the person is asked once, and says yes; the server starts in
+// the container), asks the servers' state (ready, unasked), the session returns,
+// and no container is left.
 func TestBoxLanguageDocker(t *testing.T) {
 	image, runtime := liveSetting(t, "DAX_BOX_IMAGE"), liveSetting(t, "DAX_BOX_RUNTIME")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -129,7 +130,9 @@ func TestBoxLanguageDocker(t *testing.T) {
 		{"definition", `{"file":"b.go","line":3,"symbol":"Hello"}`},
 		{"language_server", `{"action":"status"}`},
 	}}
-	out := runBuilt(ctx, t, bin, project, home, model, "--sessions", filepath.Join(root, "sessions"), "--box")
+	// The default mode, with the person's answers on standard input: a yes for
+	// each question, of which the start of the server is the only one.
+	out := runAnswering(ctx, t, bin, project, home, model, "y\ny\ny\n", "--sessions", filepath.Join(root, "sessions"), "--box")
 
 	outs := model.outputs()
 	if len(outs) != 2 {
@@ -141,10 +144,31 @@ func TestBoxLanguageDocker(t *testing.T) {
 	if !strings.Contains(outs[1], "ready") {
 		t.Errorf("language_server status answered %q, want the go server ready", outs[1])
 	}
+	if n := strings.Count(out, "language_server:start:go"); n != 1 {
+		t.Errorf("the start of the go server was asked %d times, want once:\n%s", n, out)
+	}
 	if !strings.Contains(out, " returned:") {
 		t.Errorf("dax did not say the place was returned:\n%s", out)
 	}
 	if after := dockerHeld(output); !slices.Equal(after, before) {
 		t.Errorf("docker holds %q after the return, %q before the session", after, before)
 	}
+}
+
+// runAnswering is runBuilt in the default mode, with answers on standard input:
+// a one-shot run puts a question to the person and reads the line they type.
+func runAnswering(ctx context.Context, t *testing.T, bin, dir, home string, model openresponses.Adapter, answers string, args ...string) string {
+	t.Helper()
+	server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
+	defer server.Close()
+	cmd := exec.CommandContext(ctx, bin, append([]string{"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m"}, append(args, "-p", "do it")...)...)
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(answers)
+	cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("dax %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	t.Logf("dax %s:\n%s", strings.Join(args, " "), out)
+	return string(out)
 }

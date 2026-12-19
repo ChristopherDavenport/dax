@@ -199,6 +199,10 @@ type choice struct {
 	LanguageServers []string
 	// LanguageServersMax is the most that run at once; 0 is the library's.
 	LanguageServersMax int
+	// LanguageServed says whoever runs the tools serves the language set (a
+	// box's place): dax-language builds none in process and offers nothing where
+	// the place cannot serve it.
+	LanguageServed bool
 	// CheckSet builds dax-check, which owns the names check, check_status and
 	// check_output: with Checks the set is built in process, in place; without,
 	// it is claimed where a box or an executor serves it.
@@ -225,7 +229,7 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 		defaults = append(defaults, boxcheck.New(boxcheck.Options{Local: c.Checks}))
 	}
 	if len(c.LanguageServers) > 0 {
-		defaults = append(defaults, language.New(language.Options{Servers: c.LanguageServers, MaxRunning: c.LanguageServersMax}))
+		defaults = append(defaults, language.New(language.Options{Servers: c.LanguageServers, MaxRunning: c.LanguageServersMax, Served: c.LanguageServed}))
 	}
 	if len(c.Hooks.PreToolUse) > 0 || len(c.Hooks.PostToolUse) > 0 {
 		defaults = append(defaults, hooks.New(c.Hooks))

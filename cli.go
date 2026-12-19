@@ -30,6 +30,7 @@ import (
 	wsremote "github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/openresponses"
 	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	wslanguage "github.com/ChristopherDavenport/workspace-mcp/language"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
@@ -492,6 +493,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		Hooks:              hookOpts,
 		LanguageServers:    languageServers,
 		LanguageServersMax: languageMax,
+		LanguageServed:     settings.Box != nil,
 		Checks:             checks.Local,
 		CheckSet:           checks.Claim,
 	})
@@ -623,6 +625,12 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// did when dax execute served the place: the box named only
 			// "box" before it made one.
 			ex.Adopt(placeDescriptor(made), boxProject)
+			// The box host config asks for language servers; a place whose
+			// program cannot serve them is a session without them (the box says
+			// so in its statement), and the person is told in a line.
+			if len(languageServers) > 0 && !ex.Serves(wslanguage.ID) {
+				fmt.Fprintln(os.Stderr, "language servers: the box host config asks for them, but this place's program does not serve them (is its dax older than this one?): the session goes on without them")
+			}
 			// What box.confine goes by: the maker's record, since a found
 			// persistent place keeps its own mode, whatever box.mode says.
 			ex.SetPlaceMode(boxSrv.PlaceMode(made.ID))
