@@ -704,6 +704,29 @@ func TestLanguageServers(t *testing.T) {
 	}
 }
 
+// checks_file is the user's and the flag's, a path made absolute against the
+// file that names it, and never a project's (its commands run as the user).
+func TestChecksFile(t *testing.T) {
+	user, err := Parse([]byte(`{"checks_file":"checks.json"}`), "/home/u/.config/dax/config.json", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Resolve([]Layer{user}, Flags{}, ""); err != nil || s.ChecksFile != "/home/u/.config/dax/checks.json" {
+		t.Fatalf("file: %q, %v", s.ChecksFile, err)
+	}
+	flag := "/tmp/other.json"
+	if s, err := Resolve([]Layer{user}, Flags{ChecksFile: &flag}, ""); err != nil || s.ChecksFile != flag {
+		t.Fatalf("flag over file: %q, %v", s.ChecksFile, err)
+	}
+	empty := ""
+	if s, err := Resolve([]Layer{user}, Flags{ChecksFile: &empty}, ""); err != nil || s.ChecksFile != "" {
+		t.Fatalf("an empty flag over the file: %q, %v", s.ChecksFile, err)
+	}
+	if _, err := Parse([]byte(`{"checks_file":"/p/checks.json"}`), "/p/.dax/config.json", true); err == nil || !strings.Contains(err.Error(), "checks_file: a project file may only tighten") {
+		t.Errorf("a project's checks_file: %v", err)
+	}
+}
+
 // max_turns is the user's, the project's only when lower, and the
 // flag's over both (#139).
 func TestMaxTurnsPrecedence(t *testing.T) {

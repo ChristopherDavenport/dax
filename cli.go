@@ -457,6 +457,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// here, before the extensions are chosen, and not again at the box.
 	var boxHC boxconfig.HostConfig
 	languageServers, languageMax := settings.LanguageServers, settings.LanguageServersMax
+	boxChecks := 0
 	if settings.Box != nil {
 		hc, err := loadProjectHostConfig(settings.Box.HostConfig, dir)
 		if err != nil {
@@ -464,12 +465,21 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		}
 		boxHC = hc
 		var note string
-		if languageServers, languageMax, note, err = boxLanguage(settings, hc); err != nil {
+		if languageServers, languageMax, boxChecks, note, err = boxLanguage(settings, hc); err != nil {
 			return fmt.Errorf("--box: %w", err)
 		}
 		if note != "" {
 			fmt.Fprintln(os.Stderr, note)
 		}
+	}
+	// The checks: this machine's file in a local session, a box's or the other
+	// side's otherwise.
+	checks, err := checksFor(settings, dir, boxChecks)
+	if err != nil {
+		return err
+	}
+	if checks.Note != "" {
+		fmt.Fprintln(os.Stderr, checks.Note)
 	}
 	exts, err := p.selected(choice{
 		MaxReadBytes: settings.MaxReadBytes,
@@ -482,6 +492,8 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		Hooks:              hookOpts,
 		LanguageServers:    languageServers,
 		LanguageServersMax: languageMax,
+		Checks:             checks.Local,
+		CheckSet:           checks.Claim,
 	})
 	if err != nil {
 		return err
@@ -1617,14 +1629,14 @@ func instructionRefresh(mode string, ttl time.Duration) agentkit.Refresh {
 // boxLanguage is the language servers a box session has: the box host config's
 // for the session's profile, never the session's own language_servers, with a
 // line, when the session gave its own, saying which applies.
-func boxLanguage(settings config.Settings, hc boxconfig.HostConfig) (servers []string, max int, note string, err error) {
+func boxLanguage(settings config.Settings, hc boxconfig.HostConfig) (servers []string, max int, checks int, note string, err error) {
 	r, err := hc.Resolve(settings.Box.Request)
 	if err != nil {
-		return nil, 0, "", fmt.Errorf("box: %w", err)
+		return nil, 0, 0, "", fmt.Errorf("box: %w", err)
 	}
 	names, err := boxplace.LanguageServers(r)
 	if err != nil {
-		return nil, 0, "", err
+		return nil, 0, 0, "", err
 	}
 	switch {
 	case len(settings.LanguageServers) > 0 && len(names) > 0:
@@ -1632,5 +1644,5 @@ func boxLanguage(settings config.Settings, hc boxconfig.HostConfig) (servers []s
 	case len(settings.LanguageServers) > 0:
 		note = fmt.Sprintf("language servers: a box offers none, since the box host config's profile %s names no language_servers; yours (or --language-servers) does not apply in a box", r.Profile)
 	}
-	return names, r.LanguageServersMax, note, nil
+	return names, r.LanguageServersMax, len(r.Checks), note, nil
 }

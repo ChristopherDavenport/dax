@@ -236,6 +236,12 @@ type Config struct {
 	// PricingFile is a JSON file of model prices, for the terminal
 	// client's session cost. The user sets it; a project cannot.
 	PricingFile string `json:"pricing_file,omitempty"`
+	// ChecksFile is a JSON file of checks (checks, check_kept_runs,
+	// check_clip_bytes, as the box host config has them) that a session whose
+	// tools run on this machine offers the model as check, check_status and
+	// check_output, run in place. The commands run here as you, so it is yours
+	// alone: a project cannot set it, and it must lie outside the project.
+	ChecksFile string `json:"checks_file,omitempty"`
 	// Executor runs the tools elsewhere: the command that starts `dax
 	// execute` where they are to act, or the URL where it serves. The
 	// user sets it; a project cannot, since it says where the session's
@@ -1273,7 +1279,7 @@ func (l *Layer) validate() error {
 			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
 			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"language_servers_max", c.LanguageServersMax != 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
-			{"pricing_file", c.PricingFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
+			{"pricing_file", c.PricingFile != ""}, {"checks_file", c.ChecksFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
 		} {
 			if f.set {
 				return fmt.Errorf("%s: a project file may only tighten the policy; put %s in your own config (%s)", f.name, f.name, Path())
@@ -2381,6 +2387,7 @@ func (l *Layer) resolvePaths() {
 		l.MemoryDir = &m
 	}
 	l.PricingFile = fix(l.PricingFile)
+	l.ChecksFile = fix(l.ChecksFile)
 	for _, w := range append([]*Workspace{l.Workspace, l.ServersWorkspace}, mapValues(l.ServersWorkspaces)...) {
 		if w == nil {
 			continue
@@ -2440,6 +2447,8 @@ type Flags struct {
 	// APIKeyCommand is the program and arguments; nil was not given.
 	APIKeyCommand                    []string
 	APIKeyLogin, PricingFile, Effort *string
+	// ChecksFile replaces checks_file; "" turns checks in place off.
+	ChecksFile *string
 	// InstructionRefresh is --instruction-refresh; "" gives the default
 	// back.
 	InstructionRefresh          *string
@@ -2531,6 +2540,7 @@ type Settings struct {
 	ReadRoots       []string
 	MemoryDir       string   // empty: off; Resolve fills the default in
 	PricingFile     string   // empty: no terminal-client cost
+	ChecksFile      string   // empty: no checks in place; the user's only
 	Executor        []string // the executor's program and arguments; empty: ExecutorURL, or the tools run in this process
 	ExecutorURL     string   // where the executor serves, when it is not started here
 	ExecutorPassEnv []string // what only the executor's command is given
@@ -2785,6 +2795,9 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		if l.PricingFile != "" {
 			s.PricingFile = l.PricingFile
 		}
+		if l.ChecksFile != "" {
+			s.ChecksFile = l.ChecksFile
+		}
 		if x := l.Executor; x != nil && x.PassEnv != nil {
 			s.ExecutorPassEnv = x.PassEnv
 		}
@@ -3009,6 +3022,9 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	}
 	if f.PricingFile != nil {
 		s.PricingFile = *f.PricingFile
+	}
+	if f.ChecksFile != nil {
+		s.ChecksFile = *f.ChecksFile
 	}
 	if f.MaxTurns != nil {
 		s.MaxTurns = *f.MaxTurns

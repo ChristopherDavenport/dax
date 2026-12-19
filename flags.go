@@ -115,6 +115,7 @@ type sessionFlags struct {
 	boxHost, boxProfile, boxConfine, boxInternet            string
 	executorPassEnv                                         string
 	languageServers                                         string
+	checksFile                                              string
 	languageServersMax                                      int
 	agents, compactServer, agentsMD                         bool
 	agentsMDGlobal                                          string
@@ -242,6 +243,8 @@ func (s *sessionFlags) defs() []flagDef {
 			to(func(f *config.Flags) { f.MemoryBackground = &s.memoryBackground }),
 		flagOf(&s.pricingFile, "pricing-file", "", "JSON file of model prices for the terminal client's session cost, and for --max-cost").
 			to(func(f *config.Flags) { f.PricingFile = &s.pricingFile }),
+		flagOf(&s.checksFile, "checks", "", "a JSON file of checks (checks, check_kept_runs, check_clip_bytes, as the box host config has them) offered to the model as check, check_status and check_output, run in place on this machine as you; it must lie outside the project; overrides checks_file, \"\" turns them off. Where the tools run elsewhere (an executor, ssh, a box) the checks are that side's own").
+			to(func(f *config.Flags) { f.ChecksFile = &s.checksFile }),
 		flagOf(&s.contextWindow, "context-window", 0, "the context window, in tokens, the model is served at, which sizes the default compaction budget; overrides the config's context_window for the model and what the vendor says, 0 leaves them"),
 		flagOf(&s.maxTurns, "max-turns", 0, "stop each run after this many turns (stopped, max_turns); overrides max_turns, 0 is no limit").
 			to(func(f *config.Flags) { f.MaxTurns = &s.maxTurns }),

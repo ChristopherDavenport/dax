@@ -34,7 +34,7 @@ func claiming(name string, calls []string) agenttool.Tool {
 
 func decide(t *testing.T, s policy.Settings, tool agenttool.Tool) (agentpolicy.Verdict, error) {
 	t.Helper()
-	x := New()
+	x := New(Options{})
 	s.Shipped = append(s.Shipped, policy.Shipped{Name: x.Name, Rules: x.Policy, Owns: Tools})
 	p, err := policy.Build(s)
 	if err != nil {
@@ -56,7 +56,7 @@ var defaults = policy.Settings{Builtin: true, Fallback: "ask"}
 
 // The extension claims the box's check set and builds nothing of its own.
 func TestDaxCheckClaimsTheCheckSet(t *testing.T) {
-	x := New()
+	x := New(Options{})
 	if x.Set.ID != "workspace-mcp/check" || x.Set.Version == "" {
 		t.Errorf("set %+v", x.Set)
 	}

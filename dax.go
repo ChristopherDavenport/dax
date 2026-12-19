@@ -199,6 +199,11 @@ type choice struct {
 	LanguageServers []string
 	// LanguageServersMax is the most that run at once; 0 is the library's.
 	LanguageServersMax int
+	// CheckSet builds dax-check, which owns the names check, check_status and
+	// check_output: with Checks the set is built in process, in place; without,
+	// it is claimed where a box or an executor serves it.
+	CheckSet bool
+	Checks   *boxcheck.Local
 }
 
 // selected are dax's extensions as c chooses them, less those the
@@ -215,7 +220,10 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	if c.MemoryDir != "" {
 		defaults = append(defaults, memory.New(c.MemoryDir, memory.WithBackground(c.MemoryBackground), memory.WithIndex(c.MemoryIndex...)))
 	}
-	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New(), boxcheck.New())
+	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
+	if c.CheckSet || c.Checks != nil {
+		defaults = append(defaults, boxcheck.New(boxcheck.Options{Local: c.Checks}))
+	}
 	if len(c.LanguageServers) > 0 {
 		defaults = append(defaults, language.New(language.Options{Servers: c.LanguageServers, MaxRunning: c.LanguageServersMax}))
 	}
