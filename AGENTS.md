@@ -217,5 +217,5 @@ an `Unreleased` changelog line:
   (`--executor`, MCP servers, the key command) goes through
   `internal/cmdline`'s `Split`. `internal/authn` and `internal/acp` are
   standard library only, and so is `internal/boxconfig`.
-  `internal/boxplace` may import agentworkspace's root, `checkout`, `container` and `ecosystem`, `agenttool`, workspace-mcp's `box`, `connect`, `language`, `maker`, `tools`, `toolset` and `unit` (the box server, its units and its lifecycle client) and `internal/boxconfig`. `internal/config` takes its box types from `internal/boxconfig`, so it stays free of the maker and docker. Bearer tokens are `internal/authn`'s:
+  `internal/boxplace` may import agentworkspace's root, `checkout`, `container` and `ecosystem`, `agenttool`, workspace-mcp's `box`, `command` (its services config), `connect`, `language`, `maker`, `tools`, `toolset` and `unit` (the box server, its units and its lifecycle client) and `internal/boxconfig`. `internal/config` takes its box types from `internal/boxconfig`, so it stays free of the maker and docker. Bearer tokens are `internal/authn`'s:
   no dax code uses a library's `BearerTokens` or `WithBearerToken`.

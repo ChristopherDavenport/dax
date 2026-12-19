@@ -201,6 +201,9 @@ func (d *unitDocker) RunEnv(ctx context.Context, env, args []string, _ io.Reader
 		}
 		state, _ := json.Marshal(map[string]any{"Running": b.running, "ExitCode": 0, "StartedAt": started})
 		return say(string(state))
+	case "volume":
+		// the sweep's service volumes: there are none.
+		return 0, nil
 	case "network":
 		if args[1] == "inspect" {
 			if strings.Contains(strings.Join(args, " "), "enable_icc") {
