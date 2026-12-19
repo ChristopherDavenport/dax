@@ -455,12 +455,13 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		MaxReadBytes: settings.MaxReadBytes,
 		Agents:       settings.Agents, SubagentModel: subagent, Models: catalogue,
 		Skills: s.skills, SkillsDirs: settings.SkillsDirs, TrustSkills: s.trustSkills,
-		MemoryDir:        settings.MemoryDir,
-		MemoryBackground: backgroundPass(settings.Memory, m.SubagentName, fr.prompt != "", serving),
-		MemoryIndex:      settings.Memory.IndexScopes,
-		Peers:            settings.Peers,
-		Hooks:            hookOpts,
-		LanguageServers:  settings.LanguageServers,
+		MemoryDir:          settings.MemoryDir,
+		MemoryBackground:   backgroundPass(settings.Memory, m.SubagentName, fr.prompt != "", serving),
+		MemoryIndex:        settings.Memory.IndexScopes,
+		Peers:              settings.Peers,
+		Hooks:              hookOpts,
+		LanguageServers:    settings.LanguageServers,
+		LanguageServersMax: settings.LanguageServersMax,
 	})
 	if err != nil {
 		return err
@@ -545,6 +546,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// The local ssh is given workspace.ssh_env's variables,
 			// and executor.pass_env's are not: no executor command runs.
 			xo.LauncherEnv = overSSH.SSHEnv
+			// The remote's serve offers the language tools, in its own
+			// directory, when the session turned them on.
+			xo.LanguageServers, xo.LanguageServersMax = settings.LanguageServers, settings.LanguageServersMax
 			ex, err = agent.DialSSH(ctx, *overSSH.SSH, xo)
 		} else if boxT != nil {
 			// The box server's lifecycle tools are the harness's, not the

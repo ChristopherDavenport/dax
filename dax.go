@@ -197,6 +197,8 @@ type choice struct {
 	// may start: it is built when there is one. A served command never has
 	// them (the library's own --language-servers serves the set there).
 	LanguageServers []string
+	// LanguageServersMax is the most that run at once; 0 is the library's.
+	LanguageServersMax int
 }
 
 // selected are dax's extensions as c chooses them, less those the
@@ -215,7 +217,7 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	}
 	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New(), boxcheck.New())
 	if len(c.LanguageServers) > 0 {
-		defaults = append(defaults, language.New(language.Options{Servers: c.LanguageServers}))
+		defaults = append(defaults, language.New(language.Options{Servers: c.LanguageServers, MaxRunning: c.LanguageServersMax}))
 	}
 	if len(c.Hooks.PreToolUse) > 0 || len(c.Hooks.PostToolUse) > 0 {
 		defaults = append(defaults, hooks.New(c.Hooks))

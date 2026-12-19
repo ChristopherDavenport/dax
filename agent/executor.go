@@ -132,6 +132,14 @@ type ExecutorOptions struct {
 	// setting and the setting is not the default, dax warns
 	// (CaptureWarnings).
 	MaxReadBytes int64
+	// LanguageServers are the ecosystems whose language servers the server
+	// over ssh may start (workspace-mcp's --language-servers), with
+	// LanguageServersMax the most that run at once (0: its default). Only
+	// DialSSH applies them; the other dialers' servers are started with
+	// their own flags. A remote program that cannot serve them is an error of
+	// the dial.
+	LanguageServers    []string
+	LanguageServersMax int
 	// Hide names sets whose tools the session keeps out of the model's
 	// tools: the model never sees or calls them, and Executor.Call still
 	// reaches them. A set an extension claims is refused by New; an

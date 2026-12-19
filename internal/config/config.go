@@ -228,6 +228,9 @@ type Config struct {
 	// analyse it, so a project's file may not turn one on. Each start asks
 	// the person unless a rule allows it.
 	LanguageServers []string `json:"language_servers,omitempty"`
+	// LanguageServersMax is the most language servers that run at once; 0 is
+	// the library's default (4). The user's only, as language_servers is.
+	LanguageServersMax int `json:"language_servers_max,omitempty"`
 	// Policy decides which tool calls run, ask or are refused.
 	Policy *Policy `json:"policy,omitempty"`
 	// PricingFile is a JSON file of model prices, for the terminal
@@ -305,6 +308,9 @@ type Memory struct {
 }
 
 // MemoryIndexScopes are memory.index_scopes' values.
+// MaxLanguageServers bounds language_servers_max.
+const MaxLanguageServers = 16
+
 var MemoryIndexScopes = []string{"user", "project"}
 
 // MemoryModes are memory.background's values.
@@ -1186,6 +1192,9 @@ func (l *Layer) validate() error {
 			return fmt.Errorf("pass_env: %q is not a variable name", v)
 		}
 	}
+	if c.LanguageServersMax < 0 || c.LanguageServersMax > MaxLanguageServers {
+		return fmt.Errorf("language_servers_max %d: between 0 (the default) and %d", c.LanguageServersMax, MaxLanguageServers)
+	}
 	if _, err := language.Resolve(c.LanguageServers); err != nil {
 		return fmt.Errorf("language_servers: %w", err)
 	}
@@ -1263,7 +1272,7 @@ func (l *Layer) validate() error {
 			{"cache_ttl", c.CacheTTL != ""}, {"subagent_cache_ttl", c.SubagentCacheTTL != ""},
 			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
-			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
+			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"language_servers_max", c.LanguageServersMax != 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
 			{"pricing_file", c.PricingFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
 		} {
 			if f.set {
@@ -2446,6 +2455,8 @@ type Flags struct {
 	// LanguageServers replaces language_servers: the ecosystems, or all; nil
 	// was not given and empty turns language tools off.
 	LanguageServers []string
+	// LanguageServersMax replaces language_servers_max; nil was not given.
+	LanguageServersMax *int
 	// Box replaces whether the config's box is used: --box, --box=false.
 	// BoxHost and BoxProfile replace its host and profile, and
 	// BoxInternet its tightened internet, for the run.
@@ -2544,7 +2555,10 @@ type Settings struct {
 	// offers no language tools. The user's config and --language-servers
 	// only: a project's file may not set it.
 	LanguageServers []string
-	MaxReadBytes    int64
+	// LanguageServersMax is the most language servers running at once; 0 is
+	// the library's default.
+	LanguageServersMax int
+	MaxReadBytes       int64
 	// MaxTurns is the limit on a run's turns, 0 for none.
 	MaxTurns int
 	// MaxSubagentDepth is how many levels of sub-agents may nest below
@@ -2832,6 +2846,9 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 				s.PassEnv = append(s.PassEnv, v)
 			}
 		}
+		if l.LanguageServersMax != 0 {
+			s.LanguageServersMax = l.LanguageServersMax
+		}
 		if l.LanguageServers != nil {
 			// A project's is refused (Parse); the last user file that names
 			// it replaces the list, and [] turns it off.
@@ -3040,6 +3057,12 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		if s.ExecutorURL != "" && len(f.ExecutorPassEnv) > 0 {
 			return s, errors.New("--executor-pass-env: an executor at a URL is started by no command here, so nothing is given them")
 		}
+	}
+	if f.LanguageServersMax != nil {
+		if *f.LanguageServersMax < 0 || *f.LanguageServersMax > MaxLanguageServers {
+			return s, fmt.Errorf("--language-servers-max %d: between 0 (the default) and %d", *f.LanguageServersMax, MaxLanguageServers)
+		}
+		s.LanguageServersMax = *f.LanguageServersMax
 	}
 	if f.LanguageServers != nil {
 		l, err := language.Resolve(f.LanguageServers)

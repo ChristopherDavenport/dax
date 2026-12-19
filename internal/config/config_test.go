@@ -679,6 +679,24 @@ func TestLanguageServers(t *testing.T) {
 	if _, err := Parse([]byte(`{"language_servers":["cobol"]}`), "/u/c.json", false); err == nil || !strings.Contains(err.Error(), "language_servers") {
 		t.Errorf("an unshipped name in the file: %v", err)
 	}
+	// The cap: the user's file, then the flag; bounded; never a project's.
+	if s, err := resolve(t, Flags{}, `{"language_servers_max":2}`); err != nil || s.LanguageServersMax != 2 {
+		t.Fatalf("max in the file: %d, %v", s.LanguageServersMax, err)
+	}
+	three := 3
+	if s, err := resolve(t, Flags{LanguageServersMax: &three}, `{"language_servers_max":2}`); err != nil || s.LanguageServersMax != 3 {
+		t.Fatalf("max flag over file: %d, %v", s.LanguageServersMax, err)
+	}
+	tooMany := MaxLanguageServers + 1
+	if _, err := resolve(t, Flags{LanguageServersMax: &tooMany}); err == nil || !strings.Contains(err.Error(), "--language-servers-max") {
+		t.Errorf("a cap past the bound by flag: %v", err)
+	}
+	if _, err := Parse([]byte(`{"language_servers_max":-1}`), "/u/c.json", false); err == nil || !strings.Contains(err.Error(), "language_servers_max") {
+		t.Errorf("a negative cap: %v", err)
+	}
+	if _, err := Parse([]byte(`{"language_servers_max":2}`), "/p/.dax/config.json", true); err == nil || !strings.Contains(err.Error(), "language_servers_max: a project file may only tighten") {
+		t.Errorf("a project's cap: %v", err)
+	}
 	for _, text := range []string{`{"language_servers":["go"]}`, `{"language_servers":[]}`} {
 		if _, err := Parse([]byte(text), "/p/.dax/config.json", true); err == nil || !strings.Contains(err.Error(), "language_servers: a project file may only tighten") {
 			t.Errorf("a project's %s: %v", text, err)
