@@ -9,13 +9,14 @@ import (
 	"github.com/ChristopherDavenport/agentconsole/view"
 )
 
-// ---- dax-a2a's peer tools: peer_create, peer_send, peers
+// ---- dax-a2a's peer tools: peer_create, peer_send, peer_close, peers
 
 // The peer tools' names, as dax-a2a offers them (ext/a2a imports this
 // package, so they are spelled here).
 const (
 	peerCreateTool = "peer_create"
 	peerSendTool   = "peer_send"
+	peerCloseTool  = "peer_close"
 	peerListTool   = "peers"
 )
 
@@ -154,6 +155,43 @@ func (sendRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		}
 	}
 	return peerRenderer{}.Body(c, expanded)
+}
+
+// closeRenderer draws a peer_close call: the peer's name, and drop work when the call
+// set it, which loses the work its place holds; below, what became of the peer and its
+// place, as the output says it, or why it was refused.
+type closeRenderer struct{}
+
+func (closeRenderer) Head(c view.Call) (toolview.Line, bool) {
+	a := parseArgs(c.Args)
+	name := strings.TrimSpace(a.str("name"))
+	if !fits(c.Schema, "name") || name == "" {
+		return nil, false
+	}
+	head := toolview.Line{toolview.S(toolview.Emphasis, clipTo(name, modelRunes))}
+	if a.flag("drop_work") {
+		head = append(head, toolview.S(toolview.Dim, " ("), toolview.S(toolview.Removed, "drop work"), toolview.S(toolview.Dim, ")"))
+	}
+	return head, true
+}
+
+func (closeRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if msg, failed := failure(c); failed {
+		return errorLines(msg, expanded), true
+	}
+	if c.State != view.CallEnded || strings.TrimSpace(c.Output) == "" {
+		return nil, false
+	}
+	ls := lines(strings.TrimRight(c.Output, "\n"))
+	out := make([]toolview.Line, 0, len(ls))
+	for i, l := range ls {
+		if !expanded && i == collapsedLines {
+			out = append(out, more(len(ls)-i))
+			break
+		}
+		out = append(out, toolview.Line{toolview.S(toolview.Plain, clip(l))})
+	}
+	return out, true
 }
 
 // listRenderer draws the peers listing: each peer's line, its name in
