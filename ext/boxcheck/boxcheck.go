@@ -41,6 +41,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/dax/toolrender"
 )
 
 // Name is the extension's name, and so its rules' source: extension:dax-check.
@@ -92,6 +93,8 @@ func New(o Options) extension.Extension {
 		ReadOnly: []string{"check_status", "check_output"},
 		Policy:   Rules(),
 		Origins:  origins,
+		// The calls drawn in the terminal client, from the record alone.
+		Renderers: func(string) toolview.Renderers { return toolrender.Checks() },
 	}
 	if o.Local != nil {
 		x.Tools = func(te extension.ToolEnv) []agenttool.Tool { return o.Local.tools(te) }

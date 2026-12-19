@@ -40,6 +40,7 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/dax/toolrender"
 )
 
 // Name is the extension's name, and so its rules' source:
@@ -119,6 +120,8 @@ func New(o Options) extension.Extension {
 		// definition(language_server:start:go:*), lifts the start's ask.
 		Lifts:   Tools,
 		Origins: origins,
+		// The calls drawn in the terminal client, from the record alone.
+		Renderers: toolrender.Language,
 	}
 }
 
