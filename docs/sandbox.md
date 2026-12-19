@@ -220,6 +220,7 @@ profile, `default`, of that unit alone. A file says more:
 | `units` | the tool groups, each an envelope (see [Units](#units)) |
 | `profiles` | what a session asks for: `workspace`, the one unit dax's own tools run in, `mcp`, the MCP units beside it, and `checks` |
 | `language_servers`, `language_servers_max` | the ecosystems whose language servers the place's own program may run inside the container, or `all`, and how many at once; in a profile the profile's list replaces the host's (`[]` turns them off). The config is the consent for what runs there, and the image needs the server (gopls for Go); see the README's "Language servers" |
+| `peers_max` | how many places of their own the session's created peers hold at once (`place: clone`, see the README's Peers); at the top and in a profile, the profile's replacing the host's; 0 is the default, 4, at most 16 |
 | `checks`, `check_kept_runs`, `check_clip_bytes` | the named checks every profile has, which a profile's own of the same name replace, and their bounds; see the README's "Checks in a box" |
 | `checkouts` | withdrawn and refused: dax ran git in a directory a box writes; remove it |
 

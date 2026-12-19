@@ -728,8 +728,41 @@ until it is sent a message, and lasts for the session.
   `write(sub/**)` applies to what a peer's `./x` in `sub` names. A peer it
   creates works from the same directory unless it names one, relative to
   its own, and a resumed session finds the directory again. Not given, the
-  peer works where the main agent does. (A peer that works on a clone of
-  the project is a separate option, not yet.)
+  peer works where the main agent does.
+- `place`: `shared` (the default) or `clone`. A shared peer works in the main
+  agent's workspace, as above. A `clone` peer works in **a copy of the main
+  agent's place that is its alone**, and only a `--box` session whose box
+  server keeps peers' places offers it (`peers_max` in the box host config
+  is how many at once, default 4, 0 is the default; a session that cannot says
+  so in plain words, and a peer that works in a clone creates only shared
+  peers, which share its copy). Isolation here means two things: the main agent
+  cannot read the copy (no tool of it takes a handle and returns a file), and
+  the peer cannot reach the main agent's files; both run under the same policy
+  and extensions as any peer. The copy is taken when the peer is first sent a
+  message, as the main agent's tree stands then, and the peer keeps it across
+  messages. Its instructions say so: commit your work on the current branch;
+  what you leave uncommitted is committed for you when your work is handed
+  over; you hand nothing over yourself. Every `peer_send` result from a clone
+  peer ends with one line: its handle (`p1`), its state, and that
+  `bring p1` writes its work to `refs/remotes/derived/p1/...`, which the main
+  agent merges itself, since unbrought work is dropped when the session ends.
+  `bring` and `derived` are the box's own tools, allowed unasked (`bring`
+  moves no trust: it writes refs under that name and merges nothing, and
+  merging is the model's own git, decided as any command). Bringing a peer that
+  is idle hands its place over first and says so in the result; the peer then
+  has no place, and its next message derives a fresh copy and tells it so
+  ("your earlier work was handed over as p1"). A peer in the middle of a run
+  is not brought: "the peer is still working; wait for its answer". When the
+  session ends with peers' work unbrought, the box refuses to return the place
+  and lists what would be lost: a terminal shows the list and asks once to drop
+  it; a run with `-p` cannot ask and drops them, printing the list to standard
+  error. Answer no and the place is kept, with the peers' work on the box's
+  one-hour timer: after an hour the place and that work are dropped. A
+  redeem secret (what opens a peer's copy, which the model never sees) is kept
+  in memory; on the record only when the session store is private to you (dax's
+  always is) and the box's place is persistent (`box.lifetime`), so that a
+  resumed session can find a copy a closed session left resting, and otherwise
+  not at all: a resumed session then finds the peer's copy gone and says so.
 - `model`: an entry's name, or a model id as your provider spells it,
   or left out for the sub-agent default. A model you did not configure
   **asks you first**, as the call `peer_model` with the id, since it can

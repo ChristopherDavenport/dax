@@ -19,9 +19,15 @@ import (
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 )
 
+// sessionOpener opens one more session of the box server this process runs, which
+// *boxplace.Server and the library's box.Server both do.
+type sessionOpener interface {
+	Connect(ctx context.Context, t mcp.Transport) (*mcp.ServerSession, error)
+}
+
 // boxPeers is agent.PeerPlaces over a box server this process runs.
 type boxPeers struct {
-	srv    *boxplace.Server
+	srv    sessionOpener
 	parent *boxplace.Lifecycle
 	// xo are the options the session's own connection to the box has, so a peer's
 	// is the same: the same hidden sets, the same trust in the place's statement.

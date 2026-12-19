@@ -162,7 +162,7 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 	}
 	k.place, k.handle, k.held = place, place.Handle(), false
 	if files := c.env.ToolEnv().Files; files != nil && c.clones != nil {
-		c.clones.Add(files, k)
+		c.clones.Add(files, k.handle, k)
 	}
 	// The secret goes on the record only where the store is private and the place
 	// persists: then a resumed session reopens the place a closed session left resting.

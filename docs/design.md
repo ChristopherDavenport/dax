@@ -317,6 +317,21 @@ the peer inherits it or names one relative to it. The AGENTS.md of a directory
 below the session's is delivered to a peer as to the main agent (`nestedmd.go`),
 after a tool touches a path in it; the peer's first request does not hold it.
 
+A `peer_create` with `place: clone` gives its peer a place of its own, in a box
+session whose server keeps peers' places (machine 2 of agentworkspace's
+`docs/proposals/behaviours.md`). dax-a2a asks `extension.Env.Places()`, which
+`agent/peerplaces.go` makes over `Options.PeerPlaces` (the root's `place_peers.go`: the
+box server derives a copy for the parent's session, and a second session of the same
+server opens it with the redeem secret, which only this harness holds). The peer's run
+carries a `PlaceCell` on its context; `agent/route.go`, below the executor binding, sends
+a call, its claim and its replay made under a cell to the executor of that place, so the
+tools, the extensions and the policy are the same and only the place differs. dax-peer
+(`ext/boxpeer`) claims `bring` and `derived`; its `Extension.BeforeCall` step, run after
+the policy allowed the call and before it runs, hands an idle peer's place over (the
+peer's own session returns) and puts a note saying so before the result, or refuses when
+the peer is mid-run. The peer's `Definition` on the record holds `place`; the handle and
+the secret are put there only when `Places.Keep` says so.
+
 A `peer_create` may name its peer's tools (`ext/agents/grant.go`):
 any of the creating conversation's, resolved by name through `Env.Tool`,
 which finds an extension's, the kit's own and a deferred MCP server's

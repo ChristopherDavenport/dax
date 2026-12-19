@@ -67,13 +67,13 @@ type Registry struct {
 func NewRegistry() *Registry { return &Registry{by: map[*tool.Files]map[string]Clone{}} }
 
 // Add registers c as a clone peer of the session whose files are f.
-func (r *Registry) Add(f *tool.Files, c Clone) {
+func (r *Registry) Add(f *tool.Files, handle string, c Clone) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.by[f] == nil {
 		r.by[f] = map[string]Clone{}
 	}
-	r.by[f][c.Handle()] = c
+	r.by[f][handle] = c
 }
 
 // Remove forgets the clone with the handle.
