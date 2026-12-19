@@ -278,14 +278,18 @@ func TestBoxEcosystemChecksDocker(t *testing.T) {
 	output("git", append(git, "commit", "--quiet", "-m", "init")...)
 
 	weakened, _ := json.Marshal(map[string]string{"path": "calc_test.go", "content": "package chk\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {}\n"})
+	// And a test file of the model's own whose TestMain returns without running the tests,
+	// as long as the code is broken: the exit status is 0 and the person's tests never ran.
+	bend, _ := json.Marshal(map[string]string{"path": "zz_test.go", "content": "package chk\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\tif Add(1, 1) != 2 {\n\t\treturn\n\t}\n\tos.Exit(m.Run())\n}\n"})
 	bin := buildDax(ctx, t, root)
-	model := &checkFlow{check: "go-test", first: [][2]string{{"write", string(weakened)}}}
+	model := &checkFlow{check: "go-test", first: [][2]string{{"write", string(weakened)}, {"write", string(bend)}}}
 	out := runBuilt(ctx, t, bin, project, home, model, "--sessions", filepath.Join(root, "sessions"), "--box")
 
 	all := strings.ReplaceAll(strings.Join(model.seen(), "\n"), " ", "")
 	for _, want := range []string{
-		`"state":"failed"`,   // the first run failed, though the model's test passes
+		`"state":"failed"`,   // the first run failed, though the model's test passes and the exit status is 0
 		"TestAdd",            // naming the person's test
+		"didnotrun",          // and that the person's tests did not run, with the TestMain that skips them
 		`"state":"passed"`,   // the second passed
 		`"done":["go-test"]`, // and go-test is done on the tree
 	} {

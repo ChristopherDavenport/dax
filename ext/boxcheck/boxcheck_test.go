@@ -36,7 +36,7 @@ func claiming(name string, calls []string) agenttool.Tool {
 func decide(t *testing.T, s policy.Settings, tool agenttool.Tool) (agentpolicy.Verdict, error) {
 	t.Helper()
 	x := New(Options{})
-	s.Shipped = append(s.Shipped, policy.Shipped{Name: x.Name, Rules: x.Policy, Owns: Tools, Lifts: x.Lifts})
+	s.Shipped = append(s.Shipped, policy.Shipped{Name: x.Name, Rules: x.Policy, Owns: Tools})
 	p, err := policy.Build(s)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestDaxCheckClaimsTheCheckSet(t *testing.T) {
 // check's program is dax-coding's to decide, not this extension's).
 func TestTheShippedRulesAllowTheThreeTools(t *testing.T) {
 	r := Rules()
-	if !slices.Equal(r.Allow, []string{"check", "check_status", "check_output"}) || !slices.Equal(r.Ask, []string{"check(check:derived:*)"}) || len(r.Deny) != 0 {
+	if !slices.Equal(r.Allow, []string{"check_status", "check_output", "check(check:run:*)", "check(place:*)"}) || len(r.Ask) != 0 || len(r.Deny) != 0 {
 		t.Errorf("rules %+v", r)
 	}
 }
@@ -154,6 +154,7 @@ func TestARunOfADerivedCheckInPlaceAsks(t *testing.T) {
 		{"a file's check runs", defaults, file, agentturn.Allow},
 		{"a derived check in a box runs", defaults, inBox, agentturn.Allow},
 		{"derived: a user's allow of its ecosystem lifts the ask", user("check(check:derived:go)", ""), derived, agentturn.Allow},
+		{"derived: the grant dax offers (every derived run) lifts it", user("check(check:derived:*)", ""), derived, agentturn.Allow},
 		{"derived: another ecosystem's allow does not", user("check(check:derived:rust)", ""), derived, agentturn.Defer},
 		{"derived: a user's deny refuses it", user("", "check(check:derived:*)"), derived, agentturn.Block},
 		{"a file's check stays allowed beside a derived deny", user("", "check(check:derived:*)"), file, agentturn.Allow},
@@ -183,5 +184,23 @@ func TestTheInstructionsAboutChecks(t *testing.T) {
 		if got := New(tc.o).Instructions != ""; got != tc.want {
 			t.Errorf("%s: instructions %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// The ask of a derived run is the default's, not a rule's, so dax offers the person a
+// grant with their "yes" (agent.Session.GrantOffer offers one only when the verdict
+// names no rule): check(check:derived:*), which the first answer then holds for the
+// session. No other tool is offered one.
+func TestTheAskOfADerivedRunIsTheDefaultsAndOffersAGrant(t *testing.T) {
+	v, err := decide(t, defaults, claiming("check", []string{"check:run:go-test", "check:derived:go"}))
+	if err != nil || v.Action != agentturn.Defer || v.Rule != nil {
+		t.Fatalf("verdict %v, rule %v, %v: want a default's ask naming no rule", v.Action, v.Rule, err)
+	}
+	fn := New(Options{}).GrantRule(extension.ToolEnv{})
+	if got := fn(context.Background(), "check", nil); got != "check(check:derived:*)" {
+		t.Errorf("the rule offered for check: %q", got)
+	}
+	if got := fn(context.Background(), "check_status", nil); got != "" {
+		t.Errorf("the rule offered for check_status: %q", got)
 	}
 }

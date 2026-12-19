@@ -1508,9 +1508,11 @@ and in every result: **a check in a box is definitive, a check in place is not.*
   nothing says "verified". Looking for the project reads directory entries and
   runs nothing; **running a derived check asks you first**, as `go test`
   through bash would, since it runs the project's code. The question names
-  `check:derived:go`; there is no "always" for it (a grant never answers a
-  rule's ask), so say yes for good with a rule of your own,
-  `"allow": ["check(check:derived:go)"]`, or refuse with a deny. A check from
+  `check:derived:go` and offers `a`, yes for this session, and `A`, yes kept for
+  the project: each stores the rule `check(check:derived:*)` (every derived run;
+  the checks of your own file already run unasked), so the first answer holds.
+  To say yes for good for one ecosystem write
+  `"allow": ["check(check:derived:go)"]`; a deny refuses. A check from
   your own file (below) runs unasked, as do `check_status` and `check_output`.
 - **Over ssh or an executor**, the checks are the other side's: dax cannot yet
   pass `--ecosystem-checks` to a remote's `serve`, so over ssh no checks are

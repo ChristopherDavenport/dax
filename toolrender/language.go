@@ -177,10 +177,12 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		Definitive *bool  `json:"definitive"`
 		// Tests is what the check's reader made of its output, when it has one.
 		Tests *struct {
-			Passed   int `json:"passed"`
-			Failed   int `json:"failed"`
-			Skipped  int `json:"skipped"`
-			Failures []struct {
+			Passed      int      `json:"passed"`
+			Failed      int      `json:"failed"`
+			Skipped     int      `json:"skipped"`
+			Missing     []string `json:"missing"`
+			MoreMissing int      `json:"more_missing"`
+			Failures    []struct {
 				Package string `json:"package"`
 				Test    string `json:"test"`
 			} `json:"failures"`
@@ -194,7 +196,7 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	if r.Run > 0 {
 		text += fmt.Sprintf(" (run %d)", r.Run)
 	}
-	if t := r.Tests; t != nil && t.Passed+t.Failed+t.Skipped > 0 {
+	if t := r.Tests; t != nil && t.Passed+t.Failed+t.Skipped+len(t.Missing) > 0 {
 		text = fmt.Sprintf("%s %s:", clipTo(r.Check, 40), clipTo(r.State, 20))
 		if t.Failed > 0 {
 			text += fmt.Sprintf(" %d failed,", t.Failed)
@@ -202,6 +204,9 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		text += fmt.Sprintf(" %d passed", t.Passed)
 		if t.Skipped > 0 {
 			text += fmt.Sprintf(", %d skipped", t.Skipped)
+		}
+		if n := len(t.Missing) + t.MoreMissing; n > 0 {
+			text += fmt.Sprintf(", %d did not run", n)
 		}
 		var names []string
 		for _, f := range t.Failures {

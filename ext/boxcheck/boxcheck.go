@@ -32,6 +32,7 @@
 package boxcheck
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 
@@ -54,17 +55,31 @@ const Name = "dax-check"
 // names them.
 var Tools = []string{"check", "check_status", "check_output"}
 
-// DerivedSpec is the specifier that matches the subject of a run of a derived check in
-// place, which runs the project's own code on this machine as the user.
+// DerivedSpec is the specifier of the subject of a run of a check derived from the
+// project in place, which runs the project's own code on this machine as the user.
 const DerivedSpec = "check:derived:*"
 
-// Rules are the rules the extension ships: every check tool runs unasked, but a run of a
-// check derived from the project in place (its claim names check:derived:<ecosystem>),
-// which asks the person as `go test` through bash would. A check from the user's own file
-// names no such subject and runs unasked; so does a derived one in a box, which runs in a
-// throwaway copy.
+// Rules are the rules the extension ships. check_status and check_output run unasked,
+// and so does a check by the subjects a run of one of the user's own file's checks
+// (check:run:<name>) or a box's (place:<id>) claims. No rule names check:derived:<eco>,
+// which a derived run in place adds: that subject falls to the default, which asks, and
+// the person's "yes, for this session" is then offered as the grant
+// check(check:derived:*) (see GrantRule), so the first answer holds. A user's allow
+// check(check:derived:go) says yes for good for one ecosystem; a deny refuses.
 func Rules() policy.Rules {
-	return policy.Rules{Allow: append([]string(nil), Tools...), Ask: []string{"check(" + DerivedSpec + ")"}}
+	return policy.Rules{Allow: []string{"check_status", "check_output", "check(check:run:*)", "check(place:*)"}}
+}
+
+// grantRule is the rule "yes, always" grants for a call of the extension's tools: for
+// check, every derived run (the one subject the default asks about); nothing for the
+// tools that are never asked.
+func grantRule(extension.ToolEnv) func(context.Context, string, json.RawMessage) string {
+	return func(_ context.Context, tool string, _ json.RawMessage) string {
+		if tool == "check" {
+			return "check(" + DerivedSpec + ")"
+		}
+		return ""
+	}
 }
 
 // subjectMatcher matches a rule's specifier against a claim's subject: a specifier that
@@ -132,9 +147,9 @@ func New(o Options) extension.Extension {
 		ReadOnly: []string{"check_status", "check_output"},
 		Policy:   Rules(),
 		Matchers: extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{"check": {Match: subjectMatcher}}),
-		// A user's allow rule with a specifier, check(check:derived:go), lifts the ask.
-		Lifts:   []string{"check"},
-		Origins: origins,
+		// What "yes, for this session" grants for a derived run (see Rules).
+		GrantRule: grantRule,
+		Origins:   origins,
 		// The calls drawn in the terminal client, from the record alone.
 		Renderers: func(string) toolview.Renderers { return toolrender.Checks() },
 	}

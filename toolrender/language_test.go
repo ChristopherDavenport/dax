@@ -244,3 +244,12 @@ func TestACheckWithTestsIsDrawnAsCountsAndNames(t *testing.T) {
 		t.Errorf("passed: %q, want %q", got, want)
 	}
 }
+
+// Tests of the person's that did not run are said beside the counts.
+func TestACheckWithTestsThatDidNotRun(t *testing.T) {
+	r := Checks()["check"]
+	c := view.Call{Name: "check", Args: `{"name":"go-test"}`, State: view.CallEnded, Output: `{"check":"go-test","run":1,"state":"failed","tests":{"passed":3,"failed":0,"missing":["m.TestA","m.TestB"],"more_missing":1}}`}
+	if got, want := drawn(r.Body(c, false)), []string{"go-test failed: 3 passed, 3 did not run"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}

@@ -286,6 +286,8 @@ func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
 				{name: "check", args: `{"name":"go-test"}`},
 				// The check runs as a task; its result comes by itself.
 				{name: "check_status", args: `{}`, after: `"state":"failed"`},
+				// A second run: the first answer, "a" (for this session), holds.
+				{name: "check", args: `{"name":"go-test"}`},
 			}}
 			server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
 			defer server.Close()
@@ -294,7 +296,7 @@ func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			in.WriteString("y\ny\n")
+			in.WriteString("a\n")
 			in.Seek(0, 0)
 			old := os.Stdin
 			os.Stdin = in
@@ -331,7 +333,7 @@ func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
 				return
 			}
 			outs := model.outputs()
-			if len(outs) != 3 {
+			if len(outs) != 4 {
 				t.Fatalf("outputs %q", outs)
 			}
 			flat := func(s string) string { return strings.ReplaceAll(s, " ", "") }
@@ -341,8 +343,11 @@ func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
 			if !strings.Contains(outs[0], "go-test") || !strings.Contains(outs[0], "go-vet") {
 				t.Errorf("check_status does not list go-test and go-vet: %s", outs[0])
 			}
-			if n := strings.Count(out.String(), "approval required by check(check:derived:*)"); n != 1 {
+			if n := strings.Count(out.String(), "about: check:derived:go"); n != 1 {
 				t.Errorf("the run of go-test asked %d times, want once:\n%s", n, out.String())
+			}
+			if strings.Contains(outs[3], "denied") || strings.Contains(outs[3], "Error") {
+				t.Errorf("the second run, after a session grant, was not allowed: %s", outs[3])
 			}
 			for _, want := range []string{`"state":"failed"`, `"definitive":false`, "TestAddAddsTwoNumbers"} {
 				if !strings.Contains(flat(result), flat(want)) {
