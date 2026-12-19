@@ -717,6 +717,19 @@ until it is sent a message, and lasts for the session.
   Left out, the peer has dax's prompt and your `instructions_file`, the
   memory block and the AGENTS.md chain, without skills and without the
   main agent's guide to peers and forks.
+- `workdir`: a directory of the workspace to work from, relative to the
+  creator's own (the session's directory for the main agent) or absolute
+  inside the workspace; it must exist and be a directory, and is checked
+  through the workspace, so over an executor, ssh or a box it is that
+  workspace's. The peer's relative paths and the commands it runs start
+  there, and its instructions name it as its working directory. It is
+  **focus, not isolation**: the peer shares the same workspace and the same
+  policy, and can still read and write all of it; a rule such as
+  `write(sub/**)` applies to what a peer's `./x` in `sub` names. A peer it
+  creates works from the same directory unless it names one, relative to
+  its own, and a resumed session finds the directory again. Not given, the
+  peer works where the main agent does. (A peer that works on a clone of
+  the project is a separate option, not yet.)
 - `model`: an entry's name, or a model id as your provider spells it,
   or left out for the sub-agent default. A model you did not configure
   **asks you first**, as the call `peer_model` with the id, since it can

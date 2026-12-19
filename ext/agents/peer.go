@@ -7,7 +7,9 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -31,6 +33,10 @@ type PeerSpec struct {
 	// Tools are the names of the tools the peer is given, any of the
 	// creator's; none is the default set.
 	Tools []string
+	// Workdir is the directory the peer works from, inside the workspace
+	// and relative to its root, "" for the session's own. It is focus and
+	// not isolation: the peer shares the workspace and the policy.
+	Workdir string
 }
 
 // PeerConfig is the configuration of a created peer: base, under the
@@ -76,6 +82,9 @@ func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 		cfg.Tools, cfg.ToolProvider = tools, nil
 	}
 	cfg.BeforeToolCall = env.ChildPolicy(p.Name)
+	if p.Workdir != "" && p.Workdir != "." {
+		cfg = inWorkdir(cfg, p.Workdir)
+	}
 	return cfg, nil
 }
 
@@ -85,4 +94,34 @@ func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 func Deeper(ctx context.Context, name string, max int) error {
 	_, err := deeper(ctx, name, max)
 	return err
+}
+
+// inWorkdir is cfg for a peer that works from dir: its prompt says so, every
+// call it makes and every decision about one is made with dir on the context
+// (extension.WithWorkdir), where the session carries them out from dir, and
+// its tools run so. It is the session's own workspace and policy, as the main
+// agent's: the peer can still name any path.
+func inWorkdir(cfg agentturn.Config, dir string) agentturn.Config {
+	cfg.Instructions = strings.TrimSpace(cfg.Instructions) + "\n\nYour working directory is " + dir + ", inside the shared workspace: " +
+		"relative paths and the commands you run start there. The rest of the workspace is the same files the main agent sees, under the same policy."
+	if hook := cfg.BeforeToolCall; hook != nil {
+		cfg.BeforeToolCall = func(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+			return hook(extension.WithWorkdir(ctx, dir), info)
+		}
+	}
+	root := func(tools []agenttool.Tool) []agenttool.Tool {
+		out := make([]agenttool.Tool, len(tools))
+		for i, t := range tools {
+			t := t
+			out[i] = agenttool.Wrap(t, func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+				return t.Execute(extension.WithWorkdir(ctx, dir), call)
+			})
+		}
+		return out
+	}
+	cfg.Tools = root(cfg.Tools)
+	if p := cfg.ToolProvider; p != nil {
+		cfg.ToolProvider = func(ctx context.Context) []agenttool.Tool { return root(p(ctx)) }
+	}
+	return cfg
 }

@@ -24,7 +24,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -117,6 +120,10 @@ type Definition struct {
 	ResolvedModel string `json:"resolved_model"`
 	// Tools are the tool names as given; none is the default set.
 	Tools []string `json:"tools,omitempty"`
+	// Workdir is the directory the peer works from, relative to the
+	// workspace's root, resolved when the peer was created; empty is the
+	// session's own.
+	Workdir string `json:"workdir,omitempty"`
 }
 
 // toolList is the tools argument of peer_create. A list that was given
@@ -154,6 +161,7 @@ type createArgs struct {
 	Description  string   `json:"description" desc:"What the peer is for, in one line of at most 200 bytes"`
 	Instructions string   `json:"instructions,omitempty" desc:"The peer's instructions, written by you: who it is and how it works. Given, they stand in place of the default sub-agent preamble and prompt; the project's AGENTS.md still follows them. Leave out and the peer has the default"`
 	Model        string   `json:"model,omitempty" desc:"The model the peer runs: an entry's name, or a model id as the provider spells it, which asks the user first. Leave out for the sub-agent default"`
+	Workdir      string   `json:"workdir,omitempty" desc:"A directory of the workspace for the peer to work from, relative to yours (or absolute inside the workspace); it must exist. Its relative paths and the commands it runs start there. This is focus and not isolation: it shares the same workspace and policy and can still read and write the whole of it. Leave out to work where you do"`
 	Tools        toolList `json:"tools,omitempty" desc:"The tools the peer is given, by name, any of your own. Leave out for your own default set: the coding tools, or, if you are a peer, those of them you hold. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours. A peer given peer_create, peer_send and peers creates and uses peers of its own; none of the three is in the default set, and only the main agent and a peer that holds them can give them, not an A2A caller"`
 }
 
@@ -417,7 +425,11 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: []string(a.Tools)}
+	workdir, err := c.workdirOf(ctx, a.Workdir)
+	if err != nil {
+		return agenttool.Result{}, err
+	}
+	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: []string(a.Tools), Workdir: workdir}
 	cfg, err := c.configOf(ctx, def)
 	if err != nil {
 		return agenttool.Result{}, err
@@ -597,7 +609,7 @@ func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition
 // tool may start a server, so peer_create calls this without c.mu.
 func (c *peerSet) configOf(ctx context.Context, d Definition) (agentturn.Config, error) {
 	return c.sub.PeerConfig(c.holding(ctx), c.env, agents.PeerSpec{
-		Name: d.Name, Description: d.Description, Instructions: d.Instructions, Model: d.Model, Tools: d.Tools,
+		Name: d.Name, Description: d.Description, Instructions: d.Instructions, Model: d.Model, Tools: d.Tools, Workdir: d.Workdir,
 	})
 }
 
@@ -620,6 +632,9 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 	}
 	p.description = d.Description
 	p.detail = fmt.Sprintf("model %s; tools %s", p.cfg.ModelName, strings.Join(names, ", "))
+	if d.Workdir != "" {
+		p.detail += "; working directory " + d.Workdir
+	}
 	return p, nil
 }
 
@@ -1143,4 +1158,43 @@ func conversationOf(args json.RawMessage) string {
 		label = DefaultConversation
 	}
 	return "peer:" + a.Peer + ":" + label
+}
+
+// workdirOf is the directory a peer created by the call on ctx works from,
+// relative to the workspace's root: the one the call names, relative to the
+// creator's own (the session's directory for the main agent) or absolute inside
+// the workspace, or, naming none, the creator's. It must be a directory of the
+// workspace, which is asked through the session's files and so is whatever
+// workspace the session's tools act in. "" is the session's own.
+func (c *peerSet) workdirOf(ctx context.Context, given string) (string, error) {
+	parent := extension.WorkdirFrom(ctx)
+	given = strings.TrimSpace(given)
+	if given == "" {
+		return parent, nil
+	}
+	files := c.env.ToolEnv().Files
+	if files == nil {
+		return "", errors.New("workdir: the session's files are not known")
+	}
+	p := given
+	if !filepath.IsAbs(p) {
+		p = path.Join(parent, filepath.ToSlash(p))
+	}
+	rel, err := files.Rel(p)
+	if err != nil {
+		return "", fmt.Errorf("workdir %q: %s", given, strings.TrimPrefix(err.Error(), "tools: "))
+	}
+	info, err := files.Stat(rel)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", fmt.Errorf("workdir %q: no such directory in the workspace", given)
+	case err != nil:
+		return "", fmt.Errorf("workdir %q: %w", given, err)
+	case !info.IsDir():
+		return "", fmt.Errorf("workdir %q: not a directory", given)
+	}
+	if rel == "." {
+		rel = ""
+	}
+	return rel, nil
 }

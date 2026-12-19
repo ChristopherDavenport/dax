@@ -79,6 +79,17 @@ type Extension struct {
 	// no one; one it serves is the extension's tool as any other.
 	SetTools []string
 
+	// InDir says how a call of one of the extension's tools is carried out
+	// in another working directory, for a peer given one (WithWorkdir): it
+	// returns the call's arguments as they are for a call made from dir, a
+	// directory inside the workspace given relative to its root, with paths
+	// that were relative to the session's directory made relative to dir
+	// and a command made to start there. It is applied to the tool's
+	// claim, replay and call alike, so what the policy decides on is what
+	// runs. Arguments it does not understand it returns as given, for the
+	// tool to refuse. Nil leaves the extension's tools as they are.
+	InDir func(dir, tool string, args json.RawMessage) json.RawMessage
+
 	// Tools are offered to the main agent, and to a sub-agent built
 	// from Env.Tools, a created peer say, in this order.
 	//
@@ -511,6 +522,24 @@ type Moving struct {
 	// and "" for the main agent's and its sub-agents'. The session tells
 	// the main agent only the work with no owner.
 	Owner string
+}
+
+// workdirKey carries the working directory of a peer's run.
+type workdirKey struct{}
+
+// WithWorkdir marks ctx as the run of an agent working in dir: a directory
+// inside the workspace, relative to its root, that is not the session's own.
+// The session carries out a call of a tool whose extension has InDir, and reads
+// its claim, as made from dir. It is focus and not isolation: the agent can
+// still name any path of the workspace. An empty dir is the session's own.
+func WithWorkdir(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, workdirKey{}, dir)
+}
+
+// WorkdirFrom is the directory WithWorkdir put on ctx, and "" for none.
+func WorkdirFrom(ctx context.Context) string {
+	dir, _ := ctx.Value(workdirKey{}).(string)
+	return dir
 }
 
 // ownerKey carries the owner of the work a run starts.

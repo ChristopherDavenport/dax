@@ -304,6 +304,19 @@ it was removed. It can come back if sessions show peers mostly created
 for one message and costing noticeably more turns or tokens than a task
 did. A record that holds its calls still resumes and draws.
 
+A `peer_create` may name a working directory, `workdir`, for its peer: focus
+and not isolation. It is carried on the context of the peer's run
+(`extension.WithWorkdir`), set by `agents.PeerConfig`, which wraps the peer's
+policy hook and tools, and the session's binding of the executor
+(`agent/indir.go`) has a call, its claim and its replay made from that directory
+by the extension's `InDir` (dax-coding's `ext/coding/indir.go`: the file tools'
+paths joined to it, a command prefixed with `cd`), so the policy decides on the
+paths the call touches in the workspace and the tool runs the same call, on any
+executor. The directory is in the peer's `Definition` on the record; a peer of
+the peer inherits it or names one relative to it. The AGENTS.md of a directory
+below the session's is delivered to a peer as to the main agent (`nestedmd.go`),
+after a tool touches a path in it; the peer's first request does not hold it.
+
 A `peer_create` may name its peer's tools (`ext/agents/grant.go`):
 any of the creating conversation's, resolved by name through `Env.Tool`,
 which finds an extension's, the kit's own and a deferred MCP server's

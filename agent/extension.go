@@ -141,7 +141,9 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	}
 	rn := newRenaming(x, setIDs)
 	rn.hidden = hidden
-	set, err := connect.Bind(ctx, rn)
+	// A call made from a peer's working directory is carried out from it.
+	wd := &inDirExec{Executor: rn, rewrite: map[string]func(dir, tool string, args json.RawMessage) json.RawMessage{}}
+	set, err := connect.Bind(ctx, wd)
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +201,11 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 				return nil, err
 			}
 			own[n] = true
+		}
+		if e.InDir != nil {
+			for n := range own {
+				wd.rewrite[n] = e.InDir
+			}
 		}
 		if e.GrantRule != nil {
 			if fn := e.GrantRule(env); fn != nil {
