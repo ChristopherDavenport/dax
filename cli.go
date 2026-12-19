@@ -496,6 +496,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		LanguageServed:     settings.Box != nil,
 		Checks:             checks.Local,
 		CheckSet:           checks.Claim,
+		CheckOffered:       checks.Offered,
 		BoxPeers:           settings.Box != nil,
 	})
 	if err != nil {

@@ -175,6 +175,16 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		Run        int    `json:"run"`
 		State      string `json:"state"`
 		Definitive *bool  `json:"definitive"`
+		// Tests is what the check's reader made of its output, when it has one.
+		Tests *struct {
+			Passed   int `json:"passed"`
+			Failed   int `json:"failed"`
+			Skipped  int `json:"skipped"`
+			Failures []struct {
+				Package string `json:"package"`
+				Test    string `json:"test"`
+			} `json:"failures"`
+		} `json:"tests"`
 	}
 	if json.Unmarshal([]byte(c.Output), &r) != nil || r.State == "" {
 		// A check that runs as a task answers in a sentence, until it ends.
@@ -183,6 +193,26 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	text := fmt.Sprintf("%s: %s", clipTo(r.Check, 40), clipTo(r.State, 20))
 	if r.Run > 0 {
 		text += fmt.Sprintf(" (run %d)", r.Run)
+	}
+	if t := r.Tests; t != nil && t.Passed+t.Failed+t.Skipped > 0 {
+		text = fmt.Sprintf("%s %s:", clipTo(r.Check, 40), clipTo(r.State, 20))
+		if t.Failed > 0 {
+			text += fmt.Sprintf(" %d failed,", t.Failed)
+		}
+		text += fmt.Sprintf(" %d passed", t.Passed)
+		if t.Skipped > 0 {
+			text += fmt.Sprintf(", %d skipped", t.Skipped)
+		}
+		var names []string
+		for _, f := range t.Failures {
+			if len(names) == 3 {
+				break
+			}
+			names = append(names, clipTo(f.Test, 60))
+		}
+		if len(names) > 0 {
+			text += ": " + strings.Join(names, ", ")
+		}
 	}
 	if r.Definitive != nil && !*r.Definitive {
 		text += ", not definitive"

@@ -45,6 +45,9 @@ type checkMode struct {
 	// Claim says dax-check is among the extensions: the checks are run here, a
 	// box's or the other side's.
 	Claim bool
+	// Offered says the set is known to be offered here (a box that has or derives
+	// checks, or checks run here), where an executor's may be absent.
+	Offered bool
 	// Note is a line to say at the start, "" for none.
 	Note string
 }
@@ -59,6 +62,7 @@ func checksFor(settings config.Settings, dir string, boxChecks int) (checkMode, 
 	switch {
 	case settings.Box != nil:
 		m.Claim = boxChecks > 0
+		m.Offered = m.Claim
 		if file != "" {
 			m.Note = "checks: in a box the box host config's checks apply (its checks, profile or host); your checks_file (or --checks) does not"
 		}
@@ -99,7 +103,7 @@ func checksFor(settings config.Settings, dir string, boxChecks int) (checkMode, 
 			l.OnError = func(ref string, err error) {
 				fmt.Fprintln(agent.Warnings(), view.Clean(fmt.Sprintf("check %s: %q", ref, err.Error())))
 			}
-			m.Local, m.Claim = l, true
+			m.Local, m.Claim, m.Offered = l, true, true
 		}
 	}
 	return m, nil

@@ -82,6 +82,10 @@ func subjectMatcher(spec string, args json.RawMessage) bool {
 	return *m.Subject == spec
 }
 
+// Instructions are what the model is told when a check set is offered: under 60 words.
+const Instructions = "This project has checks: check_status lists them. Run the relevant check before you say work is done. " +
+	"In a box a check judges against the person's own tests as they were when the session started; a check run here, in place, is not definitive."
+
 // Local is a checks file's checks, run in place in a local session.
 type Local struct {
 	// Checks are the checks, validated by check.ValidateInPlace.
@@ -104,6 +108,11 @@ type Local struct {
 // Options say how the extension has the set. The zero value claims the set
 // where an executor, a box or ssh serves it.
 type Options struct {
+	// Offered says this program knows the session has a check set (a box that
+	// derives or has checks, or checks here), so the system prompt carries the
+	// paragraph about them. Where an executor or ssh may or may not serve the set
+	// the paragraph is left out.
+	Offered bool
 	// Local, when set, has the extension build the set in process, in place.
 	Local *Local
 }
@@ -128,6 +137,9 @@ func New(o Options) extension.Extension {
 		Origins: origins,
 		// The calls drawn in the terminal client, from the record alone.
 		Renderers: func(string) toolview.Renderers { return toolrender.Checks() },
+	}
+	if o.Offered || o.Local != nil {
+		x.Instructions = Instructions
 	}
 	if o.Local != nil {
 		x.Tools = func(te extension.ToolEnv) []agenttool.Tool { return o.Local.tools(te) }

@@ -168,3 +168,20 @@ func TestARunOfADerivedCheckInPlaceAsks(t *testing.T) {
 		})
 	}
 }
+
+// The paragraph about checks is short, and is in the prompt only where a check set is
+// known to be offered.
+func TestTheInstructionsAboutChecks(t *testing.T) {
+	if n := len(strings.Fields(Instructions)); n >= 60 {
+		t.Errorf("the instructions are %d words", n)
+	}
+	for _, tc := range []struct {
+		name string
+		o    Options
+		want bool
+	}{{"nothing known", Options{}, false}, {"offered", Options{Offered: true}, true}, {"local", Options{Local: &Local{}}, true}} {
+		if got := New(tc.o).Instructions != ""; got != tc.want {
+			t.Errorf("%s: instructions %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

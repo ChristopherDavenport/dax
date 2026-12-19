@@ -230,3 +230,17 @@ func TestAStatusWithAFailedStartIsDrawnAsItsFirstLineAndACount(t *testing.T) {
 		t.Errorf("expanded %q", got)
 	}
 }
+
+// A check whose reader read its output is drawn as the counts and the first failing
+// tests: go-test failed: 2 failed, 14 passed: TestA, TestB.
+func TestACheckWithTestsIsDrawnAsCountsAndNames(t *testing.T) {
+	r := Checks()["check"]
+	failed := view.Call{Name: "check", Args: `{"name":"go-test"}`, State: view.CallEnded, Output: `{"check":"go-test","run":1,"state":"failed","definitive":false,"tests":{"passed":14,"failed":2,"skipped":0,"failures":[{"package":"m","test":"TestA"},{"package":"m","test":"TestB"}]}}`}
+	if got, want := drawn(r.Body(failed, false)), []string{"go-test failed: 2 failed, 14 passed: TestA, TestB, not definitive"}; !slices.Equal(got, want) {
+		t.Errorf("failed: %q, want %q", got, want)
+	}
+	passed := view.Call{Name: "check", Args: `{"name":"go-test"}`, State: view.CallEnded, Output: `{"check":"go-test","run":2,"state":"passed","definitive":true,"tests":{"passed":16,"failed":0,"skipped":1}}`}
+	if got, want := drawn(r.Body(passed, false)), []string{"go-test passed: 16 passed, 1 skipped"}; !slices.Equal(got, want) {
+		t.Errorf("passed: %q, want %q", got, want)
+	}
+}

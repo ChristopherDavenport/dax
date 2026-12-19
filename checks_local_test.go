@@ -18,6 +18,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses/echo"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
+	"github.com/ChristopherDavenport/dax/ext/boxcheck"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
 
@@ -32,8 +33,9 @@ type flow struct {
 	mu    sync.Mutex
 	outs  []string
 	texts []string
-	// tools are the names the first request offered.
-	tools []string
+	// tools are the names the first request offered, and instructions its instructions.
+	tools        []string
+	instructions string
 }
 
 type flowStep struct {
@@ -46,6 +48,9 @@ func (m *flow) CreateStream(_ context.Context, req openresponses.Request, sink o
 	calls := 0
 	var outs, texts []string
 	m.mu.Lock()
+	if m.instructions == "" {
+		m.instructions = req.Instructions
+	}
 	if m.tools == nil {
 		for _, tl := range req.Tools {
 			if f, ok := tl.(*openresponses.FunctionTool); ok {
@@ -315,6 +320,12 @@ func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
 			has := slices.Contains(tools, "check") && slices.Contains(tools, "check_status") && slices.Contains(tools, "check_output")
 			if has != tc.on {
 				t.Fatalf("the check tools offered: %v, want %v (%v)", has, tc.on, tools)
+			}
+			model.mu.Lock()
+			told := strings.Contains(model.instructions, boxcheck.Instructions)
+			model.mu.Unlock()
+			if told != tc.on {
+				t.Errorf("the paragraph about checks is in the prompt: %v, want %v", told, tc.on)
 			}
 			if !tc.on {
 				return

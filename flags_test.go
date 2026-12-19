@@ -124,6 +124,7 @@ func TestFlagsLandWhenGiven(t *testing.T) {
 		{[]string{"--executor-pass-env", ""}, config.Flags{ExecutorPassEnv: []string{}}},
 		{[]string{"--language-servers", "go, rust"}, config.Flags{LanguageServers: []string{"go", "rust"}}},
 		{[]string{"--language-servers=all"}, config.Flags{LanguageServers: []string{"all"}}},
+		{[]string{"--ecosystem-checks", "go, rust"}, config.Flags{EcosystemChecks: []string{"go", "rust"}}},
 		{[]string{"--checks", "/c/checks.json"}, config.Flags{ChecksFile: str("/c/checks.json")}},
 		{[]string{"--language-servers-max", "3"}, config.Flags{LanguageServersMax: ptrTo(3)}},
 		{[]string{"--language-servers", ""}, config.Flags{LanguageServers: []string{}}},
