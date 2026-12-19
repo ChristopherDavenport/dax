@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 
+	ecochecks "github.com/ChristopherDavenport/agentecosystem/checks"
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/workspace-mcp/box"
 	"github.com/ChristopherDavenport/workspace-mcp/language"
@@ -61,6 +62,18 @@ func LanguageServers(r boxconfig.Resolved) ([]string, error) {
 		return nil, fmt.Errorf("box: profile %q: language_servers: %w", r.Profile, err)
 	}
 	return names, nil
+}
+
+// EcosystemChecks are the ecosystems whose checks the box derives, as the library takes
+// them ("all" stands for every shipped one): the profile's, else the host's, else all.
+// A name no checks are shipped for is refused, naming the profile.
+func EcosystemChecks(r boxconfig.Resolved) ([]string, error) {
+	for _, n := range r.EcosystemChecks {
+		if _, ok := ecochecks.Shipped()[n]; !ok && n != "all" {
+			return nil, fmt.Errorf("box: profile %q: ecosystem_checks: no checks are shipped for %q", r.Profile, n)
+		}
+	}
+	return r.EcosystemChecks, nil
 }
 
 // checkError tells the person the full text of a maker error that a check's

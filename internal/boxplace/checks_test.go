@@ -387,3 +387,25 @@ func TestABoxWithLanguageServersMakesItsPlace(t *testing.T) {
 		})
 	}
 }
+
+// The box derives checks from the project with no config, a name with no shipped checks
+// is refused naming the profile, and a configured check replaces a derived one of its
+// name through the box's own options.
+func TestEcosystemChecksReachTheBox(t *testing.T) {
+	r, _ := boxconfig.HostConfig{}.Resolve(boxconfig.Request{})
+	if names, err := EcosystemChecks(r); err != nil || len(names) != 1 || names[0] != "all" {
+		t.Errorf("default %v, %v", names, err)
+	}
+	got := serverOptions(fakeServerMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, Options{}, ServerSettings{Name: "dax"})
+	if len(got.EcosystemChecks.Enabled) != 1 || got.EcosystemChecks.Enabled[0] != "all" {
+		t.Errorf("options %+v", got.EcosystemChecks)
+	}
+	off := serverOptions(fakeServerMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, Options{Host: boxconfig.HostConfig{EcosystemChecks: boxconfig.NewEcosystemChecks("off")}}, ServerSettings{Name: "dax"})
+	if len(off.EcosystemChecks.Enabled) != 0 {
+		t.Errorf("off: %+v", off.EcosystemChecks)
+	}
+	bad, _ := boxconfig.HostConfig{EcosystemChecks: boxconfig.NewEcosystemChecks("cobol")}.Resolve(boxconfig.Request{})
+	if _, err := EcosystemChecks(bad); err == nil || !strings.Contains(err.Error(), "cobol") {
+		t.Errorf("an unshipped ecosystem: %v", err)
+	}
+}

@@ -116,6 +116,11 @@ type HostConfig struct {
 	LanguageServers []string `json:"language_servers,omitempty"`
 	// LanguageServersMax is the most that run at once; 0 is the library's.
 	LanguageServersMax int `json:"language_servers_max,omitempty"`
+	// EcosystemChecks says which ecosystems' checks the box derives from the place's
+	// projects with no config: "all" (the default), "off", or a list of ecosystems. A
+	// profile's own replaces the host's when it gives one. A check in checks of the
+	// same name replaces a derived one.
+	EcosystemChecks EcosystemChecks `json:"ecosystem_checks,omitzero"`
 	// PeersMax is how many places of their own (place: clone) a session's
 	// created peers hold at once; 0 is the library's default, 4. A profile's own
 	// replaces the host's when it gives one.
@@ -262,6 +267,8 @@ type Profile struct {
 	LanguageServersMax int      `json:"language_servers_max,omitempty"`
 	// PeersMax replaces the host's when it is not 0.
 	PeersMax int `json:"peers_max,omitempty"`
+	// EcosystemChecks replaces the host's when it is given.
+	EcosystemChecks EcosystemChecks `json:"ecosystem_checks,omitzero"`
 }
 
 // Request is what a session asks of the box host config: a profile,
@@ -317,6 +324,9 @@ type Resolved struct {
 	// PeersMax is how many places of their own the session's peers hold at once;
 	// 0 is the library's default.
 	PeersMax int
+	// EcosystemChecks are the ecosystems whose checks are derived: "all" for every
+	// shipped one, none for off.
+	EcosystemChecks []string
 }
 
 // LoadHostConfig reads the box host config at path. A file that is not
@@ -533,6 +543,9 @@ func (h HostConfig) Check() error {
 	if err := checkPeersMax("", h.PeersMax); err != nil {
 		return err
 	}
+	if err := h.EcosystemChecks.checkShape(""); err != nil {
+		return err
+	}
 	if err := h.checkCheckSettings(); err != nil {
 		return err
 	}
@@ -570,6 +583,9 @@ func (h HostConfig) checkProfile(name string, p Profile) error {
 		return err
 	}
 	if err := checkPeersMax(field+".", p.PeersMax); err != nil {
+		return err
+	}
+	if err := p.EcosystemChecks.checkShape(field + "."); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
@@ -807,6 +823,10 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	out := Resolved{Profile: name, Workspace: s, Checks: h.mergeChecks(p), LanguageServers: slices.Clone(h.LanguageServers), LanguageServersMax: h.LanguageServersMax}
 	if p.LanguageServers != nil {
 		out.LanguageServers, out.LanguageServersMax = slices.Clone(p.LanguageServers), p.LanguageServersMax
+	}
+	out.EcosystemChecks = h.EcosystemChecks.Enabled()
+	if p.EcosystemChecks.Given() {
+		out.EcosystemChecks = p.EcosystemChecks.Enabled()
 	}
 	out.PeersMax = h.PeersMax
 	if p.PeersMax != 0 {
