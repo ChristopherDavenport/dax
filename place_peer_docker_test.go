@@ -19,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ChristopherDavenport/dax/agent"
 )
 
 func TestBoxPeerCloneDocker(t *testing.T) {
@@ -149,5 +151,125 @@ func TestBoxPeerCloneDocker(t *testing.T) {
 	}
 	if after := dockerHeld(output); !slices.Equal(after, before) {
 		t.Errorf("docker holds %q after the return, %q before the session", after, before)
+	}
+}
+
+// A clone peer across two processes: the first session makes the peer, which writes and
+// commits a file and stops without returning; the session ends with the box's place
+// persistent, so the peer's place is left resting and its redeem secret is on the record
+// (box.lifetime persistent in the config and a session store: boxPeers.Keep). The second
+// process resumes the session, sends the peer a message, which reopens its place, where it
+// reads its file back; the session brings the work and reads it from the refs.
+//
+//	DAX_BOX_IMAGE=<image with sh and git> DAX_BOX_RUNTIME=runc go test -tags docker -run TestBoxPeerCloneResumeDocker -v .
+func TestBoxPeerCloneResumeDocker(t *testing.T) {
+	image, runtime := liveSetting(t, "DAX_BOX_IMAGE"), liveSetting(t, "DAX_BOX_RUNTIME")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	output := func(name string, args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, home := filepath.Join(root, "project"), filepath.Join(root, "home")
+	config := filepath.Join(home, ".config", "dax")
+	for _, d := range []string{project, config} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host, err := json.Marshal(map[string]any{
+		"runtime":   runtime,
+		"units":     map[string]any{"workspace": map[string]any{"kind": "workspace", "image": image}},
+		"profiles":  map[string]any{"default": map[string]any{"workspace": "workspace"}},
+		"peers_max": 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(config, "box-host.json"), string(host))
+	// The place persists across the two processes; the sessions store is dax's, private to
+	// the user, so the redeem secret may go on the record.
+	write(t, filepath.Join(config, "config.json"), `{"box":{"lifetime":"persistent"}}`)
+	git := []string{"-C", project, "-c", "user.name=dax", "-c", "user.email=dax@example.com"}
+	write(t, filepath.Join(project, "README"), "the project\n")
+	output("git", append(git, "init", "--quiet")...)
+	output("git", append(git, "add", ".")...)
+	output("git", append(git, "commit", "--quiet", "-m", "init")...)
+
+	bin := buildDax(ctx, t, root)
+	sessions := filepath.Join(root, "sessions")
+	// The persistent place outlives both processes: end it however the test ends.
+	t.Cleanup(func() {
+		cmd := exec.Command(bin, "--sessions", sessions, "box", "down", "--abandon")
+		cmd.Dir = project
+		cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Logf("dax box down --abandon: %v\n%s", err, out)
+		}
+	})
+	answers := strings.Repeat("y\n", 40)
+
+	// Run 1: the peer writes and commits, and nothing is brought.
+	peer1 := &messageModel{perMessage: [][][2]string{{
+		{"write", `{"path":"peer.txt","content":"from the peer\n"}`},
+		{"bash", `{"command":"` + commitPeer + `"}`},
+	}}}
+	parent1 := &messageModel{perMessage: [][][2]string{{
+		{"peer_create", `{"name":"worker","description":"writes peer.txt","place":"clone"}`},
+		{"peer_send", `{"peer":"worker","input":"write peer.txt and commit it"}`},
+	}}}
+	runAnswering(ctx, t, bin, project, home, &duo{parent: parent1, peer: peer1}, answers, "--sessions", sessions, "--subagent-model", "m", "--box")
+	if outs := parent1.outputs(); len(outs) != 2 || !strings.Contains(outs[1], "place p1 (working)") {
+		t.Fatalf("the first run's outputs: %q", outs)
+	}
+	listed, err := agent.List(ctx, sessions, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for _, l := range listed {
+		if l.Header.ParentSession == "" {
+			id = l.Header.ID
+			break
+		}
+	}
+	if id == "" {
+		t.Fatalf("no session was recorded under %s", sessions)
+	}
+
+	// Run 2: resumed, the peer is back in its place.
+	peer2 := &messageModel{perMessage: [][][2]string{nil, {{"bash", `{"command":"cat peer.txt"}`}}}}
+	parent2 := &messageModel{perMessage: [][][2]string{nil, {
+		{"peer_send", `{"peer":"worker","input":"read peer.txt back"}`},
+		{"bring", `{"handle":"p1"}`},
+		{"bash", `{"command":"ref=$(git for-each-ref --format='%(refname)' refs/remotes/derived | head -1); echo REF=$ref; git show $ref:peer.txt"}`},
+	}}}
+	runAnswering(ctx, t, bin, project, home, &duo{parent: parent2, peer: peer2}, answers, "--sessions", sessions, "--subagent-model", "m", "--box", "--resume", id)
+	outs := parent2.outputs()
+	if len(outs) != 3 {
+		t.Fatalf("the resumed run's outputs %q, want three", outs)
+	}
+	for i, want := range map[int]string{
+		0: "place p1 (working)",
+		1: "refs/remotes/derived/p1/",
+		2: "from the peer",
+	} {
+		if !strings.Contains(outs[i], want) {
+			t.Errorf("output %d = %q, want %q", i, outs[i], want)
+		}
+	}
+	if sent := peer2.sent(); len(sent) == 0 || !strings.Contains(sent[0], "You are back in your place, p1") {
+		t.Errorf("the peer was told %q, want it back in its place", sent)
+	}
+	if got := peer2.outputs(); len(got) == 0 || !strings.Contains(got[len(got)-1], "from the peer") {
+		t.Errorf("the peer read back %q, want its file", got)
 	}
 }
