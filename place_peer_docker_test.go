@@ -206,9 +206,11 @@ func TestBoxPeerCloneResumeDocker(t *testing.T) {
 
 	bin := buildDax(ctx, t, root)
 	sessions := filepath.Join(root, "sessions")
-	// The persistent place outlives both processes: end it however the test ends.
+	// The persistent place outlives both processes: end it however the test ends. dax box
+	// down takes no session store: it finds the place by this directory, in the box's
+	// state under the test's home.
 	t.Cleanup(func() {
-		cmd := exec.Command(bin, "--sessions", sessions, "box", "down", "--abandon")
+		cmd := exec.Command(bin, "box", "down", "--abandon")
 		cmd.Dir = project
 		cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
 		if out, err := cmd.CombinedOutput(); err != nil {
