@@ -1,0 +1,234 @@
+package boxplace
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ChristopherDavenport/agenttool"
+	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
+)
+
+// checkMaker is placeMaker that can run plans and name trees, as the place
+// maker can: a run passes, and names the tree the place has now; a return
+// carries the tree the place has then.
+type checkMaker struct {
+	*placeMaker
+	out string
+
+	mu   sync.Mutex
+	tree string
+	ran  []agentworkspace.Plan
+}
+
+func (c *checkMaker) setTree(t string) {
+	c.mu.Lock()
+	c.tree = t
+	c.mu.Unlock()
+}
+
+func (c *checkMaker) Run(_ context.Context, _ string, plan agentworkspace.Plan) (agentworkspace.RunResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ran = append(c.ran, plan)
+	file := filepath.Join(c.out, "run-0.out")
+	if err := os.WriteFile(file, []byte("ok\n"), 0o600); err != nil {
+		return agentworkspace.RunResult{}, err
+	}
+	return agentworkspace.RunResult{
+		Run:   agentworkspace.StepResult{Ran: true, Commands: []agentworkspace.CommandResult{{Output: file, Ran: true, Bytes: 3}}},
+		Trees: []agentworkspace.RepoTree{{Path: ".", Tree: c.tree}},
+		Dir:   c.out,
+	}, nil
+}
+
+func (c *checkMaker) Tree(context.Context, string) ([]agentworkspace.RepoTree, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return []agentworkspace.RepoTree{{Path: ".", Tree: c.tree}}, nil
+}
+
+func (c *checkMaker) KeptRuns() int { return 8 }
+
+func (c *checkMaker) Return(_ context.Context, _ string) (agentworkspace.Returned, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: ".", Branch: "dax/x", Head: "abcdef0123456789", Commits: 1, Tree: c.tree}}}, nil
+}
+
+func goTestCheck() boxconfig.Check {
+	return boxconfig.Check{
+		Description:  "the project's tests",
+		Plan:         boxconfig.Plan{Run: []boxconfig.PlanCommand{{Argv: []string{"go", "test", "./..."}, Dir: "sub", Env: map[string]string{"CGO_ENABLED": "0"}}}, Restore: []string{"**/*_test.go"}, TimeoutSeconds: 60},
+		RefuseWrites: true,
+	}
+}
+
+// The checks of a resolved box are the box server's, field for field.
+func TestBoxChecksAreTheConfigsPlans(t *testing.T) {
+	c := goTestCheck()
+	c.Plan.Baseline = &boxconfig.Baseline{Build: []boxconfig.PlanCommand{{Argv: []string{"go", "mod", "download"}}}}
+	c.Plan.Build = []boxconfig.PlanCommand{{Argv: []string{"go", "build", "./..."}}}
+	c.Plan.Remove = []string{"**/vendor/**"}
+	got := boxChecks(map[string]boxconfig.Check{"test": c})["test"]
+	if got.Description != c.Description || !got.RefuseWrites {
+		t.Errorf("check %+v", got)
+	}
+	p := got.Plan
+	if p.Run[0].Argv[2] != "./..." || p.Run[0].Dir != "sub" || p.Run[0].Env["CGO_ENABLED"] != "0" || p.Build[0].Argv[1] != "build" ||
+		p.Baseline == nil || p.Baseline.Build[0].Argv[2] != "download" || p.Restore[0] != "**/*_test.go" || p.Remove[0] != "**/vendor/**" || p.TimeoutSeconds != 60 {
+		t.Errorf("plan %+v", p)
+	}
+	if boxChecks(nil) != nil {
+		t.Error("no checks is nil")
+	}
+	// What this package converts passes the library's own checks.
+	if err := box.CheckChecks(boxChecks(map[string]boxconfig.Check{"test": c})); err != nil {
+		t.Errorf("the library refuses a check the config accepts: %v", err)
+	}
+}
+
+// A check of the host config reaches the model through the box server: the
+// tool descriptions and the place statement name it and its description, a
+// run is the maker's, and a return says whether the tree it carried is the tree
+// the check ran on, in words Summary shows the person.
+func TestChecksReachTheModelAndTheReturnSaysTheirState(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		changed bool
+		want    string
+	}{
+		{"the tree is the run's", false, "check test: passed (run 1) on the tree returned"},
+		{"the work changed after the run", true, "check test: passed (run 1), but the tree returned is not the tree it ran on: the work changed after it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			cm := &checkMaker{placeMaker: newPlaceMaker(t), out: t.TempDir(), tree: "tree-1"}
+			o := Options{Mode: agentworkspace.ModeClone, Host: boxconfig.HostConfig{Checks: map[string]boxconfig.Check{"test": goTestCheck()}, CheckClipBytes: 1024}}
+			var said []string
+			o.Say = func(s string) { said = append(said, s) }
+			bo := serverOptions(cm, agentworkspace.MakeRequest{Location: cm.dir}, o,
+				ServerSettings{Name: "dax", Version: "test", Sets: []toolset.Builder{toolset.Standard()}})
+			bo.Dial = cm.dial
+			if len(bo.Checks) != 1 || bo.ClipBytes != 1024 || bo.OnError == nil {
+				t.Fatalf("options: %d checks, clip %d, OnError %v", len(bo.Checks), bo.ClipBytes, bo.OnError != nil)
+			}
+			srv, err := box.NewServer(bo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer srv.Close()
+			st, ct := sdk.NewInMemoryTransports()
+			if _, err := srv.Connect(ctx, st); err != nil {
+				t.Fatal(err)
+			}
+			r, err := connect.Connect(ctx, ct, connect.ConnectOptions{Name: "harness", Version: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			l := NewLifecycle(r)
+			if _, _, err := l.Make(ctx, agentworkspace.ModeClone, false); err != nil {
+				t.Fatalf("Make: %v", err)
+			}
+
+			// The place statement names the check and its description.
+			place, err := r.Place(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var notes []string
+			for _, n := range place.Notes {
+				notes = append(notes, n.Text)
+			}
+			if all := strings.Join(notes, "\n"); !strings.Contains(all, "check test: the project's tests") {
+				t.Errorf("the place statement's notes %q do not name the check and its description", notes)
+			}
+			// The tools are the check set's, and their descriptions list the checks.
+			sets := map[string]bool{}
+			for _, s := range r.Sets() {
+				sets[s.ID] = true
+			}
+			if !sets["workspace-mcp/check"] {
+				t.Fatalf("the offering does not serve the check set: %v", sets)
+			}
+			list, err := r.Tools(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := json.Marshal(list)
+			for _, want := range []string{`\"check_status\"`, `- test: the project's tests`} {
+				if !strings.Contains(string(raw), strings.ReplaceAll(want, `\"`, `"`)) && !strings.Contains(string(raw), want) {
+					t.Errorf("the tool list does not hold %q", want)
+				}
+			}
+
+			// A run is the maker's, from the config's plan.
+			res, err := r.Call(agenttool.ContextWithTasks(ctx, nil), connect.Call{Tool: "check", Call: agenttool.Call{ID: "c1", Args: json.RawMessage(`{"name":"test"}`)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text := res.Output.String(); !strings.Contains(text, "passed") {
+				t.Errorf("check result %q", text)
+			}
+			cm.mu.Lock()
+			ran := len(cm.ran)
+			cm.mu.Unlock()
+			if ran != 1 {
+				t.Fatalf("the maker ran %d plans", ran)
+			}
+			if tc.changed {
+				cm.setTree("tree-2")
+			}
+			ret, err := l.Return(ctx)
+			if err != nil {
+				t.Fatalf("Return: %v", err)
+			}
+			if sum := Summary(ret); !strings.Contains(sum, tc.want) {
+				t.Errorf("the summary %q does not say %q", sum, tc.want)
+			}
+		})
+	}
+}
+
+// What a return says of a check that was never run, one that failed and one
+// whose tree it cannot compare, and of heads no check covers.
+func TestCheckLines(t *testing.T) {
+	cs := []returnedCheck{
+		{Check: "lint", State: "none", TreeIsRun: "unknown"},
+		{Check: "test", State: "failed", LastRun: 2, TreeIsRun: "true"},
+		{Check: "vet", State: "passed", LastRun: 3, TreeIsRun: "unknown", Note: "carried, not covered by the check", Unnamed: []struct {
+			Path string   `json:"path"`
+			Refs []string `json:"refs"`
+		}{{Path: "sub\x1b[2J", Refs: []string{"refs/x"}}}},
+	}
+	got := strings.Join(checkLines(cs), "\n")
+	for _, want := range []string{
+		"check lint: not run, so the returned work is not verified by it",
+		"check test: failed (run 2) on the tree returned",
+		"check vet: passed (run 3); whether the tree returned is the tree it ran on is not known",
+		"carried but not covered by any check: sub [2J",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lines %q lack %q", got, want)
+		}
+	}
+	if strings.ContainsRune(got, 0x1b) {
+		t.Errorf("a control character reached the lines: %q", got)
+	}
+	if checkLines(nil) != nil {
+		t.Error("no checks, no lines")
+	}
+}

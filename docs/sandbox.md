@@ -218,7 +218,8 @@ profile, `default`, of that unit alone. A file says more:
 | `images` | glob patterns every image, and every build's base, must match; none means any |
 | `default_profile` | the profile a session that names none gets; needed when there are several and none is `default` |
 | `units` | the tool groups, each an envelope (see [Units](#units)) |
-| `profiles` | what a session asks for: `workspace`, the one unit dax's own tools run in, and `mcp`, the MCP units beside it |
+| `profiles` | what a session asks for: `workspace`, the one unit dax's own tools run in, `mcp`, the MCP units beside it, and `checks` |
+| `checks`, `check_kept_runs`, `check_clip_bytes` | the named checks every profile has, which a profile's own of the same name replace, and their bounds; see the README's "Checks in a box" |
 | `checkouts` | withdrawn and refused: dax ran git in a directory a box writes; remove it |
 
 A field it does not know, a value docker would misread, a unit past the

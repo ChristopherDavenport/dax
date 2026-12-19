@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ChristopherDavenport/agenttool"
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
@@ -91,8 +94,25 @@ func (l *Lifecycle) end(ctx context.Context, tool string) (agentworkspace.Return
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ReturnTimeout)
 	defer cancel()
 	var out agentworkspace.Returned
-	err := l.call(ctx, tool, struct{}{}, &out, &out)
-	return out, err
+	var raw json.RawMessage
+	if err := l.call(ctx, tool, struct{}{}, &raw, &out); err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return out, fmt.Errorf("boxplace: %s answered what is not its result: %w", tool, err)
+	}
+	if tool == toolReturn {
+		// The box's return says, for each configured check, whether the tree it
+		// carried is the tree the check last ran on. Summary shows a return's
+		// notes, so the words are not dropped.
+		var ans struct {
+			Checks []returnedCheck `json:"checks"`
+		}
+		if json.Unmarshal(raw, &ans) == nil {
+			out.Notes = append(out.Notes, checkLines(ans.Checks)...)
+		}
+	}
+	return out, nil
 }
 
 // call runs tool with args inline: ctx carries no task store, so the box runs
@@ -156,3 +176,73 @@ type modeError struct{ err error }
 
 func (e modeError) Error() string   { return e.err.Error() }
 func (e modeError) Unwrap() []error { return []error{agentworkspace.ErrModeUnsupported, e.err} }
+
+// returnedCheck is one check's part of the box's return result
+// (workspace-mcp's box, the "checks" member): the check's last run and whether
+// the tree the return carried is the tree that run was of.
+type returnedCheck struct {
+	Check     string `json:"check"`
+	LastRun   int    `json:"last_run"`
+	State     string `json:"state"`
+	TreeIsRun string `json:"returned_tree_is_run"`
+	Unnamed   []struct {
+		Path string   `json:"path"`
+		Refs []string `json:"refs"`
+	} `json:"unnamed"`
+	Note string `json:"unnamed_note"`
+}
+
+// checkLines are the lines a return says of its checks, one for each, and one
+// for the heads it carried that no check covers. The words are the box's, made
+// one short line each.
+func checkLines(cs []returnedCheck) []string {
+	var lines []string
+	unnamed := map[string]bool{}
+	for _, c := range cs {
+		var line string
+		switch c.State {
+		case "none":
+			line = fmt.Sprintf("check %s: not run, so the returned work is not verified by it", shortLine(c.Check))
+		default:
+			line = fmt.Sprintf("check %s: %s (run %d)", shortLine(c.Check), shortLine(c.State), c.LastRun)
+			switch c.TreeIsRun {
+			case "true":
+				line += " on the tree returned"
+			case "false":
+				line += ", but the tree returned is not the tree it ran on: the work changed after it"
+			default:
+				line += "; whether the tree returned is the tree it ran on is not known"
+			}
+		}
+		lines = append(lines, line)
+		if c.Note != "" {
+			for _, u := range c.Unnamed {
+				unnamed[shortLine(u.Path)] = true
+			}
+		}
+	}
+	if len(unnamed) > 0 {
+		var paths []string
+		for p := range unnamed {
+			paths = append(paths, p)
+		}
+		slices.Sort(paths)
+		lines = append(lines, "carried but not covered by any check: "+strings.Join(paths, ", "))
+	}
+	return lines
+}
+
+// shortLine is s with each control character made a space, cut to 120 bytes:
+// it is the box's text, shown on a person's terminal.
+func shortLine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	if len(s) > 120 {
+		s = strings.ToValidUTF8(s[:120], "") + "..."
+	}
+	return s
+}

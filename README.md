@@ -1045,6 +1045,7 @@ servers](#trusting-offered-servers)).
 | `ls` | one directory, sorted, directories with `/`, files with their size |
 | `bash` | a command in the working directory with a timeout; runs one at a time, its output reported as progress while it runs. A command that exits while a job it started still holds its output ends the call with the command's own exit status and a note that the job runs on; a workspace with no bash says so as the call's output, on this machine and over a served workspace alike |
 | `language_server`, `definition`, `references`, `hover`, `symbols`, `rename`, `diagnostics` | language servers as tools, off unless `language_servers` or `--language-servers` turns them on; see [Language servers](#language-servers) |
+| `check`, `check_status`, `check_output` | a box's named checks, from the box host config; see [Checks in a box](#checks-in-a-box). Allowed unasked |
 | `fetch` | a box place's fetch of an ecosystem's dependencies through the place maker (the box's own tool); asked of you each time unless you allow it |
 | `read_output` | the whole of a result that was cut to `bash_max_output` or `mcp_max_output`, by the output id (`out_…`) it names: numbered lines from an offset, or the lines matching a pattern. It reads only an output this session kept, never a blob by its hash or another session's, where the session runs |
 | `background` | a long-lived command (a dev server, a watcher) started in the background (`start`), listed (`list`), its new output read (`output`, the last 16 KiB of what came since the last read) and stopped (`stop`); at most 8 running, each ended with the session. A start is decided as `bash`'s call of its line (the same rules, the same stamp), so `git status` starts unasked and `npm run dev` asks; `list`, `output` and `stop` of the session's own processes run. In a workspace that cannot start a process, run the command with `bash` |
@@ -1406,6 +1407,67 @@ Standard output carries MCP and nothing else. While it serves,
 `os.Stdout` is standard error, so a stray print from a tool cannot
 corrupt the stream; commands get no standard input and their output is
 captured. Logs and errors go to standard error.
+
+## Checks in a box
+
+A box session can have **checks**: named plans you write in the box host
+config, which the model runs by name to know whether its work passes.
+`check` runs one, `check_status` says whether the tree the box has now is the
+tree a check last ran on, and `check_output` reads the rest of a command's
+output. The model gives a name and never a plan: what runs, and which files
+are laid back from your tree first (your test files, say), is fixed by your
+config, a file outside the project that no repository can write.
+
+```json
+{
+  "check_kept_runs": 8,
+  "check_clip_bytes": 4096,
+  "checks": {
+    "vet": { "description": "go vet over the tree", "plan": { "run": [{ "argv": ["go", "vet", "./..."] }] } }
+  },
+  "profiles": {
+    "default": {
+      "workspace": "workspace",
+      "checks": {
+        "test": {
+          "description": "go test over the tree, with the test files as you have them",
+          "refuse_writes": true,
+          "plan": {
+            "build": [{ "argv": ["go", "test", "-c", "-o", "{out}/t.test", "."] }],
+            "run": [{ "argv": ["{out}/t.test", "-test.v"] }],
+            "restore": ["**/*_test.go"],
+            "timeout_seconds": 600
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+| field | |
+|---|---|
+| `checks` (host, and in a profile) | the checks by name (lower-case letters, digits, `-` and `_`, at most 32 bytes, at most 16 in a scope). A profile's check of the host's name replaces it |
+| `check.description` | one line the model and the place statement are told |
+| `check.plan` | `build` (commands run in order in one container, stopped at the first that fails), `run` (at least one command, each in a container of its own), `restore` and `remove` (path patterns laid from your tree or taken out), `baseline`, `timeout_seconds` and `max_output_bytes`. A command is an `argv` list, never a shell line, with an optional `dir` inside the project and `env`; `{out}` is a directory of the run's own |
+| `check.refuse_writes` | with `restore`, the box refuses the model's `write` and `edit` of the paths the plan restores, for the files you have |
+| `check_kept_runs` | how many runs' output the box keeps, which `check_output` reads (default 8) |
+| `check_clip_bytes` | how much of the end of a command's output a result carries (default 4096) |
+
+A check runs over a throwaway place derived from the session's tree, so
+nothing it does reaches the session's files, and its result says which tree
+it is of. The extension that offers the tools, dax-check, allows all three
+without asking: the plans are yours, they run in that copy, and the model
+supplies no more than a name from your list. An ask or deny rule of your own
+for `check` still holds.
+
+When the session's place is returned, dax says for each check whether it
+passed or failed, and whether the tree that came back is the tree it ran on:
+`check test: passed (run 2) on the tree returned`, or, when the work changed
+after the run, `check test: passed (run 2), but the tree returned is not the
+tree it ran on: the work changed after it`. A check never run says so. A
+box's checks need a docker place maker that can run plans; a box started
+without any check offers no check tools.
 
 ## A directory over ssh: `--workspace ssh://`
 

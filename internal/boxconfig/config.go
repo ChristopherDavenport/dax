@@ -99,6 +99,16 @@ type HostConfig struct {
 	// directory a box writes. The field stays so a config naming it is
 	// refused, saying why, when it loads.
 	Checkouts json.RawMessage `json:"checkouts,omitempty"`
+	// Checks are the named checks every profile has, which a profile's own
+	// checks of the same name replace: plans the model runs by name over a
+	// throwaway place derived from the session's tree (see Check).
+	Checks map[string]Check `json:"checks,omitempty"`
+	// CheckKeptRuns is how many runs' output the place maker keeps for each
+	// place, which check_output reads; 0 is the maker's default.
+	CheckKeptRuns int `json:"check_kept_runs,omitempty"`
+	// CheckClipBytes is how much of the end of a command's output a check's
+	// result carries; 0 is the library's default.
+	CheckClipBytes int `json:"check_clip_bytes,omitempty"`
 
 	// path is the file LoadHostConfig was given, "" for the built-in one, and
 	// through the paths it went through to read it (CheckOutside).
@@ -231,6 +241,9 @@ func (b Build) Dockerfile() string {
 type Profile struct {
 	Workspace string   `json:"workspace"`
 	MCP       []string `json:"mcp,omitempty"`
+	// Checks are this profile's checks, beside the host's: one of the same
+	// name replaces the host's.
+	Checks map[string]Check `json:"checks,omitempty"`
 }
 
 // Request is what a session asks of the box host config: a profile,
@@ -277,6 +290,8 @@ type Resolved struct {
 	Profile   string
 	Workspace Settings
 	Units     []Settings
+	// Checks are the profile's checks over the host's, by name.
+	Checks map[string]Check
 }
 
 // LoadHostConfig reads the box host config at path. A file that is not
@@ -487,6 +502,9 @@ func (h HostConfig) Check() error {
 			return err
 		}
 	}
+	if err := h.checkCheckSettings(); err != nil {
+		return err
+	}
 	if len(h.Checkouts) > 0 {
 		return errors.New("checkouts is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; remove it: a box works on clones of the project dax starts in")
 	}
@@ -513,6 +531,9 @@ func (h HostConfig) checkProfile(name string, p Profile) error {
 		return fmt.Errorf("%s.workspace %q: no such unit", field, p.Workspace)
 	case w.kind() != KindWorkspace:
 		return fmt.Errorf("%s.workspace %q: a unit of kind %s, not workspace", field, p.Workspace, w.kind())
+	}
+	if err := checkChecks(field+".checks", p.Checks); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, m := range p.MCP {
@@ -746,7 +767,7 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 		return Resolved{}, err
 	}
 	s.Rules = rules
-	out := Resolved{Profile: name, Workspace: s}
+	out := Resolved{Profile: name, Workspace: s, Checks: h.mergeChecks(p)}
 	want := p.MCP
 	if len(r.MCP) > 0 {
 		for _, m := range r.MCP {

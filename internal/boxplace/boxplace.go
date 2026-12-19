@@ -138,6 +138,8 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 		Offering:   o.Dax,
 		Docker:     o.Docker,
 		StateDir:   o.StateDir,
+		// How many runs' output a place keeps, which check_output reads.
+		MaxKeptRuns: o.Host.CheckKeptRuns,
 	}
 	return opts, req, nil
 }

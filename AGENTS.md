@@ -27,7 +27,7 @@ before changing the shape.
   `WithExtension`, `WithoutExtension`), `agent`, `extension`, `policy`,
   `tool`, `toolrender`, and `ext/coding`, `ext/agents`, `ext/skills`,
   `ext/memory`, `ext/a2a`, `ext/hooks`, `ext/plan`, `ext/toolsearch`,
-  `ext/tasks`, `ext/language`. Where the tools act is agentworkspace's
+  `ext/tasks`, `ext/language`, `ext/boxcheck`. Where the tools act is agentworkspace's
   `Workspace`, which the public API names directly (imported as
   `workspace`); dax keeps no copy or alias of it. Everything else is in `internal/`. Before v1.0.0 the public API may change in a minor
   version; a change to it gets a `Changed:` line in the changelog. Keep
@@ -74,6 +74,7 @@ package's shape.
 - `ext/a2a` (dax-a2a): peers: the tool set over the user's configured
   A2A peers and those the main agent creates in process.
 - `ext/boxfetch` (dax-box): claims a box's `fetch` (set workspace-mcp/fetch), asked of the person by default.
+- `ext/boxcheck` (dax-check): claims a box's checks (set workspace-mcp/check: `check`, `check_status`, `check_output`), allowed unasked.
 - `ext/language` (dax-language): language servers as tools (workspace-mcp's `language` set), off unless `language_servers` turns them on; its rules allow every call but a server's start, which asks.
 - `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
   over the agent's open tasks (agenttool RFC 0002).
@@ -94,7 +95,7 @@ package's shape.
   client (`agent/executor.go`, `agent.Executor`). dax's tool sets for
   them are `agent/toolsets.go`.
 - `internal/boxconfig`: the box host config and its validation, a session's request of it and what it resolves to; the standard library alone.
-- `internal/boxplace`: the project a box is of, its images and secret references, and a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options, the MCP units beside the place (workspace-mcp's `unit`) with their secrets and the sweep of dead ones, the names of containers an older dax's box host left, and the harness's lifecycle client.
+- `internal/boxplace`: the project a box is of, its images and secret references, and a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options (its checks too, and a return's check lines), the MCP units beside the place (workspace-mcp's `unit`) with their secrets and the sweep of dead ones, the names of containers an older dax's box host left, and the harness's lifecycle client.
 - `internal/config`: the JSON config layers, validation, `Resolve`.
 - `internal/offer`: MCP servers that hold secrets, and those `dax
   workspace --servers` offers.

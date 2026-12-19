@@ -132,6 +132,12 @@ type serverMaker interface {
 // maker.
 func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s ServerSettings) box.Options {
 	req.Mode, req.Persistent = "", false
+	// The checks are the profile's over the host's; a config that does not
+	// resolve was refused before, by prepare.
+	var checks map[string]box.Check
+	if r, err := o.Host.Resolve(o.Request); err == nil {
+		checks = boxChecks(r.Checks)
+	}
 	return box.Options{
 		Name:    s.Name,
 		Version: s.Version,
@@ -155,6 +161,12 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		Offer:        func(made agentworkspace.Made) []string { return OfferArgs(made, o.Project, s.MaxReadBytes) },
 		Sets:         s.Sets,
 		MaxReadBytes: s.MaxReadBytes,
+		// The check set is offered when the maker can run plans and name
+		// trees (the place maker can) and there is a check; the maker's own
+		// number of kept runs is read back by the box.
+		Checks:    checks,
+		ClipBytes: o.Host.CheckClipBytes,
+		OnError:   checkError(sayOf(o)),
 	}
 }
 
