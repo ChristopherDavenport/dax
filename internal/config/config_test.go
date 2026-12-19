@@ -636,6 +636,56 @@ func TestPassEnv(t *testing.T) {
 	}
 }
 
+// language_servers is the user's and the flag's: the last user layer that
+// names it replaces the list ([] turns it off), "all" is every shipped server,
+// a name that is shipped nowhere is refused, and a project's file may not turn
+// a server on (a language server runs the project's code).
+func TestLanguageServers(t *testing.T) {
+	resolve := func(t *testing.T, f Flags, layers ...string) (Settings, error) {
+		t.Helper()
+		var ls []Layer
+		for _, l := range layers {
+			ls = append(ls, parse(t, l, false))
+		}
+		return Resolve(ls, f, "")
+	}
+	if s, err := resolve(t, Flags{}); err != nil || len(s.LanguageServers) != 0 {
+		t.Fatalf("default: %v, %v; want none", s.LanguageServers, err)
+	}
+	if s, err := resolve(t, Flags{}, `{"language_servers":["go"]}`); err != nil || strings.Join(s.LanguageServers, ",") != "go" {
+		t.Fatalf("file: %v, %v", s.LanguageServers, err)
+	}
+	all, err := resolve(t, Flags{}, `{"language_servers":["all"]}`)
+	if err != nil || len(all.LanguageServers) < 2 || !slices.Contains(all.LanguageServers, "go") || !slices.IsSorted(all.LanguageServers) {
+		t.Fatalf("all: %v, %v; want every shipped ecosystem, sorted", all.LanguageServers, err)
+	}
+	// A later user layer replaces the earlier; [] turns it off.
+	if s, err := resolve(t, Flags{}, `{"language_servers":["go"]}`, `{"language_servers":["rust","go","go"]}`); err != nil || strings.Join(s.LanguageServers, ",") != "go,rust" {
+		t.Fatalf("two layers: %v, %v", s.LanguageServers, err)
+	}
+	if s, err := resolve(t, Flags{}, `{"language_servers":["go"]}`, `{"language_servers":[]}`); err != nil || len(s.LanguageServers) != 0 {
+		t.Fatalf("[] in the later layer: %v, %v", s.LanguageServers, err)
+	}
+	// The flag's over the file's: its list replaces, and empty turns them off.
+	if s, err := resolve(t, Flags{LanguageServers: []string{"rust"}}, `{"language_servers":["go"]}`); err != nil || strings.Join(s.LanguageServers, ",") != "rust" {
+		t.Fatalf("flag over file: %v, %v", s.LanguageServers, err)
+	}
+	if s, err := resolve(t, Flags{LanguageServers: []string{}}, `{"language_servers":["go"]}`); err != nil || len(s.LanguageServers) != 0 {
+		t.Fatalf("empty flag over file: %v, %v", s.LanguageServers, err)
+	}
+	if _, err := resolve(t, Flags{LanguageServers: []string{"cobol"}}); err == nil || !strings.Contains(err.Error(), "--language-servers") || !strings.Contains(err.Error(), "cobol") {
+		t.Errorf("an unshipped name in the flag: %v", err)
+	}
+	if _, err := Parse([]byte(`{"language_servers":["cobol"]}`), "/u/c.json", false); err == nil || !strings.Contains(err.Error(), "language_servers") {
+		t.Errorf("an unshipped name in the file: %v", err)
+	}
+	for _, text := range []string{`{"language_servers":["go"]}`, `{"language_servers":[]}`} {
+		if _, err := Parse([]byte(text), "/p/.dax/config.json", true); err == nil || !strings.Contains(err.Error(), "language_servers: a project file may only tighten") {
+			t.Errorf("a project's %s: %v", text, err)
+		}
+	}
+}
+
 // max_turns is the user's, the project's only when lower, and the
 // flag's over both (#139).
 func TestMaxTurnsPrecedence(t *testing.T) {

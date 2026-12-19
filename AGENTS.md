@@ -27,7 +27,7 @@ before changing the shape.
   `WithExtension`, `WithoutExtension`), `agent`, `extension`, `policy`,
   `tool`, `toolrender`, and `ext/coding`, `ext/agents`, `ext/skills`,
   `ext/memory`, `ext/a2a`, `ext/hooks`, `ext/plan`, `ext/toolsearch`,
-  `ext/tasks`. Where the tools act is agentworkspace's
+  `ext/tasks`, `ext/language`. Where the tools act is agentworkspace's
   `Workspace`, which the public API names directly (imported as
   `workspace`); dax keeps no copy or alias of it. Everything else is in `internal/`. Before v1.0.0 the public API may change in a minor
   version; a change to it gets a `Changed:` line in the changelog. Keep
@@ -74,6 +74,7 @@ package's shape.
 - `ext/a2a` (dax-a2a): peers: the tool set over the user's configured
   A2A peers and those the main agent creates in process.
 - `ext/boxfetch` (dax-box): claims a box's `fetch` (set workspace-mcp/fetch), asked of the person by default.
+- `ext/language` (dax-language): language servers as tools (workspace-mcp's `language` set), off unless `language_servers` turns them on; its rules allow every call but a server's start, which asks.
 - `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
   over the agent's open tasks (agenttool RFC 0002).
 - `ext/toolsearch` (dax-toolsearch): large MCP servers' tools held

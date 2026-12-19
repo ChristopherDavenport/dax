@@ -7,6 +7,8 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: language servers as tools, in a new extension dax-language (`ext/language`): `definition`, `references`, `hover`, `symbols`, `rename`, `diagnostics` and `language_server` (workspace-mcp's `language` set), turned on by the config's `language_servers` or `--language-servers go|all`, off by default and refused in a project's file. A server that is not running starts only after you answer: a query on it, or `language_server` start, asks; status, stop, rescan and every query on a running server are allowed. Nothing is pushed to the model. The servers end with the session. Against an executor, `dax workspace-mcp serve --language-servers=...` serves the set and the session claims it. Not yet over `--workspace ssh://` or in a box.
+- Changed: `extension.Extension` has `SetTools`, the names its `Set` holds, which its rules, matchers and `ReadOnly` may name though the executor serves none of them.
 - Dependencies: agentworkspace, its `mcpworkspace` and `tunnel` v0.0.19 to v0.0.22 (tree names, restore patterns); workspace-mcp v0.0.10 to v0.0.12 (the `check` set in a box, and the language server tools, `workspace-mcp/language`); agentecosystem v0.0.2 comes with it.
 
 ## v0.0.91 - 2026-12-18

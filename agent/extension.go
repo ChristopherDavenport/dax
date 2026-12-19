@@ -189,6 +189,17 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			}
 			own[t.Name()] = true
 		}
+		// The names the set holds that this executor does not serve are
+		// still the extension's, so its rules and matchers may name them.
+		for _, n := range e.SetTools {
+			if own[n] {
+				continue
+			}
+			if err := claim(e.Name, n, "tool"); err != nil {
+				return nil, err
+			}
+			own[n] = true
+		}
 		if e.GrantRule != nil {
 			if fn := e.GrantRule(env); fn != nil {
 				for _, t := range tools {
@@ -212,6 +223,9 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		}
 		for _, n := range e.ReadOnly {
 			i := slices.IndexFunc(tools, func(t connect.Bound) bool { return t.Name() == n })
+			if i < 0 && slices.Contains(e.SetTools, n) {
+				continue
+			}
 			if i < 0 {
 				return nil, fmt.Errorf("extension %s: read-only %q is not one of its tools", e.Name, n)
 			}

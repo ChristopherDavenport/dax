@@ -48,6 +48,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/boxfetch"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/hooks"
+	"github.com/ChristopherDavenport/dax/ext/language"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/ext/plan"
 	"github.com/ChristopherDavenport/dax/ext/skills"
@@ -191,6 +192,10 @@ type choice struct {
 	Peers []a2a.Remote
 	// Hooks are the user's hooks: dax-hooks is built when there is one.
 	Hooks hooks.Options
+	// LanguageServers are the ecosystems whose language servers dax-language
+	// may start: it is built when there is one. A served command never has
+	// them (the library's own --language-servers serves the set there).
+	LanguageServers []string
 }
 
 // selected are dax's extensions as c chooses them, less those the
@@ -208,6 +213,9 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 		defaults = append(defaults, memory.New(c.MemoryDir, memory.WithBackground(c.MemoryBackground), memory.WithIndex(c.MemoryIndex...)))
 	}
 	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
+	if len(c.LanguageServers) > 0 {
+		defaults = append(defaults, language.New(language.Options{Servers: c.LanguageServers}))
+	}
 	if len(c.Hooks.PreToolUse) > 0 || len(c.Hooks.PostToolUse) > 0 {
 		defaults = append(defaults, hooks.New(c.Hooks))
 	}

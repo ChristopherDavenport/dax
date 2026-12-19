@@ -70,6 +70,15 @@ type Extension struct {
 	// standard set. Two extensions may not name one set.
 	Set ToolSet
 
+	// SetTools names the tools the extension's Set holds, for an extension
+	// whose rules and matchers must name them although an executor may
+	// serve none of them: dax-language's, whose set exists only where
+	// language servers were turned on. A name here that the executor does
+	// not serve is still the extension's (no other extension may take it,
+	// and its rules, matchers and ReadOnly may name it) and is offered to
+	// no one; one it serves is the extension's tool as any other.
+	SetTools []string
+
 	// Tools are offered to the main agent, and to a sub-agent built
 	// from Env.Tools, a created peer say, in this order.
 	//

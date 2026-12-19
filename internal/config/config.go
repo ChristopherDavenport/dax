@@ -36,6 +36,7 @@ import (
 	"github.com/ChristopherDavenport/agentworkspace/tunnel"
 
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/language"
 
 	"github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/internal/boxconfig"
@@ -221,6 +222,12 @@ type Config struct {
 	// (*_API_KEY, *_TOKEN, *_SECRET) which bash commands and MCP
 	// servers are nevertheless given. By default they get none.
 	PassEnv []string `json:"pass_env,omitempty"`
+	// LanguageServers are the ecosystems whose language servers the model's
+	// language tools may start (go, rust, ...), or "all"; none, the default,
+	// offers no language tools. A language server runs the project's code to
+	// analyse it, so a project's file may not turn one on. Each start asks
+	// the person unless a rule allows it.
+	LanguageServers []string `json:"language_servers,omitempty"`
 	// Policy decides which tool calls run, ask or are refused.
 	Policy *Policy `json:"policy,omitempty"`
 	// PricingFile is a JSON file of model prices, for the terminal
@@ -1179,6 +1186,9 @@ func (l *Layer) validate() error {
 			return fmt.Errorf("pass_env: %q is not a variable name", v)
 		}
 	}
+	if _, err := language.Resolve(c.LanguageServers); err != nil {
+		return fmt.Errorf("language_servers: %w", err)
+	}
 	if err := checkPaths("agents_md_global", c.AgentsMDGlobal); err != nil {
 		return err
 	}
@@ -1253,7 +1263,7 @@ func (l *Layer) validate() error {
 			{"cache_ttl", c.CacheTTL != ""}, {"subagent_cache_ttl", c.SubagentCacheTTL != ""},
 			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
-			{"pass_env", len(c.PassEnv) > 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
+			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
 			{"pricing_file", c.PricingFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
 		} {
 			if f.set {
@@ -2433,6 +2443,9 @@ type Flags struct {
 	// ExecutorPassEnv replaces executor.pass_env; nil was not given and
 	// empty clears it.
 	ExecutorPassEnv []string
+	// LanguageServers replaces language_servers: the ecosystems, or all; nil
+	// was not given and empty turns language tools off.
+	LanguageServers []string
 	// Box replaces whether the config's box is used: --box, --box=false.
 	// BoxHost and BoxProfile replace its host and profile, and
 	// BoxInternet its tightened internet, for the run.
@@ -2526,7 +2539,12 @@ type Settings struct {
 	MCP              []MCP
 	Peers            []a2a.Remote // the user's, sorted by name
 	PassEnv          []string
-	MaxReadBytes     int64
+	// LanguageServers are the ecosystems whose language servers may start,
+	// as the language package resolves them (sorted, "all" expanded); none
+	// offers no language tools. The user's config and --language-servers
+	// only: a project's file may not set it.
+	LanguageServers []string
+	MaxReadBytes    int64
 	// MaxTurns is the limit on a run's turns, 0 for none.
 	MaxTurns int
 	// MaxSubagentDepth is how many levels of sub-agents may nest below
@@ -2814,6 +2832,11 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 				s.PassEnv = append(s.PassEnv, v)
 			}
 		}
+		if l.LanguageServers != nil {
+			// A project's is refused (Parse); the last user file that names
+			// it replaces the list, and [] turns it off.
+			s.LanguageServers, _ = language.Resolve(l.LanguageServers)
+		}
 		for n, m := range l.MCPServers {
 			if l.Project {
 				for _, had := range servers {
@@ -3017,6 +3040,13 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		if s.ExecutorURL != "" && len(f.ExecutorPassEnv) > 0 {
 			return s, errors.New("--executor-pass-env: an executor at a URL is started by no command here, so nothing is given them")
 		}
+	}
+	if f.LanguageServers != nil {
+		l, err := language.Resolve(f.LanguageServers)
+		if err != nil {
+			return s, fmt.Errorf("--language-servers: %w", err)
+		}
+		s.LanguageServers = l
 	}
 	if f.AgentsMDGlobal != nil {
 		if err := checkPaths("--agents-md-global", f.AgentsMDGlobal); err != nil {

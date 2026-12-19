@@ -114,6 +114,7 @@ type sessionFlags struct {
 	box                                                     bool
 	boxHost, boxProfile, boxConfine, boxInternet            string
 	executorPassEnv                                         string
+	languageServers                                         string
 	agents, compactServer, agentsMD                         bool
 	agentsMDGlobal                                          string
 	skills, trustSkills, trustMCP                           bool
@@ -199,6 +200,15 @@ func (s *sessionFlags) defs() []flagDef {
 				if strings.TrimSpace(s.executorPassEnv) != "" {
 					for _, v := range strings.Split(s.executorPassEnv, ",") {
 						f.ExecutorPassEnv = append(f.ExecutorPassEnv, strings.TrimSpace(v))
+					}
+				}
+			}),
+		flagOf(&s.languageServers, "language-servers", "", "turn on the language server tools for these ecosystems, separated by commas, or all (go, rust, ...): definition, references, hover, symbols, rename, diagnostics and language_server. A language server runs the project's code to analyse it, so each start asks you unless a rule allows it; overrides language_servers, \"\" turns them off").
+			to(func(f *config.Flags) {
+				f.LanguageServers = []string{}
+				if strings.TrimSpace(s.languageServers) != "" {
+					for _, v := range strings.Split(s.languageServers, ",") {
+						f.LanguageServers = append(f.LanguageServers, strings.TrimSpace(v))
 					}
 				}
 			}),

@@ -460,6 +460,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		MemoryIndex:      settings.Memory.IndexScopes,
 		Peers:            settings.Peers,
 		Hooks:            hookOpts,
+		LanguageServers:  settings.LanguageServers,
 	})
 	if err != nil {
 		return err
