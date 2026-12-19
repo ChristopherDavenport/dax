@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.93 - 2026-12-19
 
 - Added: services in a box. The box host config's `services` (`file`, `images`, `ready_seconds`, `volume_bytes`, `max`; a profile's own replaces the host's) starts the containers of a compose file beside the place, on an internal network with no route out, reached by name and ended with the place; images are never pulled. A check names the services its runs get (`check.services`, fresh instances for each run); a check that names services with no `services` member is refused at load. A new extension, dax-service (`ext/boxservice`), claims the `workspace-mcp/service` set (`services`, `service_logs`, `service_restart`; a restart starts the service empty) and allows it; the terminal client draws the three tools and a check's services. A place with services and no internet has the network mode `internal`, which counts as no internet where a unit is judged confined, and the place line says `internal (services only, no internet)`. In `rw` mode a compose file inside the project is refused. `internal/boxplace` may import workspace-mcp's `command` for its services config.
 - Dependencies: workspace-mcp v0.0.14 and agentworkspace v0.0.24 (with `mcpworkspace`, `tunnel` and `compose`): the service set, services in the maker.
