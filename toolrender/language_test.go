@@ -87,12 +87,17 @@ func TestTheLanguageToolsAreDrawnByWhatTheyAsk(t *testing.T) {
 		t.Error("a definition tool with no file property was drawn")
 	}
 
-	// A result: its first line, and a count of the rest, all of it expanded. The
-	// status of one server is one line.
+	// A result: its first line, and a count of the rest. Whatever the status says
+	// (a server ready, or one that could not start where no gopls is installed),
+	// the collapsed body is that rule.
 	status := run(t, tools["language_server"], `{"action":"status"}`)
 	all := lines(status.Output)
-	if got := drawn(rs["language_server"].Body(status, false)); len(all) != 1 || !slices.Equal(got, []string{clip(all[0])}) {
-		t.Errorf("status collapsed: %q of %q", got, all)
+	want := []string{clip(all[0])}
+	if len(all) > 1 {
+		want = append(want, fmt.Sprintf("… %d more lines (ctrl+o)", len(all)-1))
+	}
+	if got := drawn(rs["language_server"].Body(status, false)); !slices.Equal(got, want) {
+		t.Errorf("status collapsed: %q, want %q of %q", got, want, all)
 	}
 	// A failure is its message.
 	bad := run(t, tools["definition"], `{"file":"../outside.go","line":1,"column":1}`)
@@ -209,5 +214,19 @@ func TestTheCheckToolsAreDrawnByTheirState(t *testing.T) {
 	}
 	if exp := drawn(rs["check_output"].Body(out, true)); !slices.Equal(exp, []string{"one", "two", "three"}) {
 		t.Errorf("output expanded: %q", exp)
+	}
+}
+
+// A status with a server that could not start, as a machine with no gopls gives it,
+// is drawn as its first line and a count of the rest, and expanded whole.
+func TestAStatusWithAFailedStartIsDrawnAsItsFirstLineAndACount(t *testing.T) {
+	out := "go dir=. state=failed starts=2 command: gopls\n  | it could not be started: exec: \"gopls\": executable file not found in $PATH\nlanguage server discovery: a note"
+	c := view.Call{Name: "language_server", Args: `{"action":"status"}`, State: view.CallEnded, Output: out}
+	r := Language(t.TempDir())["language_server"]
+	if got, want := drawn(r.Body(c, false)), []string{"go dir=. state=failed starts=2 command: gopls", "… 2 more lines (ctrl+o)"}; !slices.Equal(got, want) {
+		t.Errorf("collapsed %q, want %q", got, want)
+	}
+	if got := drawn(r.Body(c, true)); !slices.Equal(got, lines(out)) {
+		t.Errorf("expanded %q", got)
 	}
 }
