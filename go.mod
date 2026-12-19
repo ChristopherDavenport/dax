@@ -21,14 +21,14 @@ require (
 	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.57
 	github.com/ChristopherDavenport/agentturn/session v0.0.57
 	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.57
-	github.com/ChristopherDavenport/agentworkspace v0.0.19
-	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.19
-	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.19
+	github.com/ChristopherDavenport/agentworkspace v0.0.22
+	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.22
+	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.22
 	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.7
 	github.com/ChristopherDavenport/openresponses v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27
-	github.com/ChristopherDavenport/workspace-mcp v0.0.10
+	github.com/ChristopherDavenport/workspace-mcp v0.0.12
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
 	github.com/charmbracelet/x/ansi v0.11.8
@@ -48,6 +48,7 @@ require (
 	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/auth v0.20.0 // indirect
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
+	github.com/ChristopherDavenport/agentecosystem v0.0.2 // indirect
 	github.com/alecthomas/chroma/v2 v2.14.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
