@@ -651,6 +651,8 @@ func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition
 		// A place left resting on a record that kept its secret is opened again.
 		if d.PlaceSecret != "" {
 			p.clone.secret, p.clone.again = d.PlaceSecret, d.PlaceHandle
+		} else {
+			p.clone.unkept = true
 		}
 	}
 	return p, nil
@@ -972,6 +974,10 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	// A peer with a place of its own has it open for the message, and is told where it is.
 	if p.clone != nil {
 		preamble, err := c.openClone(ctx, p)
+		var gone *reopenError
+		if errors.As(err, &gone) {
+			c.loseClone(ctx, p, err)
+		}
 		if err != nil {
 			return agenttool.Result{}, err
 		}
