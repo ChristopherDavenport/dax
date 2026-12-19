@@ -129,6 +129,7 @@ func TestAQueryThatStartsAServerAsksAndTheRestRuns(t *testing.T) {
 		{"symbols of a file, server off", defaults, "symbols", `{"file":"a.go"}`, agentturn.Defer, "language_server:start:go:."},
 		{"explicit start", defaults, "language_server", `{"action":"start","ecosystem":"go"}`, agentturn.Defer, "language_server:start:go:."},
 		{"start of every server", defaults, "language_server", `{"action":"start"}`, agentturn.Defer, "language_server:start:go:."},
+		{"status", defaults, "language_server", `{"action":"status"}`, agentturn.Allow, ""},
 		{"stop", defaults, "language_server", `{"action":"stop","ecosystem":"go"}`, agentturn.Allow, ""},
 		{"rescan", defaults, "language_server", `{"action":"rescan"}`, agentturn.Allow, ""},
 		{"diagnostics of the place starts none", defaults, "diagnostics", `{}`, agentturn.Allow, ""},

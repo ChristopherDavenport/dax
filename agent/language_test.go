@@ -126,12 +126,13 @@ func TestLanguageToolsAskOnceForTheStartAndEndWithTheSession(t *testing.T) {
 	}
 }
 
-// language_server's stop and rescan run unasked, and its start asks, as
+// language_server's status, stop and rescan run unasked, and its start asks, as
 // a query that would start a server does.
 func TestLanguageServerStopAndRescanAreAllowedAndStartAsks(t *testing.T) {
 	needGopls(t)
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{
+		{"language_server", `{"action":"status"}`},
 		{"language_server", `{"action":"rescan"}`},
 		{"language_server", `{"action":"start","ecosystem":"go"}`},
 		{"language_server", `{"action":"stop","ecosystem":"go"}`},
@@ -156,17 +157,17 @@ func TestLanguageServerStopAndRescanAreAllowedAndStartAsks(t *testing.T) {
 		t.Errorf("asked about %q, want the start alone", asked)
 	}
 	outs := outputs(s)
-	if len(outs) != 3 {
-		t.Fatalf("outputs %q, want three", outs)
+	if len(outs) != 4 {
+		t.Fatalf("outputs %q, want four", outs)
+	}
+	if !strings.Contains(outs[0], "go") {
+		t.Errorf("status %q does not list the go server", outs[0])
 	}
 	for _, out := range outs {
 		if strings.HasPrefix(out, "Error:") {
 			t.Errorf("a call failed: %q", out)
 		}
 	}
-	// action status is not here: workspace-mcp v0.0.12's claim for it holds no
-	// calls at all, which the policy blocks as a call it cannot evaluate
-	// ("splitter returned no subjects"); a claim with no calls would be nil.
 }
 
 // Off by default: with no extension built, a session offers no language tool.
