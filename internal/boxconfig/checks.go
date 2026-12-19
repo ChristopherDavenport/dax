@@ -45,6 +45,9 @@ type Check struct {
 	Plan         Plan   `json:"plan"`
 	RefuseWrites bool   `json:"refuse_writes,omitempty"`
 	Description  string `json:"description,omitempty"`
+	// Services names the services (the config's compose file) the check's runs get,
+	// fresh for each run; the config must have services.
+	Services []string `json:"services,omitempty"`
 }
 
 // Plan is what a check runs: a build step, a run step and the layout of the
