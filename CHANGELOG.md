@@ -5,6 +5,10 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: `peer_close` (`name`, `drop_work`) ends a peer the main agent created: its conversations end, its name is free for `peer_create` again and a resumed session does not bring it back; a clone peer's place is dropped too, which frees its `peers_max` slot. A peer still working, or a clone peer whose place holds work not brought, is refused naming the handle and its state; `drop_work: true` cancels the work and drops the place, and asks the person (`peer:drop:<name>`, which no shipped rule allows), where a plain close (`peer:close:<name>`, allowed by `peer_close(peer:close:*)`) runs unasked. `dax-a2a` owns `peer_close`, `Definition.Closed` marks it on the record, and `extension.Places` and `agent.PeerPlaces` have `State` and `Drop` by handle. The terminal client draws it (`toolrender.Peers`).
+
 ## v0.0.92 - 2026-12-19
 
 - Added: checks from the project's ecosystem, with no config. A box derives `go-test` and `go-vet` (and the Rust, Node and Python entries, untested) from the place's projects, definitive, the person's tests laid back from the commit the session started at (`ecosystem_checks` in the box host config, `all` by default, host and profile); a local session in a directory with a project is offered them in place, never definitive (`ecosystem_checks` in your config, `--ecosystem-checks`; a project's file may only turn it off or narrow it), and running one asks first (the question offers `a`, for the session, and `A`, for the project, storing `check(check:derived:*)`; or allow `check(check:derived:go)` in your config). `check` results name the failing tests and the terminal client draws `go-test failed: 2 failed, 14 passed: TestA, TestB`. When a check set is offered the prompt carries a paragraph of under 60 words about it. Over ssh no checks are derived (workspace-mcp's `SSHOptions` cannot pass the flag yet), and one line says so. `ext/boxcheck` has `Options.Offered` and `Local.Derived`.

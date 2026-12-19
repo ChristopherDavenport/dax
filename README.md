@@ -804,6 +804,18 @@ It is tied to the session:
 - It ends when the session closes, and a resumed session builds it
   again from the record.
 
+`peer_close` ends a created peer before that: `name`, and `drop_work`. Its
+conversations end (they stay on the record) and its name is free for
+`peer_create` again; a resumed session does not bring it back. A clone peer
+gives up its place too, which frees its `peers_max` slot. A peer still working
+is refused ("wait for it or cancel its task"), and so is a clone peer whose place
+is working, resting or held and not brought, naming its handle and state: `bring`
+it first. `drop_work: true` closes it anyway, cancels what it is doing and
+**loses the work in its place for good**, so it **asks you**: it is claimed as
+`peer:drop:<name>`, which no shipped rule allows, where a plain close, claimed as
+`peer:close:<name>`, runs unasked wherever a message to a created peer does (the
+rule `peer_close(peer:close:*)`). A configured peer cannot be closed.
+
 A conversation may create at most 256 (an A2A caller's at most 16).
 
 ### Background, working peers and restarts
@@ -3591,7 +3603,7 @@ dax's own extensions are built the same way, from the same fields:
 | `dax-agents` | `ext/agents` | `fork`; and what a created peer is built from: every extension's tools or the ones its creation names, the sub-agent tools and the model |
 | `dax-skills` | `ext/skills` | the `skill` tool and catalogue; grants under `--trust-skills`; `skill_manage` over `~/.dax/learned` |
 | `dax-memory` | `ext/memory` | the memory tools and block; `memory_search` for created peers; `conversation_search`, scoped by `Env.SearchScope` |
-| `dax-a2a` | `ext/a2a` | `peer_create`, `peer_send` and `peers`, over your configured peers and the ones the main agent creates; the rules that allow them and ask about a configured peer and a peer's model |
+| `dax-a2a` | `ext/a2a` | `peer_create`, `peer_send`, `peer_close` and `peers`, over your configured peers and the ones the main agent creates; the rules that allow them and ask about a configured peer and a peer's model |
 
 `dax-coding` and `dax-a2a` are always on (`dax-a2a` offers
 `peer_create` only with `agents` on and a sub-agent default); the others follow `agents`, `skills` and
