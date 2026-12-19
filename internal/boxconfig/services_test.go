@@ -48,14 +48,14 @@ func TestServicesAreValidated(t *testing.T) {
 		h    HostConfig
 		want string
 	}{
-		{"no file", HostConfig{Services: &Services{}}, "services.file"},
+		{"no file and no images", HostConfig{Services: &Services{}}, "services: give file"},
 		{"nul", HostConfig{Services: &Services{File: "a\x00b"}}, "services.file"},
 		{"empty image", HostConfig{Services: &Services{File: "c.yaml", Images: []string{""}}}, "services.images"},
 		{"space image", HostConfig{Services: &Services{File: "c.yaml", Images: []string{"a b"}}}, "services.images"},
 		{"ready", HostConfig{Services: &Services{File: "c.yaml", ReadySeconds: 301}}, "services.ready_seconds"},
 		{"volume", HostConfig{Services: &Services{File: "c.yaml", VolumeBytes: -1}}, "services.volume_bytes"},
 		{"max", HostConfig{Services: &Services{File: "c.yaml", Max: -1}}, "services.max"},
-		{"profile", prof(&Services{}), "profiles.default.services.file"},
+		{"profile", prof(&Services{}), "profiles.default.services: give file"},
 	} {
 		if err := c.h.Check(); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v; want %q", c.name, err, c.want)
@@ -105,5 +105,51 @@ func TestServicesJSON(t *testing.T) {
 	}
 	if _, err := decodeHostConfig("box-host.json", []byte(`{"services":{"file":"c.yaml","pull":true}}`)); err == nil || !strings.Contains(err.Error(), "pull") {
 		t.Errorf("an unknown field: %v", err)
+	}
+}
+
+// images alone is a services member: the project's workspace.md names the file.
+func TestServicesWithImagesAlone(t *testing.T) {
+	h := HostConfig{Services: &Services{Images: []string{"postgres:*"}}, Units: map[string]Unit{"workspace": {}}, Profiles: map[string]Profile{"default": {Workspace: "workspace"}}}
+	if err := h.Check(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// project_file is the host's, the profile's replacing it, on when neither says.
+func TestProjectFileInTheHostConfig(t *testing.T) {
+	units := map[string]Unit{"workspace": {}}
+	for _, c := range []struct {
+		name          string
+		host, profile string
+		want, refused string
+	}{
+		{"neither", "", "", "on", ""},
+		{"host off", "off", "", "off", ""},
+		{"profile on over host off", "off", "on", "on", ""},
+		{"profile off over host on", "on", "off", "off", ""},
+		{"host junk", "maybe", "", "", `project_file "maybe"`},
+		{"profile junk", "", "yes", "", `profiles.default.project_file "yes"`},
+	} {
+		h := HostConfig{ProjectFile: c.host, Units: units, Profiles: map[string]Profile{"default": {Workspace: "workspace", ProjectFile: c.profile}}}
+		err := h.Check()
+		if c.refused != "" {
+			if err == nil || !strings.Contains(err.Error(), c.refused) {
+				t.Errorf("%s: %v; want %q", c.name, err, c.refused)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		r, err := h.Resolve(Request{})
+		if err != nil || r.ProjectFile != c.want {
+			t.Errorf("%s: resolved %q, %v; want %q", c.name, r.ProjectFile, err, c.want)
+		}
+	}
+	h, err := decodeHostConfig("box-host.json", []byte(`{"project_file":"off"}`))
+	if err != nil || h.ProjectFile != "off" {
+		t.Errorf("json: %+v, %v", h.ProjectFile, err)
 	}
 }

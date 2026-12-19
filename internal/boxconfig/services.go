@@ -21,7 +21,9 @@ type Services struct {
 	// File is the compose file. A relative path is relative to the session's
 	// project directory and read from its committed HEAD in clone mode; in rw mode
 	// the box refuses a file inside the directory, so give an absolute path outside.
-	File string `json:"file"`
+	// With no file, the images alone are given: the compose file the project's root
+	// workspace.md names is used (project_file on, a clone place).
+	File string `json:"file,omitempty"`
 	// Images are the images a service may run (exact, or repo:* for any tag). The
 	// maker never pulls: an image must be on the host already. None allows no image.
 	Images []string `json:"images,omitempty"`
@@ -48,8 +50,8 @@ func (s *Services) check(field string) error {
 	if s == nil {
 		return nil
 	}
-	if s.File == "" {
-		return fmt.Errorf("%s.file: the compose file is required", field)
+	if s.File == "" && len(s.Images) == 0 {
+		return fmt.Errorf("%s: give file (a compose file) or images (the images a project's workspace.md may name)", field)
 	}
 	if strings.ContainsRune(s.File, 0) || len(s.File) > MaxArgBytes {
 		return fmt.Errorf("%s.file: not a path", field)
@@ -116,4 +118,20 @@ func checkServiceNames(profile string, cs map[string]Check, svc *Services) error
 		}
 	}
 	return nil
+}
+
+// The values of project_file.
+const (
+	ProjectFileOn  = "on"
+	ProjectFileOff = "off"
+)
+
+// checkProjectFile refuses a project_file value that is not on, off or empty; prefix is
+// "" for the host and "profiles.x." for a profile.
+func checkProjectFile(prefix, v string) error {
+	switch v {
+	case "", ProjectFileOn, ProjectFileOff:
+		return nil
+	}
+	return fmt.Errorf(`%sproject_file %q: want "on" (the default) or "off"`, prefix, v)
 }

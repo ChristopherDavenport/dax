@@ -13,6 +13,8 @@ import (
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
 	"github.com/ChristopherDavenport/workspace-mcp/box"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
+
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 )
 
 // ServerSettings are the box server's own: its implementation, and what the
@@ -138,6 +140,7 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 	var lang box.Language
 	var eco box.EcosystemChecks
 	var svc box.Services
+	var projectFileOff bool
 	peersMax := o.Host.PeersMax
 	if r, err := o.Host.Resolve(o.Request); err == nil {
 		checks = boxChecks(r.Checks)
@@ -148,8 +151,16 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		if sc := serviceConfig(r.Services); sc != nil {
 			// The compose file is the person's: read at the project's committed HEAD
 			// (clone) or from outside it, and refused inside in rw mode, by the reader.
-			svc = box.Services{Read: sc.Reader(o.Location), Caps: sc.Caps()}
+			// With no file the images alone are given and the project's root
+			// workspace.md names the file; the library's reader of it is not exported
+			// (box.Services.Project), so for now no services start from a config
+			// with images only.
+			svc = box.Services{Caps: sc.Caps()}
+			if sc.File != "" {
+				svc.Read = sc.Reader(o.Location)
+			}
 		}
+		projectFileOff = r.ProjectFile == boxconfig.ProjectFileOff
 		if names, err := EcosystemChecks(r); err == nil {
 			eco = box.EcosystemChecks{Enabled: names}
 		}
@@ -190,6 +201,8 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		EcosystemChecks: eco,
 		// Containers beside the place (a database), with no route out.
 		Services: svc,
+		// The project's own workspace.md (project_file off turns it off).
+		ProjectFileOff: projectFileOff,
 		// The config is the consent for the servers the place's own program
 		// runs inside the container; a start still asks the person, through
 		// dax-language's rules.

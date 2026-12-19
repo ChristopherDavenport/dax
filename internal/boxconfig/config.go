@@ -129,6 +129,11 @@ type HostConfig struct {
 	// from a compose file on an internal network with no route out: see Services. A
 	// profile's own replaces the host's whole when it gives one.
 	Services *Services `json:"services,omitempty"`
+	// ProjectFile is "on" (the default) or "off": whether the project's own file,
+	// workspace.md, is read when a clone place is made (its checks, its text in the
+	// place statement, the compose file its root file names). A profile's own replaces
+	// the host's when it gives one.
+	ProjectFile string `json:"project_file,omitempty"`
 
 	// path is the file LoadHostConfig was given, "" for the built-in one, and
 	// through the paths it went through to read it (CheckOutside).
@@ -275,6 +280,8 @@ type Profile struct {
 	EcosystemChecks EcosystemChecks `json:"ecosystem_checks,omitzero"`
 	// Services replaces the host's, whole, when it is given.
 	Services *Services `json:"services,omitempty"`
+	// ProjectFile replaces the host's when it is given ("on" or "off").
+	ProjectFile string `json:"project_file,omitempty"`
 }
 
 // Request is what a session asks of the box host config: a profile,
@@ -335,6 +342,8 @@ type Resolved struct {
 	EcosystemChecks []string
 	// Services are the profile's, else the host's; nil for none.
 	Services *Services
+	// ProjectFile is "on" or "off": the profile's, else the host's, else on.
+	ProjectFile string
 }
 
 // LoadHostConfig reads the box host config at path. A file that is not
@@ -560,6 +569,9 @@ func (h HostConfig) Check() error {
 	if err := h.checkServices(); err != nil {
 		return err
 	}
+	if err := checkProjectFile("", h.ProjectFile); err != nil {
+		return err
+	}
 	if len(h.Checkouts) > 0 {
 		return errors.New("checkouts is withdrawn: the box host ran git in a directory the box writes, which let a box run commands outside it; remove it: a box works on clones of the project dax starts in")
 	}
@@ -597,6 +609,9 @@ func (h HostConfig) checkProfile(name string, p Profile) error {
 		return err
 	}
 	if err := p.EcosystemChecks.checkShape(field + "."); err != nil {
+		return err
+	}
+	if err := checkProjectFile(field+".", p.ProjectFile); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
@@ -842,6 +857,13 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	out.Services = h.Services.clone()
 	if p.Services != nil {
 		out.Services = p.Services.clone()
+	}
+	out.ProjectFile = ProjectFileOn
+	if h.ProjectFile != "" {
+		out.ProjectFile = h.ProjectFile
+	}
+	if p.ProjectFile != "" {
+		out.ProjectFile = p.ProjectFile
 	}
 	if err := checkServiceNames(name, out.Checks, out.Services); err != nil {
 		return Resolved{}, err
