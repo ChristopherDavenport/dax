@@ -22,14 +22,14 @@ require (
 	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.57
 	github.com/ChristopherDavenport/agentturn/session v0.0.57
 	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.57
-	github.com/ChristopherDavenport/agentworkspace v0.0.23
-	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.23
-	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.23
+	github.com/ChristopherDavenport/agentworkspace v0.0.24-0.20261219195346-4490a6e8c7d7
+	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.24-0.20261219195346-4490a6e8c7d7
+	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.24-0.20261219195346-4490a6e8c7d7
 	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.7
 	github.com/ChristopherDavenport/openresponses v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27
-	github.com/ChristopherDavenport/workspace-mcp v0.0.13
+	github.com/ChristopherDavenport/workspace-mcp v0.0.14-0.20261219200234-6ae6d9c661ef
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
 	github.com/charmbracelet/x/ansi v0.11.8
@@ -49,6 +49,7 @@ require (
 	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/auth v0.20.0 // indirect
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
+	github.com/ChristopherDavenport/agentworkspace/compose v0.0.0-20261219195346-4490a6e8c7d7 // indirect
 	github.com/alecthomas/chroma/v2 v2.14.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
@@ -102,7 +103,7 @@ require (
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
-	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
