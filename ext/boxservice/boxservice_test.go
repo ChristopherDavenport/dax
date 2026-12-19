@@ -132,7 +132,33 @@ func TestTheInstructionsAboutServices(t *testing.T) {
 	if n := len(strings.Fields(Instructions)); n >= 60 {
 		t.Errorf("the instructions are %d words", n)
 	}
+	if !strings.Contains(Instructions, "only if the box configuration names them for it") {
+		t.Errorf("the instructions say nothing of which checks get services: %q", Instructions)
+	}
 	if New(Options{}).Instructions != "" || New(Options{Offered: true}).Instructions == "" {
 		t.Error("the paragraph is in the prompt only where services are offered")
+	}
+}
+
+// How the policy combines the subjects a call claims, for rules written as tool(pattern):
+// every claimed subject must be allowed by some rule, and one subject no rule covers makes
+// the whole call ask. One match is not enough. (The evaluation is agentpolicy's, reached
+// through factspolicy's matchers; this pins what dax gets of it for service_restart.)
+func TestEveryClaimedSubjectMustBeAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		calls []string
+		want  agentturn.ToolAction
+	}{
+		{"place and service", []string{"place:p1", "service:restart:db"}, agentturn.Allow},
+		{"the service alone", []string{"service:restart:db"}, agentturn.Allow},
+		{"a subject no rule covers", []string{"place:p1", "service:restart:db", "other:thing"}, agentturn.Defer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, err := decide(t, defaults, claiming("service_restart", tc.calls))
+			if err != nil || v.Action != tc.want {
+				t.Errorf("%v (%s) %v, want %v", v.Action, v.Reason, err, tc.want)
+			}
+		})
 	}
 }

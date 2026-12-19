@@ -1615,6 +1615,11 @@ out, so a place with services and no internet (`network internal`, shown as
 | `services.ready_seconds`, `volume_bytes`, `max` | how long a make waits for the services (default the maker's, at most 300), the size cap of their memory-backed volumes, and the most services in a place (default 8) |
 | `check.services` | the services a check's runs get, by name: each run has fresh instances of its own. It needs a `services` member in the host's or the profile's config (the profile's replaces the host's whole), or the config is refused, naming the check |
 
+A relative `services.file` is the repository's own committed file: whoever can
+commit to the repository decides the commands, environment and health checks
+that run beside the place, within the images you listed. If you do not want
+that, point `file` at an absolute path outside the project.
+
 Only the compose keys the maker can keep are honoured, a closed list of them
 (image, command, entrypoint, environment, expose, healthcheck, volumes, tmpfs,
 depends_on and resource limits); others are overridden or refused, and a service has no
@@ -1633,7 +1638,8 @@ deny rule of yours for them still holds):
 - `service_restart` ends a service and starts it again **empty**: services keep
   everything in memory, so a database's rows are gone.
 
-A clone peer's place has instances of its own. The services are in the system
+A `place: shared` peer acts on its parent's services (the same place), and a
+`clone` peer on instances of its own. The services are in the system
 prompt only when the session has them. What is not there: a session in a local
 directory or over `--workspace ssh://` starts none, since the maker is the
 box's.

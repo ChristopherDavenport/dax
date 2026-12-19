@@ -58,7 +58,7 @@ func subjectMatcher(spec string, args json.RawMessage) bool {
 
 // Instructions are what the model is told when the session has services: under 60 words.
 const Instructions = "This place has services (a database, say) reachable by name, with no internet: services lists them. " +
-	"service_restart starts one empty, losing its data. A check that needs a service must be one that names it."
+	"service_restart starts one empty, losing its data. A check runs with fresh services of its own only if the box configuration names them for it; other checks run without services."
 
 // Options say how the extension has the set.
 type Options struct {
