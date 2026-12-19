@@ -47,6 +47,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/boxcheck"
 	"github.com/ChristopherDavenport/dax/ext/boxfetch"
+	"github.com/ChristopherDavenport/dax/ext/boxpeer"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/hooks"
 	"github.com/ChristopherDavenport/dax/ext/language"
@@ -207,6 +208,8 @@ type choice struct {
 	// check_output: with Checks the set is built in process, in place; without,
 	// it is claimed where a box or an executor serves it.
 	CheckSet bool
+	// BoxPeers builds dax-peer, which claims the box's bring and derived.
+	BoxPeers bool
 	Checks   *boxcheck.Local
 }
 
@@ -224,7 +227,11 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	if c.MemoryDir != "" {
 		defaults = append(defaults, memory.New(c.MemoryDir, memory.WithBackground(c.MemoryBackground), memory.WithIndex(c.MemoryIndex...)))
 	}
-	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
+	clones := boxpeer.NewRegistry()
+	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents, Clones: clones}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
+	if c.BoxPeers {
+		defaults = append(defaults, boxpeer.New(clones))
+	}
 	if c.CheckSet || c.Checks != nil {
 		defaults = append(defaults, boxcheck.New(boxcheck.Options{Local: c.Checks}))
 	}

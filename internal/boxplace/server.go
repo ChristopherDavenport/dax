@@ -136,11 +136,13 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 	// resolve was refused before, by prepare.
 	var checks map[string]box.Check
 	var lang box.Language
+	peersMax := o.Host.PeersMax
 	if r, err := o.Host.Resolve(o.Request); err == nil {
 		checks = boxChecks(r.Checks)
 		if names, err := LanguageServers(r); err == nil {
 			lang = box.Language{Servers: names, Max: r.LanguageServersMax}
 		}
+		peersMax = r.PeersMax
 	}
 	// Options.Language is applied whole by the box server: it adds the language
 	// set to what it relays and the flags to the place's program's argv.
@@ -172,6 +174,7 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		// number of kept runs is read back by the box.
 		Checks:    checks,
 		ClipBytes: o.Host.CheckClipBytes,
+		Peers:     box.Peers{Max: peersMax},
 		// The config is the consent for the servers the place's own program
 		// runs inside the container; a start still asks the person, through
 		// dax-language's rules.

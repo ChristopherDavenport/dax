@@ -11,6 +11,7 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/workspace-mcp/box"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/maker"
 	"github.com/ChristopherDavenport/workspace-mcp/tools"
@@ -26,6 +27,8 @@ const (
 	toolReturn  = "return"
 	toolAbandon = "abandon"
 	toolSweep   = "sweep"
+	toolDerive  = "derive"
+	toolDrop    = "drop"
 )
 
 // Caller is what the box's tools are called through: a connected executor's
@@ -91,11 +94,44 @@ func (l *Lifecycle) Abandon(ctx context.Context) (agentworkspace.Returned, error
 // end is Return or Abandon: the tool runs under ReturnTimeout, and ctx's cancel
 // does not reach it.
 func (l *Lifecycle) end(ctx context.Context, tool string) (agentworkspace.Returned, error) {
+	return l.endWith(ctx, tool, false)
+}
+
+// ReturnDropping is Return with the derived places the place still holds
+// dropped (drop_peers): what Return refuses to end while any is live.
+func (l *Lifecycle) ReturnDropping(ctx context.Context) (agentworkspace.Returned, error) {
+	return l.endWith(ctx, toolReturn, true)
+}
+
+// AbandonDropping is Abandon with the derived places the place still holds dropped.
+func (l *Lifecycle) AbandonDropping(ctx context.Context) (agentworkspace.Returned, error) {
+	return l.endWith(ctx, toolAbandon, true)
+}
+
+// PeersRefusal says whether err is a return's or abandon's refusal because the place
+// still holds derived places, and gives the box's own list of what would be lost.
+func PeersRefusal(err error) (list string, ok bool) {
+	if err == nil {
+		return "", false
+	}
+	text := err.Error()
+	_, after, found := strings.Cut(text, "still holds derived places that would be lost: ")
+	if !found {
+		return "", false
+	}
+	list, _, _ = strings.Cut(after, ". Bring the held ones")
+	return list, true
+}
+
+func (l *Lifecycle) endWith(ctx context.Context, tool string, dropPeers bool) (agentworkspace.Returned, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ReturnTimeout)
 	defer cancel()
 	var out agentworkspace.Returned
 	var raw json.RawMessage
-	if err := l.call(ctx, tool, struct{}{}, &raw, &out); err != nil {
+	args := struct {
+		DropPeers bool `json:"drop_peers,omitempty"`
+	}{dropPeers}
+	if err := l.call(ctx, tool, args, &raw, &out); err != nil {
 		return out, err
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -245,4 +281,32 @@ func shortLine(s string) string {
 		s = strings.ToValidUTF8(s[:120], "") + "..."
 	}
 	return s
+}
+
+// Derive derives a place for a peer from the session's place: the handle, which names
+// it to the model, and the redeem secret, which goes to the harness alone.
+func (l *Lifecycle) Derive(ctx context.Context) (box.DeriveResult, error) {
+	var out box.DeriveResult
+	err := l.call(ctx, toolDerive, struct{}{}, &out, nil)
+	return out, err
+}
+
+// OpenDerived opens the derived place the secret names in this session, which is a
+// session of its own on the same server: the peer's.
+func (l *Lifecycle) OpenDerived(ctx context.Context, secret string) (agentworkspace.Made, error) {
+	var ans struct {
+		Made agentworkspace.Made `json:"made"`
+	}
+	err := l.call(ctx, toolMake, struct {
+		Secret string `json:"secret"`
+	}{secret}, &ans, nil)
+	return ans.Made, err
+}
+
+// Drop drops the derived place with the handle, whatever state it is in.
+func (l *Lifecycle) Drop(ctx context.Context, handle string) error {
+	var out json.RawMessage
+	return l.call(ctx, toolDrop, struct {
+		Handle string `json:"handle"`
+	}{handle}, &out, nil)
 }

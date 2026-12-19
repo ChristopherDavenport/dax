@@ -496,6 +496,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		LanguageServed:     settings.Box != nil,
 		Checks:             checks.Local,
 		CheckSet:           checks.Claim,
+		BoxPeers:           settings.Box != nil,
 	})
 	if err != nil {
 		return err
@@ -517,6 +518,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		wsRoot = dir
 		from   = "--executor"
 	)
+	var peerPlaces agent.PeerPlaces
 	var (
 		// boxT is the client end of the box server the session's place is,
 		// served in process; nil unless the place runs in one.
@@ -634,8 +636,15 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// What box.confine goes by: the maker's record, since a found
 			// persistent place keeps its own mode, whatever box.mode says.
 			ex.SetPlaceMode(boxSrv.PlaceMode(made.ID))
+			// A server that keeps peers' places gives the session's peers one
+			// each (place clone). The redeem secret goes on the record only where
+			// the store is private (dax's always is) and the place persists, so a
+			// resumed session can find a resting place again.
+			if ex.Serves(wsbox.PeerSetID) {
+				peerPlaces = &boxPeers{srv: boxSrv, parent: lc, xo: xo, keep: s.sessions != "" && settings.Box.Lifetime == config.BoxLifetimePersistent}
+			}
 			pe := &placeEnd{}
-			defer endPlace(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr)
+			defer endPlaceWith(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr, dropPeersAnswer(fr.prompt != ""))
 			ctx = withPlaceEnd(ctx, pe)
 		}
 		if overSSH != nil {
@@ -744,6 +753,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		ModelGiven: given("model"), Provider: settings.Provider,
 		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Root: s.sessions, Sync: policyMode,
 		BoxConfine:     boxConfineOf(settings.Box),
+		PeerPlaces:     peerPlaces,
 		UserDir:        agent.DefaultUserDir(),
 		MemoryDir:      settings.MemoryDir,
 		PlanModel:      settings.PlanModel,

@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
@@ -59,6 +61,12 @@ func nestedAgentsMD(files *tool.Files, opts agentsmd.Options, start []string, ba
 			if dir != "." && !slices.Contains(dirs, dir) {
 				dirs = append(dirs, dir)
 			}
+		}
+		// A peer working from a directory is told its files as a session
+		// started there would be, and a path it names is relative to it.
+		workdir := extension.WorkdirFrom(ctx)
+		if workdir != "" {
+			add(workdir)
 		}
 		for _, it := range info.Transcript {
 			switch v := it.(type) {
@@ -91,6 +99,9 @@ func nestedAgentsMD(files *tool.Files, opts agentsmd.Options, start []string, ba
 				}
 				if json.Unmarshal([]byte(v.Arguments), &a) != nil || a.Path == "" {
 					continue
+				}
+				if workdir != "" && !filepath.IsAbs(a.Path) {
+					a.Path = path.Join(workdir, filepath.ToSlash(a.Path))
 				}
 				rel, err := files.Rel(a.Path)
 				if err != nil || rel == "." {

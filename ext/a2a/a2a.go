@@ -58,6 +58,7 @@ import (
 	"github.com/a2aproject/a2a-go/a2aclient/agentcard"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/ext/boxpeer"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/toolrender"
@@ -118,6 +119,10 @@ type Options struct {
 	// peer_send and peers stay, for the configured peers. A session with
 	// no sub-agent default runs no created peer either.
 	NoCreate bool
+
+	// Clones is the registry dax-peer reads, which the peers with a place of
+	// their own are put in. nil registers none, and bring hands nothing over.
+	Clones *boxpeer.Registry
 
 	// transport carries the clients' requests; nil is
 	// http.DefaultTransport. Only this package's tests set it, to trust
@@ -393,6 +398,7 @@ func New(o Options) extension.Extension {
 		// A rule naming a tool that is gone says so.
 		staleRules(env, names)
 		h := newHub(env, o.Subagent)
+		h.clones = o.Clones
 		h.noCreate, h.creates = o.NoCreate, o.creates()
 		for i, r := range o.Remotes {
 			if errs[i] != nil {

@@ -242,3 +242,57 @@ func TestAPeersPeerWorksFromItsCreatorsWorkdirOrOneRelativeToIt(t *testing.T) {
 		})
 	}
 }
+
+// inputsSeen records the text of every item the sub-agents' requests carried.
+type inputsSeen struct {
+	*twoModels
+	mu   sync.Mutex
+	text []string
+}
+
+func (m *inputsSeen) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	if strings.Contains(req.Instructions, "You are a sub-agent of dax") {
+		m.mu.Lock()
+		for _, it := range sentInput(req) {
+			if msg, ok := it.(*openresponses.Message); ok {
+				m.text = append(m.text, msg.Text())
+			}
+		}
+		m.mu.Unlock()
+	}
+	return m.twoModels.CreateStream(ctx, req, sink)
+}
+
+// A peer working from a directory is given the AGENTS.md files from the workspace's
+// root down to it as a session started there would be, and a relative path it
+// touches brings the nearer ones, resolved against its directory.
+func TestAPeersWorkdirGetsItsAgentsMDAndItsRelativePathsBringTheNearerOnes(t *testing.T) {
+	ctx := context.Background()
+	model := &twoModels{
+		parent: scripted{calls: askPeer("look", map[string]any{"workdir": "sub"})},
+		child:  scripted{calls: [][2]string{{"read", `{"path":"deep/x.txt"}`}}},
+	}
+	seen := &inputsSeen{twoModels: model}
+	o := withAgents(options(t, seen), "")
+	write(t, filepath.Join(o.Dir, "sub", "AGENTS.md"), "SUB-RULE\n")
+	write(t, filepath.Join(o.Dir, "sub", "deep", "AGENTS.md"), "DEEP-RULE\n")
+	write(t, filepath.Join(o.Dir, "sub", "deep", "x.txt"), "x\n")
+	// A file at the root that is not the peer's to be told of by its directory.
+	o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
+	s, err := New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := promptOn(ctx, s, "go", func(*openresponses.FunctionCall, string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	seen.mu.Lock()
+	all := strings.Join(seen.text, "\n")
+	seen.mu.Unlock()
+	for _, want := range []string{"SUB-RULE", "DEEP-RULE"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the peer was not given %s:\n%s", want, all)
+		}
+	}
+}

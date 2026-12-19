@@ -120,6 +120,7 @@ func New(o Options) extension.Extension {
 		Tools:    s.tools,
 		ReadOnly: readOnly,
 		Kit:      s.kit,
+		InDir:    inDir,
 		Matchers: extension.FixedMatchers(matchers),
 		Policy:   Rules(),
 		// A user's allow rule with a specifier, such as

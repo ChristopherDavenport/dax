@@ -124,6 +124,17 @@ type Definition struct {
 	// workspace's root, resolved when the peer was created; empty is the
 	// session's own.
 	Workdir string `json:"workdir,omitempty"`
+	// Place is "clone" for a peer in a place of its own, and "" for one that shares
+	// its creator's. Cloned says the peer was created by a peer in a place of its
+	// own and works in it too, which only that peer's run can give it.
+	Place  string `json:"place,omitempty"`
+	Cloned bool   `json:"cloned,omitempty"`
+	// PlaceHandle and PlaceSecret are the open place's, put on the record only where
+	// the session's store is private to the user and the place persists, so that a
+	// resumed session finds a resting place again. The secret is on no other record
+	// and in nothing the model reads.
+	PlaceHandle string `json:"place_handle,omitempty"`
+	PlaceSecret string `json:"place_secret,omitempty"`
 }
 
 // toolList is the tools argument of peer_create. A list that was given
@@ -161,6 +172,7 @@ type createArgs struct {
 	Description  string   `json:"description" desc:"What the peer is for, in one line of at most 200 bytes"`
 	Instructions string   `json:"instructions,omitempty" desc:"The peer's instructions, written by you: who it is and how it works. Given, they stand in place of the default sub-agent preamble and prompt; the project's AGENTS.md still follows them. Leave out and the peer has the default"`
 	Model        string   `json:"model,omitempty" desc:"The model the peer runs: an entry's name, or a model id as the provider spells it, which asks the user first. Leave out for the sub-agent default"`
+	Place        string   `json:"place,omitempty" desc:"Where the peer works: shared (the default) is your own workspace, the same files you see, or clone, a copy of it that is the peer's alone, which only a box session offers. In a clone you cannot read what the peer writes and it cannot reach your files: its work reaches yours when you bring it with bring, and merge it yourself. Peers you give clone work in parallel without touching each other's files"`
 	Workdir      string   `json:"workdir,omitempty" desc:"A directory of the workspace for the peer to work from, relative to yours (or absolute inside the workspace); it must exist. Its relative paths and the commands it runs start there. This is focus and not isolation: it shares the same workspace and policy and can still read and write the whole of it. Leave out to work where you do"`
 	Tools        toolList `json:"tools,omitempty" desc:"The tools the peer is given, by name, any of your own. Leave out for your own default set: the coding tools, or, if you are a peer, those of them you hold. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours. A peer given peer_create, peer_send and peers creates and uses peers of its own; none of the three is in the default set, and only the main agent and a peer that holds them can give them, not an A2A caller"`
 }
@@ -281,6 +293,11 @@ type peer struct {
 	// used is when a message last went to the peer (touch), which peers
 	// orders by. Guarded by the peer set's mu.
 	used time.Time
+
+	// def is the definition the peer was built from.
+	def Definition
+	// clone is the peer's own place, nil for a peer that shares its creator's.
+	clone *cloneState
 }
 
 // touch notes that a message goes to p now. The caller holds c.mu.
@@ -429,8 +446,19 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if err != nil {
 		return agenttool.Result{}, err
 	}
+	own, err := c.placeOf(ctx, a.Place)
+	if err != nil {
+		return agenttool.Result{}, err
+	}
 	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: []string(a.Tools), Workdir: workdir}
-	cfg, err := c.configOf(ctx, def)
+	// A peer of a peer that works in a place of its own shares that place.
+	cell := extension.PlaceCellFrom(ctx)
+	if own {
+		def.Place, cell = PlaceClone, &extension.PlaceCell{}
+	} else if cell != nil {
+		def.Cloned = true
+	}
+	cfg, err := c.configOf(ctx, def, cell)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
@@ -447,6 +475,9 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	p, err := c.serveDefined(ctx, kit, def, cfg)
 	if err != nil {
 		return agenttool.Result{}, err
+	}
+	if own {
+		p.clone = newClone(p, cell)
 	}
 	// The definition goes on the creating conversation's record before
 	// the peer can be sent to, so a peer that answers is one a resume
@@ -596,20 +627,43 @@ func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*
 // two halves. ctx is the context of the call that makes it, which says
 // whose call it is (agents.Options.PeerConfig).
 func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition) (*peer, error) {
-	cfg, err := c.configOf(ctx, d)
+	var cell *extension.PlaceCell
+	switch {
+	case d.Place == PlaceClone:
+		cell = &extension.PlaceCell{}
+	case d.Cloned:
+		// Made by a peer in a place of its own, which a resumed session does not have
+		// open: its calls would run in the session's own place.
+		if cell = extension.PlaceCellFrom(ctx); cell == nil {
+			return nil, errors.New("it was created by a peer working in a place of its own, which this session does not have open")
+		}
+	}
+	cfg, err := c.configOf(ctx, d, cell)
 	if err != nil {
 		return nil, err
 	}
-	return c.serveDefined(ctx, kit, d, cfg)
+	p, err := c.serveDefined(ctx, kit, d, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if d.Place == PlaceClone {
+		p.clone = newClone(p, cell)
+		// A place left resting on a record that kept its secret is opened again.
+		if d.PlaceSecret != "" {
+			p.clone.secret, p.clone.again = d.PlaceSecret, d.PlaceHandle
+		}
+	}
+	return p, nil
 }
 
 // configOf is the configuration of the peer d defines. What the loop may
 // give the peer is the loop's, whichever call ctx is of (holding); a
 // definition naming a tool the loop does not hold is refused. Resolving a
 // tool may start a server, so peer_create calls this without c.mu.
-func (c *peerSet) configOf(ctx context.Context, d Definition) (agentturn.Config, error) {
+func (c *peerSet) configOf(ctx context.Context, d Definition, cell *extension.PlaceCell) (agentturn.Config, error) {
 	return c.sub.PeerConfig(c.holding(ctx), c.env, agents.PeerSpec{
 		Name: d.Name, Description: d.Description, Instructions: d.Instructions, Model: d.Model, Tools: d.Tools, Workdir: d.Workdir,
+		Cell: cell, OwnPlace: d.Place == PlaceClone,
 	})
 }
 
@@ -622,6 +676,7 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 	if err != nil {
 		return nil, err
 	}
+	p.def = d
 	p.given, p.level = given, 1
 	if nestedKey(c.key) {
 		p.level = c.noteOf().level + 1
@@ -634,6 +689,9 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 	p.detail = fmt.Sprintf("model %s; tools %s", p.cfg.ModelName, strings.Join(names, ", "))
 	if d.Workdir != "" {
 		p.detail += "; working directory " + d.Workdir
+	}
+	if d.Place == PlaceClone {
+		p.detail += "; a place of its own"
 	}
 	return p, nil
 }
@@ -911,6 +969,14 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		}
 		return agenttool.Result{}, fmt.Errorf("no peer named %q: the peers are %s", a.Peer, strings.Join(names, ", "))
 	}
+	// A peer with a place of its own has it open for the message, and is told where it is.
+	if p.clone != nil {
+		preamble, err := c.openClone(ctx, p)
+		if err != nil {
+			return agenttool.Result{}, err
+		}
+		a.Input = preamble + a.Input
+	}
 	inner, err := json.Marshal(a2atool.Args{Input: a.Input})
 	if err != nil {
 		return agenttool.Result{}, err
@@ -950,7 +1016,8 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			turnDone()
 		}
 		if a.Background {
-			return c.background(ctx, call, p, label, done)
+			res, err := c.background(ctx, call, p, label, done)
+			return p.cloned(res, err)
 		}
 		res, err := p.conversation(label).Execute(ctx, call)
 		if !p.learn(ctx, label, res, err) && err == nil {
@@ -960,7 +1027,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		}
 		if err != nil || res.Task == nil {
 			done()
-			return res, err
+			return p.cloned(res, err)
 		}
 		info, _ := res.Details.(a2atool.TaskInfo)
 		p.fly(label, newFlight(info, res.Task))
@@ -974,7 +1041,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			p.landed(label, res.Task)
 			done()
 		}()
-		return res, nil
+		return p.cloned(res, nil)
 	}
 }
 

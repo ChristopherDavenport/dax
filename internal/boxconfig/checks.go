@@ -212,6 +212,17 @@ func checkLanguage(prefix string, servers []string, max int) error {
 	return nil
 }
 
+// MaxPeers bounds peers_max.
+const MaxPeers = 16
+
+// checkPeersMax refuses a peers_max out of its bounds.
+func checkPeersMax(prefix string, n int) error {
+	if n < 0 || n > MaxPeers {
+		return fmt.Errorf("%speers_max %d: between 0 (the default, 4) and %d", prefix, n, MaxPeers)
+	}
+	return nil
+}
+
 // checkCheckSettings refuses a host's check_kept_runs and check_clip_bytes that
 // are negative or past their bounds.
 func (h HostConfig) checkCheckSettings() error {

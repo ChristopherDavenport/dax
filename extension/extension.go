@@ -24,6 +24,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/toolview"
@@ -78,6 +79,15 @@ type Extension struct {
 	// and its rules, matchers and ReadOnly may name it) and is offered to
 	// no one; one it serves is the extension's tool as any other.
 	SetTools []string
+
+	// BeforeCall is a step the session runs for a call of one of the
+	// extension's Tools after the policy allowed it and before it runs: an
+	// error refuses the call, answered as the tool's own error, and a note
+	// is put before the call's result in the same text the model reads, so
+	// a step that changed the world says so in the result. It is built over
+	// the session's ToolEnv, as the tools are. dax-peer's step for bring is
+	// the one: it hands over an idle peer's place first.
+	BeforeCall func(ToolEnv) func(ctx context.Context, tool string, args json.RawMessage) (note string, err error)
 
 	// InDir says how a call of one of the extension's tools is carried out
 	// in another working directory, for a peer given one (WithWorkdir): it
@@ -542,6 +552,78 @@ func WorkdirFrom(ctx context.Context) string {
 	return dir
 }
 
+// PlaceCell holds the place a peer's calls are made in: its key names the
+// executor the session routes them to, and is empty while the peer has none.
+// It is set by whoever opens the peer's place and read by the session for each
+// call, claim and replay made on a context that carries the cell
+// (WithPlaceCell), so a peer in a place of its own is the same tools under the
+// same policy, run in its own place.
+type PlaceCell struct {
+	mu  sync.Mutex
+	key string
+}
+
+// Key is the place's key, "" for none.
+func (c *PlaceCell) Key() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.key
+}
+
+// Set is the place's key, "" for none.
+func (c *PlaceCell) Set(key string) {
+	c.mu.Lock()
+	c.key = key
+	c.mu.Unlock()
+}
+
+type placeCellKey struct{}
+
+// WithPlaceCell marks ctx as the run of a peer working in the place of cell.
+func WithPlaceCell(ctx context.Context, cell *PlaceCell) context.Context {
+	return context.WithValue(ctx, placeCellKey{}, cell)
+}
+
+// PlaceCellFrom is the cell WithPlaceCell put on ctx, nil for none.
+func PlaceCellFrom(ctx context.Context) *PlaceCell {
+	c, _ := ctx.Value(placeCellKey{}).(*PlaceCell)
+	return c
+}
+
+// Places derives places of their own for peers, in a session whose place can:
+// a box session whose server keeps them. A place is a copy of the session's own
+// as it stands; the session cannot read it and it cannot reach the session's,
+// and what it holds reaches the session only when it is brought.
+type Places interface {
+	// Open derives a place from the session's, opens it as a session of its own
+	// and has the calls made under cell go to it. Its secret goes to the harness
+	// alone.
+	Open(ctx context.Context, cell *PlaceCell) (Place, error)
+	// Reopen opens again, from a secret kept on the record, the place a peer
+	// left resting.
+	Reopen(ctx context.Context, cell *PlaceCell, handle, secret string) (Place, error)
+	// Keep says the redeem secret may go on the record, so that a resumed
+	// session finds a resting place again: the session's store is private to
+	// the user and the place persists.
+	Keep() bool
+}
+
+// Place is a peer's own place, open.
+type Place interface {
+	// Handle is short and public; the session's tools name the place by it.
+	Handle() string
+	// Secret is the redeem secret. It is for the record, and only where Keep
+	// says it may be kept: nothing the model reads holds it.
+	Secret() string
+	// Return ends the place's own session with its work returned to the
+	// session's place, held until it is brought: the peer's hand-over.
+	Return(ctx context.Context) error
+	// Drop ends the place and drops its work.
+	Drop(ctx context.Context) error
+	// Close ends the place's own session, leaving the place resting.
+	Close() error
+}
+
 // ownerKey carries the owner of the work a run starts.
 type ownerKey struct{}
 
@@ -810,6 +892,8 @@ type Env interface {
 	// writes to is still open. The functions run once, last registered
 	// first, and should return in seconds.
 	OnClose(fn func())
+	// Places derives places for peers, nil when the session's place cannot.
+	Places() Places
 	// InMotion registers list as the extension's background work still in
 	// motion: a process still running, a sub-agent still working. The
 	// session calls list as a main-agent run starts and as the status

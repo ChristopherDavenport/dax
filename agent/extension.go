@@ -32,6 +32,9 @@ import (
 // the executor's adapters, and what the policy and the sub-agents need
 // of them.
 type assembly struct {
+	// route is the executor under the binding, which sends a peer's calls to
+	// the place of its own (route.go).
+	route           *routeExec
 	set             *connect.Set
 	tools, readOnly []agenttool.Tool
 	// unclaimed are the tools of a set no extension claims, offered under
@@ -139,7 +142,8 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		}
 		hidden[h] = true
 	}
-	rn := newRenaming(x, setIDs)
+	route := newRouteExec(x)
+	rn := newRenaming(route, setIDs)
 	rn.hidden = hidden
 	// A call made from a peer's working directory is carried out from it.
 	wd := &inDirExec{Executor: rn, rewrite: map[string]func(dir, tool string, args json.RawMessage) json.RawMessage{}}
@@ -147,7 +151,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	if err != nil {
 		return nil, err
 	}
-	a := &assembly{set: set, frames: map[string]eventFramer{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
+	a := &assembly{route: route, set: set, frames: map[string]eventFramer{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
 	extNames := map[string]bool{}
 	claimed := map[string]string{} // lower-case name -> the extension that has it
 	claim := func(ext, name, what string) error {
@@ -180,12 +184,20 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		}
 		own := map[string]bool{}
 		var tools []connect.Bound
+		var pre func(context.Context, string, json.RawMessage) (string, error)
+		if e.BeforeCall != nil {
+			pre = e.BeforeCall(env)
+		}
 		for _, t := range set.Tools() {
 			if t.Set != setID(e) {
 				continue
 			}
 			tools = append(tools, t)
-			a.tools = append(a.tools, t.Adapter)
+			adapter := t.Adapter
+			if pre != nil {
+				adapter = beforeCall(adapter, pre)
+			}
+			a.tools = append(a.tools, adapter)
 			if err := claim(e.Name, t.Name(), "tool"); err != nil {
 				return nil, err
 			}
@@ -760,3 +772,24 @@ func (e *sessionEnv) OnClose(fn func()) {
 }
 
 func (e *sessionEnv) InMotion(list func() []extension.Moving) { e.s.track(list) }
+
+// beforeCall is t with the extension's step run before each call: after the
+// policy allowed it, and with the step's note said before the result.
+func beforeCall(t agenttool.Tool, pre func(context.Context, string, json.RawMessage) (string, error)) agenttool.Tool {
+	return agenttool.Wrap(t, func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+		note, err := pre(ctx, t.Name(), call.Args)
+		if err != nil {
+			return agenttool.Result{}, err
+		}
+		res, err := t.Execute(ctx, call)
+		if err == nil && note != "" {
+			switch {
+			case len(res.Output.Parts) > 0:
+				res.Output.Parts = append(openresponses.Contents{&openresponses.Text{Text: note + "\n\n"}}, res.Output.Parts...)
+			default:
+				res.Output.Text = note + "\n\n" + res.Output.Text
+			}
+		}
+		return res, err
+	})
+}
