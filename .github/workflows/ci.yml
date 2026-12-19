@@ -22,10 +22,12 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go }}
-      # The tests that run a real language server skip without one.
+      # The tests that run a real language server skip without one. gopls
+      # v0.24.0 needs a newer Go than the 1.26 floor, so this one step may
+      # fetch the toolchain it asks for; the build and the tests stay local.
       - name: Install gopls
         run: |
-          go install golang.org/x/tools/gopls@v0.24.0
+          GOTOOLCHAIN=auto go install golang.org/x/tools/gopls@v0.24.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Build
         run: make build
