@@ -109,6 +109,13 @@ type HostConfig struct {
 	// CheckClipBytes is how much of the end of a command's output a check's
 	// result carries; 0 is the library's default.
 	CheckClipBytes int `json:"check_clip_bytes,omitempty"`
+	// LanguageServers are the ecosystems whose language servers the place's
+	// own program may run inside the container, or "all"; none, the default,
+	// offers no language tools. The config is the consent for what runs in the
+	// place: a profile's own list replaces this one, [] turning it off.
+	LanguageServers []string `json:"language_servers,omitempty"`
+	// LanguageServersMax is the most that run at once; 0 is the library's.
+	LanguageServersMax int `json:"language_servers_max,omitempty"`
 
 	// path is the file LoadHostConfig was given, "" for the built-in one, and
 	// through the paths it went through to read it (CheckOutside).
@@ -244,6 +251,11 @@ type Profile struct {
 	// Checks are this profile's checks, beside the host's: one of the same
 	// name replaces the host's.
 	Checks map[string]Check `json:"checks,omitempty"`
+	// LanguageServers and LanguageServersMax replace the host's when the
+	// profile gives LanguageServers (even empty, which turns them off); the
+	// two go together.
+	LanguageServers    []string `json:"language_servers,omitempty"`
+	LanguageServersMax int      `json:"language_servers_max,omitempty"`
 }
 
 // Request is what a session asks of the box host config: a profile,
@@ -292,6 +304,10 @@ type Resolved struct {
 	Units     []Settings
 	// Checks are the profile's checks over the host's, by name.
 	Checks map[string]Check
+	// LanguageServers and LanguageServersMax are the profile's, else the
+	// host's: the ecosystems as written ("all" unexpanded), none for off.
+	LanguageServers    []string
+	LanguageServersMax int
 }
 
 // LoadHostConfig reads the box host config at path. A file that is not
@@ -502,6 +518,9 @@ func (h HostConfig) Check() error {
 			return err
 		}
 	}
+	if err := checkLanguage("", h.LanguageServers, h.LanguageServersMax); err != nil {
+		return err
+	}
 	if err := h.checkCheckSettings(); err != nil {
 		return err
 	}
@@ -533,6 +552,9 @@ func (h HostConfig) checkProfile(name string, p Profile) error {
 		return fmt.Errorf("%s.workspace %q: a unit of kind %s, not workspace", field, p.Workspace, w.kind())
 	}
 	if err := checkChecks(field+".checks", p.Checks); err != nil {
+		return err
+	}
+	if err := checkLanguage(field+".", p.LanguageServers, p.LanguageServersMax); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
@@ -767,7 +789,10 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 		return Resolved{}, err
 	}
 	s.Rules = rules
-	out := Resolved{Profile: name, Workspace: s, Checks: h.mergeChecks(p)}
+	out := Resolved{Profile: name, Workspace: s, Checks: h.mergeChecks(p), LanguageServers: slices.Clone(h.LanguageServers), LanguageServersMax: h.LanguageServersMax}
+	if p.LanguageServers != nil {
+		out.LanguageServers, out.LanguageServersMax = slices.Clone(p.LanguageServers), p.LanguageServersMax
+	}
 	want := p.MCP
 	if len(r.MCP) > 0 {
 		for _, m := range r.MCP {

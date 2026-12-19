@@ -232,3 +232,34 @@ func TestCheckLines(t *testing.T) {
 		t.Error("no checks, no lines")
 	}
 }
+
+// A box's language servers are the profile's list over the host's, resolved by
+// the library (all is every shipped one), and reach the box server's options; a
+// name the library has no server for is refused naming the profile.
+func TestBoxLanguageServers(t *testing.T) {
+	h := boxconfig.HostConfig{LanguageServers: []string{"go"}, LanguageServersMax: 2}
+	r, err := h.Resolve(boxconfig.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names, err := LanguageServers(r); err != nil || strings.Join(names, ",") != "go" {
+		t.Errorf("LanguageServers = %v, %v", names, err)
+	}
+	o := Options{Host: h}
+	got := serverOptions(fakeServerMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, o, ServerSettings{Name: "dax", Version: "v1"})
+	if strings.Join(got.Language.Servers, ",") != "go" || got.Language.Max != 2 {
+		t.Errorf("Language = %+v", got.Language)
+	}
+	all, _ := boxconfig.HostConfig{LanguageServers: []string{"all"}}.Resolve(boxconfig.Request{})
+	if names, err := LanguageServers(all); err != nil || len(names) < 2 {
+		t.Errorf("all = %v, %v", names, err)
+	}
+	bad, _ := boxconfig.HostConfig{LanguageServers: []string{"cobol"}}.Resolve(boxconfig.Request{})
+	if _, err := LanguageServers(bad); err == nil || !strings.Contains(err.Error(), `profile "default"`) || !strings.Contains(err.Error(), "cobol") {
+		t.Errorf("an unshipped ecosystem: %v", err)
+	}
+	none := serverOptions(fakeServerMaker{}, agentworkspace.MakeRequest{Location: "/home/me/app"}, Options{}, ServerSettings{Name: "dax"})
+	if len(none.Language.Servers) != 0 {
+		t.Errorf("no config, Language = %+v", none.Language)
+	}
+}

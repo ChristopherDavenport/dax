@@ -159,3 +159,54 @@ func TestChecksInAHostConfigInsideTheProjectAreRefused(t *testing.T) {
 		t.Errorf("CheckOutside over another project: %v", err)
 	}
 }
+
+// language_servers is in the host config and in a profile; the profile's list
+// replaces the host's (with its cap), [] turns them off, and a name that is not
+// an ecosystem's is refused.
+func TestLanguageServersInTheHostConfig(t *testing.T) {
+	h := HostConfig{
+		LanguageServers: []string{"go"}, LanguageServersMax: 2,
+		Units: map[string]Unit{"workspace": {}},
+		Profiles: map[string]Profile{
+			"default": {Workspace: "workspace"},
+			"rust":    {Workspace: "workspace", LanguageServers: []string{"rust", "go"}, LanguageServersMax: 3},
+			"none":    {Workspace: "workspace", LanguageServers: []string{}},
+		},
+		DefaultProfile: "default",
+	}
+	if err := h.Check(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		profile string
+		want    string
+		max     int
+	}{{"default", "go", 2}, {"rust", "rust,go", 3}, {"none", "", 0}} {
+		r, err := h.Resolve(Request{Profile: tc.profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(r.LanguageServers, ","); got != tc.want || r.LanguageServersMax != tc.max {
+			t.Errorf("profile %s: %q max %d, want %q max %d", tc.profile, got, r.LanguageServersMax, tc.want, tc.max)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		h    HostConfig
+		err  string
+	}{
+		{"all", HostConfig{LanguageServers: []string{"all"}}, ""},
+		{"not a name", HostConfig{LanguageServers: []string{"Go; rm"}}, "language_servers"},
+		{"a cap with no servers", HostConfig{LanguageServersMax: 2}, "language_servers_max"},
+		{"a negative cap", HostConfig{LanguageServers: []string{"go"}, LanguageServersMax: -1}, "language_servers_max"},
+		{"a profile's bad name", HostConfig{Profiles: map[string]Profile{"default": {Workspace: "workspace", LanguageServers: []string{"x y"}}}}, "profiles.default.language_servers"},
+	} {
+		err := tc.h.Check()
+		switch {
+		case tc.err == "" && err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)):
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.err)
+		}
+	}
+}

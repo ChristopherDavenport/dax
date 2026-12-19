@@ -17,6 +17,8 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/language"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
+	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
@@ -174,5 +176,33 @@ func TestDaxLanguageIsBuiltOnlyWhenTurnedOnAndNeverServed(t *testing.T) {
 	}
 	if hasExtension(served, language.Name) {
 		t.Error("a served command builds dax-language")
+	}
+}
+
+// In a box the box host config's language_servers decide, not the session's:
+// one line says which applies when the session gave its own.
+func TestABoxsLanguageServersAreTheBoxHostConfigs(t *testing.T) {
+	host := func(servers ...string) boxconfig.HostConfig {
+		return boxconfig.HostConfig{LanguageServers: servers, Units: map[string]boxconfig.Unit{"workspace": {}}}
+	}
+	for _, tc := range []struct {
+		name    string
+		session []string
+		hc      boxconfig.HostConfig
+		want    []string
+		note    string
+	}{
+		{"neither", nil, host(), nil, ""},
+		{"the box's alone", nil, host("go"), []string{"go"}, ""},
+		{"both", []string{"rust"}, host("go"), []string{"go"}, "the box host config's language_servers (profile default: go) applies"},
+		{"the session's alone", []string{"go"}, host(), nil, "a box offers none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := config.Settings{LanguageServers: tc.session, Box: &config.BoxSettings{}}
+			got, _, note, err := boxLanguage(s, tc.hc)
+			if err != nil || !slices.Equal(got, tc.want) || !strings.Contains(note, tc.note) || (tc.note == "") != (note == "") {
+				t.Errorf("boxLanguage = %v, %q, %v; want %v, %q", got, note, err, tc.want, tc.note)
+			}
+		})
 	}
 }

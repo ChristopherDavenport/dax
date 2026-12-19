@@ -6,6 +6,7 @@ import (
 
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/ChristopherDavenport/workspace-mcp/language"
 
 	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 )
@@ -47,6 +48,19 @@ func planCommands(cmds []boxconfig.PlanCommand) []agentworkspace.PlanCommand {
 		}
 	}
 	return out
+}
+
+// LanguageServers are the ecosystems whose language servers the place may run,
+// as workspace-mcp's language.Resolve gives them (sorted, "all" expanded): the
+// profile's own list, else the host's. None, the default, offers no language
+// tools. A name that is no ecosystem with a shipped server is refused, saying
+// which profile named it.
+func LanguageServers(r boxconfig.Resolved) ([]string, error) {
+	names, err := language.Resolve(r.LanguageServers)
+	if err != nil {
+		return nil, fmt.Errorf("box: profile %q: language_servers: %w", r.Profile, err)
+	}
+	return names, nil
 }
 
 // checkError tells the person the full text of a maker error that a check's

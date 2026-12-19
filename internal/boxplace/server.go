@@ -135,8 +135,12 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 	// The checks are the profile's over the host's; a config that does not
 	// resolve was refused before, by prepare.
 	var checks map[string]box.Check
+	var lang box.Language
 	if r, err := o.Host.Resolve(o.Request); err == nil {
 		checks = boxChecks(r.Checks)
+		if names, err := LanguageServers(r); err == nil {
+			lang = box.Language{Servers: names, Max: r.LanguageServersMax}
+		}
 	}
 	return box.Options{
 		Name:    s.Name,
@@ -166,7 +170,11 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		// number of kept runs is read back by the box.
 		Checks:    checks,
 		ClipBytes: o.Host.CheckClipBytes,
-		OnError:   checkError(sayOf(o)),
+		// The config is the consent for the servers the place's own program
+		// runs inside the container; a start still asks the person, through
+		// dax-language's rules.
+		Language: lang,
+		OnError:  checkError(sayOf(o)),
 	}
 }
 

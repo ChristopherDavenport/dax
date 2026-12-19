@@ -184,6 +184,34 @@ func checkCommands(field string, cmds []PlanCommand) error {
 	return nil
 }
 
+// MaxLanguageServers bounds language_servers_max and the list's length.
+const MaxLanguageServers = 16
+
+// languageName is an ecosystem's name as the library's serve takes it, or all.
+var languageName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+// checkLanguage refuses a language_servers list that names what is not an
+// ecosystem's name and a cap out of its bounds; prefix names the scope
+// ("profiles.x.", or "" for the host's). Whether an ecosystem has a server is
+// the library's to say (internal/boxplace).
+func checkLanguage(prefix string, servers []string, max int) error {
+	if len(servers) > MaxLanguageServers {
+		return fmt.Errorf("%slanguage_servers: %d names; at most %d", prefix, len(servers), MaxLanguageServers)
+	}
+	for _, n := range servers {
+		if !languageName.MatchString(n) {
+			return fmt.Errorf("%slanguage_servers: %q is not an ecosystem's name (lower-case letters, digits and -), or all", prefix, n)
+		}
+	}
+	if max < 0 || max > MaxLanguageServers {
+		return fmt.Errorf("%slanguage_servers_max %d: between 0 (the default) and %d", prefix, max, MaxLanguageServers)
+	}
+	if max > 0 && len(servers) == 0 {
+		return fmt.Errorf("%slanguage_servers_max is set but language_servers names none", prefix)
+	}
+	return nil
+}
+
 // checkCheckSettings refuses a host's check_kept_runs and check_clip_bytes that
 // are negative or past their bounds.
 func (h HostConfig) checkCheckSettings() error {

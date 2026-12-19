@@ -87,6 +87,9 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 	if err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
 	}
+	if _, err := LanguageServers(r); err != nil {
+		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
+	}
 	if err := refuseMounts(r.Profile, r.Units); err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
 	}

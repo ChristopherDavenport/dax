@@ -39,6 +39,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/hooks"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
@@ -451,6 +452,25 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if len(catalogue) > 0 {
 		subagent = ""
 	}
+	// In a box the box host config decides whether language servers exist
+	// (it is the consent for what runs inside the container), so it is read
+	// here, before the extensions are chosen, and not again at the box.
+	var boxHC boxconfig.HostConfig
+	languageServers, languageMax := settings.LanguageServers, settings.LanguageServersMax
+	if settings.Box != nil {
+		hc, err := loadProjectHostConfig(settings.Box.HostConfig, dir)
+		if err != nil {
+			return fmt.Errorf("--box: %w", err)
+		}
+		boxHC = hc
+		var note string
+		if languageServers, languageMax, note, err = boxLanguage(settings, hc); err != nil {
+			return fmt.Errorf("--box: %w", err)
+		}
+		if note != "" {
+			fmt.Fprintln(os.Stderr, note)
+		}
+	}
 	exts, err := p.selected(choice{
 		MaxReadBytes: settings.MaxReadBytes,
 		Agents:       settings.Agents, SubagentModel: subagent, Models: catalogue,
@@ -460,8 +480,8 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		MemoryIndex:        settings.Memory.IndexScopes,
 		Peers:              settings.Peers,
 		Hooks:              hookOpts,
-		LanguageServers:    settings.LanguageServers,
-		LanguageServersMax: settings.LanguageServersMax,
+		LanguageServers:    languageServers,
+		LanguageServersMax: languageMax,
 	})
 	if err != nil {
 		return err
@@ -502,10 +522,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		dialed []abandoner
 	)
 	if settings.Box != nil {
-		hc, err := loadProjectHostConfig(settings.Box.HostConfig, dir)
-		if err != nil {
-			return fmt.Errorf("--box: %w", err)
-		}
+		hc := boxHC
 		if settings.Box.GuardIgnored {
 			fmt.Fprintln(os.Stderr, "box: box.guard is ignored: a box protects the repository itself now. In box.mode rw a program in the box can change what your git hooks run, such as node_modules/.bin, and your next git command may run it; clone does not have this. Remove box.guard from your config")
 		}
@@ -1595,4 +1612,25 @@ func instructionRefresh(mode string, ttl time.Duration) agentkit.Refresh {
 		return agentkit.RefreshEachCall()
 	}
 	return agentkit.RefreshWhenCold(ttl)
+}
+
+// boxLanguage is the language servers a box session has: the box host config's
+// for the session's profile, never the session's own language_servers, with a
+// line, when the session gave its own, saying which applies.
+func boxLanguage(settings config.Settings, hc boxconfig.HostConfig) (servers []string, max int, note string, err error) {
+	r, err := hc.Resolve(settings.Box.Request)
+	if err != nil {
+		return nil, 0, "", fmt.Errorf("box: %w", err)
+	}
+	names, err := boxplace.LanguageServers(r)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	switch {
+	case len(settings.LanguageServers) > 0 && len(names) > 0:
+		note = fmt.Sprintf("language servers: in a box the box host config's language_servers (profile %s: %s) applies, not yours or --language-servers", r.Profile, strings.Join(names, ", "))
+	case len(settings.LanguageServers) > 0:
+		note = fmt.Sprintf("language servers: a box offers none, since the box host config's profile %s names no language_servers; yours (or --language-servers) does not apply in a box", r.Profile)
+	}
+	return names, r.LanguageServersMax, note, nil
 }
