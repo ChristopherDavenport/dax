@@ -22,8 +22,8 @@ github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.4 h1:0Mmo9YMj7ZM
 github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.4/go.mod h1:7D517ssCViBT7u5kMKTHc/ehX4xyr6sNbvduBDPpj6M=
 github.com/ChristopherDavenport/agenteval v0.0.21 h1:y18N7C9vcYjCHYKoHax3VsXmm9P3yJxPL+ChS+q+BJE=
 github.com/ChristopherDavenport/agenteval v0.0.21/go.mod h1:+x09WArE4FdX9UANF5ISZFSnX/D6HCgYqpYqxiISLAg=
-github.com/ChristopherDavenport/agentkit v0.0.32 h1:kaDJokgayIKqc3eXx+PruNylCEQQ1XRPVETKYTWoN+I=
-github.com/ChristopherDavenport/agentkit v0.0.32/go.mod h1:8YWXTgcqoGFZYoQtyWFKrgnoATRKmwnenxcbWSS3IZI=
+github.com/ChristopherDavenport/agentkit v0.0.33 h1:HWtlS09XS9zNplFuYfKIBJjL6YYMlrJwxcHhrzgqBzM=
+github.com/ChristopherDavenport/agentkit v0.0.33/go.mod h1:8YWXTgcqoGFZYoQtyWFKrgnoATRKmwnenxcbWSS3IZI=
 github.com/ChristopherDavenport/agentmemory v0.0.15 h1:rG3Sm6MYkz/weyfA5Kr3szbJoSEtO63FigRETuIey0k=
 github.com/ChristopherDavenport/agentmemory v0.0.15/go.mod h1:7yQH1CFhSGaaEck1+H/HzER0Y6ETcJeZZDRHb9fLN30=
 github.com/ChristopherDavenport/agentpolicy v0.0.22 h1:jPdyreO50XutysnFVvqj0RTuIwjgZxm5r6G0QnWBPdA=
@@ -68,8 +68,8 @@ github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27 h1:wxe
 github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27/go.mod h1:dvCn3e57Vt3I7vk7hfeCed3NcQ+j0jkwlTTLFwCkvQA=
 github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27 h1:EdJDH8ulxzQ8Ltpb02fkGeNUKs64AvIq+T2HnDLWE2U=
 github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27/go.mod h1:gtAuDsh828uAsQ/WTRkwwjblTbrLjxWiTkRreZ5fekM=
-github.com/ChristopherDavenport/workspace-mcp v0.0.16 h1:1Z7fW1aohA38PIVpGxKjaJ1zmmX/kLzw4jmlxtdboG4=
-github.com/ChristopherDavenport/workspace-mcp v0.0.16/go.mod h1:gdXwM3EG3uMgzWhNdwbs0DHd7nZvvNSEUtLYcVqUc6s=
+github.com/ChristopherDavenport/workspace-mcp v0.0.17 h1:eCC44mH8YlF3xjhV8OnGeoDu/bGn3DkYLHlr46XW0Vw=
+github.com/ChristopherDavenport/workspace-mcp v0.0.17/go.mod h1:gdXwM3EG3uMgzWhNdwbs0DHd7nZvvNSEUtLYcVqUc6s=
 github.com/MakeNowJust/heredoc v1.0.0 h1:cXCdzVdstXyiTqTvfqk9SDHpKNjxuom+DOlyEeQ4pzQ=
 github.com/MakeNowJust/heredoc v1.0.0/go.mod h1:mG5amYoWBHf8vpLOuehzbGGw0EHxpZZ6lCpQ4fNJ8LE=
 github.com/a2aproject/a2a-go v0.3.15 h1:h5YpCiPq3jxQ5rIns7oDjPag3ivP8u817AzdA4F+NiI=
