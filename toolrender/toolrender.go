@@ -256,11 +256,14 @@ func lines(s string) []string {
 // clip cuts s to lineRunes runes.
 func clip(s string) string { return clipTo(s, lineRunes) }
 
-// clipTo cuts s to n runes, ending in … when it cut.
+// clipTo cuts s to n runes, ending in … when it cut. Every string a result gives
+// (a check's name, origin, description, a service's name) is untrusted text, so it is
+// cleaned for the terminal first (view.Clean: control, escape and bidirectional
+// characters), then clipped.
 func clipTo(s string, n int) string {
-	r := []rune(s)
+	r := []rune(view.Clean(s))
 	if len(r) <= n {
-		return s
+		return string(r)
 	}
 	return string(r[:n-1]) + "…"
 }

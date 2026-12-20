@@ -360,4 +360,4 @@ func (checkOutputRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bo
 }
 
 // oneLine is s with its white space, line breaks included, made single spaces.
-func spaced(s string) string { return strings.Join(strings.Fields(s), " ") }
+func spaced(s string) string { return strings.Join(strings.Fields(view.Clean(s)), " ") }

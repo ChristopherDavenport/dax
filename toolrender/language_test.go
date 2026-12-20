@@ -1,6 +1,7 @@
 package toolrender
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -282,5 +283,35 @@ func TestAProjectChecksOriginAndReasonAreDrawn(t *testing.T) {
 	res := view.Call{Name: "check", Args: `{"name":"lint"}`, State: view.CallEnded, Output: `{"check":"lint","run":2,"state":"passed","definitive":false,"not_definitive":"restores nothing: the files it runs against are the working tree's"}`}
 	if got, want := drawn(rs["check"].Body(res, false)), []string{"lint: passed (run 2), not definitive: restores nothing: the files it runs against are the working tree's"}; !slices.Equal(got, want) {
 		t.Errorf("check drawn as %q, want %q", got, want)
+	}
+}
+
+// What a result says of a check (its name, origin, state, why it is not definitive, a
+// service's name) is untrusted text: ESC, CSI sequences and bidirectional marks are removed
+// before it is clipped and drawn.
+func TestAChecksUntrustedWordsAreCleanedWhenDrawn(t *testing.T) {
+	const evil = "\x1b[2J\x1b]0;owned\x07\u202eevil\u2066x\u2069\r\x9b31m"
+	js := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+	rs := Checks()
+	status := view.Call{Name: "check_status", Args: `{}`, State: view.CallEnded, Output: `{"checks":[` +
+		`{"check":` + js("a"+evil) + `,"origin":` + js("from "+evil) + `,"last_run":{"run":1,"state":` + js("failed"+evil) + `,"definitive":false,"not_definitive":` + js("why "+evil) + `,"tree_is_run":"true"}}]}`}
+	res := view.Call{Name: "check", Args: `{"name":"a"}`, State: view.CallEnded, Output: `{"check":` + js("a"+evil) + `,"run":1,"state":"failed","definitive":false,"not_definitive":` + js("why "+evil) + `,"services":[{"name":` + js("db"+evil) + `,"state":` + js("up"+evil) + `}]}`}
+	for name, lines := range map[string][]string{
+		"check_status": drawn(rs["check_status"].Body(status, false)),
+		"check":        drawn(rs["check"].Body(res, false)),
+	} {
+		if len(lines) == 0 {
+			t.Fatalf("%s drew nothing", name)
+		}
+		for _, l := range lines {
+			for _, r := range l {
+				if r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == 0x202e || (r >= 0x2066 && r <= 0x2069) {
+					t.Errorf("%s drew %U in %q", name, r, l)
+				}
+			}
+			if strings.Contains(l, "\x1b") {
+				t.Errorf("%s drew an escape: %q", name, l)
+			}
+		}
 	}
 }
