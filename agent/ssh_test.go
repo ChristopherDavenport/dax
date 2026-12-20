@@ -27,6 +27,7 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
+	"github.com/ChristopherDavenport/dax/ext/boxcheck"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/extension"
@@ -72,7 +73,7 @@ while [ $# -gt 0 ]; do
 done
 shift
 cd "$d/home" || exit 255
-export HOME="$d/home" PATH=/usr/bin:/bin
+export HOME="$d/home" PATH="$d/bin:/usr/bin:/bin"
 case $1 in
   *ws-ready*) if [ -f "$d/rewrite" ]; then sh -c "$1" | sed -u -f "$d/rewrite"; exit; fi;;
 esac
@@ -842,6 +843,60 @@ func TestSSHPassesTheEcosystemChecks(t *testing.T) {
 			}
 			if tc.want != "" && !strings.Contains(string(calls), tc.want) {
 				t.Errorf("ssh was run with %q, want %s", calls, tc.want)
+			}
+		})
+	}
+}
+
+// A derived check's run over ssh asks, as it does in a local directory, until the
+// user's rule for its ecosystem allows it. The remote has a go.mod and, as a go on
+// its PATH (without one the check is not offered), a stub.
+func TestADerivedCheckOverSSHAsksUnlessAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		allow []string
+		asked bool
+	}{
+		{"no rule", nil, true},
+		{"the ecosystem allowed", []string{"check(check:derived:go)"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := fakeSSH(t)
+			write(t, filepath.Join(fake, "bin", "go"), "#!/bin/sh\nexit 0\n")
+			if err := os.Chmod(filepath.Join(fake, "bin", "go"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			model := &scripted{calls: [][2]string{{"check", `{"name":"go-test"}`}}}
+			here := options(t, model)
+			dir, err := filepath.EvalSymlinks(here.Dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(dir, "go.mod"), "module example.test/x\n\ngo 1.22\n")
+			write(t, filepath.Join(dir, "x.go"), "package x\n")
+			ex := dialFake(t, "ssh://box.example"+dir, ExecutorOptions{EcosystemChecks: []string{"go"}})
+			o := offeredOptions(t, model, ex)
+			o.Extensions = append(o.Extensions, boxcheck.New(boxcheck.Options{}))
+			o.Policy = &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: tc.allow}}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			s, err := New(ctx, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if !slices.Contains(toolNames(s), "check") {
+				t.Fatalf("the session has no check tool over ssh: %v", toolNames(s))
+			}
+			var asked []string
+			if _, err := promptOn(ctx, s, "check it", func(c *openresponses.FunctionCall, reason string) bool {
+				asked = append(asked, c.Name+": "+reason)
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.ContainsFunc(asked, func(a string) bool { return strings.HasPrefix(a, "check: ") }); got != tc.asked {
+				t.Errorf("check asked %v, want %v (%v)", got, tc.asked, asked)
 			}
 		})
 	}

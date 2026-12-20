@@ -1540,8 +1540,10 @@ and in every result: **a check in a box is definitive, a check in place is not.*
 - **Over ssh**, `ecosystem_checks` goes to the remote's `serve` as
   `--ecosystem-checks` (`"all"` or the list; `"off"` passes nothing), so the
   checks are derived from the project in the remote directory and run there, in
-  place, never definitive. A remote without the ecosystem's tool on its `PATH`
-  (no `go`, say) derives nothing. The question before a derived run is the same
+  place, never definitive. A derived check whose program is not found on the
+  remote's `PATH` (the one a non-interactive ssh command gets) is not offered, and
+  the remote's place statement says so: `ecosystem checks: "go-test" is not
+  offered: "go" was not found on this machine's PATH`. The question before a derived run is the same
   as here (`check:derived:go`): the remote's claim carries that subject and dax's
   rules answer it. Your `checks_file` is this machine's and is not sent.
 - **Over an executor**, the checks are the other side's: a `serve` started with
