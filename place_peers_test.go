@@ -336,6 +336,117 @@ func TestAClonePeerWorksInItsOwnPlaceAndIsBroughtIdle(t *testing.T) {
 	}
 }
 
+// twoPeers is the parent and two clone peers, the peers told apart by a word in
+// the first message each was sent.
+type twoPeers struct {
+	echo.Adapter
+	parent openresponses.Streamer
+	peers  map[string]*messageModel
+}
+
+func (d *twoPeers) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	if !strings.Contains(req.Instructions, "You work in a copy of the main agent's files") {
+		return d.parent.CreateStream(ctx, req, sink)
+	}
+	for _, it := range req.Input {
+		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
+			for word, peer := range d.peers {
+				if strings.Contains(m.Text(), word) {
+					return peer.CreateStream(ctx, req, sink)
+				}
+			}
+		}
+	}
+	return d.parent.CreateStream(ctx, req, sink)
+}
+
+// Two peers created with place clone each work in their own place, also once
+// the other's is open: a peer's later message writes where its first did, and
+// neither place holds the other's files. Bringing one leaves the other its place.
+func TestTwoClonePeersEachWorkInTheirOwnPlace(t *testing.T) {
+	model := &twoPeers{
+		peers: map[string]*messageModel{
+			"ALPHA": {perMessage: [][][2]string{
+				{{"write", `{"path":"alpha1.txt","content":"alpha one\n"}`}},
+				{{"write", `{"path":"alpha2.txt","content":"alpha two\n"}`}, {"bash", `{"command":"ls"}`}},
+				{{"write", `{"path":"alpha3.txt","content":"alpha three\n"}`}},
+			}},
+			"BETA": {perMessage: [][][2]string{
+				{{"write", `{"path":"beta1.txt","content":"beta one\n"}`}, {"bash", `{"command":"ls"}`}},
+			}},
+		},
+		parent: &scriptedCalls{calls: [][2]string{
+			{"peer_create", `{"name":"alpha","description":"works","place":"clone"}`},
+			{"peer_create", `{"name":"beta","description":"works","place":"clone"}`},
+			{"peer_send", `{"peer":"alpha","input":"ALPHA: write the first file"}`},
+			{"peer_send", `{"peer":"beta","input":"BETA: write your file"}`},
+			{"peer_send", `{"peer":"alpha","input":"write the second file"}`},
+			{"bring", `{"handle":"p2"}`},
+			{"peer_send", `{"peer":"alpha","input":"write the third file"}`},
+			{"bring", `{"handle":"p1"}`},
+			{"bash", `{"command":"echo p1: $(git ls-tree -r --name-only refs/remotes/derived/p1/main) && echo p2: $(git ls-tree -r --name-only refs/remotes/derived/p2/main)"}`},
+			{"derived", `{}`},
+		}},
+	}
+	rig := newPeerRig(t, model)
+	s, outs := rig.run(t, "go")
+	defer s.Close()
+	if len(outs) != 10 {
+		t.Fatalf("%d outputs, want 10: %q", len(outs), outs)
+	}
+	for i, want := range map[int]string{
+		2: "place p1 (working)",
+		3: "place p2 (working)",
+		4: "place p1 (working)",
+		6: "place p1 (working)",
+	} {
+		if !strings.Contains(outs[i], want) {
+			t.Errorf("output %d = %q, want it to hold %q", i, outs[i], want)
+		}
+	}
+	// What each place returned is its own peer's work alone.
+	var p1, p2 string
+	for _, line := range strings.Split(outs[8], "\n") {
+		if rest, ok := strings.CutPrefix(line, "p1: "); ok {
+			p1 = rest
+		}
+		if rest, ok := strings.CutPrefix(line, "p2: "); ok {
+			p2 = rest
+		}
+	}
+	for _, name := range []string{"alpha1.txt", "alpha2.txt", "alpha3.txt"} {
+		if !strings.Contains(p1, name) {
+			t.Errorf("p1's work lacks %s: %q", name, p1)
+		}
+		if strings.Contains(p2, name) {
+			t.Errorf("p2's work holds the other peer's %s: %q", name, p2)
+		}
+	}
+	if !strings.Contains(p2, "beta1.txt") || strings.Contains(p1, "beta1.txt") {
+		t.Errorf("beta1.txt belongs in p2 alone: p1 %q, p2 %q", p1, p2)
+	}
+	// And what each peer saw in its own tree, while both places were open.
+	model.peers["ALPHA"].mu.Lock()
+	alphaSaw := strings.Join(model.peers["ALPHA"].outs, "\n")
+	model.peers["ALPHA"].mu.Unlock()
+	model.peers["BETA"].mu.Lock()
+	betaSaw := strings.Join(model.peers["BETA"].outs, "\n")
+	model.peers["BETA"].mu.Unlock()
+	if strings.Contains(alphaSaw, "beta1.txt") {
+		t.Errorf("alpha saw beta's file in its place: %q", alphaSaw)
+	}
+	if strings.Contains(betaSaw, "alpha1.txt") {
+		t.Errorf("beta saw alpha's file in its place: %q", betaSaw)
+	}
+	if strings.Count(outs[9], `"brought"`) != 2 {
+		t.Errorf("derived after both were brought: %q", outs[9])
+	}
+	// One place a peer: alpha kept its own through beta's bring.
+	if n := len(placeIDs(rig.m)) - 1; n != 2 {
+		t.Errorf("%d derived places, want 2", n)
+	}
+}
+
 func placeIDs(m *peerFakeMaker) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
