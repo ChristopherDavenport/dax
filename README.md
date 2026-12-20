@@ -1622,6 +1622,8 @@ commit to the repository decides the commands, environment and health checks
 that run beside the place, within the images you listed. If you do not want
 that, point `file` at an absolute path outside the project.
 
+With `images` and no `file`, the project's root `workspace.md` may name the compose file (see [workspace.md](#workspacemd)); in `clone` mode only, read from disk as you left it.
+
 Only the compose keys the maker can keep are honoured, a closed list of them
 (image, command, entrypoint, environment, expose, healthcheck, volumes, tmpfs,
 depends_on and resource limits); others are overridden or refused, and a service has no
@@ -1684,9 +1686,9 @@ When it is in force:
 | a local directory | **off by default**: set `project_file: "on"` in your own config. The checks run in place, as you, over files the session can write, so they are never definitive, and **the first run of a file's check asks**, showing the check, its file and its commands; `a` answers for the session. The answer names the file's content, so a changed file asks again |
 | an executor, `--workspace ssh://` | not read: the statement that side serves is its own |
 
-In a box, `services` may give `images` and no `file` when the project's root file names the compose
-file. dax cannot read that file for the box yet (the library's reader is not exported), so a
-box configured that way starts no service from the project's file; give `services.file` for now.
+In a box in `clone` mode, `services` may give `images` and no `file`: the project's root `workspace.md` may then name the
+compose file (`services: {file: compose.yaml}`), read from disk as you left it, uncommitted edits included. A
+`services.file` in the host config is yours and wins; `project_file: "off"` turns the project's naming off.
 
 ### On this machine, in place
 
