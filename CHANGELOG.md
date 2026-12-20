@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.95 - 2026-12-20
 
 - Fixed: a box check's result no longer carries "the baseline build did not finish cleanly: command 1 exited 127" in an image whose `go` (or `cargo`) lies outside the system directories: the baseline now runs with the image's PATH, so the build cache is warm again. A place returned with no new work says `check test: passed (run 1) on the tree returned` where it said the tree was not known, also when the session began with uncommitted changes.
 - Dependencies: workspace-mcp v0.0.16 and agentworkspace v0.0.26 (with `mcpworkspace`, `tunnel` and `compose`).
