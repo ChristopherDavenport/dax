@@ -5,6 +5,10 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: which workspace tools the session has now follows what the workspace serves, not whether it is a box. In any executor session (`--box`, `--executor`, an executor URL, `--workspace ssh://`) dax claims the check, peer, service and language sets and the model gets exactly the tools the workspace serves, with the check and service instructions only then; before, an executor's served checks came with no instructions, and its services and peers were not claimed at all. A set the workspace serves at another version than dax runs is not bound, with one line saying so. Language servers still need `language_servers` (or a box's host config); an executor that does not serve them no longer ends the session: it starts without them, with one line. A plain local session is unchanged. (`extension.Extension.InstructWhenBound` is new; `boxcheck.Options.Offered` and `boxservice.Options.Offered` no longer decide anything and are kept so programs compile.)
+
 ## v0.0.97 - 2026-12-20
 
 - Changed: every line in dax's warnings now starts with who wrote it, so you can tell which process said what: `mcp <name>:` for an MCP server's standard error (a configured, an added or a workspace's offered server, by the name its tools carry), `executor:` for the executor launcher's, `box:` for the box server's notes and `dax:` for dax's own (the checks notes, the hub's log). A process's text is cleaned first and cannot start a line of its own, and a line left unfinished is ended before another writer's text. (`agent.LabelledWarnings` is the new exported writer.)
