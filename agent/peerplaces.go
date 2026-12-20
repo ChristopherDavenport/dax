@@ -30,6 +30,10 @@ type PeerPlaces interface {
 	State(ctx context.Context, handle string) (string, error)
 	// Drop drops the derived place with the handle, whatever state it is in.
 	Drop(ctx context.Context, handle string) error
+	// DropIf drops the derived place with the handle if its state, read again
+	// immediately before, is still expected; else it returns
+	// extension.ErrPlaceChanged and drops nothing. A place that is gone is no error.
+	DropIf(ctx context.Context, handle, expected string) error
 }
 
 // PeerPlace is a derived place, open as a session of its own.
@@ -85,6 +89,10 @@ func (s *places) State(ctx context.Context, handle string) (string, error) {
 }
 
 func (s *places) Drop(ctx context.Context, handle string) error { return s.p.Drop(ctx, handle) }
+
+func (s *places) DropIf(ctx context.Context, handle, expected string) error {
+	return s.p.DropIf(ctx, handle, expected)
+}
 
 // attach routes the cell's calls to pp's executor.
 func (s *places) attach(cell *extension.PlaceCell, pp PeerPlace) extension.Place {

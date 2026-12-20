@@ -270,6 +270,9 @@ type peerSet struct {
 	// reserved are the names the user's config gives a peer, connected
 	// or not, which no created peer takes.
 	reserved map[string]bool
+	// closingNames are the peers peer_close has taken out of the set and not yet
+	// ended or put back: a send or a create naming one is told so.
+	closingNames map[string]bool
 }
 
 // peer is one peer: the client that reaches it, and its conversations.
@@ -281,6 +284,9 @@ type peer struct {
 	name string
 	// closing says peer_close is ending the peer: a send it cuts says why.
 	closing atomic.Bool
+	// live counts the peer's runs going (record), which a close with drop_work waits
+	// for before it drops the place.
+	live atomic.Int64
 	// gen is the peer's generation (Definition.Generation).
 	gen int
 	// remote names the peer in a question it asks (answerer), and holds
@@ -484,6 +490,9 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 		}
 		if c.reserved[a.Name] {
 			return fmt.Errorf("the name %s is a peer the user configured; send to it with %s, or choose another name", a.Name, SendTool)
+		}
+		if c.closingNames[a.Name] {
+			return fmt.Errorf("the peer %s is being closed; create a peer of that name once it is", a.Name)
 		}
 		if _, ok := c.defs[a.Name]; ok || c.peers[a.Name] != nil {
 			return fmt.Errorf("a peer named %s exists; send to it with %s, or choose another name", a.Name, SendTool)
@@ -1026,6 +1035,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	for n := range c.defs {
 		names = append(names, n)
 	}
+	being := p == nil && c.closingNames[a.Peer]
 	if p != nil {
 		c.touch(p)
 	}
@@ -1033,6 +1043,8 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	if p == nil {
 		sort.Strings(names)
 		switch {
+		case being:
+			return agenttool.Result{}, fmt.Errorf("the peer %s is being closed (%s); it takes no message", a.Peer, CloseTool)
 		case why != "":
 			return agenttool.Result{}, errors.New(why)
 		case len(names) == 0 && !c.creates:
@@ -1041,6 +1053,9 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			return agenttool.Result{}, fmt.Errorf("no peer named %q: there is none; create one with %s", a.Peer, CreateTool)
 		}
 		return agenttool.Result{}, fmt.Errorf("no peer named %q: the peers are %s", a.Peer, strings.Join(names, ", "))
+	}
+	if p.closing.Load() {
+		return agenttool.Result{}, fmt.Errorf("the peer %s is being closed (%s); it takes no message", p.name, CloseTool)
 	}
 	// A peer with a place of its own has it open for the message, and is told where it is.
 	if p.clone != nil {
@@ -1073,6 +1088,9 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	for {
 		if err := c.ended(); err != nil {
 			return agenttool.Result{}, err
+		}
+		if p.closing.Load() {
+			return agenttool.Result{}, fmt.Errorf("the peer %s is being closed (%s); it takes no message", p.name, CloseTool)
 		}
 		if f := p.flying(label); f != nil {
 			return p.steer(ctx, label, f, a.Input)
@@ -1197,6 +1215,13 @@ func (p *peer) turn(ctx context.Context, label string) (done func(), flown bool,
 	select {
 	case ch <- struct{}{}:
 		p.mu.Lock()
+		if p.closing.Load() {
+			// peer_close began after this send looked: its busy check is made under
+			// this lock, so either it saw the turn taken or this sees it closing.
+			p.mu.Unlock()
+			<-ch
+			return nil, false, fmt.Errorf("the peer %s is being closed (%s); it takes no message", p.name, CloseTool)
+		}
 		p.since[label] = time.Now()
 		p.mu.Unlock()
 		return func() {

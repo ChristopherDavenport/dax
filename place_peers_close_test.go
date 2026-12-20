@@ -186,3 +186,40 @@ func TestAResumedSessionDoesNotReviveAClosedClonePeer(t *testing.T) {
 		t.Errorf("the name is not free: %q", outs[2])
 	}
 }
+
+// A place that becomes held between the state a close read and its drop is not dropped:
+// the close is refused, the peer is still listed, and the work is where it was.
+func TestAClosedPeersPlaceThatChangesBeforeTheDropIsKept(t *testing.T) {
+	steps := &scriptedCalls{calls: [][2]string{createWorker, sendWorker}}
+	rig := newPeerRig(t, &duo{peer: workerModel(), parent: steps})
+	s, _ := rig.run(t, "go")
+	defer s.Close()
+	first := placeIDs(rig.m)[1]
+
+	rig.m.mu.Lock()
+	rig.m.places[first].state = workspace.StateBrought
+	rig.m.mu.Unlock()
+	// The close reads brought; the place returns work right after.
+	rig.m.afterDerived = func() {
+		rig.m.mu.Lock()
+		rig.m.places[first].state = workspace.StateHeld
+		rig.m.mu.Unlock()
+	}
+	steps.calls = [][2]string{{"peer_close", `{"name":"worker"}`}, {"peers", `{}`}, {"peer_close", `{"name":"worker"}`}}
+	outs := drive(t, s, "close")
+	if len(outs) != 3 {
+		t.Fatalf("%d outputs, want 3: %q", len(outs), outs)
+	}
+	if !strings.Contains(outs[0], "changed state while it was being closed; call peer_close again") {
+		t.Errorf("the close: %q", outs[0])
+	}
+	if !strings.Contains(outs[1], "worker") {
+		t.Errorf("the peer is not listed after the refused close: %q", outs[1])
+	}
+	if st := stateOf(rig, first); st != workspace.StateHeld {
+		t.Errorf("the place is %s, want held and not dropped", st)
+	}
+	if !strings.Contains(outs[2], "p1 is held") || !strings.Contains(outs[2], "bring p1") {
+		t.Errorf("the second close, which finds work not brought: %q", outs[2])
+	}
+}

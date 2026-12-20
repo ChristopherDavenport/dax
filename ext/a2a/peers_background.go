@@ -220,6 +220,11 @@ func (c *peerSet) background(ctx context.Context, call agenttool.Call, p *peer, 
 				p.landed(label, t)
 			}(f.task)
 		}
+		if p.closing.Load() {
+			// peer_close ended the peer: what it answered, or what the cut left of it, is
+			// not the peer's late result, and nothing of it is recorded as that.
+			return text(fmt.Sprintf("[The background message to the peer %s, conversation %s, ended after %s closed the peer: its answer was discarded.]", p.name, label, CloseTool)), nil
+		}
 		return agents.LateResult(extension.LateDetails{
 			Kind:           extension.LatePeerMessage,
 			Name:           p.name,

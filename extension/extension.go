@@ -20,6 +20,7 @@ package extension
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -612,7 +613,17 @@ type Places interface {
 	// Drop drops the place with the handle, in whatever state it is, without
 	// opening it. A place that is gone is no error.
 	Drop(ctx context.Context, handle string) error
+	// DropIf drops the place with the handle only if its state is still expected:
+	// it reads the state immediately before the drop and refuses, with
+	// ErrPlaceChanged, when it differs. The box has no compare-and-drop, so a
+	// change between that read and the drop is possible and the window is only as
+	// small as one call to the box allows. A place that is gone is no error.
+	DropIf(ctx context.Context, handle, expected string) error
 }
+
+// ErrPlaceChanged is what Places.DropIf returns when the place's state is no
+// longer the one expected.
+var ErrPlaceChanged = errors.New("the place changed state")
 
 // The states Places.State tells, as the box's derived tool names them.
 const (

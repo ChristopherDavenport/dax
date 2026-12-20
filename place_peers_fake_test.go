@@ -47,6 +47,11 @@ type peerFakeMaker struct {
 	// limit is how many places derived from one parent may be working or resting at
 	// once; zero is four.
 	limit int
+	// afterDerived, when set, runs once after the next Derived read returns its answer
+	// (with m.mu free), which is how a test changes a place between a read and what
+	// follows it; onDrop runs inside Drop before the place is dropped.
+	afterDerived func()
+	onDrop       func()
 }
 
 func peerGit(t *testing.T, dir string, args ...string) string {
@@ -192,6 +197,11 @@ func (m *peerFakeMaker) Reopen(_ context.Context, id string) (workspace.Made, er
 
 func (m *peerFakeMaker) Drop(_ context.Context, id string) (workspace.Dropped, error) {
 	m.mu.Lock()
+	if hook := m.onDrop; hook != nil {
+		m.mu.Unlock()
+		hook()
+		m.mu.Lock()
+	}
 	defer m.mu.Unlock()
 	p := m.places[id]
 	if p == nil || p.state == workspace.StateGone {
@@ -202,10 +212,16 @@ func (m *peerFakeMaker) Drop(_ context.Context, id string) (workspace.Dropped, e
 	return d, nil
 }
 
-func (m *peerFakeMaker) Derived(_ context.Context, parent string) ([]workspace.DerivedChild, error) {
+func (m *peerFakeMaker) Derived(_ context.Context, parent string) (out []workspace.DerivedChild, _ error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []workspace.DerivedChild
+	hook := m.afterDerived
+	m.afterDerived = nil
+	defer func() {
+		m.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}()
 	for _, id := range m.order {
 		if p := m.places[id]; p.parent == parent {
 			out = append(out, workspace.DerivedChild{ID: id, State: p.state, Reason: p.reason, Held: p.held, Refetchable: p.state == workspace.StateBrought})
