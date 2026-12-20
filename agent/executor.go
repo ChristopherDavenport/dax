@@ -90,6 +90,9 @@ type Executor struct {
 	trustPlace bool
 	// placeMode is what SetPlaceMode said.
 	placeMode workspace.MakeMode
+	// noted are the sets whose version mismatch unbound has already said, so a
+	// session opened over this executor again (each A2A conversation) is not told twice.
+	noted sync.Map
 }
 
 // SetPlaceMode says the mode the maker made the box place in, clone or rw,
@@ -542,7 +545,8 @@ func (e *Executor) runs(exts []extension.Extension) error {
 // executor serves at another version than this dax runs: such a set is not
 // bound, so the session has none of its tools and none of its instructions. A
 // claim-only extension whose set is not served at all is not listed: it binds
-// nothing without being told. notes say each, one line apiece, since the
+// nothing without being told. notes say each, one line apiece, once for the
+// life of the executor (skip has them all), since the
 // session goes on without it (runs refuses the same for an extension with Tools).
 func (e *Executor) unbound(exts []extension.Extension) (skip map[string]bool, notes []string) {
 	served := e.r.Sets()
@@ -559,6 +563,9 @@ func (e *Executor) unbound(exts []extension.Extension) (skip map[string]bool, no
 			skip = map[string]bool{}
 		}
 		skip[id] = true
+		if _, again := e.noted.LoadOrStore(id, true); again {
+			continue
+		}
 		name, ver := e.Server()
 		notes = append(notes, fmt.Sprintf("the executor (%s %s) serves %s at version %s, and this dax runs %s at version %s: the session goes on without it", name, ver, id, served[i].Version, x.Name, version))
 	}
