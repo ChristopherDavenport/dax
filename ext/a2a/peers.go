@@ -31,8 +31,10 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ChristopherDavenport/agentkit"
@@ -80,23 +82,50 @@ var peerName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 // are one string and the served side needs no table from one to the
 // other.
 func SpawnID(peer, conversation string) string {
-	return "peer_" + peer + "_" + conversation
+	return SpawnIDGen(peer, 0, conversation)
 }
 
-// ParseSpawnID is SpawnID read back: the created peer and the
-// conversation a spawn ID names, for a client that lists a session's
-// children. ok is false for any other spawn ID, and for one whose name or
-// label is not one a peer or a conversation can have.
-func ParseSpawnID(spawnID string) (peer, conversation string, ok bool) {
+// SpawnIDGen is the spawn ID of a conversation of the generation
+// generation of the peer's name: a name is free again once its peer is
+// closed, and the peer made under it then is the next generation, whose
+// conversations are not the closed peer's. Generation 0 is SpawnID's form,
+// which sessions written before generations have; a later one adds
+// "G<generation>" to the name: a spawn ID is ASCII letters, digits, "_" and
+// "-" (agentsession), and a name and a label are lowercase, so no name holds a "G".
+func SpawnIDGen(peer string, generation int, conversation string) string {
+	if generation <= 0 {
+		return "peer_" + peer + "_" + conversation
+	}
+	return "peer_" + peer + "G" + strconv.Itoa(generation) + "_" + conversation
+}
+
+// ParseSpawnID is SpawnID read back: the created peer, its generation
+// (0 for the form without one) and the conversation a spawn ID names, for
+// a client that lists a session's children. ok is false for any other
+// spawn ID, and for one whose name or label is not one a peer or a
+// conversation can have, or whose generation is not a positive number
+// written plainly (generation 0 has no "G").
+func ParseSpawnID(spawnID string) (peer string, generation int, conversation string, ok bool) {
 	rest, found := strings.CutPrefix(spawnID, "peer_")
 	if !found {
-		return "", "", false
+		return "", 0, "", false
 	}
-	peer, conversation, found = strings.Cut(rest, "_")
-	if !found || !peerName.MatchString(peer) || !peerName.MatchString(conversation) {
-		return "", "", false
+	head, conversation, found := strings.Cut(rest, "_")
+	if !found || !peerName.MatchString(conversation) {
+		return "", 0, "", false
 	}
-	return peer, conversation, true
+	peer, gen, hasGen := strings.Cut(head, "G")
+	if !peerName.MatchString(peer) {
+		return "", 0, "", false
+	}
+	if hasGen {
+		n, err := strconv.Atoi(gen)
+		if err != nil || n < 1 || strconv.Itoa(n) != gen {
+			return "", 0, "", false
+		}
+		generation = n
+	}
+	return peer, generation, conversation, true
 }
 
 // PeerNS is the namespace of the custom entry peer_create writes in the
@@ -135,6 +164,14 @@ type Definition struct {
 	// and in nothing the model reads.
 	PlaceHandle string `json:"place_handle,omitempty"`
 	PlaceSecret string `json:"place_secret,omitempty"`
+	// Closed says the peer was closed (peer_close): the last entry of a name on the
+	// path being a closed one, a resumed session has no such peer, and the name is free.
+	Closed bool `json:"closed,omitempty"`
+	// Generation is how many peers of the name were closed before this one was
+	// made: 0 for the first, whose conversations' spawn IDs are SpawnID's, and
+	// the next number for a peer made under a closed one's name, whose
+	// conversations are its own (SpawnIDGen).
+	Generation int `json:"generation,omitempty"`
 }
 
 // toolList is the tools argument of peer_create. A list that was given
@@ -227,9 +264,15 @@ type peerSet struct {
 	defs     map[string]Definition
 	defOrder map[string]int
 	spawned  []string
+	// closed counts, by name, the peers closed on the path and in this
+	// process: the generation the next peer of the name has.
+	closed map[string]int
 	// reserved are the names the user's config gives a peer, connected
 	// or not, which no created peer takes.
 	reserved map[string]bool
+	// closingNames are the peers peer_close has taken out of the set and not yet
+	// ended or put back: a send or a create naming one is told so.
+	closingNames map[string]bool
 }
 
 // peer is one peer: the client that reaches it, and its conversations.
@@ -239,6 +282,13 @@ type peerSet struct {
 type peer struct {
 	c    *peerSet
 	name string
+	// closing says peer_close is ending the peer: a send it cuts says why.
+	closing atomic.Bool
+	// live counts the peer's runs going (record), which a close with drop_work waits
+	// for before it drops the place.
+	live atomic.Int64
+	// gen is the peer's generation (Definition.Generation).
+	gen int
 	// remote names the peer in a question it asks (answerer), and holds
 	// the URL it is at.
 	remote Remote
@@ -298,6 +348,10 @@ type peer struct {
 	def Definition
 	// clone is the peer's own place, nil for a peer that shares its creator's.
 	clone *cloneState
+	// stop ends every run of the peer when it is closed (peer_close); endRuns
+	// cancels it.
+	stop    context.Context
+	endRuns context.CancelFunc
 }
 
 // touch notes that a message goes to p now. The caller holds c.mu.
@@ -306,10 +360,12 @@ func (c *peerSet) touch(p *peer) { p.used = time.Now() }
 // newPeer is a peer of the session with no conversation, for
 // establishing to fill.
 func (c *peerSet) newPeer(name string) *peer {
+	stop, end := context.WithCancel(context.Background())
 	return &peer{c: c, name: name,
 		tools: map[string]agenttool.Tool{}, contexts: map[string]string{},
 		turns: map[string]chan struct{}{}, since: map[string]time.Time{},
-		flights: map[string]*flight{}, flown: map[string]chan struct{}{}}
+		flights: map[string]*flight{}, flown: map[string]chan struct{}{},
+		stop: stop, endRuns: end}
 }
 
 // tools are the peer tools over the session env is. open says a
@@ -326,6 +382,10 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 		return nil, err
 	}
 	listSchema, err := agenttool.SchemaFor[listArgs]()
+	if err != nil {
+		return nil, err
+	}
+	closeSchema, err := agenttool.SchemaFor[closeArgs]()
 	if err != nil {
 		return nil, err
 	}
@@ -353,6 +413,13 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 			// A model the user did not choose is asked about (ModelCall,
 			// peers_rules.go).
 			agenttool.WithFacts(c.createFacts)))
+	}
+	if c.creates {
+		out = append(out, agenttool.NewFunc(CloseTool, closeDescription, closeSchema, c.closeCall,
+			// Closing a peer touches the peer's conversations, in order with a message to it.
+			agenttool.WithCallResource(closeResource),
+			// What closing claims, and drop_work too (peers_close.go).
+			agenttool.WithFacts(c.closeFacts)))
 	}
 	return append(out,
 		agenttool.NewFunc(SendTool,
@@ -424,6 +491,9 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 		if c.reserved[a.Name] {
 			return fmt.Errorf("the name %s is a peer the user configured; send to it with %s, or choose another name", a.Name, SendTool)
 		}
+		if c.closingNames[a.Name] {
+			return fmt.Errorf("the peer %s is being closed; create a peer of that name once it is", a.Name)
+		}
 		if _, ok := c.defs[a.Name]; ok || c.peers[a.Name] != nil {
 			return fmt.Errorf("a peer named %s exists; send to it with %s, or choose another name", a.Name, SendTool)
 		}
@@ -472,6 +542,7 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if err := refused(); err != nil {
 		return agenttool.Result{}, err
 	}
+	def.Generation = c.closed[a.Name]
 	p, err := c.serveDefined(ctx, kit, def, cfg)
 	if err != nil {
 		return agenttool.Result{}, err
@@ -558,6 +629,12 @@ func (c *peerSet) restore(ctx context.Context, kit *agentkit.Kit) error {
 		if json.Unmarshal(ce.Data, &d) != nil || !peerName.MatchString(d.Name) {
 			continue
 		}
+		if d.Closed {
+			if c.closed == nil {
+				c.closed = map[string]int{}
+			}
+			c.closed[d.Name]++
+		}
 		if _, seen := defs[d.Name]; !seen {
 			order = append(order, d.Name)
 		}
@@ -568,6 +645,9 @@ func (c *peerSet) restore(ctx context.Context, kit *agentkit.Kit) error {
 			continue
 		}
 		d := defs[name]
+		if d.Closed {
+			continue
+		}
 		// A peer created before the catalogue may name a role, which a
 		// call may no longer: it goes on with the model the role
 		// resolved to then.
@@ -651,6 +731,8 @@ func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition
 		// A place left resting on a record that kept its secret is opened again.
 		if d.PlaceSecret != "" {
 			p.clone.secret, p.clone.again = d.PlaceSecret, d.PlaceHandle
+		} else {
+			p.clone.unkept = true
 		}
 	}
 	return p, nil
@@ -672,7 +754,7 @@ func (c *peerSet) configOf(ctx context.Context, d Definition, cell *extension.Pl
 func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config) (*peer, error) {
 	// The tools the peer is given, before what serving adds of its own.
 	given := toolNames(cfg.ResolveTools(ctx))
-	p, err := c.serve(ctx, kit, d.Name, cfg)
+	p, err := c.serve(ctx, kit, d, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -698,9 +780,8 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 
 // serve is the engine below a peer's name: it serves cfg, the peer's
 // configuration, behind front/a2a and joins tools/a2a to it in memory.
-func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg agentturn.Config) (*peer, error) {
+func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config) (*peer, error) {
 	var err error
-	d := Definition{Name: name}
 	// The kit's parts after the peer's own prompt: the memory block and
 	// the AGENTS.md chain, rendered for each request and recorded as
 	// parts.
@@ -757,7 +838,8 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, name string, cfg
 	// side that does not take it would refuse; and the peer and its
 	// tasks end with the session (outlives stays false).
 	p.where = "created, in this session"
-	p.choose = func(label string) string { return SpawnID(d.Name, label) }
+	p.gen = d.Generation
+	p.choose = func(label string) string { return SpawnIDGen(d.Name, d.Generation, label) }
 	p.opts = []a2atool.Option{a2atool.WithSendBy()}
 	p.exec = fronta2a.New(cfg, fronta2a.WithRecorderFor(p.record),
 		// A message to a conversation whose task is working is delivered
@@ -953,6 +1035,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	for n := range c.defs {
 		names = append(names, n)
 	}
+	being := p == nil && c.closingNames[a.Peer]
 	if p != nil {
 		c.touch(p)
 	}
@@ -960,6 +1043,8 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	if p == nil {
 		sort.Strings(names)
 		switch {
+		case being:
+			return agenttool.Result{}, fmt.Errorf("the peer %s is being closed (%s); it takes no message", a.Peer, CloseTool)
 		case why != "":
 			return agenttool.Result{}, errors.New(why)
 		case len(names) == 0 && !c.creates:
@@ -969,9 +1054,16 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		}
 		return agenttool.Result{}, fmt.Errorf("no peer named %q: the peers are %s", a.Peer, strings.Join(names, ", "))
 	}
+	if p.closing.Load() {
+		return agenttool.Result{}, fmt.Errorf("the peer %s is being closed (%s); it takes no message", p.name, CloseTool)
+	}
 	// A peer with a place of its own has it open for the message, and is told where it is.
 	if p.clone != nil {
 		preamble, err := c.openClone(ctx, p)
+		var gone *reopenError
+		if errors.As(err, &gone) {
+			c.loseClone(ctx, p, err)
+		}
 		if err != nil {
 			return agenttool.Result{}, err
 		}
@@ -997,6 +1089,9 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		if err := c.ended(); err != nil {
 			return agenttool.Result{}, err
 		}
+		if p.closing.Load() {
+			return agenttool.Result{}, fmt.Errorf("the peer %s is being closed (%s); it takes no message", p.name, CloseTool)
+		}
 		if f := p.flying(label); f != nil {
 			return p.steer(ctx, label, f, a.Input)
 		}
@@ -1020,6 +1115,11 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			return p.cloned(res, err)
 		}
 		res, err := p.conversation(label).Execute(ctx, call)
+		if err != nil && p.closing.Load() {
+			// peer_close cut the run this message was being answered in.
+			done()
+			return agenttool.Result{}, fmt.Errorf("the peer %s was closed (%s) while it was answering this message, which it did not finish; it keeps nothing of it", p.name, CloseTool)
+		}
 		if !p.learn(ctx, label, res, err) && err == nil {
 			// The peer answered in no context, so there is nothing to
 			// send the next message in.
@@ -1115,6 +1215,13 @@ func (p *peer) turn(ctx context.Context, label string) (done func(), flown bool,
 	select {
 	case ch <- struct{}{}:
 		p.mu.Lock()
+		if p.closing.Load() {
+			// peer_close began after this send looked: its busy check is made under
+			// this lock, so either it saw the turn taken or this sees it closing.
+			p.mu.Unlock()
+			<-ch
+			return nil, false, fmt.Errorf("the peer %s is being closed (%s); it takes no message", p.name, CloseTool)
+		}
 		p.since[label] = time.Now()
 		p.mu.Unlock()
 		return func() {
@@ -1225,6 +1332,16 @@ func conversationOf(args json.RawMessage) string {
 		label = DefaultConversation
 	}
 	return "peer:" + a.Peer + ":" + label
+}
+
+// closeResource names the state a peer_close call touches: the peer's default
+// conversation, so a close written after a message to it in one response runs after it.
+func closeResource(args json.RawMessage) string {
+	var a closeArgs
+	if json.Unmarshal(args, &a) != nil || !peerName.MatchString(a.Name) {
+		return ""
+	}
+	return "peer:" + a.Name + ":" + DefaultConversation
 }
 
 // workdirOf is the directory a peer created by the call on ctx works from,

@@ -71,8 +71,9 @@ func SubAgents() toolview.Renderers {
 
 // Peers are the renderers of dax-a2a's tools: peer_create (the peer's
 // name, model, tools and description), peer_send (the peer, the
-// message and the start of the answer, or what became of the message)
-// and peers (the listing); and, for the records that hold their calls,
+// message and the start of the answer, or what became of the message),
+// peer_close (the peer, and what became of it and its place) and peers
+// (the listing); and, for the records that hold their calls,
 // of the tools a configured remote agent called names was until
 // v0.0.71: the request, and the start of the answer, or the question
 // the agent asked that nobody answered.
@@ -83,6 +84,7 @@ func Peers(names ...string) toolview.Renderers {
 	}
 	out[peerCreateTool] = createRenderer{}
 	out[peerSendTool] = sendRenderer{}
+	out[peerCloseTool] = closeRenderer{}
 	out[peerListTool] = listRenderer{}
 	return out
 }

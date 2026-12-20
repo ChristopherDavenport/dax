@@ -155,16 +155,16 @@ func (c *peerSet) remember(found []Conversation, spawned []string) {
 		p.mu.Unlock()
 	}
 	for _, id := range spawned {
-		parts := strings.SplitN(id, "_", 3)
-		if len(parts) != 3 || parts[0] != "peer" {
+		name, gen, label, ok := ParseSpawnID(id)
+		if !ok {
 			continue
 		}
-		p := c.peers[parts[1]]
-		if p == nil || p.choose == nil || p.choose(parts[2]) != id {
+		p := c.peers[name]
+		if p == nil || p.choose == nil || p.gen != gen || p.choose(label) != id {
 			continue
 		}
 		p.mu.Lock()
-		p.contexts[parts[2]] = id
+		p.contexts[label] = id
 		p.mu.Unlock()
 	}
 }

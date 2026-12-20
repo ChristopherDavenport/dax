@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -211,6 +212,7 @@ const (
 		"- background: true on " + SendTool + " returns at once and delivers the answer later, as the call's late result, which wakes you; use it for work that is not on the path of your next step. " +
 		"When all that is left is its answer, end your turn: that is how you wait. " + taskguide.ListTool + " lists what runs and " + taskguide.CancelTool + " stops one. " +
 		"A background peer asks the user as a foreground one does; if nobody answers, a call the policy asks about stops it.\n" +
+		"- " + CloseTool + " ends a peer you are done with and frees its name, and a clone peer's place; it refuses a peer still working or whose place holds work you have not brought.\n" +
 		"- Work directly when you know the file or symbol, when the change is small, or when you need to see the code to decide.\n" +
 		"- Do not repeat a search you delegated. Before you build on a peer's report, read the lines it depends on.\n" +
 		"- In your reply, pass on what a peer found, since the user sees only the start of its report; do not repeat file contents or command output.\n" +
@@ -338,9 +340,11 @@ func New(o Options) extension.Extension {
 	// task was a tool: the policy refuses to build over a rule with a
 	// specifier whose tool has no matcher, and such a rule is to get
 	// staleRules' line, not to stop the session.
-	e.Owns = append(peerTools(), PeerCall, ModelCall, retiredModelCall)
-	e.Policy = policy.Rules{Allow: peerTools(), Ask: []string{PeerCall, ModelCall}}
-	e.Matchers = extension.FixedMatchers(withModelMatchers(peerMatchers()))
+	e.Owns = append(slices.Clone(peerTools()), CloseTool, PeerCall, ModelCall, retiredModelCall)
+	e.Policy = policy.Rules{Allow: append(slices.Clone(peerTools()), closeRules()...), Ask: []string{PeerCall, ModelCall}}
+	ms := withModelMatchers(peerMatchers())
+	maps.Copy(ms, closeMatchers())
+	e.Matchers = extension.FixedMatchers(ms)
 	// The sub-agent tools, task until v0.0.80 and explore until v0.0.69.
 	// Declared here since dax-a2a is in every session, with agents off
 	// too.
@@ -356,7 +360,7 @@ func New(o Options) extension.Extension {
 	e.ForkTools = []string{ListTool, retiredModelCall}
 	// A peer a conversation creates may be given the peer tools: they act
 	// on the loop that calls them (peers_loops.go).
-	e.PeerTools = []string{CreateTool, SendTool}
+	e.PeerTools = []string{CreateTool, SendTool, CloseTool}
 	// A configured peer is in the user's own config and a created one is
 	// the session's, so the rules that allow sending to them consent to
 	// their reports waking the agent; a report is read in frameReport's
@@ -370,7 +374,7 @@ func New(o Options) extension.Extension {
 	}
 	e.Instructions = o.guide()
 	e.Renderers = func(string) toolview.Renderers { return toolrender.Peers(names...) }
-	e.Origins = extension.Harness(append(slices.Clone(names), peerTools()...)...)
+	e.Origins = extension.Harness(append(slices.Clone(names), append(peerTools(), CloseTool)...)...)
 	e.Kit = func(env extension.Env) ([]agentkit.Option, error) {
 		seen := map[string]bool{}
 		for _, r := range o.Remotes {

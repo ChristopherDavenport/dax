@@ -290,9 +290,11 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	owner := p.c.ownerOf(contextID)
 	rest, ran := p.c.holdOrigin(owner), p.c.running()
 	counted := release
+	p.live.Add(1)
 	release = func() {
 		rest()
 		ran()
+		p.live.Add(-1)
 		counted()
 	}
 	// A peer of any loop but the main conversation's runs as the call that
@@ -332,7 +334,9 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	}
 	p.c.note(owner, note)
 	rctx, cancel := context.WithCancel(extension.WithOwner(cctx, owner))
-	unhook := context.AfterFunc(p.c.loopCtx, cancel)
+	unhookLoop := context.AfterFunc(p.c.loopCtx, cancel)
+	unhookPeer := context.AfterFunc(p.stopCtx(), cancel)
+	unhook := func() { unhookLoop(); unhookPeer() }
 	// Who created the peer rides into the run: a caller's peer is a
 	// caller's, whatever context the run was served on.
 	if o := p.c.originCtx(owner); o != nil {

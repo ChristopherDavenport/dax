@@ -25,6 +25,7 @@ func TestChildLabel(t *testing.T) {
 	}{
 		{"a created peer", view.Link{SpawnID: daxa2a.SpawnID("scout", "main")}, "scout · main"},
 		{"another conversation", view.Link{SpawnID: daxa2a.SpawnID("code-review", "round-2")}, "code-review · round-2"},
+		{"a second peer of the name", view.Link{SpawnID: daxa2a.SpawnIDGen("scout", 1, "main")}, "scout (2) · main"},
 		{"the memory pass", view.Link{SpawnID: memory.PassSpawnID}, "memory pass"},
 		{"a call's child", view.Link{CallID: "call_1"}, ""},
 		{"a remote peer", view.Link{URL: "http://localhost:9000", CallID: "call_1"}, ""},

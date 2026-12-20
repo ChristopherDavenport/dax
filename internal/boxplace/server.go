@@ -199,6 +199,12 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		Checks:    checks,
 		ClipBytes: o.Host.CheckClipBytes,
 		Peers:     box.Peers{Max: peersMax},
+		// Where the box keeps what it knows of a place across processes: a persistent
+		// parent's derived places, so that a resumed session finds them (the maker's own
+		// state directory, as workspace-mcp's box command does).
+		StateDir: placeStateDir(o),
+		// A record of a place the maker no longer has is pruned.
+		PlaceExists: placeDirExists(placeStateDir(o)),
 		// The checks the project has, derived at make; a configured check of the same
 		// name replaces one.
 		EcosystemChecks: eco,

@@ -742,7 +742,10 @@ until it is sent a message, and lasts for the session.
   message, as the main agent's tree stands then, and the peer keeps it across
   messages. Its instructions say so: commit your work on the current branch;
   what you leave uncommitted is committed for you when your work is handed
-  over; you hand nothing over yourself. Every `peer_send` result from a clone
+  over; you hand nothing over yourself. A clone peer can run the project's
+  checks (`check`, `check_status`, `check_output`, the ones its parent has,
+  derived ones included) over its own place, with your tests laid back from the
+  pin over what the peer wrote, and the parent's place is not touched. Every `peer_send` result from a clone
   peer ends with one line: its handle (`p1`), its state, and that
   `bring p1` writes its work to `refs/remotes/derived/p1/...`, which the main
   agent merges itself, since unbrought work is dropped when the session ends.
@@ -803,6 +806,18 @@ It is tied to the session:
   main agent's note of what is still running leaves out.
 - It ends when the session closes, and a resumed session builds it
   again from the record.
+
+`peer_close` ends a created peer before that: `name`, and `drop_work`. Its
+conversations end (they stay on the record) and its name is free for
+`peer_create` again; a resumed session does not bring it back. A clone peer
+gives up its place too, which frees its `peers_max` slot. A peer still working
+is refused ("wait for it or cancel its task"), and so is a clone peer whose place
+is working, resting or held and not brought, naming its handle and state: `bring`
+it first. `drop_work: true` closes it anyway, cancels what it is doing and
+**loses the work in its place for good**, so it **asks you**: it is claimed as
+`peer:drop:<name>`, which no shipped rule allows, where a plain close, claimed as
+`peer:close:<name>`, runs unasked wherever a message to a created peer does (the
+rule `peer_close(peer:close:*)`). A configured peer cannot be closed.
 
 A conversation may create at most 256 (an A2A caller's at most 16).
 
@@ -1275,7 +1290,12 @@ keeps the dax that made it. If a dax of another version cannot serve
 it, the error says how to copy that dax out of the container and end
 the place with it
 ([docs/sandbox.md](docs/sandbox.md#a-persistent-place-made-by-another-dax)
-says what to do if that fails).
+says what to do if that fails). dax keeps the box's host-side records of
+a persistent place, so a place found again keeps the checks it was first
+made with, the ones derived from the project's ecosystems and, later,
+the project's own: a module added between sessions shows no new checks
+until the place is made afresh (`/return` or `/abandon`, then a new
+session).
 
 What the box is (image, runtime, limits, internet) is the box host
 config's; the session picks a profile and may only narrow it. A profile
@@ -3694,7 +3714,7 @@ dax's own extensions are built the same way, from the same fields:
 | `dax-agents` | `ext/agents` | `fork`; and what a created peer is built from: every extension's tools or the ones its creation names, the sub-agent tools and the model |
 | `dax-skills` | `ext/skills` | the `skill` tool and catalogue; grants under `--trust-skills`; `skill_manage` over `~/.dax/learned` |
 | `dax-memory` | `ext/memory` | the memory tools and block; `memory_search` for created peers; `conversation_search`, scoped by `Env.SearchScope` |
-| `dax-a2a` | `ext/a2a` | `peer_create`, `peer_send` and `peers`, over your configured peers and the ones the main agent creates; the rules that allow them and ask about a configured peer and a peer's model |
+| `dax-a2a` | `ext/a2a` | `peer_create`, `peer_send`, `peer_close` and `peers`, over your configured peers and the ones the main agent creates; the rules that allow them and ask about a configured peer and a peer's model |
 
 `dax-coding` and `dax-a2a` are always on (`dax-a2a` offers
 `peer_create` only with `agents` on and a sub-agent default); the others follow `agents`, `skills` and

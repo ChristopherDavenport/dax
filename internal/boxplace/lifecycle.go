@@ -316,6 +316,16 @@ func (l *Lifecycle) OpenDerived(ctx context.Context, secret string) (agentworksp
 	return ans.Made, err
 }
 
+// Derived lists the derived places the place holds, each with its state, as the
+// derived tool tells them.
+func (l *Lifecycle) Derived(ctx context.Context) ([]box.PeerView, error) {
+	var out struct {
+		Derived []box.PeerView `json:"derived"`
+	}
+	err := l.call(ctx, "derived", struct{}{}, &out, nil)
+	return out.Derived, err
+}
+
 // Drop drops the derived place with the handle, whatever state it is in.
 func (l *Lifecycle) Drop(ctx context.Context, handle string) error {
 	var out json.RawMessage
