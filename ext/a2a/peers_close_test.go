@@ -6,6 +6,7 @@ package a2a_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -304,5 +305,45 @@ func TestPeerCloseAsksOnlyForDropWork(t *testing.T) {
 	asks := q.got()
 	if len(asks) != 1 || !strings.Contains(asks[0], "peer:drop:reviewer") {
 		t.Errorf("the person was asked %q, want one question, about peer:drop:reviewer", asks)
+	}
+}
+
+// A background message to a peer that is closed while it works ends with one note that
+// its answer was discarded, not with the peer's late result.
+func TestALateResultOfAClosedPeerIsDiscarded(t *testing.T) {
+	const command = "sleep 31.6619"
+	model := &heldScript{command: command}
+	model.calls = [][2]string{
+		creating(),
+		{daxa2a.SendTool, `{"peer":"builder","input":"go","background":true}`},
+		{daxa2a.CloseTool, `{"name":"builder","drop_work":true}`},
+	}
+	sess := heldSession(t, model, agentsession.NewMemoryStore())
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	q := &questions{}
+	end, err := agent.Drive(ctx, sess, q.rules(), openresponses.UserText("go"))
+	if err != nil || end.Reason != agentturn.ReasonDone {
+		t.Fatalf("the run: %+v, %v", end, err)
+	}
+	var seen string
+	var late *openresponses.FunctionCallOutput
+	for wait := time.Now().Add(15 * time.Second); time.Now().Before(wait) && late == nil; time.Sleep(100 * time.Millisecond) {
+		seen = ""
+		for _, it := range sess.Agent().State().Transcript {
+			seen += fmt.Sprintf("%+v\n", it)
+			if o, ok := it.(*openresponses.FunctionCallOutput); ok && o.Extra["openresponses-experimental.late"] != nil {
+				late = o
+			}
+		}
+	}
+	if late == nil {
+		t.Fatalf("the background message has no late result:\n%s", seen)
+	}
+	if late.Output.Text != "" || strings.Contains(seen, "PINEAPPLE") {
+		t.Errorf("the closed peer's answer was delivered as its late result: %q", late.Output.Text)
+	}
+	if !strings.Contains(seen, "Its running work was cancelled; what it answers from now on is discarded.") {
+		t.Errorf("the close did not say its work was cancelled:\n%s", seen)
 	}
 }

@@ -204,15 +204,21 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	c.mu.Lock()
 	delete(c.closingNames, a.Name)
 	c.mu.Unlock()
+	var out string
 	switch {
 	case unbrought:
-		return text(fmt.Sprintf("Closed the peer %s. The work in %s (%s) was dropped.", a.Name, handle, state)), nil
+		out = fmt.Sprintf("Closed the peer %s. The work in %s (%s) was dropped.", a.Name, handle, state)
 	case state == extension.PlaceStateGone:
-		return text(fmt.Sprintf("Closed the peer %s; its place %s was already gone.", a.Name, handle)), nil
+		out = fmt.Sprintf("Closed the peer %s; its place %s was already gone.", a.Name, handle)
 	case handle != "":
-		return text(fmt.Sprintf("Closed the peer %s and dropped its place %s (%s).", a.Name, handle, state)), nil
+		out = fmt.Sprintf("Closed the peer %s and dropped its place %s (%s).", a.Name, handle, state)
+	default:
+		out = fmt.Sprintf("Closed the peer %s.", a.Name)
 	}
-	return text(fmt.Sprintf("Closed the peer %s.", a.Name)), nil
+	if working {
+		out += " Its running work was cancelled; what it answers from now on is discarded."
+	}
+	return text(out), nil
 }
 
 // beginClose marks the peer closing, which no send gets past, unless it is working and
