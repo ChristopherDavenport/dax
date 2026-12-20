@@ -538,6 +538,33 @@ func (e *Executor) runs(exts []extension.Extension) error {
 	return nil
 }
 
+// unbound are the claim-only extensions (a Set and no Tools) whose set the
+// executor serves at another version than this dax runs: such a set is not
+// bound, so the session has none of its tools and none of its instructions. A
+// claim-only extension whose set is not served at all is not listed: it binds
+// nothing without being told. notes say each, one line apiece, since the
+// session goes on without it (runs refuses the same for an extension with Tools).
+func (e *Executor) unbound(exts []extension.Extension) (skip map[string]bool, notes []string) {
+	served := e.r.Sets()
+	for _, x := range exts {
+		if x.Tools != nil || x.Set.ID == "" {
+			continue
+		}
+		id, version := setID(x), setVersionOf(x)
+		i := slices.IndexFunc(served, func(s handshake.SetID) bool { return s.ID == id })
+		if i < 0 || served[i].Version == version {
+			continue
+		}
+		if skip == nil {
+			skip = map[string]bool{}
+		}
+		skip[id] = true
+		name, ver := e.Server()
+		notes = append(notes, fmt.Sprintf("the executor (%s %s) serves %s at version %s, and this dax runs %s at version %s: the session goes on without it", name, ver, id, served[i].Version, x.Name, version))
+	}
+	return skip, notes
+}
+
 // collidesWithOffered reports whether a server called name would offer
 // tools named as the offered server's are, mcp__<offered>__<tool>: name
 // is the offered server's, or it and one underscore, whose tools

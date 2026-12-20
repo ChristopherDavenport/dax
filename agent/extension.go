@@ -32,6 +32,9 @@ import (
 // the executor's adapters, and what the policy and the sub-agents need
 // of them.
 type assembly struct {
+	// bound are the IDs of the sets with a tool the session has: what an
+	// extension's InstructWhenBound asks.
+	bound map[string]bool
 	// route is the executor under the binding, which sends a peer's calls to
 	// the place of its own (route.go).
 	route           *routeExec
@@ -99,7 +102,7 @@ func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error)
 	if err != nil {
 		return nil, err
 	}
-	a, err := buildFrom(context.Background(), exts, env, x, false, nil)
+	a, err := buildFrom(context.Background(), exts, env, x, false, nil, nil)
 	if err != nil {
 		x.Close()
 		return nil, err
@@ -121,9 +124,10 @@ func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error)
 // machine's view of it, so a matcher that gives a tool's subjects,
 // which would read env, is refused: what a served call touches is the
 // executor's to say, through the tool's facts claim. It closes nothing:
-// x is the caller's. hide are the sets whose tools the session keeps out
+// x is the caller's. skip are the sets not bound, which a claim-only
+// extension's set is at another version than the executor serves. hide are the sets whose tools the session keeps out
 // of its tools (ExecutorOptions.Hide); an extension's set may not be one.
-func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x connect.Executor, remote bool, hide []string) (*assembly, error) {
+func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x connect.Executor, remote bool, hide []string, skip map[string]bool) (*assembly, error) {
 	// setIDs are the IDs of the sets the session's extensions' tools are
 	// in. The tools of any other set are bound under their prefixed names
 	// (renaming, unclaimed.go), so the binding needs them first.
@@ -151,7 +155,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	if err != nil {
 		return nil, err
 	}
-	a := &assembly{route: route, set: set, frames: map[string]eventFramer{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
+	a := &assembly{bound: map[string]bool{}, route: route, set: set, frames: map[string]eventFramer{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
 	extNames := map[string]bool{}
 	claimed := map[string]string{} // lower-case name -> the extension that has it
 	claim := func(ext, name, what string) error {
@@ -189,9 +193,10 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			pre = e.BeforeCall(env)
 		}
 		for _, t := range set.Tools() {
-			if t.Set != setID(e) {
+			if t.Set != setID(e) || skip[t.Set] {
 				continue
 			}
+			a.bound[t.Set] = true
 			tools = append(tools, t)
 			adapter := t.Adapter
 			if pre != nil {
@@ -732,6 +737,9 @@ func (s *Session) systemPrompt(except ...string) string {
 	var extra []string
 	for _, e := range o.Extensions {
 		if !slices.Contains(except, e.Name) {
+			if e.InstructWhenBound && !s.bound[setID(e)] {
+				continue
+			}
 			extra = append(extra, e.Instructions)
 		}
 	}
