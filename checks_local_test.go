@@ -239,6 +239,7 @@ func TestChecksFilesDoNotCrossToWhereTheToolsRun(t *testing.T) {
 		{"an executor", config.Settings{ChecksFile: file, ExecutorURL: "http://x"}, false, "that side's own"},
 		{"an executor and no file", config.Settings{ExecutorURL: "http://x"}, false, ""},
 		{"ssh", config.Settings{ChecksFile: file, Workspace: &config.WorkspaceSettings{SSH: &connect.SSHTarget{Host: "box", Path: "/x"}}}, false, "that side's own"},
+		{"ssh and derived checks, no file", config.Settings{EcosystemChecks: []string{"all"}, Workspace: &config.WorkspaceSettings{SSH: &connect.SSHTarget{Host: "box", Path: "/x"}}}, false, ""},
 		{"a box", config.Settings{ChecksFile: file, Box: &config.BoxSettings{}}, false, "box host config's checks apply"},
 		{"a box and no file", config.Settings{Box: &config.BoxSettings{}}, false, ""},
 	} {

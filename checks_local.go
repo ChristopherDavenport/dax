@@ -4,7 +4,8 @@ package dax
 // file of checks, run in place on this machine through workspace-mcp's check
 // package (ext/boxcheck). Where the tools run elsewhere the checks are the other
 // side's: a box's are the box host config's, and an executor's or an ssh remote's
-// are served there (`workspace-mcp serve --checks FILE`).
+// are served there (`workspace-mcp serve --checks FILE`; over ssh the session also asks the
+// remote to derive the project's checks, ExecutorOptions.EcosystemChecks).
 
 import (
 	"bytes"
@@ -67,13 +68,6 @@ func checksFor(settings config.Settings, dir string) (checkMode, error) {
 		// its own (workspace-mcp serve --checks FILE), and dax claims them there.
 		if file != "" {
 			m.Note = "checks: the tools run elsewhere, so your checks_file (or --checks) is not used: the checks there are that side's own (workspace-mcp serve --checks FILE on it)"
-		}
-		if settings.Workspace != nil && settings.Workspace.SSH != nil && len(settings.EcosystemChecks) > 0 {
-			// workspace-mcp's SSHOptions has no way to pass --ecosystem-checks to the remote's serve.
-			if m.Note != "" {
-				m.Note += "\n"
-			}
-			m.Note += "checks: over ssh no checks are derived from the remote's project: the remote's serve takes --ecosystem-checks, which dax cannot pass it yet; start the checks there yourself (workspace-mcp serve --ecosystem-checks)"
 		}
 	case settings.Workspace != nil:
 		if file != "" {

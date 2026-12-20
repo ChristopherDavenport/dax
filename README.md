@@ -1154,7 +1154,8 @@ Where the tools run decides who starts the servers and what turns them on:
   servers.
 - **Over ssh** (`--workspace ssh://`), `language_servers` and
   `language_servers_max` go to the remote's `serve`, which runs the servers
-  there, where the files are. A remote program too old to serve language tools
+  there, where the files are (as `ecosystem_checks` goes there too, deriving the
+  project's checks: see [Checks](#checks)). A remote program too old to serve language tools
   gives a session without them, and one line at the start says so.
 - **Over an executor** (`--executor`, or its URL), the executor must serve the
   set: `dax workspace-mcp serve --language-servers=go` does. A session that turns
@@ -1536,10 +1537,15 @@ and in every result: **a check in a box is definitive, a check in place is not.*
   To say yes for good for one ecosystem write
   `"allow": ["check(check:derived:go)"]`; a deny refuses. A check from
   your own file (below) runs unasked, as do `check_status` and `check_output`.
-- **Over ssh or an executor**, the checks are the other side's: dax cannot yet
-  pass `--ecosystem-checks` to a remote's `serve`, so over ssh no checks are
-  derived and one line at the start says so; a `serve` started with the flag
-  there offers them, and dax claims them.
+- **Over ssh**, `ecosystem_checks` goes to the remote's `serve` as
+  `--ecosystem-checks` (`"all"` or the list; `"off"` passes nothing), so the
+  checks are derived from the project in the remote directory and run there, in
+  place, never definitive. A remote without the ecosystem's tool on its `PATH`
+  (no `go`, say) derives nothing. The question before a derived run is the same
+  as here (`check:derived:go`): the remote's claim carries that subject and dax's
+  rules answer it. Your `checks_file` is this machine's and is not sent.
+- **Over an executor**, the checks are the other side's: a `serve` started with
+  `--ecosystem-checks` there offers them, and dax claims them.
 
 `ecosystem_checks` is `"all"` (the default), `"off"` or a list of ecosystems
 (`go`, `rust`, `typescript`, `python`). In your config a project's file may only
@@ -1735,7 +1741,8 @@ the work changed since, and `unknown` outside a git repository. Every result is
 The file is this machine's and is never sent: where the tools run elsewhere
 (`--executor`, `--workspace ssh://`, a served workspace) the checks are that
 side's own, served there with `workspace-mcp serve --checks FILE`, and dax says
-so in a line when you named a file; in a box they are the box host config's. The
+so in a line when you named a file (over ssh the project's derived checks are
+asked of the remote, see above); in a box they are the box host config's. The
 three tool names are claimed (by dax-check, which allows them unasked) only in a
 session that can have them: with a file, a box with checks, or an executor or
 ssh.

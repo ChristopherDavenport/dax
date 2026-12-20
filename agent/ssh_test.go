@@ -813,3 +813,36 @@ func TestTheProgramProvisionedOverSSH(t *testing.T) {
 		t.Errorf("a development build's copy is %v, %v; want it named by its checksum alone", copies, err)
 	}
 }
+
+// The session's ecosystem checks reach the remote's serve as
+// --ecosystem-checks: a list as given, all as all, and none when off.
+func TestSSHPassesTheEcosystemChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		eco  []string
+		want string // "" is no flag at all
+	}{
+		{"all", []string{"all"}, "--ecosystem-checks=all"},
+		{"a list", []string{"go", "rust"}, "--ecosystem-checks=go,rust"},
+		{"off", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := fakeSSH(t)
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			dialFake(t, "ssh://box.example"+dir, ExecutorOptions{EcosystemChecks: tc.eco})
+			calls, err := os.ReadFile(filepath.Join(fake, "calls"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(string(calls), "--ecosystem-checks"); got != (tc.want != "") {
+				t.Fatalf("ssh was run with %q, flag wanted %v", calls, tc.want != "")
+			}
+			if tc.want != "" && !strings.Contains(string(calls), tc.want) {
+				t.Errorf("ssh was run with %q, want %s", calls, tc.want)
+			}
+		})
+	}
+}

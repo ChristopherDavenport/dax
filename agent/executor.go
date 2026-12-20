@@ -143,6 +143,13 @@ type ExecutorOptions struct {
 	// the dial.
 	LanguageServers    []string
 	LanguageServersMax int
+	// EcosystemChecks are the ecosystems whose checks the server over ssh
+	// derives from the projects in its directory (workspace-mcp's
+	// --ecosystem-checks: names, or all); none passes nothing. Only DialSSH
+	// applies them. The remote's serve runs a derived check in place, and a
+	// remote without the ecosystem's tool on its PATH derives nothing. A remote
+	// program that cannot derive checks is an error of the dial.
+	EcosystemChecks []string
 	// Hide names sets whose tools the session keeps out of the model's
 	// tools: the model never sees or calls them, and Executor.Call still
 	// reaches them. A set an extension claims is refused by New; an

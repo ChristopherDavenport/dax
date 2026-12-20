@@ -88,7 +88,8 @@ func DialSSH(ctx context.Context, target connect.SSHTarget, o ExecutorOptions) (
 		Name: name, Version: releasedVersion(o.Version), Prefix: []string{"workspace-mcp"},
 	}, connect.SSHOptions{
 		Env: env, Project: ref, LanguageServers: o.LanguageServers, LanguageServersMax: o.LanguageServersMax,
-		Log: func(line string) { fmt.Fprintf(warnings{}, "dax: %s\n", line) },
+		EcosystemChecks: o.EcosystemChecks,
+		Log:             func(line string) { fmt.Fprintf(warnings{}, "dax: %s\n", line) },
 	})
 	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{
 		Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes, RedialTimeout: sshRedial,
