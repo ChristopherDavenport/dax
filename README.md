@@ -742,7 +742,10 @@ until it is sent a message, and lasts for the session.
   message, as the main agent's tree stands then, and the peer keeps it across
   messages. Its instructions say so: commit your work on the current branch;
   what you leave uncommitted is committed for you when your work is handed
-  over; you hand nothing over yourself. Every `peer_send` result from a clone
+  over; you hand nothing over yourself. A clone peer can run the project's
+  checks (`check`, `check_status`, `check_output`, the ones its parent has,
+  derived ones included) over its own place, with your tests laid back from the
+  pin over what the peer wrote, and the parent's place is not touched. Every `peer_send` result from a clone
   peer ends with one line: its handle (`p1`), its state, and that
   `bring p1` writes its work to `refs/remotes/derived/p1/...`, which the main
   agent merges itself, since unbrought work is dropped when the session ends.
