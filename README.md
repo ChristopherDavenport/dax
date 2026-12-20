@@ -1286,7 +1286,12 @@ keeps the dax that made it. If a dax of another version cannot serve
 it, the error says how to copy that dax out of the container and end
 the place with it
 ([docs/sandbox.md](docs/sandbox.md#a-persistent-place-made-by-another-dax)
-says what to do if that fails).
+says what to do if that fails). dax keeps the box's host-side records of
+a persistent place, so a place found again keeps the checks it was first
+made with, the ones derived from the project's ecosystems and, later,
+the project's own: a module added between sessions shows no new checks
+until the place is made afresh (`/return` or `/abandon`, then a new
+session).
 
 What the box is (image, runtime, limits, internet) is the box host
 config's; the session picks a profile and may only narrow it. A profile
