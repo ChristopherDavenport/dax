@@ -48,6 +48,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/boxcheck"
 	"github.com/ChristopherDavenport/dax/ext/boxfetch"
 	"github.com/ChristopherDavenport/dax/ext/boxpeer"
+	"github.com/ChristopherDavenport/dax/ext/boxservice"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/hooks"
 	"github.com/ChristopherDavenport/dax/ext/language"
@@ -213,7 +214,10 @@ type choice struct {
 	CheckOffered bool
 	// BoxPeers builds dax-peer, which claims the box's bring and derived.
 	BoxPeers bool
-	Checks   *boxcheck.Local
+	// BoxServices builds dax-service, which claims the box's services set: the box
+	// host config has services.
+	BoxServices bool
+	Checks      *boxcheck.Local
 }
 
 // selected are dax's extensions as c chooses them, less those the
@@ -237,6 +241,9 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	}
 	if c.CheckSet || c.Checks != nil {
 		defaults = append(defaults, boxcheck.New(boxcheck.Options{Local: c.Checks, Offered: c.CheckOffered}))
+	}
+	if c.BoxServices {
+		defaults = append(defaults, boxservice.New(boxservice.Options{Offered: true}))
 	}
 	if len(c.LanguageServers) > 0 {
 		defaults = append(defaults, language.New(language.Options{Servers: c.LanguageServers, MaxRunning: c.LanguageServersMax, Served: c.LanguageServed}))

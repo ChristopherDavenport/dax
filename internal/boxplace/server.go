@@ -137,6 +137,7 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 	var checks map[string]box.Check
 	var lang box.Language
 	var eco box.EcosystemChecks
+	var svc box.Services
 	peersMax := o.Host.PeersMax
 	if r, err := o.Host.Resolve(o.Request); err == nil {
 		checks = boxChecks(r.Checks)
@@ -144,6 +145,11 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 			lang = box.Language{Servers: names, Max: r.LanguageServersMax}
 		}
 		peersMax = r.PeersMax
+		if sc := serviceConfig(r.Services); sc != nil {
+			// The compose file is the person's: read at the project's committed HEAD
+			// (clone) or from outside it, and refused inside in rw mode, by the reader.
+			svc = box.Services{Read: sc.Reader(o.Location), Caps: sc.Caps()}
+		}
 		if names, err := EcosystemChecks(r); err == nil {
 			eco = box.EcosystemChecks{Enabled: names}
 		}
@@ -182,6 +188,8 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		// The checks the project has, derived at make; a configured check of the same
 		// name replaces one.
 		EcosystemChecks: eco,
+		// Containers beside the place (a database), with no route out.
+		Services: svc,
 		// The config is the consent for the servers the place's own program
 		// runs inside the container; a start still asks the person, through
 		// dax-language's rules.

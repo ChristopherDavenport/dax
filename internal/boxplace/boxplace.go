@@ -153,6 +153,12 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 		// How many runs' output a place keeps, which check_output reads.
 		MaxKeptRuns: o.Host.CheckKeptRuns,
 	}
+	if sc := serviceConfig(r.Services); sc != nil {
+		if err := sc.Check(); err != nil {
+			return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: profile %q: %w", r.Profile, err)
+		}
+		opts.Services = sc.Options()
+	}
 	return opts, req, nil
 }
 

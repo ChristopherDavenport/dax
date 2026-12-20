@@ -1600,6 +1600,62 @@ tree it ran on: the work changed after it`. A check never run says so. A
 box's checks need a docker place maker that can run plans; a box started
 without any check offers no check tools.
 
+### Services
+
+A box's place can have services beside it: containers such as a database or a
+queue, started from a compose file you wrote, reached from the place by their
+names, and ended with the place. They sit on an internal network with no route
+out, so a place with services and no internet (`network internal`, shown as
+`internal (services only, no internet)`) can still test against a database.
+
+```json
+{
+  "services": { "file": "/home/me/.config/dax/compose.yaml", "images": ["postgres:17", "redis:*"], "ready_seconds": 60 },
+  "profiles": {
+    "default": {
+      "workspace": "workspace",
+      "checks": { "db-test": { "services": ["db"], "plan": { "run": [{ "argv": ["go", "test", "./db/..."] }] } } }
+    }
+  }
+}
+```
+
+| field | |
+|---|---|
+| `services.file` | the compose file. An absolute path outside the project is read from disk as it is (it must be your own regular file). A relative path, or one inside the project, is read from the project's committed HEAD in a clone place, and **refused in `rw` mode**, where the place is your own directory and the model could rewrite the file: put it outside the project then |
+| `services.images` | the images a service may run, exact or `repo:*` for any tag; none lists none. The maker never pulls: an image must already be on the machine |
+| `services.ready_seconds`, `volume_bytes`, `max` | how long a make waits for the services (default the maker's, at most 300), the size cap of their memory-backed volumes, and the most services in a place (default 8) |
+| `check.services` | the services a check's runs get, by name: each run has fresh instances of its own. It needs a `services` member in the host's or the profile's config (the profile's replaces the host's whole), or the config is refused, naming the check |
+
+A relative `services.file` is the repository's own committed file: whoever can
+commit to the repository decides the commands, environment and health checks
+that run beside the place, within the images you listed. If you do not want
+that, point `file` at an absolute path outside the project.
+
+Only the compose keys the maker can keep are honoured, a closed list of them
+(image, command, entrypoint, environment, expose, healthcheck, volumes, tmpfs,
+depends_on and resource limits); others are overridden or refused, and a service has no
+published port, no host mount and no privilege. [agentworkspace's
+`docs/services.md`](https://github.com/ChristopherDavenport/agentworkspace/blob/main/docs/services.md)
+has the list. Error messages name the service, the key and the line, never a
+value from the file.
+
+The model gets three tools from the new extension dax-service, allowed
+without asking (a restart touches only this place's own services; an ask or
+deny rule of yours for them still holds):
+
+- `services` lists each service with its state, ports, image, starts, exit
+  code and last health line.
+- `service_logs` reads a service's output, with a cursor for what follows.
+- `service_restart` ends a service and starts it again **empty**: services keep
+  everything in memory, so a database's rows are gone.
+
+A `place: shared` peer acts on its parent's services (the same place), and a
+`clone` peer on instances of its own. The services are in the system
+prompt only when the session has them. What is not there: a session in a local
+directory or over `--workspace ssh://` starts none, since the maker is the
+box's.
+
 ### On this machine, in place
 
 With `checks_file` (or `--checks FILE`) a session whose tools run on this

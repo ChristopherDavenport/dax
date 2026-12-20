@@ -90,10 +90,11 @@ func (e boxEnvelope) isSandboxed() bool {
 }
 
 // offInternet reports whether the unit has no internet: its made network is
-// none. A place that states no network does not qualify.
+// none, or internal (the place's services only, on a network with no route out).
+// A place that states no network does not qualify.
 func (e boxEnvelope) offInternet() bool {
 	n := e.Place.Network
-	return n != nil && n.Source == workspace.SourceMade && n.Mode == workspace.NetworkNone
+	return n != nil && n.Source == workspace.SourceMade && (n.Mode == workspace.NetworkNone || n.Mode == workspace.NetworkInternal)
 }
 
 // noSecrets reports whether the unit holds no secret. A maker states the

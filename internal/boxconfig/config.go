@@ -125,6 +125,10 @@ type HostConfig struct {
 	// created peers hold at once; 0 is the library's default, 4. A profile's own
 	// replaces the host's when it gives one.
 	PeersMax int `json:"peers_max,omitempty"`
+	// Services are the containers a box's place has beside it (a database, a queue),
+	// from a compose file on an internal network with no route out: see Services. A
+	// profile's own replaces the host's whole when it gives one.
+	Services *Services `json:"services,omitempty"`
 
 	// path is the file LoadHostConfig was given, "" for the built-in one, and
 	// through the paths it went through to read it (CheckOutside).
@@ -269,6 +273,8 @@ type Profile struct {
 	PeersMax int `json:"peers_max,omitempty"`
 	// EcosystemChecks replaces the host's when it is given.
 	EcosystemChecks EcosystemChecks `json:"ecosystem_checks,omitzero"`
+	// Services replaces the host's, whole, when it is given.
+	Services *Services `json:"services,omitempty"`
 }
 
 // Request is what a session asks of the box host config: a profile,
@@ -327,6 +333,8 @@ type Resolved struct {
 	// EcosystemChecks are the ecosystems whose checks are derived: "all" for every
 	// shipped one, none for off.
 	EcosystemChecks []string
+	// Services are the profile's, else the host's; nil for none.
+	Services *Services
 }
 
 // LoadHostConfig reads the box host config at path. A file that is not
@@ -547,6 +555,9 @@ func (h HostConfig) Check() error {
 		return err
 	}
 	if err := h.checkCheckSettings(); err != nil {
+		return err
+	}
+	if err := h.checkServices(); err != nil {
 		return err
 	}
 	if len(h.Checkouts) > 0 {
@@ -827,6 +838,13 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	out.EcosystemChecks = h.EcosystemChecks.Enabled()
 	if p.EcosystemChecks.Given() {
 		out.EcosystemChecks = p.EcosystemChecks.Enabled()
+	}
+	out.Services = h.Services.clone()
+	if p.Services != nil {
+		out.Services = p.Services.clone()
+	}
+	if err := checkServiceNames(name, out.Checks, out.Services); err != nil {
+		return Resolved{}, err
 	}
 	out.PeersMax = h.PeersMax
 	if p.PeersMax != 0 {

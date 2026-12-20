@@ -459,12 +459,18 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	var boxHC boxconfig.HostConfig
 	languageServers, languageMax := settings.LanguageServers, settings.LanguageServersMax
 	boxChecks := 0
+	boxServices := false
 	if settings.Box != nil {
 		hc, err := loadProjectHostConfig(settings.Box.HostConfig, dir)
 		if err != nil {
 			return fmt.Errorf("--box: %w", err)
 		}
 		boxHC = hc
+		// The box host config's services make the place's services, and the set that
+		// serves them; the profile's own replaces the host's.
+		if r, err := hc.Resolve(settings.Box.Request); err == nil {
+			boxServices = r.Services != nil
+		}
 		var note string
 		if languageServers, languageMax, boxChecks, note, err = boxLanguage(settings, hc); err != nil {
 			return fmt.Errorf("--box: %w", err)
@@ -498,6 +504,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		CheckSet:           checks.Claim,
 		CheckOffered:       checks.Offered,
 		BoxPeers:           settings.Box != nil,
+		BoxServices:        boxServices,
 	})
 	if err != nil {
 		return err

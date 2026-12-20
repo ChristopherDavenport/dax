@@ -3,10 +3,12 @@ package boxplace
 import (
 	"fmt"
 	"maps"
+	"slices"
 
 	ecochecks "github.com/ChristopherDavenport/agentecosystem/checks"
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/ChristopherDavenport/workspace-mcp/command"
 	"github.com/ChristopherDavenport/workspace-mcp/language"
 
 	"github.com/ChristopherDavenport/dax/internal/boxconfig"
@@ -32,7 +34,7 @@ func boxChecks(cs map[string]boxconfig.Check) map[string]box.Check {
 		if c.Plan.Baseline != nil {
 			p.Baseline = &agentworkspace.Baseline{Build: planCommands(c.Plan.Baseline.Build)}
 		}
-		out[name] = box.Check{Plan: p, RefuseWrites: c.RefuseWrites, Description: c.Description}
+		out[name] = box.Check{Plan: p, RefuseWrites: c.RefuseWrites, Description: c.Description, Services: slices.Clone(c.Services)}
 	}
 	return out
 }
@@ -82,4 +84,12 @@ func checkError(say func(string)) func(ref string, err error) {
 	return func(ref string, err error) {
 		say(fmt.Sprintf("box check: %s: %q", ref, err.Error()))
 	}
+}
+
+// serviceConfig is the library's services config for a resolved box's, nil for none.
+func serviceConfig(s *boxconfig.Services) *command.ServicesConfig {
+	if s == nil {
+		return nil
+	}
+	return &command.ServicesConfig{File: s.File, Images: slices.Clone(s.Images), ReadySeconds: s.ReadySeconds, VolumeBytes: s.VolumeBytes, Max: s.Max}
 }
