@@ -1683,12 +1683,13 @@ When it is in force:
 |---|---|
 | a box in `clone` mode (the default), at a fresh make | yes: read from your working tree as you left it, uncommitted edits included. The checks run in a throwaway place like any configured check, so they are allowed unasked; `check_status` says which file a check came from, and one that restores nothing is not definitive and says why. Turn it off with `project_file: "off"` in the box host config |
 | a box in `rw` mode, a resumed place, a place that starts below its location | no, with a note saying why (the text is still shown) |
-| a local directory | **off by default**: set `project_file: "on"` in your own config. The checks run in place, as you, over files the session can write, so they are never definitive, and **the first run of a file's check asks**, showing the check, its file and its commands; `a` answers for the session. The answer names the file's content, so a changed file asks again |
-| an executor, `--workspace ssh://` | not read: the statement that side serves is its own |
+| a local directory | **off by default**: set `project_file: "on"` in your own config. The checks run in place, as you, over files the session can write, so they are never definitive, and **the first run of a file's check asks**, showing the check, its file, `dir`, every `env` entry and every build and run command in full, each argument quoted with control and bidirectional characters written out; `a` answers for the session. The answer names the file's content, so a changed file asks again. **The grant covers the commands and environment shown, not the scripts they call**: a `./scripts/check.sh` can change after you approve and the grant still holds, so read what a command runs before you say `a` for the session. A check whose full text would be over 4096 bytes is not shown cut: it is **not offered locally** (one line says so) |
+| an executor, `--workspace ssh://`, any other `--workspace` | not read: the statement that side serves is its own, and its project text is dropped |
 
-In a box in `clone` mode, `services` may give `images` and no `file`: the project's root `workspace.md` may then name the
-compose file (`services: {file: compose.yaml}`), read from disk as you left it, uncommitted edits included. A
-`services.file` in the host config is yours and wins; `project_file: "off"` turns the project's naming off.
+`services.images` alone starts nothing. A box in `clone` mode starts services only when your own `services.file`
+names a compose file, or when the project's root `workspace.md` does (`services: {file: compose.yaml}`), read from
+disk as you left it, uncommitted edits included. A `services.file` in the host config is yours and wins;
+`project_file: "off"` turns the project's naming off.
 
 ### On this machine, in place
 
