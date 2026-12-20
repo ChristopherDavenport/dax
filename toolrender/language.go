@@ -175,6 +175,8 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		Run        int    `json:"run"`
 		State      string `json:"state"`
 		Definitive *bool  `json:"definitive"`
+		// NotDefinitive is why a run is not proof of its tree, when it says.
+		NotDefinitive string `json:"not_definitive"`
 		// Services are the services the run had, its own instances.
 		Services []struct {
 			Name        string `json:"name"`
@@ -234,6 +236,9 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	}
 	if r.Definitive != nil && !*r.Definitive {
 		text += ", not definitive"
+		if r.NotDefinitive != "" {
+			text += ": " + clipTo(spaced(r.NotDefinitive), 100)
+		}
 	}
 	style := toolview.Dim
 	if r.State != "passed" {
@@ -267,12 +272,16 @@ func (checkStatusRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bo
 	}
 	var r struct {
 		Checks []struct {
-			Check   string `json:"check"`
+			Check string `json:"check"`
+			// Origin says where a check not in the config comes from ("from workspace.md ...").
+			Origin  string `json:"origin"`
 			Running bool   `json:"running"`
 			LastRun *struct {
-				Run       int    `json:"run"`
-				State     string `json:"state"`
-				TreeIsRun string `json:"tree_is_run"`
+				Run           int    `json:"run"`
+				State         string `json:"state"`
+				TreeIsRun     string `json:"tree_is_run"`
+				Definitive    *bool  `json:"definitive"`
+				NotDefinitive string `json:"not_definitive"`
 			} `json:"last_run"`
 		} `json:"checks"`
 	}
@@ -288,8 +297,17 @@ func (checkStatusRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bo
 		default:
 			text += fmt.Sprintf("%s (run %d), tree is the run's: %s", clipTo(k.LastRun.State, 20), k.LastRun.Run, clipTo(k.LastRun.TreeIsRun, 20))
 		}
+		if k.LastRun != nil && k.LastRun.Definitive != nil && !*k.LastRun.Definitive {
+			text += ", not definitive"
+			if k.LastRun.NotDefinitive != "" {
+				text += ": " + clipTo(spaced(k.LastRun.NotDefinitive), 100)
+			}
+		}
 		if k.Running {
 			text += ", running"
+		}
+		if k.Origin != "" {
+			text += " [" + clipTo(spaced(k.Origin), 120) + "]"
 		}
 		out = append(out, dim(text))
 	}
@@ -340,3 +358,6 @@ func (checkOutputRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bo
 	}
 	return out, true
 }
+
+// oneLine is s with its white space, line breaks included, made single spaces.
+func spaced(s string) string { return strings.Join(strings.Fields(s), " ") }
