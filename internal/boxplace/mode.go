@@ -5,8 +5,11 @@ package boxplace
 // so it is read from the record the place maker keeps of the place.
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
@@ -51,4 +54,22 @@ func (s *Server) PlaceMode(id string) agentworkspace.MakeMode {
 		return agentworkspace.ModeRW
 	}
 	return ""
+}
+
+// placeDirExists says whether the maker's state directory still holds the place's
+// directory (<state dir>/<id>), as workspace-mcp's own box command does: an error
+// other than absence counts as present, so a record is never removed on a doubt, and
+// so does an id that is no plain name (nothing is looked up below or outside the
+// state directory). With no state directory it is nil.
+func placeDirExists(state string) func(string) bool {
+	if state == "" {
+		return nil
+	}
+	return func(id string) bool {
+		if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`+"\x00") || filepath.Base(id) != id {
+			return true
+		}
+		_, err := os.Stat(filepath.Join(state, id))
+		return err == nil || !errors.Is(err, fs.ErrNotExist)
+	}
 }
