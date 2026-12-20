@@ -316,7 +316,7 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 	// skill_manage is dax-skills' and control: it writes the user's
 	// learned skills where the session runs, never in the executor. So are
 	// dax-a2a's peer tools.
-	if want := []string{"read", "write", "edit", "glob", "grep", "ls", "bash", "background", "ask", "status", "broken", "read_output", "skill_manage", "peer_create", "peer_send", "peers"}; !slices.Equal(names, want) {
+	if want := []string{"read", "write", "edit", "glob", "grep", "ls", "bash", "background", "ask", "status", "broken", "read_output", "skill_manage", "peer_create", "peer_close", "peer_send", "peers"}; !slices.Equal(names, want) {
 		t.Errorf("tools %v, want %v", names, want)
 	}
 	if om := s.Omitted(); len(om) != 0 {

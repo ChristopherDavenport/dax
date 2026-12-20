@@ -23,8 +23,13 @@ func TestAClonePeerRunsTheDerivedChecksOverItsOwnPlace(t *testing.T) {
 	}}}, true)
 	s, outs := rig.run(t, "go")
 	defer s.Close()
-	if len(outs) != 3 {
-		t.Fatalf("%d outputs, want 3: %q", len(outs), outs)
+	// The three calls' results, and, when the parent's check finished before its turn
+	// ended, that check's late result as one more output: its arrival is timing.
+	if len(outs) < 3 {
+		t.Fatalf("%d outputs, want at least 3: %q", len(outs), outs)
+	}
+	if !strings.Contains(outs[2], "check is running as task") {
+		t.Errorf("the parent's check result: %s", outs[2])
 	}
 	got := peer.outputs()
 	// the status, the check's start, and, when the peer's turn had not ended, the late result.
@@ -41,8 +46,10 @@ func TestAClonePeerRunsTheDerivedChecksOverItsOwnPlace(t *testing.T) {
 	if len(ids) != 2 {
 		t.Fatalf("places %v", ids)
 	}
-	if len(got) == 3 && !strings.Contains(got[2], "tree-"+ids[1]) {
-		t.Errorf("the peer's late result names another place's tree: %s", got[2])
+	for _, late := range got[2:] {
+		if !strings.Contains(late, "tree-"+ids[1]) {
+			t.Errorf("the peer's late result names another place's tree: %s", late)
+		}
 	}
 	// a check is a task: its plan runs after the call returned.
 	var ran []string
