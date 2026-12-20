@@ -7,7 +7,7 @@ require (
 	github.com/ChristopherDavenport/agentconsole v0.0.46
 	github.com/ChristopherDavenport/agentecosystem v0.0.4
 	github.com/ChristopherDavenport/agenteval v0.0.21
-	github.com/ChristopherDavenport/agentkit v0.0.32
+	github.com/ChristopherDavenport/agentkit v0.0.33
 	github.com/ChristopherDavenport/agentmemory v0.0.15
 	github.com/ChristopherDavenport/agentpolicy v0.0.22
 	github.com/ChristopherDavenport/agentredact v0.0.8
@@ -29,7 +29,7 @@ require (
 	github.com/ChristopherDavenport/openresponses v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27
-	github.com/ChristopherDavenport/workspace-mcp v0.0.16
+	github.com/ChristopherDavenport/workspace-mcp v0.0.17
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
 	github.com/charmbracelet/x/ansi v0.11.8

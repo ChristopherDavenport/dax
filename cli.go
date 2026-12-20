@@ -582,6 +582,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// The remote's serve offers the language tools, in its own
 			// directory, when the session turned them on.
 			xo.LanguageServers, xo.LanguageServersMax = settings.LanguageServers, settings.LanguageServersMax
+			// And derives the project's checks there, as a local session does
+			// here (the settings' ecosystem_checks: none when off).
+			xo.EcosystemChecks = settings.EcosystemChecks
 			ex, err = agent.DialSSH(ctx, *overSSH.SSH, xo)
 		} else if boxT != nil {
 			// The box server's lifecycle tools are the harness's, not the
