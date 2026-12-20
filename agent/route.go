@@ -10,6 +10,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/ChristopherDavenport/agenttool"
@@ -27,17 +28,23 @@ type routeExec struct {
 	connect.Executor
 	mu     sync.Mutex
 	places map[string]connect.Executor
+	seq    int
 }
 
 func newRouteExec(x connect.Executor) *routeExec {
 	return &routeExec{Executor: x, places: map[string]connect.Executor{}}
 }
 
-// attach routes calls under the key to x, until detach.
-func (r *routeExec) attach(key string, x connect.Executor) {
+// add routes calls under a key of its own to x, until detach, and returns the
+// key. The key is the session's: one never names two places, whichever
+// extension.Places attached them, so a peer's calls reach its own place alone.
+func (r *routeExec) add(x connect.Executor) string {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seq++
+	key := fmt.Sprintf("place-%d", r.seq)
 	r.places[key] = x
-	r.mu.Unlock()
+	return key
 }
 
 func (r *routeExec) detach(key string) {
