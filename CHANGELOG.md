@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.97 - 2026-12-20
 
 - Changed: every line in dax's warnings now starts with who wrote it, so you can tell which process said what: `mcp <name>:` for an MCP server's standard error (a configured, an added or a workspace's offered server, by the name its tools carry), `executor:` for the executor launcher's, `box:` for the box server's notes and `dax:` for dax's own (the checks notes, the hub's log). A process's text is cleaned first and cannot start a line of its own, and a line left unfinished is ended before another writer's text. (`agent.LabelledWarnings` is the new exported writer.)
 - Fixed: the MCP servers the agent kit starts no longer write their standard error straight to the terminal under the terminal client; it is held with the other warnings, labelled `mcp:`.
