@@ -60,35 +60,22 @@ func (s *Session) skipMCP(m MCPServer, cause error) {
 	s.mcpNames = slices.DeleteFunc(s.mcpNames, func(n string) bool { return n == name })
 }
 
-// withoutURLSecrets is text with the server's URL cut to its origin
-// (urlPlace), and its query and user info taken out wherever they appear
-// alone: an HTTP client's error quotes the whole URL, and a token is put
-// in its query.
+// withoutURLSecrets is text with every URL of the server's host cut to its
+// origin (urlPlace): an HTTP client's error quotes the whole URL, and a
+// token is put in its query, its path or its user info. Any substring
+// that starts scheme:// and holds the URL's host, up to the next space or
+// quote, is replaced, however the client spelled it.
 func withoutURLSecrets(raw, text string) string {
 	if raw == "" {
 		return text
 	}
 	place := urlPlace(raw)
-	if place == "" {
-		place = "the server's URL"
-	}
 	u, err := url.Parse(raw)
-	if err != nil {
-		return strings.ReplaceAll(text, raw, place)
+	if place == "" || err != nil || u.Host == "" {
+		return strings.ReplaceAll(text, raw, "the server's URL")
 	}
-	forms := []string{raw, u.String(), u.Redacted()}
-	if u.RawQuery != "" {
-		forms = append(forms, u.RawQuery)
-	}
-	if u.User != nil {
-		forms = append(forms, u.User.String())
-	}
-	for _, f := range forms {
-		if f != "" {
-			text = strings.ReplaceAll(text, f, place)
-		}
-	}
-	return text
+	re := regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]*` + regexp.QuoteMeta(u.Host) + `[^\s"'<>]*`)
+	return re.ReplaceAllString(text, place)
 }
 
 // connectFailed matches the kit's error for the server it could not

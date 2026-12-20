@@ -346,7 +346,8 @@ func TestAServerThatFailsInitializeIsEnded(t *testing.T) {
 	}
 }
 
-// A URL that fails to connect says so without its query.
+// A URL that fails to connect says so without its query, its path or its
+// user info.
 func TestASkippedURLServersNoteHoldsNoToken(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -354,10 +355,23 @@ func TestASkippedURLServersNoteHoldsNoToken(t *testing.T) {
 	}
 	addr := ln.Addr().String()
 	ln.Close() // nothing listens there now
+	for _, tc := range []struct {
+		name, path string
+		secrets    []string
+	}{
+		{"query", "/mcp/path?token=SECRET", []string{"SECRET", "token="}},
+		{"path", "/t/SECRET/mcp", []string{"SECRET"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { urlNote(t, "http://"+addr+tc.path, tc.secrets) })
+	}
+	t.Run("user info", func(t *testing.T) { urlNote(t, "http://user:pass@"+addr+"/mcp", []string{"pass", "user:"}) })
+}
+
+func urlNote(t *testing.T, url string, secrets []string) {
 	var got syncBuffer
 	defer CaptureWarnings(&got)()
 	o := options(t, &echo.Adapter{})
-	o.MCP = []MCPServer{{Name: "web", URL: "http://" + addr + "/mcp/path?token=SECRET"}}
+	o.MCP = []MCPServer{{Name: "web", URL: url}}
 	s, err := New(t.Context(), o)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -367,7 +381,9 @@ func TestASkippedURLServersNoteHoldsNoToken(t *testing.T) {
 	if !strings.Contains(out, "mcp web: did not start: ") {
 		t.Fatalf("note: %q", out)
 	}
-	if strings.Contains(out, "SECRET") || strings.Contains(out, "token=") {
-		t.Errorf("the note holds the query: %q", out)
+	for _, sec := range secrets {
+		if strings.Contains(out, sec) {
+			t.Errorf("the note holds %q: %q", sec, out)
+		}
 	}
 }
