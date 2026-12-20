@@ -290,8 +290,8 @@ func TestSkippedServersLeaveTheOthersWhole(t *testing.T) {
 			ws.mu.Lock()
 			procs := slices.Clone(ws.procs)
 			ws.mu.Unlock()
-			if len(procs) < len(goods) {
-				t.Fatalf("%d processes for %d good servers", len(procs), len(goods))
+			if len(procs) != len(goods) {
+				t.Fatalf("%d processes started for %d good servers: each is started exactly once", len(procs), len(goods))
 			}
 			gone := 0
 			for _, p := range procs {

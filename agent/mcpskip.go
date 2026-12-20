@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
@@ -27,8 +26,7 @@ type dialError struct{ error }
 
 func (e dialError) Unwrap() error { return e.error }
 
-// mcpLane is an MCP server the session starts at New, as often as New is
-// tried again without the lanes that failed.
+// mcpLane is an MCP server the session starts at New, as New is given.
 type mcpLane struct {
 	m      MCPServer
 	dial   mcpDial
@@ -78,62 +76,43 @@ func withoutURLSecrets(raw, text string) string {
 	return re.ReplaceAllString(text, place)
 }
 
-// connectFailed matches the kit's error for the server it could not
-// connect to, which numbers it by its place among those it was given.
-//
-// INTERIM: this reads the kit's error text. agentkit is getting a typed
-// connect error (or a skip hook) to replace it. Where the text does not
-// match, or names a server that is not one of the lanes (an extension's
-// own), the error stays the session's, which is the safe side.
-var connectFailed = regexp.MustCompile(`connecting to MCP server #(\d+) `)
-
 // newKit is agentkit.New with the lanes' servers, each skipped when it
-// cannot start. The kit dials its servers in order and, when one fails,
-// closes those it opened and starts nothing else (no session is opened
-// before the dials end), so New is tried again without the one it names;
-// a transport connects once, so each try makes its own.
+// cannot start. The kit dials its servers in order and gives one that
+// fails to WithMCPConnectFailure: a lane is skipped in place (the others
+// are not started again), anything else fails the session.
 func (s *Session) newKit(ctx context.Context, kopts []agentkit.Option, lanes []mcpLane) (*agentkit.Kit, error) {
-	for {
-		// The lanes' options come first: the kit numbers its servers in
-		// option order, and an extension's Kit options (an MCP server of
-		// its own) must not shift the numbers, so the lanes are #1..#k.
-		// An MCP option only appends to the kit's list, so where the
-		// others stand among the kit's options changes nothing else.
-		var opts []agentkit.Option
-		var at []int // lanes[at[i]] is the kit's server i+1
-		for i := 0; i < len(lanes); {
-			t, mopts, err := s.mcpConnect(ctx, lanes[i].m.Name, lanes[i].dial, lanes[i].events)
-			var de dialError
-			if err != nil {
-				if ctx.Err() != nil || !errors.As(err, &de) {
-					return nil, fmt.Errorf("mcp %s: %w", lanes[i].m.Name, err)
-				}
-				if errors.Is(de.error, errRedeclared) {
-					// A changed declaration is a trust refusal.
-					return nil, fmt.Errorf("mcp %s: %w", lanes[i].m.Name, err)
-				}
-				s.skipMCP(lanes[i].m, de.error)
-				lanes = slices.Delete(slices.Clone(lanes), i, i+1)
-				continue
+	// The lanes' options come first: the kit numbers its servers in
+	// option order, and an extension's Kit options (an MCP server of its
+	// own) must not shift the numbers, so the lanes are indexes 0..k-1.
+	var opts []agentkit.Option
+	var at []int // lanes[at[i]] is the kit's server of index i
+	for i := 0; i < len(lanes); {
+		t, mopts, err := s.mcpConnect(ctx, lanes[i].m.Name, lanes[i].dial, lanes[i].events)
+		var de dialError
+		if err != nil {
+			if ctx.Err() != nil || !errors.As(err, &de) {
+				return nil, fmt.Errorf("mcp %s: %w", lanes[i].m.Name, err)
 			}
-			opts = append(opts, agentkit.WithMCPTransport(t, mopts...))
-			at = append(at, i)
-			i++
+			if errors.Is(de.error, errRedeclared) {
+				// A changed declaration is a trust refusal.
+				return nil, fmt.Errorf("mcp %s: %w", lanes[i].m.Name, err)
+			}
+			s.skipMCP(lanes[i].m, de.error)
+			lanes = slices.Delete(slices.Clone(lanes), i, i+1)
+			continue
 		}
-		kit, err := agentkit.New(ctx, append(opts, kopts...)...)
-		if err == nil {
-			return kit, nil
-		}
-		match := connectFailed.FindStringSubmatch(err.Error())
-		if ctx.Err() != nil || match == nil {
-			return nil, err
-		}
-		n, _ := strconv.Atoi(match[1])
-		if n < 1 || n > len(at) {
-			return nil, err
-		}
-		failed := at[n-1]
-		s.skipMCP(lanes[failed].m, err)
-		lanes = slices.Delete(slices.Clone(lanes), failed, failed+1)
+		opts = append(opts, agentkit.WithMCPTransport(t, mopts...))
+		at = append(at, i)
+		i++
 	}
+	opts = append(opts, agentkit.WithMCPConnectFailure(func(ce agentkit.MCPConnectError) error {
+		// A server that is not one of the lanes (an extension's own) fails
+		// the session, which is the safe side.
+		if ce.Index < 0 || ce.Index >= len(at) {
+			return ce
+		}
+		s.skipMCP(lanes[at[ce.Index]].m, ce)
+		return nil
+	}))
+	return agentkit.New(ctx, append(opts, kopts...)...)
 }
