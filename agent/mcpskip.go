@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentkit"
@@ -49,16 +51,53 @@ func (s *Session) lane(m MCPServer) (mcpLane, MCPServerInfo, error) {
 // skipMCP says server name did not start and forgets what the session
 // kept of it as listed, so nothing offers it: not Info.MCP, and its name
 // is free for /mcp add.
-func (s *Session) skipMCP(name string, cause error) {
-	fmt.Fprintf(mcpWarnings(name), "did not start: %s; the session goes on without it\n", view.CleanLine(cause.Error()))
+func (s *Session) skipMCP(m MCPServer, cause error) {
+	name := m.Name
+	fmt.Fprintf(mcpWarnings(name), "did not start: %s; the session goes on without it\n", view.CleanLine(withoutURLSecrets(m.URL, cause.Error())))
 	s.serversMu.Lock()
 	s.servers = slices.DeleteFunc(s.servers, func(i MCPServerInfo) bool { return i.Name == name })
 	s.serversMu.Unlock()
 	s.mcpNames = slices.DeleteFunc(s.mcpNames, func(n string) bool { return n == name })
 }
 
+// withoutURLSecrets is text with the server's URL cut to its origin
+// (urlPlace), and its query and user info taken out wherever they appear
+// alone: an HTTP client's error quotes the whole URL, and a token is put
+// in its query.
+func withoutURLSecrets(raw, text string) string {
+	if raw == "" {
+		return text
+	}
+	place := urlPlace(raw)
+	if place == "" {
+		place = "the server's URL"
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return strings.ReplaceAll(text, raw, place)
+	}
+	forms := []string{raw, u.String(), u.Redacted()}
+	if u.RawQuery != "" {
+		forms = append(forms, u.RawQuery)
+	}
+	if u.User != nil {
+		forms = append(forms, u.User.String())
+	}
+	for _, f := range forms {
+		if f != "" {
+			text = strings.ReplaceAll(text, f, place)
+		}
+	}
+	return text
+}
+
 // connectFailed matches the kit's error for the server it could not
 // connect to, which numbers it by its place among those it was given.
+//
+// INTERIM: this reads the kit's error text. agentkit is getting a typed
+// connect error (or a skip hook) to replace it. Where the text does not
+// match, or names a server that is not one of the lanes (an extension's
+// own), the error stays the session's, which is the safe side.
 var connectFailed = regexp.MustCompile(`connecting to MCP server #(\d+) `)
 
 // newKit is agentkit.New with the lanes' servers, each skipped when it
@@ -68,7 +107,12 @@ var connectFailed = regexp.MustCompile(`connecting to MCP server #(\d+) `)
 // a transport connects once, so each try makes its own.
 func (s *Session) newKit(ctx context.Context, kopts []agentkit.Option, lanes []mcpLane) (*agentkit.Kit, error) {
 	for {
-		opts := slices.Clone(kopts)
+		// The lanes' options come first: the kit numbers its servers in
+		// option order, and an extension's Kit options (an MCP server of
+		// its own) must not shift the numbers, so the lanes are #1..#k.
+		// An MCP option only appends to the kit's list, so where the
+		// others stand among the kit's options changes nothing else.
+		var opts []agentkit.Option
 		var at []int // lanes[at[i]] is the kit's server i+1
 		for i := 0; i < len(lanes); {
 			t, mopts, err := s.mcpConnect(ctx, lanes[i].m.Name, lanes[i].dial, lanes[i].events)
@@ -77,7 +121,11 @@ func (s *Session) newKit(ctx context.Context, kopts []agentkit.Option, lanes []m
 				if ctx.Err() != nil || !errors.As(err, &de) {
 					return nil, fmt.Errorf("mcp %s: %w", lanes[i].m.Name, err)
 				}
-				s.skipMCP(lanes[i].m.Name, de.error)
+				if errors.Is(de.error, errRedeclared) {
+					// A changed declaration is a trust refusal.
+					return nil, fmt.Errorf("mcp %s: %w", lanes[i].m.Name, err)
+				}
+				s.skipMCP(lanes[i].m, de.error)
 				lanes = slices.Delete(slices.Clone(lanes), i, i+1)
 				continue
 			}
@@ -85,7 +133,7 @@ func (s *Session) newKit(ctx context.Context, kopts []agentkit.Option, lanes []m
 			at = append(at, i)
 			i++
 		}
-		kit, err := agentkit.New(ctx, opts...)
+		kit, err := agentkit.New(ctx, append(opts, kopts...)...)
 		if err == nil {
 			return kit, nil
 		}
@@ -98,7 +146,7 @@ func (s *Session) newKit(ctx context.Context, kopts []agentkit.Option, lanes []m
 			return nil, err
 		}
 		failed := at[n-1]
-		s.skipMCP(lanes[failed].m.Name, err)
+		s.skipMCP(lanes[failed].m, err)
 		lanes = slices.Delete(slices.Clone(lanes), failed, failed+1)
 	}
 }

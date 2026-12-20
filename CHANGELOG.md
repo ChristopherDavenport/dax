@@ -7,7 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
-- Changed: an MCP server that cannot start no longer ends the session: it is skipped with the note `mcp <name>: did not start: <cause>; the session goes on without it`, and its tools, listing and instructions are left out. This holds wherever the server was to run (this machine, the workspace, a box, an executor or ssh) and whoever named it (your config, a trusted project's, or a workspace's offered servers without tool_search); `/mcp add` still returns the error. Refusals decided before anything starts (a `secret_env` server not placed on the host, a project's server its workspace cannot start, name clashes, invalid entries) still stop the session.
+- Changed: an MCP server that cannot start no longer ends the session: it is skipped with the note `mcp <name>: did not start: <cause>; the session goes on without it`, and its tools, listing and instructions are left out. This holds wherever the server was to run (this machine, the workspace, a box, an executor or ssh) and whoever named it (your config, a trusted project's, or a workspace's offered servers without tool_search); `/mcp add` still returns the error. Refusals decided before anything starts (a `secret_env` server not placed on the host, a project's server its workspace cannot start, name clashes, invalid entries, an offered server whose declaration changed since the list was trusted) still stop the session.
 
 ## v0.0.97 - 2026-12-20
 

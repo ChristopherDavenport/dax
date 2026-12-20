@@ -200,7 +200,7 @@ func oldBox(t *testing.T) *Executor {
 // with a note saying to update it, and fails /mcp add the same way; the
 // server never starts on this machine in its place. A session without
 // one runs as before.
-func TestAnExecutorThatCannotStartFailsItsMCPServers(t *testing.T) {
+func TestAnExecutorThatCannotStartSkipsItsMCPServersAndFailsMCPAdd(t *testing.T) {
 	ctx := context.Background()
 	sentinel := filepath.Join(t.TempDir(), "ran-here")
 	var note syncBuffer
@@ -216,6 +216,9 @@ func TestAnExecutorThatCannotStartFailsItsMCPServers(t *testing.T) {
 		s.Close()
 	}
 	restore()
+	if _, err := os.Stat(sentinel); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the skipped MCP server's command ran on this machine: %v", err)
+	}
 	if !strings.Contains(note.String(), "mcp s: did not start: ") || !strings.Contains(note.String(), "or update it if it is older") {
 		t.Errorf("note = %q, want it to say the server did not start and to update the executor", note.String())
 	}
