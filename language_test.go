@@ -199,7 +199,7 @@ func TestABoxsLanguageServersAreTheBoxHostConfigs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := config.Settings{LanguageServers: tc.session, Box: &config.BoxSettings{}}
-			got, _, _, note, err := boxLanguage(s, tc.hc)
+			got, _, note, err := boxLanguage(s, tc.hc)
 			if err != nil || !slices.Equal(got, tc.want) || !strings.Contains(note, tc.note) || (tc.note == "") != (note == "") {
 				t.Errorf("boxLanguage = %v, %q, %v; want %v, %q", got, note, err, tc.want, tc.note)
 			}

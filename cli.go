@@ -459,21 +459,14 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// here, before the extensions are chosen, and not again at the box.
 	var boxHC boxconfig.HostConfig
 	languageServers, languageMax := settings.LanguageServers, settings.LanguageServersMax
-	boxChecks := 0
-	boxServices := false
 	if settings.Box != nil {
 		hc, err := loadProjectHostConfig(settings.Box.HostConfig, dir)
 		if err != nil {
 			return fmt.Errorf("--box: %w", err)
 		}
 		boxHC = hc
-		// The box host config's services make the place's services, and the set that
-		// serves them; the profile's own replaces the host's.
-		if r, err := hc.Resolve(settings.Box.Request); err == nil {
-			boxServices = r.Services != nil
-		}
 		var note string
-		if languageServers, languageMax, boxChecks, note, err = boxLanguage(settings, hc); err != nil {
+		if languageServers, languageMax, note, err = boxLanguage(settings, hc); err != nil {
 			return fmt.Errorf("--box: %w", err)
 		}
 		if note != "" {
@@ -482,7 +475,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	}
 	// The checks: this machine's file in a local session, a box's or the other
 	// side's otherwise.
-	checks, err := checksFor(settings, dir, boxChecks)
+	checks, err := checksFor(settings, dir)
 	if err != nil {
 		return err
 	}
@@ -500,12 +493,10 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		Hooks:              hookOpts,
 		LanguageServers:    languageServers,
 		LanguageServersMax: languageMax,
-		LanguageServed:     settings.Box != nil,
 		Checks:             checks.Local,
-		CheckSet:           checks.Claim,
-		CheckOffered:       checks.Offered,
-		BoxPeers:           settings.Box != nil,
-		BoxServices:        boxServices,
+		// What a workspace serves (checks, peers, services, language servers) is read
+		// when the session binds its tools: the claims are made for any executor.
+		ExecutorSession: settings.Box != nil || len(settings.Executor) > 0 || settings.ExecutorURL != "" || (settings.Workspace != nil && settings.Workspace.SSH != nil),
 	})
 	if err != nil {
 		return err
@@ -636,12 +627,6 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// did when dax execute served the place: the box named only
 			// "box" before it made one.
 			ex.Adopt(placeDescriptor(made), boxProject)
-			// The box host config asks for language servers; a place whose
-			// program cannot serve them is a session without them (the box says
-			// so in its statement), and the person is told in a line.
-			if len(languageServers) > 0 && !ex.Serves(wslanguage.ID) {
-				fmt.Fprintln(os.Stderr, "language servers: the box host config asks for them, but this place's program does not serve them (is its dax older than this one?): the session goes on without them")
-			}
 			// What box.confine goes by: the maker's record, since a found
 			// persistent place keeps its own mode, whatever box.mode says.
 			ex.SetPlaceMode(boxSrv.PlaceMode(made.ID))
@@ -655,6 +640,16 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			pe := &placeEnd{}
 			defer endPlaceWith(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr, dropPeersAnswer(fr.prompt != ""))
 			ctx = withPlaceEnd(ctx, pe)
+		}
+		// Read once the place is made: a box lists its sets then.
+		if len(languageServers) > 0 && !ex.Serves(wslanguage.ID) {
+			// Asked for, not offered: the session goes on without them (the place's
+			// statement says so in a box).
+			if boxT != nil {
+				fmt.Fprintln(os.Stderr, "language servers: the box host config asks for them, but this place's program does not serve them (is its dax older than this one?): the session goes on without them")
+			} else {
+				fmt.Fprintln(os.Stderr, "language servers: asked for, but this workspace does not serve them (is the program there older than this one, or started without --language-servers?): the session goes on without them")
+			}
 		}
 		if overSSH != nil {
 			settings, err = projectSettings(from, ex.Workspace(), user, flags)
@@ -1651,14 +1646,14 @@ func instructionRefresh(mode string, ttl time.Duration) agentkit.Refresh {
 // boxLanguage is the language servers a box session has: the box host config's
 // for the session's profile, never the session's own language_servers, with a
 // line, when the session gave its own, saying which applies.
-func boxLanguage(settings config.Settings, hc boxconfig.HostConfig) (servers []string, max int, checks int, note string, err error) {
+func boxLanguage(settings config.Settings, hc boxconfig.HostConfig) (servers []string, max int, note string, err error) {
 	r, err := hc.Resolve(settings.Box.Request)
 	if err != nil {
-		return nil, 0, 0, "", fmt.Errorf("box: %w", err)
+		return nil, 0, "", fmt.Errorf("box: %w", err)
 	}
 	names, err := boxplace.LanguageServers(r)
 	if err != nil {
-		return nil, 0, 0, "", err
+		return nil, 0, "", err
 	}
 	switch {
 	case len(settings.LanguageServers) > 0 && len(names) > 0:
@@ -1666,13 +1661,12 @@ func boxLanguage(settings config.Settings, hc boxconfig.HostConfig) (servers []s
 	case len(settings.LanguageServers) > 0:
 		note = fmt.Sprintf("language servers: a box offers none, since the box host config's profile %s names no language_servers; yours (or --language-servers) does not apply in a box", r.Profile)
 	}
-	// A box that can derive checks from the project offers the check set though no
-	// check is configured.
-	derived, err := boxplace.EcosystemChecks(r)
-	if err != nil {
-		return nil, 0, 0, "", err
+	// The ecosystems the box derives checks for must be valid; whether the box
+	// offers the check set is read from what it serves.
+	if _, err := boxplace.EcosystemChecks(r); err != nil {
+		return nil, 0, "", err
 	}
-	return names, r.LanguageServersMax, len(r.Checks) + len(derived), note, nil
+	return names, r.LanguageServersMax, note, nil
 }
 
 // keyEcho is where a key command's standard error goes as it runs, a

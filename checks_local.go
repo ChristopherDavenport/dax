@@ -44,12 +44,6 @@ type checksFile struct {
 type checkMode struct {
 	// Local is the checks run in place here, nil with none.
 	Local *boxcheck.Local
-	// Claim says dax-check is among the extensions: the checks are run here, a
-	// box's or the other side's.
-	Claim bool
-	// Offered says the set is known to be offered here (a box that has or derives
-	// checks, or checks run here), where an executor's may be absent.
-	Offered bool
 	// Note is a line to say at the start, "" for none.
 	Note string
 	// ProjectText is the text of the project's workspace.md files, which the place
@@ -58,23 +52,19 @@ type checkMode struct {
 }
 
 // checksFor says how settings have checks, for the session started in dir:
-// the checks file, when the tools run on this machine; the box host config's
-// checks (boxChecks of them) in a box; and the other side's over an executor or
-// ssh. A checks file that does not apply says so in a line.
-func checksFor(settings config.Settings, dir string, boxChecks int) (checkMode, error) {
+// the checks file, when the tools run on this machine; in a box, over an executor
+// or ssh the other side's, whatever it serves (read when the session binds its tools). A checks file that does not apply says so in a line.
+func checksFor(settings config.Settings, dir string) (checkMode, error) {
 	var m checkMode
 	file := settings.ChecksFile
 	switch {
 	case settings.Box != nil:
-		m.Claim = boxChecks > 0
-		m.Offered = m.Claim
 		if file != "" {
 			m.Note = "checks: in a box the box host config's checks apply (its checks, profile or host); your checks_file (or --checks) does not"
 		}
 	case len(settings.Executor) > 0 || settings.ExecutorURL != "" || (settings.Workspace != nil && settings.Workspace.SSH != nil):
 		// The file is this machine's, so it is not sent: the other side serves
 		// its own (workspace-mcp serve --checks FILE), and dax claims them there.
-		m.Claim = true
 		if file != "" {
 			m.Note = "checks: the tools run elsewhere, so your checks_file (or --checks) is not used: the checks there are that side's own (workspace-mcp serve --checks FILE on it)"
 		}
@@ -117,7 +107,7 @@ func checksFor(settings config.Settings, dir string, boxChecks int) (checkMode, 
 			l.OnError = func(ref string, err error) {
 				fmt.Fprintln(agent.LabelledWarnings("dax"), view.Clean(fmt.Sprintf("check %s: %q", ref, err.Error())))
 			}
-			m.Local, m.Claim, m.Offered = l, true, true
+			m.Local = l
 		}
 	}
 	return m, nil
