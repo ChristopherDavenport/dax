@@ -1516,19 +1516,21 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	for _, m := range servers {
 		s.mcpNames = append(s.mcpNames, m.Name)
 	}
+	var lanes []mcpLane
 	for _, m := range servers {
-		t, mopts, info, err := s.mcpStart(ctx, m)
+		l, info, err := s.lane(m)
 		if err != nil {
 			return nil, fmt.Errorf("mcp %s: %w", m.Name, err)
 		}
-		kopts = append(kopts, agentkit.WithMCPTransport(t, mopts...))
+		lanes = append(lanes, l)
 		s.servers = append(s.servers, info)
 	}
 	// The offered servers are connected as the configured ones are,
-	// through mcpStart, so a server's tools, their names, its restarts,
+	// so a server's tools, their names, its restarts,
 	// how its output reaches the session and how Info lists it are one
 	// wherever it runs; with tool_search, not until their first use
-	// (firstuse.go).
+	// (firstuse.go). A server that cannot start is skipped with a note
+	// (mcpskip.go).
 	var later []agentkit.DeferredMCP
 	for _, m := range offered {
 		if o.startsAtFirstUse() {
@@ -1540,11 +1542,11 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			s.servers = append(s.servers, info)
 			continue
 		}
-		t, mopts, info, err := s.mcpStart(ctx, m)
+		l, info, err := s.lane(m)
 		if err != nil {
 			return nil, fmt.Errorf("mcp %s: %w", m.Name, err)
 		}
-		kopts = append(kopts, agentkit.WithMCPTransport(t, mopts...))
+		lanes = append(lanes, l)
 		s.servers = append(s.servers, info)
 	}
 	if len(later) > 0 {
@@ -1613,7 +1615,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 
 	s.outs = newOutputs()
 	kopts = append(kopts, agentkit.WithKeptOutputs(s.outs))
-	kit, err := agentkit.New(ctx, kopts...)
+	kit, err := s.newKit(ctx, kopts, lanes)
 	if err != nil {
 		return nil, err
 	}
@@ -3033,7 +3035,7 @@ func (s *Session) mcpConnect(ctx context.Context, name string, dial mcpDial, eve
 	}
 	t, err := dial(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, dialError{err}
 	}
 	opts := append([]mcpclient.Option{mcpclient.WithPrefix(prefix)}, s.mcpOptions(name, dial)...)
 	if events {
