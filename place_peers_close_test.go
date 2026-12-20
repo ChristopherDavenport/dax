@@ -223,3 +223,34 @@ func TestAClosedPeersPlaceThatChangesBeforeTheDropIsKept(t *testing.T) {
 		t.Errorf("the second close, which finds work not brought: %q", outs[2])
 	}
 }
+
+// A place the maker keeps and the box process cannot open ("kept") may hold work that
+// cannot be brought from here: peer_close refuses it without drop_work, naming the state.
+func TestClosingAClonePeerWhosePlaceIsKeptNeedsDropWork(t *testing.T) {
+	steps := &scriptedCalls{calls: [][2]string{createWorker, sendWorker}}
+	rig := newPeerRig(t, &duo{peer: workerModel(), parent: steps})
+	s, _ := rig.run(t, "go")
+	defer s.Close()
+	first := placeIDs(rig.m)[1]
+	rig.m.mu.Lock()
+	rig.m.places[first].state = workspace.DerivedState("kept")
+	rig.m.mu.Unlock()
+	steps.calls = [][2]string{{"peer_close", `{"name":"worker"}`}}
+	outs := drive(t, s, "close")
+	if len(outs) != 1 || !strings.Contains(outs[0], "p1 is kept") || !strings.Contains(outs[0], "drop_work: true") {
+		t.Errorf("a kept place: %q", outs)
+	}
+}
+
+func TestDerivedWordIsTheWordWithoutTheBoxsNote(t *testing.T) {
+	for in, want := range map[string]string{
+		"working":                        "working",
+		"working (open in this session)": "working",
+		"kept":                           "kept",
+		"":                               "",
+	} {
+		if got := derivedWord(in); got != want {
+			t.Errorf("derivedWord(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

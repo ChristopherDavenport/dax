@@ -187,7 +187,7 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 			return refuse(err)
 		}
 	}
-	unbrought := slices.Contains([]string{extension.PlaceStateWorking, extension.PlaceStateResting, extension.PlaceStateHeld}, state)
+	unbrought := slices.Contains([]string{extension.PlaceStateWorking, extension.PlaceStateResting, extension.PlaceStateHeld, extension.PlaceStateKept}, state)
 	if unbrought && !a.DropWork {
 		return refuse(fmt.Errorf("the peer %s's place %s is %s, and its work is not brought: `bring %s` first, or pass drop_work: true, which loses the work", a.Name, handle, state, handle))
 	}

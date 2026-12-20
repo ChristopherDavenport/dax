@@ -66,8 +66,8 @@ github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27 h1:wxe
 github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27/go.mod h1:dvCn3e57Vt3I7vk7hfeCed3NcQ+j0jkwlTTLFwCkvQA=
 github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27 h1:EdJDH8ulxzQ8Ltpb02fkGeNUKs64AvIq+T2HnDLWE2U=
 github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27/go.mod h1:gtAuDsh828uAsQ/WTRkwwjblTbrLjxWiTkRreZ5fekM=
-github.com/ChristopherDavenport/workspace-mcp v0.0.15-0.20261220000050-01d367200665 h1:d3nFSAqQjDWloDBVsr7B3kyDzznlYcnXcaZHiGltV18=
-github.com/ChristopherDavenport/workspace-mcp v0.0.15-0.20261220000050-01d367200665/go.mod h1:TCdsjeRdY7zIf0feBwUzYztjEwJRt/JL0BOk0dhLhFc=
+github.com/ChristopherDavenport/workspace-mcp v0.0.15-0.20261220005513-d1bab657782a h1:zgkwSDw4X97KBKdKoBJhByZDR8/Z+rUJqGmtaVj1P7g=
+github.com/ChristopherDavenport/workspace-mcp v0.0.15-0.20261220005513-d1bab657782a/go.mod h1:TCdsjeRdY7zIf0feBwUzYztjEwJRt/JL0BOk0dhLhFc=
 github.com/MakeNowJust/heredoc v1.0.0 h1:cXCdzVdstXyiTqTvfqk9SDHpKNjxuom+DOlyEeQ4pzQ=
 github.com/MakeNowJust/heredoc v1.0.0/go.mod h1:mG5amYoWBHf8vpLOuehzbGGw0EHxpZZ6lCpQ4fNJ8LE=
 github.com/a2aproject/a2a-go v0.3.15 h1:h5YpCiPq3jxQ5rIns7oDjPag3ivP8u817AzdA4F+NiI=

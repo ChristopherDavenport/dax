@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -49,10 +50,19 @@ func (b *boxPeers) State(ctx context.Context, handle string) (string, error) {
 	}
 	for _, v := range views {
 		if v.Handle == handle {
-			return v.State, nil
+			return derivedWord(v.State), nil
 		}
 	}
 	return "gone", nil
+}
+
+// derivedWord is the state word of a derived listing's entry: the box adds a note in
+// brackets to one it acts in ("working (open in this session)"), which is no other state.
+func derivedWord(s string) string {
+	if i := strings.Index(s, " ("); i > 0 {
+		s = s[:i]
+	}
+	return s
 }
 
 // Drop implements agent.PeerPlaces: a place that is gone is no error.

@@ -633,6 +633,9 @@ const (
 	PlaceStateHeld    = "held"
 	PlaceStateBrought = "brought"
 	PlaceStateGone    = "gone"
+	// PlaceStateKept is a place the maker keeps and this box process cannot open:
+	// its work may be there and cannot be brought from here.
+	PlaceStateKept = "kept"
 )
 
 // Place is a peer's own place, open.
