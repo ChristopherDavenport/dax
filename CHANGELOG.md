@@ -5,6 +5,10 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: an MCP server that cannot start no longer ends the session: it is skipped with the note `mcp <name>: did not start: <cause>; the session goes on without it`, and its tools, listing and instructions are left out. This holds wherever the server was to run (this machine, the workspace, a box, an executor or ssh) and whoever named it (your config, a trusted project's, or a workspace's offered servers without tool_search); `/mcp add` still returns the error. Refusals decided before anything starts (a `secret_env` server not placed on the host, a project's server its workspace cannot start, name clashes, invalid entries, an offered server whose declaration changed since the list was trusted) still stop the session.
+
 ## v0.0.97 - 2026-12-20
 
 - Changed: every line in dax's warnings now starts with who wrote it, so you can tell which process said what: `mcp <name>:` for an MCP server's standard error (a configured, an added or a workspace's offered server, by the name its tools carry), `executor:` for the executor launcher's, `box:` for the box server's notes and `dax:` for dax's own (the checks notes, the hub's log). A process's text is cleaned first and cannot start a line of its own, and a line left unfinished is ended before another writer's text. (`agent.LabelledWarnings` is the new exported writer.)
