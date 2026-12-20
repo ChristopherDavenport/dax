@@ -5,6 +5,11 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: a box check's result no longer carries "the baseline build did not finish cleanly: command 1 exited 127" in an image whose `go` (or `cargo`) lies outside the system directories: the baseline now runs with the image's PATH, so the build cache is warm again. A place returned with no new work says `check test: passed (run 1) on the tree returned` where it said the tree was not known, also when the session began with uncommitted changes.
+- Dependencies: workspace-mcp v0.0.16 and agentworkspace v0.0.26 (with `mcpworkspace`, `tunnel` and `compose`).
+
 ## v0.0.94 - 2026-12-20
 
 - Added: the project's own file, `workspace.md`. In a box in `clone` mode the checks it declares are offered with no config, read from your working tree at a fresh make (the host config's `project_file`, `"on"` by default, `"off"` to turn it off; host and profile, the profile's wins); a check that restores nothing is not definitive and says why, `check_status` says which file each check is from, and the file's body reaches the model in the place statement as the project's text, each line prefixed `  | `. In a local directory `project_file: "on"` in your own config (off by default; never a project's file) offers the checks in place, as you, never definitive: the first run of a file's check asks, showing the check, its file and its commands, and a grant is for that file's content, so a changed file asks again (`check(check:project:<hash>)`); the text is in the statement too. `boxconfig`'s `services` takes `images` with no `file`; in a box in `clone` mode with `services.images` and no `services.file`, the project's root `workspace.md` may name the compose file, read from disk as you left it (a host `services.file` wins; `project_file: "off"` turns it off). `agent.Options` has `ProjectText`, `ext/boxcheck.Local` has `Project`, and the terminal client draws a check's origin and why a result is not definitive.
