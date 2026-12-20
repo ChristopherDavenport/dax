@@ -244,6 +244,13 @@ type Config struct {
 	// in place, as you, and are never definitive. A project's file may only turn it
 	// off or narrow it.
 	EcosystemChecks boxconfig.EcosystemChecks `json:"ecosystem_checks,omitzero"`
+	// ProjectFile is "on" or "off" (the default): whether a session whose tools run on
+	// this machine reads the project's workspace.md files: the checks they declare
+	// (run in place as you, never definitive, each asked about before its first run
+	// and again when its file changes) and their text, which the place statement
+	// shows as the project's. The user's only. In a box see the box host config's
+	// project_file, which is on by default.
+	ProjectFile string `json:"project_file,omitempty"`
 	// ChecksFile is a JSON file of checks (checks, check_kept_runs,
 	// check_clip_bytes, as the box host config has them) that a session whose
 	// tools run on this machine offers the model as check, check_status and
@@ -1209,6 +1216,11 @@ func (l *Layer) validate() error {
 	if err := checkEcosystemChecks("ecosystem_checks", c.EcosystemChecks.Enabled()); err != nil {
 		return err
 	}
+	switch c.ProjectFile {
+	case "", boxconfig.ProjectFileOn, boxconfig.ProjectFileOff:
+	default:
+		return fmt.Errorf(`project_file %q: want "on" or "off" (the default)`, c.ProjectFile)
+	}
 	if c.LanguageServersMax < 0 || c.LanguageServersMax > MaxLanguageServers {
 		return fmt.Errorf("language_servers_max %d: between 0 (the default) and %d", c.LanguageServersMax, MaxLanguageServers)
 	}
@@ -1290,7 +1302,7 @@ func (l *Layer) validate() error {
 			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
 			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"language_servers_max", c.LanguageServersMax != 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
-			{"pricing_file", c.PricingFile != ""}, {"checks_file", c.ChecksFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
+			{"pricing_file", c.PricingFile != ""}, {"checks_file", c.ChecksFile != ""}, {"project_file", c.ProjectFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
 		} {
 			if f.set {
 				return fmt.Errorf("%s: a project file may only tighten the policy; put %s in your own config (%s)", f.name, f.name, Path())
@@ -2558,6 +2570,9 @@ type Settings struct {
 	// EcosystemChecks are the ecosystems whose checks are derived from the
 	// session's directory: "all" by default, none for off.
 	EcosystemChecks []string
+	// ProjectFile says a session in a local directory reads the project's workspace.md
+	// files (the user's config's project_file "on"); off by default.
+	ProjectFile     bool
 	Executor        []string // the executor's program and arguments; empty: ExecutorURL, or the tools run in this process
 	ExecutorURL     string   // where the executor serves, when it is not started here
 	ExecutorPassEnv []string // what only the executor's command is given
@@ -2814,6 +2829,10 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		}
 		if l.ChecksFile != "" {
 			s.ChecksFile = l.ChecksFile
+		}
+		if l.ProjectFile != "" {
+			// The user's only (a project's is refused by Parse).
+			s.ProjectFile = l.ProjectFile == boxconfig.ProjectFileOn
 		}
 		if x := l.Executor; x != nil && x.PassEnv != nil {
 			s.ExecutorPassEnv = x.PassEnv

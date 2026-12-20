@@ -37,6 +37,7 @@ import (
 	"strings"
 
 	"github.com/ChristopherDavenport/agentconsole/toolview"
+	"github.com/ChristopherDavenport/agentecosystem/project"
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 
@@ -118,6 +119,12 @@ type Local struct {
 	// go-vet for a Go module), in their in-place form: the checks above of the same
 	// name replace them. Their runs ask the person (Rules).
 	Derived []check.Derived
+	// Project are the checks the project's workspace.md files declare (the config's
+	// project_file "on"), merged against the names above and Derived (project.Merge). They
+	// run in place, never definitive, and each run claims check:project:<hash of its
+	// file>, which no shipped rule allows: the first run asks, saying what will run, and a
+	// grant is for that file's content.
+	Project []project.Named
 }
 
 // Options say how the extension has the set. The zero value claims the set
@@ -158,6 +165,18 @@ func New(o Options) extension.Extension {
 	}
 	if o.Local != nil {
 		x.Tools = func(te extension.ToolEnv) []agenttool.Tool { return o.Local.tools(te) }
+		if len(o.Local.Project) > 0 {
+			ps := byName(o.Local.Project)
+			x.GrantRule = func(te extension.ToolEnv) func(context.Context, string, json.RawMessage) string {
+				base := grantRule(te)
+				return func(ctx context.Context, tool string, args json.RawMessage) string {
+					if n, ok := ps[nameOf(args)]; ok && tool == "check" {
+						return "check(" + ProjectSubject(n) + ")"
+					}
+					return base(ctx, tool, args)
+				}
+			}
+		}
 	}
 	return x
 }
@@ -173,9 +192,15 @@ func (l *Local) tools(te extension.ToolEnv) []agenttool.Tool {
 		ClipBytes: l.ClipBytes,
 		OnError:   l.OnError,
 		Derived:   l.Derived,
+		Project:   l.Project,
 	})
 	if err != nil {
 		return nil
 	}
-	return eng.Set().Tools
+	ps := byName(l.Project)
+	tools := eng.Set().Tools
+	for i, t := range tools {
+		tools[i] = withAskText(t, ps)
+	}
+	return tools
 }

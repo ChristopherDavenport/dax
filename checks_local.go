@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
+	"github.com/ChristopherDavenport/agentecosystem/project"
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
 	"github.com/ChristopherDavenport/workspace-mcp/check"
 
@@ -50,6 +52,9 @@ type checkMode struct {
 	Offered bool
 	// Note is a line to say at the start, "" for none.
 	Note string
+	// ProjectText is the text of the project's workspace.md files, which the place
+	// statement shows (the config's project_file "on" in a local directory).
+	ProjectText []workspace.ProjectText
 }
 
 // checksFor says how settings have checks, for the session started in dir:
@@ -95,11 +100,20 @@ func checksFor(settings config.Settings, dir string, boxChecks int) (checkMode, 
 			}
 		}
 		derived := deriveHere(dir, settings.EcosystemChecks)
-		if l == nil && len(derived) > 0 {
+		var projectChecks []project.Named
+		if settings.ProjectFile {
+			var notes []string
+			projectChecks, m.ProjectText, notes = projectHere(dir, derived, l)
+			for _, n := range notes {
+				fmt.Fprintln(agent.Warnings(), view.Clean(n))
+			}
+		}
+		if l == nil && (len(derived) > 0 || len(projectChecks) > 0) {
 			l = &boxcheck.Local{}
 		}
 		if l != nil {
 			l.Derived = derived
+			l.Project = projectChecks
 			l.OnError = func(ref string, err error) {
 				fmt.Fprintln(agent.Warnings(), view.Clean(fmt.Sprintf("check %s: %q", ref, err.Error())))
 			}
@@ -202,4 +216,37 @@ func deriveHere(dir string, enabled []string) []check.Derived {
 		return nil
 	}
 	return derived
+}
+
+// projectHere reads the workspace.md files of the directory dir (the user turned them on
+// with project_file) as the in-place checks they declare, merged against the names the
+// ecosystems ship (derived) and the user's own file's (configured, which may be nil), and
+// their text for the place statement. A file the reader refuses contributes nothing and a
+// note says so; nothing is run.
+func projectHere(dir string, derived []check.Derived, configured *boxcheck.Local) (checks []project.Named, texts []workspace.ProjectText, notes []string) {
+	if dir == "" {
+		return nil, nil, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	files, ns, _ := check.ReadProject(ctx, os.DirFS(dir))
+	notes = append(notes, ns...)
+	var dn, cn []string
+	for _, d := range derived {
+		dn = append(dn, d.Name)
+	}
+	if configured != nil {
+		for n := range configured.Checks {
+			cn = append(cn, n)
+		}
+	}
+	checks, mnotes := project.Merge(files, dn, cn)
+	for _, n := range mnotes {
+		notes = append(notes, "workspace.md: "+strings.Join(strings.Fields(n), " "))
+	}
+	texts, leftOut := check.ProjectTexts(files)
+	if leftOut > 0 {
+		notes = append(notes, fmt.Sprintf("workspace.md: the text of %d more files is left out of the place statement: read the files", leftOut))
+	}
+	return checks, texts, notes
 }
