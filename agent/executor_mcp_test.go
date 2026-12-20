@@ -196,19 +196,28 @@ func oldBox(t *testing.T) *Executor {
 	return ex
 }
 
-// An executor that cannot start a process fails a session with an MCP
-// server, and /mcp add, saying to update it; the server never starts on
-// this machine in its place. A session without one runs as before.
+// An executor that cannot start a process skips a session's MCP server
+// with a note saying to update it, and fails /mcp add the same way; the
+// server never starts on this machine in its place. A session without
+// one runs as before.
 func TestAnExecutorThatCannotStartFailsItsMCPServers(t *testing.T) {
 	ctx := context.Background()
 	sentinel := filepath.Join(t.TempDir(), "ran-here")
+	var note syncBuffer
+	restore := CaptureWarnings(&note)
 	o := remoteOptions(t, &scripted{}, oldBox(t))
 	o.MCP = []MCPServer{{Name: "s", Command: "touch " + sentinel}}
-	if s, err := New(ctx, o); err == nil {
+	if s, err := New(ctx, o); err != nil {
+		t.Errorf("New: %v", err)
+	} else {
+		if len(s.Info().MCP) != 0 {
+			t.Errorf("Info.MCP = %+v", s.Info().MCP)
+		}
 		s.Close()
-		t.Error("a session with an MCP server started on an executor that cannot start it")
-	} else if !strings.Contains(err.Error(), "or update it if it is older") {
-		t.Errorf("err = %v, want it to say to update the executor", err)
+	}
+	restore()
+	if !strings.Contains(note.String(), "mcp s: did not start: ") || !strings.Contains(note.String(), "or update it if it is older") {
+		t.Errorf("note = %q, want it to say the server did not start and to update the executor", note.String())
 	}
 
 	o = remoteOptions(t, &scripted{}, oldBox(t))
