@@ -135,6 +135,12 @@ type Spec struct {
 	// session's other credentials (each MCP server's token_env and
 	// secret_env, each peer's token), which are theirs alone.
 	KeyScrub []string
+	// KeyEcho is where KeyCommand's standard error goes as it is written,
+	// besides being kept for the error: the caller's, so a front that owns
+	// the screen has it held and labelled with the other warnings, never
+	// raw under it. nil is os.Stderr. It is the echo from the command's
+	// first run, which New makes; Model.KeyStderr changes it later.
+	KeyEcho io.Writer
 	// SessionHeader names the header each request carries the ID of
 	// its run's session in, for a server that groups calls or keys a
 	// prompt cache by session; empty sends none. A sub-agent's
@@ -183,8 +189,8 @@ type Model struct {
 	// provider's child processes; nil for a model that runs nothing.
 	Close func() error
 	// KeyStderr sends the key command's standard error to w as it runs,
-	// os.Stderr until it is called; nil keeps it only for the error, for
-	// a front that owns the screen. It is nil without a key command.
+	// Spec.KeyEcho (os.Stderr when that is nil) until it is called; nil
+	// keeps it only for the error. It is nil without a key command.
 	KeyStderr func(w io.Writer)
 }
 
@@ -276,7 +282,7 @@ func New(ctx context.Context, spec Spec) (Model, error) {
 		// The key comes from the command, so there is no variable for
 		// the children's environment to be kept free of.
 		m.KeyEnv = ""
-		keys = newKeySource(spec.KeyCommand, spec.KeyLogin, spec.KeyScrub)
+		keys = newKeySource(spec.KeyCommand, spec.KeyLogin, spec.KeyScrub, spec.KeyEcho)
 		m.KeyStderr = keys.setEcho
 		// Run it now, so a command that cannot print a key is an error
 		// before any request, as a missing variable is.

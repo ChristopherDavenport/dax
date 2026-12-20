@@ -258,6 +258,42 @@ func TestKeyCommandStderr(t *testing.T) {
 	}
 }
 
+// A key source echoes the command's standard error to the writer it was
+// given, and to the one setEcho gives later, never to os.Stderr then.
+func TestAKeySourceEchoesToTheWriterItWasGiven(t *testing.T) {
+	var first, second syncBuilder
+	s := newKeySource(helper(t, "fail"), "", nil, &first)
+	if _, err := s.Key(context.Background()); err == nil {
+		t.Fatal("a failing command should be an error")
+	}
+	if first.String() != "helper: refusing\n" {
+		t.Errorf("echoed %q", first.String())
+	}
+	s2 := newKeySource(helper(t, "fail"), "", nil, &first)
+	s2.setEcho(&second)
+	s2.Key(context.Background())
+	if second.String() != "helper: refusing\n" || first.String() != "helper: refusing\n" {
+		t.Errorf("after setEcho: first %q, second %q", first.String(), second.String())
+	}
+}
+
+type syncBuilder struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuilder) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuilder) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
 func TestTailLastLine(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"", ""},
@@ -601,7 +637,7 @@ func TestTheKeyCommandLosesOtherCredentials(t *testing.T) {
 		}
 	}
 	// newKeySource passes its scrub list to every run.
-	s := newKeySource(helper(t, "env"), "", []string{otherSecretEnv})
+	s := newKeySource(helper(t, "env"), "", []string{otherSecretEnv}, nil)
 	s.setEcho(nil)
 	if got, err := s.run(context.Background(), s.argv); err != nil || got != "k--end" {
 		t.Errorf("the key source's run: %q, %v", got, err)

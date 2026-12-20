@@ -163,9 +163,10 @@ turn ends with an error that starts `authentication failed` and carries
 the last line the command wrote to standard error. A failure is not
 retried and the command is not run again for a few seconds, so a
 helper that cannot sign in is not run over and over; send the prompt
-again once you have signed in. The REPL and `-p` show the command's
-standard error as it runs; the terminal client keeps it for the error,
-so it does not draw over the screen. To have the error say how to sign
+again once you have signed in. The command's standard error is among
+dax's warnings as it runs, each line starting `key command: `: the REPL
+and `-p` show it as it comes, and the terminal client holds it with its
+other warnings, so it does not draw over the screen. To have the error say how to sign
 in, set `api_key_login` to a URL or a command:
 
 ```json

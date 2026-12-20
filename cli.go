@@ -45,6 +45,7 @@ import (
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
 	"github.com/ChristopherDavenport/dax/internal/provider"
+	"github.com/ChristopherDavenport/dax/internal/render"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
 )
@@ -402,7 +403,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		return err
 	}
 
-	mainSpec := provider.Spec{Provider: settings.Provider, Model: settings.Model, SubagentModel: settings.SubagentModel, BaseURL: settings.BaseURL, KeyEnv: settings.APIKeyEnv, KeyCommand: settings.APIKeyCommand, KeyLogin: settings.APIKeyLogin, KeyScrub: settings.Credentials(), SessionHeader: settings.SessionHeader, ClientHeader: settings.ClientHeader, CacheTTL: settings.CacheTTL, SubagentCacheTTL: settings.SubagentCacheTTL, Client: p.name + "/" + p.version}
+	mainSpec := provider.Spec{Provider: settings.Provider, Model: settings.Model, SubagentModel: settings.SubagentModel, BaseURL: settings.BaseURL, KeyEnv: settings.APIKeyEnv, KeyCommand: settings.APIKeyCommand, KeyLogin: settings.APIKeyLogin, KeyScrub: settings.Credentials(), KeyEcho: keyEcho(), SessionHeader: settings.SessionHeader, ClientHeader: settings.ClientHeader, CacheTTL: settings.CacheTTL, SubagentCacheTTL: settings.SubagentCacheTTL, Client: p.name + "/" + p.version}
 	if len(settings.Models) > 0 {
 		// The other entries' keys are scrubbed, never this connection's
 		// own, nor a claude-cli connection's sign-in.
@@ -945,11 +946,6 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	} else if f, err = selectFront(fr.front, fr.prompt, fi, frontEnvOf(s.sessions != "", s.trustMCP)); err != nil {
 		return err
 	}
-	// The terminal client owns the screen, so a key command run while
-	// it does keeps what it writes for the error that reports it.
-	if _, ok := f.(*tuiFront); ok && m.KeyStderr != nil {
-		m.KeyStderr(nil)
-	}
 	f.Prepare(&opts)
 	sess, err := openSession(ctx, opts, s.resume)
 	if err != nil {
@@ -1026,7 +1022,7 @@ func catalogueRoutes(s config.Settings, main provider.Spec) []provider.Route {
 		}
 		i := slices.IndexFunc(conns, e.Connection.Same)
 		if i < 0 {
-			spec := provider.Spec{Provider: e.Provider, Model: e.Model, SubagentModel: e.Model, BaseURL: e.BaseURL, KeyEnv: e.APIKeyEnv, KeyCommand: e.APIKeyCommand, KeyLogin: e.APIKeyLogin,
+			spec := provider.Spec{Provider: e.Provider, Model: e.Model, SubagentModel: e.Model, BaseURL: e.BaseURL, KeyEnv: e.APIKeyEnv, KeyCommand: e.APIKeyCommand, KeyLogin: e.APIKeyLogin, KeyEcho: keyEcho(),
 				SessionHeader: e.SessionHeader, ClientHeader: e.ClientHeader, CacheTTL: e.CacheTTL, SubagentCacheTTL: e.CacheTTL, Client: main.Client}
 			spec.KeyScrub = provider.ScrubFor(spec, s.Credentials())
 			conns, routes = append(conns, e.Connection), append(routes, provider.Route{Spec: spec})
@@ -1677,4 +1673,13 @@ func boxLanguage(settings config.Settings, hc boxconfig.HostConfig) (servers []s
 		return nil, 0, 0, "", err
 	}
 	return names, r.LanguageServersMax, len(r.Checks) + len(derived), note, nil
+}
+
+// keyEcho is where a key command's standard error goes as it runs, a
+// writer of its own for each key source: dax's warnings, cleaned, each
+// line starting "key command: ", so a front that owns the screen holds
+// it with the other warnings and a refresh mid-session, or a model's
+// first use, never writes raw under it.
+func keyEcho() io.Writer {
+	return render.CleanWriter(agent.LabelledWarnings("key command"))
 }
