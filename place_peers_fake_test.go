@@ -52,6 +52,10 @@ type peerFakeMaker struct {
 	// follows it; onDrop runs inside Drop before the place is dropped.
 	afterDerived func()
 	onDrop       func()
+	// eco makes the parent place a Go module and the box derive its ecosystem checks.
+	eco bool
+	// runs are the places a plan ran over, in order.
+	runs []string
 }
 
 func peerGit(t *testing.T, dir string, args ...string) string {
@@ -87,6 +91,11 @@ func (m *peerFakeMaker) newPlace(parent string, from string) *fakePeerPlace {
 		peerGit(m.t, dir, "init", "-q", "-b", "main")
 		if err := os.WriteFile(filepath.Join(dir, "README"), []byte("the project\n"), 0o644); err != nil {
 			m.t.Fatal(err)
+		}
+		if m.eco {
+			if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.test/m\n"), 0o644); err != nil {
+				m.t.Fatal(err)
+			}
 		}
 		peerGit(m.t, dir, "add", ".")
 		peerGit(m.t, dir, "commit", "-q", "-m", "init")
@@ -125,7 +134,12 @@ func peerPlaceStatement() workspace.Place {
 }
 
 func (m *peerFakeMaker) made(p *fakePeerPlace) workspace.Made {
-	return workspace.Made{ID: p.id, Workdir: p.dir, Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "sha256:fake", Instance: p.id, Root: p.dir}, Place: peerPlaceStatement()}
+	workdir := p.dir
+	if m.eco {
+		// A place at its location, as the real maker's: only then are checks derived.
+		workdir = ""
+	}
+	return workspace.Made{ID: p.id, Workdir: workdir, Descriptor: workspace.Descriptor{Kind: workspace.KindContainer, Ref: "sha256:fake", Instance: p.id, Root: p.dir}, Place: peerPlaceStatement()}
 }
 
 func (m *peerFakeMaker) Make(_ context.Context, _ workspace.MakeRequest) (workspace.Made, error) {
@@ -144,6 +158,27 @@ func (m *peerFakeMaker) Discards(context.Context, string) (workspace.DiscardList
 
 func (m *peerFakeMaker) Status(context.Context, string) (workspace.PlaceStatus, error) {
 	return workspace.PlaceStatus{}, nil
+}
+
+// KeptRuns, Run and Tree make the maker a plan runner: a plan passes, and the place it
+// ran over is recorded.
+func (m *peerFakeMaker) KeptRuns() int { return 8 }
+
+func (m *peerFakeMaker) Run(_ context.Context, from string, _ workspace.Plan) (workspace.RunResult, error) {
+	m.mu.Lock()
+	m.runs = append(m.runs, from)
+	m.mu.Unlock()
+	return workspace.RunResult{Run: workspace.StepResult{Ran: true, Commands: []workspace.CommandResult{{Ran: true}}}, Trees: []workspace.RepoTree{{Path: ".", Tree: "tree-" + from}}}, nil
+}
+
+func (m *peerFakeMaker) Tree(_ context.Context, from string) ([]workspace.RepoTree, error) {
+	return []workspace.RepoTree{{Path: ".", Tree: "tree-" + from}}, nil
+}
+
+func (m *peerFakeMaker) ranOver() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.runs...)
 }
 
 func (m *peerFakeMaker) Sweep(context.Context) ([]workspace.Swept, error) { return nil, nil }
@@ -315,6 +350,7 @@ func boxOver(t *testing.T, m *peerFakeMaker) *box.Server {
 			return []string{"inner", id}, nil
 		},
 		Persistent: m.Persistent,
+		KeptRuns:   m.KeptRuns(),
 		Request:    workspace.MakeRequest{Location: m.root, Image: "fake"},
 		Allow:      box.Allow{},
 		Offer:      func(workspace.Made) []string { return []string{"workspace-offer", "workspace-mcp", "serve"} },
@@ -330,6 +366,9 @@ func boxOver(t *testing.T, m *peerFakeMaker) *box.Server {
 			}
 			return ct, nil
 		},
+	}
+	if m.eco {
+		opts.EcosystemChecks = box.EcosystemChecks{Enabled: []string{"go"}}
 	}
 	srv, err := box.NewServer(opts)
 	if err != nil {
