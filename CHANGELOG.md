@@ -8,6 +8,7 @@ versions may break flags and the config file.
 ## Unreleased
 
 - Added: `peer_close` (`name`, `drop_work`) ends a peer the main agent created: its conversations end, its name is free for `peer_create` again and a resumed session does not bring it back; a clone peer's place is dropped too, which frees its `peers_max` slot. A peer still working, or a clone peer whose place holds work not brought, is refused naming the handle and its state; `drop_work: true` cancels the work and drops the place, and asks the person (`peer:drop:<name>`, which no shipped rule allows), where a plain close (`peer:close:<name>`, allowed by `peer_close(peer:close:*)`) runs unasked. `dax-a2a` owns `peer_close`, `Definition.Closed` marks it on the record, and `extension.Places` and `agent.PeerPlaces` have `State` and `Drop` by handle. The terminal client draws it (`toolrender.Peers`).
+- Fixed: a peer created again under a closed peer's name starts with no memory of the closed one: its conversations are its own, in the session and after a resume. Its spawn IDs carry a generation (`peer_<name>G<n>_<label>`, `Definition.Generation`; the first peer of a name keeps `peer_<name>_<label>`), and the child view labels it `name (2) · label`. A `peer_send` that a `peer_close` with `drop_work` cuts reads that the peer was closed. Changed: `ext/a2a.ParseSpawnID` also returns the generation, and `SpawnIDGen` makes a later generation's ID.
 
 ## v0.0.92 - 2026-12-19
 

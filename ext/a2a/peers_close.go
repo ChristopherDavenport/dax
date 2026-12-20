@@ -174,12 +174,14 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	c.mu.Lock()
 	delete(c.peers, a.Name)
 	c.mu.Unlock()
+	p.closing.Store(true)
 	if working {
 		c.cancelWork(p)
 	}
 	p.endRuns()
 	if handle != "" && state != extension.PlaceStateGone {
 		if err := c.dropPlace(ctx, p, handle); err != nil {
+			p.closing.Store(false)
 			c.mu.Lock()
 			if c.peers[a.Name] == nil {
 				c.peers[a.Name] = p
@@ -285,7 +287,7 @@ func (c *peerSet) finishClose(ctx context.Context, p *peer, handle string) {
 	}
 	p.mu.Unlock()
 	for _, l := range labels {
-		c.endLoop(c.ownerOf(SpawnID(p.name, l)))
+		c.endLoop(c.ownerOf(p.choose(l)))
 	}
 	if p.exec != nil {
 		if err := p.exec.Close(wctx); err != nil {
@@ -298,6 +300,12 @@ func (c *peerSet) finishClose(ctx context.Context, p *peer, handle string) {
 			c.clones.Remove(files, handle)
 		}
 	}
+	c.mu.Lock()
+	if c.closed == nil {
+		c.closed = map[string]int{}
+	}
+	c.closed[p.name]++
+	c.mu.Unlock()
 	if rec, _ := c.where(ctx); rec != nil {
 		d := Definition{Name: p.name, Closed: true}
 		if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, d); err != nil {
