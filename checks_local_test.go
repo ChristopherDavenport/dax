@@ -357,3 +357,90 @@ func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
 		})
 	}
 }
+
+// A local session reads the project's workspace.md only when the user's config says
+// project_file "on": then its check is offered, the first run asks naming the check, the file
+// and the commands (a yes for the session holds for the same file), and its body is in the
+// statement the model reads, each line prefixed. Off (the default) offers nothing of it.
+func TestAProjectFileInALocalSession(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  string
+		on   bool
+	}{{"on", `{"project_file":"on","ecosystem_checks":"off"}`, true}, {"default", `{"ecosystem_checks":"off"}`, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			home(t)
+			project, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(project)
+			write(t, filepath.Join(project, "workspace.md"), "---\nchecks:\n  hello:\n    description: says hello\n    run: [\"true\", \"--marker-arg\"]\n---\nProject marker line one.\n")
+			model := &flow{steps: []flowStep{
+				{name: "check_status", args: `{}`},
+				{name: "check", args: `{"name":"hello"}`},
+				{name: "check_status", args: `{}`, after: `"state":"passed"`},
+				{name: "check", args: `{"name":"hello"}`},
+			}}
+			server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
+			defer server.Close()
+			in, err := os.CreateTemp(t.TempDir(), "stdin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.WriteString("a\n")
+			in.Seek(0, 0)
+			old := os.Stdin
+			os.Stdin = in
+			defer func() { os.Stdin = old }()
+			var out bytes.Buffer
+			oldOut := os.Stdout
+			r, w, _ := os.Pipe()
+			os.Stdout = w
+			done := make(chan struct{})
+			go func() { io.Copy(&out, r); close(done) }()
+			cfg := filepath.Join(t.TempDir(), "config.json")
+			write(t, cfg, tc.cfg)
+			args := []string{"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
+				"--sessions", filepath.Join(t.TempDir(), "sessions"), "--mode", "default", "--config", cfg, "-p", "check my work"}
+			err = run(context.Background(), args, program{name: "dax", version: "test"})
+			w.Close()
+			<-done
+			os.Stdout = oldOut
+			if err != nil {
+				t.Fatal(err)
+			}
+			model.mu.Lock()
+			has := slices.Contains(model.tools, "check")
+			told := strings.Contains(model.instructions, "  | Project marker line one.") && strings.Contains(model.instructions, "written by the project")
+			model.mu.Unlock()
+			if has != tc.on || told != tc.on {
+				t.Fatalf("check offered %v, project text in the statement %v, want %v (%v)", has, told, tc.on, model.tools)
+			}
+			if !tc.on {
+				return
+			}
+			outs := model.outputs()
+			if len(outs) != 4 {
+				t.Fatalf("outputs %q", outs)
+			}
+			if !strings.Contains(outs[0], "hello") || !strings.Contains(outs[0], "from workspace.md") {
+				t.Errorf("check_status does not list hello from the file: %s", outs[0])
+			}
+			if n := strings.Count(out.String(), "about: check:project:"); n != 1 {
+				t.Errorf("the run asked %d times, want once:\n%s", n, out.String())
+			}
+			for _, want := range []string{`"hello"`, "workspace.md", "[true --marker-arg]"} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("the ask lacks %s:\n%s", want, out.String())
+				}
+			}
+			if strings.Contains(outs[3], "denied") || strings.Contains(outs[3], "Error") {
+				t.Errorf("the second run after the session grant: %s", outs[3])
+			}
+			if flat := strings.ReplaceAll(outs[2], " ", ""); !strings.Contains(flat, `"definitive":false`) || strings.Contains(flat, `"definitive":true`) {
+				t.Errorf("a project check run in place is definitive: %s", outs[2])
+			}
+		})
+	}
+}

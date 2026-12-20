@@ -433,7 +433,7 @@ func (p *peer) landed(label string, t agenttool.Task) {
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
 	if st, err := t.State(ctx); err == nil && st.Status == agenttool.TaskCancelled {
-		p.c.endLoop(p.c.ownerOf(SpawnID(p.name, label)))
+		p.c.endLoop(p.c.ownerOf(p.choose(label)))
 	}
 }
 
@@ -496,7 +496,7 @@ func (p *peer) startedBy(ctx context.Context, label string) (rest func()) {
 		return func() {}
 	}
 	o := context.WithoutCancel(ctx)
-	owner := p.c.ownerOf(SpawnID(p.name, label))
+	owner := p.c.ownerOf(p.choose(label))
 	p.c.originMu.Lock()
 	defer p.c.originMu.Unlock()
 	if p.c.origins == nil {
@@ -651,7 +651,8 @@ func peerOf(owner string) string {
 	if !ok {
 		return ""
 	}
-	name, _, _ := strings.Cut(rest, "_")
+	head, _, _ := strings.Cut(rest, "_")
+	name, _, _ := strings.Cut(head, "G")
 	return name
 }
 

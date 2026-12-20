@@ -11,11 +11,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 )
 
@@ -38,6 +40,56 @@ type boxPeers struct {
 }
 
 func (b *boxPeers) Keep() bool { return b.keep }
+
+// State implements agent.PeerPlaces: the box's own word for the place with the handle,
+// "gone" for one it no longer lists.
+func (b *boxPeers) State(ctx context.Context, handle string) (string, error) {
+	views, err := b.parent.Derived(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, v := range views {
+		if v.Handle == handle {
+			return derivedWord(v.State), nil
+		}
+	}
+	return "gone", nil
+}
+
+// derivedWord is the state word of a derived listing's entry: the box adds a note in
+// brackets to one it acts in ("working (open in this session)"), which is no other state.
+func derivedWord(s string) string {
+	if i := strings.Index(s, " ("); i > 0 {
+		s = s[:i]
+	}
+	return s
+}
+
+// Drop implements agent.PeerPlaces: a place that is gone is no error.
+func (b *boxPeers) Drop(ctx context.Context, handle string) error {
+	if st, err := b.State(ctx, handle); err == nil && st == "gone" {
+		return nil
+	}
+	return b.parent.Drop(ctx, handle)
+}
+
+// DropIf implements agent.PeerPlaces: the state is read again and compared, then the
+// drop is made. The box has no compare-and-drop, so a place that changes between the
+// read and the drop (a peer's place returning in that instant) is still lost; the
+// window is the one call to the box's drop.
+func (b *boxPeers) DropIf(ctx context.Context, handle, expected string) error {
+	st, err := b.State(ctx, handle)
+	if err != nil {
+		return err
+	}
+	if st == "gone" {
+		return nil
+	}
+	if st != expected {
+		return fmt.Errorf("%w: %s is %s, not %s", extension.ErrPlaceChanged, handle, st, expected)
+	}
+	return b.parent.Drop(ctx, handle)
+}
 
 // Derive implements agent.PeerPlaces.
 func (b *boxPeers) Derive(ctx context.Context) (agent.PeerPlace, error) {

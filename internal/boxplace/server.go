@@ -13,6 +13,8 @@ import (
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
 	"github.com/ChristopherDavenport/workspace-mcp/box"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
+
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 )
 
 // ServerSettings are the box server's own: its implementation, and what the
@@ -138,6 +140,7 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 	var lang box.Language
 	var eco box.EcosystemChecks
 	var svc box.Services
+	var projectFileOff bool
 	peersMax := o.Host.PeersMax
 	if r, err := o.Host.Resolve(o.Request); err == nil {
 		checks = boxChecks(r.Checks)
@@ -148,8 +151,19 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		if sc := serviceConfig(r.Services); sc != nil {
 			// The compose file is the person's: read at the project's committed HEAD
 			// (clone) or from outside it, and refused inside in rw mode, by the reader.
-			svc = box.Services{Read: sc.Reader(o.Location), Caps: sc.Caps()}
+			// With no file the images alone are given and the project's root
+			// workspace.md may name the file (box.Services.Project); the library
+			// decides which wins, and the project's reader is given unless
+			// project_file is off.
+			svc = box.Services{Caps: sc.Caps()}
+			if sc.File != "" {
+				svc.Read = sc.Reader(o.Location)
+			}
+			if r.ProjectFile != boxconfig.ProjectFileOff {
+				svc.Project = sc.ProjectReader(o.Location)
+			}
 		}
+		projectFileOff = r.ProjectFile == boxconfig.ProjectFileOff
 		if names, err := EcosystemChecks(r); err == nil {
 			eco = box.EcosystemChecks{Enabled: names}
 		}
@@ -185,11 +199,19 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		Checks:    checks,
 		ClipBytes: o.Host.CheckClipBytes,
 		Peers:     box.Peers{Max: peersMax},
+		// Where the box keeps what it knows of a place across processes: a persistent
+		// parent's derived places, so that a resumed session finds them (the maker's own
+		// state directory, as workspace-mcp's box command does).
+		StateDir: placeStateDir(o),
+		// A record of a place the maker no longer has is pruned.
+		PlaceExists: placeDirExists(placeStateDir(o)),
 		// The checks the project has, derived at make; a configured check of the same
 		// name replaces one.
 		EcosystemChecks: eco,
 		// Containers beside the place (a database), with no route out.
 		Services: svc,
+		// The project's own workspace.md (project_file off turns it off).
+		ProjectFileOff: projectFileOff,
 		// The config is the consent for the servers the place's own program
 		// runs inside the container; a start still asks the person, through
 		// dax-language's rules.

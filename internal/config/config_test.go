@@ -2281,3 +2281,30 @@ func TestTheConfigThatReachesAPersistentPlace(t *testing.T) {
 		}
 	}
 }
+
+// project_file is off by default, the user's alone (a project's file is refused, since it
+// would make the project's own checks and text count), and "on" or "off" only.
+func TestProjectFile(t *testing.T) {
+	resolve := func(layers ...Layer) bool {
+		s, err := Resolve(layers, Flags{}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ProjectFile
+	}
+	if resolve() {
+		t.Error("project_file is on by default")
+	}
+	if !resolve(parse(t, `{"project_file":"on"}`, false)) {
+		t.Error("the user's on")
+	}
+	if resolve(parse(t, `{"project_file":"on"}`, false), parse(t, `{"project_file":"off"}`, false)) {
+		t.Error("the later user file's off")
+	}
+	if _, err := Parse([]byte(`{"project_file":"on"}`), "/p/.dax/config.json", true); err == nil || !strings.Contains(err.Error(), "project_file: a project file may only tighten") {
+		t.Errorf("a project's project_file: %v", err)
+	}
+	if _, err := Parse([]byte(`{"project_file":"maybe"}`), "/u/c.json", false); err == nil || !strings.Contains(err.Error(), "project_file") {
+		t.Errorf("a junk value: %v", err)
+	}
+}

@@ -45,7 +45,23 @@ type cloneState struct {
 	// secret and again are a place left resting on a record the session was resumed from:
 	// the next opening reopens it.
 	secret, again string
+	// unkept says the peer is on a record that holds no place for it: the session's
+	// store was not private or its places do not persist, so its earlier place is not
+	// to be found.
+	unkept bool
+	// note is said to the main agent once, with the result of the next message.
+	note string
 }
+
+// reopenError is the failure to open again a place a record holds: the place is gone,
+// and so is the peer's work in it.
+type reopenError struct {
+	msg string
+	err error
+}
+
+func (e *reopenError) Error() string { return e.msg + ": " + e.err.Error() }
+func (e *reopenError) Unwrap() error { return e.err }
 
 func newClone(p *peer, cell *extension.PlaceCell) *cloneState {
 	return &cloneState{p: p, cell: cell}
@@ -154,7 +170,7 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 		place, err = places.Reopen(ctx, k.cell, k.again, k.secret)
 		k.secret, k.again = "", ""
 		if err != nil {
-			return "", fmt.Errorf("the peer %s's place from the earlier session is gone, and cannot be opened again: its work there is lost; create the peer again: %w", p.name, err)
+			return "", &reopenError{msg: fmt.Sprintf("the peer %s's place from the earlier session is gone, and cannot be opened again: its work there is lost; create the peer again", p.name), err: err}
 		}
 		reopened = true
 	} else if place, err = places.Open(ctx, k.cell); err != nil {
@@ -177,10 +193,15 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 	}
 	prev := k.prev
 	k.prev = ""
+	unkept := k.unkept && !reopened
+	k.unkept = false
 	now := time.Now().UTC().Format(time.RFC3339)
 	switch {
 	case reopened:
 		return fmt.Sprintf("[You are back in your place, %s, as you left it; the main agent's files are as they stood when it was copied.]\n\n", k.handle), nil
+	case unkept:
+		k.note = "its place from the earlier session was not kept (this session's places are not recorded for a resume), so its work there is gone"
+		return fmt.Sprintf("[Your place from the earlier session was not kept, and the work in it is gone; you are in a fresh copy of the main agent's files, taken at %s.]\n\n", now), nil
 	case prev != "":
 		return fmt.Sprintf("[Your earlier work was handed over as %s; you are in a fresh copy of the main agent's files, taken at %s, and none of that work is in it.]\n\n", prev, now), nil
 	}
@@ -192,7 +213,8 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 func (p *peer) footer() string {
 	k := p.clone
 	k.mu.Lock()
-	handle, state := k.handle, "working"
+	handle, state, note := k.handle, "working", k.note
+	k.note = ""
 	if k.place == nil {
 		state = "handed over"
 	}
@@ -200,7 +222,10 @@ func (p *peer) footer() string {
 	if handle == "" {
 		return ""
 	}
-	return fmt.Sprintf("[place %s (%s): `bring %s` writes its work to refs/remotes/derived/%s/..., then merge it yourself; unbrought work is dropped when this session ends.]", handle, state, handle, handle)
+	if note != "" {
+		note = "[Note: " + note + ".]\n"
+	}
+	return note + fmt.Sprintf("[place %s (%s): `bring %s` writes its work to refs/remotes/derived/%s/..., then merge it yourself; unbrought work is dropped when this session ends.]", handle, state, handle, handle)
 }
 
 // cloned is res with the peer's footer, for a result of a message to a clone peer.
@@ -212,4 +237,23 @@ func (p *peer) cloned(res agenttool.Result, err error) (agenttool.Result, error)
 		appendText(&res, f)
 	}
 	return res, err
+}
+
+// loseClone has the peer whose place is gone listed as not available, as one that could
+// not be built again is: a peer created with its name gets a place of its own.
+func (c *peerSet) loseClone(ctx context.Context, p *peer, why error) {
+	c.mu.Lock()
+	if c.peers[p.name] == p {
+		delete(c.peers, p.name)
+		if c.lost == nil {
+			c.lost = map[string]string{}
+		}
+		c.lost[p.name] = why.Error()
+	}
+	c.mu.Unlock()
+	if p.exec != nil {
+		if err := p.exec.Close(context.WithoutCancel(ctx)); err != nil {
+			c.env.Log("peer %s: ending it after its place was lost: %v", p.name, err)
+		}
+	}
 }

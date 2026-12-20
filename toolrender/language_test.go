@@ -1,6 +1,7 @@
 package toolrender
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -174,11 +175,11 @@ func TestTheCheckToolsAreDrawnByTheirState(t *testing.T) {
 	if got := head(rs["check"], pass); got != "check ok" {
 		t.Errorf("check head %q", got)
 	}
-	if got := drawn(rs["check"].Body(pass, false)); !slices.Equal(got, []string{"ok: passed (run 1), not definitive"}) {
+	if got := drawn(rs["check"].Body(pass, false)); !slices.Equal(got, []string{"ok: passed (run 1), not definitive: in place"}) {
 		t.Errorf("a pass drawn as %q (output %q)", got, pass.Output)
 	}
 	got := drawn(rs["check"].Body(fail, false))
-	if !slices.Equal(got, []string{"fail: failed (run 2), not definitive"}) {
+	if !slices.Equal(got, []string{"fail: failed (run 2), not definitive: in place"}) {
 		t.Errorf("a failure drawn as %q (output %q)", got, fail.Output)
 	}
 	if l, _ := rs["check"].Body(fail, false); l[0][0].Role != toolview.Error {
@@ -260,5 +261,57 @@ func TestACheckWithTestsSkippedUnexpectedly(t *testing.T) {
 	c := view.Call{Name: "check", Args: `{"name":"go-test"}`, State: view.CallEnded, Output: `{"check":"go-test","run":1,"state":"failed","tests":{"passed":3,"failed":0,"skipped":2,"skipped_unexpectedly":["m.TestA"],"more_skipped":1}}`}
 	if got, want := drawn(r.Body(c, false)), []string{"go-test failed: 3 passed, 2 skipped, 2 skipped unexpectedly"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// A project's check says where it comes from in check_status and, when its run is not
+// definitive, why, in the words the library gave; a check result says why too.
+func TestAProjectChecksOriginAndReasonAreDrawn(t *testing.T) {
+	rs := Checks()
+	status := view.Call{Name: "check_status", Args: `{}`, State: view.CallEnded, Output: `{"checks":[` +
+		`{"check":"unit","origin":"from workspace.md","last_run":{"run":1,"state":"passed","definitive":true,"tree_is_run":"true"}},` +
+		`{"check":"lint","origin":"from web/workspace.md; not definitive: restores nothing: the files it runs against are the working tree's","last_run":{"run":2,"state":"passed","definitive":false,"not_definitive":"restores nothing: the files it runs against are the working tree's","tree_is_run":"true"}},` +
+		`{"check":"fresh","origin":"from workspace.md"}]}`}
+	want := []string{
+		"unit: passed (run 1), tree is the run's: true [from workspace.md]",
+		"lint: passed (run 2), tree is the run's: true, not definitive: restores nothing: the files it runs against are the working tree's [from web/workspace.md; not definitive: restores nothing: the files it runs against are the working tree's]",
+		"fresh: not run [from workspace.md]",
+	}
+	if got := drawn(rs["check_status"].Body(status, false)); !slices.Equal(got, want) {
+		t.Errorf("check_status drawn as\n%q\nwant\n%q", got, want)
+	}
+	res := view.Call{Name: "check", Args: `{"name":"lint"}`, State: view.CallEnded, Output: `{"check":"lint","run":2,"state":"passed","definitive":false,"not_definitive":"restores nothing: the files it runs against are the working tree's"}`}
+	if got, want := drawn(rs["check"].Body(res, false)), []string{"lint: passed (run 2), not definitive: restores nothing: the files it runs against are the working tree's"}; !slices.Equal(got, want) {
+		t.Errorf("check drawn as %q, want %q", got, want)
+	}
+}
+
+// What a result says of a check (its name, origin, state, why it is not definitive, a
+// service's name) is untrusted text: ESC, CSI sequences and bidirectional marks are removed
+// before it is clipped and drawn.
+func TestAChecksUntrustedWordsAreCleanedWhenDrawn(t *testing.T) {
+	const evil = "\x1b[2J\x1b]0;owned\x07\u202eevil\u2066x\u2069\r\x9b31m"
+	js := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+	rs := Checks()
+	status := view.Call{Name: "check_status", Args: `{}`, State: view.CallEnded, Output: `{"checks":[` +
+		`{"check":` + js("a"+evil) + `,"origin":` + js("from "+evil) + `,"last_run":{"run":1,"state":` + js("failed"+evil) + `,"definitive":false,"not_definitive":` + js("why "+evil) + `,"tree_is_run":"true"}}]}`}
+	res := view.Call{Name: "check", Args: `{"name":"a"}`, State: view.CallEnded, Output: `{"check":` + js("a"+evil) + `,"run":1,"state":"failed","definitive":false,"not_definitive":` + js("why "+evil) + `,"services":[{"name":` + js("db"+evil) + `,"state":` + js("up"+evil) + `}]}`}
+	for name, lines := range map[string][]string{
+		"check_status": drawn(rs["check_status"].Body(status, false)),
+		"check":        drawn(rs["check"].Body(res, false)),
+	} {
+		if len(lines) == 0 {
+			t.Fatalf("%s drew nothing", name)
+		}
+		for _, l := range lines {
+			for _, r := range l {
+				if r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == 0x202e || (r >= 0x2066 && r <= 0x2069) {
+					t.Errorf("%s drew %U in %q", name, r, l)
+				}
+			}
+			if strings.Contains(l, "\x1b") {
+				t.Errorf("%s drew an escape: %q", name, l)
+			}
+		}
 	}
 }

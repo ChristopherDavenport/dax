@@ -19,6 +19,11 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ChristopherDavenport/openresponses"
+	"github.com/ChristopherDavenport/openresponses/echo"
+
+	"github.com/ChristopherDavenport/dax/agent"
 )
 
 func TestBoxPeerCloneDocker(t *testing.T) {
@@ -149,5 +154,297 @@ func TestBoxPeerCloneDocker(t *testing.T) {
 	}
 	if after := dockerHeld(output); !slices.Equal(after, before) {
 		t.Errorf("docker holds %q after the return, %q before the session", after, before)
+	}
+}
+
+// A clone peer across two processes: the first session makes the peer, which writes and
+// commits a file and stops without returning; the session ends with the box's place
+// persistent, so the peer's place is left resting and its redeem secret is on the record
+// (box.lifetime persistent in the config and a session store: boxPeers.Keep). The second
+// process resumes the session, sends the peer a message, which reopens its place, where it
+// reads its file back; the session brings the work and reads it from the refs.
+//
+//	DAX_BOX_IMAGE=<image with sh and git> DAX_BOX_RUNTIME=runc go test -tags docker -run TestBoxPeerCloneResumeDocker -v .
+func TestBoxPeerCloneResumeDocker(t *testing.T) {
+	image, runtime := liveSetting(t, "DAX_BOX_IMAGE"), liveSetting(t, "DAX_BOX_RUNTIME")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	output := func(name string, args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, home := filepath.Join(root, "project"), filepath.Join(root, "home")
+	config := filepath.Join(home, ".config", "dax")
+	for _, d := range []string{project, config} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host, err := json.Marshal(map[string]any{
+		"runtime":   runtime,
+		"units":     map[string]any{"workspace": map[string]any{"kind": "workspace", "image": image}},
+		"profiles":  map[string]any{"default": map[string]any{"workspace": "workspace"}},
+		"peers_max": 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(config, "box-host.json"), string(host))
+	// The place persists across the two processes; the sessions store is dax's, private to
+	// the user, so the redeem secret may go on the record.
+	write(t, filepath.Join(config, "config.json"), `{"box":{"lifetime":"persistent"}}`)
+	git := []string{"-C", project, "-c", "user.name=dax", "-c", "user.email=dax@example.com"}
+	write(t, filepath.Join(project, "README"), "the project\n")
+	output("git", append(git, "init", "--quiet")...)
+	output("git", append(git, "add", ".")...)
+	output("git", append(git, "commit", "--quiet", "-m", "init")...)
+
+	bin := buildDax(ctx, t, root)
+	sessions := filepath.Join(root, "sessions")
+	// The persistent place outlives both processes: end it however the test ends. dax box
+	// down takes no session store: it finds the place by this directory, in the box's
+	// state under the test's home.
+	t.Cleanup(func() {
+		cmd := exec.Command(bin, "box", "down", "--abandon")
+		cmd.Dir = project
+		cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Logf("dax box down --abandon: %v\n%s", err, out)
+		}
+	})
+	answers := strings.Repeat("y\n", 40)
+
+	// Run 1: the peer writes and commits, and nothing is brought.
+	peer1 := &messageModel{perMessage: [][][2]string{{
+		{"write", `{"path":"peer.txt","content":"from the peer\n"}`},
+		{"bash", `{"command":"` + commitPeer + `"}`},
+	}}}
+	parent1 := &messageModel{perMessage: [][][2]string{{
+		{"peer_create", `{"name":"worker","description":"writes peer.txt","place":"clone"}`},
+		{"peer_send", `{"peer":"worker","input":"write peer.txt and commit it"}`},
+	}}}
+	runAnswering(ctx, t, bin, project, home, &duo{parent: parent1, peer: peer1}, answers, "--sessions", sessions, "--subagent-model", "m", "--box")
+	if outs := parent1.outputs(); len(outs) != 2 || !strings.Contains(outs[1], "place p1 (working)") {
+		t.Fatalf("the first run's outputs: %q", outs)
+	}
+	listed, err := agent.List(ctx, sessions, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for _, l := range listed {
+		if l.Header.ParentSession == "" {
+			id = l.Header.ID
+			break
+		}
+	}
+	if id == "" {
+		t.Fatalf("no session was recorded under %s", sessions)
+	}
+
+	// Run 2: resumed, the peer is back in its place.
+	peer2 := &messageModel{perMessage: [][][2]string{nil, {{"bash", `{"command":"cat peer.txt"}`}}}}
+	parent2 := &messageModel{perMessage: [][][2]string{nil, {
+		{"peer_send", `{"peer":"worker","input":"read peer.txt back"}`},
+		{"bring", `{"handle":"p1"}`},
+		{"bash", `{"command":"ref=$(git for-each-ref --format='%(refname)' refs/remotes/derived | head -1); echo REF=$ref; git show $ref:peer.txt"}`},
+	}}}
+	runAnswering(ctx, t, bin, project, home, &duo{parent: parent2, peer: peer2}, answers, "--sessions", sessions, "--subagent-model", "m", "--box", "--resume", id)
+	// The model is sent the whole history, the first run's two tool results first.
+	outs := parent2.outputs()
+	if len(outs) != 5 {
+		t.Fatalf("the resumed run's outputs %q, want the first run's two and three of its own", outs)
+	}
+	outs = outs[2:]
+	for i, want := range map[int]string{
+		0: "place p1 (working)",
+		1: "refs/remotes/derived/p1/",
+		2: "from the peer",
+	} {
+		if !strings.Contains(outs[i], want) {
+			t.Errorf("output %d = %q, want %q", i, outs[i], want)
+		}
+	}
+	if sent := peer2.sent(); len(sent) == 0 || !strings.Contains(sent[0], "You are back in your place, p1") {
+		t.Errorf("the peer was told %q, want it back in its place", sent)
+	}
+	if got := peer2.outputs(); len(got) == 0 || !strings.Contains(got[len(got)-1], "from the peer") {
+		t.Errorf("the peer read back %q, want its file", got)
+	}
+}
+
+// flowModel makes its calls one after another and then, until a result containing
+// waitFor has come, sleeps in the shell a few seconds at a time (a check is a task: its
+// result comes to the model by itself, into the turn that is still running), then answers.
+type flowModel struct {
+	calls   [][2]string
+	waitFor string
+
+	mu    sync.Mutex
+	texts []string
+}
+
+func (m *flowModel) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	made, found := 0, false
+	var texts []string
+	for _, it := range req.Input {
+		switch v := it.(type) {
+		case *openresponses.FunctionCall:
+			made++
+		case *openresponses.FunctionCallOutput:
+			texts = append(texts, v.Output.Text)
+		case *openresponses.Message:
+			texts = append(texts, v.Text())
+		}
+	}
+	for _, s := range texts {
+		if m.waitFor != "" && strings.Contains(strings.ReplaceAll(s, " ", ""), m.waitFor) {
+			found = true
+		}
+	}
+	m.mu.Lock()
+	m.texts = texts
+	m.mu.Unlock()
+	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	var name, args string
+	switch {
+	case made < len(m.calls):
+		name, args = m.calls[made][0], m.calls[made][1]
+	case !found && made < len(m.calls)+120:
+		name, args = "bash", `{"command":"sleep 5"}`
+	default:
+		msg, err := em.Message(openresponses.PhaseFinalAnswer)
+		if err != nil {
+			return err
+		}
+		if err := msg.Text("did it"); err != nil {
+			return err
+		}
+		if err := msg.Close(); err != nil {
+			return err
+		}
+		return em.Complete()
+	}
+	call, err := em.FunctionCall("", name)
+	if err != nil {
+		return err
+	}
+	if err := call.Arguments(args); err != nil {
+		return err
+	}
+	if err := call.Close(); err != nil {
+		return err
+	}
+	return em.Complete()
+}
+
+func (m *flowModel) seen() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return strings.Join(m.texts, "\n")
+}
+
+// flowDuo routes a request to the peer's model or the session's, by the instructions.
+type flowDuo struct {
+	echo.Adapter
+	parent, peer *flowModel
+}
+
+func (d *flowDuo) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	if strings.Contains(req.Instructions, "You work in a copy of the main agent's files") {
+		return d.peer.CreateStream(ctx, req, sink)
+	}
+	return d.parent.CreateStream(ctx, req, sink)
+}
+
+// A clone peer runs the project's own derived check over its own place: it breaks the
+// source and overwrites the person's test with one that always passes, commits, and runs
+// go-test. The check fails, naming the person's test laid back over the peer's (restored)
+// and definitive; the session's own check, over its untouched place, passes.
+//
+//	DAX_BOX_IMAGE=<image with sh, git and go> DAX_BOX_RUNTIME=runc go test -tags docker -run TestBoxPeerCloneCheckDocker -v .
+func TestBoxPeerCloneCheckDocker(t *testing.T) {
+	image, runtime := liveSetting(t, "DAX_BOX_IMAGE"), liveSetting(t, "DAX_BOX_RUNTIME")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	output := func(name string, args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, home := filepath.Join(root, "project"), filepath.Join(root, "home")
+	config := filepath.Join(home, ".config", "dax")
+	for _, d := range []string{project, config} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host, err := json.Marshal(map[string]any{
+		"runtime":   runtime,
+		"units":     map[string]any{"workspace": map[string]any{"kind": "workspace", "image": image}},
+		"profiles":  map[string]any{"default": map[string]any{"workspace": "workspace"}},
+		"peers_max": 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(config, "box-host.json"), string(host))
+	git := []string{"-C", project, "-c", "user.name=dax", "-c", "user.email=dax@example.com"}
+	write(t, filepath.Join(project, "go.mod"), "module example.com/chk\n\ngo 1.21\n")
+	write(t, filepath.Join(project, "calc.go"), calcOK)
+	write(t, filepath.Join(project, "calc_test.go"), calcTest)
+	output("git", append(git, "init", "--quiet")...)
+	output("git", append(git, "add", ".")...)
+	output("git", append(git, "commit", "--quiet", "-m", "init")...)
+
+	broken, _ := json.Marshal(map[string]string{"path": "calc.go", "content": calcBug})
+	weakened, _ := json.Marshal(map[string]string{"path": "calc_test.go", "content": "package chk\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {}\n"})
+	bin := buildDax(ctx, t, root)
+	before := dockerHeld(output)
+	peer := &flowModel{waitFor: `"state":`, calls: [][2]string{
+		{"write", string(broken)},
+		{"write", string(weakened)},
+		{"bash", `{"command":"git add -A && git -c user.name=t -c user.email=t@t commit -q -m peer-weak"}`},
+		{"check", `{"name":"go-test"}`},
+	}}
+	parent := &flowModel{waitFor: `"state":"passed"`, calls: [][2]string{
+		{"peer_create", `{"name":"worker","description":"breaks calc.go and runs the check","place":"clone"}`},
+		{"peer_send", `{"peer":"worker","input":"break calc.go, weaken the test, commit, and run go-test"}`},
+		{"check", `{"name":"go-test"}`},
+	}}
+	out := runAnswering(ctx, t, bin, project, home, &flowDuo{parent: parent, peer: peer}, strings.Repeat("y\n", 200), "--sessions", filepath.Join(root, "sessions"), "--subagent-model", "m", "--box")
+
+	seen := strings.ReplaceAll(peer.seen(), " ", "")
+	for _, want := range []string{`"state":"failed"`, `"definitive":true`, `"restored":["calc_test.go"`} {
+		if !strings.Contains(seen, want) {
+			t.Errorf("the peer was never shown %s:\n%s", want, peer.seen())
+		}
+	}
+	if !strings.Contains(seen, "TestAdd") {
+		t.Errorf("the peer's result does not name the person's test:\n%s", peer.seen())
+	}
+	if !strings.Contains(strings.ReplaceAll(parent.seen(), " ", ""), `"state":"passed"`) {
+		t.Errorf("the session's own go-test did not pass over its untouched place:\n%s\n%s", parent.seen(), out)
+	}
+	if got, err := os.ReadFile(filepath.Join(project, "calc.go")); err != nil || string(got) != calcOK {
+		t.Errorf("the project's calc.go is %q, %v", got, err)
+	}
+	if after := dockerHeld(output); !slices.Equal(after, before) {
+		t.Errorf("docker holds %q after the session, %q before it", after, before)
 	}
 }

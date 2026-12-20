@@ -88,6 +88,9 @@ func TestACheckToolInAMadePlaceRunsUnasked(t *testing.T) {
 		calls []string
 	}{
 		{"check", []string{"place:p1", "check:run:test"}},
+		// A check a project's workspace.md declares runs in the throwaway place as a
+		// configured one does: the box claims place and name alone.
+		{"check", []string{"place:p1", "check:run:unit"}},
 		{"check_status", []string{"place:p1", "check:status"}},
 		{"check_output", []string{"place:p1", "check:output"}},
 	} {

@@ -22,6 +22,7 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/ext/boxcheck"
 	"github.com/ChristopherDavenport/dax/ext/boxpeer"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
@@ -164,8 +165,16 @@ type peerRig struct {
 
 func newPeerRig(t *testing.T, model openresponses.Streamer) *peerRig {
 	t.Helper()
+	return newPeerRigEco(t, model, false)
+}
+
+// newPeerRigEco is newPeerRig over a Go module whose ecosystem checks the box derives,
+// with the check set offered, when eco.
+func newPeerRigEco(t *testing.T, model openresponses.Streamer, eco bool) *peerRig {
+	t.Helper()
 	ctx := context.Background()
 	m := newPeerFakeMaker(t)
+	m.eco = eco
 	srv := boxOver(t, m)
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(ctx, st); err != nil {
@@ -190,10 +199,14 @@ func newPeerRig(t *testing.T, model openresponses.Streamer) *peerRig {
 	reg := boxpeer.NewRegistry()
 	base := t.TempDir()
 	sub := agents.Options{Model: "echo"}
+	exts := []extension.Extension{coding.New(0), agents.New(sub), a2a.New(a2a.Options{Subagent: sub, Clones: reg}), boxpeer.New(reg)}
+	if eco {
+		exts = append(exts, boxcheck.New(boxcheck.Options{Offered: true}))
+	}
 	return &peerRig{m: m, lc: lc, ex: ex, places: places, reg: reg, parent: made.ID, opts: agent.Options{
 		Model: "echo", Streamer: model, Dir: m.dirOf(made.ID), Root: filepath.Join(base, "sessions"), UserDir: filepath.Join(base, "user"),
 		MCPTrustFile: filepath.Join(base, "user", "mcp-trust.json"),
-		Extensions:   []extension.Extension{coding.New(0), agents.New(sub), a2a.New(a2a.Options{Subagent: sub, Clones: reg}), boxpeer.New(reg)},
+		Extensions:   exts,
 		Policy:       &policy.Settings{Builtin: true, Fallback: "allow"},
 		Executor:     ex, PeerPlaces: places,
 	}}

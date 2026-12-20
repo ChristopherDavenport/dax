@@ -86,7 +86,7 @@ func TestTheExtension(t *testing.T) {
 	// as refused.
 	tools := []string{daxa2a.CreateTool, daxa2a.SendTool, daxa2a.ListTool}
 	claims := []string{daxa2a.PeerCall, daxa2a.ModelCall}
-	owns := append(append(slices.Clone(tools), claims...), "task_model")
+	owns := append(append(append(slices.Clone(tools), daxa2a.CloseTool), claims...), "task_model")
 	none := daxa2a.New(daxa2a.Options{Subagent: scriptedSub})
 	if none.Name != "dax-a2a" || !slices.Equal(none.Owns, owns) || none.Kit == nil || none.Tools != nil {
 		t.Errorf("with no peers: %+v", none)
@@ -98,7 +98,7 @@ func TestTheExtension(t *testing.T) {
 	if !slices.Equal(e.ForkTools, []string{daxa2a.ListTool, "task_model"}) {
 		t.Errorf("a fork may call %v, want the listing alone", e.ForkTools)
 	}
-	if p := e.Policy; !slices.Equal(p.Allow, tools) || !slices.Equal(p.Ask, claims) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, claims) {
+	if p := e.Policy; !slices.Equal(p.Allow, append(slices.Clone(tools), "peer_close(peer:close:*)")) || !slices.Equal(p.Ask, claims) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, claims) {
 		t.Errorf("ships rules %+v and lifts %v; a message to a configured peer asks by default", p, e.Lifts)
 	}
 	if r := e.Renderers(""); r["a"] == nil || r["b"] == nil {

@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/ecosystem"
@@ -46,7 +47,11 @@ func sessionPlace(ctx context.Context, o Options, ws workspace.Workspace) worksp
 		return workspace.MergePlace(workspace.Place{}, kept)
 	}
 	if l, ok := ws.(*workspace.Local); ok {
-		return localPlace(ctx, l)
+		p := localPlace(ctx, l)
+		if len(o.ProjectText) > 0 {
+			p.ProjectText = append(slices.Clone(p.ProjectText), o.ProjectText...)
+		}
+		return p
 	}
 	return workspace.Place{}
 }

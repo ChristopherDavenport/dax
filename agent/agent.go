@@ -80,6 +80,11 @@ const (
 
 // Options configure a session.
 type Options struct {
+	// ProjectText is the text of the project's workspace.md files in a local
+	// directory the user turned them on for (project_file "on"): the place statement
+	// shows it as the project's, declared and not ours. Used only where the tools act
+	// on this machine's directory; an executor's or a box's statement is its own.
+	ProjectText []workspace.ProjectText
 	// Name and Version are what the session calls its harness: in the
 	// system prompt, to the kit, and in the session header. Empty is
 	// dax and Version. A program built on dax gives its own.

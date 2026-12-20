@@ -418,3 +418,43 @@ func TestEcosystemChecksReachTheBox(t *testing.T) {
 		t.Errorf("an unshipped ecosystem: %v", err)
 	}
 }
+
+// project_file reaches the box's options: on by default, off when the config says so,
+// the profile over the host; services given by images alone start no service from a
+// config file of ours (the project's file names it).
+func TestProjectFileReachesTheBox(t *testing.T) {
+	req := agentworkspace.MakeRequest{Location: "/home/me/app"}
+	for _, c := range []struct {
+		name string
+		host boxconfig.HostConfig
+		off  bool
+	}{
+		{"default", boxconfig.HostConfig{}, false},
+		{"host off", boxconfig.HostConfig{ProjectFile: "off"}, true},
+		{"host off, profile on", boxconfig.HostConfig{ProjectFile: "off", DefaultProfile: "p", Units: map[string]boxconfig.Unit{"workspace": {}}, Profiles: map[string]boxconfig.Profile{"p": {Workspace: "workspace", ProjectFile: "on"}}}, false},
+	} {
+		got := serverOptions(fakeServerMaker{}, req, Options{Host: c.host}, ServerSettings{Name: "dax"})
+		if got.ProjectFileOff != c.off {
+			t.Errorf("%s: ProjectFileOff %v, want %v", c.name, got.ProjectFileOff, c.off)
+		}
+	}
+	img := boxconfig.HostConfig{Services: &boxconfig.Services{Images: []string{"postgres:*"}}}
+	got := serverOptions(fakeServerMaker{}, req, Options{Host: img}, ServerSettings{Name: "dax"})
+	if got.Services.Read != nil || len(got.Services.Caps.Images) != 1 {
+		t.Errorf("images only: %+v", got.Services)
+	}
+	if got.Services.Project == nil {
+		t.Errorf("images only, project_file on: no project reader")
+	}
+	// project_file off: no project reader.
+	img.ProjectFile = "off"
+	if got := serverOptions(fakeServerMaker{}, req, Options{Host: img}, ServerSettings{Name: "dax"}); got.Services.Project != nil {
+		t.Errorf("project_file off: project reader set")
+	}
+	// A host file: both are passed; the library decides which wins.
+	img.ProjectFile = ""
+	img.Services.File = "/etc/dax/compose.yaml"
+	if got := serverOptions(fakeServerMaker{}, req, Options{Host: img}, ServerSettings{Name: "dax"}); got.Services.Read == nil || got.Services.Project == nil {
+		t.Errorf("host file and project_file on: %+v", got.Services)
+	}
+}

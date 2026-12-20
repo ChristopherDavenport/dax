@@ -4,6 +4,8 @@ package dax
 // children, which it lists (ctrl+x) and opens to watch.
 
 import (
+	"strconv"
+
 	"github.com/ChristopherDavenport/agentconsole/view"
 
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
@@ -17,7 +19,10 @@ import (
 // that made it. A configured remote peer publishes no session, and its
 // link says no name. It runs at each layout, so it reads only l.
 func childLabel(l view.Link) string {
-	if peer, conversation, ok := daxa2a.ParseSpawnID(l.SpawnID); ok {
+	if peer, generation, conversation, ok := daxa2a.ParseSpawnID(l.SpawnID); ok {
+		if generation > 0 {
+			peer += " (" + strconv.Itoa(generation+1) + ")"
+		}
 		return peer + " · " + conversation
 	}
 	if l.SpawnID == memory.PassSpawnID {
