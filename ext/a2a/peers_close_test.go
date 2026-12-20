@@ -347,3 +347,116 @@ func TestALateResultOfAClosedPeerIsDiscarded(t *testing.T) {
 		t.Errorf("the close did not say its work was cancelled:\n%s", seen)
 	}
 }
+
+// A session branched at a point before a peer was closed, and resumed there, has the
+// peer: the close is not on the branch's path.
+func TestABranchBeforeAClosedPeerHasThePeer(t *testing.T) {
+	store := agentsession.NewMemoryStore()
+	dir, userDir := t.TempDir(), t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	first, err := agent.New(t.Context(), peerOptions(&peerScript{calls: [][2]string{
+		reviewerCreate(),
+		{daxa2a.SendTool, `{"peer":"reviewer","input":"one"}`},
+		{daxa2a.CloseTool, `{"name":"reviewer"}`},
+	}}, store, dir, userDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	end, err := agent.Drive(ctx, first, agent.Rules{}, openresponses.UserText("go"))
+	if err != nil || end.Reason != agentturn.ReasonDone {
+		first.Close()
+		t.Fatalf("the first run: %+v, %v", end, err)
+	}
+	id := first.ID()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The branch point is the last entry before the close's own call.
+	whole, err := store.Open(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var base string
+	path := whole.Path(whole.Leaf())
+	for i, e := range path {
+		ce, ok := e.(*agentsession.CustomEntry)
+		if !ok || ce.NS != daxa2a.PeerNS || !strings.Contains(string(ce.Data), `"closed":true`) {
+			continue
+		}
+		// The response that made the close call, and the entry before it.
+		for j := i - 1; j > 0; j-- {
+			if _, ok := path[j].(*agentsession.ResponseEntry); ok {
+				base = path[j-1].Base().ID
+				break
+			}
+		}
+	}
+	if base == "" {
+		t.Fatal("no close on the path")
+	}
+	branch, err := store.Create(ctx, agentsession.Header{Base: base, ParentSession: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The branch holds the create and the send, so the script goes on at the third call.
+	model := &peerScript{calls: [][2]string{
+		reviewerCreate(),
+		{daxa2a.SendTool, `{"peer":"reviewer","input":"one"}`},
+		{daxa2a.ListTool, `{}`},
+		{daxa2a.SendTool, `{"peer":"reviewer","input":"two"}`},
+	}}
+	resumed, err := agent.Resume(t.Context(), peerOptions(model, store, dir, userDir), branch.Header().ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resumed.Close() })
+	end, err = agent.Drive(ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
+	if err != nil || end.Reason != agentturn.ReasonDone {
+		t.Fatalf("the branch's run: %+v, %v", end, err)
+	}
+	out := outputs(end)
+	t.Logf("branch outputs: %q", out)
+	// The branch point is inside the response that called the close, so its first output
+	// is that call cut off; what matters is the message to the peer, which is answered.
+	if len(out) == 0 || !strings.Contains(out[len(out)-1], "peer saw") || slices.ContainsFunc(out, func(o string) bool { return strings.Contains(o, "no peer named") }) {
+		t.Errorf("the branch before the close has no live peer: %q", out)
+	}
+}
+
+// A created peer that holds peer_close closes only the peers it created: neither itself
+// nor another peer of its parent is one it can name.
+func TestAPeerCannotCloseItselfOrItsParentsOtherPeers(t *testing.T) {
+	model := &nestScript{calls: map[string][][2]string{
+		"main": {
+			{daxa2a.CreateTool, `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["read"]}`},
+			{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","peer_close","peers"]}`},
+			{daxa2a.SendTool, sendTo("ay", "go")},
+			{daxa2a.ListTool, `{}`},
+		},
+		"A": {
+			{daxa2a.CloseTool, `{"name":"ay"}`},
+			{daxa2a.CloseTool, `{"name":"bee"}`},
+		},
+	}, answers: map[string]func([]string) string{
+		"A": func(outs []string) string { return "A read: " + strings.Join(outs, " || ") },
+	}}
+	sess := newSessionFor(t, model)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	if err != nil || end.Reason != agentturn.ReasonDone {
+		t.Fatalf("the run: %+v, %v", end, err)
+	}
+	out := outputs(end)
+	t.Logf("outputs: %q", out)
+	if len(out) != 4 {
+		t.Fatalf("%d outputs, want 4", len(out))
+	}
+	if n := strings.Count(out[2], `no peer named`); n != 2 || !strings.Contains(out[2], `"ay"`) || !strings.Contains(out[2], `"bee"`) {
+		t.Errorf("A's closes of itself and of its parent's other peer: %q", out[2])
+	}
+	if !strings.Contains(out[3], "ay") || !strings.Contains(out[3], "bee") || strings.Contains(out[3], "closed") {
+		t.Errorf("the main agent's peers after: %q", out[3])
+	}
+}
