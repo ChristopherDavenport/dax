@@ -255,10 +255,12 @@ func TestBoxPeerCloneResumeDocker(t *testing.T) {
 		{"bash", `{"command":"ref=$(git for-each-ref --format='%(refname)' refs/remotes/derived | head -1); echo REF=$ref; git show $ref:peer.txt"}`},
 	}}}
 	runAnswering(ctx, t, bin, project, home, &duo{parent: parent2, peer: peer2}, answers, "--sessions", sessions, "--subagent-model", "m", "--box", "--resume", id)
+	// The model is sent the whole history, the first run's two tool results first.
 	outs := parent2.outputs()
-	if len(outs) != 3 {
-		t.Fatalf("the resumed run's outputs %q, want three", outs)
+	if len(outs) != 5 {
+		t.Fatalf("the resumed run's outputs %q, want the first run's two and three of its own", outs)
 	}
+	outs = outs[2:]
 	for i, want := range map[int]string{
 		0: "place p1 (working)",
 		1: "refs/remotes/derived/p1/",
