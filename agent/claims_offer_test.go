@@ -71,8 +71,8 @@ func TestAClaimOnlyExtensionFollowsWhatTheExecutorServes(t *testing.T) {
 			if got := strings.Contains(p, boxcheck.Instructions); got != tc.bound {
 				t.Errorf("check instructions in the prompt: %v, want %v", got, tc.bound)
 			}
-			// A sub-agent's or a peer's prompt is built from the main session's
-			// (Env.SystemPrompt) and follows its bound sets.
+			// Env.SystemPrompt, which a sub-agent's prompt is built from, is this
+			// (the real peer path is ext/agents TestAPeersPromptFollowsTheMainSessionsBoundChecks).
 			if got := strings.Contains(s.systemPrompt("dax-coding"), boxcheck.Instructions); got != tc.bound {
 				t.Errorf("check instructions in a sub-agent's prompt: %v, want %v", got, tc.bound)
 			}

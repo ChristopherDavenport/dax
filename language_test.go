@@ -218,7 +218,7 @@ func TestTheLanguageNoteIsOneLineWhenAskedForAndNotServed(t *testing.T) {
 		{"not asked", false, false, false, ""},
 		{"served", true, true, false, ""},
 		{"an executor that does not serve", true, false, false, "this workspace does not serve them"},
-		{"a box that does not list them", true, false, true, "this place's program does not serve them"},
+		{"a box that lists none", true, false, true, "the box lists no language set"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := languageNote(tc.asked, tc.serves, tc.inBox)

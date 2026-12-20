@@ -1638,18 +1638,16 @@ func instructionRefresh(mode string, ttl time.Duration) agentkit.Refresh {
 }
 
 // languageNote is the one line said when language servers were asked for and the
-// executor does not list the set, "" when there is nothing to say. In a box the set
-// is listed whenever the box host config names servers, even for a place whose
-// program cannot serve them (the box relays the tools and refuses a call by name;
-// neither Serves nor the tools list shows it), so that case is the box's: its place
-// statement carries the note. The box wording therefore only applies to a box
-// that does not list the set at all.
+// executor does not list the set, "" when there is nothing to say. A box lists the
+// language set whenever its host config names servers, even for a place whose program
+// cannot serve them (it refuses a call by name, and its place statement says so), so
+// the box's line is only for a box that lists none; the session cannot see the other.
 func languageNote(asked, serves, inBox bool) string {
 	switch {
 	case !asked || serves:
 		return ""
 	case inBox:
-		return "language servers: the box host config asks for them, but this place's program does not serve them (is its dax older than this one?): the session goes on without them"
+		return "language servers: the box host config asks for them, but the box lists no language set: the session goes on without them"
 	}
 	return "language servers: asked for, but this workspace does not serve them (is the program there older than this one, or started without --language-servers?): the session goes on without them"
 }
