@@ -5,6 +5,11 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: in a box session, two or more peers created with `place: clone` each work in their own place again. Every clone peer's place was routed under the same key, so all of their tool calls, checks included, ran in the place of the peer opened last: one peer saw another's uncommitted files, `bring` of that place carried the work of all of them, and once it was brought or closed the other peers had no place and could not get one back, their own places having never been used ("gone (unknown)"). A session with one clone peer was not affected.
+- Fixed: one message to a created peer has the person answer up to 256 of the peer's asked calls, where the ninth was refused: a peer that needed more than eight approvals in one message (editing several files, or waiting on a check) ended its turn with `needs input before it can finish`, its work half done and the result of a check it was waiting for unread. A configured peer keeps the limit of eight.
+
 ## v0.0.95 - 2026-12-20
 
 - Fixed: a box check's result no longer carries "the baseline build did not finish cleanly: command 1 exited 127" in an image whose `go` (or `cargo`) lies outside the system directories: the baseline now runs with the image's PATH, so the build cache is warm again. A place returned with no new work says `check test: passed (run 1) on the tree returned` where it said the tree was not known, also when the session began with uncommitted changes.

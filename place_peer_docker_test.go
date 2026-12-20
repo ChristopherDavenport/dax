@@ -287,6 +287,9 @@ func TestBoxPeerCloneResumeDocker(t *testing.T) {
 type flowModel struct {
 	calls   [][2]string
 	waitFor string
+	// pause is the shell command it waits with, sleep 5 when empty. One message's
+	// asks are bounded (agentturn's DefaultInputRounds), and each wait is one.
+	pause string
 
 	mu    sync.Mutex
 	texts []string
@@ -320,6 +323,9 @@ func (m *flowModel) CreateStream(_ context.Context, req openresponses.Request, s
 		name, args = m.calls[made][0], m.calls[made][1]
 	case !found && made < len(m.calls)+120:
 		name, args = "bash", `{"command":"sleep 5"}`
+		if m.pause != "" {
+			name, args = "bash", `{"command":"`+m.pause+`"}`
+		}
 	default:
 		msg, err := em.Message(openresponses.PhaseFinalAnswer)
 		if err != nil {
@@ -416,7 +422,7 @@ func TestBoxPeerCloneCheckDocker(t *testing.T) {
 	weakened, _ := json.Marshal(map[string]string{"path": "calc_test.go", "content": "package chk\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {}\n"})
 	bin := buildDax(ctx, t, root)
 	before := dockerHeld(output)
-	peer := &flowModel{waitFor: `"state":`, calls: [][2]string{
+	peer := &flowModel{waitFor: `"state":`, pause: "sleep 30", calls: [][2]string{
 		{"write", string(broken)},
 		{"write", string(weakened)},
 		{"bash", `{"command":"git add -A && git -c user.name=t -c user.email=t@t commit -q -m peer-weak"}`},
@@ -437,6 +443,204 @@ func TestBoxPeerCloneCheckDocker(t *testing.T) {
 	}
 	if !strings.Contains(seen, "TestAdd") {
 		t.Errorf("the peer's result does not name the person's test:\n%s", peer.seen())
+	}
+	if !strings.Contains(strings.ReplaceAll(parent.seen(), " ", ""), `"state":"passed"`) {
+		t.Errorf("the session's own go-test did not pass over its untouched place:\n%s\n%s", parent.seen(), out)
+	}
+	if got, err := os.ReadFile(filepath.Join(project, "calc.go")); err != nil || string(got) != calcOK {
+		t.Errorf("the project's calc.go is %q, %v", got, err)
+	}
+	if after := dockerHeld(output); !slices.Equal(after, before) {
+		t.Errorf("docker holds %q after the session, %q before it", after, before)
+	}
+}
+
+// laterModel is a peer that writes a file at its first message and, once a message
+// holding NOW has come, runs go-test and waits for its result as flowModel does.
+type laterModel struct {
+	mu    sync.Mutex
+	texts []string
+}
+
+func (m *laterModel) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	made, now, after, found := 0, false, 0, false
+	var texts []string
+	for _, it := range req.Input {
+		switch v := it.(type) {
+		case *openresponses.FunctionCall:
+			made++
+			if now {
+				after++
+			}
+		case *openresponses.FunctionCallOutput:
+			texts = append(texts, v.Output.Text)
+			if now && strings.Contains(strings.ReplaceAll(v.Output.Text, " ", ""), `"state":`) {
+				found = true
+			}
+		case *openresponses.Message:
+			texts = append(texts, v.Text())
+			if v.Role == openresponses.RoleUser && strings.Contains(v.Text(), "NOW") {
+				now = true
+			}
+			if now && strings.Contains(strings.ReplaceAll(v.Text(), " ", ""), `"state":`) {
+				found = true
+			}
+		}
+	}
+	m.mu.Lock()
+	m.texts = texts
+	m.mu.Unlock()
+	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	var name, args string
+	switch {
+	case made == 0:
+		name, args = "write", `{"path":"note.txt","content":"a note\n"}`
+	case now && after == 0:
+		name, args = "check", `{"name":"go-test"}`
+	case now && !found && after < 120:
+		name, args = "bash", `{"command":"sleep 5"}`
+	default:
+		msg, err := em.Message(openresponses.PhaseFinalAnswer)
+		if err != nil {
+			return err
+		}
+		if err := msg.Text("did it"); err != nil {
+			return err
+		}
+		if err := msg.Close(); err != nil {
+			return err
+		}
+		return em.Complete()
+	}
+	call, err := em.FunctionCall("", name)
+	if err != nil {
+		return err
+	}
+	if err := call.Arguments(args); err != nil {
+		return err
+	}
+	if err := call.Close(); err != nil {
+		return err
+	}
+	return em.Complete()
+}
+
+func (m *laterModel) seen() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return strings.Join(m.texts, "\n")
+}
+
+// flowTrio is the session and two clone peers, the peers told apart by a word in the
+// first message each was sent.
+type flowTrio struct {
+	echo.Adapter
+	parent, breaker *flowModel
+	keeper          *laterModel
+}
+
+func (d *flowTrio) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	if !strings.Contains(req.Instructions, "You work in a copy of the main agent's files") {
+		return d.parent.CreateStream(ctx, req, sink)
+	}
+	for _, it := range req.Input {
+		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
+			if strings.Contains(m.Text(), "KEEP") {
+				return d.keeper.CreateStream(ctx, req, sink)
+			}
+			if strings.Contains(m.Text(), "BREAK") {
+				return d.breaker.CreateStream(ctx, req, sink)
+			}
+		}
+	}
+	return d.parent.CreateStream(ctx, req, sink)
+}
+
+// Two clone peers, each with its own place and its own check: one only adds a file; the
+// other, whose place opens after, breaks the source, overwrites the person's test and
+// commits. The breaker's go-test fails over its own place, with the person's test laid
+// back; the keeper's go-test, run after that, passes over its own place, which holds none
+// of the breaker's files; and the session's own passes. Each check judges the place of the
+// peer that ran it, by the person's tests.
+//
+//	DAX_BOX_IMAGE=<image with sh, git and go> DAX_BOX_RUNTIME=runc go test -tags docker -run TestBoxTwoClonePeersCheckDocker -v .
+func TestBoxTwoClonePeersCheckDocker(t *testing.T) {
+	image, runtime := liveSetting(t, "DAX_BOX_IMAGE"), liveSetting(t, "DAX_BOX_RUNTIME")
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	defer cancel()
+	output := func(name string, args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, home := filepath.Join(root, "project"), filepath.Join(root, "home")
+	config := filepath.Join(home, ".config", "dax")
+	for _, d := range []string{project, config} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host, err := json.Marshal(map[string]any{
+		"runtime":   runtime,
+		"units":     map[string]any{"workspace": map[string]any{"kind": "workspace", "image": image}},
+		"profiles":  map[string]any{"default": map[string]any{"workspace": "workspace"}},
+		"peers_max": 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(config, "box-host.json"), string(host))
+	git := []string{"-C", project, "-c", "user.name=dax", "-c", "user.email=dax@example.com"}
+	write(t, filepath.Join(project, "go.mod"), "module example.com/chk\n\ngo 1.21\n")
+	write(t, filepath.Join(project, "calc.go"), calcOK)
+	write(t, filepath.Join(project, "calc_test.go"), calcTest)
+	output("git", append(git, "init", "--quiet")...)
+	output("git", append(git, "add", ".")...)
+	output("git", append(git, "commit", "--quiet", "-m", "init")...)
+
+	broken, _ := json.Marshal(map[string]string{"path": "calc.go", "content": calcBug})
+	weakened, _ := json.Marshal(map[string]string{"path": "calc_test.go", "content": "package chk\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {}\n"})
+	bin := buildDax(ctx, t, root)
+	before := dockerHeld(output)
+	keeper := &laterModel{}
+	breaker := &flowModel{waitFor: `"state":`, pause: "sleep 30", calls: [][2]string{
+		{"write", string(broken)},
+		{"write", string(weakened)},
+		{"bash", `{"command":"git add -A && git -c user.name=t -c user.email=t@t commit -q -m peer-weak && ls"}`},
+		{"check", `{"name":"go-test"}`},
+	}}
+	parent := &flowModel{waitFor: `"state":"passed"`, calls: [][2]string{
+		{"peer_create", `{"name":"keeper","description":"adds a note and later runs the check","place":"clone"}`},
+		{"peer_create", `{"name":"breaker","description":"breaks calc.go and runs the check","place":"clone"}`},
+		{"peer_send", `{"peer":"keeper","input":"KEEP: write note.txt"}`},
+		{"peer_send", `{"peer":"breaker","input":"BREAK calc.go, weaken the test, commit, and run go-test"}`},
+		{"peer_send", `{"peer":"keeper","input":"NOW run go-test"}`},
+		{"check", `{"name":"go-test"}`},
+	}}
+	out := runAnswering(ctx, t, bin, project, home, &flowTrio{parent: parent, breaker: breaker, keeper: keeper}, strings.Repeat("y\n", 200), "--sessions", filepath.Join(root, "sessions"), "--subagent-model", "m", "--box")
+
+	broke := strings.ReplaceAll(breaker.seen(), " ", "")
+	for _, want := range []string{`"state":"failed"`, `"definitive":true`, `"restored":["calc_test.go"`, "TestAdd"} {
+		if !strings.Contains(broke, want) {
+			t.Errorf("the breaker was never shown %s:\n%s", want, breaker.seen())
+		}
+	}
+	if strings.Contains(broke, "note.txt") {
+		t.Errorf("the breaker's place holds the keeper's note.txt:\n%s", breaker.seen())
+	}
+	kept := strings.ReplaceAll(keeper.seen(), " ", "")
+	if !strings.Contains(kept, `"state":"passed"`) || !strings.Contains(kept, `"definitive":true`) {
+		t.Errorf("the keeper's go-test did not pass, definitive, over its own place:\n%s", keeper.seen())
+	}
+	if strings.Contains(kept, `"state":"failed"`) || !strings.Contains(kept, `"changed":["note.txt"]`) {
+		t.Errorf("the keeper's go-test judged the breaker's place:\n%s", keeper.seen())
 	}
 	if !strings.Contains(strings.ReplaceAll(parent.seen(), " ", ""), `"state":"passed"`) {
 		t.Errorf("the session's own go-test did not pass over its untouched place:\n%s\n%s", parent.seen(), out)

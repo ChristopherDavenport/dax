@@ -6,8 +6,6 @@ package agent
 
 import (
 	"context"
-	"fmt"
-	"sync/atomic"
 
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
@@ -56,7 +54,6 @@ type PeerPlace interface {
 type places struct {
 	p     PeerPlaces
 	route *routeExec
-	seq   atomic.Int64
 }
 
 func (e *sessionEnv) Places() extension.Places {
@@ -96,8 +93,7 @@ func (s *places) DropIf(ctx context.Context, handle, expected string) error {
 
 // attach routes the cell's calls to pp's executor.
 func (s *places) attach(cell *extension.PlaceCell, pp PeerPlace) extension.Place {
-	key := fmt.Sprintf("place-%d", s.seq.Add(1))
-	s.route.attach(key, pp.Executor())
+	key := s.route.add(pp.Executor())
 	cell.Set(key)
 	return &routedPlace{PeerPlace: pp, s: s, cell: cell, key: key}
 }
