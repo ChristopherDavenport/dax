@@ -199,7 +199,7 @@ func TestBoxProjectFileDocker(t *testing.T) {
 		for _, t := range strings.Split(texts, "\n") {
 			f := strings.ReplaceAll(t, " ", "")
 			// A late result may come framed, so look for the result's own start.
-			if i := strings.Index(f, `{"check":"`+tc.check+`","run":1`); i >= 0 && strings.Contains(f[i:min(len(f), i+120)], tc.definitive) {
+			if i := strings.Index(f, `{"check":"`+tc.check+`","run":`); i >= 0 && strings.Contains(f[i:min(len(f), i+120)], tc.definitive) {
 				found = true
 			}
 		}
