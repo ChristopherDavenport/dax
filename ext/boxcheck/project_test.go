@@ -78,7 +78,7 @@ func TestTheAskOfAProjectCheckSaysWhatWillRun(t *testing.T) {
 		t.Errorf("the run subject changed: %q", f.Calls[0].Text)
 	}
 	text := f.Calls[1].Text
-	for _, want := range []string{"check:project:0123456789abcdef", `"unit"`, "workspace.md", "[make gen]", "[go test ./...]", `[echo "a b\u202e\nx"]`} {
+	for _, want := range []string{"check:project:0123456789abcdef", `"unit"`, "workspace.md", "build: [make gen]", "[go test ./...]", `[echo "a b\u202e\nx"]`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the ask lacks %q: %s", want, text)
 		}
@@ -96,12 +96,100 @@ func TestTheAskOfAProjectCheckSaysWhatWillRun(t *testing.T) {
 	if got := withAskText(claiming("check_status", nil), map[string]project.Named{"unit": n}); got.Name() != "check_status" {
 		t.Error("another tool changed")
 	}
-	// Bounded: many long commands.
+}
+
+// The ask shows everything the grant covers: the environment, the directory, a long
+// argument and many commands, in full, with no cut, while under the bound.
+func TestTheAskShowsTheWholeCheck(t *testing.T) {
+	long := strings.Repeat("x", 1024)
+	var cmds [][]string
+	cmds = append(cmds, []string{"echo", long})
+	for i := 1; i < 9; i++ {
+		cmds = append(cmds, []string{"cmd" + strings.Repeat("y", i), "--flag=1", "a b"})
+	}
+	n := named("web", "0123456789abcdef00", cmds...)
+	n.Dir = "web"
+	n.Check.Dir = "app"
+	n.Check.Env = map[string]string{"NODE_OPTIONS": "--require ./x.js", "B": "plain"}
+	text, ok := ProjectAsk(n)
+	if !ok {
+		t.Fatalf("%d bytes are over the bound", len(text))
+	}
+	for _, want := range []string{`NODE_OPTIONS="--require ./x.js"`, "B=plain", "dir: web/app;", long, `[cmdyyyyyyyy --flag=1 "a b"]`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the ask lacks %q: %s", want, text)
+		}
+	}
+	if strings.Contains(text, "…") || strings.Contains(text, "more]") {
+		t.Errorf("the ask cuts: %s", text)
+	}
+	t.Log(text[:min(len(text), 300)])
+}
+
+// A check whose whole ask is over the bound is reported so, never cut.
+func TestAnAskOverTheBoundIsNotMade(t *testing.T) {
 	var many [][]string
 	for i := 0; i < 30; i++ {
 		many = append(many, []string{strings.Repeat("x", 500)})
 	}
-	if got := ProjectText(named("big", "0123456789abcdef00", many...)); len(got) > askTotalBytes+300 || !strings.Contains(got, "more]") {
-		t.Errorf("unbounded ask: %d bytes", len(got))
+	text, ok := ProjectAsk(named("big", "0123456789abcdef00", many...))
+	if ok || len(text) <= MaxAskBytes || strings.Contains(text, "…") {
+		t.Errorf("ok %v, %d bytes", ok, len(text))
+	}
+}
+
+// Escapes, bidi marks and line breaks in any word are written out.
+func TestTheAskWritesOutControlAndBidi(t *testing.T) {
+	n := named("u\x1b[31mnit\u202e", "0123456789abcdef00", []string{"echo", "\x1b[2J\u2066x\u2069\r\n", "ok"})
+	n.File.Path = "a\u202eb/workspace.md"
+	n.Check.Env = map[string]string{"K\x1b": "v\x07"}
+	text, _ := ProjectAsk(n)
+	for _, r := range text {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || (r >= 0x2066 && r <= 0x2069) || r == 0x202e {
+			t.Fatalf("the ask holds %U: %q", r, text)
+		}
+	}
+	for _, want := range []string{`\x1b[2J`, `\u2066x\u2069\r\n`, `\u202e`, `v\a`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the ask lacks %q: %s", want, text)
+		}
+	}
+}
+
+// The grant is exact: a user's own check(check:run:*) does not lift the ask of a project's
+// check, and a grant of one file's hash covers neither a nested file's check nor the root
+// file once it has changed.
+func TestAProjectGrantCoversOneFileContentAlone(t *testing.T) {
+	const root, rootChanged, nested = "0123456789abcdef", "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
+	claim := func(name, h string) agenttool.Tool {
+		return claiming("check", []string{"check:run:" + name, "check:project:" + h})
+	}
+	asks := func(s policy.Settings, name, h string) agentturn.ToolAction {
+		v, err := decide(t, s, claim(name, h))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Action
+	}
+	runAll := policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"check(check:run:*)"}}}
+	if got := asks(runAll, "unit", root); got != agentturn.Defer {
+		t.Errorf("a user's check(check:run:*) lifted the ask: %v", got)
+	}
+	// What the ask's "always" stores for the root file's check.
+	x := New(Options{Local: &Local{Project: []project.Named{named("unit", root+"ffff", []string{"go", "test"})}}})
+	rule := x.GrantRule(extension.ToolEnv{})(context.Background(), "check", json.RawMessage(`{"name":"unit"}`))
+	granted := policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{rule}}}
+	for _, tc := range []struct {
+		name, check, hash string
+		want              agentturn.ToolAction
+	}{
+		{"the same file", "unit", root, agentturn.Allow},
+		{"a nested web/workspace.md's check of the same name", "unit", nested, agentturn.Defer},
+		{"a nested file's other check", "web", nested, agentturn.Defer},
+		{"the root file after it changed", "unit", rootChanged, agentturn.Defer},
+	} {
+		if got := asks(granted, tc.check, tc.hash); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

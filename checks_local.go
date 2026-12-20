@@ -101,7 +101,7 @@ func checksFor(settings config.Settings, dir string, boxChecks int) (checkMode, 
 		}
 		derived := deriveHere(dir, settings.EcosystemChecks)
 		var projectChecks []project.Named
-		if settings.ProjectFile {
+		if settings.ProjectFile && thisMachinesDirectory(settings) {
 			var notes []string
 			projectChecks, m.ProjectText, notes = projectHere(dir, derived, l)
 			for _, n := range notes {
@@ -121,6 +121,15 @@ func checksFor(settings config.Settings, dir string, boxChecks int) (checkMode, 
 		}
 	}
 	return m, nil
+}
+
+// thisMachinesDirectory says the session's tools act in this machine's own directory
+// (the workspace is a workspace.Local): no box, no executor (command or URL) and no
+// workspace of any other kind (ssh, a dialed URL, a hub). Project text and checks are read
+// from disk here and run as the user, so they are offered nowhere else. It is the same test
+// cli.go makes to build the Local workspace.
+func thisMachinesDirectory(s config.Settings) bool {
+	return s.Box == nil && len(s.Executor) == 0 && s.ExecutorURL == "" && s.Workspace == nil
 }
 
 // loadChecksFile reads the checks file path, which must lie outside project
@@ -240,9 +249,18 @@ func projectHere(dir string, derived []check.Derived, configured *boxcheck.Local
 			cn = append(cn, n)
 		}
 	}
-	checks, mnotes := project.Merge(files, dn, cn)
+	merged, mnotes := project.Merge(files, dn, cn)
 	for _, n := range mnotes {
 		notes = append(notes, "workspace.md: "+strings.Join(strings.Fields(n), " "))
+	}
+	// The ask shows everything a grant covers and cuts nothing: a check whose whole text
+	// is over the bound is not offered.
+	for _, n := range merged {
+		if _, ok := boxcheck.ProjectAsk(n); !ok {
+			notes = append(notes, fmt.Sprintf("workspace.md: check %s is too long to show in full before it runs, so it is not offered here", view.Clean(n.Name)))
+			continue
+		}
+		checks = append(checks, n)
 	}
 	texts, leftOut := check.ProjectTexts(files)
 	if leftOut > 0 {

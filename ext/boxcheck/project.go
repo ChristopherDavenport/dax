@@ -4,15 +4,17 @@ package boxcheck
 // the local directory as the user. Each run claims check:project:<16 hex of the file's
 // hash> beside check:run:<name>; no shipped rule allows it, so the first run asks, and
 // the person's grant is that subject, so a changed file asks again. The ask says what is
-// about to run (the check's name, the file it came from and its commands), since the
-// call's own arguments are a name alone.
+// about to run (the check's name, the file, directory, environment and every command, in
+// full), since the call's own arguments are a name alone.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
+	"sort"
+	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agentecosystem/project"
@@ -24,12 +26,10 @@ import (
 // every project file's.
 const ProjectSpec = "check:project:"
 
-// Bounds on what an ask says of a project check.
-const (
-	askCommands     = 8    // commands named
-	askCommandBytes = 200  // each command line
-	askTotalBytes   = 1500 // the whole text
-)
+// MaxAskBytes bounds the whole text of an ask of a project check. The ask shows everything
+// the grant covers and cuts nothing, so a check whose full text is longer is not offered
+// in place at all (ProjectAsk says so).
+const MaxAskBytes = 4096
 
 // projectHash is the hash the claim of a check of n's file carries: the first 16 hex of
 // the file's SHA-256, as the library's claim has it.
@@ -44,62 +44,67 @@ func projectHash(n project.Named) string {
 // ProjectSubject is the subject the run of n claims.
 func ProjectSubject(n project.Named) string { return ProjectSpec + projectHash(n) }
 
-// ProjectText is what an ask says of the run of n: the check's name, the file it comes
-// from and the commands it runs, cleaned of control and bidirectional characters and
-// bounded. It is the project's own words, so it says so.
+// ProjectText is what an ask says of the run of n (see ProjectAsk), whatever its length.
 func ProjectText(n project.Named) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s%s: runs the check %q declared by the project's %s, in this directory as you; its commands:", ProjectSpec, projectHash(n), askClean(n.Name, 60), askClean(n.File.Path, 120))
-	var cmds [][]string
-	cmds = append(cmds, n.Check.Build...)
-	cmds = append(cmds, n.Check.Run...)
-	for i, argv := range cmds {
-		if i == askCommands {
-			fmt.Fprintf(&b, " [and %d more]", len(cmds)-i)
-			break
-		}
-		parts := make([]string, len(argv))
-		for j, a := range argv {
-			parts[j] = askQuote(a)
-		}
-		line := askClean(strings.Join(parts, " "), askCommandBytes)
-		if b.Len()+len(line)+4 > askTotalBytes {
-			fmt.Fprintf(&b, " [and %d more]", len(cmds)-i)
-			break
-		}
-		b.WriteString(" [" + line + "]")
-	}
-	if n.Check.Dir != "" {
-		fmt.Fprintf(&b, " in %s", askClean(n.Check.Dir, 80))
-	}
-	return b.String()
+	t, _ := ProjectAsk(n)
+	return t
 }
 
-// askQuote is an argument as the ask shows it: bare when it is plain, else quoted.
+// ProjectAsk is what an ask says of the run of n: the check's name, the file it comes
+// from, its directory, every environment entry and every build and run command in full.
+// Each word is quoted when it is not plain, with control, bidirectional and other format
+// characters written out (\u202e), so the argument boundaries are unambiguous and nothing
+// in it can act on a terminal. Nothing is cut: ok says the text is within MaxAskBytes, and
+// a check for which it is not must not be offered, since the grant covers more than the
+// person could read.
+func ProjectAsk(n project.Named) (text string, ok bool) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s%s: runs the check %s declared by the project's %s, in this directory as you.", ProjectSpec, projectHash(n), strconv.Quote(n.Name), strconv.Quote(n.File.Path))
+	dir := path.Join(n.Dir, n.Check.Dir)
+	fmt.Fprintf(&b, " dir: %s;", askQuote(dir))
+	if len(n.Check.Env) > 0 {
+		keys := make([]string, 0, len(n.Check.Env))
+		for k := range n.Check.Env {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		b.WriteString(" env:")
+		for _, k := range keys {
+			b.WriteString(" " + askQuote(k) + "=" + askQuote(n.Check.Env[k]))
+		}
+		b.WriteString(";")
+	} else {
+		b.WriteString(" env: none;")
+	}
+	for _, step := range []struct {
+		name string
+		cmds [][]string
+	}{{"build", n.Check.Build}, {"run", n.Check.Run}} {
+		fmt.Fprintf(&b, " %s:", step.name)
+		if len(step.cmds) == 0 {
+			b.WriteString(" none")
+		}
+		for _, argv := range step.cmds {
+			parts := make([]string, len(argv))
+			for j, a := range argv {
+				parts[j] = askQuote(a)
+			}
+			b.WriteString(" [" + strings.Join(parts, " ") + "]")
+		}
+		b.WriteString(";")
+	}
+	return b.String(), b.Len() <= MaxAskBytes
+}
+
+// askQuote is a word as the ask shows it: bare when it is plain (printable, no space, quote,
+// backslash or bracket), else in double quotes with everything else written out.
 func askQuote(a string) string {
-	if a != "" && !strings.ContainsFunc(a, func(r rune) bool { return unicode.IsSpace(r) || r == '"' || r == '\'' }) {
+	if a != "" && utf8.ValidString(a) && !strings.ContainsFunc(a, func(r rune) bool {
+		return !strconv.IsPrint(r) || r == ' ' || r == '"' || r == '\'' || r == '\\' || r == '[' || r == ']' || r == ';'
+	}) {
 		return a
 	}
-	return fmt.Sprintf("%q", a)
-}
-
-// askClean is s with every control, format and line-break character dropped, cut at max
-// bytes on a rune boundary with an ellipsis.
-func askClean(s string, max int) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
-			return -1
-		}
-		return r
-	}, strings.ToValidUTF8(s, ""))
-	if len(s) <= max {
-		return s
-	}
-	cut := max
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + "…"
+	return strconv.Quote(a)
 }
 
 // byName indexes the project's checks by the name they are offered under.
