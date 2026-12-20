@@ -1258,6 +1258,16 @@ func (p *peer) conversation(label string) agenttool.Tool {
 	return t
 }
 
+// createdPeerAskRounds is how many times one message to a created peer has
+// its questions answered, in place of tools/a2a's DefaultInputRounds. A
+// created peer is this session's own agent under this session's policy, and
+// each of its asked calls is one round the person answers: a peer that edits
+// several files, or waits on a check, passes eight, and the round refused ends
+// its turn with the work half done and a result it waited for unread. The
+// bound stays, so an answerer that is no person cannot be asked without end.
+// A configured peer, an agent elsewhere, keeps the default.
+const createdPeerAskRounds = 256
+
 // build is a tools/a2a tool over the peer's client, named name, its
 // calls in the context contextID, or in one the peer assigns when that
 // is empty. A call the peer's policy escalates (front/a2a's escalated
@@ -1273,6 +1283,9 @@ func (p *peer) build(name, contextID string) agenttool.Tool {
 	}
 	if contextID != "" {
 		opts = append(opts, a2atool.WithContextID(contextID))
+	}
+	if !p.outlives {
+		opts = append(opts, a2atool.WithInputRounds(createdPeerAskRounds))
 	}
 	// A configured peer (outlives) is a server elsewhere, whose reports
 	// are capped a call.
