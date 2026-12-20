@@ -1,4 +1,4 @@
-// Package boxpeer is dax-peer: it claims a box's peer set, workspace-mcp/peer: bring
+// Package boxpeer is dax-peer: it claims the peer set a workspace serves (a box does), workspace-mcp/peer: bring
 // and derived. A created peer with place clone works in a copy of the session's
 // place that the session cannot read; its work reaches the session's place only
 // when the model brings it, which writes it as refs under refs/remotes/derived/<handle>/

@@ -7,7 +7,7 @@
 //     set the box serves. A check runs the plan in a throwaway place derived from
 //     the session's tree, so nothing it does reaches the session's own files,
 //     and its result is definitive for the tree it names.
-//   - Over an executor or ssh, the checks are the other side's own
+//   - Over an executor (command or URL) or ssh, the checks are the other side's own
 //     (`workspace-mcp serve --checks FILE` there): the extension claims the set
 //     where it is served, and offers nothing where it is not.
 //   - In a local session with a checks file (the config's checks_file,
@@ -130,10 +130,10 @@ type Local struct {
 // Options say how the extension has the set. The zero value claims the set
 // where an executor, a box or ssh serves it.
 type Options struct {
-	// Offered says this program knows the session has a check set (a box that
-	// derives or has checks, or checks here), so the system prompt carries the
-	// paragraph about them. Where an executor or ssh may or may not serve the set
-	// the paragraph is left out.
+	// Offered no longer decides anything and is kept so programs built on dax
+	// compile: the paragraph about checks is given when the session has a tool of
+	// the check set, whoever serves it (Extension.InstructWhenBound), not on a
+	// program's guess made before the executor was dialed.
 	Offered bool
 	// Local, when set, has the extension build the set in process, in place.
 	Local *Local
@@ -151,17 +151,18 @@ func New(o Options) extension.Extension {
 		Name:     Name,
 		Set:      extension.ToolSet{ID: box.CheckSetID, Version: box.CheckSetVersion},
 		SetTools: Tools,
-		ReadOnly: []string{"check_status", "check_output"},
-		Policy:   Rules(),
-		Matchers: extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{"check": {Match: subjectMatcher}}),
+		// Said when the session has the check set: a box's, an executor's or ssh's,
+		// or the one built in process.
+		Instructions:      Instructions,
+		InstructWhenBound: true,
+		ReadOnly:          []string{"check_status", "check_output"},
+		Policy:            Rules(),
+		Matchers:          extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{"check": {Match: subjectMatcher}}),
 		// What "yes, for this session" grants for a derived run (see Rules).
 		GrantRule: grantRule,
 		Origins:   origins,
 		// The calls drawn in the terminal client, from the record alone.
 		Renderers: func(string) toolview.Renderers { return toolrender.Checks() },
-	}
-	if o.Offered || o.Local != nil {
-		x.Instructions = Instructions
 	}
 	if o.Local != nil {
 		x.Tools = func(te extension.ToolEnv) []agenttool.Tool { return o.Local.tools(te) }

@@ -173,19 +173,18 @@ func TestARunOfADerivedCheckInPlaceAsks(t *testing.T) {
 	}
 }
 
-// The paragraph about checks is short, and is in the prompt only where a check set is
-// known to be offered.
+// The paragraph about checks is short, and is in the prompt only where the session
+// has the check set.
 func TestTheInstructionsAboutChecks(t *testing.T) {
 	if n := len(strings.Fields(Instructions)); n >= 60 {
 		t.Errorf("the instructions are %d words", n)
 	}
-	for _, tc := range []struct {
-		name string
-		o    Options
-		want bool
-	}{{"nothing known", Options{}, false}, {"offered", Options{Offered: true}, true}, {"local", Options{Local: &Local{}}, true}} {
-		if got := New(tc.o).Instructions != ""; got != tc.want {
-			t.Errorf("%s: instructions %v, want %v", tc.name, got, tc.want)
+	// Whatever Options say, the paragraph is given exactly when the session has a
+	// tool of the set (the session's reading, agent.Session.systemPrompt).
+	for _, o := range []Options{{}, {Offered: true}, {Local: &Local{}}} {
+		x := New(o)
+		if x.Instructions == "" || !x.InstructWhenBound {
+			t.Errorf("options %+v: instructions %q, when bound %v", o, x.Instructions, x.InstructWhenBound)
 		}
 	}
 }
