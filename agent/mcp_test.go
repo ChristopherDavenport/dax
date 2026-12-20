@@ -196,13 +196,36 @@ func TestAnMCPServersStderrIsCleaned(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	out := got.String()
-	if !strings.Contains(out, "start [2K]0;pwnedshout") {
+	if !strings.Contains(out, "mcp noisy: start [2K]0;pwnedshout\n") {
 		t.Fatalf("stderr = %q", out)
 	}
 	for _, r := range out {
 		if r != '\n' && r != '\t' && (r < 0x20 || r == 0x7f || r == 0x202e) {
 			t.Errorf("control character %U in %q", r, out)
 		}
+	}
+}
+
+// A server started on this machine (placed on the host) has its
+// diagnostics labelled with its name too.
+func TestAHostMCPServersStderrNamesTheServer(t *testing.T) {
+	var got syncBuffer
+	defer CaptureWarnings(&got)()
+	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Setenv("DAX_TEST_MCP_NOISE", "1")
+	o := options(t, &echo.Adapter{})
+	o.MCP = []MCPServer{{Name: "hosted", Command: os.Args[0], Host: true}}
+	s, err := New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(got.String(), "shout") && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if out := got.String(); !strings.Contains(out, "mcp hosted: start [2K]0;pwnedshout\n") {
+		t.Fatalf("stderr = %q", out)
 	}
 }
 
@@ -281,7 +304,7 @@ func TestAnMCPServerRunsHereWhenTheWorkspaceCannotStartIt(t *testing.T) {
 	ctx := context.Background()
 	ws := localWorkspace(t, t.TempDir())
 	env := []string{"PATH=/bin"}
-	dial, err := mcpServer(struct{ workspace.Workspace }{ws}, "server arg", env)
+	dial, err := mcpServer(struct{ workspace.Workspace }{ws}, "srv", "server arg", env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,14 +328,14 @@ func TestAnMCPServerRunsHereWhenTheWorkspaceCannotStartIt(t *testing.T) {
 	if cmds[0] == cmds[1] || cmds[0].Command == cmds[1].Command {
 		t.Error("a restart reuses the command transport that connected")
 	}
-	if dial, err := mcpServer(ws, "server arg", env); err != nil {
+	if dial, err := mcpServer(ws, "srv", "server arg", env); err != nil {
 		t.Fatal(err)
 	} else if tr, err := dial(ctx); err != nil {
 		t.Fatal(err)
 	} else if _, ok := tr.(*mcp.CommandTransport); ok {
 		t.Errorf("a workspace.Local's transport is this machine's command transport, not one started in the workspace")
 	}
-	if _, err := mcpServer(ws, "  ", env); err == nil {
+	if _, err := mcpServer(ws, "srv", "  ", env); err == nil {
 		t.Error("an empty command should be an error")
 	}
 }

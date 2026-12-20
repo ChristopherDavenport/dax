@@ -163,9 +163,10 @@ turn ends with an error that starts `authentication failed` and carries
 the last line the command wrote to standard error. A failure is not
 retried and the command is not run again for a few seconds, so a
 helper that cannot sign in is not run over and over; send the prompt
-again once you have signed in. The REPL and `-p` show the command's
-standard error as it runs; the terminal client keeps it for the error,
-so it does not draw over the screen. To have the error say how to sign
+again once you have signed in. The command's standard error is among
+dax's warnings as it runs, each line starting `key command: `: the REPL
+and `-p` show it as it comes, and the terminal client holds it with its
+other warnings, so it does not draw over the screen. To have the error say how to sign
 in, set `api_key_login` to a URL or a command:
 
 ```json
@@ -1920,7 +1921,8 @@ command run in the served directory, at its root and with its
 environment. A session that dials the workspace, or whose hub it dials,
 is offered each one it is granted (`servers`) beside its own, as
 `mcp__<name>__<tool>`, under your rules, restarted when it ends, its
-standard error among the session's warnings: the same server, with the
+standard error among the session's warnings, each line starting `mcp
+<name>: `: the same server, with the
 same interface, as one your config names with a `command`. A name is 1
 to 32 lowercase letters, digits and inner hyphens (see
 [Names of offered servers](#names-of-offered-servers) for one that

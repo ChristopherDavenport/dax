@@ -133,10 +133,12 @@ type fetch struct {
 	err  error
 }
 
-func newKeySource(argv []string, login string, scrub []string) *keySource {
+func newKeySource(argv []string, login string, scrub []string, echo io.Writer) *keySource {
 	s := &keySource{argv: argv, login: login, ttl: KeyTTL, now: time.Now}
-	var w io.Writer = os.Stderr
-	s.echo.Store(&w)
+	if echo == nil {
+		echo = os.Stderr
+	}
+	s.echo.Store(&echo)
 	scrub = slices.Clone(scrub)
 	s.run = func(ctx context.Context, argv []string) (string, error) {
 		return runKeyCommand(ctx, argv, *s.echo.Load(), scrub)

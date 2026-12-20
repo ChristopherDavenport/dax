@@ -621,7 +621,7 @@ func (p *pin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // front that has the screen holds and shows, never raw standard error
 // under it.
 func hubLogger(setting string) *slog.Logger {
-	return slog.New(slog.NewTextHandler(render.CleanWriter(agent.Warnings()), &slog.HandlerOptions{
+	return slog.New(slog.NewTextHandler(render.CleanWriter(agent.LabelledWarnings("dax")), &slog.HandlerOptions{
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if len(groups) == 0 && a.Key == slog.TimeKey {
 				return slog.Attr{}

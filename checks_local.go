@@ -105,7 +105,7 @@ func checksFor(settings config.Settings, dir string, boxChecks int) (checkMode, 
 			var notes []string
 			projectChecks, m.ProjectText, notes = projectHere(dir, derived, l)
 			for _, n := range notes {
-				fmt.Fprintln(agent.Warnings(), view.Clean(n))
+				fmt.Fprintln(agent.LabelledWarnings("dax"), view.Clean(n))
 			}
 		}
 		if l == nil && (len(derived) > 0 || len(projectChecks) > 0) {
@@ -115,7 +115,7 @@ func checksFor(settings config.Settings, dir string, boxChecks int) (checkMode, 
 			l.Derived = derived
 			l.Project = projectChecks
 			l.OnError = func(ref string, err error) {
-				fmt.Fprintln(agent.Warnings(), view.Clean(fmt.Sprintf("check %s: %q", ref, err.Error())))
+				fmt.Fprintln(agent.LabelledWarnings("dax"), view.Clean(fmt.Sprintf("check %s: %q", ref, err.Error())))
 			}
 			m.Local, m.Claim, m.Offered = l, true, true
 		}

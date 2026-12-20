@@ -148,7 +148,7 @@ func TestMCPServersRunInTheExecutor(t *testing.T) {
 	for !strings.Contains(got.String(), "shout") && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if out := got.String(); !strings.Contains(out, "start [2K]0;pwnedshout") {
+	if out := got.String(); !strings.Contains(out, "mcp cfg: start [2K]0;pwnedshout\n") {
 		t.Errorf("stderr = %q", out)
 	} else {
 		for _, r := range out {

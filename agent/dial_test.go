@@ -890,7 +890,7 @@ exec "$0"`
 	for !strings.Contains(held.String(), "held line") && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if h := held.String(); h != "launcher: [2Kheld line\n" {
+	if h := held.String(); h != "executor: launcher: [2Kheld line\n" {
 		t.Errorf("held %q", h)
 	}
 	if b := before.String(); strings.Contains(b, "held line") {

@@ -64,7 +64,7 @@ func (o Options) startsAtFirstUse() bool {
 // first and every restart: refused unless its workspace still lists it as it
 // did when the session opened.
 func offeredDial(m MCPServer) mcpDial {
-	dial := mcpOffered(m.offeredBy, m.declared)
+	dial := mcpOffered(m.offeredBy, m.declared, m.Name)
 	return func(ctx context.Context) (mcp.Transport, error) {
 		if err := stillDeclared(ctx, m); err != nil {
 			return nil, err

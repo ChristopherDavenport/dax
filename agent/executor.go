@@ -209,7 +209,7 @@ func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Execu
 		// Its diagnostics are text from a program in the sandbox; they
 		// get the same cleaning as a tool's output, and are held with
 		// dax's warnings while a front has the screen.
-		cmd.Stderr = render.CleanWriter(warnings{})
+		cmd.Stderr = render.CleanWriter(warnings{label: "executor"})
 		return &mcp.CommandTransport{Command: cmd}, nil
 	}
 	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes})
