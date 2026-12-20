@@ -1487,7 +1487,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// answering, past the session's rules (elicit).
 	kopts = append(kopts, agentkit.WithToolElicitor(agentpolicy.ByHuman, s.elicit))
 	// Set whether or not a server is configured, since /mcp may add one.
-	kopts = append(kopts, agentkit.WithMCPStderr(os.Stderr))
+	kopts = append(kopts, agentkit.WithMCPStderr(render.CleanWriter(warnings{label: "mcp"})))
 	// Two servers whose tools would be named alike are refused: a rule
 	// for one's tools would be the other's (the --mcp flag's "cli"
 	// beside a configured "cli" among them). An offered server's name is
@@ -2784,10 +2784,10 @@ func scopeNames(scopes []remote.Scope) string {
 // runs in the executor or not at all, and a restart starts it in the
 // executor again, over the executor's connection of the moment. A
 // server placed on the host (MCPServer.Host) is mcpTransport's alone.
-func mcpServer(ws workspace.Workspace, command string, env []string) (mcpDial, error) {
+func mcpServer(ws workspace.Workspace, name, command string, env []string) (mcpDial, error) {
 	starter, ok := ws.(workspace.Starter)
 	if !ok {
-		return mcpTransport(command, env)
+		return mcpTransport(name, command, env)
 	}
 	fields, err := splitCommand(command)
 	if err != nil {
@@ -2798,17 +2798,27 @@ func mcpServer(ws workspace.Workspace, command string, env []string) (mcpDial, e
 	// cleaner of each start's own, so a character one start's output
 	// ends inside never joins the next's.
 	return func(context.Context) (mcp.Transport, error) {
-		return mcpworkspace.CommandTransport(starter, workspace.Command{Args: fields, Stream: render.CleanWriter(warnings{})}), nil
+		return mcpworkspace.CommandTransport(starter, workspace.Command{Args: fields, Stream: render.CleanWriter(mcpWarnings(name))}), nil
 	}, nil
+}
+
+// mcpWarnings is where the diagnostics of the MCP server the person knows
+// as name go: dax's warnings, each line starting "mcp <name>: ". The name
+// is cleaned, since a workspace or a config chose it.
+func mcpWarnings(name string) warnings {
+	return warnings{label: "mcp " + view.CleanLine(name)}
 }
 
 // mcpOffered is the dial of the server called name that the workspace
 // offers (workspace.ServerProvider): a box's unit, started where the box
-// runs it, its diagnostics cleaned onto dax's stderr.
-func mcpOffered(sp workspace.ServerProvider, name string) mcpDial {
+// runs it, its diagnostics cleaned onto dax's stderr, each line labelled
+// with label, the name the person knows the server by (which is not name
+// for a secret holder's one-server Offering, or when the session renamed
+// a server whose name another had).
+func mcpOffered(sp workspace.ServerProvider, name, label string) mcpDial {
 	// A cleaner of each start's own, as mcpServer's.
 	return func(context.Context) (mcp.Transport, error) {
-		return mcpworkspace.ServerTransport(sp, name, render.CleanWriter(warnings{})), nil
+		return mcpworkspace.ServerTransport(sp, name, render.CleanWriter(mcpWarnings(label))), nil
 	}
 }
 
@@ -2818,7 +2828,7 @@ func mcpOffered(sp workspace.ServerProvider, name string) mcpDial {
 // command transport would hand the server dax's environment, keys
 // included. A command transport connects once, so each dial builds a
 // new one.
-func mcpTransport(command string, env []string) (mcpDial, error) {
+func mcpTransport(name, command string, env []string) (mcpDial, error) {
 	fields, err := splitCommand(command)
 	if err != nil {
 		return nil, err
@@ -2828,7 +2838,7 @@ func mcpTransport(command string, env []string) (mcpDial, error) {
 		cmd.Env = slices.Clone(env)
 		// A server's diagnostics are text from a program the model may
 		// have chosen; they get the same cleaning as its output.
-		cmd.Stderr = render.CleanWriter(warnings{})
+		cmd.Stderr = render.CleanWriter(mcpWarnings(name))
 		return &mcp.CommandTransport{Command: cmd}, nil
 	}, nil
 }
@@ -2858,7 +2868,7 @@ func (s *Session) mcpDialOf(m MCPServer) (mcpDial, MCPServerInfo, error) {
 		dial, err := s.mcpHolding(m)
 		return placed(PlacedHost, "", dial, err)
 	case m.Host:
-		dial, err := mcpTransport(m.Command, s.env)
+		dial, err := mcpTransport(m.Name, m.Command, s.env)
 		return placed(PlacedHost, "", dial, err)
 	}
 	_, starts := s.ws.(workspace.Starter)
@@ -2869,7 +2879,7 @@ func (s *Session) mcpDialOf(m MCPServer) (mcpDial, MCPServerInfo, error) {
 	}
 	// mcpServer starts it in the workspace when the workspace can start
 	// a process, and on this machine otherwise.
-	dial, err := mcpServer(s.ws, m.Command, s.env)
+	dial, err := mcpServer(s.ws, m.Name, m.Command, s.env)
 	if !starts {
 		return placed(PlacedHost, "", dial, err)
 	}
@@ -2919,7 +2929,7 @@ func (s *Session) mcpHolding(m MCPServer) (mcpDial, error) {
 	if err != nil {
 		return nil, err
 	}
-	return mcpOffered(o, heldServer), nil
+	return mcpOffered(o, heldServer, m.Name), nil
 }
 
 // hostStarter is this machine's working directory as a workspace whose

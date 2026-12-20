@@ -113,7 +113,7 @@ func must(t *testing.T, err error) {
 
 func TestMCPServersGetAScrubbedEnvironment(t *testing.T) {
 	env := tool.ChildEnv([]string{"PATH=/bin", "OPENAI_API_KEY=sk-1", "X_TOKEN=t"}, []string{"X_TOKEN"})
-	dial, err := mcpTransport("server --flag  arg", env)
+	dial, err := mcpTransport("srv", "server --flag  arg", env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestMCPServersGetAScrubbedEnvironment(t *testing.T) {
 	if strings.Join(ct.Command.Env, " ") != "PATH=/bin X_TOKEN=t" {
 		t.Errorf("env: %v", ct.Command.Env)
 	}
-	if _, err := mcpTransport("  ", env); err == nil {
+	if _, err := mcpTransport("srv", "  ", env); err == nil {
 		t.Error("an empty command should be an error")
 	}
 }

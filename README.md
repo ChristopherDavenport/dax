@@ -1920,7 +1920,8 @@ command run in the served directory, at its root and with its
 environment. A session that dials the workspace, or whose hub it dials,
 is offered each one it is granted (`servers`) beside its own, as
 `mcp__<name>__<tool>`, under your rules, restarted when it ends, its
-standard error among the session's warnings: the same server, with the
+standard error among the session's warnings, each line starting `mcp
+<name>: `: the same server, with the
 same interface, as one your config names with a `command`. A name is 1
 to 32 lowercase letters, digits and inner hyphens (see
 [Names of offered servers](#names-of-offered-servers) for one that

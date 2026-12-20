@@ -201,7 +201,7 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 	}, boxplace.ServerSettings{
 		Name: p.name, Version: p.version, Sets: sets, MaxReadBytes: maxRead,
 		// Held with dax's warnings while a front has the screen.
-		Warn: func(line string) { fmt.Fprintln(agent.Warnings(), view.Clean(line)) },
+		Warn: func(line string) { fmt.Fprintln(agent.LabelledWarnings("box"), view.Clean(line)) },
 	})
 	if err != nil {
 		return nil, "", err

@@ -844,7 +844,7 @@ exec "$0"`
 	if strings.Contains(shown, "connection lost") {
 		t.Errorf("printed while the client had the screen: %q", shown)
 	}
-	want := "launcher: [31mconnection lost\nTo resume this session: dax --resume " + r.sess.ID() + "\n"
+	want := "executor: launcher: [31mconnection lost\nTo resume this session: dax --resume " + r.sess.ID() + "\n"
 	if got := out.String(); got != want {
 		t.Errorf("after the client: %q, want %q", got, want)
 	}
