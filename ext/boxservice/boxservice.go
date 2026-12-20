@@ -8,8 +8,11 @@
 // that live and die with it; a clone peer's place has instances of its own.
 //
 // The model names a service and never gives an image, a command or a file: what
-// runs is the person's compose file, read by the box. A restart touches only the
-// place's own throwaway service, so the rules allow it unasked. The claim of
+// runs is the person's compose file, read by the place's maker. The set's contract is
+// that a restart touches only the place's own throwaway service, which starts empty,
+// so the rules allow it unasked wherever the set is served, by the tool's name in this
+// set: a tool of the same name from another set (offered under a prefixed name) or
+// from an MCP server is not allowed by them. The claim of
 // each tool is the place it acts on (place:<id>) and its own subject
 // (service:status, service:logs:<name>, service:restart:<name>).
 package boxservice

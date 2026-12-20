@@ -5,7 +5,9 @@
 // and merges nothing, and derived lists what is held. The extension builds no tool
 // of its own.
 //
-// Both are allowed unasked. derived reads the list of handles. bring moves no trust:
+// Both are allowed unasked, wherever the set is served (the set's contract; a tool of the
+// same name from another set or an MCP server is not this set's, and these rules do not
+// allow it). derived reads the list of handles. bring moves no trust:
 // it writes refs in the session's repositories under a name that holds the handle
 // alone and changes no branch, the work it brings is the peer's own commits, run
 // under the policy that was in force when the peer made them, and merging them is
