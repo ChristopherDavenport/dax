@@ -152,12 +152,15 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 			// The compose file is the person's: read at the project's committed HEAD
 			// (clone) or from outside it, and refused inside in rw mode, by the reader.
 			// With no file the images alone are given and the project's root
-			// workspace.md names the file; the library's reader of it is not exported
-			// (box.Services.Project), so for now no services start from a config
-			// with images only.
+			// workspace.md may name the file (box.Services.Project); the library
+			// decides which wins, and the project's reader is given unless
+			// project_file is off.
 			svc = box.Services{Caps: sc.Caps()}
 			if sc.File != "" {
 				svc.Read = sc.Reader(o.Location)
+			}
+			if r.ProjectFile != boxconfig.ProjectFileOff {
+				svc.Project = sc.ProjectReader(o.Location)
 			}
 		}
 		projectFileOff = r.ProjectFile == boxconfig.ProjectFileOff

@@ -443,4 +443,18 @@ func TestProjectFileReachesTheBox(t *testing.T) {
 	if got.Services.Read != nil || len(got.Services.Caps.Images) != 1 {
 		t.Errorf("images only: %+v", got.Services)
 	}
+	if got.Services.Project == nil {
+		t.Errorf("images only, project_file on: no project reader")
+	}
+	// project_file off: no project reader.
+	img.ProjectFile = "off"
+	if got := serverOptions(fakeServerMaker{}, req, Options{Host: img}, ServerSettings{Name: "dax"}); got.Services.Project != nil {
+		t.Errorf("project_file off: project reader set")
+	}
+	// A host file: both are passed; the library decides which wins.
+	img.ProjectFile = ""
+	img.Services.File = "/etc/dax/compose.yaml"
+	if got := serverOptions(fakeServerMaker{}, req, Options{Host: img}, ServerSettings{Name: "dax"}); got.Services.Read == nil || got.Services.Project == nil {
+		t.Errorf("host file and project_file on: %+v", got.Services)
+	}
 }
