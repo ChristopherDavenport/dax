@@ -26,7 +26,7 @@ import (
 
 const projectMarker = "Marker line from the project: run unit before you say done."
 
-const projectFile = "---\nchecks:\n  unit:\n    description: the project's own tests\n    run: [[\"go\", \"test\", \"./...\"]]\n    restore: [\"**/*_test.go\"]\n  loose:\n    description: a check that protects nothing\n    run: [[\"go\", \"vet\", \"./...\"]]\n---\n" + projectMarker + "\n"
+const projectFile = "---\nservices:\n  file: compose.yaml\nchecks:\n  unit:\n    description: the project's own tests\n    run: [[\"go\", \"test\", \"./...\"]]\n    restore: [\"**/*_test.go\"]\n  loose:\n    description: a check that protects nothing\n    run: [[\"go\", \"vet\", \"./...\"]]\n---\n" + projectMarker + "\n"
 
 // projectFlow calls check_status, runs unit, then loose, waiting for each to end (a check
 // is a task whose result comes by itself), and answers. It keeps the statement it was given.
@@ -66,6 +66,12 @@ func (m *projectFlow) CreateStream(_ context.Context, req openresponses.Request,
 		return false
 	}
 	var name, args string
+	if calls == 0 {
+		// The project's workspace.md names the compose file; the host config gives only images.
+		name, args = "services", `{}`
+		return m.call(req, sink, name, args)
+	}
+	calls--
 	switch {
 	case calls == 0:
 		name, args = "check_status", `{}`
@@ -80,6 +86,10 @@ func (m *projectFlow) CreateStream(_ context.Context, req openresponses.Request,
 	default:
 		return m.answer(req, sink, "done")
 	}
+	return m.call(req, sink, name, args)
+}
+
+func (m *projectFlow) call(req openresponses.Request, sink openresponses.EventSink, name, args string) error {
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
 	call, err := em.FunctionCall("", name)
 	if err != nil {
@@ -133,9 +143,14 @@ func TestBoxProjectFileDocker(t *testing.T) {
 		}
 	}
 	// No checks and no project_file in the config: the project's own file is on by default.
+	if out, err := exec.CommandContext(ctx, "docker", "image", "inspect", "busybox:latest").CombinedOutput(); err != nil {
+		t.Skipf("busybox:latest is not on this machine (a maker never pulls): %v\n%s", err, out)
+	}
 	host, err := json.Marshal(map[string]any{
-		"runtime":  runtime,
-		"units":    map[string]any{"workspace": map[string]any{"kind": "workspace", "image": image}},
+		"runtime": runtime,
+		"units":   map[string]any{"workspace": map[string]any{"kind": "workspace", "image": image}},
+		// Images and no file: the project's workspace.md names the compose file.
+		"services": map[string]any{"images": []string{"busybox:latest"}},
 		"profiles": map[string]any{"default": map[string]any{"workspace": "workspace"}},
 	})
 	if err != nil {
@@ -147,6 +162,7 @@ func TestBoxProjectFileDocker(t *testing.T) {
 	write(t, filepath.Join(project, "calc.go"), calcOK)
 	write(t, filepath.Join(project, "calc_test.go"), calcTest)
 	write(t, filepath.Join(project, "workspace.md"), projectFile)
+	write(t, filepath.Join(project, "compose.yaml"), servicesCompose)
 	output("git", append(git, "init", "--quiet")...)
 	output("git", append(git, "add", ".")...)
 	output("git", append(git, "commit", "--quiet", "-m", "init")...)
@@ -170,6 +186,12 @@ func TestBoxProjectFileDocker(t *testing.T) {
 	for _, want := range []string{`"check":"unit"`, `"check":"loose"`, "fromworkspace.md", "restoresnothing"} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("the model was never shown %s:\n%s", want, texts)
+		}
+	}
+	// The compose file the project's workspace.md names started service web.
+	for _, want := range []string{`"name":"web"`, `"state":"ready"`} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the model was never shown %s from services:\n%s", want, texts)
 		}
 	}
 	for _, tc := range []struct{ check, definitive string }{{"unit", `"definitive":true`}, {"loose", `"definitive":false`}} {
