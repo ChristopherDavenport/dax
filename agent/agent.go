@@ -794,6 +794,9 @@ type Session struct {
 	// retiredNames are the names the extensions declare removed
 	// (extension.Extension.Retired), read through retired.
 	retiredNames map[string]bool
+	// bound are the IDs of the tool sets the session has a tool of, which an
+	// extension's InstructWhenBound is judged by (systemPrompt).
+	bound map[string]bool
 	// callerMD is the AGENTS.md part without the person's own files, as
 	// an A2A caller's requests carry it (caller.go).
 	callerMD callerMD
@@ -1152,11 +1155,18 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// The extensions' tools run in the executor; the session decides
 	// on their calls and runs them through it.
 	s.x = o.executor
+	var skip map[string]bool
 	if s.x == nil && o.Executor != nil {
 		if err := o.Executor.runs(o.Extensions); err != nil {
 			return nil, err
 		}
 		s.x = keepOpen{o.Executor.r}
+		// A claim-only extension's set at another version is not bound.
+		var notes []string
+		skip, notes = o.Executor.unbound(o.Extensions)
+		for _, n := range notes {
+			fmt.Fprintln(LabelledWarnings("dax"), n)
+		}
 	}
 	if s.x == nil {
 		x, err := inProcess(o.Extensions, ws, o.MaxReadBytes, sessionTools{files: s.files, deliver: s.deliver, inMotion: s.track})
@@ -1169,12 +1179,13 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if o.Executor != nil {
 		hide = o.Executor.hide
 	}
-	a, err := buildFrom(ctx, o.Extensions, te, s.x, o.Executor != nil, hide)
+	a, err := buildFrom(ctx, o.Extensions, te, s.x, o.Executor != nil, hide, skip)
 	if err != nil {
 		return nil, err
 	}
 	s.retiredNames = a.retired
 	s.set = a.set
+	s.bound = a.bound
 	s.grantRules = a.grantRules
 	s.personOnly = a.personOnly
 

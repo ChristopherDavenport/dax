@@ -1114,7 +1114,7 @@ servers](#trusting-offered-servers)).
 | `ls` | one directory, sorted, directories with `/`, files with their size |
 | `bash` | a command in the working directory with a timeout; runs one at a time, its output reported as progress while it runs. A command that exits while a job it started still holds its output ends the call with the command's own exit status and a note that the job runs on; a workspace with no bash says so as the call's output, on this machine and over a served workspace alike |
 | `language_server`, `definition`, `references`, `hover`, `symbols`, `rename`, `diagnostics` | language servers as tools, off unless `language_servers` or `--language-servers` turns them on; see [Language servers](#language-servers) |
-| `check`, `check_status`, `check_output` | a box's named checks, from the box host config; see [Checks](#checks). Allowed unasked |
+| `check`, `check_status`, `check_output` | named checks, where the workspace serves them (a box's, from the box host config; an executor's or an ssh remote's `serve --checks`), or your own file's in a local session; see [Checks](#checks). Allowed unasked |
 | `fetch` | a box place's fetch of an ecosystem's dependencies through the place maker (the box's own tool); asked of you each time unless you allow it |
 | `read_output` | the whole of a result that was cut to `bash_max_output` or `mcp_max_output`, by the output id (`out_…`) it names: numbered lines from an offset, or the lines matching a pattern. It reads only an output this session kept, never a blob by its hash or another session's, where the session runs |
 | `background` | a long-lived command (a dev server, a watcher) started in the background (`start`), listed (`list`), its new output read (`output`, the last 16 KiB of what came since the last read) and stopped (`stop`); at most 8 running, each ended with the session. A start is decided as `bash`'s call of its line (the same rules, the same stamp), so `git status` starts unasked and `npm run dev` asks; `list`, `output` and `stop` of the session's own processes run. In a workspace that cannot start a process, run the command with `bash` |
@@ -1155,10 +1155,10 @@ Where the tools run decides who starts the servers and what turns them on:
 - **Over ssh** (`--workspace ssh://`), `language_servers` and
   `language_servers_max` go to the remote's `serve`, which runs the servers
   there, where the files are. A remote program too old to serve language tools
-  is an error of the connection, in so many words.
-- **Over an executor** (`--executor`), the executor must serve the set:
-  `dax workspace-mcp serve --language-servers=go` does. A session that turns the
-  tools on against one that does not is refused at the start.
+  gives a session without them, and one line at the start says so.
+- **Over an executor** (`--executor`, or its URL), the executor must serve the
+  set: `dax workspace-mcp serve --language-servers=go` does. A session that turns
+  the tools on against one that does not starts without them, and one line says so.
 - **In a box** (`--box`), the box host config decides, not your own
   `language_servers`: it has `language_servers` and `language_servers_max` at the
   top and in a profile (the profile's list replaces the host's, `[]` turns them

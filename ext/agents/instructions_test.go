@@ -2,15 +2,19 @@ package agents_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/ChristopherDavenport/agentsmd"
 	"github.com/ChristopherDavenport/openresponses"
+	"github.com/ChristopherDavenport/workspace-mcp/check"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/ext/boxcheck"
+	"github.com/ChristopherDavenport/dax/extension"
 )
 
 // ownLine is the line every peer's own prompt keeps, whoever
@@ -107,5 +111,48 @@ func TestTheMainAgentsGuidesStayOutOfAPeersPrompt(t *testing.T) {
 		if strings.Contains(got, not) {
 			t.Errorf("the peer's prompt carries %q", not)
 		}
+	}
+}
+
+// A created peer's default prompt is built from the main session's, so it holds the
+// check paragraph exactly when the main session bound the check set (here, built in
+// process); with no check extension it holds none.
+func TestAPeersPromptFollowsTheMainSessionsBoundChecks(t *testing.T) {
+	var checks map[string]check.Check
+	if err := json.Unmarshal([]byte(`{"t":{"plan":{"run":[{"argv":["true"]}]}}}`), &checks); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		ext  []extension.Extension
+		want bool
+	}{
+		{"checks bound", []extension.Extension{boxcheck.New(boxcheck.Options{Local: &boxcheck.Local{Checks: checks}})}, true},
+		{"no check set", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := &briefed{parent: scripted{calls: peerCalls("worker", "look around", nil)}}
+			o := withPeers(t, model, &agents.Options{})
+			o.Extensions = append(o.Extensions, tc.ext...)
+			s, err := agent.New(context.Background(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if _, err := prompt(context.Background(), s, "go", nil); err != nil {
+				t.Fatal(err)
+			}
+			model.mu.Lock()
+			defer model.mu.Unlock()
+			if len(model.childReqs) == 0 {
+				t.Fatal("the peer was never asked")
+			}
+			if got := strings.Contains(model.childReqs[0].Instructions, boxcheck.Instructions); got != tc.want {
+				t.Errorf("the peer's prompt has the check paragraph: %v, want %v", got, tc.want)
+			}
+			if got := strings.Contains(s.Agent().Config().Instructions, boxcheck.Instructions); got != tc.want {
+				t.Errorf("the main prompt has the check paragraph: %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

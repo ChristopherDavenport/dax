@@ -231,28 +231,27 @@ func TestChecksFilesDoNotCrossToWhereTheToolsRun(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		s     config.Settings
-		boxes int
-		claim bool
+		local bool
 		note  string
 	}{
-		{"local", config.Settings{ChecksFile: file}, 0, true, ""},
-		{"no file", config.Settings{}, 0, false, ""},
-		{"an executor", config.Settings{ChecksFile: file, ExecutorURL: "http://x"}, 0, true, "that side's own"},
-		{"an executor and no file", config.Settings{ExecutorURL: "http://x"}, 0, true, ""},
-		{"ssh", config.Settings{ChecksFile: file, Workspace: &config.WorkspaceSettings{SSH: &connect.SSHTarget{Host: "box", Path: "/x"}}}, 0, true, "that side's own"},
-		{"a box with checks", config.Settings{ChecksFile: file, Box: &config.BoxSettings{}}, 1, true, "box host config's checks apply"},
-		{"a box with none", config.Settings{Box: &config.BoxSettings{}}, 0, false, ""},
+		{"local", config.Settings{ChecksFile: file}, true, ""},
+		{"no file", config.Settings{}, false, ""},
+		{"an executor", config.Settings{ChecksFile: file, ExecutorURL: "http://x"}, false, "that side's own"},
+		{"an executor and no file", config.Settings{ExecutorURL: "http://x"}, false, ""},
+		{"ssh", config.Settings{ChecksFile: file, Workspace: &config.WorkspaceSettings{SSH: &connect.SSHTarget{Host: "box", Path: "/x"}}}, false, "that side's own"},
+		{"a box", config.Settings{ChecksFile: file, Box: &config.BoxSettings{}}, false, "box host config's checks apply"},
+		{"a box and no file", config.Settings{Box: &config.BoxSettings{}}, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, err := checksFor(tc.s, t.TempDir(), tc.boxes)
+			m, err := checksFor(tc.s, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if m.Claim != tc.claim || (tc.note == "") != (m.Note == "") || !strings.Contains(m.Note, tc.note) {
-				t.Errorf("claim %v note %q, want %v %q", m.Claim, m.Note, tc.claim, tc.note)
+			if (tc.note == "") != (m.Note == "") || !strings.Contains(m.Note, tc.note) {
+				t.Errorf("note %q, want %q", m.Note, tc.note)
 			}
-			if (m.Local != nil) != (tc.name == "local") {
-				t.Errorf("local checks %v", m.Local != nil)
+			if (m.Local != nil) != tc.local {
+				t.Errorf("local checks %v, want %v", m.Local != nil, tc.local)
 			}
 		})
 	}

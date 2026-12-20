@@ -201,23 +201,14 @@ type choice struct {
 	LanguageServers []string
 	// LanguageServersMax is the most that run at once; 0 is the library's.
 	LanguageServersMax int
-	// LanguageServed says whoever runs the tools serves the language set (a
-	// box's place): dax-language builds none in process and offers nothing where
-	// the place cannot serve it.
-	LanguageServed bool
-	// CheckSet builds dax-check, which owns the names check, check_status and
-	// check_output: with Checks the set is built in process, in place; without,
-	// it is claimed where a box or an executor serves it.
-	CheckSet bool
-	// CheckOffered says a check set is known to be offered: the instructions
-	// about checks are in the prompt.
-	CheckOffered bool
-	// BoxPeers builds dax-peer, which claims the box's bring and derived.
-	BoxPeers bool
-	// BoxServices builds dax-service, which claims the box's services set: the box
-	// host config has services.
-	BoxServices bool
-	Checks      *boxcheck.Local
+	// ExecutorSession says the tools run in an executor's workspace (a box, an
+	// executor command or URL, or a directory over ssh), not in process: dax-language
+	// builds no tool of its own and claims the set where it is offered, and dax-check,
+	// dax-peer and dax-service are claimed where it serves them. What the workspace
+	// serves is read when the session binds its tools, not guessed here.
+	ExecutorSession bool
+	// Checks, when set, has dax-check build the check set in process, in place.
+	Checks *boxcheck.Local
 }
 
 // selected are dax's extensions as c chooses them, less those the
@@ -236,17 +227,17 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	}
 	clones := boxpeer.NewRegistry()
 	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents, Clones: clones}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
-	if c.BoxPeers {
+	if c.ExecutorSession {
 		defaults = append(defaults, boxpeer.New(clones))
 	}
-	if c.CheckSet || c.Checks != nil {
-		defaults = append(defaults, boxcheck.New(boxcheck.Options{Local: c.Checks, Offered: c.CheckOffered}))
+	if c.ExecutorSession || c.Checks != nil {
+		defaults = append(defaults, boxcheck.New(boxcheck.Options{Local: c.Checks}))
 	}
-	if c.BoxServices {
-		defaults = append(defaults, boxservice.New(boxservice.Options{Offered: true}))
+	if c.ExecutorSession {
+		defaults = append(defaults, boxservice.New(boxservice.Options{}))
 	}
 	if len(c.LanguageServers) > 0 {
-		defaults = append(defaults, language.New(language.Options{Servers: c.LanguageServers, MaxRunning: c.LanguageServersMax, Served: c.LanguageServed}))
+		defaults = append(defaults, language.New(language.Options{Servers: c.LanguageServers, MaxRunning: c.LanguageServersMax, Served: c.ExecutorSession}))
 	}
 	if len(c.Hooks.PreToolUse) > 0 || len(c.Hooks.PostToolUse) > 0 {
 		defaults = append(defaults, hooks.New(c.Hooks))

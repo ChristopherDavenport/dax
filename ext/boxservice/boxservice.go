@@ -1,14 +1,18 @@
 // Package boxservice is dax-service: it owns the service set, workspace-mcp/service
 // (services, service_logs and service_restart), so the tools arrive under their own
-// names and under the extension's rules. It builds no tool of its own: a box that
-// has services in its host config (the compose file the person wrote) serves the
-// set, and the extension claims it. Services are containers beside the place (a
+// names and under the extension's rules. It builds no tool of its own: a workspace
+// that serves the set (a box with services in its host config, the compose file the
+// person wrote, or an executor or ssh remote that serves it) is claimed, and a
+// session whose workspace does not serve it has none of its tools or text. Services are containers beside the place (a
 // database, a queue) on a network with no route out, reached by name from the place,
 // that live and die with it; a clone peer's place has instances of its own.
 //
 // The model names a service and never gives an image, a command or a file: what
-// runs is the person's compose file, read by the box. A restart touches only the
-// place's own throwaway service, so the rules allow it unasked in a box. The claim of
+// runs is the person's compose file, read by the place's maker. The set's contract is
+// that a restart touches only the place's own throwaway service, which starts empty,
+// so the rules allow it unasked wherever the set is served, by the tool's name in this
+// set: a tool of the same name from another set (offered under a prefixed name) or
+// from an MCP server is not allowed by them. The claim of
 // each tool is the place it acts on (place:<id>) and its own subject
 // (service:status, service:logs:<name>, service:restart:<name>).
 package boxservice
@@ -62,8 +66,10 @@ const Instructions = "This place has services (a database, say) reachable by nam
 
 // Options say how the extension has the set.
 type Options struct {
-	// Offered says this program knows the session has services, so the system prompt
-	// carries the paragraph about them.
+	// Offered no longer decides anything and is kept so programs built on dax
+	// compile: the paragraph about services is given when the session has a tool of
+	// the service set (Extension.InstructWhenBound), not on a guess made before the
+	// workspace was dialed.
 	Offered bool
 }
 
@@ -85,8 +91,6 @@ func New(o Options) extension.Extension {
 		// The calls drawn in the terminal client, from the record alone.
 		Renderers: func(string) toolview.Renderers { return toolrender.Services() },
 	}
-	if o.Offered {
-		x.Instructions = Instructions
-	}
+	x.Instructions, x.InstructWhenBound = Instructions, true
 	return x
 }

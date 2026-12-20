@@ -199,9 +199,31 @@ func TestABoxsLanguageServersAreTheBoxHostConfigs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := config.Settings{LanguageServers: tc.session, Box: &config.BoxSettings{}}
-			got, _, _, note, err := boxLanguage(s, tc.hc)
+			got, _, note, err := boxLanguage(s, tc.hc)
 			if err != nil || !slices.Equal(got, tc.want) || !strings.Contains(note, tc.note) || (tc.note == "") != (note == "") {
 				t.Errorf("boxLanguage = %v, %q, %v; want %v, %q", got, note, err, tc.want, tc.note)
+			}
+		})
+	}
+}
+
+// One line is said when language servers were asked for and the workspace does not
+// serve the set, and none otherwise; the box's wording is its own.
+func TestTheLanguageNoteIsOneLineWhenAskedForAndNotServed(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		asked, serves, inBox bool
+		want                 string
+	}{
+		{"not asked", false, false, false, ""},
+		{"served", true, true, false, ""},
+		{"an executor that does not serve", true, false, false, "this workspace does not serve them"},
+		{"a box that lists none", true, false, true, "the box lists no language set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := languageNote(tc.asked, tc.serves, tc.inBox)
+			if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) || strings.Contains(got, "\n") || (got != "" && !strings.HasSuffix(got, "the session goes on without them")) {
+				t.Errorf("note %q, want one containing %q", got, tc.want)
 			}
 		})
 	}

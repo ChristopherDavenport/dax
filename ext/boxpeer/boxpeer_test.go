@@ -141,3 +141,27 @@ func TestTheShippedRulesAllowBringAndDerived(t *testing.T) {
 	// bring writes refs under a name that holds the handle alone and merges nothing; a
 	// compound command that happens to name it is bash's to decide.
 }
+
+// The rules name the set's own tools by their names: a tool of the same name from an MCP
+// server (mcp__x__bring) is not allowed by them, and asks.
+func TestAnMCPToolOfTheSameNameIsNotAllowed(t *testing.T) {
+	x := New(nil)
+	p, err := policy.Build(policy.Settings{Builtin: true, Fallback: "ask", Shipped: []policy.Shipped{{Name: x.Name, Rules: x.Policy, Owns: Tools}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl := claiming("mcp__x__bring", "place:abc")
+	ms, err := factspolicy.Matchers([]agenttool.Tool{tl}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := agentpolicy.Build(p, ms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := &openresponses.FunctionCall{Name: tl.Name(), Arguments: `{}`, CallID: "c"}
+	v, err := eng.Would(context.Background(), agentturn.ToolCallInfo{Call: call, Args: json.RawMessage(`{}`), Batch: []*openresponses.FunctionCall{call}})
+	if err != nil || v.Action != agentturn.Defer {
+		t.Errorf("verdict %v, %v: want it to ask", v.Action, err)
+	}
+}

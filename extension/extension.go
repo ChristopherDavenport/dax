@@ -290,6 +290,17 @@ type Extension struct {
 	// extension's to build (Env.SystemPrompt).
 	Instructions string
 
+	// InstructWhenBound has the session give Instructions only when it has at
+	// least one tool of the extension's Set, whether built in process or served by
+	// the executor. An extension that claims a set where a workspace may or may not
+	// offer it (and a set at another version than the executor's is not bound) sets
+	// it, so the model is never told of tools it was not given. It is read at each
+	// system prompt, after the session has bound its tools. It is judged by the main
+	// session's bound sets: a sub-agent's or a created peer's prompt (Env.SystemPrompt)
+	// follows the main session's, even a peer whose calls are routed to a place of
+	// its own.
+	InstructWhenBound bool
+
 	// Kit returns agentkit options for what the fields above do not
 	// cover: skills, memory, child agents, guards, hooks. It runs after
 	// every extension's tools are built. The session owns the kit's

@@ -30,7 +30,7 @@ func TestAProjectFileIsReadOnlyInThisMachinesDirectory(t *testing.T) {
 			dir := t.TempDir()
 			write(t, filepath.Join(dir, "workspace.md"), "---\nchecks:\n  hello:\n    run: [\"true\"]\n---\nProject body.\n")
 			tc.s.ProjectFile = true
-			m, err := checksFor(tc.s, dir, 0)
+			m, err := checksFor(tc.s, dir)
 			if err != nil {
 				t.Fatal(err)
 			}
