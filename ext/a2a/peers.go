@@ -158,12 +158,12 @@ type Definition struct {
 	// own and works in it too, which only that peer's run can give it.
 	Place  string `json:"place,omitempty"`
 	Cloned bool   `json:"cloned,omitempty"`
-	// PlaceHandle and PlaceSecret are the open place's, put on the record only where
-	// the session's store is private to the user and the place persists, so that a
-	// resumed session finds a resting place again. The secret is on no other record
-	// and in nothing the model reads.
+	// PlaceHandle is the open place's, put on the record only where the session's
+	// store is private to the user and the place persists, so that a resumed session
+	// finds a resting place again and has the box reissue its credential. No
+	// credential is ever on the record: an older record's place_secret member is
+	// not read and is not written again.
 	PlaceHandle string `json:"place_handle,omitempty"`
-	PlaceSecret string `json:"place_secret,omitempty"`
 	// Closed says the peer was closed (peer_close): the last entry of a name on the
 	// path being a closed one, a resumed session has no such peer, and the name is free.
 	Closed bool `json:"closed,omitempty"`
@@ -728,9 +728,9 @@ func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition
 	}
 	if d.Place == PlaceClone {
 		p.clone = newClone(p, cell)
-		// A place left resting on a record that kept its secret is opened again.
-		if d.PlaceSecret != "" {
-			p.clone.secret, p.clone.again = d.PlaceSecret, d.PlaceHandle
+		// A place left resting on a record that names it is opened again.
+		if d.PlaceHandle != "" {
+			p.clone.again = d.PlaceHandle
 		} else {
 			p.clone.unkept = true
 		}
@@ -1060,10 +1060,6 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	// A peer with a place of its own has it open for the message, and is told where it is.
 	if p.clone != nil {
 		preamble, err := c.openClone(ctx, p)
-		var gone *reopenError
-		if errors.As(err, &gone) {
-			c.loseClone(ctx, p, err)
-		}
 		if err != nil {
 			return agenttool.Result{}, err
 		}

@@ -3,6 +3,8 @@ package dax
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -134,22 +136,60 @@ func (d *duo) CreateStream(ctx context.Context, req openresponses.Request, sink 
 	return d.parent.CreateStream(ctx, req, sink)
 }
 
-// recordingPlaces is PeerPlaces that keeps the secrets it was given, for a test to look
-// for in what the model is shown.
-type recordingPlaces struct {
-	agent.PeerPlaces
-	mu      sync.Mutex
-	secrets []string
+// seqRand is an injected source of randomness: 32 bytes of a counter and a seed, so a
+// test knows each token that is made.
+type seqRand struct {
+	mu     sync.Mutex
+	seed   byte
+	n      byte
+	chunks [][]byte
 }
 
-func (r *recordingPlaces) Derive(ctx context.Context) (agent.PeerPlace, error) {
-	p, err := r.PeerPlaces.Derive(ctx)
-	if err == nil {
-		r.mu.Lock()
-		r.secrets = append(r.secrets, p.Secret())
-		r.mu.Unlock()
+// tokens are the tokens made from what the source gave, in order.
+func (r *seqRand) tokens() []boxplace.Token {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []boxplace.Token
+	for _, c := range r.chunks {
+		tok, _ := boxplace.MintToken(bytes.NewReader(c))
+		out = append(out, tok)
 	}
-	return p, err
+	return out
+}
+
+func (r *seqRand) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.n++
+	for i := range p {
+		p[i] = r.seed ^ r.n ^ byte(i*7)
+	}
+	r.chunks = append(r.chunks, bytes.Clone(p))
+	return len(p), nil
+}
+
+// recordingPlaces is PeerPlaces over the rig's box, with the source of randomness its
+// tokens came from, so a test knows every token the harness made and can look for them
+// (and their hashes) in what the model is shown and in everything kept.
+type recordingPlaces struct {
+	agent.PeerPlaces
+	rnd *seqRand
+}
+
+// forms are what a token is looked for as: itself, its verifier, and the other
+// encodings of the verifier's bytes.
+func forms(t boxplace.Token) []string {
+	sum := sha256.Sum256([]byte(t.Reveal()))
+	return []string{t.Reveal(), t.Verifier(), base64.StdEncoding.EncodeToString(sum[:]), base64.RawURLEncoding.EncodeToString(sum[:]), base64.RawStdEncoding.EncodeToString(sum[:]), base64.URLEncoding.EncodeToString(sum[:])}
+}
+
+// allForms are the forms of every token the rig's places made.
+func (r *recordingPlaces) allForms() []string {
+	var out []string
+	for _, t := range r.rnd.tokens() {
+		out = append(out, forms(t)...)
+	}
+	return out
 }
 
 // peerRig is a session in a box over the fake maker, with peers' places.
@@ -180,7 +220,7 @@ func newPeerRigEco(t *testing.T, model openresponses.Streamer, eco bool) *peerRi
 	if _, err := srv.Connect(ctx, st); err != nil {
 		t.Fatal(err)
 	}
-	xo := agent.ExecutorOptions{Name: "dax", Version: "test", Hide: []string{wsbox.PlaceSetID}, TrustPlace: true}
+	xo := agent.ExecutorOptions{Name: "dax", Version: "test", Hide: boxHiddenSets, Sets: boxAskedSets, TrustPlace: true}
 	ex, err := agent.ConnectExecutor(ctx, ct, xo)
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +235,8 @@ func newPeerRigEco(t *testing.T, model openresponses.Streamer, eco bool) *peerRi
 	if !ex.Serves(wsbox.PeerSetID) {
 		t.Fatal("the box does not serve the peer set")
 	}
-	places := &recordingPlaces{PeerPlaces: &boxPeers{srv: srv, parent: lc, xo: xo}}
+	rnd := &seqRand{seed: 0x5a}
+	places := &recordingPlaces{PeerPlaces: &boxPeers{srv: srv, parent: lc, xo: xo, rand: rnd}, rnd: rnd}
 	reg := boxpeer.NewRegistry()
 	base := t.TempDir()
 	sub := agents.Options{Model: "echo"}
@@ -314,11 +355,9 @@ func TestAClonePeerWorksInItsOwnPlaceAndIsBroughtIdle(t *testing.T) {
 	// Nothing the model reads names a secret or a place.
 	id := s.ID()
 	data := projectedOf(t, rig.opts, s)
-	rig.places.mu.Lock()
-	secrets := append([]string(nil), rig.places.secrets...)
-	rig.places.mu.Unlock()
-	if len(secrets) != 2 {
-		t.Fatalf("%d secrets were derived, want 2", len(secrets))
+	secrets := rig.places.allForms()
+	if len(secrets) != 2*len(forms(boxplace.Token{})) {
+		t.Fatalf("%d token forms were derived, want 2 tokens", len(secrets))
 	}
 	var children []string
 	for _, pid := range placeIDs(rig.m) {

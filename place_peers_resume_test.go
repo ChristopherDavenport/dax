@@ -2,7 +2,7 @@ package dax
 
 // A created peer in a place of its own across a resume: the session that made it ends
 // without bringing its work, the box keeps the place resting, and a session resumed
-// from the record finds the peer and opens its place again from the recorded secret.
+// from the record finds the peer and has its place reissued and opens it again from the recorded handle.
 
 import (
 	"context"
@@ -17,7 +17,7 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 )
 
-// keepPlaces says the rig's places may be kept: the redeem secret goes on the record.
+// keepPlaces says the rig's places may be kept: the place's handle goes on the record.
 func (r *peerRig) keepPlaces(keep bool) { r.places.PeerPlaces.(*boxPeers).keep = keep }
 
 // resume runs prompt in a session resumed from the record of id, and closes it at the
@@ -116,8 +116,8 @@ func TestAClonePeerResumesInItsPlace(t *testing.T) {
 	}
 }
 
-// A place that is gone is said so, in the peer's words, the peer is listed as not
-// available, and creating a peer of the same name gets a fresh place.
+// A place that is gone cannot be reissued: the peer is given a fresh copy, and the peer
+// and the main agent are told it is gone.
 func TestAClonePeerWhoseKeptPlaceIsGone(t *testing.T) {
 	rig := newPeerRig(t, firstModel())
 	rig.keepPlaces(true)
@@ -131,28 +131,20 @@ func TestAClonePeerWhoseKeptPlaceIsGone(t *testing.T) {
 	rig.opts.Streamer = &duo{peer: peer, parent: &scriptedCalls{calls: [][2]string{
 		{"peer_send", `{"peer":"worker","input":"read it back"}`},
 		{"peers", `{}`},
-		{"peer_create", `{"name":"worker","description":"works","place":"clone"}`},
-		{"peer_send", `{"peer":"worker","input":"start over"}`},
 	}}}
 	_, outs := rig.resume(t, id, "go on")
-	if len(outs) != 4 {
-		t.Fatalf("%d outputs, want 4: %q", len(outs), outs)
+	if len(outs) != 2 {
+		t.Fatalf("%d outputs, want 2: %q", len(outs), outs)
 	}
-	if !strings.Contains(outs[0], "place from the earlier session is gone") {
+	if !strings.Contains(outs[0], "its earlier work is gone: p1 no longer exists") || !strings.Contains(outs[0], "place p2 (working)") {
 		t.Errorf("the send: %q", outs[0])
 	}
-	if !strings.Contains(outs[1], "not available") {
-		t.Errorf("peers: %q", outs[1])
-	}
-	if !strings.Contains(outs[2], "Created the peer worker") {
-		t.Errorf("the second create: %q", outs[2])
-	}
-	if !strings.Contains(outs[3], "place p2 (working)") {
-		t.Errorf("the fresh peer's place: %q", outs[3])
+	if strings.Contains(outs[1], "not available") {
+		t.Errorf("peers lists the peer as lost: %q", outs[1])
 	}
 	texts := peer.sent()
-	if len(texts) == 0 || !strings.Contains(texts[0], "a copy of the main agent's files") {
-		t.Errorf("the fresh peer was told %q", texts)
+	if len(texts) == 0 || !strings.Contains(texts[0], "Your earlier work is gone: p1 no longer exists, so nothing can be brought") {
+		t.Errorf("the peer was told %q", texts)
 	}
 }
 

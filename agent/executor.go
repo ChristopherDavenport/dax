@@ -36,7 +36,7 @@ func ConnectExecutor(ctx context.Context, t mcp.Transport, o ExecutorOptions) (*
 	if err := checkHide(o.Hide); err != nil {
 		return nil, err
 	}
-	ex, err := connectExecutor(ctx, dialOnce(t), connect.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes})
+	ex, err := connectExecutor(ctx, dialOnce(t), connect.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes, Sets: o.Sets})
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +158,12 @@ type ExecutorOptions struct {
 	// reaches them. A set an extension claims is refused by New; an
 	// empty ID is refused here.
 	Hide []string
+	// Sets are the IDs of the harness sets the session asks the executor for
+	// (workspace-mcp's handshake.Asked.Sets): a set marked for the harness is
+	// served only to a session that names it. Only ConnectExecutor, the box
+	// server this program runs, honours it; a set asked for belongs in Hide, so
+	// that no model is shown it.
+	Sets []string
 	// TrustPlace says the executor's served place statement is the
 	// session's place whole, its made members included, where otherwise
 	// the session keeps only its toolchains and ecosystems. It is for an

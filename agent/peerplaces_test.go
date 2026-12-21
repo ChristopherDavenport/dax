@@ -24,7 +24,6 @@ type fakePeerPlace struct {
 }
 
 func (p *fakePeerPlace) Handle() string               { return p.handle }
-func (p *fakePeerPlace) Secret() string               { return "" }
 func (p *fakePeerPlace) Executor() connect.Executor   { return p.x }
 func (p *fakePeerPlace) Return(context.Context) error { return nil }
 func (p *fakePeerPlace) Drop(context.Context) error   { return nil }

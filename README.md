@@ -762,11 +762,20 @@ until it is sent a message, and lasts for the session.
   it; a run with `-p` cannot ask and drops them, printing the list to standard
   error. Answer no and the place is kept, with the peers' work on the box's
   one-hour timer: after an hour the place and that work are dropped. A
-  redeem secret (what opens a peer's copy, which the model never sees) is kept
-  in memory; on the record only when the session store is private to you (dax's
-  always is) and the box's place is persistent (`box.lifetime`), so that a
-  resumed session can find a copy a closed session left resting, and otherwise
-  not at all: a resumed session then finds the peer's copy gone and says so.
+  token (what opens a peer's copy) is made by dax, held in memory and given to
+  the box only as a hash; no tool result, session record, export or log line
+  holds it, and the model never sees it. On the record goes only the copy's
+  handle (`p1`), and only when the session store is private to you (dax's
+  always is) and the box's place is persistent (`box.lifetime`): a resumed
+  session then asks the box to give a copy a closed session left resting a new
+  token and opens it, so the peer finds its work again. If the copy is held, in use in another session,
+  brought or gone, the peer gets a fresh copy and is told which (and, for a held one, the
+  handle its work can be brought from). A copy that is only resting but could
+  not be opened this time is kept: send the message again. Without a kept
+  place a resumed session says the earlier copy was not kept. A session
+  record written before this still carries the old `place_secret` of its
+  peers; it no longer opens anything, and `dax sessions export` copies it
+  until a scrub rewrites old entries.
 - `model`: an entry's name, or a model id as your provider spells it,
   or left out for the sub-agent default. A model you did not configure
   **asks you first**, as the call `peer_model` with the id, since it can

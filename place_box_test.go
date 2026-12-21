@@ -125,7 +125,7 @@ func TestThePlacesOfferingIsDaxWorkspaceMCPServe(t *testing.T) {
 			if _, err := box.Connect(ctx, st); err != nil {
 				t.Fatal(err)
 			}
-			ex, err := agent.ConnectExecutor(ctx, ct, agent.ExecutorOptions{Name: "dax", Version: "test", Hide: []string{wsbox.PlaceSetID}, TrustPlace: true, MaxReadBytes: maxRead})
+			ex, err := agent.ConnectExecutor(ctx, ct, agent.ExecutorOptions{Name: "dax", Version: "test", Hide: boxHiddenSets, Sets: boxAskedSets, TrustPlace: true, MaxReadBytes: maxRead})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -198,7 +198,7 @@ func TestTheSessionGoesByThePlacesIdentity(t *testing.T) {
 	if _, err := box.Connect(ctx, st); err != nil {
 		t.Fatal(err)
 	}
-	ex, err := agent.ConnectExecutor(ctx, ct, agent.ExecutorOptions{Name: "dax", Version: "test", Hide: []string{wsbox.PlaceSetID}, TrustPlace: true})
+	ex, err := agent.ConnectExecutor(ctx, ct, agent.ExecutorOptions{Name: "dax", Version: "test", Hide: boxHiddenSets, Sets: boxAskedSets, TrustPlace: true})
 	if err != nil {
 		t.Fatal(err)
 	}

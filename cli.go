@@ -589,7 +589,10 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		} else if boxT != nil {
 			// The box server's lifecycle tools are the harness's, not the
 			// model's, and its place statement is the session's whole.
-			xo.Hide, xo.TrustPlace = []string{wsbox.PlaceSetID}, true
+			// The harness sets it asks for (derive and reissue, the sweep) are the
+			// harness's alone: asked for here, and hidden from every model.
+			xo.Hide, xo.TrustPlace = boxHiddenSets, true
+			xo.Sets = boxAskedSets
 			// A unit that does not start says why.
 			xo.ServerFailure = boxSrv.StartFailure
 			ex, err = agent.ConnectExecutor(ctx, boxT, xo)
@@ -634,10 +637,10 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// persistent place keeps its own mode, whatever box.mode says.
 			ex.SetPlaceMode(boxSrv.PlaceMode(made.ID))
 			// A server that keeps peers' places gives the session's peers one
-			// each (place clone). The redeem secret goes on the record only where
+			// each (place clone). The place's handle (never a credential) goes on the record only where
 			// the store is private (dax's always is) and the place persists, so a
-			// resumed session can find a resting place again.
-			if ex.Serves(wsbox.PeerSetID) {
+			// resumed session can find a resting place again and have it reissued.
+			if ex.Serves(wsbox.PeerSetID) && ex.Serves(wsbox.PeerPlaceSetID) {
 				peerPlaces = &boxPeers{srv: boxSrv, parent: lc, xo: xo, keep: s.sessions != "" && settings.Box.Lifetime == config.BoxLifetimePersistent}
 			}
 			pe := &placeEnd{}

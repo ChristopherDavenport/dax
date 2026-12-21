@@ -42,9 +42,16 @@ type cloneState struct {
 	prev string
 	// held says the last place was handed over.
 	held bool
-	// secret and again are a place left resting on a record the session was resumed from:
-	// the next opening reopens it.
-	secret, again string
+	// again is the handle of a place left resting on a record the session was resumed
+	// from: the next opening has it reissued and opens it again.
+	again string
+	// restFails counts the consecutive times the place on the record was refused while
+	// resting; in memory, and reset when a place opens. At maxRestFails the peer is
+	// given a fresh place, so a place that never opens does not strand it.
+	restFails int
+	// lost is a place from the earlier session that could not be opened again and is
+	// not kept for a retry: the fresh place's first message says what became of it.
+	lost *lostPlace
 	// unkept says the peer is on a record that holds no place for it: the session's
 	// store was not private or its places do not persist, so its earlier place is not
 	// to be found.
@@ -53,15 +60,43 @@ type cloneState struct {
 	note string
 }
 
-// reopenError is the failure to open again a place a record holds: the place is gone,
-// and so is the peer's work in it.
-type reopenError struct {
-	msg string
-	err error
-}
+// maxRestFails is how many consecutive refusals of a resting place fail a message; the
+// next one gives the peer a fresh place.
+const maxRestFails = 3
 
-func (e *reopenError) Error() string { return e.msg + ": " + e.err.Error() }
-func (e *reopenError) Unwrap() error { return e.err }
+// lostPlace is the handle of a place that was not given back, and the state the box
+// told of it.
+type lostPlace struct{ handle, state string }
+
+// words are the two sentences told of the place: to the peer, which has just been given a
+// fresh copy taken at now, and to the main agent, with the next result.
+func (l lostPlace) words(now string) (peer, note string) {
+	var told, why string
+	switch l.state {
+	case extension.PlaceStateHeld:
+		told = fmt.Sprintf("Your earlier work is in %s, which was handed over and waits to be brought", l.handle)
+		why = fmt.Sprintf("its earlier work is in %s, which was handed over and can be brought with `bring %s`", l.handle, l.handle)
+	case extension.PlaceStateResting, extension.PlaceStateOffered:
+		told = fmt.Sprintf("Your place from the earlier session (%s) rests and could not be opened", l.handle)
+		why = fmt.Sprintf("its earlier place %s rests and could not be given back", l.handle)
+	case extension.PlaceStateWorking:
+		told = fmt.Sprintf("Your place from the earlier session (%s) is still open in another session", l.handle)
+		why = fmt.Sprintf("its earlier place %s is still open in another session", l.handle)
+	case extension.PlaceStateBrought:
+		told = fmt.Sprintf("Your earlier work in %s was already brought to the main agent", l.handle)
+		why = fmt.Sprintf("its earlier work in %s was already brought, and there is no handle left to bring", l.handle)
+	case extension.PlaceStateGone:
+		told = fmt.Sprintf("Your earlier work is gone: %s no longer exists, so nothing can be brought", l.handle)
+		why = fmt.Sprintf("its earlier work is gone: %s no longer exists, so there is nothing to bring", l.handle)
+	default:
+		// A state this code does not know (the box's own "kept", or a new word) is not
+		// described as gone: it is said as it is.
+		told = fmt.Sprintf("Your place from the earlier session (%s) could not be opened (the box says it is %q)", l.handle, l.state)
+		why = fmt.Sprintf("its earlier place %s could not be given back (the box says it is %q)", l.handle, l.state)
+	}
+	return fmt.Sprintf("[%s; you are in a fresh copy of the main agent's files, taken at %s, and none of that work is in it.]\n\n", told, now),
+		why + ", so it works in a fresh copy"
+}
 
 func newClone(p *peer, cell *extension.PlaceCell) *cloneState {
 	return &cloneState{p: p, cell: cell}
@@ -166,26 +201,50 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 	}
 	var place extension.Place
 	reopened := false
-	if k.secret != "" {
-		place, err = places.Reopen(ctx, k.cell, k.again, k.secret)
-		k.secret, k.again = "", ""
-		if err != nil {
-			return "", &reopenError{msg: fmt.Sprintf("the peer %s's place from the earlier session is gone, and cannot be opened again: its work there is lost; create the peer again", p.name), err: err}
+	if k.again != "" {
+		place, err = places.Reopen(ctx, k.cell, k.again)
+		var gone *extension.PlaceUnavailableError
+		switch {
+		case err == nil:
+			reopened = true
+			k.again, k.restFails = "", 0
+		case errors.As(err, &gone):
+			c.env.Log("peer %s: its place %s cannot be opened again: %v", p.name, k.again, err)
+			switch gone.State {
+			case extension.PlaceStateResting, extension.PlaceStateOffered:
+				// Kept as it was: the box refused this time (a lost race, a record it could
+				// not write). The handle stays and the next message tries again, up to
+				// maxRestFails in a row.
+				if k.restFails++; k.restFails < maxRestFails {
+					return "", fmt.Errorf("the peer %s's place %s from the earlier session could not be opened this time; it is kept as it was, so send the message again", p.name, k.again)
+				}
+			}
+			// Held, in use elsewhere, brought, gone, or resting for the third time: the
+			// peer gets a fresh place and is told what became of the old one.
+			k.lost, k.again, k.restFails = &lostPlace{handle: k.again, state: gone.State}, "", 0
+		default:
+			// Not known to be final: the handle stays, and the next message tries again.
+			return "", fmt.Errorf("the peer %s's place %s from the earlier session could not be opened again: %w", p.name, k.again, err)
 		}
-		reopened = true
-	} else if place, err = places.Open(ctx, k.cell); err != nil {
-		return "", err
+	}
+	if place == nil {
+		// A refusal here (the peers_max cap, with the box's words) leaves k.lost for the
+		// next message.
+		if place, err = places.Open(ctx, k.cell); err != nil {
+			return "", err
+		}
 	}
 	k.place, k.handle, k.held = place, place.Handle(), false
 	if files := c.env.ToolEnv().Files; files != nil && c.clones != nil {
 		c.clones.Add(files, k.handle, k)
 	}
-	// The secret goes on the record only where the store is private and the place
-	// persists: then a resumed session reopens the place a closed session left resting.
+	// The handle goes on the record only where the store is private and the place
+	// persists: then a resumed session has the place a closed session left resting
+	// reissued and opens it. No credential is on the record.
 	if places.Keep() {
 		if rec, _ := c.where(ctx); rec != nil {
 			d := p.def
-			d.PlaceHandle, d.PlaceSecret = place.Handle(), place.Secret()
+			d.PlaceHandle = place.Handle()
 			if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, d); err != nil {
 				c.env.Log("peer %s: recording its place: %v", p.name, err)
 			}
@@ -196,7 +255,13 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 	unkept := k.unkept && !reopened
 	k.unkept = false
 	now := time.Now().UTC().Format(time.RFC3339)
+	lost := k.lost
+	k.lost = nil
 	switch {
+	case lost != nil:
+		var told string
+		told, k.note = lost.words(now)
+		return told, nil
 	case reopened:
 		return fmt.Sprintf("[You are back in your place, %s, as you left it; the main agent's files are as they stood when it was copied.]\n\n", k.handle), nil
 	case unkept:
@@ -237,23 +302,4 @@ func (p *peer) cloned(res agenttool.Result, err error) (agenttool.Result, error)
 		appendText(&res, f)
 	}
 	return res, err
-}
-
-// loseClone has the peer whose place is gone listed as not available, as one that could
-// not be built again is: a peer created with its name gets a place of its own.
-func (c *peerSet) loseClone(ctx context.Context, p *peer, why error) {
-	c.mu.Lock()
-	if c.peers[p.name] == p {
-		delete(c.peers, p.name)
-		if c.lost == nil {
-			c.lost = map[string]string{}
-		}
-		c.lost[p.name] = why.Error()
-	}
-	c.mu.Unlock()
-	if p.exec != nil {
-		if err := p.exec.Close(context.WithoutCancel(ctx)); err != nil {
-			c.env.Log("peer %s: ending it after its place was lost: %v", p.name, err)
-		}
-	}
 }
