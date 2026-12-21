@@ -536,3 +536,54 @@ func hexSHA(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
+
+// A resting place that is refused again and again does not strand the peer: two
+// refusals fail the message and keep the handle, the third gives a fresh place and says so
+// once.
+func TestARestingPlaceThatNeverOpensGivesAFreshPlaceAtTheThirdRefusal(t *testing.T) {
+	rig, id, bp := restingRig(t)
+	bp.srv = &flaky{sessionOpener: bp.srv, fails: 6}
+	peer := &messageModel{perMessage: [][][2]string{nil, {{"write", `{"path":"fresh.txt","content":"new\n"}`}}}}
+	rig.opts.Streamer = &duo{peer: peer, parent: &scriptedCalls{calls: [][2]string{
+		{"peer_send", `{"peer":"worker","input":"one"}`},
+		{"peer_send", `{"peer":"worker","input":"two"}`},
+		{"peer_send", `{"peer":"worker","input":"three"}`},
+		{"peer_send", `{"peer":"worker","input":"four"}`},
+	}}}
+	_, outs := rig.resume(t, id, "go on")
+	if len(outs) != 4 {
+		t.Fatalf("%d outputs: %q", len(outs), outs)
+	}
+	for i := 0; i < 2; i++ {
+		if !strings.Contains(outs[i], "could not be opened this time; it is kept as it was, so send the message again") || strings.Contains(outs[i], "place p2") {
+			t.Errorf("message %d: %q", i+1, outs[i])
+		}
+	}
+	const note = "[Note: its earlier place p1 rests and could not be given back, so it works in a fresh copy.]"
+	if !strings.Contains(outs[2], note) || !strings.Contains(outs[2], "place p2 (working)") {
+		t.Errorf("the third message: %q", outs[2])
+	}
+	if strings.Contains(outs[3], "Note:") {
+		t.Errorf("the note is said again: %q", outs[3])
+	}
+	texts := peer.sent()
+	if len(texts) == 0 || !strings.Contains(texts[0], "[Your place from the earlier session (p1) rests and could not be opened; you are in a fresh copy of the main agent's files, taken at ") {
+		t.Errorf("the peer was told %q", texts)
+	}
+}
+
+// An open between the refusals resets the count: a place refused once and then opened is
+// the peer's again, with no note.
+func TestAnOpenBetweenRefusalsResetsTheCount(t *testing.T) {
+	rig, id, bp := restingRig(t)
+	bp.srv = &flaky{sessionOpener: bp.srv, fails: 2}
+	peer := &messageModel{perMessage: [][][2]string{nil, {{"bash", `{"command":"cat peer.txt"}`}}}}
+	rig.opts.Streamer = &duo{peer: peer, parent: &scriptedCalls{calls: [][2]string{
+		{"peer_send", `{"peer":"worker","input":"one"}`},
+		{"peer_send", `{"peer":"worker","input":"two"}`},
+	}}}
+	_, outs := rig.resume(t, id, "go on")
+	if len(outs) != 2 || !strings.Contains(outs[0], "send the message again") || !strings.Contains(outs[1], "place p1 (working)") || strings.Contains(outs[1], "Note:") {
+		t.Errorf("outputs: %q", outs)
+	}
+}

@@ -45,6 +45,10 @@ type cloneState struct {
 	// again is the handle of a place left resting on a record the session was resumed
 	// from: the next opening has it reissued and opens it again.
 	again string
+	// restFails counts the consecutive times the place on the record was refused while
+	// resting; in memory, and reset when a place opens. At maxRestFails the peer is
+	// given a fresh place, so a place that never opens does not strand it.
+	restFails int
 	// lost is a place from the earlier session that could not be opened again and is
 	// not kept for a retry: the fresh place's first message says what became of it.
 	lost *lostPlace
@@ -55,6 +59,10 @@ type cloneState struct {
 	// note is said to the main agent once, with the result of the next message.
 	note string
 }
+
+// maxRestFails is how many consecutive refusals of a resting place fail a message; the
+// next one gives the peer a fresh place.
+const maxRestFails = 3
 
 // lostPlace is the handle of a place that was not given back, and the state the box
 // told of it.
@@ -68,15 +76,23 @@ func (l lostPlace) words(now string) (peer, note string) {
 	case extension.PlaceStateHeld:
 		told = fmt.Sprintf("Your earlier work is in %s, which was handed over and waits to be brought", l.handle)
 		why = fmt.Sprintf("its earlier work is in %s, which was handed over and can be brought with `bring %s`", l.handle, l.handle)
+	case extension.PlaceStateResting, extension.PlaceStateOffered:
+		told = fmt.Sprintf("Your place from the earlier session (%s) rests and could not be opened", l.handle)
+		why = fmt.Sprintf("its earlier place %s rests and could not be given back", l.handle)
 	case extension.PlaceStateWorking:
 		told = fmt.Sprintf("Your place from the earlier session (%s) is still open in another session", l.handle)
 		why = fmt.Sprintf("its earlier place %s is still open in another session", l.handle)
 	case extension.PlaceStateBrought:
 		told = fmt.Sprintf("Your earlier work in %s was already brought to the main agent", l.handle)
 		why = fmt.Sprintf("its earlier work in %s was already brought, and there is no handle left to bring", l.handle)
-	default:
+	case extension.PlaceStateGone:
 		told = fmt.Sprintf("Your earlier work is gone: %s no longer exists, so nothing can be brought", l.handle)
 		why = fmt.Sprintf("its earlier work is gone: %s no longer exists, so there is nothing to bring", l.handle)
+	default:
+		// A state this code does not know (the box's own "kept", or a new word) is not
+		// described as gone: it is said as it is.
+		told = fmt.Sprintf("Your place from the earlier session (%s) could not be opened (the box says it is %q)", l.handle, l.state)
+		why = fmt.Sprintf("its earlier place %s could not be given back (the box says it is %q)", l.handle, l.state)
 	}
 	return fmt.Sprintf("[%s; you are in a fresh copy of the main agent's files, taken at %s, and none of that work is in it.]\n\n", told, now),
 		why + ", so it works in a fresh copy"
@@ -191,18 +207,21 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 		switch {
 		case err == nil:
 			reopened = true
-			k.again = ""
+			k.again, k.restFails = "", 0
 		case errors.As(err, &gone):
 			c.env.Log("peer %s: its place %s cannot be opened again: %v", p.name, k.again, err)
 			switch gone.State {
 			case extension.PlaceStateResting, extension.PlaceStateOffered:
 				// Kept as it was: the box refused this time (a lost race, a record it could
-				// not write). The handle stays and the next message tries again.
-				return "", fmt.Errorf("the peer %s's place %s from the earlier session could not be opened this time; it is kept as it was, so send the message again", p.name, k.again)
+				// not write). The handle stays and the next message tries again, up to
+				// maxRestFails in a row.
+				if k.restFails++; k.restFails < maxRestFails {
+					return "", fmt.Errorf("the peer %s's place %s from the earlier session could not be opened this time; it is kept as it was, so send the message again", p.name, k.again)
+				}
 			}
-			// Held, in use elsewhere, brought or gone: the peer gets a fresh place and
-			// is told what became of the old one.
-			k.lost, k.again = &lostPlace{handle: k.again, state: gone.State}, ""
+			// Held, in use elsewhere, brought, gone, or resting for the third time: the
+			// peer gets a fresh place and is told what became of the old one.
+			k.lost, k.again, k.restFails = &lostPlace{handle: k.again, state: gone.State}, "", 0
 		default:
 			// Not known to be final: the handle stays, and the next message tries again.
 			return "", fmt.Errorf("the peer %s's place %s from the earlier session could not be opened again: %w", p.name, k.again, err)
