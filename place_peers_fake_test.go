@@ -52,6 +52,9 @@ type peerFakeMaker struct {
 	// follows it; onDrop runs inside Drop before the place is dropped.
 	afterDerived func()
 	onDrop       func()
+	// found is the parent place a persistent make finds again, as a new process finds the
+	// running persistent place of its location; "" finds none.
+	found string
 	// eco makes the parent place a Go module and the box derive its ecosystem checks.
 	eco bool
 	// runs are the places a plan ran over, in order.
@@ -184,6 +187,11 @@ func (m *peerFakeMaker) ranOver() []string {
 func (m *peerFakeMaker) Sweep(context.Context) ([]workspace.Swept, error) { return nil, nil }
 
 func (m *peerFakeMaker) Persistent(context.Context, string) (workspace.Made, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.found != "" {
+		return m.made(m.places[m.found]), true, nil
+	}
 	return workspace.Made{}, false, nil
 }
 
@@ -344,15 +352,23 @@ func (m *peerFakeMaker) BringAs(_ context.Context, into, from, as string) (works
 // memory, with the peer set of the library.
 func boxOver(t *testing.T, m *peerFakeMaker) *box.Server {
 	t.Helper()
+	return boxOverIn(t, m, "")
+}
+
+// boxOverIn is boxOver with a state directory, which makes persistent places keep their
+// peers' record there (box-kept/<place id>.peers.json) and lets a make choose one.
+func boxOverIn(t *testing.T, m *peerFakeMaker, stateDir string) *box.Server {
+	t.Helper()
 	opts := box.Options{
-		Name: "dax", Version: "test", Maker: m,
+		StateDir: stateDir,
+		Name:     "dax", Version: "test", Maker: m,
 		ExecArgv: func(_ context.Context, id string, _ []string) ([]string, error) {
 			return []string{"inner", id}, nil
 		},
 		Persistent: m.Persistent,
 		KeptRuns:   m.KeptRuns(),
 		Request:    workspace.MakeRequest{Location: m.root, Image: "fake"},
-		Allow:      box.Allow{},
+		Allow:      box.Allow{Persistent: stateDir != ""},
 		Offer:      func(workspace.Made) []string { return []string{"workspace-offer", "workspace-mcp", "serve"} },
 		Sets:       []toolset.Builder{toolset.Standard()},
 		Dial: func(_ context.Context, argv []string) (sdk.Transport, error) {

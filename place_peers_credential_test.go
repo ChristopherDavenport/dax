@@ -8,6 +8,8 @@ package dax
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -19,13 +21,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agenttool"
+	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/tools"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/boxplace"
 )
 
 // capturing is a model that keeps every request it is sent, as the model is shown it:
@@ -136,13 +143,11 @@ func TestAResumedClonePeerLeavesNoCredentialAnywhere(t *testing.T) {
 	}
 
 	needles := rig.places.allForms()
-	rig.places.mu.Lock()
-	n := len(rig.places.tokens)
-	rig.places.mu.Unlock()
-	if n != 2 || len(needles) != 2*len(forms(rig.places.tokens[0])) {
-		t.Fatalf("%d tokens were made, want 2 (derive, then the resume's reissue)", n)
+	made := rig.places.rnd.tokens()
+	if len(made) != 2 || len(needles) != 2*len(forms(made[0])) {
+		t.Fatalf("%d tokens were made, want 2 (derive, then the resume's reissue)", len(made))
 	}
-	if rig.places.tokens[0].Reveal() == rig.places.tokens[1].Reveal() {
+	if made[0].Reveal() == made[1].Reveal() {
 		t.Fatal("the resume used the first session's token")
 	}
 	// The box's own copy of what it was given: only verifiers, none the token itself.
@@ -287,8 +292,9 @@ func TestAReopenWhoseTokenOpensNothingTwiceIsUnavailable(t *testing.T) {
 	f := &flaky{sessionOpener: bp.srv, fails: 5}
 	bp.srv = f
 	_, err := bp.Reopen(context.Background(), "p1")
-	if !errors.Is(err, extension.ErrPlaceUnavailable) {
-		t.Fatalf("Reopen = %v, want ErrPlaceUnavailable", err)
+	var gone *extension.PlaceUnavailableError
+	if !errors.Is(err, extension.ErrPlaceUnavailable) || !errors.As(err, &gone) || gone.State != extension.PlaceStateResting {
+		t.Fatalf("Reopen = %v, want ErrPlaceUnavailable with the state resting", err)
 	}
 	if f.asked != 2 {
 		t.Errorf("%d connections, want 2", f.asked)
@@ -307,22 +313,77 @@ func TestAReopenWhoseTokenOpensNothingTwiceIsUnavailable(t *testing.T) {
 	p.Close()
 }
 
-// Through a resume: the two failures give the peer a fresh place, and the peer and the
-// main agent are told the old handle.
-func TestAResumedPeerWhoseTokenOpensNothingGetsAFreshPlaceAndANote(t *testing.T) {
+// Through a resume: two tokens that open nothing leave a place that is still resting. The
+// peer is not given a fresh place (that would strand a good one under its slot): the
+// message is answered with an error that says to send it again, and the next message
+// reissues the place and opens it, with the peer's earlier work in it.
+func TestAResumedPeerWhoseTokenOpensNothingKeepsItsRestingPlaceAndRetries(t *testing.T) {
 	rig, id, bp := restingRig(t)
 	bp.srv = &flaky{sessionOpener: bp.srv, fails: 2}
-	peer := &messageModel{perMessage: [][][2]string{nil, {{"write", `{"path":"fresh.txt","content":"new\n"}`}}}}
+	peer := &messageModel{perMessage: [][][2]string{nil, {{"bash", `{"command":"cat peer.txt"}`}}}}
 	rig.opts.Streamer = &duo{peer: peer, parent: &scriptedCalls{calls: [][2]string{
+		{"peer_send", `{"peer":"worker","input":"carry on"}`},
 		{"peer_send", `{"peer":"worker","input":"carry on"}`},
 	}}}
 	_, outs := rig.resume(t, id, "go on")
-	if len(outs) != 1 || !strings.Contains(outs[0], "its place p1 from the earlier session could not be opened again") || !strings.Contains(outs[0], "place p2 (working)") {
-		t.Errorf("the send: %q", outs)
+	if len(outs) != 2 {
+		t.Fatalf("%d outputs: %q", len(outs), outs)
 	}
-	texts := peer.sent()
-	if len(texts) == 0 || !strings.Contains(texts[0], "(p1) could not be opened again") {
-		t.Errorf("the peer was told %q", texts)
+	if !strings.Contains(outs[0], "place p1 from the earlier session could not be opened this time; it is kept as it was, so send the message again") || strings.Contains(outs[0], "place p2") {
+		t.Errorf("the first send: %q", outs[0])
+	}
+	if !strings.Contains(outs[1], "place p1 (working)") {
+		t.Errorf("the second send did not open the place again: %q", outs[1])
+	}
+	if got := peer.outputs(); len(got) == 0 || !strings.Contains(got[len(got)-1], "from the peer") {
+		t.Errorf("the peer's earlier work is not there: %q", got)
+	}
+	if n := len(placeIDs(rig.m)); n != 2 {
+		t.Errorf("%d places, want the parent and the one child", n)
+	}
+}
+
+// Past the retry, a place that is not resting is not given back; what the peer and the
+// main agent are told depends on what became of it, and the peer is in a fresh place.
+func TestAPlaceThatCannotBeReopenedIsToldByWhatBecameOfIt(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state workspace.DerivedState
+		peer  string // what the peer is told
+		note  string // what the main agent's result says
+	}{
+		{"held", workspace.StateHeld,
+			"[Your earlier work is in p1, which was handed over and waits to be brought; you are in a fresh copy of the main agent's files, taken at ",
+			"[Note: its earlier work is in p1, which was handed over and can be brought with `bring p1`, so it works in a fresh copy.]"},
+		{"working", workspace.StateWorking,
+			"[Your place from the earlier session (p1) is still open in another session; you are in a fresh copy of the main agent's files, taken at ",
+			"[Note: its earlier place p1 is still open in another session, so it works in a fresh copy.]"},
+		{"brought", workspace.StateBrought,
+			"[Your earlier work in p1 was already brought to the main agent; you are in a fresh copy of the main agent's files, taken at ",
+			"[Note: its earlier work in p1 was already brought, and there is no handle left to bring, so it works in a fresh copy.]"},
+		{"gone", workspace.StateGone,
+			"[Your earlier work is gone: p1 no longer exists, so nothing can be brought; you are in a fresh copy of the main agent's files, taken at ",
+			"[Note: its earlier work is gone: p1 no longer exists, so there is nothing to bring, so it works in a fresh copy.]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig, id, _ := restingRig(t)
+			old := rig.m.place(placeIDs(rig.m)[1])
+			rig.m.mu.Lock()
+			old.state = tc.state
+			rig.m.mu.Unlock()
+			peer := &messageModel{perMessage: [][][2]string{nil, {{"write", `{"path":"fresh.txt","content":"new\n"}`}}}}
+			rig.opts.Streamer = &duo{peer: peer, parent: &scriptedCalls{calls: [][2]string{
+				{"peer_send", `{"peer":"worker","input":"carry on"}`},
+			}}}
+			_, outs := rig.resume(t, id, "go on")
+			if len(outs) != 1 || !strings.Contains(outs[0], tc.note) || !strings.Contains(outs[0], "place p2 (working)") {
+				t.Errorf("the send: %q, want it to hold %q and a place p2", outs, tc.note)
+			}
+			texts := peer.sent()
+			if len(texts) == 0 || !strings.Contains(texts[0], tc.peer) {
+				t.Errorf("the peer was told %q, want %q", texts, tc.peer)
+			}
+		})
 	}
 }
 
@@ -378,4 +439,100 @@ func TestAnOldRecordsPlaceSecretIsNeitherUsedNorWrittenAgain(t *testing.T) {
 	if c := bytes.Count(b, []byte(old)); c != 1 {
 		t.Errorf("the old secret is in the record %d times, want only the entry written as an older dax did", c)
 	}
+}
+
+// A persistent box left by a v0.0.17-era dax: its kept-peers file is of the old format (no
+// version, a hash of the secret the box once gave out). A new process (a new box server over
+// the same state directory) finds the parent, drops the old hashes at load, so that the old
+// secret opens nothing, allows reissue, and opens the peer's place under a token of the
+// harness's own, with the peer's earlier work in it.
+func TestAPeerOfAnOlderPersistentBoxIsReissuedAndFound(t *testing.T) {
+	ctx := context.Background()
+	m := newPeerFakeMaker(t)
+	state := t.TempDir()
+
+	// The first process: a persistent parent, a derived place with the peer's work.
+	srvA := boxOverIn(t, m, state)
+	connectA := func(srv *wsbox.Server) (*agent.Executor, *boxplace.Lifecycle) {
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(ctx, st); err != nil {
+			t.Fatal(err)
+		}
+		ex, err := agent.ConnectExecutor(ctx, ct, agent.ExecutorOptions{Name: "dax", Version: "test", Hide: boxHiddenSets, Sets: boxAskedSets, TrustPlace: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ex, boxplace.NewLifecycle(ex)
+	}
+	exA, lcA := connectA(srvA)
+	made, _, err := lcA.Make(ctx, "clone", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bpA := &boxPeers{srv: srvA, parent: lcA, xo: agent.ExecutorOptions{Name: "dax", Version: "test", Hide: boxHiddenSets, TrustPlace: true}, rand: &seqRand{seed: 0x11}}
+	first, err := bpA.Derive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := m.dirOf(placeIDs(m)[1])
+	if err := os.WriteFile(filepath.Join(child, "peer.txt"), []byte("from the peer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	exA.Close()
+	// The kept file is the newer format; turn it into the older one.
+	path := filepath.Join(state, "box-kept", made.ID+".peers.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("the persistent parent kept no record of its peers: %v", err)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
+	}
+	const oldSecret = "an-old-place-secret-the-box-once-gave-out"
+	delete(rec, "version")
+	for _, e := range rec["peers"].([]any) {
+		e.(map[string]any)["hash"] = hexSHA(oldSecret)
+	}
+	old, _ := json.Marshal(rec)
+	if err := os.WriteFile(path, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srvA.Close()
+
+	// A new process over the same maker and state directory finds the parent again.
+	m.found = made.ID
+	srvB := boxOverIn(t, m, state)
+	exB, lcB := connectA(srvB)
+	defer exB.Close()
+	again, found, err := lcB.Make(ctx, "clone", true)
+	if err != nil || !found || again.ID != made.ID {
+		t.Fatalf("the new process did not find the parent: %+v found=%v err=%v", again, found, err)
+	}
+	bpB := &boxPeers{srv: srvB, parent: lcB, xo: agent.ExecutorOptions{Name: "dax", Version: "test", Hide: boxHiddenSets, TrustPlace: true}, rand: &seqRand{seed: 0x22}}
+	// The old secret opens nothing: its hash was dropped at load.
+	st, _ := mcp.NewInMemoryTransports()
+	if _, err := srvB.ConnectDerived(ctx, st, oldSecret); !errors.Is(err, wsbox.ErrSecret) {
+		t.Fatalf("the old secret: %v, want it to open nothing", err)
+	}
+	p, err := bpB.Reopen(ctx, "p1")
+	if err != nil {
+		t.Fatalf("Reopen: %v", err)
+	}
+	defer p.Close()
+	if got := readIn(t, child, "peer.txt"); got != "from the peer\n" {
+		t.Errorf("the peer's earlier work: %q", got)
+	}
+	res, err := p.Executor().Call(ctx, connect.Call{Tool: "read", Call: agenttool.Call{Args: json.RawMessage(`{"path":"peer.txt"}`)}})
+	if err != nil || !strings.Contains(tools.Text(res), "from the peer") {
+		t.Errorf("the reopened place does not show the work: %v %q", err, tools.Text(res))
+	}
+}
+
+func hexSHA(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }

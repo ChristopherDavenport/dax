@@ -129,8 +129,10 @@ func (b *boxPeers) Derive(ctx context.Context) (agent.PeerPlace, error) {
 // Reopen implements agent.PeerPlaces: a new token is made and the box has the place
 // take it (reissue), then the place is opened with it. A connect that says the token
 // opens nothing (another process reissued in between) is tried once more with a
-// new token. A refusal of the reissue, or a second token that opens nothing, is
-// extension.ErrPlaceUnavailable, which gives the peer a fresh place.
+// new token. A refusal of the reissue, or a second token that opens nothing, is read
+// again for the place's state, and is an *extension.PlaceUnavailableError carrying it:
+// the caller acts on the state (a resting place is kept and retried; a held, working or
+// gone one is not given back).
 func (b *boxPeers) Reopen(ctx context.Context, handle string) (agent.PeerPlace, error) {
 	for attempt := 0; ; attempt++ {
 		tok, err := boxplace.MintToken(b.rand)
@@ -141,11 +143,9 @@ func (b *boxPeers) Reopen(ctx context.Context, handle string) (agent.PeerPlace, 
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			// The box's refusals (held, gone, unknown handle, record not written)
-			// are fixed sentences of its own that no exported value tells apart.
-			// None of them is one this harness can mend, so each says the place
-			// cannot be opened again.
-			return nil, fmt.Errorf("%w: %v", extension.ErrPlaceUnavailable, err)
+			// The box's refusals are fixed sentences of its own that no exported value
+			// tells apart; the place's state, read now, says what kind it was.
+			return nil, b.unavailable(ctx, handle, err)
 		}
 		p, err := b.open(ctx, handle, tok)
 		if err == nil {
@@ -155,9 +155,19 @@ func (b *boxPeers) Reopen(ctx context.Context, handle string) (agent.PeerPlace, 
 			return nil, err
 		}
 		if attempt == 1 {
-			return nil, fmt.Errorf("%w: %v", extension.ErrPlaceUnavailable, err)
+			return nil, b.unavailable(ctx, handle, err)
 		}
 	}
+}
+
+// unavailable is cause as a place that cannot be opened again, with the state the box
+// tells of it now. A state that cannot be read is no final answer: the cause stands.
+func (b *boxPeers) unavailable(ctx context.Context, handle string, cause error) error {
+	st, err := b.State(ctx, handle)
+	if err != nil {
+		return fmt.Errorf("the place %s could not be opened again and its state could not be read: %w", handle, cause)
+	}
+	return &extension.PlaceUnavailableError{State: st, Err: cause}
 }
 
 // open is a session of the box server of its own for the derived place the token
@@ -175,18 +185,15 @@ func (b *boxPeers) open(ctx context.Context, handle string, tok boxplace.Token) 
 	if err != nil {
 		return nil, err
 	}
-	return &boxPeer{b: b, handle: handle, token: tok, ex: ex, lc: boxplace.NewLifecycle(ex)}, nil
+	return &boxPeer{b: b, handle: handle, ex: ex, lc: boxplace.NewLifecycle(ex)}, nil
 }
 
 // boxPeer is a peer's own place, open.
 type boxPeer struct {
 	b      *boxPeers
 	handle string
-	// token is the place's credential, in memory only and only while the place is
-	// bound. It prints as [redacted] and cannot be encoded.
-	token boxplace.Token
-	ex    *agent.Executor
-	lc    *boxplace.Lifecycle
+	ex     *agent.Executor
+	lc     *boxplace.Lifecycle
 }
 
 func (p *boxPeer) Handle() string             { return p.handle }

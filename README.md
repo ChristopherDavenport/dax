@@ -768,10 +768,14 @@ until it is sent a message, and lasts for the session.
   handle (`p1`), and only when the session store is private to you (dax's
   always is) and the box's place is persistent (`box.lifetime`): a resumed
   session then asks the box to give a copy a closed session left resting a new
-  token and opens it, so the peer finds its work again. If the copy is held,
-  gone or cannot be opened, the peer gets a fresh copy and is told the old
-  handle, so what it committed there can still be brought. Without a kept
-  place a resumed session says the earlier copy was not kept.
+  token and opens it, so the peer finds its work again. If the copy is held, in use in another session,
+  brought or gone, the peer gets a fresh copy and is told which (and, for a held one, the
+  handle its work can be brought from). A copy that is only resting but could
+  not be opened this time is kept: send the message again. Without a kept
+  place a resumed session says the earlier copy was not kept. A session
+  record written before this still carries the old `place_secret` of its
+  peers; it no longer opens anything, and `dax sessions export` copies it
+  until a scrub rewrites old entries.
 - `model`: an entry's name, or a model id as your provider spells it,
   or left out for the sub-agent default. A model you did not configure
   **asks you first**, as the call `peer_model` with the id, since it can

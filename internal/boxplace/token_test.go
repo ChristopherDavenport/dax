@@ -91,3 +91,39 @@ func TestATokenNeverFormatsOrEncodesAsItself(t *testing.T) {
 		t.Errorf("MarshalJSON = %q, %v", b, err)
 	}
 }
+
+// quiet holds a token in a field fmt cannot call a method through.
+type quiet struct {
+	name  string
+	token Token
+}
+
+// A struct that holds a token in an unexported field, reached by reflection, still shows
+// no token: the value is behind a pointer.
+func TestATokenInAnUnexportedFieldIsNotPrinted(t *testing.T) {
+	tok, _ := MintToken(fixed(3))
+	h := quiet{"x", tok}
+	wrapped := fmt.Errorf("%v", h)
+	values := map[string]any{
+		"struct":  h,
+		"pointer": &h,
+		"slice":   []quiet{h},
+		"map":     map[string]quiet{"k": h},
+		"error":   wrapped,
+		"wrapped": fmt.Errorf("again: %w", wrapped),
+	}
+	for name, v := range values {
+		for _, verb := range []string{"%v", "%+v", "%#v"} {
+			got := fmt.Sprintf(verb, v)
+			if strings.Contains(got, tok.Reveal()) || strings.Contains(got, tok.Verifier()) {
+				t.Errorf("%s of the %s shows the token: %s", verb, name, got)
+			}
+		}
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("place", "holder", h, "ptr", &h)
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("place", "holder", h, "ptr", &h)
+	if strings.Contains(buf.String(), tok.Reveal()) || strings.Contains(buf.String(), tok.Verifier()) {
+		t.Errorf("slog wrote the token: %s", buf.String())
+	}
+}

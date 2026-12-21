@@ -615,8 +615,8 @@ type Places interface {
 	// has the box give the place a new credential, which the harness makes and
 	// keeps in memory. A place that cannot be opened again (a session holds it,
 	// it is gone, the box does not know the handle, or its credential was
-	// replaced twice in a row) is ErrPlaceUnavailable; any other error is
-	// not known to be final.
+	// replaced twice in a row) is a *PlaceUnavailableError carrying the place's
+	// state; any other error is not known to be final.
 	Reopen(ctx context.Context, cell *PlaceCell, handle string) (Place, error)
 	// Keep says the place's handle may go on the record, so that a resumed
 	// session finds a resting place again: the session's store is private to
@@ -641,9 +641,24 @@ type Places interface {
 var ErrPlaceChanged = errors.New("the place changed state")
 
 // ErrPlaceUnavailable is what Places.Reopen returns for a place that cannot be opened
-// again: the box refused (held, gone, unknown handle) or its credential opened
-// nothing twice. The caller gives the peer a fresh place and names the old handle.
+// again right now. The error is a *PlaceUnavailableError, which says what state the
+// box tells the place is in, so the caller can tell a place that is kept as it was
+// (resting: try again) from one that is held, in use elsewhere or gone.
 var ErrPlaceUnavailable = errors.New("the place cannot be opened again")
+
+// PlaceUnavailableError is Reopen's refusal, with the state the box tells of the place
+// when it was read after the refusal (one of the PlaceState constants; PlaceStateGone
+// for a handle the box no longer lists). It matches ErrPlaceUnavailable.
+type PlaceUnavailableError struct {
+	State string
+	Err   error
+}
+
+func (e *PlaceUnavailableError) Error() string {
+	return fmt.Sprintf("%s (%s): %v", ErrPlaceUnavailable, e.State, e.Err)
+}
+func (e *PlaceUnavailableError) Unwrap() error        { return e.Err }
+func (e *PlaceUnavailableError) Is(target error) bool { return target == ErrPlaceUnavailable }
 
 // The states Places.State tells, as the box's derived tool names them.
 const (

@@ -139,9 +139,22 @@ func (d *duo) CreateStream(ctx context.Context, req openresponses.Request, sink 
 // seqRand is an injected source of randomness: 32 bytes of a counter and a seed, so a
 // test knows each token that is made.
 type seqRand struct {
-	mu   sync.Mutex
-	seed byte
-	n    byte
+	mu     sync.Mutex
+	seed   byte
+	n      byte
+	chunks [][]byte
+}
+
+// tokens are the tokens made from what the source gave, in order.
+func (r *seqRand) tokens() []boxplace.Token {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []boxplace.Token
+	for _, c := range r.chunks {
+		tok, _ := boxplace.MintToken(bytes.NewReader(c))
+		out = append(out, tok)
+	}
+	return out
 }
 
 func (r *seqRand) Read(p []byte) (int, error) {
@@ -151,40 +164,16 @@ func (r *seqRand) Read(p []byte) (int, error) {
 	for i := range p {
 		p[i] = r.seed ^ r.n ^ byte(i*7)
 	}
+	r.chunks = append(r.chunks, bytes.Clone(p))
 	return len(p), nil
 }
 
-// recordingPlaces is PeerPlaces that keeps the tokens it was given (a test's view of
-// what the harness holds), for a test to look for in what the model is shown and
-// in everything kept.
+// recordingPlaces is PeerPlaces over the rig's box, with the source of randomness its
+// tokens came from, so a test knows every token the harness made and can look for them
+// (and their hashes) in what the model is shown and in everything kept.
 type recordingPlaces struct {
 	agent.PeerPlaces
-	mu     sync.Mutex
-	tokens []boxplace.Token
-}
-
-func (r *recordingPlaces) note(p agent.PeerPlace) {
-	if bp, ok := p.(*boxPeer); ok {
-		r.mu.Lock()
-		r.tokens = append(r.tokens, bp.token)
-		r.mu.Unlock()
-	}
-}
-
-func (r *recordingPlaces) Derive(ctx context.Context) (agent.PeerPlace, error) {
-	p, err := r.PeerPlaces.Derive(ctx)
-	if err == nil {
-		r.note(p)
-	}
-	return p, err
-}
-
-func (r *recordingPlaces) Reopen(ctx context.Context, handle string) (agent.PeerPlace, error) {
-	p, err := r.PeerPlaces.Reopen(ctx, handle)
-	if err == nil {
-		r.note(p)
-	}
-	return p, err
+	rnd *seqRand
 }
 
 // forms are what a token is looked for as: itself, its verifier, and the other
@@ -196,10 +185,8 @@ func forms(t boxplace.Token) []string {
 
 // allForms are the forms of every token the rig's places made.
 func (r *recordingPlaces) allForms() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	var out []string
-	for _, t := range r.tokens {
+	for _, t := range r.rnd.tokens() {
 		out = append(out, forms(t)...)
 	}
 	return out
@@ -248,7 +235,8 @@ func newPeerRigEco(t *testing.T, model openresponses.Streamer, eco bool) *peerRi
 	if !ex.Serves(wsbox.PeerSetID) {
 		t.Fatal("the box does not serve the peer set")
 	}
-	places := &recordingPlaces{PeerPlaces: &boxPeers{srv: srv, parent: lc, xo: xo, rand: &seqRand{seed: 0x5a}}}
+	rnd := &seqRand{seed: 0x5a}
+	places := &recordingPlaces{PeerPlaces: &boxPeers{srv: srv, parent: lc, xo: xo, rand: rnd}, rnd: rnd}
 	reg := boxpeer.NewRegistry()
 	base := t.TempDir()
 	sub := agents.Options{Model: "echo"}

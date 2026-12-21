@@ -45,12 +45,41 @@ type cloneState struct {
 	// again is the handle of a place left resting on a record the session was resumed
 	// from: the next opening has it reissued and opens it again.
 	again string
+	// lost is a place from the earlier session that could not be opened again and is
+	// not kept for a retry: the fresh place's first message says what became of it.
+	lost *lostPlace
 	// unkept says the peer is on a record that holds no place for it: the session's
 	// store was not private or its places do not persist, so its earlier place is not
 	// to be found.
 	unkept bool
 	// note is said to the main agent once, with the result of the next message.
 	note string
+}
+
+// lostPlace is the handle of a place that was not given back, and the state the box
+// told of it.
+type lostPlace struct{ handle, state string }
+
+// words are the two sentences told of the place: to the peer, which has just been given a
+// fresh copy taken at now, and to the main agent, with the next result.
+func (l lostPlace) words(now string) (peer, note string) {
+	var told, why string
+	switch l.state {
+	case extension.PlaceStateHeld:
+		told = fmt.Sprintf("Your earlier work is in %s, which was handed over and waits to be brought", l.handle)
+		why = fmt.Sprintf("its earlier work is in %s, which was handed over and can be brought with `bring %s`", l.handle, l.handle)
+	case extension.PlaceStateWorking:
+		told = fmt.Sprintf("Your place from the earlier session (%s) is still open in another session", l.handle)
+		why = fmt.Sprintf("its earlier place %s is still open in another session", l.handle)
+	case extension.PlaceStateBrought:
+		told = fmt.Sprintf("Your earlier work in %s was already brought to the main agent", l.handle)
+		why = fmt.Sprintf("its earlier work in %s was already brought, and there is no handle left to bring", l.handle)
+	default:
+		told = fmt.Sprintf("Your earlier work is gone: %s no longer exists, so nothing can be brought", l.handle)
+		why = fmt.Sprintf("its earlier work is gone: %s no longer exists, so there is nothing to bring", l.handle)
+	}
+	return fmt.Sprintf("[%s; you are in a fresh copy of the main agent's files, taken at %s, and none of that work is in it.]\n\n", told, now),
+		why + ", so it works in a fresh copy"
 }
 
 func newClone(p *peer, cell *extension.PlaceCell) *cloneState {
@@ -156,25 +185,32 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 	}
 	var place extension.Place
 	reopened := false
-	oldHandle := "" // a place from the earlier session that could not be opened again
 	if k.again != "" {
 		place, err = places.Reopen(ctx, k.cell, k.again)
+		var gone *extension.PlaceUnavailableError
 		switch {
 		case err == nil:
 			reopened = true
 			k.again = ""
-		case errors.Is(err, extension.ErrPlaceUnavailable):
-			// Held, gone, unknown to the box, or its credential opened nothing twice:
-			// the peer gets a fresh place, and what the old one held is told so that it
-			// can still be brought.
-			oldHandle, k.again = k.again, ""
-			c.env.Log("peer %s: its place %s cannot be opened again: %v", p.name, oldHandle, err)
+		case errors.As(err, &gone):
+			c.env.Log("peer %s: its place %s cannot be opened again: %v", p.name, k.again, err)
+			switch gone.State {
+			case extension.PlaceStateResting, extension.PlaceStateOffered:
+				// Kept as it was: the box refused this time (a lost race, a record it could
+				// not write). The handle stays and the next message tries again.
+				return "", fmt.Errorf("the peer %s's place %s from the earlier session could not be opened this time; it is kept as it was, so send the message again", p.name, k.again)
+			}
+			// Held, in use elsewhere, brought or gone: the peer gets a fresh place and
+			// is told what became of the old one.
+			k.lost, k.again = &lostPlace{handle: k.again, state: gone.State}, ""
 		default:
 			// Not known to be final: the handle stays, and the next message tries again.
 			return "", fmt.Errorf("the peer %s's place %s from the earlier session could not be opened again: %w", p.name, k.again, err)
 		}
 	}
 	if place == nil {
+		// A refusal here (the peers_max cap, with the box's words) leaves k.lost for the
+		// next message.
 		if place, err = places.Open(ctx, k.cell); err != nil {
 			return "", err
 		}
@@ -200,10 +236,13 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 	unkept := k.unkept && !reopened
 	k.unkept = false
 	now := time.Now().UTC().Format(time.RFC3339)
+	lost := k.lost
+	k.lost = nil
 	switch {
-	case oldHandle != "":
-		k.note = fmt.Sprintf("its place %s from the earlier session could not be opened again, so it works in a fresh copy; what was committed in %s can be brought with `bring %s` if the box still holds it", oldHandle, oldHandle, oldHandle)
-		return fmt.Sprintf("[Your place from the earlier session (%s) could not be opened again; you are in a fresh copy of the main agent's files, taken at %s, and none of your earlier work is in it.]\n\n", oldHandle, now), nil
+	case lost != nil:
+		var told string
+		told, k.note = lost.words(now)
+		return told, nil
 	case reopened:
 		return fmt.Sprintf("[You are back in your place, %s, as you left it; the main agent's files are as they stood when it was copied.]\n\n", k.handle), nil
 	case unkept:

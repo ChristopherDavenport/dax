@@ -116,8 +116,8 @@ func TestAClonePeerResumesInItsPlace(t *testing.T) {
 	}
 }
 
-// A place that is gone cannot be reissued: the peer is given a fresh copy, and is told,
-// and the main agent is told, the handle of the place it lost.
+// A place that is gone cannot be reissued: the peer is given a fresh copy, and the peer
+// and the main agent are told it is gone.
 func TestAClonePeerWhoseKeptPlaceIsGone(t *testing.T) {
 	rig := newPeerRig(t, firstModel())
 	rig.keepPlaces(true)
@@ -136,14 +136,14 @@ func TestAClonePeerWhoseKeptPlaceIsGone(t *testing.T) {
 	if len(outs) != 2 {
 		t.Fatalf("%d outputs, want 2: %q", len(outs), outs)
 	}
-	if !strings.Contains(outs[0], "its place p1 from the earlier session could not be opened again") || !strings.Contains(outs[0], "place p2 (working)") {
+	if !strings.Contains(outs[0], "its earlier work is gone: p1 no longer exists") || !strings.Contains(outs[0], "place p2 (working)") {
 		t.Errorf("the send: %q", outs[0])
 	}
 	if strings.Contains(outs[1], "not available") {
 		t.Errorf("peers lists the peer as lost: %q", outs[1])
 	}
 	texts := peer.sent()
-	if len(texts) == 0 || !strings.Contains(texts[0], "Your place from the earlier session (p1) could not be opened again") {
+	if len(texts) == 0 || !strings.Contains(texts[0], "Your earlier work is gone: p1 no longer exists, so nothing can be brought") {
 		t.Errorf("the peer was told %q", texts)
 	}
 }
