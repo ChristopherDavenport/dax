@@ -322,15 +322,18 @@ session whose server keeps peers' places (machine 2 of agentworkspace's
 `docs/proposals/behaviours.md`). dax-a2a asks `extension.Env.Places()`, which
 `agent/peerplaces.go` makes over `Options.PeerPlaces` (the root's `place_peers.go`: the
 box server derives a copy for the parent's session, and a second session of the same
-server opens it with the redeem secret, which only this harness holds). The peer's run
+server opens it with a token this harness made and keeps in memory, `internal/boxplace`'s
+`Token`, which the box knows only as a hash, asks for in `Options.Sets` and hides: derive,
+reissue and sweep are the harness's sets, never a model's). The peer's run
 carries a `PlaceCell` on its context; `agent/route.go`, below the executor binding, sends
 a call, its claim and its replay made under a cell to the executor of that place, so the
 tools, the extensions and the policy are the same and only the place differs. dax-peer
 (`ext/boxpeer`) claims `bring` and `derived`; its `Extension.BeforeCall` step, run after
 the policy allowed the call and before it runs, hands an idle peer's place over (the
 peer's own session returns) and puts a note saying so before the result, or refuses when
-the peer is mid-run. The peer's `Definition` on the record holds `place`; the handle and
-the secret are put there only when `Places.Keep` says so.
+the peer is mid-run. The peer's `Definition` on the record holds `place`; the handle
+is put there only when `Places.Keep` says so, and no credential ever is: a resumed
+session has the box reissue the place's token (`Places.Reopen`).
 
 A `peer_create` may name its peer's tools (`ext/agents/grant.go`):
 any of the creating conversation's, resolved by name through `Env.Tool`,

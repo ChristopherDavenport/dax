@@ -28,6 +28,7 @@ const (
 	toolAbandon = "abandon"
 	toolSweep   = "sweep"
 	toolDerive  = "derive"
+	toolReissue = "reissue"
 	toolDrop    = "drop"
 )
 
@@ -297,23 +298,27 @@ func shortLine(s string) string {
 }
 
 // Derive derives a place for a peer from the session's place: the handle, which names
-// it to the model, and the redeem secret, which goes to the harness alone.
-func (l *Lifecycle) Derive(ctx context.Context) (box.DeriveResult, error) {
+// it to the model. The harness made the token and sends only its verifier, so
+// nothing the box answers can hold the token. The call is the harness's: its
+// set (box.PeerPlaceSetID) is asked for by the connection that makes it.
+func (l *Lifecycle) Derive(ctx context.Context, verifier string) (box.DeriveResult, error) {
 	var out box.DeriveResult
-	err := l.call(ctx, toolDerive, struct{}{}, &out, nil)
+	err := l.call(ctx, toolDerive, struct {
+		Verifier string `json:"verifier"`
+	}{verifier}, &out, nil)
 	return out, err
 }
 
-// OpenDerived opens the derived place the secret names in this session, which is a
-// session of its own on the same server: the peer's.
-func (l *Lifecycle) OpenDerived(ctx context.Context, secret string) (agentworkspace.Made, error) {
-	var ans struct {
-		Made agentworkspace.Made `json:"made"`
-	}
-	err := l.call(ctx, toolMake, struct {
-		Secret string `json:"secret"`
-	}{secret}, &ans, nil)
-	return ans.Made, err
+// Reissue gives the derived place with the handle a new token, by its verifier: the
+// old token opens nothing from then on. The box refuses while a session holds the
+// place and once it is over, in fixed words.
+func (l *Lifecycle) Reissue(ctx context.Context, handle, verifier string) (box.ReissueResult, error) {
+	var out box.ReissueResult
+	err := l.call(ctx, toolReissue, struct {
+		Handle   string `json:"handle"`
+		Verifier string `json:"verifier"`
+	}{handle, verifier}, &out, nil)
+	return out, err
 }
 
 // Derived lists the derived places the place holds, each with its state, as the

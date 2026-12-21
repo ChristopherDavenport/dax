@@ -42,9 +42,9 @@ type cloneState struct {
 	prev string
 	// held says the last place was handed over.
 	held bool
-	// secret and again are a place left resting on a record the session was resumed from:
-	// the next opening reopens it.
-	secret, again string
+	// again is the handle of a place left resting on a record the session was resumed
+	// from: the next opening has it reissued and opens it again.
+	again string
 	// unkept says the peer is on a record that holds no place for it: the session's
 	// store was not private or its places do not persist, so its earlier place is not
 	// to be found.
@@ -52,16 +52,6 @@ type cloneState struct {
 	// note is said to the main agent once, with the result of the next message.
 	note string
 }
-
-// reopenError is the failure to open again a place a record holds: the place is gone,
-// and so is the peer's work in it.
-type reopenError struct {
-	msg string
-	err error
-}
-
-func (e *reopenError) Error() string { return e.msg + ": " + e.err.Error() }
-func (e *reopenError) Unwrap() error { return e.err }
 
 func newClone(p *peer, cell *extension.PlaceCell) *cloneState {
 	return &cloneState{p: p, cell: cell}
@@ -166,26 +156,40 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 	}
 	var place extension.Place
 	reopened := false
-	if k.secret != "" {
-		place, err = places.Reopen(ctx, k.cell, k.again, k.secret)
-		k.secret, k.again = "", ""
-		if err != nil {
-			return "", &reopenError{msg: fmt.Sprintf("the peer %s's place from the earlier session is gone, and cannot be opened again: its work there is lost; create the peer again", p.name), err: err}
+	oldHandle := "" // a place from the earlier session that could not be opened again
+	if k.again != "" {
+		place, err = places.Reopen(ctx, k.cell, k.again)
+		switch {
+		case err == nil:
+			reopened = true
+			k.again = ""
+		case errors.Is(err, extension.ErrPlaceUnavailable):
+			// Held, gone, unknown to the box, or its credential opened nothing twice:
+			// the peer gets a fresh place, and what the old one held is told so that it
+			// can still be brought.
+			oldHandle, k.again = k.again, ""
+			c.env.Log("peer %s: its place %s cannot be opened again: %v", p.name, oldHandle, err)
+		default:
+			// Not known to be final: the handle stays, and the next message tries again.
+			return "", fmt.Errorf("the peer %s's place %s from the earlier session could not be opened again: %w", p.name, k.again, err)
 		}
-		reopened = true
-	} else if place, err = places.Open(ctx, k.cell); err != nil {
-		return "", err
+	}
+	if place == nil {
+		if place, err = places.Open(ctx, k.cell); err != nil {
+			return "", err
+		}
 	}
 	k.place, k.handle, k.held = place, place.Handle(), false
 	if files := c.env.ToolEnv().Files; files != nil && c.clones != nil {
 		c.clones.Add(files, k.handle, k)
 	}
-	// The secret goes on the record only where the store is private and the place
-	// persists: then a resumed session reopens the place a closed session left resting.
+	// The handle goes on the record only where the store is private and the place
+	// persists: then a resumed session has the place a closed session left resting
+	// reissued and opens it. No credential is on the record.
 	if places.Keep() {
 		if rec, _ := c.where(ctx); rec != nil {
 			d := p.def
-			d.PlaceHandle, d.PlaceSecret = place.Handle(), place.Secret()
+			d.PlaceHandle = place.Handle()
 			if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, d); err != nil {
 				c.env.Log("peer %s: recording its place: %v", p.name, err)
 			}
@@ -197,6 +201,9 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 	k.unkept = false
 	now := time.Now().UTC().Format(time.RFC3339)
 	switch {
+	case oldHandle != "":
+		k.note = fmt.Sprintf("its place %s from the earlier session could not be opened again, so it works in a fresh copy; what was committed in %s can be brought with `bring %s` if the box still holds it", oldHandle, oldHandle, oldHandle)
+		return fmt.Sprintf("[Your place from the earlier session (%s) could not be opened again; you are in a fresh copy of the main agent's files, taken at %s, and none of your earlier work is in it.]\n\n", oldHandle, now), nil
 	case reopened:
 		return fmt.Sprintf("[You are back in your place, %s, as you left it; the main agent's files are as they stood when it was copied.]\n\n", k.handle), nil
 	case unkept:
@@ -237,23 +244,4 @@ func (p *peer) cloned(res agenttool.Result, err error) (agenttool.Result, error)
 		appendText(&res, f)
 	}
 	return res, err
-}
-
-// loseClone has the peer whose place is gone listed as not available, as one that could
-// not be built again is: a peer created with its name gets a place of its own.
-func (c *peerSet) loseClone(ctx context.Context, p *peer, why error) {
-	c.mu.Lock()
-	if c.peers[p.name] == p {
-		delete(c.peers, p.name)
-		if c.lost == nil {
-			c.lost = map[string]string{}
-		}
-		c.lost[p.name] = why.Error()
-	}
-	c.mu.Unlock()
-	if p.exec != nil {
-		if err := p.exec.Close(context.WithoutCancel(ctx)); err != nil {
-			c.env.Log("peer %s: ending it after its place was lost: %v", p.name, err)
-		}
-	}
 }

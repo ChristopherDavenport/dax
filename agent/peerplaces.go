@@ -19,9 +19,11 @@ import (
 type PeerPlaces interface {
 	// Derive derives a place from the session's and opens it.
 	Derive(ctx context.Context) (PeerPlace, error)
-	// Reopen opens again the place a peer left resting, from the redeem secret.
-	Reopen(ctx context.Context, handle, secret string) (PeerPlace, error)
-	// Keep says the redeem secret may be put on the record.
+	// Reopen opens again the place a peer left resting: it is given a new
+	// credential by the box, which this side makes and keeps in memory. A place
+	// that cannot be opened again is extension.ErrPlaceUnavailable.
+	Reopen(ctx context.Context, handle string) (PeerPlace, error)
+	// Keep says the place's handle may be put on the record.
 	Keep() bool
 	// State is the state the box tells of the derived place with the handle:
 	// offered, working, resting, held, brought or gone.
@@ -37,8 +39,6 @@ type PeerPlaces interface {
 // PeerPlace is a derived place, open as a session of its own.
 type PeerPlace interface {
 	Handle() string
-	// Secret is the redeem secret, for the record where Keep says it may go.
-	Secret() string
 	// Executor runs the tools in the place.
 	Executor() connect.Executor
 	// Return has the place's own session return: the work is held for the
@@ -71,8 +71,8 @@ func (s *places) Open(ctx context.Context, cell *extension.PlaceCell) (extension
 	return s.attach(cell, pp), nil
 }
 
-func (s *places) Reopen(ctx context.Context, cell *extension.PlaceCell, handle, secret string) (extension.Place, error) {
-	pp, err := s.p.Reopen(ctx, handle, secret)
+func (s *places) Reopen(ctx context.Context, cell *extension.PlaceCell, handle string) (extension.Place, error) {
+	pp, err := s.p.Reopen(ctx, handle)
 	if err != nil {
 		return nil, err
 	}

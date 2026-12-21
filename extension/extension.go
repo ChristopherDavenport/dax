@@ -608,15 +608,19 @@ func PlaceCellFrom(ctx context.Context) *PlaceCell {
 // and what it holds reaches the session only when it is brought.
 type Places interface {
 	// Open derives a place from the session's, opens it as a session of its own
-	// and has the calls made under cell go to it. Its secret goes to the harness
-	// alone.
+	// and has the calls made under cell go to it. Its credential is the harness's
+	// alone: no tool result, record or model ever holds it.
 	Open(ctx context.Context, cell *PlaceCell) (Place, error)
-	// Reopen opens again, from a secret kept on the record, the place a peer
-	// left resting.
-	Reopen(ctx context.Context, cell *PlaceCell, handle, secret string) (Place, error)
-	// Keep says the redeem secret may go on the record, so that a resumed
+	// Reopen opens again the place with the handle, which a peer left resting: it
+	// has the box give the place a new credential, which the harness makes and
+	// keeps in memory. A place that cannot be opened again (a session holds it,
+	// it is gone, the box does not know the handle, or its credential was
+	// replaced twice in a row) is ErrPlaceUnavailable; any other error is
+	// not known to be final.
+	Reopen(ctx context.Context, cell *PlaceCell, handle string) (Place, error)
+	// Keep says the place's handle may go on the record, so that a resumed
 	// session finds a resting place again: the session's store is private to
-	// the user and the place persists.
+	// the user and the place persists. No credential is ever recorded.
 	Keep() bool
 	// State is the state the box tells of the place with the handle, which no
 	// session holds open: offered, working, resting, held, brought or gone.
@@ -636,6 +640,11 @@ type Places interface {
 // longer the one expected.
 var ErrPlaceChanged = errors.New("the place changed state")
 
+// ErrPlaceUnavailable is what Places.Reopen returns for a place that cannot be opened
+// again: the box refused (held, gone, unknown handle) or its credential opened
+// nothing twice. The caller gives the peer a fresh place and names the old handle.
+var ErrPlaceUnavailable = errors.New("the place cannot be opened again")
+
 // The states Places.State tells, as the box's derived tool names them.
 const (
 	PlaceStateOffered = "offered"
@@ -653,9 +662,6 @@ const (
 type Place interface {
 	// Handle is short and public; the session's tools name the place by it.
 	Handle() string
-	// Secret is the redeem secret. It is for the record, and only where Keep
-	// says it may be kept: nothing the model reads holds it.
-	Secret() string
 	// Return ends the place's own session with its work returned to the
 	// session's place, held until it is brought: the peer's hand-over.
 	Return(ctx context.Context) error

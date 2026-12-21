@@ -319,7 +319,7 @@ func (c *peerSet) dropPlace(ctx context.Context, p *peer, handle, state string) 
 		_ = place.Close()
 	}
 	k.mu.Lock()
-	k.place, k.secret, k.again = nil, "", ""
+	k.place, k.again = nil, ""
 	k.mu.Unlock()
 	return nil
 }

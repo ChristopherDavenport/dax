@@ -261,6 +261,29 @@ func TestLifecycleSweep(t *testing.T) {
 	}
 }
 
+// derive and reissue send the verifier and the handle, never a token: the box is
+// given only the hash.
+func TestLifecycleDeriveAndReissueSendOnlyAVerifier(t *testing.T) {
+	tok, err := MintToken(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeCaller{res: answer(t, map[string]string{"handle": "p1"})}
+	if _, err := NewLifecycle(f).Derive(context.Background(), tok.Verifier()); err != nil {
+		t.Fatal(err)
+	}
+	if f.call.Tool != "derive" || string(f.call.Args) != `{"verifier":"`+tok.Verifier()+`"}` {
+		t.Errorf("derive sent %s %s", f.call.Tool, f.call.Args)
+	}
+	f = &fakeCaller{res: answer(t, map[string]string{"handle": "p1", "state": "resting"})}
+	if _, err := NewLifecycle(f).Reissue(context.Background(), "p1", tok.Verifier()); err != nil {
+		t.Fatal(err)
+	}
+	if f.call.Tool != "reissue" || string(f.call.Args) != `{"handle":"p1","verifier":"`+tok.Verifier()+`"}` || strings.Contains(string(f.call.Args), tok.Reveal()) {
+		t.Errorf("reissue sent %s %s", f.call.Tool, f.call.Args)
+	}
+}
+
 // checkErr fails the test unless err is nil when want is "", and otherwise an
 // error whose text contains want.
 func checkErr(t *testing.T, err error, want string) {
