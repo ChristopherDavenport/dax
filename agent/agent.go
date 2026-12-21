@@ -1286,7 +1286,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		// The task guidance is outermost, so no cap cuts it
 		// (taskguidewrap.go).
-		return withTaskGuide(s.capTool(s.imageGate(t)))
+		return withTaskGuide(s.capTool(s.imageGate(elicitingTool(t))))
 	}))
 	// The session's MCP servers are decided before the extensions' Kit,
 	// whose Env.Rules says which saved grants are in force with them.
@@ -3060,6 +3060,9 @@ func (s *Session) mcpOptions(name string, dial mcpDial) []mcpclient.Option {
 		// once and its result arrives as the call's late result, as a dax
 		// tool's task does.
 		mcpclient.WithTasks(),
+		// A server's question mid-call goes to the call's elicitor, the
+		// session's (elicit), naming the server (mcpelicit.go).
+		mcpclient.WithElicitation(),
 	}
 }
 

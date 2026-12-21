@@ -1083,9 +1083,11 @@ const textSchema = `{"type":"object","x-dax":"text-question","properties":{"answ
 // one string property with dax's mark, which every front of dax's
 // answers with what the user typed: a reply that is not an explicit no
 // is the answer, and a bare yes is "yes". Read the answer with
-// TextAnswer. Only this form is answered so; any other form, an MCP
-// server's of one text field included, is cancelled as before, since
-// its constraints (an enum, a pattern) are not the fronts' to check.
+// TextAnswer. Only this form is answered so; any other form is
+// cancelled, since its constraints (an enum, a pattern) are not the
+// fronts' to check. An MCP server's form of one plain string field
+// (no constraints) is put to the fronts as this question, and its answer
+// sent back as that field (agent/mcpelicit.go).
 func TextQuestion(message string) agenttool.Elicitation {
 	return agenttool.Elicitation{Message: message, Schema: json.RawMessage(textSchema)}
 }

@@ -420,7 +420,10 @@ func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttoo
 		call.Args = s.unstamped(call.Name, call.Args)
 		ctx = agentturn.ContextWithAskedCall(ctx, call)
 	case !asked || call.Parent != "":
-		q.Message = "a tool asks: " + q.Message
+		// An MCP server's question already names the server (mcpAsker).
+		if mcp, _ := ctx.Value(mcpAskKey{}).(bool); !mcp {
+			q.Message = "a tool asks: " + q.Message
+		}
 	}
 	ans, err := s.ask(ctx, q)
 	switch {
