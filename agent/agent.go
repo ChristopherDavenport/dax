@@ -1286,7 +1286,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		// The task guidance is outermost, so no cap cuts it
 		// (taskguidewrap.go).
-		return withTaskGuide(s.capTool(s.imageGate(elicitingTool(t))))
+		return withTaskGuide(s.capTool(s.imageGate(s.elicitingTool(t))))
 	}))
 	// The session's MCP servers are decided before the extensions' Kit,
 	// whose Env.Rules says which saved grants are in force with them.

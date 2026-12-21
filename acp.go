@@ -30,6 +30,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/acp"
 	"github.com/ChristopherDavenport/dax/internal/render"
 	"github.com/ChristopherDavenport/dax/policy"
@@ -509,8 +510,8 @@ func (a *acpSession) event(ctx context.Context, ev agentturn.Event) error {
 // v1 has no way to ask it.
 func (a *acpSession) question(ctx context.Context, q agentturn.Question) {
 	rctx := agentturn.ContextWithAnswerer(ctx, AtEditor)
-	if q.Call == nil {
-		_ = a.sess.Reply(rctx, q.ID, agenttool.Answer{Action: agenttool.ActionDecline, Note: "the editor cannot answer this question"})
+	if ans, ok := acpUnasked(q); ok {
+		_ = a.sess.Reply(rctx, q.ID, ans)
 		return
 	}
 	offer := a.sess.QuestionOffer(ctx, q)
@@ -527,6 +528,21 @@ func (a *acpSession) question(ctx context.Context, q agentturn.Question) {
 	default:
 		_ = a.sess.Reply(rctx, q.ID, agenttool.Answer{Action: agenttool.ActionAccept, Content: json.RawMessage(`{}`)})
 	}
+}
+
+// acpUnasked is the answer to a question the editor cannot be asked, for
+// one that is not about a call: declined, as before, except an MCP
+// server's, which is cancelled, since nobody chose (the same answer a
+// session with nobody answering gives it).
+func acpUnasked(q agentturn.Question) (agenttool.Answer, bool) {
+	if q.Call != nil {
+		return agenttool.Answer{}, false
+	}
+	const note = "the editor cannot answer this question"
+	if extension.IsMCPQuestion(q.Elicitation.Message) {
+		return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy, Note: note}, true
+	}
+	return agenttool.Answer{Action: agenttool.ActionDecline, Note: note}, true
 }
 
 // ask puts a call to the editor: allow once, reject, and allow always

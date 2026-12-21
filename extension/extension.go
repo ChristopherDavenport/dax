@@ -1138,6 +1138,37 @@ func TextContent(text string) json.RawMessage {
 // textField is a TextQuestion's one property.
 const textField = "answer"
 
+type mcpAskKey struct{}
+
+// WithMCPAsk marks the question asked on ctx as an MCP server's, worded
+// by dax with the server's name, so the session does not word it as a
+// tool's again. A hop that puts the question to another context (a
+// created peer's, up to its caller's) carries the mark across.
+func WithMCPAsk(ctx context.Context) context.Context {
+	return context.WithValue(ctx, mcpAskKey{}, true)
+}
+
+// MCPAsk reports whether ctx is WithMCPAsk's.
+func MCPAsk(ctx context.Context) bool {
+	v, _ := ctx.Value(mcpAskKey{}).(bool)
+	return v
+}
+
+// IsMCPQuestion reports whether message is worded as an MCP server's
+// question (`the MCP server "name" asks ...`), after any leading
+// "[who] " marks a hop added. A front that cannot show the question
+// uses it to cancel it, as nobody chose, rather than decline it.
+func IsMCPQuestion(message string) bool {
+	for strings.HasPrefix(message, "[") {
+		i := strings.Index(message, "] ")
+		if i < 0 {
+			return false
+		}
+		message = message[i+2:]
+	}
+	return strings.HasPrefix(message, `the MCP server "`)
+}
+
 // FixedMatchers is a Matchers for matchers that read only a call's
 // arguments, a glob over one of them say, and so need nothing of the
 // session.

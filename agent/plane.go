@@ -401,10 +401,10 @@ func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttoo
 	switch {
 	case q.URL != "":
 		s.opts.log("[a tool asks you to visit %s: %s]", view.Clean(q.URL), view.Clean(q.Message))
-		return agenttool.Answer{Action: agenttool.ActionCancel}, nil
+		return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}, nil
 	case hasFields(q.Schema) && !text:
 		s.opts.log("[a tool asks for a form dax cannot show: %s]", view.Clean(q.Message))
-		return agenttool.Answer{Action: agenttool.ActionCancel}, nil
+		return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}, nil
 	}
 	// A call an A2A caller's conversation asks about (front/a2a puts
 	// it with agentturn.Ask) is the policy's question, not a tool's; so
@@ -421,14 +421,16 @@ func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttoo
 		ctx = agentturn.ContextWithAskedCall(ctx, call)
 	case !asked || call.Parent != "":
 		// An MCP server's question already names the server (mcpAsker).
-		if mcp, _ := ctx.Value(mcpAskKey{}).(bool); !mcp {
+		if !extension.MCPAsk(ctx) {
 			q.Message = "a tool asks: " + q.Message
 		}
 	}
 	ans, err := s.ask(ctx, q)
 	switch {
 	case err != nil:
-		return agenttool.Answer{Action: agenttool.ActionCancel}, nil
+		// Nobody answered: a rule's cancel, not the person's, which the
+		// record would otherwise name as theirs.
+		return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}, nil
 	case ans.Action == agenttool.ActionAccept && text:
 		// A front that answers a text question with a note (the
 		// terminal client's) gave the answer as the note: it is the
