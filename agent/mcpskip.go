@@ -51,10 +51,11 @@ func (s *Session) lane(m MCPServer) (mcpLane, MCPServerInfo, error) {
 // is free for /mcp add.
 func (s *Session) skipMCP(m MCPServer, cause error) {
 	name := m.Name
-	why := view.CleanLine(withoutURLSecrets(m.URL, cause.Error()))
+	raw := redactSecrets(m, cause.Error())
+	why := view.CleanLine(withoutURLSecrets(m.URL, raw))
 	fmt.Fprintf(mcpWarnings(name), "did not start: %s; the session goes on without it\n", why)
-	// The model is told once, in the statement it reads.
-	s.noteUnavailable("mcp "+name, "did not start: "+why)
+	// The model is told, in the part it reads, in the server's words quoted as its own.
+	s.noteUnavailable(mcpName(name), providerWords("did not start", why))
 	s.serversMu.Lock()
 	s.servers = slices.DeleteFunc(s.servers, func(i MCPServerInfo) bool { return i.Name == name })
 	s.serversMu.Unlock()

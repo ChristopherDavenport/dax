@@ -659,7 +659,7 @@ func TestAResumeSaysWhichLoadedToolsAreGone(t *testing.T) {
 				if list != "" {
 					t.Errorf("the statement lists %q", list)
 				}
-			} else if name, reason, _ := strings.Cut(strings.TrimSuffix(c.want, ")"), " ("); list != "Not available:\n  "+name+": "+reason {
+			} else if name, reason, _ := strings.Cut(strings.TrimSuffix(c.want, ")"), " ("); list != "Not available:\n  mcp p: "+name+": "+reason {
 				t.Errorf("the statement lists %q, want %s: %s", list, name, reason)
 			}
 			if c.want == "" {

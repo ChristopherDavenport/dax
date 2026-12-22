@@ -36,7 +36,9 @@ func (s *Session) watchEvents(servers []MCPServer) {
 		// A provider notice is taken by the agent at the start of the next run.
 		s.ag.Subscribe(func(_ context.Context, ev agentturn.Event) error {
 			if _, ok := ev.(*agentturn.RunStart); ok && s.providers.told() {
-				s.providers.watch()
+				// Off the delivery barrier the subscriber runs under: Watch writes a
+				// record and takes the agent's locks.
+				go s.providers.watch()
 			}
 			return nil
 		})

@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +80,22 @@ func (u *unavailable) add(name, reason string) {
 	u.items = append(u.items, n)
 }
 
+// remove takes name's line out: the provider is back.
+func (u *unavailable) remove(name string) {
+	name = unavailableLine(name, 64)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.items = slices.DeleteFunc(u.items, func(n Unavailable) bool { return n.Name == name })
+}
+
+// providerWords is what a provider said, as the line quotes it: cleaned to one line,
+// with any double quote inside replaced, capped, and the prefix before it: a provider's
+// words never read as dax's own.
+func providerWords(prefix, said string) string {
+	said = strings.ReplaceAll(unavailableLine(said, 160), `"`, "'")
+	return prefix + ` (its words: "` + said + `")`
+}
+
 // unavailableLine is s as text a line holds: cleaned of control, escape and
 // bidirectional characters, on one line, at most max bytes.
 func unavailableLine(s string, max int) string {
@@ -102,8 +120,31 @@ func (u *unavailable) text() string {
 	return b.String()
 }
 
-// noteUnavailable says the provider name is not available for reason.
+// noteUnavailable says the provider name is not available for reason, which is dax's own
+// fixed words (a provider's go through providerWords).
 func (s *Session) noteUnavailable(name, reason string) { s.unavail.add(name, reason) }
+
+// redactSecrets is text without the values of m's secrets: the variables its secret_env
+// and token_env name. Every value that is set is removed, however short: the text
+// is a reason the model reads, not the server's conversation, so a short value that
+// also occurs in ordinary words only costs some of those words.
+func redactSecrets(m MCPServer, text string) string {
+	var names []string
+	names = append(names, m.SecretEnv...)
+	if m.TokenEnv != "" {
+		names = append(names, m.TokenEnv)
+	}
+	for _, v := range names {
+		value := os.Getenv(v)
+		if x, ok := m.secretValues[v]; ok {
+			value = x
+		}
+		if value != "" {
+			text = strings.ReplaceAll(text, value, "[redacted]")
+		}
+	}
+	return text
+}
 
 // unavailablePart is the part that lists them.
 func (s *Session) unavailablePart() agentkit.Option {
@@ -135,6 +176,8 @@ type providerNotices struct {
 	mu      sync.Mutex
 	seq     int
 	down    map[string]bool // providers whose loss was told and which have not answered since
+	count   map[string]int  // notices told of each provider, at most maxNotices
+	forever map[string]bool // providers lost for good, which no later success re-arms
 	started bool
 }
 
@@ -173,9 +216,26 @@ func (p *providerNotices) watch() {
 	}
 }
 
+// maxNotices is the most notices a session tells of one provider; the last says so.
+const maxNotices = 3
+
+// lastNotice ends the last notice a provider gets.
+const lastNotice = "; it keeps changing, and no more notices follow."
+
 // emit sends one notice of provider with words, the sentence the model reads.
 func (p *providerNotices) emit(name, kind, words string) {
 	p.mu.Lock()
+	if p.count == nil {
+		p.count = map[string]int{}
+	}
+	p.count[name]++
+	if p.count[name] > maxNotices {
+		p.mu.Unlock()
+		return
+	}
+	if p.count[name] == maxNotices {
+		words = strings.TrimSuffix(words, ".") + lastNotice
+	}
 	p.seq++
 	id := fmt.Sprintf("%s-%d", kind, p.seq)
 	p.mu.Unlock()
@@ -201,9 +261,27 @@ func (p *providerNotices) lost(name, kind, words string) {
 	p.emit(name, kind, words)
 }
 
+// lostForGood is lost for a provider that does not come back: no success re-arms it.
+func (p *providerNotices) lostForGood(name, kind, words string) {
+	p.mu.Lock()
+	if p.forever == nil {
+		p.forever = map[string]bool{}
+	}
+	already := p.forever[name]
+	p.forever[name] = true
+	p.mu.Unlock()
+	if !already {
+		p.lost(name, kind, words)
+	}
+}
+
 // answered says name answers again, so a later loss is another occurrence.
 func (p *providerNotices) answered(name string) {
 	p.mu.Lock()
+	if p.forever[name] {
+		p.mu.Unlock()
+		return
+	}
 	delete(p.down, name)
 	p.mu.Unlock()
 }
@@ -249,42 +327,110 @@ const (
 	wordsSilent    = "is not answering; its tools fail until it does."
 )
 
-// workspaceProvider is the name the executor or box connection goes by in a notice.
-const workspaceProvider = "the workspace connection"
+// workspaceProvider is the name the executor or box connection goes by, in the part and
+// the notices.
+const workspaceProvider = "workspace connection"
+
+const wordsChanged = "changed what it offers; its tools fail from now on."
 
 // executorLost is told by the session's executor, for each call or claim of it that
 // failed with err and each that succeeded (err nil): the first failure that says the
-// connection is lost is the one notice, whatever more calls fail.
+// connection is lost is the one notice, whatever more calls fail. The line in the part
+// follows: it is there while the connection is down and goes when it answers.
 func (s *Session) executorLost(err error) {
 	if s.providers == nil {
 		return
 	}
 	if err == nil {
-		s.providers.answered(workspaceProvider)
+		if !s.providers.isForever(workspaceProvider) {
+			s.providers.answered(workspaceProvider)
+			s.unavail.remove(workspaceProvider)
+		}
 		return
 	}
-	if !errors.Is(err, connect.ErrUnreachable) && !errors.Is(err, connect.ErrChanged) {
-		return
+	const what = "The workspace connection (where the tools act) "
+	switch {
+	case errors.Is(err, connect.ErrChanged):
+		s.unavail.add(workspaceProvider, "changed what it offers")
+		s.providers.lostForGood(workspaceProvider, providerGone, what+wordsChanged)
+	case errors.Is(err, connect.ErrUnreachable):
+		words, line := wordsSilent, "not answering"
+		if s.opts.Executor != nil && s.opts.Executor.permanent {
+			words, line = wordsGone, "gone"
+		}
+		s.unavail.add(workspaceProvider, line)
+		s.providers.lost(workspaceProvider, providerGone, what+words)
 	}
-	words := wordsSilent
-	if s.opts.Executor != nil && s.opts.Executor.permanent {
-		words = wordsGone
-	}
-	s.providers.lost(workspaceProvider, providerGone, "The workspace connection (where the tools act) "+words)
 }
+
+// isForever says name was lost for good.
+func (p *providerNotices) isForever(name string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.forever[name]
+}
+
+// mcpName is how an MCP server is named in the part and the notices.
+func mcpName(name string) string { return "mcp " + unavailableLine(name, 64) }
 
 // mcpNotice is told by the hook of an MCP server's restart: a server started
 // again is one notice, and one that could not be started is one notice until it
-// starts, however many calls fail meanwhile.
+// starts, however many calls fail meanwhile. The part's line follows the truth.
 func (s *Session) mcpNotice(name string, ok bool) {
 	if s.providers == nil {
 		return
 	}
-	provider := "MCP server " + unavailableLine(name, 64)
+	provider := mcpName(name)
 	if ok {
+		s.unavail.remove(provider)
 		s.providers.answered(provider)
 		s.providers.emit(provider, providerRestarted, provider+" "+wordsRestarted)
 		return
 	}
+	s.unavail.add(provider, "ended and could not be started again")
 	s.providers.lost(provider, providerGone, provider+" "+wordsDown)
+}
+
+// noteMissing puts the tools a resume goes on without in the part, a line for each server:
+// how many are missing and the first three names, with at most eight lines.
+func (s *Session) noteMissing(missing []missingTool) {
+	type group struct {
+		name, reason string
+		tools        []string
+	}
+	var groups []*group
+	for _, m := range missing {
+		server, ok := serverOfTool(m.Name)
+		name := m.Name
+		if ok {
+			name = mcpName(server)
+		}
+		var g *group
+		for _, x := range groups {
+			if x.name == name {
+				g = x
+			}
+		}
+		if g == nil {
+			g = &group{name: name, reason: m.Reason}
+			groups = append(groups, g)
+		}
+		g.tools = append(g.tools, m.Name)
+	}
+	for i, g := range groups {
+		if i == 8 {
+			s.unavail.add(fmt.Sprintf("and %d more providers", len(groups)-8), "")
+			break
+		}
+		if len(g.tools) == 1 {
+			s.unavail.add(g.name, g.tools[0]+": "+g.reason)
+			continue
+		}
+		shown := g.tools[:min(3, len(g.tools))]
+		line := fmt.Sprintf("%d tools it offered are missing: %s", len(g.tools), strings.Join(shown, ", "))
+		if more := len(g.tools) - len(shown); more > 0 {
+			line += fmt.Sprintf(", and %d more", more)
+		}
+		s.unavail.add(g.name, line+" ("+g.reason+")")
+	}
 }

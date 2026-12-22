@@ -1405,7 +1405,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		agentkit.WithRetry(agentturn.Retry{MaxAttempts: 3}),
 		agentkit.WithInstructions(s.systemPrompt()),
 		agentkit.WithInstructionRefresh(o.InstructionRefresh),
-		s.unavailablePart(),
 	)
 	if o.MaxTurns > 0 {
 		kopts = append(kopts, agentkit.WithMaxTurns(o.MaxTurns))
@@ -1425,6 +1424,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			return agentkit.PartRender{Text: coAuthorLine(o.Name, model)}, nil
 		}))
 	}
+	// Last of the instructions parts: its text changes when a provider is lost or
+	// comes back, and a change invalidates the cache from there on.
+	kopts = append(kopts, s.unavailablePart())
 	if m != nil {
 		kopts = append(kopts, agentkit.WithBeforeTurn(m.beforeTurn))
 	}
@@ -2334,6 +2336,8 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 		return "", err
 	}
 	s.setMCPIdentity(m)
+	// A server of this name that was skipped is here now.
+	s.unavail.remove(mcpName(name))
 	info.Added = label
 	s.serversMu.Lock()
 	s.servers = append(s.servers, info)

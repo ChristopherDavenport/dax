@@ -2004,7 +2004,7 @@ serves (checks, services, language servers, a peer's own place) and the
 connection to the workspace. One that cannot start, or that the session was
 set up to use and the workspace does not offer, is skipped: the session goes
 on, you are told as before, and the model is told once, in the statement it
-reads, a line each under `Not available:` (`  mcp bad: did not start: ...`),
+reads, a line each under `Not available:` (`  mcp bad: did not start (its words: "...")`, the provider's words quoted, with secret values removed),
 in the provider's own words, cleaned to one line and cut at 200 bytes. A set
 nobody configured has no line. One that was there and goes away (an MCP server
 whose process ended, the workspace connection) fails the next call in its own
