@@ -5,6 +5,10 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: the model reads every event in one form: a header `[Event from <source>: type "<name>", ...]`, where the source is an MCP server, a tool's call, another watched source, dax itself or `an origin dax no longer knows`, then one line saying it is untrusted data, then the payload between `<<<event-data` and `event-data>>>`. dax's own notice of a provider now carries the same untrusted-data line and no id.
+
 ## v0.0.101 - 2026-12-22
 
 - Fixed: a clone peer given a fresh place (its work handed over, or its place not given back after a resume) no longer loses track of the old one, which could hold work and a `peers_max` slot that nothing could free. `peers` lists the earlier places that were not brought, and `peer_close` drops them with the peer: unasked when brought, only with `drop_work: true` when their work may not be. A place open in another session, the present one included, is never dropped: the result says it was left. `peer_close` without `drop_work` now also refuses a place that is offered or in a state dax does not know, and says how the work can be brought (for a place left resting by an earlier session, send the peer a message and then `bring` it) or that it cannot be. A message racing a close derives no place.
