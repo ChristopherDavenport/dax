@@ -57,10 +57,31 @@ func firstSession(t *testing.T, rig *peerRig) string {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if st := rig.m.place(placeIDs(rig.m)[1]).state; st != workspace.StateResting {
-		t.Fatalf("the peer's place is %s after the session, want resting", st)
-	}
+	awaitResting(t, rig, "p1")
 	return id
+}
+
+// awaitResting waits until the box says the place is resting. Closing a peer's session
+// does not wait for the box to put its place to rest: the box does that once it sees the
+// connection end, and only the box server's own close waits for it.
+func awaitResting(t *testing.T, rig *peerRig, handle string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for {
+		st, err := rig.places.State(ctx, handle)
+		if err != nil {
+			t.Fatalf("the state of %s: %v", handle, err)
+		}
+		if st == string(workspace.StateResting) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the peer's place is %s after the session, want resting", st)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
 
 var firstCalls = [][2]string{
