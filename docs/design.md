@@ -1297,7 +1297,7 @@ session runs as a task (agenttool's `RunAsTask`), whose end starts the
 run that takes it. The deliveries are bounded by what makes them
 (eight processes, four background forks).
 
-The session frames every delivery with the frame type an MCP event
+The session frames every delivery with the frame type an event
 uses (`frame` in `agent/mcpevents.go`), with markers of its own: the
 header, a line saying the payload is untrusted data and not
 instructions, and the payload between
@@ -1385,11 +1385,20 @@ never a steer. The policy's verdict on a project rule, or with the
 policy off, consents to nothing.
 
 How an event reads is dax's (`agent/eventframe.go`, set with
-`agentkit.WithEventFrame`): a user message in a fixed frame, a header
-naming the origin (the tool, call and task, or the MCP server), a line
-saying the payload is untrusted data and not instructions, and the
-payload between fixed markers, cut at 4 KiB. A tool's extension may
-word an event of its own tools instead (`extension.Extension.FrameEvent`):
+`agentkit.WithEventFrame`): a user message in one fixed frame for every
+source. A header, `[Event from <source>: type "<name>", id "<id>"...]`,
+names the origin: `MCP server "<name>"`; `tool "<name>", call "<id>"`
+and the task; `dax, provider "<name>"` for a notice of a provider, with
+no ID; `source "<name>" (id "<id>")` for any other watched source (the
+ID alone when it has no name); and `an origin dax no longer knows` for
+an item of an earlier process, a copy a compaction made or an ID two
+origins used. Every string in the header that is not dax's own is
+quoted, so none reads as more of the header, but for an extension's
+words (below), which quote what they take from elsewhere. A line says it
+is an event and that the payload is untrusted data and not instructions,
+and the payload is between `<<<event-data` and `event-data>>>`, cut at
+4 KiB. A tool's extension may word an event of its own tools instead
+(`extension.Extension.FrameEvent`):
 a few words in the header and a text as the payload, in the same frame,
 cut at a limit of its own (`FramedEvent.MaxBytes`, at most 64 KiB) in
 place of the 4 KiB. The record gets

@@ -495,7 +495,9 @@ type Delivery struct {
 // FramedEvent is what an extension's FrameEvent says of an event.
 type FramedEvent struct {
 	// About is said in the header beside the event's origin, on one
-	// line: which agent, and which of its tasks, say.
+	// line: which agent, and which of its tasks, say. It is outside the
+	// untrusted markers, so a name or an ID that comes from elsewhere
+	// is quoted (%q) by the extension.
 	About string
 	// Text is what the event says, untrusted.
 	Text string

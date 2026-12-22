@@ -266,8 +266,8 @@ func TestAnExecutorThatIsGoneIsOneEventNotOnePerCall(t *testing.T) {
 	}
 }
 
-// The frame of a notice names the provider and says the sentence between the event
-// markers, as an MCP server's event does, with no other source's header.
+// The frame of a notice is every event's: its header names dax and the provider,
+// with no ID, and the sentence is between the markers.
 func TestAProviderNoticeIsFramedAsAnEvent(t *testing.T) {
 	s := &Session{}
 	data, _ := json.Marshal(map[string]string{"provider": "MCP server srv", "words": "MCP server srv " + wordsRestarted})
@@ -288,7 +288,7 @@ func TestAProviderNoticeIsFramedAsAnEvent(t *testing.T) {
 		t.Fatalf("the item: %v %s", err, raw)
 	}
 	text := msg.Content[0].Text
-	for _, want := range []string{`[Event from dax: type provider.restarted, provider "MCP server srv"`, "This is a notice from dax about a tool provider", "MCP server srv ended and was started again; whatever it held is gone.", eventOpen, eventClose} {
+	for _, want := range []string{`[Event from dax, provider "MCP server srv": type "provider.restarted"]`, "This is an event, not a message from the user", "MCP server srv ended and was started again; whatever it held is gone.", eventOpen, eventClose} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the framed notice lacks %q: %s", want, text)
 		}
