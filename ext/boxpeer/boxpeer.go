@@ -118,8 +118,11 @@ func New(r *Registry) extension.Extension {
 				if json.Unmarshal(args, &a) != nil {
 					return "", nil
 				}
-				c := r.find(te.Files, strings.TrimSpace(a.Handle))
-				if c == nil || !c.HasPlace() {
+				handle := strings.TrimSpace(a.Handle)
+				c := r.find(te.Files, handle)
+				// A peer that has moved on to another place is not handed over for an
+				// earlier one.
+				if c == nil || !c.HasPlace() || c.Handle() != handle {
 					return "", nil
 				}
 				if c.Busy() {

@@ -333,7 +333,11 @@ the policy allowed the call and before it runs, hands an idle peer's place over 
 peer's own session returns) and puts a note saying so before the result, or refuses when
 the peer is mid-run. The peer's `Definition` on the record holds `place`; the handle
 is put there only when `Places.Keep` says so, and no credential ever is: a resumed
-session has the box reissue the place's token (`Places.Reopen`).
+session has the box reissue the place's token (`Places.Reopen`). A peer given a fresh
+place keeps the handles of the earlier ones that were not brought or gone
+(`earlier_places`): one that may hold work is never dropped for that, only by
+`peer_close`, under the same `drop_work` rule as the present one. No place, present
+or earlier, is dropped while another session has it open.
 
 A `peer_create` may name its peer's tools (`ext/agents/grant.go`):
 any of the creating conversation's, resolved by name through `Env.Tool`,

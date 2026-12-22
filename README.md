@@ -769,7 +769,11 @@ until it is sent a message, and lasts for the session.
   brought or gone, the peer gets a fresh copy and is told which (and, for a held one, the
   handle its work can be brought from). A copy that is only resting but could
   not be opened this time is kept: send the message again. Without a kept
-  place a resumed session says the earlier copy was not kept. A session
+  place a resumed session says the earlier copy was not kept. A copy the peer
+  had before its present one, handed over or not given back, is remembered
+  (on the record where the present one is) unless it was brought or is gone,
+  since it may still hold work and a slot: `peers` lists it, and only
+  `peer_close` drops it. A session
   record written before this still carries the old `place_secret` of its
   peers; it no longer opens anything, and `dax sessions export` copies it
   until a scrub rewrites old entries.
@@ -817,11 +821,20 @@ It is tied to the session:
 `peer_close` ends a created peer before that: `name`, and `drop_work`. Its
 conversations end (they stay on the record) and its name is free for
 `peer_create` again; a resumed session does not bring it back. A clone peer
-gives up its place too, which frees its `peers_max` slot. A peer still working
-is refused ("wait for it or cancel its task"), and so is a clone peer whose place
-is working, resting or held and not brought, naming its handle and state: `bring`
-it first. `drop_work: true` closes it anyway, cancels what it is doing and
-**loses the work in its place for good**, so it **asks you**: it is claimed as
+gives up its place too, and the earlier ones it still has, which frees their
+`peers_max` slots (but see below for one open elsewhere). A peer still working is refused ("wait for it or cancel its
+task"), and so is a clone peer with a place whose work is not brought (the one
+it has open, or one that is offered, resting, held, kept or in a state dax does
+not know), naming each handle and state, and how its work is brought where it can
+be: `bring` a held or an open one; a resting one after a resume is first opened
+again by a message to the peer; an earlier one that is neither held nor open, and
+a kept one, cannot be brought.
+`drop_work: true` closes it anyway, cancels what it is doing and **loses the
+work in those places for good**, so it **asks you**. A place that is open in
+another session, the present one or an earlier one, is never dropped and does not
+block the close: the result says it was left, that it keeps its slot while the
+box's place lasts, and that `derived` lists it. Dropping
+work is claimed as
 `peer:drop:<name>`, which no shipped rule allows, where a plain close, claimed as
 `peer:close:<name>`, runs unasked wherever a message to a created peer does (the
 rule `peer_close(peer:close:*)`). A configured peer cannot be closed.

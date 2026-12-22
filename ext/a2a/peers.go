@@ -166,6 +166,10 @@ type Definition struct {
 	// credential is ever on the record: an older record's place_secret member is
 	// not read and is not written again.
 	PlaceHandle string `json:"place_handle,omitempty"`
+	// EarlierPlaces are the handles of the places the peer had before PlaceHandle
+	// that were not brought or gone when it moved on, and so may hold work, oldest
+	// first; peer_close drops them. It is written where PlaceHandle is.
+	EarlierPlaces []string `json:"earlier_places,omitempty"`
 	// Closed says the peer was closed (peer_close): the last entry of a name on the
 	// path being a closed one, a resumed session has no such peer, and the name is free.
 	Closed bool `json:"closed,omitempty"`
@@ -736,6 +740,11 @@ func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition
 		} else {
 			p.clone.unkept = true
 		}
+		for _, h := range d.EarlierPlaces {
+			if h != d.PlaceHandle {
+				p.clone.addEarlier(h)
+			}
+		}
 	}
 	return p, nil
 }
@@ -1060,7 +1069,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		return agenttool.Result{}, fmt.Errorf("no peer named %q: the peers are %s", a.Peer, strings.Join(names, ", "))
 	}
 	if p.closing.Load() {
-		return agenttool.Result{}, fmt.Errorf("the peer %s is being closed (%s); it takes no message", p.name, CloseTool)
+		return agenttool.Result{}, p.errClosing()
 	}
 	// A peer with a place of its own has it open for the message, and is told where it is.
 	if p.clone != nil {
@@ -1091,7 +1100,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			return agenttool.Result{}, err
 		}
 		if p.closing.Load() {
-			return agenttool.Result{}, fmt.Errorf("the peer %s is being closed (%s); it takes no message", p.name, CloseTool)
+			return agenttool.Result{}, p.errClosing()
 		}
 		if f := p.flying(label); f != nil {
 			return p.steer(ctx, label, f, a.Input)
@@ -1191,6 +1200,11 @@ func (p *peer) land(label string) {
 	delete(p.flights, label)
 }
 
+// errClosing is what a message to a peer that is being closed gets.
+func (p *peer) errClosing() error {
+	return fmt.Errorf("the peer %s is being closed (%s); it takes no message", p.name, CloseTool)
+}
+
 // turn waits for the conversation label to have no message of this
 // session's in flight and takes it; the func it returns gives it back.
 // The messages of one response are taken in the order their calls get
@@ -1221,7 +1235,7 @@ func (p *peer) turn(ctx context.Context, label string) (done func(), flown bool,
 			// this lock, so either it saw the turn taken or this sees it closing.
 			p.mu.Unlock()
 			<-ch
-			return nil, false, fmt.Errorf("the peer %s is being closed (%s); it takes no message", p.name, CloseTool)
+			return nil, false, p.errClosing()
 		}
 		p.since[label] = time.Now()
 		p.mu.Unlock()

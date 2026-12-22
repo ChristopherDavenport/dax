@@ -26,7 +26,7 @@ type PeerPlaces interface {
 	// Keep says the place's handle may be put on the record.
 	Keep() bool
 	// State is the state the box tells of the derived place with the handle:
-	// offered, working, resting, held, brought or gone.
+	// offered, working, resting, held, brought, gone or kept.
 	State(ctx context.Context, handle string) (string, error)
 	// Drop drops the derived place with the handle, whatever state it is in.
 	Drop(ctx context.Context, handle string) error

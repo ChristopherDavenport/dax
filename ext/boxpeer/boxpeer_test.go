@@ -85,6 +85,19 @@ func TestTheStepBeforeBring(t *testing.T) {
 	}
 }
 
+// A peer that has moved on to another place is still registered under its earlier one
+// only by mistake or in the instant of the move: bring of that handle leaves it alone.
+func TestBringOfAPeersEarlierPlaceDoesNotHandOverItsPresentOne(t *testing.T) {
+	c := &fakeClone{handle: "p2", place: true, busy: true}
+	r := NewRegistry()
+	files := &tool.Files{}
+	r.Add(files, "p1", c)
+	note, err := New(r).BeforeCall(extension.ToolEnv{Files: files})(context.Background(), "bring", json.RawMessage(`{"handle":"p1"}`))
+	if note != "" || err != nil || c.handedOver != 0 {
+		t.Errorf("bring p1: %q, %v, handed over %d times", note, err, c.handedOver)
+	}
+}
+
 func claiming(name string, calls ...string) agenttool.Tool {
 	return agenttool.NewFunc(name, "a peer tool", json.RawMessage(`{"type":"object"}`),
 		func(context.Context, agenttool.Call) (agenttool.Result, error) { return agenttool.Text("ran"), nil },
