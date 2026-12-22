@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.99 - 2026-12-22
 
 - Changed: one rule for a tool provider that is missing or gone, the same for an MCP server, a set the workspace serves and the connection to the workspace. The model reads, as the last instructions part (`agent.PartUnavailable`, rendered with each request), `Not available:` and a line for each provider that is not there now: `mcp <name>`, `language servers`, `checks`, `services`, `peers' own places`, `workspace connection`. A provider's own words are quoted as its (`mcp bad: did not start (its words: "...")`), cleaned to one line, capped, with the values of the server's `secret_env` and `token_env` removed; dax's own reasons are not quoted. A server lost while the session runs adds its line and one that comes back, restarts or is added again with `/mcp add` takes it away; a resume's missing tools are one line for each server (three names, eight lines at most). A set nobody configured has no line. The messages to the person are as before. A provider lost after the session started also gets one event (`provider.gone`, `provider.restarted`, source `dax:providers`), at most three of a provider in a session, the third saying it is the last; the workspace connection changing what it offers is told once, for good. `agent.Options.Unavailable` and `agent.Unavailable` are new.
 - Removed: `boxcheck.Options.Offered` and `boxservice.Options.Offered`, which decided nothing since v0.0.98; `boxservice.Options` is empty.
