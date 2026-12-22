@@ -52,6 +52,7 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/render"
+	"github.com/ChristopherDavenport/dax/toolrender"
 )
 
 // frontInfo is what a front shows the user about the session.
@@ -860,7 +861,12 @@ func questionOffer(c *openresponses.FunctionCall, reason string, o agent.GrantOf
 	case o.Rule != "":
 		keys = "[y/a/N] (a: allow " + o.Rule + " for this session) "
 	}
-	return view.Clean(fmt.Sprintf("? allow %s %s%s %s", c.Name, c.Arguments, reason, keys))
+	args := c.Arguments
+	// An answer on its way to an MCP server reads as one.
+	if head, answers, rest, ok := toolrender.Answers(c.Name, args); ok {
+		args = rest + "\n  " + head + "\n    " + strings.Join(answers, "\n    ") + "\n "
+	}
+	return view.Clean(fmt.Sprintf("? allow %s %s%s %s", c.Name, args, reason, keys))
 }
 
 // planOf is the plan of a call of dax-plan's exit_plan_mode, "" for any
@@ -984,6 +990,7 @@ func replyOf(q agenttool.Elicitation, line string) agenttool.Answer {
 				line = r
 			}
 		}
+		//lint:ignore SA1019 the fronts still answer a TextQuestion
 		return agenttool.Answer{Action: agenttool.ActionAccept, Content: extension.TextContent(line)}
 	}
 	// A question is answered while its call runs: there is no run to

@@ -108,8 +108,8 @@ type Conversation struct {
 
 // learn takes from a message's result the context ID the peer answered
 // in. A conversation whose context is known (chosen here, or learned
-// before) learns nothing. A new one is kept for the label, the label's
-// tool is built again in it, and it is recorded in the session. kept
+// before) learns nothing. A new one is kept for the label, whose tool
+// reads it at each message, and it is recorded in the session. kept
 // reports whether the conversation has a context after the message.
 func (p *peer) learn(ctx context.Context, label string, res agenttool.Result, err error) (kept bool) {
 	info, _ := res.Details.(a2atool.TaskInfo)
@@ -125,7 +125,6 @@ func (p *peer) learn(ctx context.Context, label string, res agenttool.Result, er
 		return known != ""
 	}
 	p.contexts[label] = id
-	delete(p.tools, label)
 	p.mu.Unlock()
 	rec, _ := p.c.where(ctx)
 	if rec == nil {
@@ -151,7 +150,6 @@ func (c *peerSet) remember(found []Conversation, spawned []string) {
 		}
 		p.mu.Lock()
 		p.contexts[k.Conversation] = k.Context
-		delete(p.tools, k.Conversation)
 		p.mu.Unlock()
 	}
 	for _, id := range spawned {

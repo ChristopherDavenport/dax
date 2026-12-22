@@ -18,7 +18,6 @@ import (
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
-	"github.com/ChristopherDavenport/agentturn/session"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
 	"github.com/a2aproject/a2a-go/a2asrv"
@@ -728,168 +727,138 @@ func TestAnAbortCancelsASubsessionsTaskOnly(t *testing.T) {
 	}
 }
 
-// A remote agent's question reaches whoever answers the session's
-// questions, as a question for text, and the answer goes on the same
-// task; a refusal ends the call and gives the task up; with nobody
-// answering, the call ends with the question for the model, nothing
-// answers in a person's place, and the subsession's task is given up. The record holds the question, the
-// answer and what was said with a refusal, and never the token.
-func TestTheRemotesQuestionGoesToTheSession(t *testing.T) {
-	t.Setenv("PEER_TOKEN", "s3cret-token")
-	for _, tc := range []struct {
-		name      string
-		reply     func(agentturn.Question) agenttool.Answer
-		want      string
-		action    string // the recorded answer's
-		content   string
-		note      string
-		cancelled bool
-	}{
-		{"answered with a note, as the terminal client does", func(agentturn.Question) agenttool.Answer {
-			return agenttool.Answer{Action: agenttool.ActionAccept, Note: "blue"}
-		}, "painted blue\n\npainter asked \"which colour?\" and the user answered \"blue\".", "accept", `{"answer":"blue"}`, "", false},
-		{"answered with the form, as the REPL does", func(agentturn.Question) agenttool.Answer {
-			return agenttool.Answer{Action: agenttool.ActionAccept, Content: json.RawMessage(`{"answer":"green"}`)}
-		}, "painted green\n\npainter asked \"which colour?\" and the user answered \"green\".", "accept", `{"answer":"green"}`, "", false},
-		{"a bare yes", func(agentturn.Question) agenttool.Answer {
-			return agenttool.Answer{Action: agenttool.ActionAccept}
-		}, "painted yes\n\npainter asked \"which colour?\" and the user answered \"yes\".", "accept", `{"answer":"yes"}`, "", false},
-		{"declined", func(agentturn.Question) agenttool.Answer {
-			return agenttool.Answer{Action: agenttool.ActionDecline, Note: "pick one yourself"}
-		}, `painter asked "which colour?" and the question was declined`, "decline", "", "pick one yourself", true},
-		{"nobody answering", nil, "the agent needs more input: which colour?", "", "", "", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			agentSide := asking{cancelled: make(chan a2a.TaskID, 4)}
-			up := serve(t, agentSide)
-			s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint the fence")
-			var asked []agentturn.Question
-			rules := agent.Rules{}
-			if tc.reply != nil {
-				rules.Reply = func(q agentturn.Question) agenttool.Answer {
-					asked = append(asked, q)
-					return tc.reply(q)
-				}
-			}
-			if _, err := agent.Drive(t.Context(), s, rules, openresponses.UserText("go")); err != nil {
-				t.Fatal(err)
-			}
-			got := output(t, s)
-			if !strings.Contains(got, tc.want) {
-				t.Errorf("output %q, want %q", got, tc.want)
-			}
-			if tc.note != "" && strings.Contains(got, tc.note) {
-				t.Errorf("output %q repeats the person's note, which reaches the model as theirs", got)
-			}
-			if tc.reply != nil {
-				want := `a tool asks: the A2A agent painter (` + up.URL + `) needs an answer to go on: reply with it, or refuse. It says: "which colour?"`
-				if len(asked) != 1 || asked[0].Elicitation.Message != want {
-					t.Errorf("asked %+v, want %q", asked, want)
-				} else if !extension.IsTextQuestion(asked[0].Elicitation) {
-					t.Errorf("the question does not ask for text: %s", asked[0].Elicitation.Schema)
-				}
-			}
-			select {
-			case id := <-agentSide.cancelled:
-				if !tc.cancelled {
-					t.Errorf("task %s cancelled", id)
-				}
-			case <-time.After(300 * time.Millisecond):
-				if tc.cancelled {
-					t.Error("the declined task was not given up")
-				}
-			}
-			if cs := callees(t, s); len(cs) != 1 {
-				t.Errorf("callees %+v, want one task for the call and its answer", cs)
-			}
-			if tc.action != "" {
-				q, a := recordedQuestion(t, s)
-				if !strings.Contains(q.Message, `It says: "which colour?"`) || a.Action != tc.action || string(a.Content) != tc.content || a.Note != tc.note {
-					t.Errorf("recorded %q; answer %q content %s note %q", q.Message, a.Action, a.Content, a.Note)
-				}
-			}
-			noToken(t, s)
-		})
-	}
+// contexts records the context of each message the agent is sent.
+type contexts struct {
+	asking
+	mu   *sync.Mutex
+	seen *[]string
 }
 
-// recordedQuestion is the session's recorded question and its answer.
-func recordedQuestion(t *testing.T, s *agent.Session) (ask, answer session.Elicitation) {
-	t.Helper()
-	rd := s.Recorder().Store().(agentsession.Reader)
-	sess, err := rd.Read(t.Context(), s.ID())
+func (c contexts) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q eventqueue.Queue) error {
+	c.mu.Lock()
+	*c.seen = append(*c.seen, reqCtx.ContextID)
+	c.mu.Unlock()
+	return c.asking.Execute(ctx, reqCtx, q)
+}
+
+// relaying sends the last user message to the peer painter, then answers.
+type relaying struct{}
+
+func (relaying) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	input, done := "", false
+	for _, it := range sentInput(req) {
+		switch v := it.(type) {
+		case *openresponses.Message:
+			if v.Role == openresponses.RoleUser {
+				input, done = v.Text(), false
+			}
+		case *openresponses.FunctionCallOutput:
+			done = true
+		}
+	}
+	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	if !done {
+		args, err := json.Marshal(map[string]string{"peer": "painter", "input": input})
+		if err != nil {
+			return err
+		}
+		call, err := em.FunctionCall("", daxa2a.SendTool)
+		if err != nil {
+			return err
+		}
+		if err := call.Arguments(string(args)); err != nil {
+			return err
+		}
+		if err := call.Close(); err != nil {
+			return err
+		}
+		return em.Complete()
+	}
+	msg, err := em.Message(openresponses.PhaseFinalAnswer)
+	if err != nil {
+		return err
+	}
+	if err := msg.Text("done"); err != nil {
+		return err
+	}
+	if err := msg.Close(); err != nil {
+		return err
+	}
+	return em.Complete()
+}
+
+// A configured peer's question is the call's result, the next message of
+// the conversation replies to it on the same task, and no person is asked.
+// A later message goes in the context the peer named.
+func TestTheRemotesQuestionIsTheCallsResult(t *testing.T) {
+	t.Setenv("PEER_TOKEN", "s3cret-token")
+	var mu sync.Mutex
+	var seen []string
+	agentSide := asking{cancelled: make(chan a2a.TaskID, 4)}
+	up := serve(t, contexts{asking: agentSide, mu: &mu, seen: &seen})
+	s, err := agent.New(t.Context(), agent.Options{
+		Model: "scripted", Streamer: relaying{}, Dir: t.TempDir(), UserDir: t.TempDir(),
+		Store:  agentsession.NewMemoryStore(),
+		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}},
+		Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: 2 * time.Second,
+			Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}})},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range sess.Entries() {
-		c, ok := e.(*agentsession.CustomEntry)
-		if !ok || c.NS != session.ElicitationNS {
-			continue
-		}
-		var q session.Elicitation
-		if err := json.Unmarshal(c.Data, &q); err != nil {
+	t.Cleanup(func() { s.Close() })
+	var asked []agentturn.Question
+	rules := agent.Rules{Reply: func(q agentturn.Question) agenttool.Answer {
+		asked = append(asked, q)
+		return agenttool.Answer{Action: agenttool.ActionAccept}
+	}}
+	var got []string
+	for _, in := range []string{"paint the fence", "blue", "now the gate"} {
+		end, err := agent.Drive(t.Context(), s, rules, openresponses.UserText(in))
+		if err != nil {
 			t.Fatal(err)
 		}
-		switch q.Phase {
-		case session.ElicitationAsk:
-			ask = q
-		case session.ElicitationAnswer:
-			answer = q
-		}
+		got = append(got, outputs(end)...)
 	}
-	return ask, answer
+	if len(asked) != 0 {
+		t.Errorf("the person was asked %+v", asked)
+	}
+	if len(got) != 3 || !strings.Contains(got[0], "ended its turn waiting for a reply") || !strings.Contains(got[0], "  | which colour?") {
+		t.Fatalf("outputs %q", got)
+	}
+	if !strings.Contains(got[1], "painted blue") {
+		t.Errorf("the reply gave %q", got[1])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 3 || seen[1] != seen[0] || seen[2] != seen[0] {
+		t.Errorf("the messages were sent in the contexts %q", seen)
+	}
+	noToken(t, s)
 }
 
-// An abort while the remote agent's question waits gives a subsession's
-// task up, as an abort of a working task does; a peer's is left.
-func TestAnAbortWhileTheQuestionWaits(t *testing.T) {
+// The session's close cancels a task left waiting on a question.
+func TestASessionsCloseCancelsATaskLeftWaiting(t *testing.T) {
 	t.Setenv("PEER_TOKEN", "s3cret-token")
 	for _, rel := range []string{daxa2a.Subsession, daxa2a.Peer} {
 		t.Run(rel, func(t *testing.T) {
 			agentSide := asking{cancelled: make(chan a2a.TaskID, 4)}
 			up := serve(t, agentSide)
 			s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, Relation: rel, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint")
-			asked := make(chan struct{}, 1)
-			release := make(chan struct{})
-			defer close(release)
-			done := make(chan *agentturn.RunEnd, 1)
-			// The run ends with the test, so a failure before the abort does
-			// not leave its stream open on the server, whose Close waits on it.
-			runCtx, endRun := context.WithCancel(context.Background())
-			t.Cleanup(endRun)
-			go func() {
-				end, _ := agent.Drive(runCtx, s, agent.Rules{Reply: func(agentturn.Question) agenttool.Answer {
-					asked <- struct{}{}
-					<-release
-					return agenttool.Answer{Action: agenttool.ActionAccept, Note: "late"}
-				}}, openresponses.UserText("go"))
-				done <- end
-			}()
-			select {
-			case <-asked:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the question never came")
-			}
-			s.Abort()
-			select {
-			case end := <-done:
-				if end == nil || end.Reason != agentturn.ReasonAborted {
-					t.Errorf("run ended %+v, want aborted", end)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("the abort waited on the question")
+			if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+				t.Fatal(err)
 			}
 			select {
 			case id := <-agentSide.cancelled:
-				if rel == daxa2a.Peer {
-					t.Errorf("a peer's task %s was cancelled", id)
-				}
-			case <-time.After(time.Second):
-				if rel == daxa2a.Subsession {
-					t.Error("the remote agent saw no tasks/cancel")
-				}
+				t.Fatalf("task %s cancelled while it waits", id)
+			default:
 			}
-			noToken(t, s)
+			s.Close()
+			select {
+			case <-agentSide.cancelled:
+			case <-time.After(5 * time.Second):
+				t.Error("the waiting task was not cancelled")
+			}
 		})
 	}
 }

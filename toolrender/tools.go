@@ -795,6 +795,27 @@ type peerRenderer struct{}
 // needsInput is how tools/a2a's InputRequiredError begins.
 const needsInput = "the agent needs more input"
 
+// endedWaiting is what the first line of a result that is the agent's
+// question says (tools/a2a); the lines after it, each marked "  | ", are
+// the agent's words.
+const endedWaiting = "ended its turn waiting for a reply."
+
+// waitingQuestion is the agent's words in c's result, when the result is
+// its question.
+func waitingQuestion(c view.Call) (string, bool) {
+	all := lines(c.Output)
+	if len(all) == 0 || !strings.HasPrefix(all[0], `[agent "`) || !strings.Contains(all[0], endedWaiting) {
+		return "", false
+	}
+	var said []string
+	for _, l := range all[1:] {
+		if rest, ok := strings.CutPrefix(l, "  | "); ok {
+			said = append(said, rest)
+		}
+	}
+	return strings.Join(said, "\n"), true
+}
+
 func (peerRenderer) Head(c view.Call) (toolview.Line, bool) {
 	return agentRenderer{props: []string{"input"}}.Head(c)
 }
@@ -818,19 +839,29 @@ func (peerRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 			if q == "" || strings.HasPrefix(q, "before it can continue") {
 				return []toolview.Line{dim("asks for more input")}, true
 			}
-			out := []toolview.Line{{toolview.S(toolview.Dim, "asks: "), toolview.S(toolview.Emphasis, clip(lines(q)[0]))}}
-			if rest := lines(q)[1:]; len(rest) > 0 {
-				if !expanded {
-					return append(out, more(len(rest))), true
-				}
-				for _, l := range rest {
-					out = append(out, toolview.Line{toolview.S(toolview.Plain, l)})
-				}
-			}
-			return out, true
+			return asks(q, expanded), true
 		}
+	} else if q, ok := waitingQuestion(c); ok {
+		if q == "" {
+			return []toolview.Line{dim("asks for more input")}, true
+		}
+		return asks(q, expanded), true
 	}
 	return agentRenderer{props: []string{"input"}}.Body(c, expanded)
+}
+
+// asks is a peer's question q as a call's body.
+func asks(q string, expanded bool) []toolview.Line {
+	out := []toolview.Line{{toolview.S(toolview.Dim, "asks: "), toolview.S(toolview.Emphasis, clip(lines(q)[0]))}}
+	if rest := lines(q)[1:]; len(rest) > 0 {
+		if !expanded {
+			return append(out, more(len(rest)))
+		}
+		for _, l := range rest {
+			out = append(out, toolview.Line{toolview.S(toolview.Plain, l)})
+		}
+	}
+	return out
 }
 
 // backgroundRenderer draws the background tool's call: a start as its

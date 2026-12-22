@@ -24,7 +24,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"path"
 	"path/filepath"
@@ -289,7 +291,7 @@ type peer struct {
 	live atomic.Int64
 	// gen is the peer's generation (Definition.Generation).
 	gen int
-	// remote names the peer in a question it asks (answerer), and holds
+	// remote is a configured peer as the config has it: its name, and
 	// the URL it is at.
 	remote Remote
 	client *a2aclient.Client
@@ -799,9 +801,9 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, d Definition, cf
 	// WithAskCaller puts it to the elicitor of the peer_send call. That
 	// is the path a served dax takes under --a2a-escalate, shared, and
 	// the question names the peer and the call. The ToolElicitor is for
-	// a question a call of the peer's puts up itself (a peer_send of its
-	// own, which relays the questions of the peers it created), which
-	// goes to the call that sent it its message (peers_loops.go, asking).
+	// a permission a call of the peer's puts up itself (a peer_send of its
+	// own, which relays the asks of the peers it created), which goes to
+	// the call that sent it its message (peers_loops.go, asking).
 	//
 	// The peer has tasks of its own, as the session's agent has them: a
 	// call of the peer's may leave work running, front/a2a holds the A2A
@@ -814,6 +816,9 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, d Definition, cf
 	main := kit.Config()
 	cfg.ToolRecorder, cfg.ToolElicitor, cfg.RedeliverLate = main.ToolRecorder, c.asking, nil
 	cfg.Tasks, cfg.FrameLateResult = main.Tasks, main.FrameLateResult
+	// A permission a held task of the peer's asks is asked as one a call
+	// of its puts up is.
+	cfg.AskTaskQuestions = main.Tasks
 	// With tasks of its own come the tools that list, read and cancel
 	// them, over the peer's own tasks alone (peers_own.go).
 	cfg = withOwnTasks(cfg)
@@ -1244,48 +1249,74 @@ func (p *peer) conversation(label string) agenttool.Tool {
 	if t := p.tools[label]; t != nil {
 		return t
 	}
-	id := p.contexts[label]
-	if id == "" && p.choose != nil {
-		id = p.choose(label)
-		p.contexts[label] = id
+	if p.contexts[label] == "" && p.choose != nil {
+		p.contexts[label] = p.choose(label)
 	}
-	t := p.build(SendTool, id)
+	t := p.build(SendTool, label)
 	p.tools[label] = t
 	return t
 }
 
-// createdPeerAskRounds is how many times one message to a created peer has
-// its questions answered, in place of tools/a2a's DefaultInputRounds. A
+// createdPeerAskRounds is how many rounds of permissions one message to a
+// created peer may take, in place of tools/a2a's DefaultInputRounds. A
 // created peer is this session's own agent under this session's policy, and
 // each of its asked calls is one round the person answers: a peer that edits
 // several files, or waits on a check, passes eight, and the round refused ends
 // its turn with the work half done and a result it waited for unread. The
-// bound stays, so an answerer that is no person cannot be asked without end.
+// bound stays, so a peer cannot ask without end.
 // A configured peer, an agent elsewhere, keeps the default.
 const createdPeerAskRounds = 256
 
-// build is a tools/a2a tool over the peer's client, named name, its
-// calls in the context contextID, or in one the peer assigns when that
-// is empty. A call the peer's policy escalates (front/a2a's escalated
-// calls) is put to the person as the call it is, naming the peer, and
-// answered on the same task with an approval and its note
-// (WithAskCaller); a plain question is the answerer's; and the result
-// ends with what was said in the person's name (exchanged).
-func (p *peer) build(name, contextID string) agenttool.Tool {
+// build is a tools/a2a tool over the peer's client, named name, for the
+// conversation label. A created peer's calls are in the context the session
+// chose; a configured peer's are in the one the peer assigned, once that is
+// known (contextDefault), so the tool is never built again and keeps the
+// task it left waiting on a question.
+//
+// A question the peer ends its turn on is the call's result, and the next
+// message of the conversation is the reply, on that task (tools/a2a). A
+// permission is not: a call the peer's policy escalates (front/a2a's
+// escalated calls) is put to the person as the call it is, naming the peer,
+// and answered on the same task with an approval and its note
+// (WithAskCaller), through the task once the call has handed it back
+// (WithTaskPermissions).
+func (p *peer) build(name, label string) agenttool.Tool {
 	opts := []a2atool.Option{
 		a2atool.WithName(name),
 		a2atool.WithAskCaller(),
-		a2atool.WithInputRequired(answerer(p.remote)),
-	}
-	if contextID != "" {
-		opts = append(opts, a2atool.WithContextID(contextID))
-	}
-	if !p.outlives {
-		opts = append(opts, a2atool.WithInputRounds(createdPeerAskRounds))
+		a2atool.WithTaskPermissions(),
 	}
 	// A configured peer (outlives) is a server elsewhere, whose reports
 	// are capped a call.
-	return exchanged{Tool: a2atool.New(p.client, p.card, append(opts, p.opts...)...), capsReports: p.outlives}
+	t := exchanged{capsReports: p.outlives}
+	switch {
+	case p.outlives:
+		t.contextID = func() string {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			return p.contexts[label]
+		}
+	default:
+		opts = append(opts, a2atool.WithInputRounds(createdPeerAskRounds))
+		if id := p.contexts[label]; id != "" {
+			opts = append(opts, a2atool.WithContextID(id))
+		}
+	}
+	t.Tool = a2atool.New(p.client, p.card, append(opts, p.opts...)...)
+	return t
+}
+
+// closeTools closes the peer's conversations' tools, which cancels every
+// task one of them left waiting on a question.
+func (p *peer) closeTools() {
+	p.mu.Lock()
+	tools := slices.Collect(maps.Values(p.tools))
+	p.mu.Unlock()
+	for _, t := range tools {
+		if c, ok := t.(io.Closer); ok {
+			_ = c.Close()
+		}
+	}
 }
 
 // The executor's RecorderFor, peer.record, is in peers_end.go.

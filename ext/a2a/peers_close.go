@@ -199,6 +199,9 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 			return refuse(fmt.Errorf("dropping the place %s of the peer %s: %w; the peer stays", handle, a.Name, err))
 		}
 	}
+	// A task left waiting on the peer's question is cancelled while the
+	// peer is still served.
+	p.closeTools()
 	p.cutRuns()
 	c.finishClose(ctx, p, handle)
 	c.mu.Lock()

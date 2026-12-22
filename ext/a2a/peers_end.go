@@ -163,10 +163,13 @@ func (c *hub) close() {
 	for _, m := range mirrors {
 		_ = m.task.Cancel(ctx)
 	}
-	c.end()
 	c.setsMu.Lock()
 	sets := slices.Collect(maps.Values(c.sets))
 	c.setsMu.Unlock()
+	// Tasks left waiting on a peer's question are cancelled, while the
+	// created peers are still served.
+	closeTools(sets)
+	c.end()
 	// A peer's own place ends with its session: the box keeps or drops the place, by how
 	// the session's own place ends (its return asks which).
 	for _, set := range sets {
@@ -354,4 +357,17 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 		}
 		release()
 	}, nil
+}
+
+// closeTools closes every peer's tools of the sets (peer.closeTools).
+func closeTools(sets []*peerSet) {
+	var peers []*peer
+	for _, set := range sets {
+		set.mu.Lock()
+		peers = append(peers, slices.Collect(maps.Values(set.peers))...)
+		set.mu.Unlock()
+	}
+	for _, p := range peers {
+		p.closeTools()
+	}
 }

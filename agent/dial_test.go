@@ -479,9 +479,9 @@ func TestASwapBeforeTheCallIsRefusedByTheExecutor(t *testing.T) {
 	}
 }
 
-// A running command's output arrives as progress, a tool's question
-// reaches the fronts answering as a question event and its answer the tool, and the
-// replay claim is the executor's.
+// A running command's output arrives as progress, an executor's tool's
+// question is put to nobody and answered cancel, and the replay claim is the
+// executor's.
 //
 // The command does not end until the update has reached a subscriber: it
 // prints, then waits for the file "seen", which the subscriber writes
@@ -531,7 +531,7 @@ func TestProgressQuestionsAndReplayCrossFromTheExecutor(t *testing.T) {
 		t.Fatal(err)
 	}
 	outs := outputs(s)
-	if len(outs) != 2 || !strings.Contains(outs[0], "hi") || !strings.Contains(outs[1], "answer accept") {
+	if len(outs) != 2 || !strings.Contains(outs[0], "hi") || !strings.Contains(outs[1], "answer cancel") {
 		t.Errorf("outputs %q", outs)
 	}
 	mu.Lock()
@@ -539,7 +539,7 @@ func TestProgressQuestionsAndReplayCrossFromTheExecutor(t *testing.T) {
 		t.Errorf("updates %q", updates)
 	}
 	mu.Unlock()
-	if len(questions) != 1 || !strings.Contains(questions[0], "Ship it?") {
+	if len(questions) != 0 {
 		t.Errorf("questions %q", questions)
 	}
 	if got := s.x.Replay(ctx, connect.Call{Tool: "status", Call: agenttool.Call{Args: json.RawMessage(`{}`)}}); got != agenttool.ReplaySafe {

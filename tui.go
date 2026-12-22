@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -15,6 +16,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ChristopherDavenport/agentconsole/toolview"
+	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/dax/toolrender"
 
 	"github.com/ChristopherDavenport/agentconsole/client"
 	"github.com/ChristopherDavenport/agentconsole/console"
@@ -47,9 +52,9 @@ import (
 //     yes with a note, or n with an optional reason, answered with
 //     Reply: the sub-agent's run waits inside the main agent's call, so
 //     it cannot be a permission, which a run that ended answers.
-//   - A question a tool asks mid-call (MCP elicitation) that is yes or
-//     no is asked the same way. One that is a form or a page to visit
-//     has no place in a question, and the session cancels it.
+//   - A tool's request for information (MCP elicitation) is not asked:
+//     the session cancels it (Session.elicit). An MCP server's question
+//     and a peer's are results of the model's calls.
 //   - A stamped call that changed since it was allowed returns an error
 //     to the model, which shows in the transcript and which the model
 //     answers by making the call again.
@@ -273,7 +278,7 @@ func (f *tuiFront) session(ctx context.Context, sess *agent.Session, hh *herdrHo
 	}
 	// The client answers the questions asked while a call runs.
 	defer sess.Answering()()
-	opts := append([]console.Option{console.WithToolRenderers(f.info.Renderers), console.WithToolSummarizers(f.info.Summarizers), console.WithChildLabel(childLabel)}, f.console...)
+	opts := append([]console.Option{console.WithToolRenderers(withMCPRenderers(f.info.Renderers, sess.Tools())), console.WithToolSummarizers(f.info.Summarizers), console.WithChildLabel(childLabel)}, f.console...)
 	if f.info.Origin != nil {
 		opts = append(opts, console.WithToolOrigin(f.info.Origin))
 	}
@@ -886,4 +891,21 @@ func terminalTitle(program string, name func() string) func(console.Title) strin
 		}
 		return strings.Join(parts, " · ")
 	}
+}
+
+// withMCPRenderers is rs with toolrender's for the MCP tools connected as
+// the session is shown that rs does not draw.
+func withMCPRenderers(rs toolview.Renderers, tools []agentkit.ToolOrigin) toolview.Renderers {
+	var names []string
+	for _, t := range tools {
+		if _, drawn := rs[t.Name]; !drawn && strings.HasPrefix(t.Name, "mcp__") {
+			names = append(names, t.Name)
+		}
+	}
+	if len(names) == 0 {
+		return rs
+	}
+	out := toolrender.MCP(names...)
+	maps.Copy(out, rs)
+	return out
 }

@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ChristopherDavenport/dax/toolrender"
+
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
@@ -30,7 +32,6 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
-	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/acp"
 	"github.com/ChristopherDavenport/dax/internal/render"
 	"github.com/ChristopherDavenport/dax/policy"
@@ -515,7 +516,7 @@ func (a *acpSession) question(ctx context.Context, q agentturn.Question) {
 		return
 	}
 	offer := a.sess.QuestionOffer(ctx, q)
-	tc := acp.SessionUpdate{ToolCallID: q.Call.CallID, Title: view.Clean(q.Elicitation.Message), Kind: toolKind(q.Call.Name), Status: acp.StatusPending, RawInput: a.sess.Unstamped(q.Call.Name, q.Call.Args)}
+	tc := acp.SessionUpdate{ToolCallID: q.Call.CallID, Title: view.Clean(q.Elicitation.Message + acpAnswers(q.Call.Name, string(q.Call.Args))), Kind: toolKind(q.Call.Name), Status: acp.StatusPending, RawInput: a.sess.Unstamped(q.Call.Name, q.Call.Args)}
 	choice, err := a.ask(ctx, tc, offer.Rule)
 	switch {
 	case err != nil || choice == acp.RejectOnce:
@@ -530,19 +531,23 @@ func (a *acpSession) question(ctx context.Context, q agentturn.Question) {
 	}
 }
 
+// acpAnswers is what a permission's title adds for a call that answers an
+// MCP server's question, "" for any other.
+func acpAnswers(name, args string) string {
+	head, answers, _, ok := toolrender.Answers(name, args)
+	if !ok {
+		return ""
+	}
+	return " (" + head + " " + strings.Join(answers, "; ") + ")"
+}
+
 // acpUnasked is the answer to a question the editor cannot be asked, for
-// one that is not about a call: declined, as before, except an MCP
-// server's, which is cancelled, since nobody chose (the same answer a
-// session with nobody answering gives it).
+// one that is not about a call: declined.
 func acpUnasked(q agentturn.Question) (agenttool.Answer, bool) {
 	if q.Call != nil {
 		return agenttool.Answer{}, false
 	}
-	const note = "the editor cannot answer this question"
-	if extension.IsMCPQuestion(q.Elicitation.Message) {
-		return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy, Note: note}, true
-	}
-	return agenttool.Answer{Action: agenttool.ActionDecline, Note: note}, true
+	return agenttool.Answer{Action: agenttool.ActionDecline, Note: "the editor cannot answer this question"}, true
 }
 
 // ask puts a call to the editor: allow once, reject, and allow always
@@ -706,7 +711,7 @@ func (a *acpSession) answer(ctx context.Context, perms []agent.Permission) ([]ag
 	var out []agentturn.Answer
 	for _, p := range perms {
 		offer := a.sess.GrantOffer(ctx, p.Call.CallID)
-		tc := acp.SessionUpdate{ToolCallID: p.Call.CallID, Title: view.Clean(p.Call.Name + ": " + p.Reason), Kind: toolKind(p.Call.Name), Status: acp.StatusPending, RawInput: rawJSON(p.Call.Arguments)}
+		tc := acp.SessionUpdate{ToolCallID: p.Call.CallID, Title: view.Clean(p.Call.Name + ": " + p.Reason + acpAnswers(p.Call.Name, p.Call.Arguments)), Kind: toolKind(p.Call.Name), Status: acp.StatusPending, RawInput: rawJSON(p.Call.Arguments)}
 		choice, err := a.ask(ctx, tc, offer.Rule)
 		if err != nil {
 			return nil, err

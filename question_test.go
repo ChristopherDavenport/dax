@@ -1,5 +1,7 @@
 package dax
 
+//lint:file-ignore SA1019 the fronts still answer a TextQuestion
+
 import (
 	"bufio"
 	"context"
@@ -69,25 +71,17 @@ func askSession(t *testing.T, a asker) *agent.Session {
 	return sess
 }
 
-// A question for text is answered with the line typed: one that is not
-// an explicit no is the answer, a bare yes is "yes", and a no refuses.
-// At the end of -p's input nobody answers it, which is not a no: the
-// answer is a cancel, and the record names nobody.
-func TestPrintAnswersAQuestionForText(t *testing.T) {
-	for _, tc := range []struct {
-		name, input, out, action, note string
-		content                        string
-	}{
-		{"a reply", "blue\n", "accept:blue", "accept", "", `{"answer":"blue"}`},
-		{"a reply after yes", "y the blue one\n", "accept:the blue one", "accept", "", `{"answer":"the blue one"}`},
-		{"a bare yes", "yes\n", "accept:yes", "accept", "", `{"answer":"yes"}`},
-		{"a bare y", "y\n", "accept:yes", "accept", "", `{"answer":"yes"}`},
-		{"a no with a reason", "n pick yourself\n", "decline:", "decline", "pick yourself", ""},
-		{"the end of the input", "", "cancel:", "cancel", "", ""},
+// A tool's question is not put to the person, whatever its form and though
+// a line waits to answer it: it is cancelled by policy, and recorded.
+func TestAToolsQuestionIsNotPutToThePerson(t *testing.T) {
+	for name, q := range map[string]*agenttool.Elicitation{
+		"a question for text": nil,
+		"a form":              {Message: "which one?", Schema: json.RawMessage(`{"type":"object","properties":{"branch":{"type":"string"}}}`)},
+		"a yes or no":         {Message: "go?"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			sess := askSession(t, asker{})
-			f := &printFront{info: frontInfo{Name: "dax", Prompt: "go"}, in: bufio.NewScanner(strings.NewReader(tc.input))}
+		t.Run(name, func(t *testing.T) {
+			sess := askSession(t, asker{q: q})
+			f := &printFront{info: frontInfo{Name: "dax", Prompt: "go"}, in: bufio.NewScanner(strings.NewReader("y\n"))}
 			if err := f.run(context.Background(), sess, sess); err != nil {
 				t.Fatal(err)
 			}
@@ -101,17 +95,11 @@ func TestPrintAnswersAQuestionForText(t *testing.T) {
 					answered = &q
 				}
 			}
-			if answered == nil {
-				t.Fatal("no answer on the record")
+			if answered == nil || answered.Action != "cancel" || answered.By != agenttool.ByPolicy {
+				t.Errorf("recorded answer %+v, want a cancel by policy", answered)
 			}
-			if answered.Action != tc.action || answered.Note != tc.note || string(answered.Content) != tc.content {
-				t.Errorf("recorded %q, note %q, content %s; want %q, %q, %s", answered.Action, answered.Note, answered.Content, tc.action, tc.note, tc.content)
-			}
-			if tc.input == "" && answered.Source != nil {
-				t.Errorf("an answer nobody gave names %+v", answered.Source)
-			}
-			if out := toolOutput(t, sess); out != tc.out {
-				t.Errorf("the tool got %q, want %q", out, tc.out)
+			if out := toolOutput(t, sess); out != "cancel:" {
+				t.Errorf("the tool got %q, want a cancel", out)
 			}
 		})
 	}
@@ -162,24 +150,16 @@ func (f *fakeSource) Subscribe(fn func(context.Context, agentturn.Event) error) 
 
 func (f *fakeSource) State() agentturn.State { return agentturn.State{} }
 
-// Another's form, an MCP server's of one text field included, plain or
-// an enum, is cancelled as it always was: its constraints are not the
-// fronts' to check, and a bare y must not send "yes" to it.
-func TestAnotherFormOfOneTextFieldIsCancelled(t *testing.T) {
-	for _, schema := range []string{
-		`{"type":"object","properties":{"branch":{"type":"string"}}}`,
-		`{"type":"object","properties":{"env":{"type":"string","enum":["staging","prod"]}},"required":["env"]}`,
-	} {
-		t.Run(schema, func(t *testing.T) {
-			q := agenttool.Elicitation{Message: "which one?", Schema: json.RawMessage(schema)}
-			sess := askSession(t, asker{q: &q})
-			f := &printFront{info: frontInfo{Name: "dax", Prompt: "go"}, in: bufio.NewScanner(strings.NewReader("y\n"))}
-			if err := f.run(context.Background(), sess, sess); err != nil {
-				t.Fatal(err)
-			}
-			if out := toolOutput(t, sess); out != "cancel:" {
-				t.Errorf("the tool got %q, want a cancel", out)
-			}
-		})
+// A permission for a call that answers an MCP server's question says so,
+// with the answers.
+func TestAPermissionToAnswerAServerShowsTheAnswers(t *testing.T) {
+	got := questionOffer(&openresponses.FunctionCall{Name: "mcp__srv__ask", Arguments: `{"q":1,"mcp_continue":{"request":"r","answers":{"q0":{"action":"accept","content":{"name":"Ada"}}}}}`}, "asked", agent.GrantOffer{})
+	for _, want := range []string{`? allow mcp__srv__ask {"q":1}`, "answers srv's question:", `q0: {"name":"Ada"}`, "(asked) [y/N]"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the ask %q does not hold %q", got, want)
+		}
+	}
+	if strings.Contains(got, "mcp_continue") {
+		t.Errorf("the ask shows the raw argument: %q", got)
 	}
 }

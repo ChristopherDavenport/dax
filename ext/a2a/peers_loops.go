@@ -26,8 +26,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentpolicy"
+	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/session"
@@ -35,6 +37,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/boxpeer"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/heldtask"
 )
 
 // loopNote is what a loop that is not the main conversation's is given
@@ -608,14 +611,25 @@ func (h *hub) originCtx(owner string) context.Context {
 	return h.origins[owner]
 }
 
-// asking is the elicitor of a created peer's runs: a question a call
-// of the peer's puts up (a peer's own peer_send, relaying what a peer of
-// its asks of the person) goes to the elicitor of the call that sent the
-// message the run answers, and so up through each level to the person.
-// A question about a call keeps the call (agentturn.AskedCall), which
-// names the peer that asks; any other, one a tool itself puts, is given
-// the peer's name here, by the peer nearest the tool alone.
+// asking is the elicitor of a created peer's runs. A permission a call of
+// the peer's puts up (a peer's own peer_send, relaying what a peer of its
+// asks to run) goes to the elicitor of the call that sent the message the
+// run answers, and so up through each level to the person, the call kept
+// (agentturn.AskedCall), which names the peer that asks. Anything else is
+// a question for information, which only the model it is addressed to
+// answers, as its conversation: it is cancelled by policy.
 func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.Answer, error) {
+	asked, ok := agentturn.AskedCallFrom(ctx)
+	if !ok {
+		h.env.Log("[the peer %s: a tool asks you a question; dax does not put a tool's question to you: %s]", view.CleanLine(extension.OwnerFrom(ctx)), clip(view.CleanLine(q.Message), maxToolQuestion))
+		cancel := func(context.Context, agenttool.Elicitation) (agenttool.Answer, error) {
+			return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}, nil
+		}
+		if rec := agentkit.RecorderFromContext(ctx); rec != nil {
+			return rec.Elicitor(agentsession.ByPolicy, cancel)(ctx, q)
+		}
+		return cancel(ctx, q)
+	}
 	origin := h.originCtx(extension.OwnerFrom(ctx))
 	if origin == nil {
 		return agenttool.Answer{Action: agenttool.ActionCancel}, errors.New("no call is waiting for this peer's question")
@@ -624,42 +638,21 @@ func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.An
 	if !ok {
 		return agenttool.Answer{Action: agenttool.ActionCancel}, errors.New("nobody can be asked: the call that sent the message has no one to put a question to")
 	}
-	if asked, ok := agentturn.AskedCallFrom(ctx); ok {
-		origin = agentturn.ContextWithAskedCall(origin, asked)
-	} else {
-		if name := peerOf(extension.OwnerFrom(ctx)); name != "" && ctx.Value(namedKey{}) == nil {
-			q.Message = "[the peer " + name + "] " + q.Message
-		}
-		origin = context.WithValue(origin, namedKey{}, true)
+	if _, task := agentturn.TaskQuestionFrom(ctx); task {
+		// The caller's elicitor is not told the question is a held
+		// task's, which may wait for somebody to answer.
+		origin = heldtask.With(origin)
 	}
-	// An MCP server's question is worded by dax already and stays so up
-	// the levels, so no hop words it as a tool's.
-	if extension.MCPAsk(ctx) {
-		origin = extension.WithMCPAsk(origin)
-	}
-	octx, cancel := context.WithCancel(origin)
+	octx, cancel := context.WithCancel(agentturn.ContextWithAskedCall(origin, asked))
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 	return elicit(octx, q)
 }
 
-// namedKey marks, on the context a question goes up on, that the peer it
-// came from has been named.
-type namedKey struct{}
-
-// peerOf is the name of the created peer whose conversation's runs carry
-// owner, "" for an owner that is none (SpawnID: a peer's name holds no
-// underscore).
-func peerOf(owner string) string {
-	rest, ok := strings.CutPrefix(owner[strings.LastIndex(owner, "/")+1:], "peer_")
-	if !ok {
-		return ""
-	}
-	head, _, _ := strings.Cut(rest, "_")
-	name, _, _ := strings.Cut(head, "G")
-	return name
-}
+// maxToolQuestion bounds a tool's unasked question in the line about
+// it, in runes.
+const maxToolQuestion = 200
 
 // callerPrefix starts the key of a loop that is an A2A caller's
 // conversation, or a peer's under one.

@@ -281,6 +281,7 @@ func (s *Session) Viewing() (done func()) {
 	}
 	v.n++
 	v.mu.Unlock()
+	s.retryQuestions()
 	var once sync.Once
 	return func() {
 		once.Do(func() {

@@ -1302,7 +1302,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		// The task guidance is outermost, so no cap cuts it
 		// (taskguidewrap.go).
-		return withTaskGuide(s.capTool(s.imageGate(s.elicitingTool(t))))
+		return withTaskGuide(s.capTool(s.imageGate(t)))
 	}))
 	// The session's MCP servers are decided before the extensions' Kit,
 	// whose Env.Rules says which saved grants are in force with them.
@@ -1668,6 +1668,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// A watched source's error no call returns is said (mcpwatch.go).
 	// TODO: agentkit has no option for it yet; set here on the config.
 	cfg.OnWatchError = func(id string, err error) { warnf("events of source %s: %v", id, err) }
+	// A permission a held task asks after its call returned (a peer's) is
+	// asked of the person as a call's is (elicit).
+	cfg.AskTaskQuestions = cfg.Tasks
 	s.ag = agentturn.New(cfg, seed...)
 	// A fold keeps the record's unclaimed prompts too: an older
 	// record's typed lines, -p's prompt.
@@ -3081,9 +3084,9 @@ func (s *Session) mcpOptions(name string, dial mcpDial) []mcpclient.Option {
 		// once and its result arrives as the call's late result, as a dax
 		// tool's task does.
 		mcpclient.WithTasks(),
-		// A server's question mid-call goes to the call's elicitor, the
-		// session's (elicit), naming the server (mcpelicit.go).
-		mcpclient.WithElicitation(),
+		// A server's question is the call's result, which the model's
+		// next call of the tool answers (mcpelicit.go).
+		mcpclient.WithQuestionsAsResults(mcpclient.RefuseQuestions(s.refuseCredential(name))),
 	}
 }
 

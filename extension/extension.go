@@ -1079,15 +1079,16 @@ func OwnGrants(ctx context.Context) bool {
 const textSchema = `{"type":"object","x-dax":"text-question","properties":{"answer":{"type":"string"}},"required":["answer"]}`
 
 // TextQuestion is a question a tool asks the user for a line of text,
-// not a yes or a no: a remote agent's "which colour?". It is a form of
-// one string property with dax's mark, which every front of dax's
-// answers with what the user typed: a reply that is not an explicit no
-// is the answer, and a bare yes is "yes". Read the answer with
-// TextAnswer. Only this form is answered so; any other form is
-// cancelled, since its constraints (an enum, a pattern) are not the
-// fronts' to check. An MCP server's form of one plain string field
-// (no constraints) is put to the fronts as this question, and its answer
-// sent back as that field (agent/mcpelicit.go).
+// not a yes or a no: "which colour?". It is a form of one string property
+// with dax's mark, which every front of dax's answers with what the user
+// typed: a reply that is not an explicit no is the answer, and a bare yes
+// is "yes". Read the answer with TextAnswer. Only this form is answered
+// so; any other form is cancelled, since its constraints (an enum, a
+// pattern) are not the fronts' to check.
+//
+// Deprecated: dax puts no tool's question to the person, so this one is
+// cancelled unshown. A tool that needs information returns the question
+// as its result, for the model to answer in its next call.
 func TextQuestion(message string) agenttool.Elicitation {
 	return agenttool.Elicitation{Message: message, Schema: json.RawMessage(textSchema)}
 }
@@ -1110,6 +1111,8 @@ func IsTextQuestion(q agenttool.Elicitation) bool {
 // its form's field, or, from a front that answers with a note, the
 // note, or "yes" for a bare yes. ok is false for a decline, a cancel,
 // or a question that is not a TextQuestion.
+//
+// Deprecated: see TextQuestion.
 func TextAnswer(q agenttool.Elicitation, a agenttool.Answer) (text string, ok bool) {
 	if a.Action != agenttool.ActionAccept || !IsTextQuestion(q) {
 		return "", false
@@ -1130,6 +1133,8 @@ func TextAnswer(q agenttool.Elicitation, a agenttool.Answer) (text string, ok bo
 
 // TextContent is the form a front answers a TextQuestion with: text as
 // its field.
+//
+// Deprecated: see TextQuestion.
 func TextContent(text string) json.RawMessage {
 	b, _ := json.Marshal(map[string]string{textField: text})
 	return b
@@ -1137,37 +1142,6 @@ func TextContent(text string) json.RawMessage {
 
 // textField is a TextQuestion's one property.
 const textField = "answer"
-
-type mcpAskKey struct{}
-
-// WithMCPAsk marks the question asked on ctx as an MCP server's, worded
-// by dax with the server's name, so the session does not word it as a
-// tool's again. A hop that puts the question to another context (a
-// created peer's, up to its caller's) carries the mark across.
-func WithMCPAsk(ctx context.Context) context.Context {
-	return context.WithValue(ctx, mcpAskKey{}, true)
-}
-
-// MCPAsk reports whether ctx is WithMCPAsk's.
-func MCPAsk(ctx context.Context) bool {
-	v, _ := ctx.Value(mcpAskKey{}).(bool)
-	return v
-}
-
-// IsMCPQuestion reports whether message is worded as an MCP server's
-// question (`the MCP server "name" asks ...`), after any leading
-// "[who] " marks a hop added. A front that cannot show the question
-// uses it to cancel it, as nobody chose, rather than decline it.
-func IsMCPQuestion(message string) bool {
-	for strings.HasPrefix(message, "[") {
-		i := strings.Index(message, "] ")
-		if i < 0 {
-			return false
-		}
-		message = message[i+2:]
-	}
-	return strings.HasPrefix(message, `the MCP server "`)
-}
 
 // FixedMatchers is a Matchers for matchers that read only a call's
 // arguments, a glob over one of them say, and so need nothing of the

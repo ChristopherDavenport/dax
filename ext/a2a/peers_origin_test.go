@@ -21,6 +21,8 @@ type kitEnv struct{ extension.Env }
 
 func (kitEnv) Kit() *agentkit.Kit { return &agentkit.Kit{} }
 
+func (kitEnv) Log(string, ...any) {}
+
 // noTasks is a Tasks that starts nothing.
 type noTasks struct{ agenttool.Tasks }
 
