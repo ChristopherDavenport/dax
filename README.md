@@ -2836,9 +2836,15 @@ questions while the run goes, ahead of any permission:
   rather than making the call itself under the conversation's grants.
 - A **question a tool asks mid-call** (MCP elicitation) that is yes or no.
   dax's own question for a line of text (a peer's question) is answered
-  with `a` and the text, or `y` for "yes"; any other form, an MCP
-  server's included, or a page to visit, has no screen in the client,
-  and is cancelled.
+  with `a` and the text, or `y` for "yes". An MCP server's question
+  reaches you the same way, worded `the MCP server "<name>" asks: ...`
+  (for a field, `asks for "<field>"` and a note that your reply goes to
+  that server and is kept in the record), with its text cleaned, on one
+  line and last; a form of one plain text field is answered as a line of
+  text, a field that looks like a credential is cancelled unasked, and
+  a call may ask 8 times. Any other form, or a page to visit, has no
+  screen in the client and is cancelled, as is any question when nobody
+  is answering.
 
 A call stamped as auto-allowed that changed before it ran fails with "the
 command changed since it was allowed ... ask again", which shows in the
