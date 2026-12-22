@@ -149,8 +149,9 @@ const ExitTrigger = "background-exit"
 
 // exitDelivery tells the session of a background process that ended on
 // its own: its command, how it ended, how long it ran, and the tail of
-// its output, which the session frames as untrusted data. The session
-// starts a run for it, or lets the run in flight take it.
+// its output, which the session frames as untrusted data. It starts no
+// run: a run in flight takes it before its next model call, and an idle
+// session's next run takes it (extension.Env.Deliver).
 func exitDelivery(deliver func(extension.Delivery) error) func(tool.ExitNotice) {
 	return func(n tool.ExitNotice) {
 		_ = deliver(extension.Delivery{
