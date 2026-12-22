@@ -652,7 +652,16 @@ func TestAResumeSaysWhichLoadedToolsAreGone(t *testing.T) {
 				t.Fatal(err)
 			}
 			said := warned.String()
+			list := r.unavail.text()
 			r.Close()
+			// The model reads the same, in the statement.
+			if c.want == "" {
+				if list != "" {
+					t.Errorf("the statement lists %q", list)
+				}
+			} else if name, reason, _ := strings.Cut(strings.TrimSuffix(c.want, ")"), " ("); list != "Not available:\n  mcp p: "+name+": "+reason {
+				t.Errorf("the statement lists %q, want %s: %s", list, name, reason)
+			}
 			if c.want == "" {
 				if strings.Contains(said, "goes on without") {
 					t.Errorf("said %q", said)

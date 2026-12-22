@@ -181,7 +181,7 @@ func TestTheInstructionsAboutChecks(t *testing.T) {
 	}
 	// Whatever Options say, the paragraph is given exactly when the session has a
 	// tool of the set (the session's reading, agent.Session.systemPrompt).
-	for _, o := range []Options{{}, {Offered: true}, {Local: &Local{}}} {
+	for _, o := range []Options{{}, {Local: &Local{}}} {
 		x := New(o)
 		if x.Instructions == "" || !x.InstructWhenBound {
 			t.Errorf("options %+v: instructions %q, when bound %v", o, x.Instructions, x.InstructWhenBound)

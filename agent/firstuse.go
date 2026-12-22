@@ -335,6 +335,7 @@ func (s *Session) missingTools(ctx context.Context) {
 	for i, m := range missing {
 		said[i] = m.Name + " (" + m.Reason + ")"
 	}
+	s.noteMissing(missing)
 	fmt.Fprintf(warnings{}, "dax: the session had loaded tools it goes on without: %s\n", strings.Join(said, ", "))
 	if rec := s.Kit.Recorder(); rec != nil {
 		if _, err := rec.Annotate(context.WithoutCancel(ctx), contextNS, map[string]any{"kind": "servers", "tools": missing}); err != nil {
