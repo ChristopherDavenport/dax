@@ -2867,10 +2867,12 @@ policy decides it and the record holds both. A rule for an MCP tool names
 the tool, so **an allow rule for it also covers the answers** the model
 sends on a retry. When dax asks you about such a call, and on its line in
 the terminal client, it says whose question it answers and with what. A
-form that looks like a request for a credential is declined by dax before
-the model sees it, with a line naming the server. A page to visit, a
-question of an MCP task, and a server older than MCP 2026-07-28 that asks
-mid-call are answered cancel, which the result says.
+question that looks like a request for a credential, in its form's fields
+or in the words of its message (password, secret, credential, API key,
+access token, one-time code, OTP and the like), is declined by dax, so
+the model is not asked it, with a line naming the server. A page to
+visit, a question of an MCP task, and a server older than MCP 2026-07-28
+that asks mid-call are answered cancel, which the result says.
 
 A call stamped as auto-allowed that changed before it ran fails with "the
 command changed since it was allowed ... ask again", which shows in the

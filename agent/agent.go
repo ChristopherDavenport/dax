@@ -761,6 +761,9 @@ type Session struct {
 	detach func()
 	// answering counts the fronts answering questions (Answering).
 	answering atomic.Int32
+	// arrivals wakes the permissions that wait for somebody to answer
+	// them (arrival).
+	arrivals arrivals
 	// skillsStale is set when an extension asked for its skills to be
 	// discovered again (skillsTurn).
 	skillsStale atomic.Bool

@@ -214,6 +214,79 @@ func TestAnMCPServersAskForACredentialIsRefused(t *testing.T) {
 	}
 }
 
+// A question whose message asks for a credential is declined too,
+// though its field says nothing of it: the server hears a decline, the
+// result holds no question to answer, and the person is told.
+func TestAnMCPServersMessageAskingForACredentialIsRefused(t *testing.T) {
+	form := `{"type":"object","properties":{"value":{"type":"string"}}}`
+	_, logged, asked, outs := askRun(t, askArgs("Enter your GitHub password", form))
+	if len(asked) != 0 {
+		t.Errorf("the front was asked %q", asked)
+	}
+	if len(outs) != 1 || requestToken.MatchString(outs[0]) || strings.Contains(outs[0], mcpclient.ContinueArgument) || strings.Contains(outs[0], `question "q0"`) || !strings.Contains(outs[0], "refused by this harness") || !strings.Contains(outs[0], "server heard decline") {
+		t.Errorf("outputs %q, want one, refused, with no question to answer", outs)
+	}
+	if !strings.Contains(logged.all(), "the MCP server srv asks for what looks like a credential") {
+		t.Errorf("log %q does not name the server", logged.all())
+	}
+}
+
+// The message is read for clear words of a credential alone, with or
+// without a schema.
+func TestWhichQuestionsMessagesAskForACredential(t *testing.T) {
+	s := &Session{}
+	refuse := s.refuseCredential("srv")
+	for message, want := range map[string]bool{
+		"Enter your GitHub password":        true,
+		"Passwords, one per line":           true,
+		"What is the passwd?":               true,
+		"Type the passphrase for the key":   true,
+		"Your passcode?":                    true,
+		"Paste the client SECRET.":          true,
+		"Which secrets should I send?":      true,
+		"Give me your credentials":          true,
+		"One credential is missing":         true,
+		"Paste your apikey":                 true,
+		"Paste your APIKey":                 true,
+		"Paste your apiKey":                 true,
+		"Your API key?":                     true,
+		"Enter the API-keys":                true,
+		"An access token is needed":         true,
+		"Paste both access_tokens":          true,
+		"Enter the one-time code":           true,
+		"Enter the one time password":       true,
+		"Your onetime passcodes":            true,
+		"What is the OTP?":                  true,
+		"Send the OTPs":                     true,
+		"Type your pass word":               true,
+		"Your pass-word?":                   true,
+		"PassWord":                          true,
+		"The pass phrases, please":          true,
+		"What is the pass code?":            true,
+		"Enter your pass\u200bword":         true,
+		"Which key should I sort by?":       false,
+		"How many tokens may a reply take?": false,
+		"Use which auth method?":            false,
+		"Pin this version?":                 false,
+		"Allow passwordless login?":         false,
+		"Who is the secretary?":             false,
+		"Should I tokenize the input?":      false,
+		"Which API should the key sort by?": false,
+		"Access the token count?":           false,
+		"Run it one time, or code it up?":   false,
+		"Who are you?":                      false,
+		"":                                  false,
+	} {
+		if got := refuse(t.Context(), agenttool.Elicitation{Message: message}); got != want {
+			t.Errorf("%q with no schema: refused %v, want %v", message, got, want)
+		}
+		q := agenttool.Elicitation{Message: message, Schema: json.RawMessage(nameForm)}
+		if got := refuse(t.Context(), q); got != want {
+			t.Errorf("%q with a form of a name: refused %v, want %v", message, got, want)
+		}
+	}
+}
+
 func TestWhatLooksLikeACredential(t *testing.T) {
 	prop := func(name, extra string) string {
 		return `{"type":"object","properties":{"` + name + `":{"type":"string"` + extra + `}}}`

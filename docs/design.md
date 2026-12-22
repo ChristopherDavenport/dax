@@ -984,7 +984,8 @@ waiting and sends the conversation's next message on it; dax closes a
 peer's tools at `peer_close` and at the session's close, which cancels
 what waits. An MCP server's question is the same, a result of the call
 (`mcpclient.WithQuestionsAsResults`) answered by the model's next one,
-and `agent/mcpelicit.go` declines a form that asks for a credential. The
+and `agent/mcpelicit.go` declines one that asks for a credential, in its
+form's fields or in its message. The
 elicitor is for permission: a call the peer escalated (front/a2a's
 `WithEscalation`, which every created peer has) is asked of the person,
 through the call's elicitor while the call runs (`WithAskCaller`) and as

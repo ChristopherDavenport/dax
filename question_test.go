@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/session"
@@ -19,6 +20,7 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/dax/toolrender"
 )
 
 // asker is a tool that asks the user q, dax's question for text when
@@ -161,5 +163,28 @@ func TestAPermissionToAnswerAServerShowsTheAnswers(t *testing.T) {
 	}
 	if strings.Contains(got, "mcp_continue") {
 		t.Errorf("the ask shows the raw argument: %q", got)
+	}
+}
+
+// A person approves what they can see: a long answer is whole in the
+// REPL's permission, cleaned, and clipped in the lines that draw the
+// call.
+func TestAPermissionShowsALongAnswerWhole(t *testing.T) {
+	name := "mcp__srv__ask"
+	args := `{"mcp_continue":{"request":"r","answers":{"q0\u001b[2J":{"action":"accept","content":{"name":"` + strings.Repeat("x", 400) + "TAIL\u202e" + `"}}}}}`
+	got := questionOffer(&openresponses.FunctionCall{Name: name, Arguments: args}, "asked", agent.GrantOffer{})
+	if !strings.Contains(got, strings.Repeat("x", 400)+"TAIL") || strings.ContainsAny(got, "\x1b\u202e") {
+		t.Errorf("the ask %q, want the whole answer, cleaned", got)
+	}
+	line, ok := toolrender.MCP(name)[name].Head(view.Call{Name: name, Args: args})
+	if !ok || strings.Contains(line.String(), "TAIL") {
+		t.Errorf("the tool line %q, %v; want the answer clipped", line.String(), ok)
+	}
+	if title := acpAnswers(name, args); !strings.Contains(title, "…") || strings.Contains(title, "TAIL") {
+		t.Errorf("the editor's title %q, want the answer clipped", title)
+	}
+	many := `{"mcp_continue":{"answers":{"q0":{},"q1":{},"q2":{},"q3":{},"q4":{},"q5":{},"q6":{},"q7":{},"q8":{},"q9":{}}}}`
+	if title := acpAnswers(name, many); !strings.Contains(title, "q7: ; … and 2 more)") || strings.Contains(title, "q8") {
+		t.Errorf("the editor's title %q, want 8 answers and the rest counted", title)
 	}
 }
