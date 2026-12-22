@@ -36,7 +36,8 @@ func MCP(names ...string) toolview.Renderers {
 // head says whose, answers is a line for each question's answer, and rest
 // is the arguments without them. ok is false for any other call. The
 // answers are a model's words on their way to the server: each line is
-// cleaned and clipped.
+// cleaned, and whole, since a permission shows what it approves. What
+// draws an answer in a line clips it.
 func Answers(name, args string) (head string, answers []string, rest string, ok bool) {
 	server, found := strings.CutPrefix(name, "mcp__")
 	if !found {
@@ -61,7 +62,7 @@ func Answers(name, args string) (head string, answers []string, rest string, ok 
 	// A model may send an object as its text, as the client reads it.
 	if json.Unmarshal(unquoted(raw), &cont) != nil || json.Unmarshal(unquoted(cont.Answers), &by) != nil {
 		// Shown as it is, never hidden.
-		answers = []string{clip(view.CleanLine(string(raw)))}
+		answers = []string{view.CleanLine(string(raw))}
 	}
 	keys := make([]string, 0, len(by))
 	for k := range by {
@@ -74,7 +75,7 @@ func Answers(name, args string) (head string, answers []string, rest string, ok 
 		if a.Action == "accept" && len(a.Content) > 0 {
 			said = string(a.Content)
 		}
-		answers = append(answers, clip(view.CleanLine(fmt.Sprintf("%s: %s", k, said))))
+		answers = append(answers, view.CleanLine(fmt.Sprintf("%s: %s", k, said)))
 	}
 	delete(all, continueArgument)
 	b, err := json.Marshal(all)
@@ -125,6 +126,9 @@ func (mcpRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	if answering {
 		out = append(out, dim(head))
 		for _, a := range answers {
+			if !expanded {
+				a = clip(a)
+			}
 			out = append(out, toolview.Line{toolview.S(toolview.Plain, "  "+a)})
 		}
 	}

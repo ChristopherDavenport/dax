@@ -532,14 +532,32 @@ func (a *acpSession) question(ctx context.Context, q agentturn.Question) {
 }
 
 // acpAnswers is what a permission's title adds for a call that answers an
-// MCP server's question, "" for any other.
+// MCP server's question, "" for any other. A title is a line, so each
+// answer is clipped and only the first of many are shown; the call's raw
+// input, which goes with it, holds them all, whole.
 func acpAnswers(name, args string) string {
 	head, answers, _, ok := toolrender.Answers(name, args)
 	if !ok {
 		return ""
 	}
-	return " (" + head + " " + strings.Join(answers, "; ") + ")"
+	more := ""
+	if n := len(answers) - acpAnswersShown; n > 0 {
+		answers, more = answers[:acpAnswersShown], fmt.Sprintf("; … and %d more", n)
+	}
+	for i, a := range answers {
+		if r := []rune(a); len(r) > acpAnswerRunes {
+			answers[i] = string(r[:acpAnswerRunes-1]) + "…"
+		}
+	}
+	return " (" + head + " " + strings.Join(answers, "; ") + more + ")"
 }
+
+// acpAnswerRunes is the most of one answer a permission's title shows,
+// and acpAnswersShown the most answers.
+const (
+	acpAnswerRunes  = 160
+	acpAnswersShown = 8
+)
 
 // acpUnasked is the answer to a question the editor cannot be asked, for
 // one that is not about a call: declined.

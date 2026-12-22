@@ -7,12 +7,14 @@ package agent
 // and the model's next call of that tool answers them in
 // mcpclient.ContinueArgument, a call like any other, decided by the
 // policy and recorded. No person and no elicitor is asked. What this file
-// adds is what no model may be asked to give: a credential, which dax
-// declines before the model sees the question.
+// adds is what no model may be asked to give: a credential. A question
+// that asks for one, in its form's fields or in the words of its
+// message, dax declines, so the model is never asked it.
 
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -21,11 +23,11 @@ import (
 )
 
 // refuseCredential is mcpclient.RefuseQuestions for the server called
-// name: a form that asks for a credential is declined by dax, the
+// name: a question that asks for a credential is declined by dax, the
 // refusal said to the person and, in the call's result, to the model.
 func (s *Session) refuseCredential(name string) func(context.Context, agenttool.Elicitation) bool {
 	return func(_ context.Context, q agenttool.Elicitation) bool {
-		if !looksLikeCredential(q.Schema) {
+		if !looksLikeCredential(q.Schema) && !asksForCredential(q.Message) {
 			return false
 		}
 		s.opts.log("[the MCP server %s asks for what looks like a credential; refused]", view.CleanLine(name))
@@ -66,6 +68,50 @@ func looksLikeCredential(schema json.RawMessage) bool {
 				if credentialWords[w] || credentialWords[strings.TrimSuffix(w, "s")] {
 					return true
 				}
+			}
+		}
+	}
+	return false
+}
+
+// messageWords are the words that make a question's message ask for a
+// credential, each in the singular or the plural. They are fewer than
+// credentialWords: a field named key, token, auth or pin asks for one,
+// and a sentence says them of much else ("which key should I sort
+// by?").
+var messageWords = map[string]bool{
+	"password": true, "passwd": true, "passphrase": true, "passcode": true,
+	"secret": true, "credential": true, "apikey": true, "otp": true,
+}
+
+// messagePhrases are the adjacent words that make it ask for one, the
+// last in the singular or the plural.
+var messagePhrases = [][]string{
+	{"api", "key"}, {"access", "token"},
+	{"pass", "word"}, {"pass", "phrase"}, {"pass", "code"},
+	{"one", "time", "code"}, {"one", "time", "password"}, {"one", "time", "passcode"},
+	{"onetime", "code"}, {"onetime", "password"}, {"onetime", "passcode"},
+}
+
+// asksForCredential reports whether a question's message holds one of
+// messageWords or messagePhrases. Format characters (Unicode Cf, a
+// zero-width space say) are dropped first: unseen, they would split a
+// word.
+func asksForCredential(message string) bool {
+	words := segments(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, message))
+	for i, w := range words {
+		if messageWords[w] || messageWords[strings.TrimSuffix(w, "s")] {
+			return true
+		}
+		for _, p := range messagePhrases {
+			last := len(p) - 1
+			if i+last < len(words) && slices.Equal(words[i:i+last], p[:last]) && strings.TrimSuffix(words[i+last], "s") == p[last] {
+				return true
 			}
 		}
 	}

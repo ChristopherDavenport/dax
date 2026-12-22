@@ -53,16 +53,17 @@ var ErrHeld = errors.New("calls held for approval when the session stopped wait 
 //     front has a question for;
 //   - Resume answers a pending call no one waits on (one an abort cut
 //     off) the same way, beside the answers it is given;
-//   - a question no front here can answer is not asked: a form (but
-//     dax's own question for text, extension.TextQuestion, which the
-//     fronts answer with a line) or a page to visit is cancelled, and
-//     noted, and with no front
-//     answering questions (Answering) a tool's question is cancelled and
-//     a sub-agent's call the policy asks about stays deferred, so the
-//     call that started it fails input-required (agentturn RFC 0001
-//     Composition).
+//   - a tool's question, a request for information, is put to no front,
+//     whatever it asks: it is cancelled by policy, with a line to the
+//     person;
+//   - a permission nobody can answer, with no front answering
+//     (Answering), or for an A2A caller's conversation no view attached
+//     (Viewing), is not asked: a call's is cancelled, a sub-agent's call
+//     the policy asks about staying deferred, so the call that started
+//     it fails input-required (agentturn RFC 0001 Composition), and a
+//     held task's waits until somebody can answer, except under -p.
 //
-// Questions asked while a call runs are agentturn.Question events,
+// Permissions asked while a call runs are agentturn.Question events,
 // answered with Reply; what the user says with an answer is its Note.
 var _ agentturn.Control = (*Session)(nil)
 
@@ -367,16 +368,38 @@ func (s *Session) ContinueFrom(ctx context.Context, entryID string) error {
 // input-required, naming the call, for the main agent's model.
 func (s *Session) Answering() (done func()) {
 	s.answering.Add(1)
-	s.retryQuestions()
+	s.wakeQuestions()
 	var once sync.Once
 	return func() { once.Do(func() { s.answering.Add(-1) }) }
 }
 
-// retryQuestions asks again the held tasks' questions that nobody could
-// be asked, now that somebody can.
-func (s *Session) retryQuestions() {
-	if s.ag != nil {
-		s.ag.RetryTaskQuestions()
+// arrivals is how a question waiting for somebody to answer it learns
+// that somebody may: next is closed at the next arrival.
+type arrivals struct {
+	mu   sync.Mutex
+	next chan struct{}
+}
+
+// arrival is closed at the next front that starts answering (Answering)
+// or view that attaches (Viewing). A waiter takes it before it asks, so
+// that one arriving between the ask and the wait is not missed.
+func (s *Session) arrival() <-chan struct{} {
+	s.arrivals.mu.Lock()
+	defer s.arrivals.mu.Unlock()
+	if s.arrivals.next == nil {
+		s.arrivals.next = make(chan struct{})
+	}
+	return s.arrivals.next
+}
+
+// wakeQuestions has every waiting question asked again, now that
+// somebody may answer it.
+func (s *Session) wakeQuestions() {
+	s.arrivals.mu.Lock()
+	defer s.arrivals.mu.Unlock()
+	if s.arrivals.next != nil {
+		close(s.arrivals.next)
+		s.arrivals.next = nil
 	}
 }
 
@@ -427,14 +450,28 @@ func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttoo
 	case call.Parent != "":
 		q.Message = "a tool asks: " + q.Message
 	}
-	ans, err := s.ask(ctx, q)
+	// A held task's permission waits for somebody who can answer it,
+	// however long, on the goroutine that asks for its task alone: ctx
+	// ends it when the task withdraws the question, or ends. Under -p
+	// nobody will.
+	_, task := agentturn.TaskQuestionFrom(ctx)
+	waits := (task || heldtask.Is(ctx)) && !s.opts.OneShot
+	var ans agenttool.Answer
+	var err error
+	for {
+		arrived := s.arrival()
+		ans, err = s.ask(ctx, q)
+		if !waits || !errors.Is(err, errNoOne) {
+			break
+		}
+		select {
+		case <-arrived:
+		case <-ctx.Done():
+			return agenttool.Answer{}, ctx.Err()
+		}
+	}
 	switch {
 	case err != nil:
-		if _, task := agentturn.TaskQuestionFrom(ctx); (task || heldtask.Is(ctx)) && errors.Is(err, errNoOne) && !s.opts.OneShot {
-			// A held task's permission waits for somebody who can answer
-			// (retryQuestions). Under -p nobody will.
-			return agenttool.Answer{}, err
-		}
 		// Nobody answered: a rule's cancel, not the person's, which the
 		// record would otherwise name as theirs.
 		return nobody, nil

@@ -4,11 +4,13 @@ package a2a_test
 // of a call it asks about after the main agent's send has returned.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -94,9 +96,151 @@ func TestAToolsQuestionInAPeersRunIsNotPassedUp(t *testing.T) {
 	}
 }
 
-// lateAsking is a nestScript whose role B, woken by the end of the
-// process it started, or sent "again", makes a call the policy asks
-// about. The process waits for the file release, which is made once the
+// inElicit is how many goroutines are in a session's elicitor: a question
+// shown to somebody, or waiting for somebody.
+func inElicit() int {
+	buf := make([]byte, 1<<20)
+	for {
+		if n := runtime.Stack(buf, true); n < len(buf) {
+			return strings.Count(string(buf[:n]), "dax/agent.(*Session).elicit(")
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+}
+
+// awaitElicit waits until want goroutines are in an elicitor.
+func awaitElicit(t *testing.T, want int, within time.Duration, when string) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for inElicit() != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: %d goroutines in an elicitor, want %d", when, inElicit(), want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A held task's permission with nobody there is asked as soon as somebody
+// attaches, once, whether the task is the main agent's or one a created
+// peer holds for a peer of its own; and a task cancelled, or a session
+// closed, while it waits leaves nothing waiting.
+func TestAPermissionThatWaitsIsAskedWhenSomebodyAttaches(t *testing.T) {
+	for _, of := range []string{"the main agent's task", "a peer's own task"} {
+		for _, then := range []string{"somebody attaches", "the task is cancelled", "the session is closed"} {
+			t.Run(of+", "+then, func(t *testing.T) {
+				nested := of == "a peer's own task"
+				dir := t.TempDir()
+				release := filepath.Join(t.TempDir(), "release")
+				start, _ := json.Marshal(map[string]string{"action": "start", "command": fmt.Sprintf("while [ ! -e %q ]; do sleep 0.05; done; echo END", release)})
+				calls := map[string][][2]string{
+					"main": {
+						{"peer_create", `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","bash","background"]}`},
+						{"peer_send", sendTo("ay", "go")},
+					},
+					"A": {{"background", string(start)}},
+				}
+				asker := "A"
+				if nested {
+					asker = "B"
+					calls["A"] = [][2]string{
+						{"peer_create", `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["bash","background"]}`},
+						{"peer_send", sendTo("bee", "start")},
+					}
+					calls["B"] = [][2]string{{"background", string(start)}}
+				}
+				model := &lateAsking{release: release, manual: true, asker: asker, nestScript: &nestScript{calls: calls}}
+				o := peerOptions(model, agentsession.NewMemoryStore(), dir, t.TempDir())
+				o.Policy.User.Allow = append(o.Policy.User.Allow, "background")
+				sess, err := agent.New(t.Context(), o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { sess.Close() })
+				ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+				defer cancel()
+				before := inElicit()
+				// Somebody is there while the message runs, to allow the
+				// process started, and leaves once it is done.
+				done := sess.Answering()
+				unsubscribe := sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+					if q, ok := ev.(*agentturn.Question); ok {
+						go sess.Reply(ctx, q.ID, agenttool.Answer{Action: agenttool.ActionAccept})
+					}
+					return nil
+				})
+				end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+				if err != nil || end.Reason != agentturn.ReasonDone {
+					t.Fatalf("the run: %+v, %v", end, err)
+				}
+				done()
+				unsubscribe()
+				if err := os.WriteFile(release, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				awaitElicit(t, before+1, 20*time.Second, "with nobody there")
+
+				switch then {
+				case "the task is cancelled":
+					tasks := sess.Agent().Tasks()
+					if len(tasks) != 1 {
+						t.Fatalf("%d tasks, want 1", len(tasks))
+					}
+					for _, task := range tasks {
+						if err := task.Cancel(ctx); err != nil {
+							t.Fatal(err)
+						}
+					}
+					awaitElicit(t, before, 15*time.Second, "once the task is cancelled")
+				case "the session is closed":
+					started := time.Now()
+					if err := sess.Close(); err != nil {
+						t.Fatal(err)
+					}
+					if took := time.Since(started); took > 15*time.Second {
+						t.Errorf("closing took %s", took)
+					}
+					awaitElicit(t, before, 15*time.Second, "once the session is closed")
+				default:
+					asked := make(chan agentturn.Question, 16)
+					defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+						if q, ok := ev.(*agentturn.Question); ok {
+							asked <- *q
+						}
+						return nil
+					})()
+					defer sess.Answering()()
+					// A generous bound for a loaded machine: a waiting
+					// question has no backoff left that could ask it by
+					// accident, only the arrival.
+					select {
+					case q := <-asked:
+						if q.Call == nil || q.Call.Name != "bash" {
+							t.Fatalf("asked %+v, want the call of bash", q)
+						}
+						if err := sess.Reply(ctx, q.ID, agenttool.Answer{Action: agenttool.ActionAccept}); err != nil {
+							t.Fatal(err)
+						}
+					case <-time.After(15 * time.Second):
+						t.Fatal("not asked once somebody attached")
+					}
+					if err := sess.Agent().WaitForTasks(ctx); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := os.Stat(filepath.Join(dir, "x")); err != nil {
+						t.Errorf("the call allowed did not run: %v", err)
+					}
+					if n := len(asked); n != 0 {
+						t.Errorf("asked %d more times", n)
+					}
+				}
+			})
+		}
+	}
+}
+
+// lateAsking is a nestScript whose role asker (B when empty), woken by the
+// end of the process it started, or sent "again", makes a call the policy
+// asks about. The process waits for the file release, which is made once the
 // main agent and ROLE-A have both read the output of their send: from then
 // on no send is waiting, however slow the machine.
 type lateAsking struct {
@@ -107,6 +251,7 @@ type lateAsking struct {
 	sent   map[string]bool
 	// manual leaves the release file for the test to make.
 	manual bool
+	asker  string
 }
 
 // noteSent makes the release file once both senders' sends have returned.
@@ -146,7 +291,8 @@ func (s *lateAsking) CreateStream(ctx context.Context, req openresponses.Request
 			return err
 		}
 	}
-	if m == nil || m[1] != "B" || outputs > 0 || (!strings.Contains(last, "late result") && last != "again") {
+	asker := cmp.Or(s.asker, "B")
+	if m == nil || m[1] != asker || outputs > 0 || (!strings.Contains(last, "late result") && last != "again") {
 		return s.nestScript.CreateStream(ctx, req, sink)
 	}
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
@@ -210,6 +356,7 @@ func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
 			// asked later.
 			done := sess.Answering()
 			defer func() { done() }()
+			before := inElicit()
 			var mu sync.Mutex
 			var asked []agentturn.Question
 			subscribe := func() func() {
@@ -263,11 +410,19 @@ func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
 				}
 				if later {
 					// Nobody answers: the permission waits.
-					time.Sleep(3 * time.Second)
+					awaitElicit(t, before+1, 20*time.Second, "with nobody answering")
 					if len(sess.Agent().Tasks()) == 0 || made() {
 						t.Fatalf("with nobody answering: %d tasks, x made %v", len(sess.Agent().Tasks()), made())
 					}
 					unsubscribe, done = subscribe(), sess.Answering()
+					// Asked because somebody attached: it was waiting, with
+					// no backoff left that could ask it by accident, so the
+					// bound is generous for a loaded machine.
+					for deadline := time.Now().Add(15 * time.Second); len(touches()) == 0; time.Sleep(10 * time.Millisecond) {
+						if time.Now().After(deadline) {
+							t.Fatal("not asked once somebody attached")
+						}
+					}
 				}
 				if err := sess.Agent().WaitForTasks(ctx); err != nil {
 					t.Fatal(err)
