@@ -632,6 +632,11 @@ func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.An
 		}
 		origin = context.WithValue(origin, namedKey{}, true)
 	}
+	// An MCP server's question is worded by dax already and stays so up
+	// the levels, so no hop words it as a tool's.
+	if extension.MCPAsk(ctx) {
+		origin = extension.WithMCPAsk(origin)
+	}
 	octx, cancel := context.WithCancel(origin)
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)

@@ -1083,9 +1083,11 @@ const textSchema = `{"type":"object","x-dax":"text-question","properties":{"answ
 // one string property with dax's mark, which every front of dax's
 // answers with what the user typed: a reply that is not an explicit no
 // is the answer, and a bare yes is "yes". Read the answer with
-// TextAnswer. Only this form is answered so; any other form, an MCP
-// server's of one text field included, is cancelled as before, since
-// its constraints (an enum, a pattern) are not the fronts' to check.
+// TextAnswer. Only this form is answered so; any other form is
+// cancelled, since its constraints (an enum, a pattern) are not the
+// fronts' to check. An MCP server's form of one plain string field
+// (no constraints) is put to the fronts as this question, and its answer
+// sent back as that field (agent/mcpelicit.go).
 func TextQuestion(message string) agenttool.Elicitation {
 	return agenttool.Elicitation{Message: message, Schema: json.RawMessage(textSchema)}
 }
@@ -1135,6 +1137,37 @@ func TextContent(text string) json.RawMessage {
 
 // textField is a TextQuestion's one property.
 const textField = "answer"
+
+type mcpAskKey struct{}
+
+// WithMCPAsk marks the question asked on ctx as an MCP server's, worded
+// by dax with the server's name, so the session does not word it as a
+// tool's again. A hop that puts the question to another context (a
+// created peer's, up to its caller's) carries the mark across.
+func WithMCPAsk(ctx context.Context) context.Context {
+	return context.WithValue(ctx, mcpAskKey{}, true)
+}
+
+// MCPAsk reports whether ctx is WithMCPAsk's.
+func MCPAsk(ctx context.Context) bool {
+	v, _ := ctx.Value(mcpAskKey{}).(bool)
+	return v
+}
+
+// IsMCPQuestion reports whether message is worded as an MCP server's
+// question (`the MCP server "name" asks ...`), after any leading
+// "[who] " marks a hop added. A front that cannot show the question
+// uses it to cancel it, as nobody chose, rather than decline it.
+func IsMCPQuestion(message string) bool {
+	for strings.HasPrefix(message, "[") {
+		i := strings.Index(message, "] ")
+		if i < 0 {
+			return false
+		}
+		message = message[i+2:]
+	}
+	return strings.HasPrefix(message, `the MCP server "`)
+}
 
 // FixedMatchers is a Matchers for matchers that read only a call's
 // arguments, a glob over one of them say, and so need nothing of the
