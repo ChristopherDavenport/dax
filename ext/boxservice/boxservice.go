@@ -64,14 +64,10 @@ func subjectMatcher(spec string, args json.RawMessage) bool {
 const Instructions = "This place has services (a database, say) reachable by name, with no internet: services lists them. " +
 	"service_restart starts one empty, losing its data. A check runs with fresh services of its own only if the box configuration names them for it; other checks run without services."
 
-// Options say how the extension has the set.
-type Options struct {
-	// Offered no longer decides anything and is kept so programs built on dax
-	// compile: the paragraph about services is given when the session has a tool of
-	// the service set (Extension.InstructWhenBound), not on a guess made before the
-	// workspace was dialed.
-	Offered bool
-}
+// Options say how the extension has the set. There is nothing to say yet: the
+// paragraph about services is given when the session has a tool of the service
+// set (Extension.InstructWhenBound), whoever serves it.
+type Options struct{}
 
 // New is dax-service. Its tools are the service set (box.ServiceSetID,
 // box.ServiceSetVersion); services and service_logs only read.

@@ -130,11 +130,6 @@ type Local struct {
 // Options say how the extension has the set. The zero value claims the set
 // where an executor, a box or ssh serves it.
 type Options struct {
-	// Offered no longer decides anything and is kept so programs built on dax
-	// compile: the paragraph about checks is given when the session has a tool of
-	// the check set, whoever serves it (Extension.InstructWhenBound), not on a
-	// program's guess made before the executor was dialed.
-	Offered bool
 	// Local, when set, has the extension build the set in process, in place.
 	Local *Local
 }

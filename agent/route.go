@@ -26,6 +26,10 @@ var errNoPlace = errors.New("this peer has no place open: send it a message firs
 // routed to that place's executor.
 type routeExec struct {
 	connect.Executor
+	// lost, when set, is told the error of each call and claim made to the
+	// session's own executor, and nil for each that succeeded (the session's
+	// notice that the connection is gone, unavailable.go).
+	lost   func(error)
 	mu     sync.Mutex
 	places map[string]connect.Executor
 	seq    int
@@ -75,7 +79,17 @@ func (r *routeExec) Facts(ctx context.Context, c connect.Call) (agenttool.Facts,
 	if err != nil {
 		return agenttool.Facts{}, err
 	}
-	return x.Facts(ctx, c)
+	f, err := x.Facts(ctx, c)
+	r.told(ctx, err)
+	return f, err
+}
+
+// told says the session's executor answered or failed, for a call or claim made to it
+// and not to a peer's place.
+func (r *routeExec) told(ctx context.Context, err error) {
+	if r.lost != nil && extension.PlaceCellFrom(ctx) == nil {
+		r.lost(err)
+	}
 }
 
 // Replay implements connect.Executor.
@@ -93,7 +107,9 @@ func (r *routeExec) Call(ctx context.Context, c connect.Call) (agenttool.Result,
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	return x.Call(ctx, c)
+	res, err := x.Call(ctx, c)
+	r.told(ctx, err)
+	return res, err
 }
 
 // BatchFacts implements connect.Batcher, as the executors beneath do.
@@ -103,7 +119,9 @@ func (r *routeExec) BatchFacts(ctx context.Context, calls []connect.Call) ([]age
 		return nil, nil, err
 	}
 	if b, ok := x.(connect.Batcher); ok {
-		return b.BatchFacts(ctx, calls)
+		facts, errs, err := b.BatchFacts(ctx, calls)
+		r.told(ctx, err)
+		return facts, errs, err
 	}
 	facts, errs := make([]agenttool.Facts, len(calls)), make([]error, len(calls))
 	for i, c := range calls {

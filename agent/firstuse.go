@@ -334,6 +334,8 @@ func (s *Session) missingTools(ctx context.Context) {
 	said := make([]string, len(missing))
 	for i, m := range missing {
 		said[i] = m.Name + " (" + m.Reason + ")"
+		// The model is told in the statement it reads: its earlier tool is not here.
+		s.noteUnavailable(m.Name, m.Reason)
 	}
 	fmt.Fprintf(warnings{}, "dax: the session had loaded tools it goes on without: %s\n", strings.Join(said, ", "))
 	if rec := s.Kit.Recorder(); rec != nil {

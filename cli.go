@@ -519,6 +519,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		from   = "--executor"
 	)
 	var peerPlaces agent.PeerPlaces
+	var unavailable []agent.Unavailable
 	var (
 		// boxT is the client end of the box server the session's place is,
 		// served in process; nil unless the place runs in one.
@@ -651,6 +652,15 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		if note := languageNote(len(languageServers) > 0, ex.Serves(wslanguage.ID), boxT != nil); note != "" {
 			fmt.Fprintln(os.Stderr, note)
 		}
+		// What the session was set up to use and the server does not serve is told
+		// to the model too, in the statement.
+		var resolved *boxconfig.Resolved
+		if boxT != nil {
+			if r, err := boxHC.Resolve(settings.Box.Request); err == nil {
+				resolved = &r
+			}
+		}
+		unavailable = unavailableSets(ex.Serves, len(languageServers) > 0, resolved)
 		if overSSH != nil {
 			settings, err = projectSettings(from, ex.Workspace(), user, flags)
 			wsLine = sshLine(ex.Workspace())
@@ -758,6 +768,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, ProjectText: checks.ProjectText, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Root: s.sessions, Sync: policyMode,
 		BoxConfine:     boxConfineOf(settings.Box),
 		PeerPlaces:     peerPlaces,
+		Unavailable:    unavailable,
 		UserDir:        agent.DefaultUserDir(),
 		MemoryDir:      settings.MemoryDir,
 		PlanModel:      settings.PlanModel,

@@ -443,6 +443,12 @@ type Options struct {
 	// DefaultViewGrace.
 	ViewGrace time.Duration
 
+	// Unavailable are providers the program knows the session could not have
+	// (a set of the workspace's it was to use and the server does not serve): each is
+	// one line in the statement the model reads, under "Not available:", in
+	// Reason's words, cleaned.
+	Unavailable []Unavailable
+
 	// Events takes the MCP Events of the servers that name them
 	// (MCPServer.Events): a front that stays, the REPL, the terminal
 	// client, dax serve, sets it; a one-shot run does not, since it
@@ -827,6 +833,11 @@ type Session struct {
 	// sources names the MCP server of each watched subscription, for
 	// its events' frame (eventframe.go).
 	sources sourceServers
+	// unavail lists the providers the session has not got (unavailable.go), which a
+	// part of the instructions tells the model; providers tells it, once, of one
+	// that went away.
+	unavail   unavailable
+	providers *providerNotices
 	// frames are the extensions' words for their tools' events
 	// (extension.Extension.FrameEvent), by tool name, set at start.
 	frames map[string]eventFramer
@@ -1108,6 +1119,10 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	o.Streamer, o.SubagentStreamer = textOnly(o.TakesImages, o.Streamer), textOnly(o.TakesImages, o.SubagentStreamer)
 	s := &Session{opts: o, base: base, store: store, own: own, ws: ws, ownWS: ownWS, files: tool.NewFiles(ws), ready: make(chan struct{})}
 	s.place = sessionPlace(ctx, o, ws)
+	s.providers = &providerNotices{owner: s}
+	for _, u := range o.Unavailable {
+		s.unavail.add(u.Name, u.Reason)
+	}
 	// A servers-only workspace's project config was not read either
 	// (the program reading it leaves it out the same way); say so, as
 	// for its AGENTS.md.
@@ -1186,6 +1201,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	s.retiredNames = a.retired
 	s.set = a.set
 	s.bound = a.bound
+	a.route.lost = s.executorLost
 	s.grantRules = a.grantRules
 	s.personOnly = a.personOnly
 
@@ -1389,6 +1405,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		agentkit.WithRetry(agentturn.Retry{MaxAttempts: 3}),
 		agentkit.WithInstructions(s.systemPrompt()),
 		agentkit.WithInstructionRefresh(o.InstructionRefresh),
+		s.unavailablePart(),
 	)
 	if o.MaxTurns > 0 {
 		kopts = append(kopts, agentkit.WithMaxTurns(o.MaxTurns))
@@ -3118,6 +3135,8 @@ func (s *Session) mcpRestarted(name string) func(mcpclient.ReconnectInfo) {
 	return func(info mcpclient.ReconnectInfo) {
 		r := mcpRestartOf(name, info)
 		fmt.Fprintf(warnings{}, "dax: %s\n", r.warning())
+		// The model is told once, by an event, however many calls fail after.
+		s.mcpNotice(name, r.OK)
 		if s.Kit == nil {
 			return
 		}

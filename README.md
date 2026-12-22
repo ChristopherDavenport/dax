@@ -1997,6 +1997,20 @@ loaded again by the resume: one line says the record does not say which
 server each was, and you load them again. The rules of your config and the
 project's go by the name alone.
 
+#### A server or set that is missing, or gone
+
+One rule holds for every tool provider: an MCP server, a set the workspace
+serves (checks, services, language servers, a peer's own place) and the
+connection to the workspace. One that cannot start, or that the session was
+set up to use and the workspace does not offer, is skipped: the session goes
+on, you are told as before, and the model is told once, in the statement it
+reads, a line each under `Not available:` (`  mcp bad: did not start: ...`),
+in the provider's own words, cleaned to one line and cut at 200 bytes. A set
+nobody configured has no line. One that was there and goes away (an MCP server
+whose process ended, the workspace connection) fails the next call in its own
+words, as before, and the model is sent one event saying it is gone, or was
+started again and lost what it held, however many calls fail after it.
+
 #### Trusting offered servers
 
 The far side chooses what a workspace offers, so dax connects a list only

@@ -135,7 +135,7 @@ func TestTheInstructionsAboutServices(t *testing.T) {
 	if !strings.Contains(Instructions, "only if the box configuration names them for it") {
 		t.Errorf("the instructions say nothing of which checks get services: %q", Instructions)
 	}
-	for _, o := range []Options{{}, {Offered: true}} {
+	for _, o := range []Options{{}} {
 		if x := New(o); x.Instructions == "" || !x.InstructWhenBound {
 			t.Errorf("options %+v: the paragraph is in the prompt only where the session has the set", o)
 		}

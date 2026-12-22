@@ -32,6 +32,15 @@ type watching struct {
 // server's check runs on its own goroutine, ended by the session's
 // close; the watches are the agent's, ended by CloseTasks.
 func (s *Session) watchEvents(servers []MCPServer) {
+	if s.providers != nil && s.ag != nil {
+		// A provider notice is taken by the agent at the start of the next run.
+		s.ag.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+			if _, ok := ev.(*agentturn.RunStart); ok && s.providers.told() {
+				s.providers.watch()
+			}
+			return nil
+		})
+	}
 	if !s.opts.Events || s.Kit == nil || s.ag == nil || s.watching != nil {
 		return
 	}

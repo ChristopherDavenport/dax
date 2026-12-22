@@ -119,6 +119,9 @@ func (s *sourceServers) get(id string) (string, bool) {
 // and any other source's as agentturn frames it. The item is a user
 // message sourced to the delivery's trigger and labelled untrusted.
 func (s *Session) frameEvent(de agentturn.DeliveredEvent) (openresponses.Item, error) {
+	if item, err, ok := frameProvider(de); ok {
+		return item, err
+	}
 	ev := de.Event
 	var text string
 	switch {

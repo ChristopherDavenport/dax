@@ -242,7 +242,7 @@ func newPeerRigEco(t *testing.T, model openresponses.Streamer, eco bool) *peerRi
 	sub := agents.Options{Model: "echo"}
 	exts := []extension.Extension{coding.New(0), agents.New(sub), a2a.New(a2a.Options{Subagent: sub, Clones: reg}), boxpeer.New(reg)}
 	if eco {
-		exts = append(exts, boxcheck.New(boxcheck.Options{Offered: true}))
+		exts = append(exts, boxcheck.New(boxcheck.Options{}))
 	}
 	return &peerRig{m: m, lc: lc, ex: ex, places: places, reg: reg, parent: made.ID, opts: agent.Options{
 		Model: "echo", Streamer: model, Dir: m.dirOf(made.ID), Root: filepath.Join(base, "sessions"), UserDir: filepath.Join(base, "user"),

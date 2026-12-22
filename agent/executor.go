@@ -42,6 +42,8 @@ func ConnectExecutor(ctx context.Context, t mcp.Transport, o ExecutorOptions) (*
 	}
 	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
 	ex.view.failure = o.ServerFailure
+	// Its transport is dialed once: a connection lost is lost for good.
+	ex.permanent = true
 	return ex, nil
 }
 
@@ -77,8 +79,11 @@ func checkHide(hide []string) error {
 // can start its session against a sandbox as dax's command line does
 // with --executor. The caller closes it, after the session.
 type Executor struct {
-	r    *connect.Remote
-	view *executorView
+	// permanent says a connection lost is not made again (ConnectExecutor's
+	// one transport), which the notice to the model says.
+	permanent bool
+	r         *connect.Remote
+	view      *executorView
 	// addr is the hash of the address it was reached by, which the
 	// session's header records (headerExecutor); empty when it was not
 	// reached by DialExecutor or DialExecutorURL.
