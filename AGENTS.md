@@ -112,6 +112,7 @@ package's shape.
 - `internal/prompt`: dax's part of the system prompt.
 - `internal/render`: the REPL's event printer.
 - `internal/private`: the private-directory check.
+- `internal/heldtask`: the mark of a held task's question on its way up through created peers.
 
 ## Siblings
 

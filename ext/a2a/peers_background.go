@@ -368,7 +368,7 @@ func (c *peerSet) resume(ctx context.Context, started agenttool.Background) (age
 	case !p.outlives:
 		return nil, fmt.Errorf("%w: the task of %s ended when the session restarted: a created peer's work does not outlive the session, and its answer was not delivered. %s", agenttool.ErrTaskLost, whose, kept)
 	}
-	t, err := agenttool.ResumeTaskOf(ctx, p.build(SendTool, ""), started)
+	t, err := agenttool.ResumeTaskOf(ctx, p.conversation(k.Conversation), started)
 	if err != nil {
 		if !errors.Is(err, agenttool.ErrTaskLost) {
 			err = fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)

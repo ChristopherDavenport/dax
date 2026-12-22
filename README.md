@@ -663,7 +663,7 @@ the session's record names the URL each message reached.
   token is never printed, logged or recorded.
 - `relation` is what an abandoned message does. `subsession` (the
   default): the task is the message's own work, so when the call is
-  given up (an abort, say, even while the agent's question waits) dax
+  given up (an abort, say) dax
   sends the agent `tasks/cancel` and goes on without waiting for it.
   `peer`: the agent's work outlives the call and is never cancelled.
 - **Every message to a configured peer asks** unless your config allows
@@ -678,20 +678,17 @@ the session's record names the URL each message reached.
   one line for each rule, yours, the project's or an allow you kept,
   that names a configured peer that way, with the rule to write in its
   place: `peer(reviewer)`.
-- A question the agent asks during a message is put to you as a
-  question for text, naming the peer and its URL first; the agent's own
-  words come last, quoted. In the REPL and `-p` a reply that is not an
-  explicit `n` or `no` is the answer (`blue`, or `y blue`; a bare `y`
-  sends "yes"); in the terminal client `a` and the text answer, `y`
-  sends "yes". The answer goes back on the same task, and the call's
-  result tells the model what the agent asked and what you answered.
-  `n` refuses: the call ends with the question, what you said reaches
-  the model once, as yours, and a subsession's task is given up. When
-  nobody is answering questions, or `-p` has reached the end of its
-  input, nobody answered (the record says so) and the call ends with the
-  question for the model; nothing answers in your place. A subsession's
-  task that ends that way is given up, with `tasks/cancel`, since
-  nothing would come back to it; a peer's is left asking.
+- **A peer's question is answered by the model, not by you.** When the
+  agent ends its turn asking for input, the `peer_send` call's result is
+  the question: a line of dax's, then the agent's words, each line marked
+  `  | `. The model's next `peer_send` to that conversation is the reply,
+  on the same task; when it does not know the answer it asks you. A task
+  left waiting is cancelled after 30 minutes, or when the session closes,
+  and a reply after that starts a new task. What waits is kept in
+  memory, so a restart leaves the remote agent's task waiting; and once
+  compaction has folded away the call that was asked, a reply may start a
+  new exchange. A permission is another
+  thing, and is yours ([Questions and approvals](#questions-and-approvals)).
 - A peer that stops with a cause and no answer, at its turn limit say,
   fails the call: `agent "<name>" stopped (<cause>) without a final
   answer`. An A2A server that sends no cause (any but a recent dax) and
@@ -899,14 +896,21 @@ reaches the peer as its caller's words (`The caller session said: …`),
 not as your own message. A fork's question has the `about:` line, and a
 fork reads your note as yours.
 
-When nobody can answer, `-p` at the end
-of its input or a background message, nothing is refused in your
-place: the call ends naming what waits, `agent "<name>" needs input
-before it can finish: 1 pending tool call(s): …`. A question the agent
-asks after its call returned is not put to you: the task ends saying
-what it waits on, and the next message to the peer has it make the call
-again, asked then. A question a tool itself puts in a created peer's
-run, an MCP server's say, names the peer.
+A permission is asked whether the call that met it is still running or
+has returned: a held task's is put to you when the peer asks it, naming
+the peer and the call, and your answer goes on that task.
+
+A held task's permission with nobody there to answer waits until
+somebody is. Under `-p`, at the end of its input or with its run over,
+and for a call that is still running, nothing runs in your place: the
+peer's call or task ends naming
+what waits, `agent "<name>" needs input before it can finish: 1 pending
+tool call(s): …`.
+
+A question for information is not an approval and is never put to you.
+A created peer that wants to know something ends its turn asking, and
+its creator's `peer_send` returns that as the answer; a question a tool
+itself puts in a created peer's run is cancelled.
 
 ### Who may use them
 
@@ -2848,17 +2852,25 @@ questions while the run goes, ahead of any permission:
   run: the sub-agent stops, and its `fork` or `peer_send` call fails
   naming the call that waits, so the main agent's model sees an error
   rather than making the call itself under the conversation's grants.
-- A **question a tool asks mid-call** (MCP elicitation) that is yes or no.
-  dax's own question for a line of text (a peer's question) is answered
-  with `a` and the text, or `y` for "yes". An MCP server's question
-  reaches you the same way, worded `the MCP server "<name>" asks: ...`
-  (for a field, `asks for "<field>"` and a note that your reply goes to
-  that server and is kept in the record), with its text cleaned, on one
-  line and last; a form of one plain text field is answered as a line of
-  text, a field that looks like a credential is cancelled unasked, and
-  a call may ask 8 times. Any other form, or a page to visit, has no
-  screen in the client and is cancelled, as is any question when nobody
-  is answering.
+**A question is the model's to answer; you are asked only for
+permission.** A question from an MCP server or a peer is the result of
+the model's call, and the model answers it by calling again; when it does
+not know, it asks you in the conversation. A tool's own request for
+information (any elicitation that is not a permission) is cancelled
+unshown, with a line saying which tool asked.
+
+An **MCP server's question** (MCP elicitation) completes the call with
+the server's questions as its result, the server's lines marked `  | `,
+and the model answers by calling the tool again with the same arguments
+plus `mcp_continue`. That call is a call of the tool like any other: the
+policy decides it and the record holds both. A rule for an MCP tool names
+the tool, so **an allow rule for it also covers the answers** the model
+sends on a retry. When dax asks you about such a call, and on its line in
+the terminal client, it says whose question it answers and with what. A
+form that looks like a request for a credential is declined by dax before
+the model sees it, with a line naming the server. A page to visit, a
+question of an MCP task, and a server older than MCP 2026-07-28 that asks
+mid-call are answered cancel, which the result says.
 
 A call stamped as auto-allowed that changed before it ran fails with "the
 command changed since it was allowed ... ask again", which shows in the

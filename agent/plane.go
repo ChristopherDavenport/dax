@@ -26,7 +26,7 @@ import (
 	wstools "github.com/ChristopherDavenport/workspace-mcp/tools"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
-	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/heldtask"
 )
 
 // ErrHeld is what Prompt returns while calls a stopped session held for
@@ -361,13 +361,23 @@ func (s *Session) ContinueFrom(ctx context.Context, entryID string) error {
 
 // Answering says a front answers the questions asked while a call
 // runs, until the returned func is called. With none answering, a
-// question is not asked: a tool's is cancelled, and a sub-agent's call
+// permission is not asked: it is cancelled (a held task's waits, except
+// under -p), and a sub-agent's call
 // the policy asks about stays deferred, the call that started it failing
 // input-required, naming the call, for the main agent's model.
 func (s *Session) Answering() (done func()) {
 	s.answering.Add(1)
+	s.retryQuestions()
 	var once sync.Once
 	return func() { once.Do(func() { s.answering.Add(-1) }) }
+}
+
+// retryQuestions asks again the held tasks' questions that nobody could
+// be asked, now that somebody can.
+func (s *Session) retryQuestions() {
+	if s.ag != nil {
+		s.ag.RetryTaskQuestions()
+	}
 }
 
 // ask puts a question to the fronts answering, as an agentturn.Question
@@ -391,55 +401,43 @@ func (s *Session) ask(ctx context.Context, q agenttool.Elicitation) (agenttool.A
 // errNoOne is a question asked with no front answering questions.
 var errNoOne = errors.New("nobody is answering questions")
 
-// elicit is the session's ToolElicitor: a tool's question goes to the
-// fronts answering as a question event. dax's own question for a line
-// of text (extension.TextQuestion) the fronts answer with what the user
-// typed; any other form, or a page to visit, is one no front here can
-// show, so it is cancelled, and noted.
+// elicit is the session's ToolElicitor, which is for permission alone: a
+// call the policy asks about (agentturn.Ask puts it, the call on the
+// context) goes to the fronts answering as a question event. Any other
+// ask is a tool's request for information, which only the model it works
+// for answers, as the tool's result: it is cancelled by policy, unshown,
+// with a line to the person.
 func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttool.Answer, error) {
-	text := extension.IsTextQuestion(q)
-	switch {
-	case q.URL != "":
-		s.opts.log("[a tool asks you to visit %s: %s]", view.Clean(q.URL), view.Clean(q.Message))
-		return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}, nil
-	case hasFields(q.Schema) && !text:
-		s.opts.log("[a tool asks for a form dax cannot show: %s]", view.Clean(q.Message))
-		return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}, nil
-	}
-	// A call an A2A caller's conversation asks about (front/a2a puts
-	// it with agentturn.Ask) is the policy's question, not a tool's; so
-	// is a sub-agent's call (tools/agent's WithAskParent puts it), whose
-	// question is dax's own text, the sub-agent and the policy's
-	// reason, as before agentturn.Ask framed it.
+	nobody := agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}
 	call, asked := agentturn.AskedCallFrom(ctx)
+	if !asked {
+		s.opts.log("[%s asks you a question; dax does not put a tool's question to you: %s]", askingTool(ctx), clipRunes(view.CleanLine(q.Message), maxToolQuestion))
+		return nobody, nil
+	}
 	switch {
-	case asked && call.Parent == "" && call.Decision != nil && isChildAsk(call.Decision.Reason):
+	case call.Parent == "" && call.Decision != nil && isChildAsk(call.Decision.Reason):
+		// A sub-agent's call (tools/agent's WithAskParent puts it): the
+		// question is dax's own text, the sub-agent and the policy's
+		// reason, as before agentturn.Ask framed it.
 		q.Message = call.Decision.Reason
 		// The fronts show the call as the sub-agent made it: the stamp
 		// its facts claim added for the run is dax's, not the call's.
 		call.Args = s.unstamped(call.Name, call.Args)
 		ctx = agentturn.ContextWithAskedCall(ctx, call)
-	case !asked || call.Parent != "":
-		// An MCP server's question already names the server (mcpAsker).
-		if !extension.MCPAsk(ctx) {
-			q.Message = "a tool asks: " + q.Message
-		}
+	case call.Parent != "":
+		q.Message = "a tool asks: " + q.Message
 	}
 	ans, err := s.ask(ctx, q)
 	switch {
 	case err != nil:
+		if _, task := agentturn.TaskQuestionFrom(ctx); (task || heldtask.Is(ctx)) && errors.Is(err, errNoOne) && !s.opts.OneShot {
+			// A held task's permission waits for somebody who can answer
+			// (retryQuestions). Under -p nobody will.
+			return agenttool.Answer{}, err
+		}
 		// Nobody answered: a rule's cancel, not the person's, which the
 		// record would otherwise name as theirs.
-		return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}, nil
-	case ans.Action == agenttool.ActionAccept && text:
-		// A front that answers a text question with a note (the
-		// terminal client's) gave the answer as the note: it is the
-		// form's field, said once, and not a note besides.
-		reply, _ := extension.TextAnswer(q, ans)
-		if reply == strings.TrimSpace(ans.Note) {
-			ans.Note = ""
-		}
-		ans.Content = extension.TextContent(reply)
+		return nobody, nil
 	case ans.Action == agenttool.ActionAccept && ans.Content == nil:
 		// A yes asks for no field, and MCP wants the content anyway.
 		ans.Content = json.RawMessage(`{}`)
@@ -447,12 +445,29 @@ func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttoo
 	return ans, nil
 }
 
-// hasFields reports whether a form's schema asks for any property.
-func hasFields(schema json.RawMessage) bool {
-	var s struct {
-		Properties map[string]json.RawMessage `json:"properties"`
+// maxToolQuestion bounds a tool's unasked question in the line about it,
+// in runes.
+const maxToolQuestion = 200
+
+// clipRunes is text cut to n runes, marked when it was.
+func clipRunes(text string, n int) string {
+	if r := []rune(text); len(r) > n {
+		return string(r[:n]) + "…"
 	}
-	return len(schema) > 0 && json.Unmarshal(schema, &s) == nil && len(s.Properties) > 0
+	return text
+}
+
+// askingTool names the tool whose call ctx is, as the transcript has it.
+func askingTool(ctx context.Context) string {
+	call, ok := agenttool.CallFrom(ctx)
+	if t, found := agentturn.TranscriptFromContext(ctx); ok && found {
+		for _, it := range t {
+			if fc, ok := it.(*openresponses.FunctionCall); ok && fc.CallID == call.ID {
+				return "the tool " + view.CleanLine(fc.Name)
+			}
+		}
+	}
+	return "a tool"
 }
 
 // Controls are dax's own controls of a session, beside agentturn's

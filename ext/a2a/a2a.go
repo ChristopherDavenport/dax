@@ -40,7 +40,6 @@ import (
 	"os"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,9 +50,7 @@ import (
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
-	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
-	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
 	"github.com/a2aproject/a2a-go/a2aclient"
 	"github.com/a2aproject/a2a-go/a2aclient/agentcard"
@@ -472,23 +469,31 @@ func connect(ctx context.Context, r Remote, timeout time.Duration, rt http.Round
 	// long as its call does, and an abort ends the call.
 	client, err := a2aclient.NewFromCard(ctx, &one,
 		a2aclient.WithJSONRPCTransport(&http.Client{CheckRedirect: g.redirect, Transport: rt}),
-		a2aclient.WithInterceptors(g, a2atool.ObserveEndpoint()))
+		a2aclient.WithInterceptors(g, contextDefault{}, a2atool.ObserveEndpoint()))
 	if err != nil {
 		return link{}, fmt.Errorf("its agent card: %w", err)
 	}
 	return link{client: client, card: &one, description: selfDescription(card)}, nil
 }
 
-// exchanged is a peer's tool whose output, or error, ends with the
-// call's own exchange with the person: what the agent asked and what
-// was answered in the person's name, so the model knows what the agent
-// was told. It is the call's result, not a note: a note the person
-// gave is said once, by the loop, in their voice.
+// exchanged is a peer's tool as dax sends with it.
 type exchanged struct {
 	agenttool.Tool
 	// capsReports is set for a configured peer's tool, whose calls take
 	// at most maxReports reports each (capReports).
 	capsReports bool
+	// contextID, when set, is the context a message that names no task
+	// and no context is sent in (contextDefault).
+	contextID func() string
+}
+
+// Close implements io.Closer: it cancels the tasks the tool left waiting
+// on a question.
+func (t exchanged) Close() error {
+	if c, ok := t.Tool.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
 }
 
 // Annotations implements agenttool.Annotated: a remote agent is an
@@ -514,19 +519,29 @@ func (t exchanged) Execute(ctx context.Context, call agenttool.Call) (agenttool.
 	if t.capsReports {
 		ctx = capReports(ctx)
 	}
-	x := &exchange{}
-	res, err := t.Tool.Execute(context.WithValue(ctx, exchangeKey{}, x), call)
-	said := x.text()
-	switch {
-	case said == "":
-	case err != nil:
-		err = fmt.Errorf("%w\n\n%s", err, said)
-	case len(res.Output.Parts) > 0:
-		res.Output.Parts = append(res.Output.Parts, &openresponses.Text{Text: "\n\n" + said})
-	default:
-		res.Output.Text += "\n\n" + said
+	if t.contextID != nil {
+		ctx = context.WithValue(ctx, contextIDKey{}, t.contextID)
 	}
-	return res, err
+	return t.Tool.Execute(ctx, call)
+}
+
+type contextIDKey struct{}
+
+// contextDefault gives a message that starts a task the context of its
+// conversation, when the call knows one (exchanged.contextID). The
+// conversation's tool is made before the peer has named it.
+type contextDefault struct {
+	a2aclient.PassthroughInterceptor
+}
+
+// Before implements a2aclient.CallInterceptor.
+func (contextDefault) Before(ctx context.Context, req *a2aclient.Request) (context.Context, error) {
+	id, _ := ctx.Value(contextIDKey{}).(func() string)
+	if params, ok := req.Payload.(*a2a.MessageSendParams); ok && id != nil && params.Message != nil &&
+		params.Message.TaskID == "" && params.Message.ContextID == "" {
+		params.Message.ContextID = id()
+	}
+	return ctx, nil
 }
 
 // lastReport is what the last report a call may emit says of those after
@@ -610,26 +625,6 @@ func marked(data json.RawMessage) json.RawMessage {
 type positionedCap struct {
 	*reportCap
 	agenttool.EventPositioner
-}
-
-type exchangeKey struct{}
-
-// exchange is what one call's answers said, in order.
-type exchange struct {
-	mu    sync.Mutex
-	lines []string
-}
-
-func (x *exchange) add(line string) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	x.lines = append(x.lines, line)
-}
-
-func (x *exchange) text() string {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	return strings.Join(x.lines, "\n")
 }
 
 // jsonRPCEndpoint is the URL of the first JSON-RPC interface the card
@@ -759,112 +754,6 @@ func selfDescription(card *a2a.AgentCard) string {
 		}
 	}
 	return clip(strings.TrimSpace(self.String()), maxDescription)
-}
-
-// maxQuestion bounds the remote agent's question as the person is asked
-// it.
-const maxQuestion = 1000
-
-// answerer puts a remote agent's question, asked while a call to r
-// runs, to whoever answers the session's questions, through the
-// elicitor on the call's context, as a tool's own question goes: a
-// question for a line of text (extension.TextQuestion). An answer is
-// sent on the same task. A refusal ends the call with the question,
-// and the task is given up as an aborted call's is; so is a call
-// aborted while the question waits. With nobody to ask, or a question
-// not answered, the call ends input-required, the question for the
-// model: nothing answers in the person's place.
-//
-// A status that waits on calls the remote's policy escalated to this
-// caller (front/a2a's escalated calls), which WithAskCaller could not
-// put to a person (nobody was there, the question was cancelled, or
-// the ask failed), is not answered here either: a text answer cannot
-// approve a call, and nothing refuses one in the person's place. The
-// call ends input-required naming the pending calls, one rule for a
-// created peer and a configured remote (before v0.0.71 such a call was
-// refused with a note and the remote went on).
-func answerer(r Remote) a2atool.InputRequired {
-	return func(ctx context.Context, _ a2atool.TaskInfo, q *a2a.Message) ([]a2a.Part, error) {
-		if escalatedCalls(q) {
-			return nil, agentturn.ErrInputRequired
-		}
-		elicit, ok := agenttool.ElicitorFrom(ctx)
-		if !ok {
-			return nil, agentturn.ErrInputRequired
-		}
-		question := questionOf(q)
-		// Who asks comes first, then how to answer, and the remote's
-		// text last and quoted, so it cannot pass for either.
-		ask := extension.TextQuestion(fmt.Sprintf("the A2A agent %s (%s) needs an answer to go on: reply with it, or refuse. It says: %s", r.Name, r.URL, question))
-		ans, err := elicit(ctx, ask)
-		if cerr := ctx.Err(); cerr != nil {
-			// Given up while the question waited: the task is stopped
-			// as an aborted call's.
-			return nil, cerr
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", agentturn.ErrInputRequired, err)
-		}
-		if reply, ok := extension.TextAnswer(ask, ans); ok {
-			if x, ok := ctx.Value(exchangeKey{}).(*exchange); ok {
-				x.add(fmt.Sprintf("%s asked %s and the user answered %s.", r.Name, question, strconv.Quote(reply)))
-			}
-			return []a2a.Part{a2a.TextPart{Text: reply}}, nil
-		}
-		if ans.Action == agenttool.ActionDecline {
-			return nil, &DeclinedError{Peer: r.Name, Question: question, Note: ans.Note}
-		}
-		return nil, agentturn.ErrInputRequired
-	}
-}
-
-// escalatedCalls reports whether the status q waits on calls the remote
-// escalated to this caller for approval.
-func escalatedCalls(q *a2a.Message) bool {
-	if q == nil {
-		return false
-	}
-	escalated, _ := q.Metadata[fronta2a.MetaEscalatedCalls].([]any)
-	return len(escalated) > 0
-}
-
-// DeclinedError ends a call whose remote agent asked a question that was
-// refused. The model reads the question; what the person said with the
-// refusal, Note, reaches it once, in the person's own voice, as every
-// note on a question does, and is not repeated here.
-type DeclinedError struct {
-	Peer, Question, Note string
-}
-
-func (e *DeclinedError) Error() string {
-	return fmt.Sprintf("%s asked %s and the question was declined", e.Peer, e.Question)
-}
-
-// questionOf is the text of a remote agent's question, clipped and
-// quoted, with a count of the parts that are not text.
-func questionOf(q *a2a.Message) string {
-	var b strings.Builder
-	other := 0
-	if q != nil {
-		for _, p := range q.Parts {
-			if t, ok := p.(a2a.TextPart); ok {
-				b.WriteString(t.Text)
-			} else {
-				other++
-			}
-		}
-	}
-	s := strings.TrimSpace(b.String())
-	if s == "" {
-		return "nothing (an empty question)"
-	}
-	// Quoted, its newlines and control characters escaped, so the
-	// remote's text reads as one quotation and redraws nothing.
-	s = strconv.Quote(clip(s, maxQuestion))
-	if other > 0 {
-		s += " (and " + strconv.Itoa(other) + " parts that are not text)"
-	}
-	return s
 }
 
 // clip cuts s to n bytes on a rune boundary, ending in … when it cut.

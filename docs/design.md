@@ -978,24 +978,22 @@ agent that stops to ask with work running is parked, with the work, until
 the answer (front/a2a, an hour at most); the session's close and `dax
 serve`'s end call `Executor.Close` before the record closes.
 
-A remote agent's question is put through the
-call's elicitor, the session's, as a question for text
-(`extension.TextQuestion`, dax's own marked form of one string field,
-which the session asks rather than cancelling as a form, and the
-fronts answer with a line; anyone else's form, an MCP server's
-included, is still cancelled, since its constraints are not the
-fronts' to check); the answer goes on the same task, and the call's
-output ends with what the agent asked and what was answered, so the
-model knows what the agent was told in the person's name: that is the
-call's own exchange, not a note, and a note the person gave is still
-said once, by the loop, in their voice. A no ends the call and
-gives the task up, an abort while it waits gives it up too, and with no
-one answering (or `-p` at the end of its input, a cancel) the call ends
-input-required, a subsession's task given up with `tasks/cancel` and a
-peer's left asking. A call the peer escalated (front/a2a's
-`WithEscalation`, which every created peer has) is asked of the person
-the same way; with nobody to answer nothing is refused in their place,
-and the call ends naming the pending calls. The card must
+A remote agent's question is the model's: `tools/a2a` returns it as the
+`peer_send` call's result, fenced as the agent's words, keeps the task
+waiting and sends the conversation's next message on it; dax closes a
+peer's tools at `peer_close` and at the session's close, which cancels
+what waits. An MCP server's question is the same, a result of the call
+(`mcpclient.WithQuestionsAsResults`) answered by the model's next one,
+and `agent/mcpelicit.go` declines a form that asks for a credential. The
+elicitor is for permission: a call the peer escalated (front/a2a's
+`WithEscalation`, which every created peer has) is asked of the person,
+through the call's elicitor while the call runs (`WithAskCaller`) and as
+the held task's question once it has returned (`WithTaskPermissions`,
+`agentturn.Config.AskTaskQuestions`), where with nobody to answer it
+waits for a view, except under `-p`; a call still running is not run, the
+peer's call ends naming what waits. A created
+peer's own elicitor passes up a permission alone and cancels anything
+else by policy. The card must
 name its endpoint at the configured origin, no redirect to another
 origin is followed, and the peers' token variables are the extension's
 `Secrets`, which the session takes out of every child environment.
