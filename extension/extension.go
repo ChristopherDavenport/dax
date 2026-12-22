@@ -623,7 +623,7 @@ type Places interface {
 	// the user and the place persists. No credential is ever recorded.
 	Keep() bool
 	// State is the state the box tells of the place with the handle, which no
-	// session holds open: offered, working, resting, held, brought or gone.
+	// session holds open: offered, working, resting, held, brought, gone or kept.
 	State(ctx context.Context, handle string) (string, error)
 	// Drop drops the place with the handle, in whatever state it is, without
 	// opening it. A place that is gone is no error.

@@ -559,7 +559,7 @@ func TestARestingPlaceThatNeverOpensGivesAFreshPlaceAtTheThirdRefusal(t *testing
 			t.Errorf("message %d: %q", i+1, outs[i])
 		}
 	}
-	const note = "[Note: its earlier place p1 rests and could not be given back, so it works in a fresh copy.]"
+	const note = "[Note: its earlier place p1 rests and could not be given back, so it works in a fresh copy. The old place still holds its work and a slot; closing the peer (`peer_close worker` with drop_work: true) drops it, and the present place too, so `bring` that one first.]"
 	if !strings.Contains(outs[2], note) || !strings.Contains(outs[2], "place p2 (working)") {
 		t.Errorf("the third message: %q", outs[2])
 	}

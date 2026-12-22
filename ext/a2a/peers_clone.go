@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,57 @@ type cloneState struct {
 	unkept bool
 	// note is said to the main agent once, with the result of the next message.
 	note string
+
+	// emu guards earlier alone, so that peers can list it while mu is held over a derive.
+	emu sync.Mutex
+	// earlier are the handles of the places the peer had before its present one that
+	// were not brought or gone when it moved on, oldest first: each may hold work and a
+	// slot, and only peer_close drops one.
+	earlier []string
+}
+
+// earlierPlaces is a copy of earlier.
+func (k *cloneState) earlierPlaces() []string {
+	k.emu.Lock()
+	defer k.emu.Unlock()
+	return slices.Clone(k.earlier)
+}
+
+// reopens says handle is a place left resting that the next message to the peer opens.
+func (k *cloneState) reopens(handle string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.place == nil && k.again == handle
+}
+
+// spent says a place in state holds no unbrought work and no slot, so it is not one to
+// remember.
+func spent(state string) bool {
+	return state == extension.PlaceStateBrought || state == extension.PlaceStateGone
+}
+
+// addEarlier remembers handle as a place the peer had, once.
+func (k *cloneState) addEarlier(handle string) {
+	k.emu.Lock()
+	defer k.emu.Unlock()
+	if handle != "" && !slices.Contains(k.earlier, handle) {
+		k.earlier = append(k.earlier, handle)
+	}
+}
+
+// forgetEarlier takes handle off earlier.
+func (k *cloneState) forgetEarlier(handle string) {
+	k.emu.Lock()
+	defer k.emu.Unlock()
+	k.earlier = slices.DeleteFunc(k.earlier, func(h string) bool { return h == handle })
+}
+
+// earlierText is what peers says of the earlier places, "" for none.
+func (k *cloneState) earlierText() string {
+	if e := k.earlierPlaces(); len(e) > 0 {
+		return "; earlier places " + strings.Join(e, ", ")
+	}
+	return ""
 }
 
 // maxRestFails is how many consecutive refusals of a resting place fail a message; the
@@ -68,10 +120,12 @@ const maxRestFails = 3
 // told of it.
 type lostPlace struct{ handle, state string }
 
-// words are the two sentences told of the place: to the peer, which has just been given a
-// fresh copy taken at now, and to the main agent, with the next result.
-func (l lostPlace) words(now string) (peer, note string) {
-	var told, why string
+// words are the two sentences told of the place: to the peer called name, which has just
+// been given a fresh copy taken at now, and to the main agent, with the next result.
+func (l lostPlace) words(name, now string) (peer, note string) {
+	var told, why, still string
+	// A place that rests or cannot be told of stays until the peer is closed.
+	holds := fmt.Sprintf(". The old place still holds its work and a slot; closing the peer (`%s %s` with drop_work: true) drops it, and the present place too, so `bring` that one first", CloseTool, name)
 	switch l.state {
 	case extension.PlaceStateHeld:
 		told = fmt.Sprintf("Your earlier work is in %s, which was handed over and waits to be brought", l.handle)
@@ -79,6 +133,7 @@ func (l lostPlace) words(now string) (peer, note string) {
 	case extension.PlaceStateResting, extension.PlaceStateOffered:
 		told = fmt.Sprintf("Your place from the earlier session (%s) rests and could not be opened", l.handle)
 		why = fmt.Sprintf("its earlier place %s rests and could not be given back", l.handle)
+		still = holds
 	case extension.PlaceStateWorking:
 		told = fmt.Sprintf("Your place from the earlier session (%s) is still open in another session", l.handle)
 		why = fmt.Sprintf("its earlier place %s is still open in another session", l.handle)
@@ -93,9 +148,10 @@ func (l lostPlace) words(now string) (peer, note string) {
 		// described as gone: it is said as it is.
 		told = fmt.Sprintf("Your place from the earlier session (%s) could not be opened (the box says it is %q)", l.handle, l.state)
 		why = fmt.Sprintf("its earlier place %s could not be given back (the box says it is %q)", l.handle, l.state)
+		still = holds
 	}
 	return fmt.Sprintf("[%s; you are in a fresh copy of the main agent's files, taken at %s, and none of that work is in it.]\n\n", told, now),
-		why + ", so it works in a fresh copy"
+		why + ", so it works in a fresh copy" + still
 }
 
 func newClone(p *peer, cell *extension.PlaceCell) *cloneState {
@@ -192,6 +248,10 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 	k := p.clone
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	// peer_close sets closing before it reads the handle under k.mu, so no place is derived after that read.
+	if p.closing.Load() {
+		return "", p.errClosing()
+	}
 	if k.place != nil {
 		return "", nil
 	}
@@ -221,6 +281,10 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 			}
 			// Held, in use elsewhere, brought, gone, or resting for the third time: the
 			// peer gets a fresh place and is told what became of the old one.
+			// Remembered now, so that it is kept though the fresh place is refused below.
+			if !spent(gone.State) {
+				k.addEarlier(k.again)
+			}
 			k.lost, k.again, k.restFails = &lostPlace{handle: k.again, state: gone.State}, "", 0
 		default:
 			// Not known to be final: the handle stays, and the next message tries again.
@@ -234,8 +298,21 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 			return "", err
 		}
 	}
+	before := k.handle
 	k.place, k.handle, k.held = place, place.Handle(), false
+	k.forgetEarlier(k.handle)
+	if before != "" && before != k.handle {
+		// The place handed over is an earlier one now, unless it was brought; a state
+		// that cannot be read says nothing of that, so it is remembered.
+		if state, err := places.State(ctx, before); err != nil || !spent(state) {
+			k.addEarlier(before)
+		}
+	}
 	if files := c.env.ToolEnv().Files; files != nil && c.clones != nil {
+		if before != "" && before != k.handle {
+			// bring of the earlier place must not hand over this one.
+			c.clones.Remove(files, before)
+		}
 		c.clones.Add(files, k.handle, k)
 	}
 	// The handle goes on the record only where the store is private and the place
@@ -244,7 +321,7 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 	if places.Keep() {
 		if rec, _ := c.where(ctx); rec != nil {
 			d := p.def
-			d.PlaceHandle = place.Handle()
+			d.PlaceHandle, d.EarlierPlaces = place.Handle(), k.earlierPlaces()
 			if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, d); err != nil {
 				c.env.Log("peer %s: recording its place: %v", p.name, err)
 			}
@@ -260,7 +337,7 @@ func (c *peerSet) openClone(ctx context.Context, p *peer) (preamble string, err 
 	switch {
 	case lost != nil:
 		var told string
-		told, k.note = lost.words(now)
+		told, k.note = lost.words(p.name, now)
 		return told, nil
 	case reopened:
 		return fmt.Sprintf("[You are back in your place, %s, as you left it; the main agent's files are as they stood when it was copied.]\n\n", k.handle), nil

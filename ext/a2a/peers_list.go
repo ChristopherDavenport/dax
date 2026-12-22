@@ -190,6 +190,9 @@ func (d Definition) listing(b *strings.Builder, off string) {
 	if off != "" {
 		state = "not run, and a message to it is refused: " + off
 	}
+	if len(d.EarlierPlaces) > 0 {
+		state += "; earlier places " + strings.Join(d.EarlierPlaces, ", ")
+	}
 	fmt.Fprintf(b, "  model %s; tools %s\n  %s\n", model, tools, state)
 }
 
@@ -204,7 +207,11 @@ func (p *peer) listing(b *strings.Builder) {
 		}
 	}
 	if p.detail != "" {
-		b.WriteString("  " + p.detail + "\n")
+		detail := p.detail
+		if p.clone != nil {
+			detail += p.clone.earlierText()
+		}
+		b.WriteString("  " + detail + "\n")
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

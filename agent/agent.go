@@ -3085,7 +3085,8 @@ func (s *Session) mcpOptions(name string, dial mcpDial) []mcpclient.Option {
 		// experimental). A call takes a task only when the agent put its
 		// tasks on the call's context, so a server's slow tool answers at
 		// once and its result arrives as the call's late result, as a dax
-		// tool's task does.
+		// tool's task does. Only from protocol 2026-07-28: an older
+		// server's slow tool holds its call.
 		mcpclient.WithTasks(),
 		// A server's question is the call's result, which the model's
 		// next call of the tool answers (mcpelicit.go).

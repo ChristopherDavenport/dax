@@ -33,15 +33,20 @@ func TestTheStateWordsOfAPlaceArePinned(t *testing.T) {
 		}
 	}
 	for state, want := range known {
-		peer, note := lostPlace{handle: "p1", state: state}.words("T")
+		peer, note := lostPlace{handle: "p1", state: state}.words("bee", "T")
 		if !strings.Contains(peer, want) && !strings.Contains(note, want) {
 			t.Errorf("state %q is described as %q / %q, want it to say %q", state, peer, note, want)
 		}
 		if state != extension.PlaceStateGone && strings.Contains(peer+note, "gone") {
 			t.Errorf("state %q is described as gone: %q / %q", state, peer, note)
 		}
+		// A place left resting is one the main agent is told it can drop.
+		rests := state == extension.PlaceStateResting || state == extension.PlaceStateOffered
+		if got := strings.Contains(note, "closing the peer (`peer_close bee` with drop_work: true) drops it, and the present place too, so `bring` that one first"); got != rests {
+			t.Errorf("state %q: the note %q says how to drop the place: %v, want %v", state, note, got, rests)
+		}
 	}
-	peer, note := lostPlace{handle: "p1", state: "mystery"}.words("T")
+	peer, note := lostPlace{handle: "p1", state: "mystery"}.words("bee", "T")
 	if !strings.Contains(peer, `"mystery"`) || !strings.Contains(note, `"mystery"`) || strings.Contains(peer+note, "gone") {
 		t.Errorf("an unknown state: %q / %q", peer, note)
 	}
