@@ -23,6 +23,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	"github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 )
@@ -448,13 +449,20 @@ func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
 }
 
 // hangingB is a nestScript whose role B, its call made, does not answer
-// until its run is cancelled.
-type hangingB struct{ *nestScript }
+// until its run is cancelled; answered is told when the call has.
+type hangingB struct {
+	*nestScript
+	answered chan struct{}
+}
 
 func (s hangingB) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil && m[1] == "B" {
 		for _, it := range sentInput(req) {
 			if _, ok := it.(*openresponses.FunctionCallOutput); ok {
+				select {
+				case s.answered <- struct{}{}:
+				default:
+				}
 				<-ctx.Done()
 				return ctx.Err()
 			}
@@ -463,18 +471,21 @@ func (s hangingB) CreateStream(ctx context.Context, req openresponses.Request, s
 	return s.nestScript.CreateStream(ctx, req, sink)
 }
 
-// A nested peer's background process ends when the person interrupts the
-// foreground send that reached the peer.
-func TestANestedPeersProcessEndsWhenThePersonInterruptsTheSend(t *testing.T) {
+// A nested peer's background process goes on when the person interrupts the
+// foreground send that reached the peer, once the peer's call has answered:
+// it is no call of the interrupted run's own. The main agent lists it as the
+// peer's and stops it.
+func TestANestedPeersProcessOutlivesThePersonsInterruptOfTheSend(t *testing.T) {
 	pidfile := filepath.Join(t.TempDir(), "server.pid")
 	start, _ := json.Marshal(map[string]string{"action": "start", "command": serverCommand(pidfile)})
-	model := hangingB{&nestScript{calls: map[string][][2]string{
+	model := hangingB{answered: make(chan struct{}, 1), nestScript: &nestScript{calls: map[string][][2]string{
 		"main": {{"peer_create", createHolding("ay", "A")}, {"peer_send", sendTo("ay", "go")}},
 		"A":    {{"peer_create", createPlain("bee", "B")}, {"peer_send", sendTo("bee", "start")}},
 		"B":    {{"background", string(start)}},
 	}}}
 	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
 	o.Policy.User.Allow = append(o.Policy.User.Allow, "background", "bash")
+	o.Extensions = append(o.Extensions, tasks.New())
 	sess, err := agent.New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
@@ -495,6 +506,11 @@ func TestANestedPeersProcessEndsWhenThePersonInterruptsTheSend(t *testing.T) {
 	if !alive(pid) {
 		t.Fatalf("the server (pid %d) is not running before the interrupt", pid)
 	}
+	select {
+	case <-model.answered:
+	case <-ctx.Done():
+		t.Fatal("the peer's call never answered")
+	}
 	sess.Abort()
 	select {
 	case end := <-ran:
@@ -504,7 +520,5 @@ func TestANestedPeersProcessEndsWhenThePersonInterruptsTheSend(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the run did not end")
 	}
-	if !gone(pid) {
-		t.Errorf("pid %d still runs after the interrupt", pid)
-	}
+	runsOnAsThePeers(t, sess, "bee", 1, func() bool { return alive(pid) }, func() bool { return !alive(pid) })
 }

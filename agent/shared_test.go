@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -134,7 +133,7 @@ func TestTheSharedListDropsEndedTasks(t *testing.T) {
 }
 
 // A caller's task that ends stops that caller's running work, in every
-// place, with a reason that says why, and nobody else's.
+// place, and nobody else's.
 func TestACallersEndStopsItsTasksAlone(t *testing.T) {
 	l := &sharedList{tools: map[string]bool{"background": true}}
 	person := addListed(l, context.Background(), "background", "person", false)
@@ -143,19 +142,7 @@ func TestACallersEndStopsItsTasksAlone(t *testing.T) {
 	cell := &extension.PlaceCell{}
 	cell.Set("place-1")
 	placed := addListed(l, extension.WithPlaceCell(callerCtx("alice"), cell), "background", "placed", false)
-	// One of agenttool's own, whose state says why it was cancelled.
-	said, err := new(agenttool.LocalTasks).Start(context.Background(), func(ctx context.Context) (agenttool.Result, error) {
-		<-ctx.Done()
-		return agenttool.Result{}, ctx.Err()
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	l.add(callerCtx("alice"), sharedTask{call: "call_said", tool: "background", task: said})
 	l.detach(context.Background(), "alice", true)
-	if st, err := said.State(context.Background()); err != nil || !strings.Contains(st.Message, callerEndedReason) {
-		t.Errorf("the cancelled task says %q (%v), want %q in it", st.Message, err, callerEndedReason)
-	}
 	for _, tc := range []struct {
 		task    *listedTask
 		stopped bool
@@ -321,7 +308,7 @@ func TestTheSharedListTellsTasksApartByTool(t *testing.T) {
 // A tool of a set no extension claims runs through the executor, so its
 // tasks are listed; a kit tool's are not.
 func TestAnUnclaimedToolsTasksAreListed(t *testing.T) {
-	ex := inMemoryExecutor(t, ExecutorOptions{Name: "dax", Version: "test"}, inMemoryServe(), hiddenSet)
+	ex := inMemoryExecutor(t, Workspace{}, inMemoryServe(), hiddenSet)
 	s, err := New(t.Context(), offeredOptions(t, &scripted{}, ex))
 	if err != nil {
 		t.Fatal(err)

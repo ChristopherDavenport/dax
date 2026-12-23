@@ -23,14 +23,14 @@ and the rules the assembly keeps.
 ## Planes
 
 A turn is where three planes meet, and dax is built so that each is
-reached through an interface whose in-process implementation is only
-the case with the wire left out. Which machine provides any of them
-makes no difference to the turn.
+reached through an interface a wire can stand behind. In one process the
+execution plane keeps its wire, in memory, and the others leave theirs
+out. Which machine provides any of them makes no difference to the turn.
 
 | Plane | What it does | What the turn sees | In process | Elsewhere |
 |---|---|---|---|---|
 | AI | inference | `openresponses.Streamer` | Ollama on this host | any provider, any host |
-| Execution | acts on files, processes and the world, through the tools | the executor (workspace-mcp's `offer` and `connect`, with dax's tool sets from `agent/toolsets.go`): the extensions' tools, their facts and their calls, over a `workspace.Workspace` | `connect.InProcess` over `workspace.Local` | `dax execute` in a container or on a host: the same tools served over stdio MCP (`offer.NewServer`), their facts, replay claims and stamps made there, reached by `--executor` (`connect.Remote`); or `dax workspace-mcp serve`, this program's binary copied to another machine and run over ssh, reached by `--workspace ssh://` (`connect.SSH`, the same executor); or the tools here over a workspace served elsewhere, `dax workspace` (agentworkspace's `remote`), reached by `--workspace` |
+| Execution | acts on files, processes and the world, through the tools | the executor (workspace-mcp's `offer` and `connect`, with dax's tool sets from `agent/toolsets.go`): the extensions' tools, their facts and their calls, over a `workspace.Workspace` | the same tools served in dax's own process over the session's workspace (`offer.NewServer`) and reached over MCP in memory (`connect.Remote`) | `dax execute` in a container or on a host: the same tools served over stdio MCP (`offer.NewServer`), their facts, replay claims and stamps made there, reached by `--executor` (`connect.Remote`); or `dax workspace-mcp serve`, this program's binary copied to another machine and run over ssh, reached by `--workspace ssh://` (`connect.SSH`, the same executor); or the tools here over a workspace served elsewhere, `dax workspace` (agentworkspace's `remote`), reached by `--workspace` |
 | Human or autonomous | prompts, steers, answers permissions and questions | agentturn's control contract (`agentturn.Control`), which the session implements over the kit's (`agentkit.Control`); a view follows the record and the events and sends intents (agentconsole) | the REPL, `-p` (`agent.Drive`), the terminal client | a front over a wire (`agentturn/front/control`, beside `front/a2a`), or a controller that answers by rule |
 | The record | what the planes agree happened | `agentsession.Store` | the local content-addressed store | a store over the wire (agentsession RFC 0003) |
 
@@ -165,7 +165,7 @@ Where dax does not keep to this yet, and what each needs:
 | The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the mount, the A2A token, the card, a session per conversation, the conversations kept on disk under a lock; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
 | Tool contract, MCP client, the facts claim | `agenttool` | `tool`: dax-coding's read, write, edit, glob, grep, ls, bash, each making the facts claim (`agenttool.Factual`), and `Files`, the tools' view of a workspace; `facts/factspolicy`: the policy's subjects and the rewrite hook from those claims |
 | Where the tools act | `agentworkspace`: the `Workspace` interface, `Starter`, and `Local`, this machine's directory | the session's workspace (`Options.Workspace`, or a `Local` over `Dir`); MCP stdio servers started in it through `Start` |
-| Where the tools run | workspace-mcp (`toolset`, `connect`, `offer`, `internal/bind`); dax | `agent/entry.go`: `agent.Workspace`, how a box, a directory over ssh or an executor is reached and what dax knows of it, and `agent.OpenWorkspace`, the one function that opens them (trust, saved grants and lists still tell an ssh directory by its recorded ref, and only the prompt's `Workspaces:` section goes by how dax reached it); `agent/executor.go`: `agent.Executor`, the client a session started with `--executor` runs the extensions' tools through (`connect.Remote`), with each model response's facts read together for its decisions; `agent/ssh.go`: what is the ssh entry's own and the identity of a directory there; `agent/toolsets.go`: the extensions' tool sets, built in process (`connect.InProcess`) or served by `dax workspace-mcp serve` and `dax execute` (`workspacemcp.go`, `execute.go`, `ServedSets`) |
+| Where the tools run | workspace-mcp (`toolset`, `connect`, `offer`, `internal/bind`); dax | `agent/entry.go`: `agent.Workspace`, how a box, a directory over ssh or an executor is reached and what dax knows of it, and `agent.OpenWorkspace`, the one function that opens them (trust, saved grants and lists still tell an ssh directory by its recorded ref, and only the prompt's `Workspaces:` section goes by how dax reached it); `agent/executor.go`: `agent.Executor`, the client a session started with `--executor` runs the extensions' tools through (`connect.Remote`), with each model response's facts read together for its decisions; `agent/ssh.go`: what is the ssh entry's own and the identity of a directory there; `agent/toolsets.go`: the extensions' tool sets, served in this process over MCP in memory (`inProcess`) or served by `dax workspace-mcp serve` and `dax execute` (`workspacemcp.go`, `execute.go`, `ServedSets`) |
 | Allow, ask, deny | `agentpolicy` | `policy` merges one source per extension with the user's and the project's; dax-coding's rules, matchers and the bash splitter's use are in `ext/coding` |
 | The session record | `agentsession` | `Options.Store` or the store at `Root`, `dax sessions list`, `dax sessions verify`, `--resume`, `dax sessions gc`; or `Options.Recorder`, a recorder an evaluation runner opened (`agent/eval.go`: `HeaderOf`, `SessionOptionsOf` and `Build` for agenteval's `Runner`, a header that is not dax's refused before anything is written) |
 | AGENTS.md | `agentsmd` | the session: the chain's extent, reading it through the workspace, screening and budget |
@@ -1064,9 +1064,29 @@ guards it, as agenttool's contract asks.
 
 An extension's `Tools` are execution; the tools its `Kit` adds
 (memory, the peer tools, skill) are control and run where the
-session does. The session runs the execution through an executor
-(`agent/executor.go`, over workspace-mcp's `connect`): today `connect.InProcess`, every extension's `Tools`
-built once over the `ToolEnv`, and later one served from a sandbox.
+session does. The session runs the execution through an executor, always
+over MCP (workspace-mcp's `offer` and `connect`). Given none
+(`Options.Executor`), it serves the tools itself (`agent/toolsets.go`):
+`offer.NewServer` over its workspace and its `tool.Files`, whose write
+lock what still writes in this process shares, connected by
+`mcp.NewInMemoryTransports`, and closed with the session. Each
+extension's `Tools` are built once, over the `ToolEnv`, so there is one
+way to run a tool. The in-memory server is no workspace and no provider
+of the session's: its root, descriptor and files are read from the
+workspace itself, and no place statement or unit comes of it. As over any
+MCP connection, a call reaches its tool with the server's context (not
+the caller's values), an error is its text, a result's `Details` are the
+wire's, a record a tool writes in the middle of a call that is no task is
+not written, and a task a tool hands back is the server's: it goes under
+an ID of the server's, holds no `Ref`, and is not found by a resumed
+session: after dax itself is killed, a command a local session left
+running is not stopped when the session is resumed. To agentturn such a
+task is another owner's, which an agent lets go of when it closes: the
+session records the end of the main agent's at its own close, and what a
+created peer's or a caller's agent left running is on the session's list
+([What runs in a workspace](#what-runs-in-a-workspace)). A task a peer
+started has no ended record in the peer's own record when the peer is
+closed or the session ends.
 `dax execute` serves the same tools, built the same way over a
 `workspace.Local` where it runs, through workspace-mcp's `offer.NewServer`: the
 tools themselves go to agenttool's mcpserver, so their facts and
@@ -1196,7 +1216,7 @@ or finds the executor gone fails the whole batch, so every call of it
 is blocked, and nothing it read is kept. With `--executor`, a response
 of any number of claiming calls costs two facts requests, where
 reading each call per decision cost the main agent twelve for three
-calls. An executor in this process reads them one by one.
+calls. The server in this process is read the same way.
 
 Each claim is checked at start, across the session and without regard
 to case: an extension's name, its tools, the names it `Owns` (tools its
@@ -1316,7 +1336,7 @@ move to openresponses.
 ### Background work
 
 Work the model starts and goes on without reports back through
-`Env.Deliver` (`ToolEnv.Deliver` for an execution tool): an
+`Env.Deliver`: an
 `extension.Delivery` of a trigger, a header line the extension writes
 and a payload the work produced. `agent/deliver.go` takes it as the
 agent's own, not as outside input, and starts no run for it: agenttool
@@ -1331,8 +1351,8 @@ purpose: an event is external, a follow-up the run takes only when it
 would end; a delivery is the agent's work coming home. Nothing waits
 or retries, so a delivery has no goroutine. Work that should wake the
 session runs as a task (agenttool's `RunAsTask`), whose end starts the
-run that takes it. The deliveries are bounded by what makes them
-(eight processes, the background messages to peers).
+run that takes it. The deliveries are bounded by what makes them (the
+peer messages a session's close cut).
 
 The session frames every delivery with the frame type an event
 uses (`frame` in `agent/mcpevents.go`), with markers of its own: the
@@ -1341,19 +1361,15 @@ instructions, and the payload between
 fixed markers, which are neutralised in it, cut to the delivery's bound
 (4 KiB, 16 KiB for a child's answer, 64 KiB at most). The record gets
 the extension's trigger and the `untrusted` label, so it reads as
-composed text (`agentsession.WordsOf`). dax ships two:
+composed text (`agentsession.WordsOf`). dax ships one: dax-a2a's line,
+queued for a resumed session, that a peer's task ended when the session
+closed.
 
-- the `background` tool's process that ends on its own
-  (`tool.WithExitNotice`, dax-coding's `exitDelivery`): trigger kind
-  `background-exit` (ref the process id, `command` beside), the header
-  the command, status and duration, the payload the tail of the output
-  the model has not read (at most 16 KiB, with room for the line saying
-  what was left out). A stop, the session's close
-  and an end the start call reported say nothing further. Only tools
-  that run where the session does can deliver: with an executor
-  elsewhere (`--executor`, `dax execute`) `ToolEnv.Deliver` is nil. A
-  command whose call takes a task, as a session's calls do, is not
-  delivered: it is a task, and its end is the call's late result.
+Work that goes on runs as a task, whose end is its call's late result:
+
+- the `background` tool's process still running after its first second
+  is a task of its call's, and every agent of a session takes tasks. A
+  process's end is delivered no other way.
 - a `peer_send` called with `background: true`: the call
   runs as a task of the main agent's (agenttool's `RunAsTaskFunc`,
   `ext/a2a/peers_background.go`), and its
@@ -1383,8 +1399,11 @@ tool, or a job record of its own; neither is built.
 #### What runs in a workspace
 
 A command left running belongs to its workspace and not to the agent that
-started it. agentturn lets go of an MCP server's task when its agent
-closes (a peer closed or cancelled), and the command runs on, so the
+started it: it goes on until it is stopped or the session ends, also when
+the peer that started it is closed, cancelled or interrupted. Every
+session's workspace tools are reached over MCP, its own included, so this
+holds in a local session as in a box. agentturn lets go of an MCP server's
+task when its agent closes, and the command runs on, so the
 session keeps one list of the tasks that calls of workspace tools handed
 back (`agent/shared.go`): the tools that run through the session's
 executor (the extensions' sets and those none claims), not a kit tool's
@@ -1406,13 +1425,23 @@ Two boundaries, both closed when unsure: an A2A caller's items are that
 caller's alone and the person's never a caller's (dax-tasks scopes its own
 registry, which the callers' agents share with the session's, the same
 way), and an agent in a place of its own sees that place's items alone.
-The end of a peer stops nothing on the list, and nor does the session's
-close: the executor or the place ends what runs in it. An A2A caller's
-work is stopped (`the A2A caller's task ended`) at `PeerRecord.Attach`'s
+The end of a peer stops nothing on the list. The one command it does stop
+is one whose call was cancelled before it answered, a `background` command
+in its first second: no agent was told of its task, so the server cancels
+it (`stopAbandoned`, in every extension's set dax serves: in its own
+process, in `dax execute` and in `dax workspace-mcp`; not in the sets
+workspace-mcp makes itself, as its checks). A gap remains, known: a cancel
+that lands after the tool's check and before the client takes the answer
+leaves the process running, not listed, until the session closes. The place
+to close it is mcpclient, where a cancelled call whose response turns out
+to be a task would send `tasks/cancel`. Nor does the session's
+close: the executor or the place ends what runs in it. An abort of a run
+still cancels the tasks that run's own calls handed back (agentturn). An A2A
+caller's work is stopped at `PeerRecord.Attach`'s
 detach, the one point every host of a caller passes, where front/a2a lets
 go of the conversation's agent and its tasks; a task held for its
 background work has not reached it. Every detach cancels what that agent
-itself left running, as front/a2a does with the tasks the agent holds: a
+itself left running, as the end of an agent does for a task dax runs: a
 park that expired, or was left for a new message, so ends its commands. A
 detach that finds the run cancelled, or nothing pending or held, ends the
 caller's task, and cancels the rest of the caller's items, its peers'
@@ -1420,11 +1449,13 @@ among them. A task handed back with no run of the caller's attached, by a
 peer still winding down, is cancelled and not listed. A detach can hold
 the caller's final status up to five seconds.
 
-`task_cancel` of another agent's task gives a reason that says who (`by
-the peer <name>`, `by the main agent`), which the owner's late result
-carries where the task keeps one: in dax's own process, not over MCP,
-whose `tasks/cancel` carries none. A task taken up again on a resume is on
-the list, so `tasks` lists it.
+`task_cancel` gives the reason `by the model`, which a task dax runs
+itself records (a background `peer_send`). A workspace tool's task is
+cancelled over MCP, whose `tasks/cancel` carries no reason, so its owner is
+not told who cancelled it. A task taken up again on a resume is on the
+list, so `tasks` lists it: one is found where the server outlives the
+session, an executor's or a box's, and never in a local session, whose
+server ends with it.
 
 What is still in motion is told to the model in a short note, when it
 changes, not on every request. It is made from the main agent's open

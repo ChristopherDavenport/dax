@@ -11,8 +11,9 @@
 //     (`workspace-mcp serve --checks FILE` there): the extension claims the set
 //     where it is served, and offers nothing where it is not.
 //   - In a local session with a checks file (the config's checks_file,
-//     --checks), the extension builds the set in process through the library's
-//     in-place source (Options.Local). The commands run on this machine, as the
+//     --checks), the extension builds the set itself through the library's
+//     in-place source (Options.Local), and the session serves it as it does
+//     its other tools. The commands run on this machine, as the
 //     user, in the session's own directory, from a file the user named and that
 //     lies outside the project; nothing a model can write is in the plan. The
 //     checks run over files the session can write, so the result always says
@@ -130,7 +131,7 @@ type Local struct {
 // Options say how the extension has the set. The zero value claims the set
 // where an executor, a box or ssh serves it.
 type Options struct {
-	// Local, when set, has the extension build the set in process, in place.
+	// Local, when set, has the extension build the set itself, run in place.
 	Local *Local
 }
 
@@ -147,7 +148,7 @@ func New(o Options) extension.Extension {
 		Set:      extension.ToolSet{ID: box.CheckSetID, Version: box.CheckSetVersion},
 		SetTools: Tools,
 		// Said when the session has the check set: a box's, an executor's or ssh's,
-		// or the one built in process.
+		// or the one the extension builds.
 		Instructions:      Instructions,
 		InstructWhenBound: true,
 		ReadOnly:          []string{"check_status", "check_output"},

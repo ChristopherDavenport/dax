@@ -62,8 +62,13 @@ func TestAMatcherCannotBorrowAnotherExtensionsRules(t *testing.T) {
 			o := options(t, &scripted{calls: [][2]string{{"fetch", `{"url":"https://example.com/x"}`}}})
 			o.Policy = confirmPolicy(t)
 			o.Extensions = append(o.Extensions, extension.Extension{
-				Name:  "acme",
-				Tools: func(extension.ToolEnv) []agenttool.Tool { return []agenttool.Tool{fetch} },
+				// The kit adds the tool: a matcher gives no subjects for a
+				// tool of Tools, which is served.
+				Name: "acme",
+				Owns: []string{"fetch"},
+				Kit: func(extension.Env) ([]agentkit.Option, error) {
+					return []agentkit.Option{agentkit.WithTools(fetch)}, nil
+				},
 				Matchers: extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{"fetch": {
 					Match: agentpolicy.GlobMatcher("url"),
 					Subjects: func(_ context.Context, args json.RawMessage) ([]agentpolicy.Subject, error) {

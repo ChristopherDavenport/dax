@@ -1,10 +1,9 @@
 package agent
 
 // Deliveries: work the model started and went on without hands its
-// result back to the session on its own time. A background process that
-// exits and a sub-agent that was started with background: true are the
-// cases dax ships, through extension.Env.Deliver and
-// extension.ToolEnv.Deliver; package agent knows neither.
+// result back to the session on its own time, through
+// extension.Env.Deliver, as dax-a2a does to tell a resumed session that a
+// peer's task ended at the close; package agent knows no such work.
 //
 // A delivery starts no run (agenttool RFC 0002: a run on input no
 // person gave needs a producer with an open started record, and the

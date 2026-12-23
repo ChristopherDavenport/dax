@@ -98,11 +98,11 @@ const mcpPrefixLower = "mcp__"
 // checks what each claims (buildFrom). On an error the tools built are
 // closed.
 func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error) {
-	x, err := inProcess(exts, env.Workspace, env.MaxReadBytes, sessionTools{files: env.Files, deliver: env.Deliver})
+	x, err := inProcess(context.Background(), exts, env.Workspace, env.MaxReadBytes, env.Files)
 	if err != nil {
 		return nil, err
 	}
-	a, err := buildFrom(context.Background(), exts, env, x, false, nil, nil)
+	a, err := buildFrom(context.Background(), exts, env, x, nil, nil)
 	if err != nil {
 		x.Close()
 		return nil, err
@@ -120,14 +120,14 @@ func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error)
 // gives; a tool names an extension of the session. A name an extension
 // owns is a tool of the kit, decided on its facts claim once the kit is
 // built and given to the assembly (bind). The extensions' matchers and
-// hooks are built over env. With remote, x runs the tools elsewhere and env is this
-// machine's view of it, so a matcher that gives a tool's subjects,
-// which would read env, is refused: what a served call touches is the
-// executor's to say, through the tool's facts claim. It closes nothing:
+// hooks are built over env. A tool x runs is served, and env is the
+// session's view of where it runs, so a matcher that gives such a tool's
+// subjects, which would read env, is refused: what a served call touches
+// is for the tool to say, through its facts claim. It closes nothing:
 // x is the caller's. skip are the sets not bound, which a claim-only
 // extension's set is at another version than the executor serves. hide are the sets whose tools the session keeps out
 // of its tools (Workspace.Hide); an extension's set may not be one.
-func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x connect.Executor, remote bool, hide []string, skip map[string]bool) (*assembly, error) {
+func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x connect.Executor, hide []string, skip map[string]bool) (*assembly, error) {
 	// setIDs are the IDs of the sets the session's extensions' tools are
 	// in. The tools of any other set are bound under their prefixed names
 	// (renaming, unclaimed.go), so the binding needs them first.
@@ -306,8 +306,8 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			if !own[name] {
 				return nil, fmt.Errorf("extension %s: matcher for %q, which is not one of its tools", e.Name, name)
 			}
-			if remote && m.Subjects != nil && slices.ContainsFunc(tools, func(t connect.Bound) bool { return t.Name() == name }) {
-				return nil, fmt.Errorf("extension %s: the matcher for %q gives its subjects, which would read this machine; with an executor a served tool's subjects come from its facts claim", e.Name, name)
+			if m.Subjects != nil && slices.ContainsFunc(tools, func(t connect.Bound) bool { return t.Name() == name }) {
+				return nil, fmt.Errorf("extension %s: the matcher for %q gives its subjects, which would read this machine; a served tool's subjects come from its facts claim", e.Name, name)
 			}
 		}
 		for name, targets := range e.HeldTo {

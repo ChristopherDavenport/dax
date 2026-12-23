@@ -388,12 +388,19 @@ not read back once it has ended.
 started a command can see it with `tasks`, read it with `task_output` and
 stop it with `task_cancel`, whoever started it: a command a peer started
 is in the main agent's list, marked `(started by the peer NAME)`, and a
-peer with `background` sees the main agent's. Ending or cancelling a peer
-stops no command in a box, over ssh or through an executor (where the
-tools run in dax's own process, the peer's end still stops its commands).
-Only the agent that started a command is told its end; another reads it in
-`tasks`. Each A2A caller's work is that caller's alone, and is stopped
-when the caller's task ends or is cancelled. A `place: clone` peer and
+peer with `background` sees the main agent's. **A command left running
+goes on until it is stopped or the session ends, also when the peer that
+started it is closed, cancelled or interrupted**, wherever it runs: here,
+in a box, over ssh or through an executor. Your interrupt (Esc) of the
+main agent's run still stops what that run started, a `background` command
+whose call had not answered among them. Not everything is stopped so: a
+check that workspace-mcp itself serves, in a box or over ssh, can still be
+left running when its call is cancelled before it answered, and so can a
+command through an executor that runs an older dax. Only the agent that
+started a command is told its end: once a peer is closed, the end of a
+command it left running is told to nobody; read it in `tasks`. Each A2A
+caller's work is that caller's alone, and is stopped when the caller's
+task ends or is cancelled. A `place: clone` peer and
 the agents outside its place do not see each other's.
 
 **The agent waits by ending its turn.** No tool waits for a task, a
@@ -784,8 +791,10 @@ It is tied to the session:
   sub-agent's is; a message to it asks nothing more.
 - It acts in the session's workspace, and has `tasks`, `task_output` and
   `task_cancel`, for the background work it starts and what else runs
-  there of the tools it holds. A command it left running is in the main
-  agent's `tasks` and its note of what is still running, as the peer's.
+  there of the tools it holds. A command it left running goes on until it
+  is stopped or the session ends, also when the peer is closed, and is in
+  the main agent's `tasks` and its note of what is still running, as the
+  peer's.
 - It ends when the session closes, and a resumed session builds it
   again from the record.
 
@@ -800,6 +809,9 @@ not know), naming each handle and state, and how its work is brought where it ca
 be: `bring` a held or an open one; a resting one after a resume is first opened
 again by a message to the peer; an earlier one that is neither held nor open, and
 a kept one, cannot be brought.
+A command it left running in your workspace is not stopped by the close (one in
+a place of its own goes with the place), and nobody is told of its end: read it
+in `tasks`.
 `drop_work: true` closes it anyway, cancels what it is doing and **loses the
 work in those places for good**, so it **asks you**. A place that is open in
 another session, the present one or an earlier one, is never dropped and does not
@@ -3869,6 +3881,14 @@ in your config (`"ask": ["deploy(!staging)"]`) or, for a tool in
 `Lifts`, an allow with a specifier lifts it. A project's config can add
 asks and denies, and `"builtin": false` drops the extensions' allow
 rules but keeps their asks and denies.
+
+A session serves its extensions' `Tools` over MCP: in its own process,
+over a connection in memory, or on another machine (`--executor`, ssh, a
+box). So a tool is reached the same way in each: the context it runs
+with is the server's, not the caller's, an error it returns reaches the
+model as its text, its schema and its questions are what MCP carries, and
+a matcher gives no subjects for it (its facts claim does). A tool `Kit`
+adds runs in the session.
 
 An extension's tools get an `extension.ToolEnv`: the session's
 `Workspace`, `Files` over it, and `MaxReadBytes`. A tool that takes a

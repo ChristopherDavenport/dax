@@ -76,7 +76,7 @@ package's shape.
   A2A peers and those the main agent creates in process.
 - `ext/boxfetch` (dax-box): claims a box's `fetch` (set workspace-mcp/fetch), asked of the person by default.
 - `ext/boxpeer` (dax-peer): claims the `bring` and `derived` a workspace serves (set workspace-mcp/peer; a box does), allowed unasked, and hands an idle peer's place over before `bring` runs; the registry dax-a2a fills.
-- `ext/boxcheck` (dax-check): owns the check set (workspace-mcp/check: `check`, `check_status`, `check_output`), allowed unasked: claims a box's, an executor's or ssh's (in any executor session, its text given only when the set is bound), or builds the in-place set in process (`checks_local.go` in the root): the checks file's and, by default, those derived from the project's ecosystem, whose run asks first.
+- `ext/boxcheck` (dax-check): owns the check set (workspace-mcp/check: `check`, `check_status`, `check_output`), allowed unasked: claims a box's, an executor's or ssh's (in any executor session, its text given only when the set is bound), or builds the in-place set itself (`checks_local.go` in the root), served as the session's other tools are: the checks file's and, by default, those derived from the project's ecosystem, whose run asks first.
 - `ext/boxservice` (dax-service): claims the service set a workspace serves (workspace-mcp/service: `services`, `service_logs`, `service_restart`; a box serves it when its host config has `services`), in any executor session; allowed unasked (a restart touches only the place's own throwaway service, which starts empty).
 - `ext/language` (dax-language): language servers as tools (workspace-mcp's `language` set), off unless `language_servers` (or a box's host config) turns them on, and in an executor session claimed where served, never failing the session; its rules allow every call but a server's start, which asks.
 - `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
@@ -96,7 +96,9 @@ package's shape.
   workspace-mcp serve` runs (a box's place, a directory over ssh) and
   `dax execute` serves (kept for `executor` configs), and `connect`, its
   client (`agent/executor.go`, `agent.Executor`). dax's tool sets for
-  them are `agent/toolsets.go`.
+  them are `agent/toolsets.go`. A session given no executor serves them
+  with the same `offer` server in its own process and reaches it over MCP
+  in memory: no tool of an extension is called directly.
 - `internal/boxconfig`: the box host config and its validation, a session's request of it and what it resolves to; the standard library alone.
 - `internal/boxplace`: the project a box is of, its images and secret references, and a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options (its checks too, and a return's check lines), the MCP units beside the place (workspace-mcp's `unit`) with their secrets and the sweep of dead ones, the names of containers an older dax's box host left, and the harness's lifecycle client.
 - `internal/config`: the JSON config layers, validation, `Resolve`.

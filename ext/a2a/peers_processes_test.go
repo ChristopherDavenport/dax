@@ -264,6 +264,53 @@ func gone(pid int) bool {
 	return false
 }
 
+// taskTool is the output of the main agent's task tool name, called as the
+// session holds it.
+func taskTool(t *testing.T, sess *agent.Session, name, args string) string {
+	t.Helper()
+	tl, ok := sess.Kit.LookupTool(name)
+	if !ok {
+		t.Fatalf("the session has no tool %s", name)
+	}
+	res, err := tl.Execute(t.Context(), agenttool.Call{ID: "test", Args: json.RawMessage(args)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Output.Text
+}
+
+// runsOnAsThePeers checks what a peer's end leaves of the n commands it
+// started: they go on, the main agent's tasks lists them as that peer's,
+// and its task_cancel stops them. all reports whether every one still runs,
+// none whether none does.
+func runsOnAsThePeers(t *testing.T, sess *agent.Session, peer string, n int, all, none func() bool) {
+	t.Helper()
+	// The time the peer's end would have taken to stop them.
+	time.Sleep(time.Second)
+	if !all() {
+		t.Fatalf("the command of the peer %s was stopped by the peer's end", peer)
+	}
+	list := taskTool(t, sess, "tasks", `{}`)
+	var ids []string
+	for _, line := range strings.Split(list, "\n") {
+		if strings.Contains(line, "] background (call ") && strings.Contains(line, "(started by the peer "+peer+")") {
+			id, _, _ := strings.Cut(strings.TrimPrefix(line, "["), "]")
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) != n {
+		t.Fatalf("the main agent's tasks = %q, want %d commands of the peer %s", list, n, peer)
+	}
+	for _, id := range ids {
+		taskTool(t, sess, "task_cancel", `{"id":"`+id+`"}`)
+	}
+	for end := time.Now().Add(10 * time.Second); !none(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("a command of the peer %s still runs after the main agent's task_cancel", peer)
+		}
+	}
+}
+
 // startPeerWork drives the main agent through its create and send, which
 // leaves the peer's task held.
 func startPeerWork(t *testing.T, sess *agent.Session) context.Context {
@@ -462,9 +509,10 @@ func TestAPeersReportIsReadWhole(t *testing.T) {
 	}
 }
 
-// (d) task_cancel of the peer's task kills every process the peer
-// started; (e) so does closing the session.
-func TestAPeersProcessesDieWithItsTask(t *testing.T) {
+// (d) task_cancel of the peer's task stops none of the processes the peer
+// started, which the main agent lists as the peer's and stops with
+// task_cancel; (e) closing the session ends them.
+func TestAPeersProcessesOutliveItsTaskAndEndWithTheSession(t *testing.T) {
 	for _, how := range []string{"task_cancel", "close"} {
 		t.Run(how, func(t *testing.T) {
 			dir := t.TempDir()
@@ -493,14 +541,17 @@ func TestAPeersProcessesDieWithItsTask(t *testing.T) {
 					t.Fatalf("the cancelling run: %+v, %v", end, err)
 				}
 				t.Logf("task_cancel: %q", outputs(end))
+				runsOnAsThePeers(t, sess, "builder", len(pids),
+					func() bool { return alive(pids[0]) && alive(pids[1]) },
+					func() bool { return !alive(pids[0]) && !alive(pids[1]) })
 			case "close":
 				if err := sess.Close(); err != nil {
 					t.Logf("close: %v", err)
 				}
-			}
-			for _, pid := range pids {
-				if !gone(pid) {
-					t.Errorf("pid %d still runs after the %s", pid, how)
+				for _, pid := range pids {
+					if !gone(pid) {
+						t.Errorf("pid %d still runs after the %s", pid, how)
+					}
 				}
 			}
 		})
@@ -508,8 +559,8 @@ func TestAPeersProcessesDieWithItsTask(t *testing.T) {
 }
 
 // A server a peer started keeps running while the peer's next call waits
-// for the person's approval, the approved call sees it, and cancelling
-// the peer's task ends it.
+// for the person's approval, the approved call sees it, and it goes on when
+// the peer's task is cancelled, until the main agent stops it.
 func TestAPeersServerOutlivesAnApproval(t *testing.T) {
 	dir := t.TempDir()
 	pidfile, seen := filepath.Join(dir, "server.pid"), filepath.Join(dir, "seen")
@@ -538,9 +589,7 @@ func TestAPeersServerOutlivesAnApproval(t *testing.T) {
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the cancelling run: %+v, %v", end, err)
 	}
-	if !gone(pid) {
-		t.Errorf("the server (pid %d) still runs after the peer's task was cancelled", pid)
-	}
+	runsOnAsThePeers(t, sess, "builder", 1, func() bool { return alive(pid) }, func() bool { return !alive(pid) })
 }
 
 // A peer that stops to ask while its server runs is parked for the

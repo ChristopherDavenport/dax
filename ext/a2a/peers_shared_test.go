@@ -168,7 +168,8 @@ func servedExecutor(t *testing.T) *agent.Executor {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ss.Close() })
-	ex, err := agent.ConnectExecutor(ctx, ct, agent.ExecutorOptions{Name: "dax", Version: "test"})
+	ex, err := agent.OpenWorkspace(ctx, agent.Workspace{Dial: func(context.Context) (mcp.Transport, error) { return ct, nil }, Once: true},
+		agent.Client{Name: "dax", Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,34 +607,5 @@ func TestAParkedCallersCommandStopsWhenItsParkEnds(t *testing.T) {
 	}
 	if !stopped(command) {
 		t.Error("the command still runs after the park ended")
-	}
-}
-
-// Where the tools run in dax's process, the agent whose command another
-// cancels is told who did.
-func TestTheOwnerIsToldWhoCancelledItsCommand(t *testing.T) {
-	model := &teamScript{}
-	model.add("main", "background", startCommand("sleep 42.5945"))
-	model.add("main", daxa2a.CreateTool, createPeer("runner", "BBB-MARKER", `,"tools":["background"]`))
-	model.add("main", daxa2a.SendTool, `{"peer":"runner","input":"stop it"}`)
-	model.add("BBB", "tasks", `{}`)
-	model.add("BBB", "task_cancel", `{"id":"$ID"}`)
-	sess := teamSession(t, model, func(o *agent.Options) { o.Executor = nil })
-	drive(t, sess, "go")
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	if err := sess.Agent().WaitForTasks(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var late []string
-	for _, it := range sess.Agent().State().Transcript {
-		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-			if _, is := agentsession.LateOf(o); is {
-				late = append(late, o.Output.Text)
-			}
-		}
-	}
-	if len(late) != 1 || !strings.Contains(late[0], "by the peer runner") {
-		t.Errorf("the main agent's late results %q, want one that says the peer cancelled it", late)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -45,9 +46,18 @@ func (j jobTask) State(context.Context) (agenttool.TaskState, error) {
 func (j jobTask) Done() <-chan struct{}        { return j.done }
 func (j jobTask) Cancel(context.Context) error { return nil }
 
+// ext adds job through its kit, so the tool runs where the session does
+// and its task is the session's to hold as the board made it: the task of
+// a tool of Tools reaches the session over MCP, under the server's ID.
 func (b *jobBoard) ext() extension.Extension {
-	return extension.Extension{Name: "jobs", Tools: func(extension.ToolEnv) []agenttool.Tool {
-		return []agenttool.Tool{b.job()}
+	return kitTool("jobs", b.job())
+}
+
+// kitTool is an extension of one tool that its kit adds, which runs in the
+// session and not on the server of the extensions' Tools.
+func kitTool(name string, tl agenttool.Tool) extension.Extension {
+	return extension.Extension{Name: name, Owns: []string{tl.Name()}, Kit: func(extension.Env) ([]agentkit.Option, error) {
+		return []agentkit.Option{agentkit.WithTools(tl)}, nil
 	}}
 }
 

@@ -23,8 +23,9 @@ package agent
 //
 // A caller's tasks go with the runs attached to its conversation
 // (PeerRecord.Attach). A run that lets go of its agent stops what that agent
-// left running itself, as front/a2a stops the tasks the agent holds, and
-// everything of the caller's when the caller's task is over. A task handed
+// left running itself, which the agent's own end does not where the task is
+// an MCP server's, and everything of the caller's when the caller's task is
+// over. A task handed
 // back with no run of the caller's attached, by a peer still winding down, is
 // cancelled and not listed.
 
@@ -48,10 +49,6 @@ const (
 	keepEndedShared    = 32
 	keepEndedAllShared = 16 * keepEndedShared
 )
-
-// callerEndedReason is why a task of an A2A caller's is cancelled when the
-// caller's own task ends.
-const callerEndedReason = "the A2A caller's task ended"
 
 // callerStopWait is how long a caller's detach, and so the caller's final
 // status, waits for the tasks it cancels to take their cancel, as front/a2a
@@ -175,12 +172,12 @@ func (l *sharedList) visible(ctx context.Context, holds func(string) bool) []sha
 	return slices.DeleteFunc(out, func(t sharedTask) bool { return !holds(t.tool) })
 }
 
-// stopForCaller cancels t, a caller's, saying why, and waits at most
-// callerStopWait for it to end.
+// stopForCaller cancels t, a caller's, and waits at most callerStopWait for
+// it to end.
 func stopForCaller(ctx context.Context, t agenttool.Task) error {
 	ctx, done := context.WithTimeout(context.WithoutCancel(ctx), callerStopWait)
 	defer done()
-	if err := t.Cancel(agenttool.ContextWithCancelReason(ctx, callerEndedReason)); err != nil {
+	if err := t.Cancel(ctx); err != nil {
 		return err
 	}
 	select {

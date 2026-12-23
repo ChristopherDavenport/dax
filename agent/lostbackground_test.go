@@ -16,24 +16,24 @@ import (
 // spawner is an extension whose tool writes a started background record
 // for the id it is given, and an ended one too when told the work
 // ended: work that is lost when dax stops, and work that ended in time.
+// Its kit adds the tool: a record a tool of Tools writes in the middle of a
+// call does not cross MCP.
 func spawner() extension.Extension {
 	type args struct {
 		ID    string `json:"id"`
 		Ended bool   `json:"ended,omitempty"`
 	}
-	return extension.Extension{Name: "spawner", Tools: func(extension.ToolEnv) []agenttool.Tool {
-		return []agenttool.Tool{agenttool.New("spawn", "start work in the background", func(ctx context.Context, in args) (string, error) {
-			if err := agenttool.BackgroundStart(ctx, "job", in.ID); err != nil {
+	return kitTool("spawner", agenttool.New("spawn", "start work in the background", func(ctx context.Context, in args) (string, error) {
+		if err := agenttool.BackgroundStart(ctx, "job", in.ID); err != nil {
+			return "", err
+		}
+		if in.Ended {
+			if err := agenttool.BackgroundEnd(ctx, "job", in.ID, "done"); err != nil {
 				return "", err
 			}
-			if in.Ended {
-				if err := agenttool.BackgroundEnd(ctx, "job", in.ID, "done"); err != nil {
-					return "", err
-				}
-			}
-			return "started " + in.ID, nil
-		})}
-	}}
+		}
+		return "started " + in.ID, nil
+	}))
 }
 
 // backgroundEntries are the session's agenttool.Background records, as
