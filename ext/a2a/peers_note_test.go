@@ -36,9 +36,9 @@ func notesIn(req string) []string {
 }
 
 // With a created peer held on a background command, the note the main
-// agent's next run starts with names the peer's task and not the peer's
-// command, which is a task of the peer's agent; a process the main agent
-// starts itself is in the note after.
+// agent's next run starts with names the peer's task, and the peer's
+// command as the peer's; a process the main agent starts itself is in the
+// note after.
 func TestTheMainAgentIsNotToldAPeersProcessIsItsOwn(t *testing.T) {
 	const peers, own = "sleep 35.7349", "sleep 36.8451"
 	model := &heldScript{command: peers}
@@ -78,8 +78,11 @@ func TestTheMainAgentIsNotToldAPeersProcessIsItsOwn(t *testing.T) {
 		t.Fatalf("the main agent was told %d notes, want one as the second run started and one as the third did", len(notes))
 	}
 	for i, n := range notes {
-		if strings.Contains(n, peers) {
-			t.Errorf("note %d tells the main agent the peer's command is its own: %q", i, n)
+		if strings.Count(n, peers) != 1 || !strings.Contains(lineOf(n, peers), "(started by the peer builder)") {
+			t.Errorf("note %d does not name the peer's command once, as the peer's: %q", i, n)
+		}
+		if strings.Contains(lineOf(n, `"builder/main"`), "started by") {
+			t.Errorf("note %d says the main agent's own call is another's: %q", i, n)
 		}
 		if !strings.Contains(n, "- "+daxa2a.SendTool+" ") || !strings.Contains(n, `"builder/main"`) {
 			t.Errorf("note %d does not name the peer's task: %q", i, n)

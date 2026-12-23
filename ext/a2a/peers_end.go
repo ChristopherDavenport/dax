@@ -350,7 +350,9 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 		note.rec, note.sid = agentkit.RecorderFromContext(cctx), session.SessionIDFromContext(cctx)
 	}
 	p.c.note(owner, note)
-	rctx, cancel := context.WithCancel(extension.WithOwner(cctx, owner))
+	// The tasks its calls hand back go on the session's list under its
+	// name (extension.Env.SharedTasks).
+	rctx, cancel := context.WithCancel(extension.WithAgentName(extension.WithOwner(cctx, owner), p.name))
 	unhookLoop := context.AfterFunc(p.c.loopCtx, cancel)
 	unhookPeer := context.AfterFunc(p.stopCtx(), cancel)
 	unhook := func() { unhookLoop(); unhookPeer() }

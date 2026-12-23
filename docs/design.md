@@ -950,9 +950,10 @@ conversation's session linked by that ID, so the served side needs no table from
 to the other. Its requests come from the principal `session`. It has
 the task tools over a registry of its own (`tasks.ForAgent`), and its
 runs carry the conversation as their owner (`extension.WithOwner`),
-which tells a peer call's conversation. What it starts is a task of its
-own agent's, so the main agent's background note, made from the main
-agent's tasks, does not list it. It ends when the
+which tells a peer call's conversation, and the peer's name
+(`extension.WithAgentName`). What it starts is a task of its
+own agent's; a workspace tool's is on the session's list too
+([What runs in a workspace](#what-runs-in-a-workspace)). It ends when the
 session closes; a task cut by the close is queued for the resumed
 session's first run through `Env.Deliver`.
 
@@ -1379,13 +1380,59 @@ on resume would need the record to say which tool results were
 background starts, which package `agent` cannot read without naming a
 tool, or a job record of its own; neither is built.
 
+#### What runs in a workspace
+
+A command left running belongs to its workspace and not to the agent that
+started it. agentturn lets go of an MCP server's task when its agent
+closes (a peer closed or cancelled), and the command runs on, so the
+session keeps one list of the tasks that calls of workspace tools handed
+back (`agent/shared.go`): the tools that run through the session's
+executor (the extensions' sets and those none claims), not a kit tool's
+(`peer_send`) or an MCP server's. The after-tool hook `keepTaskCall` feeds it, for the main agent,
+created peers at any depth, A2A callers' agents and their peers
+(`Env.ChildAfterToolCall` carries it to sub-agents). An item is the call,
+the tool, its arguments, the start time, the task's handle, whose
+conversation it is, which agent started it and in which place. An ended
+one is dropped after 32 more of the same conversation's have ended, or
+past 512 over all of them, and all of an A2A caller's when the caller's
+task ends; dax-tasks bounds its own the same way. No output and no
+history are kept.
+
+An extension reads it with `Env.SharedTasks(ctx, holds)`. dax-tasks shows
+an agent's own tasks, then those of the list it does not have, so an agent
+that holds the tool that started a command lists, reads (from an offset of
+its own) and stops it, whoever started it; one without the tool sees none.
+Two boundaries, both closed when unsure: an A2A caller's items are that
+caller's alone and the person's never a caller's (dax-tasks scopes its own
+registry, which the callers' agents share with the session's, the same
+way), and an agent in a place of its own sees that place's items alone.
+The end of a peer stops nothing on the list, and nor does the session's
+close: the executor or the place ends what runs in it. An A2A caller's
+work is stopped (`the A2A caller's task ended`) at `PeerRecord.Attach`'s
+detach, the one point every host of a caller passes, where front/a2a lets
+go of the conversation's agent and its tasks; a task held for its
+background work has not reached it. Every detach cancels what that agent
+itself left running, as front/a2a does with the tasks the agent holds: a
+park that expired, or was left for a new message, so ends its commands. A
+detach that finds the run cancelled, or nothing pending or held, ends the
+caller's task, and cancels the rest of the caller's items, its peers'
+among them. A task handed back with no run of the caller's attached, by a
+peer still winding down, is cancelled and not listed. A detach can hold
+the caller's final status up to five seconds.
+
+`task_cancel` of another agent's task gives a reason that says who (`by
+the peer <name>`, `by the main agent`), which the owner's late result
+carries where the task keeps one: in dax's own process, not over MCP,
+whose `tasks/cancel` carries none. A task taken up again on a resume is on
+the list, so `tasks` lists it.
+
 What is still in motion is told to the model in a short note, when it
 changes, not on every request. It is made from the main agent's open
-tasks alone (`agentturn.Agent.Tasks`): everything that runs on after its
+tasks (`agentturn.Agent.Tasks`): everything that runs on after its
 call is one, wherever the tool ran and whoever offers it, so a local, a
-box and an ssh session and any MCP server's task are told alike. A
-created peer's own work is a task of the peer's agent, and is not the
-main agent's to be told. When a run starts (`Session.Prompt`, or a
+box and an ssh session and any MCP server's task are told alike; and from
+the items of the list that another of the person's agents started, each
+marked `(started by the peer <name>)`. When a run starts (`Session.Prompt`, or a
 `Deliver` or `Accept` with no run going and no call waiting on a person:
 every front's input passes there) and the set of open tasks, each one's
 tool and id in whatever order, differs from what the last note told, the
@@ -1399,9 +1446,10 @@ extension's (`Extension.TaskWords`, from the call's arguments alone:
 `background`'s command, `peer_send`'s `<peer>/<conversation>`), or else
 the arguments as compact JSON.
 
-The session keeps each call's tool, arguments and time as its after-tool
-hook sees the task handed back, until the task ends; an A2A caller's
-call, whose agent runs a copy of the same hook, is not kept. It never
+For the main agent's own tasks the session keeps each call's tool,
+arguments and time as its after-tool hook sees the task handed back, until
+the task ends; an A2A caller's and a peer's calls, whose agents run the
+same hook, are not among them. It never
 asks a task its state, which for a remote one is a call over the network.
 On a resume it reads them off the record, for each task the agent takes
 up again: the arguments from the call's `function_call` item and the time
