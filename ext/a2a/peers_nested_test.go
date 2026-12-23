@@ -356,11 +356,14 @@ func TestAPeersPeersAreRecordedUnderItAndFoundAgainOnAResume(t *testing.T) {
 
 // nestedProcSession is a session over model whose rules allow the peer
 // tools and a peer's background commands and task_cancel.
-func nestedProcSession(t *testing.T, model *nestScript) *agent.Session {
+func nestedProcSession(t *testing.T, model *nestScript, set ...func(*agent.Options)) *agent.Session {
 	t.Helper()
 	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
 	o.Policy.User.Allow = append(o.Policy.User.Allow, "background", "bash", "task_cancel", "write")
 	o.Extensions = append(o.Extensions, tasks.New())
+	for _, f := range set {
+		f(&o)
+	}
 	sess, err := agent.New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
@@ -512,9 +515,58 @@ func TestANestedPeersServerDiesWithTheSessionAndOutlivesTheCancelOfItsCreatorsTa
 	}
 }
 
-// A loop has its own four background messages: the main agent's and a
-// nested peer's are counted apart, and the fifth of one loop is refused.
-func TestBackgroundMessagesAreFourALoop(t *testing.T) {
+// A conversation has max_subagents background messages at once, 8 when
+// not set: the one past it is refused, naming the setting.
+func TestBackgroundMessagesAtOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		set, most int
+	}{
+		{"the default", 0, 8},
+		{"a set value", 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gates := map[string]chan struct{}{}
+			calls := [][2]string{{daxa2a.CreateTool, createPlain("mine", "W")}}
+			for i := 0; i <= tc.most; i++ {
+				input := fmt.Sprintf("hold-%d", i)
+				gates[input] = make(chan struct{})
+				calls = append(calls, [2]string{daxa2a.SendTool, fmt.Sprintf(`{"peer":"mine","conversation":"c%d","input":%q,"background":true}`, i, input)})
+			}
+			model := &gatedScript{nestScript: &nestScript{calls: map[string][][2]string{"main": calls}}, gates: gates, woken: make(chan struct{})}
+			o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+			o.Extensions = append(o.Extensions, tasks.New())
+			o.MaxSubagents = tc.set
+			sess, err := agent.New(t.Context(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { sess.Close() })
+			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			defer cancel()
+			end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("go"))
+			if err != nil || end.Reason != agentturn.ReasonDone {
+				t.Fatalf("the run: %+v, %v", end, err)
+			}
+			out := outputs(end)
+			if len(out) != tc.most+2 {
+				t.Fatalf("outputs %q", out)
+			}
+			if n := strings.Count(strings.Join(out[1:tc.most+1], "\n"), "delivered into the work"); n != tc.most {
+				t.Errorf("%d background messages started, want %d: %q", n, tc.most, out)
+			}
+			full := fmt.Sprintf("%d messages to peers are running in the background, the most there may be (max_subagents)", tc.most)
+			if last := out[tc.most+1]; !strings.Contains(last, full) {
+				t.Errorf("one more = %q, want %q", last, full)
+			}
+		})
+	}
+}
+
+// A loop has its own max_subagents background messages, here 4: the main
+// agent's and a nested peer's are counted apart, and the fifth of one
+// loop is refused.
+func TestBackgroundMessagesAreCountedALoop(t *testing.T) {
 	start, _ := json.Marshal(map[string]string{"action": "start", "command": "sleep 20"})
 	a := [][2]string{}
 	for i := 1; i <= 5; i++ {
@@ -534,7 +586,7 @@ func TestBackgroundMessagesAreFourALoop(t *testing.T) {
 		"A": func(outs []string) string { return "A: " + strings.Join(outs, " || ") },
 		"B": func([]string) string { return "B started" },
 	}}
-	sess := nestedProcSession(t, model)
+	sess := nestedProcSession(t, model, func(o *agent.Options) { o.MaxSubagents = 4 })
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("go"))
@@ -588,9 +640,10 @@ func (s *gatedScript) CreateStream(ctx context.Context, req openresponses.Reques
 	return s.nestScript.CreateStream(ctx, req, sink)
 }
 
-// The background messages of every loop are at most 16 together: four
-// loops of four leave a fifth loop, which holds none, refused with the
-// session's words, and one of the sixteen ending frees one slot.
+// The background messages of the person's loops are at most four times
+// max_subagents together, here 16: four loops of four leave a fifth loop,
+// which holds none, refused with the session's words, and one of the
+// sixteen ending frees one slot.
 func TestBackgroundMessagesAreSixteenOverTheSession(t *testing.T) {
 	const full = "16 messages to peers are running in the background in this session"
 	// bg is a background send to the peer's conversation, which also is
@@ -621,6 +674,7 @@ func TestBackgroundMessagesAreSixteenOverTheSession(t *testing.T) {
 
 	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
 	o.Extensions = append(o.Extensions, tasks.New())
+	o.MaxSubagents = 4
 	sess, err := agent.New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)

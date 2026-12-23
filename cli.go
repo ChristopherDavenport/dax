@@ -892,6 +892,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	opts.CacheLifetime = cacheLifetimeOf(settings)
 	depth := settings.MaxSubagentDepth
 	opts.MaxSubagentDepth = &depth
+	opts.MaxSubagents = settings.MaxSubagents
 	if cost != nil {
 		opts.Price = agent.Price(cost)
 	}

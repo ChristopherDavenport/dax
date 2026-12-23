@@ -20,7 +20,7 @@ package a2a
 // that is still attached, and with none the message ends naming the call
 // (tools/a2a's InputRequiredError, framed by agents.LateResult).
 //
-// The cap is this tool's own (maxBackground messages at once), and a
+// The cap is this tool's own (max_subagents messages at once), and a
 // conversation takes one at a time by its turn.
 
 import (
@@ -43,14 +43,14 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
-// maxBackground is the most messages that run in the background at
-// once, over every peer.
-const maxBackground = 4
-
-// maxBackgroundAll is the most the person's loops run together (the main
-// conversation and the peers below it), and the most every A2A caller's
-// loops run together: a caller does not use up the person's share.
-const maxBackgroundAll = 16
+// The person's loops (the main conversation and the peers below it) run
+// together at most personShare times what one conversation may, and every
+// A2A caller's loops together at most maxBackgroundCallers: a caller does
+// not use up the person's share.
+const (
+	personShare          = 4
+	maxBackgroundCallers = 16
+)
 
 // steerWait is how long a message to a working conversation waits for
 // the peer to name the task it is working on, which a background
@@ -134,8 +134,8 @@ func observing(ctx context.Context, f *flight) context.Context {
 	})
 }
 
-// room refuses a background message past maxBackground in the loop, or
-// past maxBackgroundAll in the person's loops or the callers'.
+// room refuses a background message past max_subagents in the loop, or
+// past the total of the person's loops or the callers'.
 func (c *peerSet) room() error {
 	caller := strings.HasPrefix(c.key, callerPrefix)
 	n, all := 0, 0
@@ -147,13 +147,15 @@ func (c *peerSet) room() error {
 			}
 		}
 	}
-	if n >= maxBackground {
-		return fmt.Errorf("%d messages to peers are running in the background, the most there may be; wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
+	most := c.env.MaxSubagents()
+	if n >= most {
+		return fmt.Errorf("%d messages to peers are running in the background, the most there may be (max_subagents); wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
 	}
-	if all >= maxBackgroundAll && caller {
+	if caller && all >= maxBackgroundCallers {
 		return fmt.Errorf("%d messages to peers are running in the background for this session's callers, the most there may be; wait for one's answer", all)
 	}
-	if all >= maxBackgroundAll {
+	// Divided, so a very large max_subagents does not overflow.
+	if !caller && all/personShare >= most {
 		return fmt.Errorf("%d messages to peers are running in the background in this session, the most there may be; wait for one's answer", all)
 	}
 	return nil

@@ -885,6 +885,39 @@ func TestMaxSubagentDepthPrecedence(t *testing.T) {
 	}
 }
 
+// max_subagents is the user's, the project's only when lower, and the
+// default (DefaultMaxSubagents) when no layer sets one; less than 1 is
+// refused.
+func TestMaxSubagentsPrecedence(t *testing.T) {
+	user20 := parse(t, `{"max_subagents":20}`, false)
+	user2 := parse(t, `{"max_subagents":2}`, false)
+	project2 := parse(t, `{"max_subagents":2}`, true)
+	project5 := parse(t, `{"max_subagents":5}`, true)
+	project30 := parse(t, `{"max_subagents":30}`, true)
+	for _, tc := range []struct {
+		name   string
+		layers []Layer
+		want   int
+	}{
+		{"none", nil, DefaultMaxSubagents},
+		{"the user's", []Layer{user20}, 20},
+		{"a project's lower one", []Layer{user20, project2}, 2},
+		{"a project's higher one is no tighter", []Layer{user2, project5}, 2},
+		{"a project's where the user set none", []Layer{project5}, 5},
+		{"a project cannot raise the default", []Layer{project30}, DefaultMaxSubagents},
+	} {
+		s, err := Resolve(tc.layers, Flags{}, "")
+		if err != nil || s.MaxSubagents != tc.want {
+			t.Errorf("%s: max_subagents %d (%v), want %d", tc.name, s.MaxSubagents, err, tc.want)
+		}
+	}
+	for _, bad := range []string{`{"max_subagents":0}`, `{"max_subagents":-1}`} {
+		if _, err := Parse([]byte(bad), "/u/c.json", false); err == nil || !strings.Contains(err.Error(), "max_subagents: want 1 or more") {
+			t.Errorf("%s: %v, want it refused", bad, err)
+		}
+	}
+}
+
 // context_window is per model: the user's sets it, and a project's may
 // only lower it, kept apart so the session can hold it to the vendor's
 // figure too (#171).

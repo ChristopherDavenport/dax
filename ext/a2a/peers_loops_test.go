@@ -71,25 +71,44 @@ func running(h *hub, key string) *mirror {
 	return m
 }
 
-// The person's loops have 16 background messages between them, and the
-// callers' have 16 of their own: neither uses up the other's.
+// mostEnv is a loopEnv with max_subagents set.
+type mostEnv struct {
+	loopEnv
+	most int
+}
+
+func (e mostEnv) MaxSubagents() int { return e.most }
+
+// The person's loops have four times max_subagents background messages
+// between them, and the callers' have 16 of their own: neither uses up
+// the other's.
 func TestACallersBackgroundMessagesAreNotThePersons(t *testing.T) {
 	const person, callers = "in this session, the most", "for this session's callers, the most"
+	const one = "the most there may be (max_subagents)"
+	people := []string{"", "peer_a_main", "peer_b_main", "peer_c_main"}
+	two := []string{"caller:a", "caller:b"}
 	for _, tc := range []struct {
 		name string
+		most int
 		full []string
+		each int
 		ask  string
 		want string
 	}{
-		{"callers full, the person asks", []string{"caller:a", "caller:b", "caller:c", "caller:d"}, "", ""},
-		{"the person full, a caller asks", []string{"", "peer_a_main", "peer_b_main", "peer_c_main"}, "caller:e", ""},
-		{"callers full, a caller asks", []string{"caller:a", "caller:b", "caller:c", "caller:d"}, "caller:e", callers},
-		{"the person full, a peer asks", []string{"", "peer_a_main", "peer_b_main", "peer_c_main"}, "peer_d_main", person},
+		{"callers full, the person asks", 8, two, 8, "", ""},
+		{"the person full, a caller asks", 8, people, 8, "caller:e", ""},
+		{"callers full, a caller asks", 8, two, 8, "caller:e", callers},
+		{"the person full, a peer asks", 8, people, 8, "peer_d_main", person},
+		{"one short of one conversation's", 8, []string{""}, 7, "", ""},
+		{"one conversation's", 8, []string{""}, 8, "", one},
+		{"a set value, the person's total", 2, people, 2, "peer_d_main", "8 messages to peers are running in the background in this session"},
+		{"a large one, the callers' total short", 100, []string{"caller:a"}, 15, "caller:e", ""},
+		{"a large one, the callers' total", 100, []string{"caller:a"}, 16, "caller:e", "16 messages to peers are running in the background for this session's callers"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newHub(loopEnv{}, agents.Options{})
+			h := newHub(mostEnv{most: tc.most}, agents.Options{})
 			for _, key := range tc.full {
-				for range maxBackground {
+				for range tc.each {
 					running(h, key)
 				}
 			}
