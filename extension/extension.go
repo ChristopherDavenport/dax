@@ -125,6 +125,20 @@ type Extension struct {
 	// facts claim (agenttool.Factual) is decided on that claim, as a
 	// call of one of Tools is, once the session's kit is built.
 	Owns []string
+	// MachineTools names, of the tools in Owns, those that act on the
+	// machine dax runs on, as opposed to the conversation, wherever the
+	// session's other tools act: dax-memory's, over its store there, and
+	// dax-skills'. A session whose tools act on more than one machine lists
+	// them to the model under that machine's name (Env.WithWorkspaces). A
+	// tool of Tools or of the Set acts in the workspace; one of Owns not
+	// named here is listed under none, being the conversation's own (its
+	// tasks, peers, plan mode). Origins cannot say this: it says
+	// how a call is colored, and gives memory and a peer the same. A name
+	// that is not in Owns is an error. The names are listed as they stand:
+	// one the Kit adds no tool for in a session is still shown, as
+	// dax-skills' skill is where a program gives no user directory and no
+	// skill directories.
+	MachineTools []string
 	// PeerTools names, of the tools in Owns, those the main agent, or a
 	// peer that holds them, may give a peer it creates (dax-a2a's
 	// peer_create, tools argument): a tool that acts on the conversation
@@ -547,8 +561,25 @@ func WorkdirFrom(ctx context.Context) string {
 // (WithPlaceCell), so a peer in a place of its own is the same tools under the
 // same policy, run in its own place.
 type PlaceCell struct {
-	mu  sync.Mutex
-	key string
+	mu   sync.Mutex
+	key  string
+	name string
+}
+
+// Name is what the place goes by to the model and the person, "" for one
+// not named: the name of the peer whose place it is.
+func (c *PlaceCell) Name() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.name
+}
+
+// SetName names the place. Whoever makes a peer in a place of its own names
+// the cell for the peer (Env.WithWorkspaces).
+func (c *PlaceCell) SetName(name string) {
+	c.mu.Lock()
+	c.name = name
+	c.mu.Unlock()
 }
 
 // Key is the place's key, "" for none.
@@ -758,6 +789,17 @@ type Env interface {
 	// the instructions of the extensions named in except left out: a
 	// sub-agent's prompt is built from it.
 	SystemPrompt(except ...string) string
+	// WithWorkspaces is prompt, a sub-agent's, as one offered the tools
+	// named is to read it: the session's Workspaces: section in it (as
+	// SystemPrompt has it) replaced by that of these tools, or, in a prompt
+	// that holds none, theirs after it. There is a section only when the
+	// tools act in two or more workspaces. cell is the place the sub-agent
+	// works in when that is not the session's own, named (PlaceCell.SetName)
+	// by whoever made it, and nil otherwise. The section already in prompt
+	// is found by its exact text, as the session built it: give prompt as
+	// SystemPrompt gave it, since one in which that text was altered keeps
+	// it and has this one after it.
+	WithWorkspaces(prompt string, tools []string, cell *PlaceCell) string
 	// AgentsMD is the AGENTS.md chain as a request on ctx carries it:
 	// the main agent's prompt's, and on an A2A caller's context (Caller)
 	// the chain without the person's own files (~/.dax/AGENTS.md,

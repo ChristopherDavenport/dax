@@ -1233,6 +1233,25 @@ func stateText(m agent.MCPServerInfo) string {
 // placedText says where m runs.
 func placedText(m agent.MCPServerInfo) string {
 	at := oneLine(m.Where, maxField)
+	// With more than one workspace, each goes by the name the prompt
+	// gives it (agent.MCPServerInfo.Workspace).
+	if w := oneLine(m.Workspace, maxField); w != "" {
+		if m.OwnContainer {
+			return "in a container of its own (" + w + ")"
+		}
+		switch m.Placement {
+		case agent.PlacedHost:
+			return "on " + w
+		case agent.PlacedWorkspace:
+			return "in " + w
+		case agent.PlacedURL:
+			return "at " + at + ", reached from " + w
+		case agent.PlacedOffered:
+			return "offered by " + w
+		case agent.PlacedServersWorkspace:
+			return "offered by the servers workspace " + w
+		}
+	}
 	switch m.Placement {
 	case agent.PlacedHost:
 		return "on this machine"

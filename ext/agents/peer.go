@@ -91,6 +91,16 @@ func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 		cfg.Tools, cfg.ToolProvider = tools, nil
 	}
 	cfg.BeforeToolCall = env.ChildPolicy(p.Name)
+	// Where the peer's own tools act, which is not where its creator's do
+	// when it has fewer or a place of its own.
+	names := make([]string, len(cfg.Tools))
+	for i, t := range cfg.Tools {
+		names[i] = t.Name()
+	}
+	if p.OwnPlace && p.Cell != nil {
+		p.Cell.SetName(p.Name)
+	}
+	cfg.Instructions = env.WithWorkspaces(cfg.Instructions, names, p.Cell)
 	dir := p.Workdir
 	if dir == "." {
 		dir = ""

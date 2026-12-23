@@ -128,7 +128,8 @@ func (s *Session) callerRequest(ctx context.Context, req *openresponses.Request)
 	if err != nil {
 		return err
 	}
-	req.Instructions = in
+	// Nor the workspaces' list of those tools (workspaces.go).
+	req.Instructions = s.callerPrompt(in)
 	if slices.ContainsFunc(req.Tools, s.isPersonOnly) {
 		req.Tools = slices.DeleteFunc(slices.Clone(req.Tools), s.isPersonOnly)
 	}

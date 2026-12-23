@@ -335,6 +335,11 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		if err != nil {
 			return nil, fmt.Errorf("extension %s: %w", e.Name, err)
 		}
+		for _, n := range e.MachineTools {
+			if !slices.Contains(e.Owns, n) {
+				return nil, fmt.Errorf("extension %s: says %q acts on this machine, which is not a tool it owns", e.Name, n)
+			}
+		}
 		// A name the extension owns is a tool its kit options add, which
 		// exists once the kit is built, after the policy's matchers: its
 		// subjects are looked up at each decision.
@@ -624,6 +629,11 @@ func (e *sessionEnv) Omit(o agentkit.Omission)             { e.s.refused = appen
 func (e *sessionEnv) Log(format string, args ...any)       { e.s.opts.log("%s", logText(format, args...)) }
 func (e *sessionEnv) SystemPrompt(except ...string) string { return e.s.systemPrompt(except...) }
 
+// WithWorkspaces implements extension.Env (workspaces.go).
+func (e *sessionEnv) WithWorkspaces(prompt string, tools []string, cell *extension.PlaceCell) string {
+	return e.s.withWorkspaces(prompt, tools, cell)
+}
+
 // Rules implements extension.Env: the user's, the project's and the
 // saved rules, those of the session's options and those the user kept for
 // this project that are in force now (grantsInForce).
@@ -733,7 +743,13 @@ func (s *Session) systemPrompt(except ...string) string {
 			extra = append(extra, e.Instructions)
 		}
 	}
-	return prompt.Build(o.Name, s.ws.Root(), place.Render(s.place), append(extra, o.Instructions)...)
+	// The Workspaces: section, when the tools act in more than one, stands
+	// before the place statement (workspaces.go).
+	after := place.Render(s.place)
+	if s.spaces != nil && s.spaces.section != "" {
+		after = strings.TrimSpace(s.spaces.section + sectionSep + strings.TrimSpace(after))
+	}
+	return prompt.Build(o.Name, s.ws.Root(), after, append(extra, o.Instructions)...)
 }
 
 // logText is an extension's note as the session prints it: cleaned of

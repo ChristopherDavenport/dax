@@ -5,6 +5,16 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: when a session's tools act on more than one machine (a box, ssh or executor session with memory, skills or a server on your machine, or a `--servers-workspace`), the model is told which tools act where, in a `Workspaces:` section of its prompt that names each machine. A created peer is told of the tools it is given, a `place: clone` peer's own place going by the peer's name. A server added with `/mcp add` leaves the prompt as it was, and the model is told in a message. With one machine the prompt is as it was.
+- Changed: **your machine's hostname is now sent to the model's provider** when a session's tools act on two or more machines. It goes to a sub-agent's and a peer's provider too, is kept in the session's record, and is read by the model that answers an A2A caller, who can ask it. Set `workspace_name` in your own config to send that name instead.
+- Added: `workspace_name` in your config: what your machine is called to the model and in `/mcp`; letters, digits, `.`, `_` and `-`, at most 64 bytes. A project's config may not set it.
+- Changed: with more than one machine, `/mcp` says where each server runs by the machine's name, and every permission question starts with the workspace the call acts in (`acts in <name>`), as the agent asking sees it, in the REPL and over ACP; the terminal client's permission panel for your own session's calls does not yet.
+- Changed: `extension.Extension` gains `MachineTools` (the tools of `Owns` that act on the machine dax runs on), `extension.PlaceCell` gains `Name` and `SetName`, `agent.Options` gains `WorkspaceName`, and `agent.MCPServerInfo` gains `Workspace` and `OwnContainer`.
+- Changed: `extension.Env` gains `WithWorkspaces`: a program that implements `Env` itself must add it.
+- Fixed: a remote peer that asks for a permission can no longer word it as a question of one of this session's own sub-agents (`the <name> sub-agent asks: ...`): it is shown as the remote peer's.
+
 ## v0.0.102 - 2026-12-23
 
 - Changed: the model's note of what it has running (`[Background, still running]`) is now made from the agent's open tasks alone, so a session whose tools run elsewhere (a box, ssh) is told of its background commands, and of any MCP server's task, as a local one is. Each line is the tool, the task id (what `task_cancel` takes), a few words of the call (a command, the peer and conversation, else the arguments) and the time it started; it was the kind (`process`, `sub-agent`, `peer`), with the process number or a sub-agent's id, and a state. What is no task is no longer listed: a command started where no task is taken (an executor over HTTP).

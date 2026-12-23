@@ -848,6 +848,54 @@ What is not equal yet, and why:
   session's workspace as anywhere else. A session elsewhere is driven
   over agentturn's own wire, `dax attach`.
 
+### Names and the `Workspaces:` section
+
+A session's tools may act on more than one machine, and the model is
+told which acts where (`agent/workspaces.go`). It changes nothing about
+how a tool runs.
+
+- Where a tool acts is dax's own knowledge: the sets' tools are the
+  executor's, the working workspace; a tool of `Owns` is on the machine
+  dax runs on when its extension names it in `MachineTools` (dax-memory and
+  dax-skills), and in no workspace otherwise (tasks, peers, plan
+  mode, `tool_search`, `read_output`); an MCP server's is by its
+  placement, a URL's on the machine dax reaches it from. What a server
+  says of itself decides none of it.
+- A box's unit runs in a container of its own, so it is a workspace of
+  its own, named by its server, with the network its statement makes. A
+  server another workspace offers runs in that workspace.
+- Each workspace is named once, at open, this machine first, then the
+  user's own words (servers workspaces), then what others claim, so that
+  a claimed name takes the `-2`. A claimed name is held to letters,
+  digits, `.`, `_` and `-`, since it is that side's text, and is not
+  `local`, `host`, `localhost` or a loopback address. `workspace_name`
+  and a servers workspace's name are the user's and are taken as given.
+  A property that is another's word (a root, a kind) is bare only when
+  plain, and quoted and cut otherwise.
+- The section lists each workspace's tools, the working one first and
+  marked `yours`. It is written with two or more workspaces that have
+  tools, between the working directory and the place statement, and once: a
+  server added later is told in a developer message, so the cached
+  prefix holds. With one workspace the prompt is byte for byte what it
+  is without any of this.
+- A sub-agent's prompt gets the section of its own tools
+  (`Env.WithWorkspaces`). A clone peer's working line is its own place,
+  by the peer's name (`PlaceCell.SetName`): its file, check, service and
+  language tools are routed there, while an MCP server of the session's
+  stays where it is and is listed there. An A2A caller's lists no tool
+  kept to the person.
+- A permission question says first, in dax's words, the workspace the
+  call acts in as the agent asking sees it. A sub-agent's is worked out
+  where its place is known, as the policy defers the call; a call of an
+  agent elsewhere acts in none of these.
+- That two workspaces share no files is said only where it is known: a
+  box in `clone` mode, a clone peer's place, ssh, and no unit listed.
+
+A limit: the message that tells of a server added by `/mcp add` is part
+of the conversation, so compaction may drop it, and the section, fixed
+at open, does not list the server. That is for when workspaces are added
+and removed while a session runs.
+
 ## Extending
 
 The session owns the model, the store, the policy engine, the workspace
