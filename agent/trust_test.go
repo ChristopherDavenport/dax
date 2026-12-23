@@ -14,7 +14,6 @@ import (
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
 	"github.com/ChristopherDavenport/openresponses"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,23 +111,21 @@ func must(t *testing.T, err error) {
 }
 
 func TestMCPServersGetAScrubbedEnvironment(t *testing.T) {
-	env := tool.ChildEnv([]string{"PATH=/bin", "OPENAI_API_KEY=sk-1", "X_TOKEN=t"}, []string{"X_TOKEN"})
-	dial, err := mcpTransport("srv", "server --flag  arg", env)
-	if err != nil {
-		t.Fatal(err)
+	s := &Session{env: tool.ChildEnv([]string{"PATH=/bin", "OPENAI_API_KEY=sk-1", "X_TOKEN=t"}, []string{"X_TOKEN"})}
+	defer s.closeHost()
+	h, err := s.hostStarter()
+	must(t, err)
+	ws := &starter{Local: h}
+	dial, err := mcpCommand(ws, "srv", "true --flag  arg")
+	must(t, err)
+	runOnce(t, dial)
+	if len(ws.started) != 1 || strings.Join(ws.started[0].Args, "|") != "true|--flag|arg" || ws.started[0].Env != nil {
+		t.Errorf("started: %+v", ws.started)
 	}
-	tr, err := dial(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	if got := strings.Join(h.Env(), " "); got != "PATH=/bin X_TOKEN=t" {
+		t.Errorf("env: %v", got)
 	}
-	ct := tr.(*mcp.CommandTransport)
-	if strings.Join(ct.Command.Args, "|") != "server|--flag|arg" {
-		t.Errorf("args: %v", ct.Command.Args)
-	}
-	if strings.Join(ct.Command.Env, " ") != "PATH=/bin X_TOKEN=t" {
-		t.Errorf("env: %v", ct.Command.Env)
-	}
-	if _, err := mcpTransport("srv", "  ", env); err == nil {
+	if _, err := mcpCommand(ws, "srv", "  "); err == nil {
 		t.Error("an empty command should be an error")
 	}
 }

@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -185,56 +184,5 @@ func TestServedSetsWithNoFilesActOverTheEnvWorkspace(t *testing.T) {
 	b, err := got.ReadFile("a.txt", 1024)
 	if err != nil || string(b) != "hello" {
 		t.Errorf("ReadFile = %q, %v; want hello", b, err)
-	}
-}
-
-// stoppable is a task that counts its cancels.
-type stoppable struct {
-	jobTask
-	cancels *int
-}
-
-func (s stoppable) Cancel(context.Context) error { *s.cancels++; return nil }
-
-// Every set dax serves (dax execute's and workspace-mcp's too) stops the
-// task of a call its caller gave up on, and leaves one its caller takes.
-func TestServedSetsStopTheTaskOfAnAbandonedCall(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		gaveUp  bool
-		cancels int
-	}{
-		{"the caller gave up", true, 1},
-		{"the caller takes it", false, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			cancels := 0
-			start := agenttool.NewFunc("start", "Start.", nil, func(context.Context, agenttool.Call) (agenttool.Result, error) {
-				if tc.gaveUp {
-					cancel()
-				}
-				res := agenttool.Text("started")
-				res.Task = stoppable{jobTask{id: "a", done: make(chan struct{})}, &cancels}
-				return res, nil
-			})
-			builders, err := ServedSets(func(int64) ([]extension.Extension, error) {
-				return []extension.Extension{{Name: "program", Tools: func(extension.ToolEnv) []agenttool.Tool { return []agenttool.Tool{start} }}}, nil
-			}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			set, err := builders[0](toolset.Env{Workspace: localWorkspace(t, t.TempDir()), Served: true})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := set.Tools[0].Execute(ctx, agenttool.Call{ID: "c", Args: []byte(`{}`)}); err != nil {
-				t.Fatal(err)
-			}
-			if cancels != tc.cancels {
-				t.Errorf("the task was cancelled %d times, want %d", cancels, tc.cancels)
-			}
-		})
 	}
 }

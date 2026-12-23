@@ -357,8 +357,7 @@ func toolSets(exts func(maxRead int64) ([]extension.Extension, error), files *to
 }
 
 // setOf is extension e's set, its tools built over env: env's workspace,
-// read limit and task setting, and files. Each tool stops the task of a
-// call its caller gave up on (stopAbandoned).
+// read limit and task setting, and files.
 func setOf(e extension.Extension, files *tool.Files, env toolset.Env) toolset.Set {
 	if files == nil {
 		// No session files (ServedSets with nil): the set's tools act over
@@ -371,34 +370,12 @@ func setOf(e extension.Extension, files *tool.Files, env toolset.Env) toolset.Se
 		MaxReadBytes: env.MaxReadBytes,
 		NoTasks:      env.NoTasks,
 	}
-	tools := slices.Clone(e.Tools(te))
-	for i, t := range tools {
-		if t != nil {
-			tools[i] = stopAbandoned(t)
-		}
-	}
 	return toolset.Set{
 		ID:       setID(e),
 		Version:  setVersionOf(e),
-		Tools:    tools,
+		Tools:    e.Tools(te),
 		ReadOnly: slices.Clone(e.ReadOnly),
 	}
-}
-
-// stopAbandoned is t with the task of a call its caller gave up on
-// cancelled. A cancelled call's answer reaches no one, so a task it hands
-// back would run where no agent could see or stop it: a background command
-// cancelled in its first second, say, before the call has answered. It can
-// go when dax takes the agenttool release after v0.0.46, whose mcpserver
-// does the same for every tool of every server.
-func stopAbandoned(t agenttool.Tool) agenttool.Tool {
-	return agenttool.Wrap(t, func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-		res, err := t.Execute(ctx, call)
-		if res.Task != nil && ctx.Err() != nil {
-			_ = res.Task.Cancel(context.WithoutCancel(ctx))
-		}
-		return res, err
-	})
 }
 
 // ServedSets are the builders of the extensions' tools that `dax

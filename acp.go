@@ -105,9 +105,9 @@ func (f *acpFront) Run(ctx context.Context, sess *agent.Session) error {
 		out = os.Stdout
 	}
 	srv := &acpServer{f: f, conn: acp.NewConn(out), first: sess, sessions: map[string]*acpSession{}}
-	err := srv.conn.Serve(ctx, in, srv.handle)
-	srv.close()
-	return err
+	// The sessions opened here close too on a hang up.
+	defer closeAtExit(func() error { srv.close(); return nil })()
+	return srv.conn.Serve(ctx, in, srv.handle)
 }
 
 // close lets every ACP session go and closes the sessions opened here,
