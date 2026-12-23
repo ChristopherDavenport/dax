@@ -34,9 +34,9 @@ import (
 // session its served statement whole, made members included. With no served
 // statement, the place is as it is for any other executor.
 func sessionPlace(ctx context.Context, o Options, ws workspace.Workspace) workspace.Place {
-	if o.Executor != nil {
+	if r := o.reached(); r.connected {
 		served := servedPlace(ctx, o.Executor)
-		if served != nil && o.Executor.made {
+		if served != nil && r.made {
 			return *served
 		}
 		var kept workspace.Place

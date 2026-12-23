@@ -41,8 +41,8 @@ type trustedOffered struct {
 // which is "" for one reached over a transport the program made
 // (one with no Workspace.Address); else ws's own (workspaceAddress).
 func (o Options) sessionAddress(ws workspace.Workspace) string {
-	if o.Executor != nil {
-		return o.Executor.addr
+	if r := o.reached(); r.connected {
+		return r.addr
 	}
 	return workspaceAddress(ws.Descriptor())
 }
@@ -92,7 +92,7 @@ func offeredHash(sp workspace.ServerProvider, list []MCPServer) string {
 // That is a box's place, a server this program serves itself. What any other
 // executor says of itself, that it is a box included, is the far side's word.
 func (o Options) boxUnits() bool {
-	return o.Executor != nil && o.Executor.made
+	return o.reached().made
 }
 
 // offeredAdmission is what trust makes of the offered lists.

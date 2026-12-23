@@ -454,7 +454,7 @@ func confines(mode string) bool {
 // (peerFloor) reads the same claim and a switch does not rebuild it. It
 // returns nil options when nothing is claimed.
 func confineBox(ctx context.Context, o Options, set *connect.Set, settings *policy.Settings, matchers map[string]agentpolicy.ToolMatcher, aliases map[string][]string, offered []offeredName) ([]agentpolicy.Option, error) {
-	if o.Executor == nil || !o.Executor.made || !confines(o.BoxConfine) {
+	if !o.reached().made || !confines(o.BoxConfine) {
 		return nil, nil
 	}
 	envs := placeEnvelopes(ctx, o.Executor, offered)
