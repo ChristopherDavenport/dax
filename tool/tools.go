@@ -33,8 +33,8 @@ const (
 	DefaultMaxRead = tools.DefaultMaxRead
 	// MaxImageBytes is the largest image read returns as one.
 	MaxImageBytes = tools.MaxImageBytes
-	// NoticeTail is the most of a process's unread output an ExitNotice
-	// carries.
+	// NoticeTail is the most of a process's unread output an ExitNotice,
+	// and the result of a task's process, carries.
 	NoticeTail = tools.NoticeTail
 	// RefPrefix starts the subject of a reading tool's path that is in
 	// one of the workspace's read roots.
@@ -263,9 +263,6 @@ func WithOneShot() BashOption { return tools.WithOneShot() }
 // WithOwner has the background tool ask fn, of each start call's
 // context, whose the process is.
 func WithOwner(fn func(context.Context) string) ProcessOption { return tools.WithOwner(fn) }
-
-// WithoutTaskOutput says the background tool's tasks keep no output.
-func WithoutTaskOutput() ProcessOption { return tools.WithoutTaskOutput() }
 
 // WithoutTasks says the background tool's calls make no tasks.
 func WithoutTasks() ProcessOption { return tools.WithoutTasks() }

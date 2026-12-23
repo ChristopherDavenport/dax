@@ -14,6 +14,13 @@ versions may break flags and the config file.
 - Changed: `extension.Extension` gains `MachineTools` (the tools of `Owns` that act on the machine dax runs on), `extension.PlaceCell` gains `Name` and `SetName`, `agent.Options` gains `WorkspaceName`, and `agent.MCPServerInfo` gains `Workspace` and `OwnContainer`.
 - Changed: `extension.Env` gains `WithWorkspaces`: a program that implements `Env` itself must add it.
 - Fixed: a remote peer that asks for a permission can no longer word it as a question of one of this session's own sub-agents (`the <name> sub-agent asks: ...`): it is shown as the remote peer's.
+- Changed: `task_output` reads what a background command prints while it runs wherever it runs: in a box, over ssh and through an executor too, where it showed the status line alone ("this task keeps no output"); an ssh remote or executor that runs an older dax still does. A running task that prints nothing there, such as a check, shows "no new output".
+- Changed: what a finished task printed is no longer read back, in a local session too: `task_output` on a task that has ended says so, and that its result comes by itself. A command whose whole output matters writes it to a file. Of a task whose connection was lost it says that no result will come.
+- Changed: the end of a background command carries the last 16 KiB it printed that the `background` call had not shown, not 4 KiB.
+- Changed: the public API: `tool.WithoutTaskOutput` is removed, `tool.NoticeTail` is 16 KiB, and dax-coding's `background` tool is described the same where its tools are served as where they are not (`extension.ToolEnv.Served`).
+- Fixed: a background process's exit delivered with more unread output than it carries lost the last bytes it printed: the line saying what was left out took their room.
+- Dependencies: agenttool, `mcpclient` and `mcpserver` v0.0.46 (a running task's output is read over MCP, through a relay too, and let go when the task ends; a task is kept from its end, ten minutes by default, not from when it was made).
+- Dependencies: workspace-mcp v0.0.22 (from v0.0.21: a served session keeps what a running command prints, so it can be read, through a box too; a background command's end carries its last 16 KiB; a served task is kept from its end, ten minutes, not ten years from when it was made; the task tools' words say output is a running task's; a URL's credentials are removed from an auto-allowed command's output also where it is split between two writes or cut).
 
 ## v0.0.102 - 2026-12-23
 

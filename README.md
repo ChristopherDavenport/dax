@@ -378,10 +378,11 @@ says what happens now. A rule with a specifier on `fork` or `task`
 itself (`task(...)`) still stops the session from starting, as it did
 before.
 
-A `background` process that ends on its own reports to the agent the same
-way: its command, exit status and duration, and the tail of the output it
-has not read, framed as untrusted data. (Not with an executor elsewhere,
-where the tool is polled.)
+A `background` command still running when its call returns is a task too:
+`task_output` reads what it prints while it runs, here, in a box or over
+ssh (where the remote runs this dax or a later one), and its end comes as the call's late result, with its exit status and
+the last 16 KiB it printed that the call had not shown. What it printed is
+not read back once it has ended.
 
 **The agent waits by ending its turn.** No tool waits for a task, a
 background process or a background sub-agent: its end arrives as the call's late result
@@ -1098,7 +1099,7 @@ servers](#trusting-offered-servers)).
 | `check`, `check_status`, `check_output` | named checks, where the workspace serves them (a box's, from the box host config; an executor's or an ssh remote's `serve --checks`), or your own file's in a local session; see [Checks](#checks). Allowed unasked |
 | `fetch` | a box place's fetch of an ecosystem's dependencies through the place maker (the box's own tool); asked of you each time unless you allow it |
 | `read_output` | the whole of a result that was cut to `bash_max_output` or `mcp_max_output`, by the output id (`out_…`) it names: numbered lines from an offset, or the lines matching a pattern. It reads only an output this session kept, never a blob by its hash or another session's, where the session runs |
-| `background` | a long-lived command (a dev server, a watcher) started in the background (`start`), listed (`list`), its new output read (`output`, the last 16 KiB of what came since the last read) and stopped (`stop`); at most 8 running, each ended with the session. A start is decided as `bash`'s call of its line (the same rules, the same stamp), so `git status` starts unasked and `npm run dev` asks; `list`, `output` and `stop` of the session's own processes run. In a workspace that cannot start a process, run the command with `bash` |
+| `background` | a long-lived command (a dev server, a watcher) started in the background (`start`); one still running is a task, which `task_output` reads while it runs (the last 16 KiB of what came since the last read) and `task_cancel` stops, and whose end comes by itself; at most 8 running, each ended with the session. A start is decided as `bash`'s call of its line (the same rules, the same stamp), so `git status` starts unasked and `npm run dev` asks. Through an executor over HTTP, which takes no task, it runs on with nothing that reads it or reports its end. In a workspace that cannot start a process, run the command with `bash` |
 
 The file tools are confined to the working directory. A path that is
 absolute outside it, climbs out with `..`, or goes out through a

@@ -54,7 +54,7 @@ func (m *byOutputs) CreateStream(_ context.Context, req openresponses.Request, s
 }
 
 // servedTaskID is the task id a backgrounded call's output names (as
-// taskguide.Started and StartedNoOutput give it), or "" when it names none.
+// taskguide.Started gives it), or "" when it names none.
 func servedTaskID(out string) string {
 	_, rest, ok := strings.Cut(out, " is running as task ")
 	id, _, ok2 := strings.Cut(rest, ". ")

@@ -78,9 +78,6 @@ func New(maxRead int64) extension.Extension {
 			if e.NoTasks {
 				// Over HTTP no task is made, so a process's end is not delivered.
 				proc = append(proc, tool.WithoutTasks())
-			} else if e.Served {
-				// Over MCP a task's output is not carried yet (agenttool RFC 0002).
-				proc = append(proc, tool.WithoutTaskOutput())
 			}
 			return tool.BuiltinsWith(e.Files, maxRead, proc)
 		},
@@ -134,6 +131,12 @@ func taskWords(name string, args json.RawMessage) string {
 	return in.Command
 }
 
+// exitRoom is what an exit's delivery takes beside the tail of the output:
+// the line saying what was left out, and the bytes the session adds where
+// it breaks the frame's markers in what the process printed. A delivery is
+// cut at its end, where the last bytes printed are.
+const exitRoom = 4 << 10
+
 // ExitTrigger is the kind of the trigger a background process's exit is
 // recorded under: the process's id as the ref, its command beside, and
 // the call_id of the start call that began it (extra "call") so a front
@@ -152,7 +155,7 @@ func exitDelivery(deliver func(extension.Delivery) error) func(tool.ExitNotice) 
 				Extra: map[string]any{"command": clip(n.Command, 200), "call": n.Call}},
 			Header:   exitHeader(n),
 			Payload:  exitPayload(n),
-			MaxBytes: tool.NoticeTail,
+			MaxBytes: tool.NoticeTail + exitRoom,
 		})
 	}
 }

@@ -106,7 +106,7 @@ func TestTheToolsOverOneTask(t *testing.T) {
 		{"read again by prefix", "", taskguide.OutputTool, outputArgs{ID: id[:8]}, []string{"[no new output]"}},
 		{"only the last kept", strings.Repeat("x", 100), taskguide.OutputTool, outputArgs{ID: id}, []string{"[36 bytes of new output left out; the last 64 follow]\n" + strings.Repeat("x", 64)}},
 		{"cancel", "", taskguide.CancelTool, cancelArgs{ID: id}, []string{`cancelled: "by the model"`, "[cancelled; its end comes to you as the call's late result]"}},
-		{"read after the end", "", taskguide.OutputTool, outputArgs{ID: id}, []string{`cancelled: "by the model"`}},
+		{"read after the end", "", taskguide.OutputTool, outputArgs{ID: id}, []string{`cancelled: "by the model"`, "\n" + endedNote}},
 		{"cancel after the end", "", taskguide.CancelTool, cancelArgs{ID: id}, []string{"[already ended; nothing to cancel]"}},
 		{"unknown", "", taskguide.OutputTool, outputArgs{ID: "nope"}, []string{"ERR no task \"nope\"; tasks lists them"}},
 	}
@@ -151,6 +151,73 @@ func TestATaskWithoutOutputShowsItsMessage(t *testing.T) {
 				t.Errorf("%s: lacks %q:\n%s", c.name, w, got)
 			}
 		}
+	}
+}
+
+// written is a task with an output handle: its status and message, the
+// bytes its owner still keeps and the count of all it wrote.
+type written struct {
+	opaque
+	status      agenttool.TaskStatus
+	kept        string
+	total       int64
+	readsOutput *int
+	err         error                // the state's
+	then        agenttool.TaskStatus // the status once its output was read
+}
+
+func (w written) State(context.Context) (agenttool.TaskState, error) {
+	st := agenttool.TaskState{ID: w.ID(), Status: w.status, Message: w.msg, Err: w.err}
+	if w.then != "" && *w.readsOutput > 0 {
+		st.Status = w.then
+	}
+	return st, nil
+}
+
+func (w written) Output(_ context.Context, since int64) ([]byte, int64, error) {
+	if w.readsOutput != nil {
+		*w.readsOutput++
+	}
+	from := max(since-(w.total-int64(len(w.kept))), 0)
+	return []byte(w.kept[min(from, int64(len(w.kept))):]), w.total, nil
+}
+
+// TestTaskOutputOfAnEndedTaskReadsNone checks what task_output says of each
+// way a task ends, without reading its output; of a read the end overtook,
+// which finds the bytes let go; and of a running task that wrote nothing.
+func TestTaskOutputOfAnEndedTaskReadsNone(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		task  written
+		read  int64 // what the model had read of it
+		reads int
+		want  string
+	}{
+		{"completed", written{status: agenttool.TaskCompleted, kept: "leftover", total: 8}, 0, 0, "completed\n" + endedNote},
+		{"failed", written{opaque: opaque{"boom"}, status: agenttool.TaskFailed, kept: "leftover", total: 8}, 0, 0, "failed: \"boom\"\n" + endedNote},
+		{"cancelled", written{opaque: opaque{"by the model"}, status: agenttool.TaskCancelled, kept: "leftover", total: 8}, 3, 0, "cancelled: \"by the model\"\n" + endedNote},
+		{"lost", written{opaque: opaque{agenttool.ErrTaskLost.Error()}, status: agenttool.TaskFailed}, 0, 0, "the task was lost\"\n" + endedNote},
+		{"the end overtook the read", written{status: agenttool.TaskWorking, then: agenttool.TaskCompleted, total: 40}, 0, 1, "completed\n" + endedNote},
+		{"the end overtook a later read", written{status: agenttool.TaskWorking, then: agenttool.TaskFailed, total: 40}, 10, 1, "failed\n" + endedNote},
+		{"no longer followed", written{status: agenttool.TaskWorking, err: agenttool.ErrTaskDetached, kept: "leftover", total: 8}, 0, 0, "working for 0s\n" + detachedNote},
+		{"nothing written", written{status: agenttool.TaskWorking}, 0, 1, "working for 0s\n[no new output]"},
+		{"nothing new", written{status: agenttool.TaskWorking, kept: "seen", total: 4}, 4, 1, "working for 0s\n[no new output]"},
+		{"some new", written{status: agenttool.TaskWorking, kept: "seen and new", total: 12}, 4, 1, "working for 0s\n and new"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reads := 0
+			c.task.readsOutput = &reads
+			r := &registry{}
+			r.add("call_1", "remote_tool", c.task)
+			r.all[0].read = c.read
+			got := run(t, r, taskguide.OutputTool, outputArgs{ID: "call_1"})
+			if !strings.HasSuffix(got, c.want) || strings.Contains(got, "leftover") {
+				t.Errorf("got %q, want it to end %q", got, c.want)
+			}
+			if reads != c.reads {
+				t.Errorf("read the output %d times, want %d", reads, c.reads)
+			}
+		})
 	}
 }
 

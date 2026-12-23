@@ -1346,11 +1346,13 @@ composed text (`agentsession.WordsOf`). dax ships two:
   (`tool.WithExitNotice`, dax-coding's `exitDelivery`): trigger kind
   `background-exit` (ref the process id, `command` beside), the header
   the command, status and duration, the payload the tail of the output
-  the model has not read (at most 4 KiB). A stop, the session's close
+  the model has not read (at most 16 KiB, with room for the line saying
+  what was left out). A stop, the session's close
   and an end the start call reported say nothing further. Only tools
   that run where the session does can deliver: with an executor
-  elsewhere (`--executor`, `dax execute`) `ToolEnv.Deliver` is nil and
-  the tool is as it was, polled with `output`.
+  elsewhere (`--executor`, `dax execute`) `ToolEnv.Deliver` is nil. A
+  command whose call takes a task, as a session's calls do, is not
+  delivered: it is a task, and its end is the call's late result.
 - a `peer_send` called with `background: true`: the call
   runs as a task of the main agent's (agenttool's `RunAsTaskFunc`,
   `ext/a2a/peers_background.go`), and its
@@ -1363,10 +1365,16 @@ composed text (`agentsession.WordsOf`). dax ships two:
   closes (`Env.OnClose`). A call the policy asks about is put through
   the call's elicitor, and with nobody to answer the end names the call.
 
+`task_output` reads what a running task prints from whoever runs it: the
+session's own tasks, and over MCP a box's, an ssh remote's and a server's.
+It is read while the task runs and let go when it ends (agenttool RFC
+0002), so of an ended task `task_output` says only that: what is delivered
+is its result.
+
 Nothing is kept for a restart: a process or a child ends with the
 session. After a resume the model sees the start's result and no end,
-which its tools' descriptions tell it to expect; `background` list and
-`background_agents` list are empty. A synthetic "ended: session closed"
+which its tools' descriptions tell it to expect; `tasks` lists none of
+them. A synthetic "ended: session closed"
 on resume would need the record to say which tool results were
 background starts, which package `agent` cannot read without naming a
 tool, or a job record of its own; neither is built.
