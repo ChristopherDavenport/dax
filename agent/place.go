@@ -30,13 +30,13 @@ import (
 // served part is refused: each refusal is a warning, and that part is left
 // out.
 //
-// An executor whose place is trusted (ExecutorOptions.TrustPlace) gives the
+// An executor whose place is trusted (Workspace.Made) gives the
 // session its served statement whole, made members included. With no served
 // statement, the place is as it is for any other executor.
 func sessionPlace(ctx context.Context, o Options, ws workspace.Workspace) workspace.Place {
 	if o.Executor != nil {
 		served := servedPlace(ctx, o.Executor)
-		if served != nil && o.Executor.trustPlace {
+		if served != nil && o.Executor.made {
 			return *served
 		}
 		var kept workspace.Place

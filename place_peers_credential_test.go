@@ -220,7 +220,7 @@ func TestASessionThatAsksForNoHarnessSetIsServedNone(t *testing.T) {
 	if _, err := srv.Connect(ctx, st); err != nil {
 		t.Fatal(err)
 	}
-	ex, err := agent.ConnectExecutor(ctx, ct, agent.ExecutorOptions{Name: "dax", Version: "test", Hide: boxHiddenSets, TrustPlace: true})
+	ex, err := agent.OpenWorkspace(ctx, boxWorkspace(ct, nil), testClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +458,7 @@ func TestAPeerOfAnOlderPersistentBoxIsReissuedAndFound(t *testing.T) {
 		if _, err := srv.Connect(ctx, st); err != nil {
 			t.Fatal(err)
 		}
-		ex, err := agent.ConnectExecutor(ctx, ct, agent.ExecutorOptions{Name: "dax", Version: "test", Hide: boxHiddenSets, Sets: boxAskedSets, TrustPlace: true})
+		ex, err := agent.OpenWorkspace(ctx, boxWorkspace(ct, boxAskedSets), testClient)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -469,7 +469,7 @@ func TestAPeerOfAnOlderPersistentBoxIsReissuedAndFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bpA := &boxPeers{srv: srvA, parent: lcA, xo: agent.ExecutorOptions{Name: "dax", Version: "test", Hide: boxHiddenSets, TrustPlace: true}, rand: &seqRand{seed: 0x11}}
+	bpA := &boxPeers{srv: srvA, parent: lcA, client: testClient, rand: &seqRand{seed: 0x11}}
 	first, err := bpA.Derive(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -512,7 +512,7 @@ func TestAPeerOfAnOlderPersistentBoxIsReissuedAndFound(t *testing.T) {
 	if err != nil || !found || again.ID != made.ID {
 		t.Fatalf("the new process did not find the parent: %+v found=%v err=%v", again, found, err)
 	}
-	bpB := &boxPeers{srv: srvB, parent: lcB, xo: agent.ExecutorOptions{Name: "dax", Version: "test", Hide: boxHiddenSets, TrustPlace: true}, rand: &seqRand{seed: 0x22}}
+	bpB := &boxPeers{srv: srvB, parent: lcB, client: testClient, rand: &seqRand{seed: 0x22}}
 	// The old secret opens nothing: its hash was dropped at load.
 	st, _ := mcp.NewInMemoryTransports()
 	if _, err := srvB.ConnectDerived(ctx, st, oldSecret); !errors.Is(err, wsbox.ErrSecret) {

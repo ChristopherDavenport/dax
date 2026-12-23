@@ -23,7 +23,7 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
-// DialExecutor's command is started again when the process it started
+// CommandWorkspace's command is started again when the process it started
 // dies: a read of the workspace's files after the kill goes on over a
 // new process of the same executor, a call runs there, and the
 // reconnection is one of dax's warnings.
@@ -35,7 +35,7 @@ func TestAKilledExecutorIsStartedAgain(t *testing.T) {
 	t.Setenv(executorRoot, root)
 	var held syncBuffer
 	defer CaptureWarnings(&held)()
-	ex, err := DialExecutor(ctx, []string{os.Args[0]}, ExecutorOptions{Name: "dax", Version: "test"})
+	ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}

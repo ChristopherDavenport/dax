@@ -141,7 +141,7 @@ func TestOfferedListsNeedTrust(t *testing.T) {
 
 	// A box's place is served by this program: its units are the user's
 	// own, and need none.
-	place := Options{MCPTrustFile: file, Executor: &Executor{trustPlace: true}}
+	place := Options{MCPTrustFile: file, Executor: &Executor{made: true}}
 	warned.Reset()
 	if got := connected(place, project, list("", "u", "unit"), list("s", "v", "q")); got != "/unit" || strings.Count(warned.String(), "\n") != 1 {
 		t.Errorf("a box's place: %q, said %q", got, warned.String())
@@ -324,7 +324,7 @@ func TestOnlyTheInProcessPlacesUnitsNeedNoTrust(t *testing.T) {
 		var warned syncBuffer
 		restore := CaptureWarnings(&warned)
 		o := confineOptions(t, confineBoxJSON, "", nil)
-		o.Executor.trustPlace = inProcess
+		o.Executor.made = inProcess
 		s, err := New(t.Context(), o)
 		if err != nil {
 			restore()

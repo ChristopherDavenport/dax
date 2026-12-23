@@ -176,7 +176,7 @@ func TestTaskOutputReadsARunningCommandsOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			o.Dir = dir
-			return sshOptions(t, o, dialFake(t, "ssh://me@box.example"+dir, ExecutorOptions{})), dir
+			return sshOptions(t, o, dialFake(t, "ssh://me@box.example"+dir, SSHOptions{})), dir
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -575,38 +575,49 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		overSSH, from = w, "--workspace"
 	}
 	if len(settings.Executor) > 0 || settings.ExecutorURL != "" || boxT != nil || overSSH != nil {
-		xo := agent.ExecutorOptions{Name: p.name, Version: p.version, PassEnv: settings.PassEnv, KeyEnv: m.KeyEnv, Secrets: secrets, LauncherEnv: settings.ExecutorPassEnv, MaxReadBytes: settings.MaxReadBytes}
+		// How the workspace is reached and what dax itself knows of it (entry),
+		// and what the session is to it (client).
+		client := agent.Client{Name: p.name, Version: p.version, MaxReadBytes: settings.MaxReadBytes}
+		// What the command of this machine that reaches it is given.
+		launch := agent.LaunchOptions{PassEnv: settings.PassEnv, KeyEnv: m.KeyEnv, Secrets: secrets, LauncherEnv: settings.ExecutorPassEnv}
+		var entry agent.Workspace
 		if overSSH != nil {
 			// The local ssh is given workspace.ssh_env's variables,
 			// and executor.pass_env's are not: no executor command runs.
-			xo.LauncherEnv = overSSH.SSHEnv
-			// The remote's serve offers the language tools, in its own
-			// directory, when the session turned them on.
-			xo.LanguageServers, xo.LanguageServersMax = settings.LanguageServers, settings.LanguageServersMax
-			// And derives the project's checks there, as a local session does
-			// here (the settings' ecosystem_checks: none when off).
-			xo.EcosystemChecks = settings.EcosystemChecks
-			ex, err = agent.DialSSH(ctx, *overSSH.SSH, xo)
+			launch.LauncherEnv = overSSH.SSHEnv
+			entry, err = agent.SSHWorkspace(*overSSH.SSH, agent.SSHOptions{
+				LaunchOptions: launch, Name: p.name, Version: p.version,
+				// The remote's serve offers the language tools, in its own
+				// directory, when the session turned them on.
+				LanguageServers: settings.LanguageServers, LanguageServersMax: settings.LanguageServersMax,
+				// And derives the project's checks there, as a local session does
+				// here (the settings' ecosystem_checks: none when off).
+				EcosystemChecks: settings.EcosystemChecks,
+			})
 		} else if boxT != nil {
-			// The box server's lifecycle tools are the harness's, not the
-			// model's, and its place statement is the session's whole.
-			// The harness sets it asks for (derive and reissue, the sweep) are the
-			// harness's alone: asked for here, and hidden from every model.
-			xo.Hide, xo.TrustPlace = boxHiddenSets, true
-			xo.Sets = boxAskedSets
-			// A unit that does not start says why.
-			xo.ServerFailure = boxSrv.StartFailure
-			ex, err = agent.ConnectExecutor(ctx, boxT, xo)
+			// The box server is this program's own, so its place statement is
+			// the session's whole (Made). Its lifecycle tools are the harness's,
+			// not the model's: the harness sets it asks for (derive and reissue,
+			// the sweep) are the harness's alone, asked for here, and hidden from
+			// every model. A unit that does not start says why.
+			entry = agent.Workspace{
+				Dial: func(context.Context) (mcp.Transport, error) { return boxT, nil }, Once: true,
+				Made: true, Ask: boxAskedSets, Hide: boxHiddenSets,
+				ServerFailure: boxSrv.StartFailure,
+			}
 		} else if settings.ExecutorURL != "" {
 			// Already running where it serves; nothing here starts it,
 			// so no environment goes with it.
-			ex, err = agent.DialExecutorURL(ctx, settings.ExecutorURL, xo)
+			entry = agent.URLWorkspace(settings.ExecutorURL)
 		} else {
 			// The command that starts it gets this machine's environment
 			// without credentials, the model's key's variable among them,
 			// less those pass_env and executor.pass_env name; the latter
 			// are that command's alone.
-			ex, err = agent.DialExecutor(ctx, settings.Executor, xo)
+			entry, err = agent.CommandWorkspace(settings.Executor, launch)
+		}
+		if err == nil {
+			ex, err = agent.OpenWorkspace(ctx, entry, client)
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", from, err)
@@ -642,7 +653,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// the store is private (dax's always is) and the place persists, so a
 			// resumed session can find a resting place again and have it reissued.
 			if ex.Serves(wsbox.PeerSetID) && ex.Serves(wsbox.PeerPlaceSetID) {
-				peerPlaces = &boxPeers{srv: boxSrv, parent: lc, xo: xo, keep: s.sessions != "" && settings.Box.Lifetime == config.BoxLifetimePersistent}
+				peerPlaces = &boxPeers{srv: boxSrv, parent: lc, failure: boxSrv.StartFailure, client: client, keep: s.sessions != "" && settings.Box.Lifetime == config.BoxLifetimePersistent}
 			}
 			pe := &placeEnd{}
 			defer endPlaceWith(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr, dropPeersAnswer(fr.prompt != ""))

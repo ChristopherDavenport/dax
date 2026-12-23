@@ -324,7 +324,7 @@ func TestAnUnidentifiedServersGrantIsNotResumed(t *testing.T) {
 	// A transport of the program's own has no address.
 	dial := func() {
 		ex, _ := box.dial(t)
-		ex.addr, ex.trustPlace = "", false
+		ex.addr, ex.made = "", false
 		o.Executor = ex
 	}
 	ask := func(s *Session, grant GrantKind) bool {

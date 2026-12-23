@@ -89,7 +89,7 @@ func declaredServer(m MCPServer) grantServer {
 // offeredIdentity is the identity of the server the list l offers under
 // the declared name: a box's unit, or one a workspace offers at l's
 // address. It is nil for one that cannot be identified, offered over a
-// transport the program made, which has no address (ConnectExecutor).
+// transport the program made, which has no address (one with no Workspace.Address).
 func offeredIdentity(o Options, l workspaceServers, declared string) *grantServer {
 	switch {
 	case l.from == "" && o.boxUnits():

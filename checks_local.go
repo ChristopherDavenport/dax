@@ -5,7 +5,7 @@ package dax
 // package (ext/boxcheck). Where the tools run elsewhere the checks are the other
 // side's: a box's are the box host config's, and an executor's or an ssh remote's
 // are served there (`workspace-mcp serve --checks FILE`; over ssh the session also asks the
-// remote to derive the project's checks, ExecutorOptions.EcosystemChecks).
+// remote to derive the project's checks, agent.SSHOptions.EcosystemChecks).
 
 import (
 	"bytes"

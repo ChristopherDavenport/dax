@@ -31,9 +31,10 @@ func inMemoryServe() offer.ServeOptions {
 }
 
 // inMemoryExecutor serves serve, the standard set and sets over memory, in
-// this process, and connects to it with ConnectExecutor over the other end
-// of the pair, as a program that serves its executor in process does.
-func inMemoryExecutor(t *testing.T, eo ExecutorOptions, serve offer.ServeOptions, sets ...toolset.Builder) *Executor {
+// this process, and opens it as w over the other end of the pair, whose
+// transport is dialed once, as a program that serves its executor in process
+// does.
+func inMemoryExecutor(t *testing.T, w Workspace, serve offer.ServeOptions, sets ...toolset.Builder) *Executor {
 	t.Helper()
 	ctx := context.Background()
 	ws, err := workspace.NewLocal(t.TempDir(), tool.DefaultEnv(nil))
@@ -52,7 +53,8 @@ func inMemoryExecutor(t *testing.T, eo ExecutorOptions, serve offer.ServeOptions
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ss.Close() })
-	ex, err := ConnectExecutor(ctx, ct, eo)
+	w.Dial, w.Once = transportDial(ct), true
+	ex, err := OpenWorkspace(ctx, w, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +68,7 @@ func inMemoryExecutor(t *testing.T, eo ExecutorOptions, serve offer.ServeOptions
 // claims, is offered as it is.
 func TestAHiddenSetIsOfferedToNoOneAndRunsByCall(t *testing.T) {
 	ctx := context.Background()
-	ex := inMemoryExecutor(t, ExecutorOptions{Name: "dax", Version: "test", Hide: []string{"test/hidden"}}, inMemoryServe(), hiddenSet)
+	ex := inMemoryExecutor(t, Workspace{Hide: []string{"test/hidden"}}, inMemoryServe(), hiddenSet)
 	s, err := New(ctx, offeredOptions(t, &scripted{}, ex))
 	if err != nil {
 		t.Fatal(err)
@@ -91,13 +93,13 @@ func TestAHiddenSetIsOfferedToNoOneAndRunsByCall(t *testing.T) {
 }
 
 // Hide's names are checked where they are given: an empty ID is refused by
-// ConnectExecutor, and a set an extension claims is refused by New, which
+// OpenWorkspace, and a set an extension claims is refused by New, which
 // names it. A set no extension claims is taken.
 func TestHideNamesAreChecked(t *testing.T) {
 	ctx := context.Background()
 	t.Run("an empty ID", func(t *testing.T) {
 		_, ct := mcp.NewInMemoryTransports()
-		_, err := ConnectExecutor(ctx, ct, ExecutorOptions{Hide: []string{""}})
+		_, err := OpenWorkspace(ctx, Workspace{Dial: transportDial(ct), Once: true, Hide: []string{""}}, Client{})
 		if err == nil || !strings.Contains(err.Error(), "empty set ID") {
 			t.Errorf("err = %v, want the empty ID refused", err)
 		}
@@ -111,7 +113,7 @@ func TestHideNamesAreChecked(t *testing.T) {
 		{"a set an extension claims", []string{"workspace-mcp/standard"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ex := inMemoryExecutor(t, ExecutorOptions{Name: "dax", Version: "test", Hide: tc.hide}, inMemoryServe(), hiddenSet)
+			ex := inMemoryExecutor(t, Workspace{Hide: tc.hide}, inMemoryServe(), hiddenSet)
 			s, err := New(ctx, offeredOptions(t, &scripted{}, ex))
 			if tc.ok {
 				if err != nil {
@@ -155,7 +157,7 @@ func TestATrustedPlaceIsTheServedStatementWhole(t *testing.T) {
 		{"trusted, none served: as without trust", inMemoryServe(), true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ex := inMemoryExecutor(t, ExecutorOptions{Name: "dax", Version: "test", TrustPlace: tc.trust}, tc.serve)
+			ex := inMemoryExecutor(t, Workspace{Made: tc.trust}, tc.serve)
 			s, err := New(context.Background(), offeredOptions(t, &scripted{}, ex))
 			if err != nil {
 				t.Fatal(err)
@@ -186,7 +188,7 @@ func TestAProjectTextIsInTheTrustedPlaceOnly(t *testing.T) {
 	serve := inMemoryServe()
 	serve.Statement = func(context.Context) (*workspace.Place, error) { return served, nil }
 	for _, trust := range []bool{true, false} {
-		ex := inMemoryExecutor(t, ExecutorOptions{Name: "dax", Version: "test", TrustPlace: trust}, serve)
+		ex := inMemoryExecutor(t, Workspace{Made: trust}, serve)
 		s, err := New(context.Background(), offeredOptions(t, &scripted{}, ex))
 		if err != nil {
 			t.Fatal(err)
@@ -222,7 +224,7 @@ func TestAConnectedExecutorWhoseTransportEndedFailsItsCallsAndDoesNotHang(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	ex, err := ConnectExecutor(ctx, ct, ExecutorOptions{Name: "dax", Version: "test"})
+	ex, err := OpenWorkspace(ctx, Workspace{Dial: transportDial(ct), Once: true}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}

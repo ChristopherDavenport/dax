@@ -39,7 +39,7 @@ type trustedOffered struct {
 // sessionAddress identifies the address dax reached the session's workspace
 // ws at: an executor's command, URL or ssh target, as the header marks it,
 // which is "" for one reached over a transport the program made
-// (ConnectExecutor); else ws's own (workspaceAddress).
+// (one with no Workspace.Address); else ws's own (workspaceAddress).
 func (o Options) sessionAddress(ws workspace.Workspace) string {
 	if o.Executor != nil {
 		return o.Executor.addr
@@ -92,7 +92,7 @@ func offeredHash(sp workspace.ServerProvider, list []MCPServer) string {
 // That is a box's place, a server this program serves itself. What any other
 // executor says of itself, that it is a box included, is the far side's word.
 func (o Options) boxUnits() bool {
-	return o.Executor != nil && o.Executor.trustPlace
+	return o.Executor != nil && o.Executor.made
 }
 
 // offeredAdmission is what trust makes of the offered lists.

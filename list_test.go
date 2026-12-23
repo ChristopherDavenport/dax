@@ -49,7 +49,7 @@ func (r listRig) recordNamed(dir string, argv []string, box, name string) string
 	o := agent.Options{Streamer: &echo.Adapter{}, Model: "echo", Dir: dir, Root: r.root, UserDir: t.TempDir()}
 	if argv != nil {
 		t.Setenv(executeRoot, box)
-		ex, err := agent.DialExecutor(ctx, argv, agent.ExecutorOptions{Name: "dax", Version: "test"})
+		ex, err := openCommand(ctx, argv)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -4,7 +4,7 @@ package agent
 // takes as confined, so a bare ask rule for them does not ask (see
 // docs/sandbox.md, "Fewer questions in a box"). The claim is the
 // session's, made from the user's own opt-in and from the place statements
-// of the box place dax serves in process (ExecutorOptions.TrustPlace): the
+// of the box place dax serves in process (Workspace.Made): the
 // workspace's and each unit's. Nothing another executor says, that it is a
 // box included, and nothing a unit says of itself, is read for it.
 //
@@ -454,7 +454,7 @@ func confines(mode string) bool {
 // (peerFloor) reads the same claim and a switch does not rebuild it. It
 // returns nil options when nothing is claimed.
 func confineBox(ctx context.Context, o Options, set *connect.Set, settings *policy.Settings, matchers map[string]agentpolicy.ToolMatcher, aliases map[string][]string, offered []offeredName) ([]agentpolicy.Option, error) {
-	if o.Executor == nil || !o.Executor.trustPlace || !confines(o.BoxConfine) {
+	if o.Executor == nil || !o.Executor.made || !confines(o.BoxConfine) {
 		return nil, nil
 	}
 	envs := placeEnvelopes(ctx, o.Executor, offered)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
@@ -66,7 +67,7 @@ func TestTheHeaderRecordsTheWorkspaceAndTheExecutor(t *testing.T) {
 			box := t.TempDir()
 			t.Setenv(executorRoot, box)
 			argv := []string{os.Args[0], "--token=hunter2"}
-			ex, err := DialExecutor(ctx, argv, ExecutorOptions{Name: "dax", Version: "test"})
+			ex, err := openCommand(ctx, argv, LaunchOptions{}, testClient)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +88,7 @@ func TestTheHeaderRecordsTheWorkspaceAndTheExecutor(t *testing.T) {
 				ts.Close()
 			})
 			endpoint := ts.URL + "/"
-			ex, err := DialExecutorURL(ctx, endpoint, ExecutorOptions{Name: "dax", Version: "test"})
+			ex, err := OpenWorkspace(ctx, URLWorkspace(endpoint), testClient)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,6 +168,43 @@ func TestAnExecutorsAddressIsItsArgvOrItsURL(t *testing.T) {
 			t.Errorf("two addresses share %s", id)
 		}
 		seen[id] = true
+	}
+}
+
+// The hashes recorded for an address are these bytes, as sessions already on
+// disk hold them: a resume finds them by these. Each is the SHA-256 of the
+// JSON beside it.
+func TestTheRecordedAddressHashesDoNotChange(t *testing.T) {
+	argv := []string{"ssh", "box", "dax execute"}
+	const endpoint = " HTTPS://Box.Example:7000/ "
+	target, err := connect.ParseSSH("ssh://me@box.example:2222/srv/app/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := CommandWorkspace(argv, LaunchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	overSSH, err := SSHWorkspace(target, SSHOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		w    Workspace
+		id   string // as ListExecutor, ListExecutorURL and ListExecutorSSH look it up
+		want string
+	}{
+		// {"command":["ssh","box","dax execute"]}
+		{"a command", command, executorCommandID(argv), "61c871b37a90b2f66aa34ca416729eb5eafc9372efaaf814e8b9946cea65980b"},
+		// {"url":"https://box.example:7000"}
+		{"a URL", URLWorkspace(endpoint), executorURLID(endpoint), "863d207e439b97e3e98091a6f80c9eff5f4f43496af88aeaae5367f0793308d4"},
+		// {"ssh":"ssh://box.example:2222/srv/app"}
+		{"ssh", overSSH, sshID(target), "58fc1230eac07c3a3d4053ca1768737445e4e563f2366ead4b2771ca288b46ae"},
+	} {
+		if got := hashAddress(tc.w.Address); got != tc.want || tc.id != tc.want {
+			t.Errorf("%s: the header records %s and a listing looks up %s, want %s", tc.name, got, tc.id, tc.want)
+		}
 	}
 }
 
@@ -473,7 +511,7 @@ func TestASessionRecordedOnABoxHostStillOpens(t *testing.T) {
 
 	serve := inMemoryServe()
 	serve.Descriptor.Ref = ref
-	ex := inMemoryExecutor(t, ExecutorOptions{Name: "dax", Version: "test", TrustPlace: true}, serve)
+	ex := inMemoryExecutor(t, Workspace{Made: true}, serve)
 	for _, tc := range []struct {
 		name  string
 		o     Options

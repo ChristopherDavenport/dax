@@ -19,10 +19,10 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
 )
 
-// DialExecutorURL reaches `dax execute --listen` over HTTP and checks it
-// as DialExecutor does; nothing listening there is an error that says
+// URLWorkspace reaches `dax execute --listen` over HTTP, and it is checked
+// as one a command starts is; nothing listening there is an error that says
 // so.
-func TestDialExecutorURL(t *testing.T) {
+func TestURLWorkspace(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	b := newRemoteBox(t)
@@ -34,7 +34,7 @@ func TestDialExecutorURL(t *testing.T) {
 		ts.CloseClientConnections()
 		ts.Close()
 	})
-	ex, err := DialExecutorURL(ctx, ts.URL, ExecutorOptions{Name: "dax", Version: "test"})
+	ex, err := OpenWorkspace(ctx, URLWorkspace(ts.URL), testClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,12 +52,12 @@ func TestDialExecutorURL(t *testing.T) {
 	gone := httptest.NewServer(nil)
 	url := gone.URL
 	gone.Close()
-	if _, err := DialExecutorURL(ctx, url, ExecutorOptions{Name: "dax", Version: "test"}); err == nil || !strings.Contains(err.Error(), "executor") {
+	if _, err := OpenWorkspace(ctx, URLWorkspace(url), testClient); err == nil || !strings.Contains(err.Error(), "executor") {
 		t.Errorf("nothing listening: %v", err)
 	}
 }
 
-// ExecutorOptions.MaxReadBytes is the session's read limit as the
+// Client.MaxReadBytes is the session's read limit as the
 // executor's tools take it, capped at the executor's own; a cap below
 // it is a warning naming the flag that would lift it.
 func TestTheExecutorsToolsReadTheSessionsLimit(t *testing.T) {
@@ -86,7 +86,7 @@ func TestTheExecutorsToolsReadTheSessionsLimit(t *testing.T) {
 				ts.CloseClientConnections()
 				ts.Close()
 			})
-			ex, err := DialExecutorURL(ctx, ts.URL, ExecutorOptions{Name: "dax", Version: "test", MaxReadBytes: tc.asked})
+			ex, err := OpenWorkspace(ctx, URLWorkspace(ts.URL), Client{Name: "dax", Version: "test", MaxReadBytes: tc.asked})
 			if err != nil {
 				t.Fatal(err)
 			}

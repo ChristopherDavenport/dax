@@ -6,69 +6,18 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/ChristopherDavenport/agenttool"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/render"
 	"github.com/ChristopherDavenport/dax/tool"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
-
-// ConnectExecutor is an executor over t, a transport already made: a
-// program that serves its executor in process (a workspace-mcp box.Server)
-// connects over one end of mcp.NewInMemoryTransports and serves the other.
-// o is as DialExecutor takes it, except that PassEnv, KeyEnv, Secrets and
-// LauncherEnv start nothing here and are not used. The transport is used
-// once: when its connection is lost, the next request fails, as one to an
-// executor that is gone does, and it is not dialed again. The caller
-// closes the executor, after the session.
-func ConnectExecutor(ctx context.Context, t mcp.Transport, o ExecutorOptions) (*Executor, error) {
-	if err := checkHide(o.Hide); err != nil {
-		return nil, err
-	}
-	ex, err := connectExecutor(ctx, dialOnce(t), connect.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes, Sets: o.Sets})
-	if err != nil {
-		return nil, err
-	}
-	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
-	ex.view.failure = o.ServerFailure
-	// Its transport is dialed once: a connection lost is lost for good.
-	ex.permanent = true
-	return ex, nil
-}
-
-// dialOnce is a Dialer of t, once: a redial after t is lost fails, as one
-// to an executor that is gone does.
-func dialOnce(t mcp.Transport) connect.Dialer {
-	var used atomic.Bool
-	return func(context.Context) (mcp.Transport, error) {
-		if used.Swap(true) {
-			return nil, errors.New("the executor is gone, and its transport is not dialed again")
-		}
-		return t, nil
-	}
-}
-
-// checkHide refuses an empty set ID in hide: no set has one, so it would
-// hide nothing, and say so nowhere.
-func checkHide(hide []string) error {
-	for _, h := range hide {
-		if h == "" {
-			return errors.New("executor: an empty set ID cannot be hidden")
-		}
-	}
-	return nil
-}
 
 // Executor is `dax execute` running elsewhere, connected: the
 // extensions' tools served from a container or another host, where
@@ -77,22 +26,20 @@ func checkHide(hide []string) error {
 // extension in this process; it decides each call under its own policy
 // and sends it there. It is exported so that a program built on dax
 // can start its session against a sandbox as dax's command line does
-// with --executor. The caller closes it, after the session.
+// with --executor. OpenWorkspace makes one; the caller closes it, after the
+// session.
 type Executor struct {
-	// permanent says a connection lost is not made again (ConnectExecutor's
-	// one transport), which the notice to the model says.
-	permanent bool
-	r         *connect.Remote
-	view      *executorView
-	// addr is the hash of the address it was reached by, which the
-	// session's header records (headerExecutor); empty when it was not
-	// reached by DialExecutor or DialExecutorURL.
+	r    *connect.Remote
+	view *executorView
+	// kind, once, made and hide are those of the Workspace it was opened by:
+	// its kind, Once, Made and Hide.
+	kind string
+	once bool
+	made bool
+	hide []string
+	// addr is the hash of the Workspace's Address, which the session's
+	// header records (headerExecutor); empty when it has none.
 	addr string
-	// hide are ExecutorOptions.Hide, the sets the session keeps out of
-	// its tools; trustPlace is ExecutorOptions.TrustPlace, set only by
-	// ConnectExecutor.
-	hide       []string
-	trustPlace bool
 	// placeMode is what SetPlaceMode said.
 	placeMode workspace.MakeMode
 	// noted are the sets whose version mismatch unbound has already said, so a
@@ -101,196 +48,17 @@ type Executor struct {
 }
 
 // SetPlaceMode says the mode the maker made the box place in, clone or rw,
-// which a program that serves the place in process (TrustPlace) knows once it
+// which a program that serves the place in process (Workspace.Made) knows once it
 // is made and no statement says. box.confine claims the workspace's tools of
 // such a place only when it is clone: unset, or any other, claims none. It is
 // called before the session is built.
 func (e *Executor) SetPlaceMode(mode workspace.MakeMode) { e.placeMode = mode }
 
-// ExecutorOptions say how to start an executor and what to call the
-// session to it.
-type ExecutorOptions struct {
-	// Name and Version are the program's, which the executor is told.
-	Name, Version string
-	// PassEnv and KeyEnv are Options' own: the command that starts the
-	// executor (a docker exec, an ssh) gets this machine's environment
-	// with credentials removed, except those PassEnv names, and never
-	// KeyEnv's variable, whatever names it, so the model's key never
-	// reaches the sandbox.
-	PassEnv []string
-	KeyEnv  string
-	// Secrets name more variables that hold credentials (the
-	// extensions' Secrets: extension.SecretsOf). Like KeyEnv's, the
-	// command that starts the executor never gets them, whatever names
-	// them.
-	Secrets []string
-	// LauncherEnv names more variables the command that starts the
-	// executor is given, credentials included: ssh's SSH_AUTH_SOCK, the
-	// token a kubectl credential plugin reads. They are that command's
-	// alone; the session's tools and MCP servers run in the executor,
-	// with its environment, and never see them. Naming KeyEnv is an
-	// error.
-	LauncherEnv []string
-	// MaxReadBytes is the session's max_read_bytes, Options.MaxReadBytes
-	// as the executor's tools are to take it: the most bytes of a file
-	// they read, which the executor caps at its own --max-read-bytes.
-	// Zero is tool.DefaultMaxRead. The executor's tools are built when
-	// it is dialed, so it is given here, not in Options. When the
-	// executor caps it lower, or is a dax execute older than the
-	// setting and the setting is not the default, dax warns
-	// (CaptureWarnings).
-	MaxReadBytes int64
-	// LanguageServers are the ecosystems whose language servers the server
-	// over ssh may start (workspace-mcp's --language-servers), with
-	// LanguageServersMax the most that run at once (0: its default). Only
-	// DialSSH applies them; the other dialers' servers are started with
-	// their own flags. A remote program that cannot serve them is an error of
-	// the dial.
-	LanguageServers    []string
-	LanguageServersMax int
-	// EcosystemChecks are the ecosystems whose checks the server over ssh
-	// derives from the projects in its directory (workspace-mcp's
-	// --ecosystem-checks: names, or all); none passes nothing. Only DialSSH
-	// applies them. The remote's serve runs a derived check in place, and a
-	// derived check whose program is not found on the remote's PATH is not
-	// offered (workspace-mcp's check.resolvePrograms), its statement saying
-	// `ecosystem checks: "go-test" is not offered: "go" was not found on this
-	// machine's PATH`. A remote
-	// program that cannot derive checks is an error of the dial.
-	EcosystemChecks []string
-	// Hide names sets whose tools the session keeps out of the model's
-	// tools: the model never sees or calls them, and Executor.Call still
-	// reaches them. A set an extension claims is refused by New; an
-	// empty ID is refused here.
-	Hide []string
-	// Sets are the IDs of the harness sets the session asks the executor for
-	// (workspace-mcp's handshake.Asked.Sets): a set marked for the harness is
-	// served only to a session that names it. Only ConnectExecutor, the box
-	// server this program runs, honours it; a set asked for belongs in Hide, so
-	// that no model is shown it.
-	Sets []string
-	// TrustPlace says the executor's served place statement is the
-	// session's place whole, its made members included, where otherwise
-	// the session keeps only its toolchains and ecosystems. It is for an
-	// executor the program serves itself in process, whose made part is
-	// the maker's, so only ConnectExecutor honours it: DialExecutor and
-	// DialExecutorURL refuse it. With no served statement the place is
-	// as without it. box.confine reads it too: it judges the box by these
-	// statements alone, the server's and each unit's, and the workspace's
-	// only for a place said to be a clone (Executor.SetPlaceMode), whose
-	// work comes back as git objects, so a program sets it only for a place
-	// a maker made.
-	TrustPlace bool
-	// ServerFailure, when set, is why the executor's MCP server called name
-	// last failed to start, nil when it did not, and takes it: the answer of
-	// a failed start carries no cause, so a session asks here and says it.
-	// Its text is shown to the model and the person, so it holds no secret.
-	// With two starts of one server at once, the cause may be the other's.
-	// It is for an executor the program serves itself in process, so only
-	// ConnectExecutor honours it: DialExecutor and DialExecutorURL refuse it.
-	ServerFailure func(name string) error
-}
-
-// DialExecutor starts the program argv[0] with the arguments argv[1:],
-// used exactly and with no shell, which runs `dax execute` where the
-// tools are to act ({"docker", "exec", "-i", "box", "dax", "execute",
-// "--root", "/work"}), and connects to it over its standard input and
-// output. The pipe is the credential: there is no listener and no
-// token. What it writes to standard error is cleaned and goes where
-// dax warns at the time (CaptureWarnings). A program that is not a dax
-// executor (one whose MCP server lacks the facts method or dax's
-// capability, or lists tools the capability does not name) is refused
-// and stopped.
-//
-// When the pipe breaks (the program exits, its container restarts),
-// the next request starts the program again, as the first was started,
-// and goes on over the new pipe if it is the same executor: the same
-// workspace, extensions and tools. A call in flight when it broke fails
-// and is not sent again; the processes started there (the session's MCP
-// servers) end with the old pipe and are not started again. Another
-// executor is refused, and every call after fails until dax restarts.
-// Either is a warning (CaptureWarnings).
-func DialExecutor(ctx context.Context, argv []string, o ExecutorOptions) (*Executor, error) {
-	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
-		return nil, errors.New("executor: empty command")
-	}
-	if err := checkHide(o.Hide); err != nil {
-		return nil, err
-	}
-	if err := checkDialed(o); err != nil {
-		return nil, err
-	}
-	env, err := launcherEnv(os.Environ(), o)
-	if err != nil {
-		return nil, err
-	}
-	// Each connection, the first and each one after the last was
-	// lost, is the command started anew, with the environment the
-	// first was given.
-	dial := func(context.Context) (mcp.Transport, error) {
-		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Env = env
-		// Its diagnostics are text from a program in the sandbox; they
-		// get the same cleaning as a tool's output, and are held with
-		// dax's warnings while a front has the screen.
-		cmd.Stderr = render.CleanWriter(warnings{label: "executor"})
-		return &mcp.CommandTransport{Command: cmd}, nil
-	}
-	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes})
-	if err != nil {
-		return nil, err
-	}
-	ex.addr = executorCommandID(argv)
-	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
-	return ex, nil
-}
-
-// DialExecutorURL connects to `dax execute --listen` serving at
-// endpoint, an http or https URL, over MCP's streamable HTTP transport,
-// and refuses what is not a dax executor as DialExecutor does. Nothing
-// here starts it, so of o only Name, Version and MaxReadBytes apply. It
-// sends no credential: whoever can reach the endpoint can run its
-// tools, which is why `dax execute` listens on loopback unless told
-// otherwise, and a tunnel (ssh -L) reaches it from elsewhere. The
-// client pings it every connect.KeepAlive so an idle session stays
-// open. When the connection is lost (the server restarted or closed
-// the session, the tunnel dropped), the next request connects again,
-// as DialExecutor's does.
-func DialExecutorURL(ctx context.Context, endpoint string, o ExecutorOptions) (*Executor, error) {
-	if err := checkHide(o.Hide); err != nil {
-		return nil, err
-	}
-	if err := checkDialed(o); err != nil {
-		return nil, err
-	}
-	dial := func(context.Context) (mcp.Transport, error) { return connect.HTTPTransport(endpoint), nil }
-	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{Name: o.Name, Version: o.Version, KeepAlive: connect.KeepAlive, MaxReadBytes: o.MaxReadBytes})
-	if err != nil {
-		return nil, err
-	}
-	ex.addr = executorURLID(endpoint)
-	ex.hide, ex.trustPlace = o.Hide, o.TrustPlace
-	return ex, nil
-}
-
-// checkDialed refuses TrustPlace on an executor a dialer starts or reaches:
-// a served place statement is trusted only from a server this program
-// serves in process (ConnectExecutor).
-func checkDialed(o ExecutorOptions) error {
-	if o.TrustPlace {
-		return errors.New("executor: TrustPlace is for a server this program serves in process (ConnectExecutor)")
-	}
-	if o.ServerFailure != nil {
-		return errors.New("executor: ServerFailure is for a server this program serves in process (ConnectExecutor)")
-	}
-	return nil
-}
-
 // launcherEnv is base, this machine's environment, as the command that
 // starts the executor gets it: without credentials but those PassEnv
 // and LauncherEnv name, and without KeyEnv's variable or Secrets' even
 // if PassEnv names them.
-func launcherEnv(base []string, o ExecutorOptions) ([]string, error) {
+func launcherEnv(base []string, o LaunchOptions) ([]string, error) {
 	if o.KeyEnv != "" && slices.Contains(o.LauncherEnv, o.KeyEnv) {
 		return nil, fmt.Errorf("executor: %s holds the model's key, which never reaches the executor; take it out of executor.pass_env", o.KeyEnv)
 	}
@@ -335,7 +103,7 @@ func executorWarning(line string) string {
 // again when the connection is lost: a reconnection, and an executor
 // refused on one, are dax's warnings.
 func connectExecutor(ctx context.Context, dial connect.Dialer, o connect.ConnectOptions) (*Executor, error) {
-	// DialSSH says its own.
+	// A workspace over ssh says its own.
 	if o.Warn == nil {
 		o.Warn = func(line string) {
 			fmt.Fprintf(warnings{}, "dax: %s\n", executorWarning(line))
@@ -413,7 +181,7 @@ func (e *Executor) Close() error { return e.r.Close() }
 // runs in the executor as a session's call does, and its result is the
 // executor's. A caller that wants the call inline, not as a task, sets
 // agenttool.ContextWithTasks(ctx, nil), as connect.Maker does. A hidden
-// set's tools are reached this way (ExecutorOptions.Hide).
+// set's tools are reached this way (Workspace.Hide).
 func (e *Executor) Call(ctx context.Context, c connect.Call) (agenttool.Result, error) {
 	return e.r.Call(ctx, c)
 }
@@ -444,7 +212,7 @@ type executorView struct {
 	d    workspace.Descriptor
 	fsys fs.FS
 	r    *connect.Remote
-	// failure is ExecutorOptions.ServerFailure.
+	// failure is Workspace.ServerFailure.
 	failure func(string) error
 }
 
@@ -517,7 +285,7 @@ func (v *executorView) Servers(ctx context.Context) ([]workspace.Server, error) 
 // StartServer starts one of them in the executor, or wherever its
 // workspace runs it (a unit's container), over the connection. A start that
 // fails says why when the executor, served in process, has it
-// (ExecutorOptions.ServerFailure).
+// (Workspace.ServerFailure).
 func (v *executorView) StartServer(ctx context.Context, name string, stderr io.Writer) (workspace.Process, error) {
 	if v.failure != nil {
 		// A cause left by a start that was not asked about, one given up

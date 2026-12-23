@@ -152,7 +152,7 @@ func confineOptions(t *testing.T, raw string, mode string, edit func(*policy.Set
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ss.Close() })
-	ex, err := ConnectExecutor(ctx, ct, ExecutorOptions{Name: "dax", Version: "test", TrustPlace: raw != ""})
+	ex, err := OpenWorkspace(ctx, Workspace{Dial: transportDial(ct), Once: true, Made: raw != ""}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}
