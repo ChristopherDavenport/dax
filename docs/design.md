@@ -1383,9 +1383,10 @@ Work that goes on runs as a task, whose end is its call's late result:
   runs as a task of the main agent's (agenttool's `RunAsTaskFunc`,
   `ext/a2a/peers_background.go`), and its
   end is the call's late result, trigger `callee`
-  (`agentturn.CalleeTrigger`, ref the call). At most four messages run at
-  once for each conversation that sends them, sixteen
-  in the session; `tasks`, `task_output`
+  (`agentturn.CalleeTrigger`, ref the call). At most `max_subagents`
+  messages (default 8, `Env.MaxSubagents`) run at once for each
+  conversation that sends them, four times that in the session, and 16
+  over all A2A callers; `tasks`, `task_output`
   and `task_cancel` list, read and stop them. A user's abort of the
   run cancels them and the session's close ends them before the record
   closes (`Env.OnClose`). A call the policy asks about is put through

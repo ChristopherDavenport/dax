@@ -5,6 +5,12 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: `max_subagents` in the config: how many messages to peers one conversation may have working in the background at once. A project's file may only lower it.
+- Changed: a conversation may have 8 messages to peers working in the background at once, from 4, and a session 32, from 16; A2A callers still have 16 between them.
+- Changed: `agent.Options` has `MaxSubagents`, and `extension.Env` has `MaxSubagents()`.
+
 ## v0.0.103 - 2026-12-23
 
 - Security: since v0.0.62, when the task tools were added, under `dax serve --a2a` a caller's `tasks` listed the person's tasks and those of other callers, and its `task_output` and `task_cancel` reached them, as the person's reached a caller's. Each caller now sees its own work alone, and you see none of a caller's.

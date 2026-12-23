@@ -914,6 +914,11 @@ type Env interface {
 	// children can start children counts the levels and refuses a call
 	// past it.
 	SubagentDepth() int
+	// MaxSubagents is how many sub-agents one conversation may have
+	// working in the background at once, the user's max_subagents: 1 or
+	// more. An extension that runs children in the background refuses one
+	// past it.
+	MaxSubagents() int
 	// ChildAfterToolCall is the AfterToolCall hook a sub-agent's
 	// configuration takes: every extension's AfterToolCall, in order, as
 	// the main agent runs them, and then the session's own, which keeps

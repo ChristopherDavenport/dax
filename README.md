@@ -827,9 +827,9 @@ A conversation may create at most 256 (an A2A caller's at most 16).
 - `background: true` on `peer_send` returns the call at once with a
   task id; the peer's answer arrives later as the task's result, a
   message that wakes the agent. Each conversation that sends them has
-  at most 4 running at once, and the session at most 16 (the main
-  conversation's and its peers' together; A2A callers' conversations
-  have 16 of their own).
+  at most `max_subagents` (default 8) running at once, and the session
+  at most four times that (the main conversation's and its peers'
+  together; A2A callers' conversations have 16 of their own).
 - A peer that answers but leaves work running in the background keeps
   its task working, as a served dax does (see
   [Serving peers](#serving-peers-dax-serve---a2a)), and the call
@@ -1006,6 +1006,7 @@ names the file and the field.
 | `bash_max_output`, `mcp_max_output` | the most bytes of a `bash` call's result (default 30000), and of a result of a tool that is not dax's own (an MCP server's, a sub-agent's, a peer's; default 100000), the model is sent: a longer one is sent as its first and last halves, with how much was left out between them, so the end of a log, where the error is, arrives. The whole is kept with the session, never in the workspace, named in the result by an output id (`out_…`; the session's record maps it to the blob in a `agentkit.output_kept` entry; a session recorded before v0.0.56 keeps reading its `dax.output_kept` entries), and the model reads it with `read_output`. 2048 to 1048576; a project's file may only lower them |
 | `max_turns` | stop each run after this many turns (`[stopped: max_turns]`, exit 3 under `-p`); default none. A project's file may set it only lower than yours |
 | `max_subagent_depth` | how many levels of created peers may nest below the ones the main agent starts; default 3, and 0 for none, so only the main agent starts one. A call past it is refused. A project's file may set it only lower than yours |
+| `max_subagents` | how many messages to peers sent with `background: true` one conversation may have still running at once (a peer that was created but is idle does not count); default 8, and 1 or more. One past it is refused. The main conversation and its peers together may have four times this, and A2A callers' conversations 16 between them. A project's file may set it only lower than yours |
 | `snapshot_max_bytes` | the most bytes of a run-end snapshot's patch (`-p`'s `--snapshot`) the session keeps; default 8388608 (8 MiB). A patch past it is recorded with its size and no patch, its error `too large`. 1024 to 268435456. Your file only: a repository cannot raise what goes into every session |
 | `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |

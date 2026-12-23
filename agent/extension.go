@@ -699,6 +699,14 @@ func (e *sessionEnv) SubagentDepth() int {
 	return config.DefaultSubagentDepth
 }
 
+// MaxSubagents implements extension.Env.
+func (e *sessionEnv) MaxSubagents() int {
+	if n := e.s.opts.MaxSubagents; n != 0 {
+		return n
+	}
+	return config.DefaultMaxSubagents
+}
+
 // PeerRefused implements extension.Env.
 func (e *sessionEnv) PeerRefused() []string {
 	out := slices.Clone(e.a.peerRefused)

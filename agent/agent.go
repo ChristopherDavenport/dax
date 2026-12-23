@@ -158,6 +158,10 @@ type Options struct {
 	// the ones the main agent starts; nil is the default,
 	// config.DefaultSubagentDepth (3), and 0 is none.
 	MaxSubagentDepth *int
+	// MaxSubagents is how many messages to peers one conversation may
+	// have running in the background; 0 is the default,
+	// config.DefaultMaxSubagents (8).
+	MaxSubagents int
 	// MaxTokens and MaxCost stop a run, stopped with cause guard,
 	// before its next model call once the session's model calls, the
 	// sub-agents' among them, have used this many tokens (input and
@@ -1102,6 +1106,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	}
 	if o.MaxSubagentDepth != nil && *o.MaxSubagentDepth < 0 {
 		return nil, errors.New("a limit on sub-agent depth is zero or more")
+	}
+	if o.MaxSubagents < 0 {
+		return nil, errors.New("a limit on sub-agents is zero or more")
 	}
 	if n := o.WorkspaceName; n != "" && !workspaceName.MatchString(n) {
 		return nil, fmt.Errorf("workspace name %q: want letters, digits, \".\", \"_\" and \"-\", at most 64 bytes", n)
