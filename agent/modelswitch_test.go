@@ -198,7 +198,7 @@ func TestASwitchTheAgentRefusesChangesNothing(t *testing.T) {
 	}
 }
 
-// What asks for reasoning on the session's behalf, a fork among them,
+// What asks for reasoning on the session's behalf, the memory pass say,
 // asks with the reasoning in force: after a switch to an entry with an
 // effort of its own, the entry's, byte for byte the main agent's.
 func TestEnvReasoningFollowsTheLiveEntry(t *testing.T) {

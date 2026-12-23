@@ -27,7 +27,7 @@ func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 	ctx := context.Background()
 	calls := peerCalls("looker", "look up how we wrap errors", map[string]any{"tools": []string{"read", "glob", "grep", "ls", "bash", "memory_search"}})
 	model := &childModels{parent: scripted{calls: append(calls, peerCalls("worker", "wrap the errors", nil)...)}}
-	o := options(t, model, nil)
+	o := options(t, model)
 	memDir := filepath.Join(o.UserDir, "memory")
 	store, err := filestore.Open(memDir)
 	if err != nil {
@@ -38,7 +38,7 @@ func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	sub := agents.Options{Model: "echo"}
-	o.Extensions = []extension.Extension{coding.New(0), agents.New(sub), daxa2a.New(daxa2a.Options{Subagent: sub}), memory.New(memDir)}
+	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: sub}), memory.New(memDir)}
 	s, err := agent.New(ctx, o)
 	if err != nil {
 		t.Fatal(err)

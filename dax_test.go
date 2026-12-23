@@ -67,17 +67,18 @@ func deployExtension() extension.Extension {
 }
 
 func TestTheProgramsExtensionsFollowDaxsLessThoseLeftOut(t *testing.T) {
-	defaults := []extension.Extension{{Name: coding.Name}, {Name: agents.Name}, {Name: memory.Name}}
+	defaults := []extension.Extension{{Name: coding.Name}, {Name: a2a.Name}, {Name: memory.Name}}
 	for _, tc := range []struct {
 		name string
 		opts []Option
 		want string
 	}{
-		{"dax's alone", nil, "dax-coding dax-agents dax-memory"},
-		{"the program's after dax's", []Option{WithExtension(deployExtension())}, "dax-coding dax-agents dax-memory acme-deploy"},
-		{"one of dax's left out", []Option{WithoutExtension(agents.Name), WithExtension(deployExtension())}, "dax-coding dax-memory acme-deploy"},
-		{"leaving out one the settings left out", []Option{WithoutExtension(skills.Name)}, "dax-coding dax-agents dax-memory"},
-		{"even dax-coding", []Option{WithoutExtension(coding.Name)}, "dax-agents dax-memory"},
+		{"dax's alone", nil, "dax-coding dax-a2a dax-memory"},
+		{"the program's after dax's", []Option{WithExtension(deployExtension())}, "dax-coding dax-a2a dax-memory acme-deploy"},
+		{"one of dax's left out", []Option{WithoutExtension(a2a.Name), WithExtension(deployExtension())}, "dax-coding dax-memory acme-deploy"},
+		{"leaving out one the settings left out", []Option{WithoutExtension(skills.Name)}, "dax-coding dax-a2a dax-memory"},
+		{"leaving out an extension dax had", []Option{WithoutExtension(agents.Name)}, "dax-coding dax-a2a dax-memory"},
+		{"even dax-coding", []Option{WithoutExtension(coding.Name)}, "dax-a2a dax-memory"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var p program

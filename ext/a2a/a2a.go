@@ -109,7 +109,7 @@ type Options struct {
 	Remotes []Remote
 	// CardTimeout bounds each card's fetch; zero is DefaultCardTimeout.
 	CardTimeout time.Duration
-	// Subagent is dax-agents' options, which a created peer's model is
+	// Subagent is ext/agents' options, which a created peer's model is
 	// resolved under. peer_create and the guide to it are offered only
 	// when they name a sub-agent default (agents.Options.HasDefault).
 	Subagent agents.Options
@@ -191,7 +191,7 @@ func loopback(host string) bool {
 }
 
 // The guides to peers. They are the main agent's alone: a sub-agent's
-// and a created peer's prompt leave them out (dax-agents'
+// and a created peer's prompt leave them out (ext/agents'
 // ownInstructions). The tools' descriptions say how each works; these
 // say how to divide the work, the main agent's context holding
 // everything it reads to the end of the session. A front shows the user
@@ -347,8 +347,9 @@ const reportFrameBytes = 16<<10 + 4<<10
 // a created peer makes is decided by the session's policy, and a
 // message to a configured peer claims PeerCall, which the rules ask
 // about and a user's rule allows by the peer's name, peer(staging). It
-// declares the removed task and explore tools retired, so that a call of
-// one in an older session is asked of nobody.
+// declares the removed task, explore and fork tools retired, so that a
+// call of one in an older session is asked of nobody, and keeps their
+// renderers and origins, so that the call still draws.
 //
 // When the session starts, each remote's card is fetched, within
 // o.CardTimeout; a remote whose card cannot be fetched, or whose token
@@ -373,22 +374,18 @@ func New(o Options) extension.Extension {
 	ms := withModelMatchers(peerMatchers())
 	maps.Copy(ms, closeMatchers())
 	e.Matchers = extension.FixedMatchers(ms)
-	// The sub-agent tools, task until v0.0.80 and explore until v0.0.69.
-	// Declared here since dax-a2a is in every session, with agents off
-	// too.
-	e.Retired = []string{retiredTask, "explore"}
+	// The sub-agent tools dax had: fork, task until v0.0.80 and explore
+	// until v0.0.69. Declared here since dax-a2a is in every session,
+	// with agents off too.
+	gone := []string{retiredTask, retiredExplore, retiredFork}
+	e.Retired = gone
 	// A user's allow of a peer by name, or of a created peer's model by
 	// id, is how the ask is lifted.
 	e.Lifts = []string{PeerCall, ModelCall}
-	// A fork may list the peers. It may not send or create: a
-	// conversation is one sequence the session keeps, and a fork's
-	// message would enter it unseen by the main conversation, under a
-	// task (held or background) no fork keeps.
-	// task_model is no tool, so it is not named to a fork as refused.
-	e.ForkTools = []string{ListTool, retiredModelCall}
 	// A peer a conversation creates may be given the peer tools: they act
-	// on the loop that calls them (peers_loops.go).
-	e.PeerTools = []string{CreateTool, SendTool, CloseTool}
+	// on the loop that calls them (peers_loops.go). task_model is no tool,
+	// so it is not among those a peer is refused.
+	e.PeerTools = []string{CreateTool, SendTool, CloseTool, ListTool, retiredModelCall}
 	// A configured peer is in the user's own config and a created one is
 	// the session's, so the rules that allow sending to them consent to
 	// their reports waking the agent; a report is read in frameReport's
@@ -402,8 +399,13 @@ func New(o Options) extension.Extension {
 		}
 	}
 	e.Instructions = o.guide()
-	e.Renderers = func(string) toolview.Renderers { return toolrender.Peers(names...) }
-	e.Origins = extension.Harness(append(slices.Clone(names), append(peerTools(), CloseTool)...)...)
+	e.Renderers = func(string) toolview.Renderers {
+		out := toolrender.SubAgents()
+		// A configured peer of one of those names draws as a peer.
+		maps.Copy(out, toolrender.Peers(names...))
+		return out
+	}
+	e.Origins = extension.Harness(slices.Concat(names, peerTools(), []string{CloseTool}, gone)...)
 	e.Kit = func(env extension.Env) ([]agentkit.Option, error) {
 		seen := map[string]bool{}
 		for _, r := range o.Remotes {

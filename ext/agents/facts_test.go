@@ -16,7 +16,7 @@ import (
 )
 
 // callIn makes one call as the main agent or, with kind, as a side
-// unit's, a fork's or a peer's, in a project holding notes.txt and .env,
+// unit's, a peer's, in a project holding notes.txt and .env,
 // under dax's rules with the user's user and the fallback ask; approve
 // answers what is asked, given the project's directory. It returns the
 // directory and every tool output a model saw, the main agent's and the
@@ -39,7 +39,7 @@ func batchInWith(t *testing.T, kind string, setup func(dir string), calls [][2]s
 	model := &sideModels{parent: scripted{calls: calls, batch: true}}
 	if kind != "" {
 		model = &sideModels{
-			parent: scripted{calls: sideCalls(kind, "do it")},
+			parent: scripted{calls: sideCalls("do it")},
 			child:  scripted{calls: calls, batch: true},
 		}
 	}
@@ -75,7 +75,7 @@ func batchInWith(t *testing.T, kind string, setup func(dir string), calls [][2]s
 var where = []struct {
 	name string
 	kind string
-}{{"main agent", ""}, {"fork", agents.ForkTool}, {"created peer", "peer"}}
+}{{"main agent", ""}, {"created peer", "peer"}}
 
 // A call a person approves runs on the facts they were asked about, in
 // a side unit as in the main agent: notes.txt that became a link to

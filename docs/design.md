@@ -160,8 +160,8 @@ Where dax does not keep to this yet, and what each needs:
 | Wire types, the provider client | `openresponses` and its `providers/anthropic`, `providers/gemini` | `internal/provider` picks one from the config; `vertex` routes each request by model family to the anthropic or the gemini adapter over Vertex AI clients |
 | The agent loop, events, steering, follow-ups, retry | `agentturn` | `agent` configures and drives it |
 | Assembling a loop from parts | `agentkit` | `agent.open` is one `agentkit.New` call over the session's options and every extension's |
-| What the model can do | dax's extensions; a program's | `extension` is the type; `ext/coding` (dax-coding), `ext/agents` (dax-agents), `ext/skills` (dax-skills), `ext/memory` (dax-memory), `ext/a2a` (dax-a2a), `ext/language` (dax-language, off unless `language_servers`, or a box's config names them), `ext/boxcheck` (dax-check), `ext/boxservice` (dax-service) and `ext/boxpeer` (dax-peer): claims in every executor session (box, executor command or URL, ssh), whose tools and instructions the session has only when the workspace serves the set at the version dax runs (`Extension.InstructWhenBound`, read when the tools are bound, not guessed from the mode) |
-| A peer, remote or created | `agentturn/tools/a2a` over a2a-go's client; `agentturn/front/a2a` for a created peer, joined in memory | dax-a2a: `peer_create`, `peer_send`, `peers`; the user's `peers`, the card fetched at start, the client's token guard and `ObserveEndpoint`, the relation, the remote's question put to the session's; a created peer's configuration from dax-agents (`agents.Options.PeerConfig`), its conversations recorded as subsessions |
+| What the model can do | dax's extensions; a program's | `extension` is the type; `ext/coding` (dax-coding), `ext/skills` (dax-skills), `ext/memory` (dax-memory), `ext/a2a` (dax-a2a), `ext/language` (dax-language, off unless `language_servers`, or a box's config names them), `ext/boxcheck` (dax-check), `ext/boxservice` (dax-service) and `ext/boxpeer` (dax-peer): claims in every executor session (box, executor command or URL, ssh), whose tools and instructions the session has only when the workspace serves the set at the version dax runs (`Extension.InstructWhenBound`, read when the tools are bound, not guessed from the mode) |
+| A peer, remote or created | `agentturn/tools/a2a` over a2a-go's client; `agentturn/front/a2a` for a created peer, joined in memory | dax-a2a: `peer_create`, `peer_send`, `peers`; the user's `peers`, the card fetched at start, the client's token guard and `ObserveEndpoint`, the relation, the remote's question put to the session's; a created peer's configuration from `ext/agents` (`agents.Options.PeerConfig`), its conversations recorded as subsessions |
 | The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the mount, the A2A token, the card, a session per conversation, the conversations kept on disk under a lock; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
 | Tool contract, MCP client, the facts claim | `agenttool` | `tool`: dax-coding's read, write, edit, glob, grep, ls, bash, each making the facts claim (`agenttool.Factual`), and `Files`, the tools' view of a workspace; `facts/factspolicy`: the policy's subjects and the rewrite hook from those claims |
 | Where the tools act | `agentworkspace`: the `Workspace` interface, `Starter`, and `Local`, this machine's directory | the session's workspace (`Options.Workspace`, or a `Local` over `Dir`); MCP stdio servers started in it through `Start` |
@@ -171,7 +171,7 @@ Where dax does not keep to this yet, and what each needs:
 | AGENTS.md | `agentsmd` | the session: the chain's extent, reading it through the workspace, screening and budget |
 | Skills, memory | `agentskill`, `agentmemory` | dax-skills and dax-memory: directories, trust, scopes |
 | Settings | dax | `internal/config` |
-| Presentation | dax (REPL); agentconsole (the terminal client) | `front.go`, `internal/render`; `toolrender` draws dax-coding's and dax-agents' calls in the terminal client |
+| Presentation | dax (REPL); agentconsole (the terminal client) | `front.go`, `internal/render`; `toolrender` draws dax-coding's and dax-a2a's calls, and the removed sub-agent tools', in the terminal client |
 | The command line | dax | `dax.Main`; `cmd/dax` calls it with no options |
 
 ## Rules that hold
@@ -205,7 +205,7 @@ Where dax does not keep to this yet, and what each needs:
    happened to match its first word.
 9. **Background work reports to the session that started it, framed as
    data.** What the model starts and goes on without (a `background`
-   process, a `fork` or a `peer_send` with `background: true`) hands its
+   process, or a `peer_send` with `background: true`) hands its
    result back as the agent's own input. Run as a task (agenttool RFC
    0002), its end is its call's late result and starts a run when the
    session is idle; handed over through `Env.Deliver`, it starts none
@@ -242,7 +242,7 @@ run; it never reached its tool; it was denied.
 
 The session's part of the system prompt is a role line, each extension's
 instructions in order (dax-coding's nudge toward glob, grep and ls over
-shell commands; dax-agents' guide to `fork` and dax-a2a's to peers), the user's
+shell commands; dax-a2a's guide to peers), the user's
 `instructions_file`, and the working directory. `agentkit` renders and
 joins the rest in a fixed order: the skill catalogue, the memory block,
 then the AGENTS.md chain (`~/.dax/AGENTS.md`, then every `AGENTS.md`
@@ -280,29 +280,19 @@ says without `-v` (`agentsMDNotice` in `front.go`): the model was not
 given instructions the person may count on, and the nearest file, the
 most specific, is the one to go.
 
-A fork is no agent of its own (`ext/agents/fork.go`, `agentkit.WithForkAgent`):
-it runs the session's assembled configuration as it stands at the call,
-its session beginning from its parent's before the response that made
-the call, so its first request is its parent's and one message more and
-the provider's cache serves it the prefix. dax-agents changes only what
-no request begins with: the model in force, a child's policy
-(`Env.ChildPolicy`), result hooks and turn limit. It is sent its
-parent's tools and refused, in its `BeforeToolCall`, those an extension
-owns and does not give a fork (`Extension.ForkTools`,
-`Env.ForkRefused`): a tool an extension adds through its kit options
-acts on the session, and one that changes what outlives a child is the
-main conversation's. What it is told of itself is in its first message,
-not its instructions, which are the main agent's and stay true of it.
-Every dax-agents call counts a level on its context, so
-`max_subagent_depth` bounds forks and created peers alike
-(`Env.SubagentDepth`).
-
-Side work that is not a fork is a created peer's (dax-a2a, below).
-Until v0.0.80 dax-agents also offered `task`, a child agent run for one
-message. A created peer does the same work and can be sent to again, so
-it was removed. It can come back if sessions show peers mostly created
-for one message and costing noticeably more turns or tokens than a task
-did. A record that holds its calls still resumes and draws.
+Side work is a created peer's (dax-a2a, below). dax had sub-agent tools
+of its own, in the extension dax-agents: `explore` until v0.0.69, `task`
+until v0.0.80, which ran a child agent for one message, and `fork`,
+which continued the main agent on a branch of its conversation. A
+created peer with a complete brief does their work and can be sent to
+again, so they were removed; `task` can come back if sessions show peers
+mostly created for one message and costing noticeably more turns or
+tokens than a task did, and `fork` if work turns up that a brief cannot
+carry. A record that holds their calls still resumes and draws: dax-a2a,
+which is in every session, declares them retired and keeps their
+renderers and origins. `ext/agents` is what is left, a library of what a
+created peer is built from. `max_subagent_depth` bounds how deep peers
+create peers (`Env.SubagentDepth`).
 
 A `peer_create` may name a working directory, `workdir`, for its peer: focus
 and not isolation. It is carried on the context of the peer's run
@@ -345,14 +335,15 @@ which finds an extension's, the kit's own and a deferred MCP server's
 that is not loaded. The list is the peer's configuration, recorded in
 its conversations' sessions; it grants nothing, since every call a
 child makes is decided by `Env.ChildPolicy`. A peer hands on no more
-than it has (`agents.Holding`), and refused are `fork` and what acts on
-the main conversation (`Env.PeerRefused`). A child's verdict that asks
+than it has (`agents.Holding`), and refused is what acts on the main
+conversation, a name an extension owns and does not give a peer
+(`Extension.PeerTools`, `Env.PeerRefused`). A child's verdict that asks
 for want of a rule is decided again under the session's grant scope
 (`sessionGrantFor`), so a child inherits the grants the main
 conversation holds, the person's and a skill's.
 
-The main agent's prompt carries two guides. dax-agents' is about
-`fork`. dax-a2a's is about peers, and follows what the session has: the
+The main agent's prompt carries dax-a2a's guide to peers, which follows
+what the session has: the
 whole of it when a peer can be created, the lines on carrying on a
 conversation when the peers are configured ones alone, and none with
 neither. It says that the main agent's context lasts the session, so
@@ -362,9 +353,8 @@ first with only the tools that look (`Env.ReadOnlyTools`, which
 or code it must see to decide stays with it. It checks a report before
 building on it and passes the findings on in its reply, since a front
 shows only the start of a report. The tools' descriptions say how each
-works; the guides say how to divide the work. A created peer is told
-the main prompt without either guide (`Env.SystemPrompt` leaving
-dax-agents and dax-a2a out). The memory block and the AGENTS.md chain
+works; the guide says how to divide the work. A created peer is told
+the main prompt without it (`Env.SystemPrompt` leaving dax-a2a out). The memory block and the AGENTS.md chain
 follow as the kit's own parts (`Kit.ChildConfig`): rendered again for
 each of the child's requests and recorded in its session with their
 source and trust, so a memory entry a model wrote is recorded as
@@ -635,15 +625,15 @@ answered with `Resume`, and every question asked while a call runs is
 an `agentturn.Question` event, answered with `Reply`, what the user said
 with it in the answer's `Note`. A front that answers questions says so
 (`Session.Answering`); with none answering, a tool's question is
-cancelled and a fork's call the policy asks about stays deferred: the
-fork ends input-required and its `fork` call fails naming the call
-(tools/agent's `WithAskParent`, agentturn RFC 0001 Composition; a
-created peer's call is escalated over A2A, below),
-never handed to the main agent to make under the conversation's
-grants. A call of a removed tool is asked of nobody and answered as an
-unknown tool's. An extension declares the names
-(`extension.Extension.Retired`; dax-a2a's are `task` and `explore`), and
-a name the session has a tool for today is not one. A held call of one is
+cancelled and a sub-agent's call the policy asks about stays deferred:
+its run ends input-required and the call that started it fails naming
+the call (agentturn RFC 0001 Composition; a created peer's call is
+escalated over A2A, below), never handed to the main agent to make under
+the conversation's grants. A call of a removed tool is asked of nobody
+and answered as an unknown tool's. An extension declares the names
+(`extension.Extension.Retired`; dax-a2a's are `task`, `explore` and
+`fork`), and a name the session has a tool for today is not one. A held
+call of one is
 left out by `HeldPermissions` and answered by `Resume`; a live one is
 blocked by a hook of the policy engine (`Session.retiredRefusal`), so no
 sibling is held for it. Any other tool the session lacks is asked about.
@@ -868,7 +858,6 @@ own are built from the same fields a program's are:
 | Extension | Package | Offers |
 |---|---|---|
 | dax-coding | `ext/coding` | read, write, edit, glob, grep, ls, bash; their rules, matchers, aliases, the bash stamp, the prompt's nudge, renderers |
-| dax-agents | `ext/agents` | fork, the main agent continued on a branch, and its guide; what a created peer is built from |
 | dax-skills | `ext/skills` | the skill tool and catalogue; grants under `--trust-skills` |
 | dax-memory | `ext/memory` | the memory tools and block; the background pass after a run |
 | dax-a2a | `ext/a2a` | `peer_create`, `peer_send`, `peers` over the user's configured peers and created ones; rules that allow the three and ask about `peer` and `peer_model`; the guide to peers; the old per-peer renderers |
@@ -900,7 +889,7 @@ recorded as a custom entry (`dax.peer.conversation`, with the URL it
 was assigned at, so a context is never sent to another agent), from
 which a resumed session continues it.
 
-A created peer is a configuration dax-agents builds
+A created peer is a configuration `ext/agents` builds
 (`agents.Options.PeerConfig`: the model, the tool grant, and the main
 agent's instructions or else the sub-agent preamble and prompt),
 served by its own front/a2a `Executor` and reached through
@@ -944,10 +933,10 @@ left out, and a recorded peer is listed and not sent to. `peer_create`
 and its guide go by the options the extensions were made with
 (`agents.Options.HasDefault`), and running a recorded peer by the
 session's sub-agent default, which a resume's record may name alone. A peer keeps
-the model and reasoning effort it was created with. Two things reach it
-differently from a fork: what the person says with an answer arrives as
-its caller's words, and a question about its call carries no policy
-subject (front/a2a's escalation has neither).
+the model and reasoning effort it was created with. What the person says
+with an answer reaches it as its caller's words, and a question about
+its call carries no policy subject (front/a2a's escalation has
+neither).
 
 The main conversation has the three tools, and so have each
 conversation of a created peer that was given them and each A2A caller's
@@ -958,9 +947,7 @@ conversations are recorded in its own session. What a peer's
 conversation may hand on is the loop's, not the call's: the tools the
 peer was given and the level its runs are at, noted by each of its runs
 and put on every call that builds a peer of it (`agents.Holding`). A
-fork is refused `peer_create` and `peer_send`, since a
-conversation is one sequence the session keeps; a fork is given `peers`
-alone (`ForkTools`). A held or background message is mirrored by a task
+held or background message is mirrored by a task
 of the calling conversation's. A caller's loops are held to bounds of
 their own (16 created peers a conversation, 16 background messages over
 all of them, 64 sets kept in memory). Two messages to one conversation in
@@ -1027,7 +1014,7 @@ every agent that has it, possibly at once, so a tool that keeps state
 guards it, as agenttool's contract asks.
 
 An extension's `Tools` are execution; the tools its `Kit` adds
-(memory, fork, the peer tools, skill) are control and run where the
+(memory, the peer tools, skill) are control and run where the
 session does. The session runs the execution through an executor
 (`agent/executor.go`, over workspace-mcp's `connect`): today `connect.InProcess`, every extension's `Tools`
 built once over the `ToolEnv`, and later one served from a sandbox.
@@ -1296,7 +1283,7 @@ would end; a delivery is the agent's work coming home. Nothing waits
 or retries, so a delivery has no goroutine. Work that should wake the
 session runs as a task (agenttool's `RunAsTask`), whose end starts the
 run that takes it. The deliveries are bounded by what makes them
-(eight processes, four background forks).
+(eight processes, the background messages to peers).
 
 The session frames every delivery with the frame type an event
 uses (`frame` in `agent/mcpevents.go`), with markers of its own: the
@@ -1316,12 +1303,12 @@ composed text (`agentsession.WordsOf`). dax ships two:
   that run where the session does can deliver: with an executor
   elsewhere (`--executor`, `dax execute`) `ToolEnv.Deliver` is nil and
   the tool is as it was, polled with `output`.
-- a `fork`, or a `peer_send`, called with `background: true`: the call
+- a `peer_send` called with `background: true`: the call
   runs as a task of the main agent's (agenttool's `RunAsTaskFunc`,
-  `ext/agents/background.go`, `ext/a2a/peers_background.go`), and its
+  `ext/a2a/peers_background.go`), and its
   end is the call's late result, trigger `callee`
-  (`agentturn.CalleeTrigger`, ref the call). At most four forks run at
-  once, and four messages for each conversation that sends them, sixteen
+  (`agentturn.CalleeTrigger`, ref the call). At most four messages run at
+  once for each conversation that sends them, sixteen
   in the session; `tasks`, `task_output`
   and `task_cancel` list, read and stop them. A user's abort of the
   run cancels them and the session's close ends them before the record
@@ -1348,13 +1335,13 @@ every front's input passes there) and the set of open tasks, each one's
 tool and id in whatever order, differs from what the last note told, the
 session appends one hidden item (`agentturn.Hidden`) to that input
 (`agent/background.go`): `[Background, still running]` and a line for
-each task, oldest first and those with no known start last: the tool, the
-task id (what `task_cancel`
-takes, quoted unless it is plain and cut at 256 bytes, `internal/foreign`), words of the call (quoted, one line,
+each task, oldest first and those with no known start last: the tool,
+the task id (what `task_cancel` takes, quoted unless it is plain and cut
+at 256 bytes, `internal/foreign`), words of the call (quoted, one line,
 cut to 80 runes) and the clock time it started. The words are the
 extension's (`Extension.TaskWords`, from the call's arguments alone:
-`background`'s command, a fork's input, `peer_send`'s
-`<peer>/<conversation>`), or else the arguments as compact JSON.
+`background`'s command, `peer_send`'s `<peer>/<conversation>`), or else
+the arguments as compact JSON.
 
 The session keeps each call's tool, arguments and time as its after-tool
 hook sees the task handed back, until the task ends; an A2A caller's

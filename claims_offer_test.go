@@ -20,7 +20,7 @@ func names(exts []extension.Extension) []string {
 // serves is read when the session binds its tools. A plain local session has
 // none of them, and its list is what it was before: language only when turned on.
 func TestTheClaimExtensionsFollowTheExecutorNotTheMode(t *testing.T) {
-	local := []string{"dax-coding", "dax-agents", "dax-skills", "dax-memory", "dax-a2a", "dax-plan", "dax-toolsearch", "dax-tasks", "dax-box"}
+	local := []string{"dax-coding", "dax-skills", "dax-memory", "dax-a2a", "dax-plan", "dax-toolsearch", "dax-tasks", "dax-box"}
 	for _, tc := range []struct {
 		name string
 		c    choice

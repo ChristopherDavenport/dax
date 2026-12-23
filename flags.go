@@ -217,7 +217,7 @@ func (s *sessionFlags) defs() []flagDef {
 			}),
 		flagOf(&s.languageServersMax, "language-servers-max", 0, "the most language servers that run at once (0 is the library's default, 4); overrides language_servers_max").
 			to(func(f *config.Flags) { f.LanguageServersMax = &s.languageServersMax }),
-		flagOf(&s.agents, "agents", true, "offer peer_create, for agents the main agent creates, and fork (default on)").
+		flagOf(&s.agents, "agents", true, "offer peer_create, for agents the main agent creates (default on)").
 			to(func(f *config.Flags) { f.Agents = &s.agents }),
 		flagOf(&s.compactServer, "compact-server", false, "with --compact, use the server's compaction endpoint instead of a local summary"),
 		flagOf(&s.agentsMD, "agents-md", true, "put ~/.dax/AGENTS.md, the agents_md_global files and the AGENTS.md files from the repository's root down to this directory in the instructions"),

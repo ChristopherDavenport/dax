@@ -534,12 +534,12 @@ func TestBackgroundText(t *testing.T) {
 	long := "find " + strings.Repeat("x", 200)
 	got := backgroundText([]openTask{
 		{tool: "background", id: "t1", words: "go test ./...\n  -run X", started: at},
-		{tool: "fork", id: "t2", words: long},
+		{tool: "job", id: "t2", words: long},
 		{tool: "a b\nc", id: "t 3", words: "", started: at.UTC()},
 	})
 	want := noteHead + "\n" +
 		`- background t1 "go test ./... -run X" since 14:03:09` + "\n" +
-		fmt.Sprintf("- fork t2 %q", long[:movingWhat-1]+"…") + "\n" +
+		fmt.Sprintf("- job t2 %q", long[:movingWhat-1]+"…") + "\n" +
 		`- "a b\nc" "t 3" "" since 14:03:09`
 	if got != want {
 		t.Errorf("note = %q, want %q", got, want)

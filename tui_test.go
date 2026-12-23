@@ -31,7 +31,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ChristopherDavenport/dax/agent"
-	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/extension"
@@ -184,7 +183,7 @@ func startRig(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.Opti
 	o := agent.Options{
 		Model: "scripted", Streamer: m, Dir: dir, Root: filepath.Join(base, "sessions"),
 		UserDir:    filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools(), memory.New(filepath.Join(base, "user", "memory"))},
+		Extensions: []extension.Extension{coding.New(0), peerTools(), memory.New(filepath.Join(base, "user", "memory"))},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -403,7 +402,7 @@ func TestTheTUIShowsTheStartLinesOnlyWhenVerbose(t *testing.T) {
 		r := startRig(t, &steps{}, policy.Rules{}, nil, func(f *tuiFront) { f.info.Verbose = verbose }, true)
 		r.quit()
 		pre := r.pre.String()
-		for _, want := range []string{"dax · test scripted · ", "session ", "policy: ", "rule(s) from extension:dax-coding", "tools: read, write, edit, glob, grep, ls, bash", "fork ["} {
+		for _, want := range []string{"dax · test scripted · ", "session ", "policy: ", "rule(s) from extension:dax-coding", "tools: read, write, edit, glob, grep, ls, bash", "memory_save [WithMemory]"} {
 			if verbose != strings.Contains(pre, want) {
 				t.Errorf("verbose=%v: start lines have %q: %v\n%s", verbose, want, !verbose, pre)
 			}
@@ -594,13 +593,12 @@ func TestAPeersHeldCallsAreAskedOnTheScreen(t *testing.T) {
 	r.type_("go\r")
 	r.waitAsked("Question (1/1): bash")
 	r.waitOutput("the worker sub-agent asks")
-	// The call is shown with its arguments. A difference from a fork's
-	// question, and from a task's: the decision's subject, shown beside
-	// the question as "about:", does not come with a call a peer
+	// The call is shown with its arguments. The decision's subject, shown
+	// beside a question as "about:", does not come with a call a peer
 	// escalates.
 	r.waitOutput(`bash {"command":"touch CHILD"}`)
 	if strings.Contains(r.out.String(), "about: touch CHILD") {
-		t.Error("a peer's question now carries its subject: expect it, as a fork's does")
+		t.Error("a peer's question now carries its subject: expect it")
 	}
 	r.type_("n")
 	r.waitOutput("Reason for refusing")

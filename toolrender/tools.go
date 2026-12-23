@@ -621,7 +621,7 @@ func finished(ls []string, note []toolview.Line, label string, ok, expanded bool
 	return out
 }
 
-// ---- fork, and the task and explore calls of older records
+// ---- the fork, task and explore calls of older records
 
 // agentRenderer shows a sub-agent's call as the first line of its
 // brief. Its report is the call's answer (toolview.Answerer): the
@@ -647,7 +647,7 @@ func (r agentRenderer) Answer(c view.Call) (string, bool) {
 }
 
 // backgroundArg is the argument that starts a sub-agent in the
-// background (ext/agents' dispatch).
+// background.
 const backgroundArg = "background"
 
 // backgroundID is the task id a background start's output names, as

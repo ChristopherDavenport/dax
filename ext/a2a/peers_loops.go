@@ -172,7 +172,7 @@ func (h *hub) of(ctx context.Context) (c *peerSet, done func(), err error) {
 		// them as the caller's.
 		key = callerKey(who)
 		// The loop's session is the conversation's, the recorder's own,
-		// whichever of its runs calls first: a fork's or a sub-agent's
+		// whichever of its runs calls first: a sub-agent's
 		// session is not where the conversation's peers are recorded. The
 		// recorder is read before setsMu is taken.
 		if rec := agentkit.RecorderFromContext(ctx); rec != nil {

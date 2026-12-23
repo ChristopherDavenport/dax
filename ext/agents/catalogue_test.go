@@ -123,11 +123,9 @@ func TestAPeerNamesACatalogueEntry(t *testing.T) {
 	}
 }
 
-// fork is offered with or without a sub-agent default, and its guide
-// speaks of preferring a peer only with one; peer_create is offered with
-// one, its model argument listing the entries sorted by name, the default
-// marked.
-func TestForkIsOfferedWithOrWithoutASubagentDefault(t *testing.T) {
+// peer_create is offered with a sub-agent default and not without, its
+// model argument listing the entries sorted by name, the default marked.
+func TestPeerCreateIsOfferedWithASubagentDefault(t *testing.T) {
 	const listed = "The model the peer runs, by the name of one of these entries: big (q): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"
 	for _, tc := range []struct {
 		name   string
@@ -141,8 +139,8 @@ func TestForkIsOfferedWithOrWithoutASubagentDefault(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model := &picking{}
-			o := options(t, model, nil)
-			o.Extensions = append(o.Extensions, agents.New(tc.sub), daxa2a.New(daxa2a.Options{Subagent: tc.sub}))
+			o := options(t, model)
+			o.Extensions = append(o.Extensions, daxa2a.New(daxa2a.Options{Subagent: tc.sub}))
 			s, err := agent.New(context.Background(), o)
 			if err != nil {
 				t.Fatal(err)
@@ -152,12 +150,8 @@ func TestForkIsOfferedWithOrWithoutASubagentDefault(t *testing.T) {
 				t.Fatal(err)
 			}
 			names := fnNames(model.lastTools())
-			if slices.Contains(names, daxa2a.CreateTool) != tc.create || !slices.Contains(names, agents.ForkTool) || slices.Contains(names, "task") {
-				t.Errorf("tools %q: want peer_create %v, fork and no task", names, tc.create)
-			}
-			instr := s.Agent().Config().Instructions
-			if !strings.Contains(instr, "fork: work that depends") || strings.Contains(instr, "prefer a peer") != tc.create {
-				t.Errorf("the guide to fork, want the peer clause %v:\n%s", tc.create, instr)
+			if slices.Contains(names, daxa2a.CreateTool) != tc.create || slices.Contains(names, "fork") || slices.Contains(names, "task") {
+				t.Errorf("tools %q: want peer_create %v, and no fork or task", names, tc.create)
 			}
 			if tc.listed != "" {
 				if got := modelArgDesc(t, model.lastTools(), daxa2a.CreateTool); got != tc.listed {

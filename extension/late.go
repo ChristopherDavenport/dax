@@ -30,7 +30,7 @@ const (
 type LateDetails struct {
 	// Kind is LateSubAgent or LatePeerMessage.
 	Kind string `json:"kind"`
-	// Name is the sub-agent's tool name ("fork"), or for a peer message
+	// Name is the sub-agent's tool name, or for a peer message
 	// the peer's.
 	Name string `json:"name,omitempty"`
 	// Peer and Conversation name the peer and its conversation of a
@@ -41,7 +41,7 @@ type LateDetails struct {
 	Outcome    string `json:"outcome"`
 	DurationMS int64  `json:"duration_ms"`
 	// ForegroundHint says how to have a call that needed approval asked
-	// ("run the fork in the foreground"); set with LateNeedsApproval.
+	// ("send the message without background"); set with LateNeedsApproval.
 	ForegroundHint string `json:"foreground_hint,omitempty"`
 	// Note is a sentence of the job's own for the model, such as that a
 	// peer kept nothing of the message.

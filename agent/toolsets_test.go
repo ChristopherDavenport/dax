@@ -23,7 +23,7 @@ func TestSetIDNamesTheSetAnExtensionNamesOrItsOwn(t *testing.T) {
 		wantID, wantVersion string
 	}{
 		{extension.Extension{Name: "dax-coding", Set: extension.ToolSet{ID: toolset.StandardID, Version: toolset.StandardVersion}}, toolset.StandardID, toolset.StandardVersion},
-		{extension.Extension{Name: "dax-agents"}, "dax/dax-agents", "1"},
+		{extension.Extension{Name: "dax-a2a"}, "dax/dax-a2a", "1"},
 		{extension.Extension{Name: "dax-box", Set: extension.ToolSet{ID: "workspace-mcp/fetch", Version: "1"}}, "workspace-mcp/fetch", "1"},
 	} {
 		if got := setID(tc.ext); got != tc.wantID {
@@ -48,7 +48,7 @@ func TestToolSetsBuildTheirToolsOverTheLibrarysEnv(t *testing.T) {
 	}
 	exts := []extension.Extension{
 		{Name: "dax-coding", Set: extension.ToolSet{ID: toolset.StandardID, Version: toolset.StandardVersion}, Tools: record, ReadOnly: []string{"read"}},
-		{Name: "dax-agents"},
+		{Name: "dax-a2a"},
 		{Name: "program", Tools: record},
 	}
 	builders, err := toolSets(func(int64) ([]extension.Extension, error) { return exts, nil }, sessionTools{files: files})

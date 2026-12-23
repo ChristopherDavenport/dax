@@ -30,7 +30,7 @@ import (
 // The set in motion is the main agent's open tasks (agentturn's
 // Agent.Tasks) and nothing else: whatever runs on after its call is a
 // task the agent holds, wherever the tool ran and whoever offers it. A
-// created peer's own tasks are the peer's agent's, and a fork takes none.
+// created peer's own tasks are the peer's agent's.
 // What the note says of a task is what the session saw of the call that
 // handed it back (taskCall).
 //
@@ -79,7 +79,7 @@ func (s *Session) keepTaskCall(ctx context.Context, info agentturn.ToolResultInf
 	return nil, nil
 }
 
-// keepTask keeps c for the call callID, under noteMu.
+// keepTask keeps c for the call callID; the caller holds noteMu.
 func (s *Session) keepTask(callID string, c taskCall) {
 	if s.taskCalls == nil {
 		s.taskCalls = map[string]taskCall{}

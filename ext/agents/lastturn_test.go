@@ -83,37 +83,35 @@ func (m *busy) told() (first, requests int) {
 // A side unit that reaches its last turn is told so and answers with
 // what it has; one that calls a tool all the same stops with max_turns.
 func TestASideUnitOutOfTurnsIsToldToAnswer(t *testing.T) {
-	for _, kind := range sideKinds {
-		for _, tc := range []struct {
-			name  string
-			turns int
-			heed  bool
-			want  string
-		}{
-			{name: "answers on its last turn", turns: 100, heed: true, want: "found: nothing yet"},
-			{name: "calls a tool anyway and stops", turns: 100, want: "stopped (max_turns) without a final answer"},
-		} {
-			t.Run(kind+"/"+tc.name, func(t *testing.T) {
-				model := &busy{parent: scripted{calls: sideCalls(kind, "look around")}, heed: tc.heed}
-				o := withPeers(t, model, &agents.Options{})
-				o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
-				s, err := agent.New(context.Background(), o)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer s.Close()
-				if _, err := prompt(context.Background(), s, "go", nil); err != nil {
-					t.Fatal(err)
-				}
-				first, requests := model.told()
-				if first != tc.turns || requests != tc.turns {
-					t.Errorf("the note first came with request %d of %d; want request %d, the last", first, requests, tc.turns)
-				}
-				out := outputs(s)
-				if len(out) == 0 || !strings.Contains(out[len(out)-1], tc.want) {
-					t.Errorf("the main agent read %q; want %q", out, tc.want)
-				}
-			})
-		}
+	for _, tc := range []struct {
+		name  string
+		turns int
+		heed  bool
+		want  string
+	}{
+		{name: "answers on its last turn", turns: 100, heed: true, want: "found: nothing yet"},
+		{name: "calls a tool anyway and stops", turns: 100, want: "stopped (max_turns) without a final answer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := &busy{parent: scripted{calls: sideCalls("look around")}, heed: tc.heed}
+			o := withPeers(t, model, &agents.Options{})
+			o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
+			s, err := agent.New(context.Background(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if _, err := prompt(context.Background(), s, "go", nil); err != nil {
+				t.Fatal(err)
+			}
+			first, requests := model.told()
+			if first != tc.turns || requests != tc.turns {
+				t.Errorf("the note first came with request %d of %d; want request %d, the last", first, requests, tc.turns)
+			}
+			out := outputs(s)
+			if len(out) == 0 || !strings.Contains(out[len(out)-1], tc.want) {
+				t.Errorf("the main agent read %q; want %q", out, tc.want)
+			}
+		})
 	}
 }

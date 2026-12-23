@@ -26,7 +26,6 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/ChristopherDavenport/openresponses/echo"
 
-	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/ext/skills"
@@ -143,14 +142,13 @@ func confirmPolicy(t *testing.T) *policy.Settings {
 	return &policy.Settings{Builtin: true, Fallback: "ask"}
 }
 
-// withAgents adds dax-agents to o and lets it create peers, as --agents
-// does, on the sub-agent model sub (empty: the main model's name, which
+// withAgents lets o create peers, as --agents does, on the sub-agent
+// model sub (empty: the main model's name, which
 // the sub-agent default must name now: with none there are no peers).
 func withAgents(o Options, sub string) Options {
 	if sub == "" && o.SubagentModel == "" {
 		sub = o.Model
 	}
-	o.Extensions = append(slices.Clone(o.Extensions), agents.New(agents.Options{Model: sub}))
 	return withPeerTools(o, sub)
 }
 

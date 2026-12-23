@@ -22,7 +22,6 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
-	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
@@ -177,7 +176,7 @@ func TestTheREPLAnswersAQuestionWithANote(t *testing.T) {
 	o := agent.Options{
 		Model: "scripted", Streamer: m, Dir: filepath.Join(base, "project"), Root: filepath.Join(base, "sessions"),
 		UserDir:    filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools()},
+		Extensions: []extension.Extension{coding.New(0), peerTools()},
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {
@@ -267,7 +266,7 @@ func TestTheREPLShowsWhatAQuestionIsAbout(t *testing.T) {
 	}
 }
 
-// printSession is a recorded session with dax-coding and dax-agents
+// printSession is a recorded session with dax-coding and created peers
 // under the shipped policy, on m, for -p's tests.
 func printSession(t *testing.T, ctx context.Context, m *steps) (*agent.Session, string) {
 	t.Helper()
@@ -275,7 +274,7 @@ func printSession(t *testing.T, ctx context.Context, m *steps) (*agent.Session, 
 	o := agent.Options{
 		Model: "scripted", Streamer: m, Dir: filepath.Join(base, "project"), Root: filepath.Join(base, "sessions"),
 		UserDir:    filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools()},
+		Extensions: []extension.Extension{coding.New(0), peerTools()},
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {

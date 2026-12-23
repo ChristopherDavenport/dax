@@ -67,11 +67,8 @@ type assembly struct {
 	// personOnly are the extensions' PersonOnly tools, which an A2A
 	// caller is refused (Session.personOnlyRefusal).
 	personOnly map[string]bool
-	// forkRefused are the names the extensions own and do not give a
-	// fork (extension.Extension.ForkTools), sorted.
-	forkRefused []string
-	// peerRefused are the names the extensions own and give neither a
-	// fork nor a created peer (ForkTools, PeerTools), sorted.
+	// peerRefused are the names the extensions own and do not give a
+	// created peer (extension.Extension.PeerTools), sorted.
 	peerRefused []string
 	// frames are the extensions' FrameEvent, by the name of each of
 	// their tools, and consenting the sources of the rules of the
@@ -341,22 +338,14 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		// A name the extension owns is a tool its kit options add, which
 		// exists once the kit is built, after the policy's matchers: its
 		// subjects are looked up at each decision.
-		for _, n := range e.ForkTools {
-			if !slices.Contains(e.Owns, n) {
-				return nil, fmt.Errorf("extension %s: gives a fork %q, which is not a tool it owns", e.Name, n)
-			}
-		}
 		for _, n := range e.PeerTools {
 			if !slices.Contains(e.Owns, n) {
 				return nil, fmt.Errorf("extension %s: gives a created peer %q, which is not a tool it owns", e.Name, n)
 			}
 		}
 		for _, n := range e.Owns {
-			if !slices.Contains(e.ForkTools, n) {
-				a.forkRefused = append(a.forkRefused, n)
-				if !slices.Contains(e.PeerTools, n) {
-					a.peerRefused = append(a.peerRefused, n)
-				}
+			if !slices.Contains(e.PeerTools, n) {
+				a.peerRefused = append(a.peerRefused, n)
 			}
 		}
 		for _, n := range e.Owns {
@@ -700,13 +689,6 @@ func (e *sessionEnv) SubagentDepth() int {
 	return config.DefaultSubagentDepth
 }
 
-// ForkRefused implements extension.Env.
-func (e *sessionEnv) ForkRefused() []string {
-	out := slices.Clone(e.a.forkRefused)
-	slices.Sort(out)
-	return out
-}
-
 // PeerRefused implements extension.Env.
 func (e *sessionEnv) PeerRefused() []string {
 	out := slices.Clone(e.a.peerRefused)
@@ -761,24 +743,6 @@ func (s *Session) systemPrompt(except ...string) string {
 func logText(format string, args ...any) string {
 	return view.Clean(fmt.Sprintf(format, args...))
 }
-
-// kitEnv is the Env an extension's Kit is given: the session's, with
-// WrapOwned bound to the extension's names.
-type kitEnv struct {
-	*sessionEnv
-	own []string
-}
-
-// WrapOwned implements extension.Env for the extension's Kit.
-func (k kitEnv) WrapOwned(fn func(agenttool.Tool) agenttool.Tool) {
-	for _, n := range k.own {
-		k.s.wraps[n] = fn
-	}
-}
-
-// WrapOwned implements extension.Env: outside an extension's Kit there
-// is no extension whose tools it would wrap.
-func (e *sessionEnv) WrapOwned(func(agenttool.Tool) agenttool.Tool) {}
 
 // OnClose implements extension.Env.
 func (e *sessionEnv) OnClose(fn func()) {

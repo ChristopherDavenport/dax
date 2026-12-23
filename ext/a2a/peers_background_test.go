@@ -276,3 +276,55 @@ func TestAStaleRuleOfTheTaskToolIsLogged(t *testing.T) {
 		})
 	}
 }
+
+// A rule naming the fork tool, which was removed, is told of as one
+// naming task is, and stops no session. Only a bare name can be such a
+// rule: the tool had no matcher, so a rule with a specifier failed the
+// session's start then as now.
+func TestAStaleRuleOfTheForkToolIsLogged(t *testing.T) {
+	const said = "names the fork tool, which has been removed, so it matches nothing: "
+	for _, tc := range []struct {
+		name   string
+		policy *policy.Settings
+		want   []string
+	}{
+		{name: "allow", policy: &policy.Settings{Builtin: true, Fallback: "ask", UserPath: "/home/u/.dax/config.json",
+			User: policy.Rules{Allow: []string{"fork"}}}, want: []string{
+			`[allow rule "fork" (user, /home/u/.dax/config.json) ` + said + `nothing is needed in its place, since the peer tools are allowed]`,
+		}},
+		{name: "ask", policy: &policy.Settings{Builtin: true, Fallback: "ask", UserPath: "/home/u/.dax/config.json",
+			User: policy.Rules{Ask: []string{"fork"}}}, want: []string{
+			`[ask rule "fork" (user, /home/u/.dax/config.json) ` + said + `write peer_create instead]`,
+		}},
+		{name: "deny, the project's", policy: &policy.Settings{Builtin: true, Fallback: "ask", ProjectPath: "/work/.dax/config.json",
+			Project: policy.Rules{Deny: []string{"fork"}}}, want: []string{
+			`[deny rule "fork" (project, /work/.dax/config.json) ` + said + `write peer_create instead]`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var stale []string
+			s, err := agent.New(t.Context(), agent.Options{
+				Model: "scripted", Streamer: &peerScript{}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
+				Policy:     tc.policy,
+				Extensions: []extension.Extension{a2a.New(a2a.Options{Subagent: scriptedSub})},
+				Log: func(format string, args ...any) {
+					mu.Lock()
+					defer mu.Unlock()
+					if l := fmt.Sprintf(format, args...); strings.Contains(l, "matches nothing") {
+						stale = append(stale, l)
+					}
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.Join(stale, "\n") != strings.Join(tc.want, "\n") {
+				t.Errorf("logged %q, want %q", stale, tc.want)
+			}
+		})
+	}
+}

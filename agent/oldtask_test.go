@@ -23,35 +23,39 @@ import (
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// wasTask is the task tool as far as a record shows it, for making a
-// session that holds its calls: the tool was removed in v0.0.80. A call
-// with background true writes the started record of a task that nothing
-// ends, as one whose dax stopped while it ran; one with input "ask" is
-// asked about, so it can be left pending.
-func wasTask() extension.Extension {
+// wasTool is a removed sub-agent tool, task or fork, as far as a record
+// shows it, for making a session that holds its calls. A call with
+// background true writes the started record of a task that nothing ends,
+// as one whose dax stopped while it ran; one with input "ask" is asked
+// about, so it can be left pending.
+func wasTool(name string) extension.Extension {
 	type args struct {
 		Input      string `json:"input"`
 		Background bool   `json:"background,omitempty"`
 	}
-	tool := agenttool.New("task", "Start a sub-agent", func(ctx context.Context, in args) (string, error) {
+	tool := agenttool.New(name, "Start a sub-agent", func(ctx context.Context, in args) (string, error) {
 		if !in.Background {
 			return "report of " + in.Input, nil
 		}
 		if err := agenttool.BackgroundStart(ctx, agenttool.BackgroundKindTask, "task-1"); err != nil {
 			return "", err
 		}
-		return "The task sub-agent is running in the background as task-1.", nil
+		return "The " + name + " sub-agent is running in the background as task-1.", nil
 	})
 	return extension.Extension{
-		Name:     "was-task",
-		Owns:     []string{"task"},
-		Policy:   policy.Rules{Allow: []string{"task"}, Ask: []string{"task(ask)"}},
-		Matchers: extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{"task": {Match: agentpolicy.GlobMatcher("input")}}),
+		Name:     "was-" + name,
+		Owns:     []string{name},
+		Policy:   policy.Rules{Allow: []string{name}, Ask: []string{name + "(ask)"}},
+		Matchers: extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{name: {Match: agentpolicy.GlobMatcher("input")}}),
 		Kit: func(extension.Env) ([]agentkit.Option, error) {
 			return []agentkit.Option{agentkit.WithTools(tool)}, nil
 		},
 	}
 }
+
+// removed are the sub-agent tools whose calls sessions still hold, each
+// of which dax had when they were recorded.
+var removed = []string{"task", "fork"}
 
 // oldTaskSeen answers a request with no call: it keeps what it was sent.
 type oldTaskSeen struct{ inputs []openresponses.Items }
@@ -72,98 +76,101 @@ func (m *oldTaskSeen) CreateStream(_ context.Context, req openresponses.Request,
 	return em.Complete()
 }
 
-// A session that holds task calls, a finished one, a background one
-// whose task was lost and a pending one, opens and goes on in a session
-// that has no task tool: the lost task's end is told to the model, the
-// pending call, held for an approval there is now nothing to give, is
-// asked of nobody and answered as any unknown tool's, and every call is
-// still drawn.
-func TestASessionWithTaskCallsStillResumes(t *testing.T) {
-	ctx := context.Background()
-	store := agentsession.NewMemoryStore()
-	opts := func(model openresponses.Streamer, ext ...extension.Extension) Options {
-		return Options{
-			Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(), Store: store,
-			Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
-			Extensions: append([]extension.Extension{coding.New(0), daxtasks.New()}, ext...),
-		}
-	}
-	old := &scripted{calls: [][2]string{
-		{"task", `{"input":"one"}`},
-		{"task", `{"input":"two","background":true}`},
-		{"task", `{"input":"ask"}`},
-	}}
-	o := opts(old, wasTask())
-	s, err := New(ctx, o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	end, err := s.Prompt(ctx, openresponses.UserText("go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if end.Reason != agentturn.ReasonInputRequired || len(end.Pending) != 1 {
-		t.Fatalf("the run ended %s with %d pending, want the asked call left pending", end.Reason, len(end.Pending))
-	}
-	id := s.ID()
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	model := &oldTaskSeen{}
-	sub := agents.Options{Model: "scripted"}
-	now := opts(model, agents.New(sub), daxa2a.New(daxa2a.Options{Subagent: sub}))
-	now.Dir, now.UserDir = o.Dir, o.UserDir
-	r, err := Resume(ctx, now, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	pending := r.State().Pending
-	if len(pending) != 1 || pending[0].Call.Name != "task" {
-		t.Fatalf("resumed pending = %+v, want the task call", pending)
-	}
-	call := pending[0].Call.CallID
-	if asked := HeldPermissions(r); len(asked) != 0 {
-		t.Errorf("the person would be asked about %+v, a call of a tool that is gone", asked)
-	}
-	// The run that goes on takes the queued end of the lost task.
-	if _, err := Drive(ctx, r, Rules{Permit: func(c *openresponses.FunctionCall, reason string) PermitAnswer {
-		t.Errorf("asked about %s: %s", c.Name, reason)
-		return PermitAnswer{Allow: true}
-	}}, openresponses.UserText("go on")); err != nil {
-		t.Fatal(err)
-	}
-	if got := outputOf(model.inputs, call); got != `Error: unknown tool "task"` {
-		t.Errorf("the model was told of the pending call %q", got)
-	}
-	var said []string
-	for _, items := range model.inputs {
-		for _, it := range items {
-			switch it := it.(type) {
-			case *openresponses.FunctionCallOutput:
-				said = append(said, it.Output.Text)
-			case *openresponses.Message:
-				said = append(said, it.Text())
+// A session that holds task or fork calls, a finished one, a background
+// one whose task was lost and a pending one, opens and goes on in a
+// session that has no such tool: the lost task's end is told to the
+// model, the pending call, held for an approval there is now nothing to
+// give, is asked of nobody and answered as any unknown tool's, and every
+// call is still drawn.
+func TestASessionWithCallsOfARemovedToolStillResumes(t *testing.T) {
+	for _, name := range removed {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			store := agentsession.NewMemoryStore()
+			opts := func(model openresponses.Streamer, ext ...extension.Extension) Options {
+				return Options{
+					Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(), Store: store,
+					Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
+					Extensions: append([]extension.Extension{coding.New(0), daxtasks.New()}, ext...),
+				}
 			}
-		}
-	}
-	all := strings.Join(said, "\n")
-	for _, want := range []string{"report of one", "running in the background as task-1", `task "task-1": failed`, `the task was lost: agentturn: the agent has no tool "task"`} {
-		if !strings.Contains(all, want) {
-			t.Errorf("the model was not told %q:\n%s", want, all)
-		}
-	}
-	draw := agents.New(sub)
-	if _, ok := draw.Renderers("")["task"]; !ok {
-		t.Error("a task call has no renderer")
-	}
-	origins, err := extension.Origins([]extension.Extension{draw})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := origins("task"); got != toolview.Harness {
-		t.Errorf("a task call's origin = %v, want the harness's", got)
+			old := &scripted{calls: [][2]string{
+				{name, `{"input":"one"}`},
+				{name, `{"input":"two","background":true}`},
+				{name, `{"input":"ask"}`},
+			}}
+			o := opts(old, wasTool(name))
+			s, err := New(ctx, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			end, err := s.Prompt(ctx, openresponses.UserText("go"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if end.Reason != agentturn.ReasonInputRequired || len(end.Pending) != 1 {
+				t.Fatalf("the run ended %s with %d pending, want the asked call left pending", end.Reason, len(end.Pending))
+			}
+			id := s.ID()
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			model := &oldTaskSeen{}
+			peers := daxa2a.New(daxa2a.Options{Subagent: agents.Options{Model: "scripted"}})
+			now := opts(model, peers)
+			now.Dir, now.UserDir = o.Dir, o.UserDir
+			r, err := Resume(ctx, now, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			pending := r.State().Pending
+			if len(pending) != 1 || pending[0].Call.Name != name {
+				t.Fatalf("resumed pending = %+v, want the %s call", pending, name)
+			}
+			call := pending[0].Call.CallID
+			if asked := HeldPermissions(r); len(asked) != 0 {
+				t.Errorf("the person would be asked about %+v, a call of a tool that is gone", asked)
+			}
+			// The run that goes on takes the queued end of the lost task.
+			if _, err := Drive(ctx, r, Rules{Permit: func(c *openresponses.FunctionCall, reason string) PermitAnswer {
+				t.Errorf("asked about %s: %s", c.Name, reason)
+				return PermitAnswer{Allow: true}
+			}}, openresponses.UserText("go on")); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := outputOf(model.inputs, call), fmt.Sprintf("Error: unknown tool %q", name); got != want {
+				t.Errorf("the model was told of the pending call %q, want %q", got, want)
+			}
+			var said []string
+			for _, items := range model.inputs {
+				for _, it := range items {
+					switch it := it.(type) {
+					case *openresponses.FunctionCallOutput:
+						said = append(said, it.Output.Text)
+					case *openresponses.Message:
+						said = append(said, it.Text())
+					}
+				}
+			}
+			all := strings.Join(said, "\n")
+			for _, want := range []string{"report of one", "running in the background as task-1", `task "task-1": failed`, fmt.Sprintf("the task was lost: agentturn: the agent has no tool %q", name)} {
+				if !strings.Contains(all, want) {
+					t.Errorf("the model was not told %q:\n%s", want, all)
+				}
+			}
+			if _, ok := peers.Renderers("")[name]; !ok {
+				t.Errorf("a %s call has no renderer", name)
+			}
+			origins, err := extension.Origins([]extension.Extension{peers})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := origins(name); got != toolview.Harness {
+				t.Errorf("a %s call's origin = %v, want the harness's", name, got)
+			}
+		})
 	}
 }
 
@@ -206,11 +213,10 @@ func TestADispatchedTaskCallWaitingOnInputIsNotAskedAbout(t *testing.T) {
 	add(agentsession.NewDecision("call_1", target, agentsession.VerdictHold, agentsession.ByPolicy).WithReason("the task needs input"))
 
 	model := &oldTaskSeen{}
-	sub := agents.Options{Model: "scripted"}
 	r, err := Resume(ctx, Options{
 		Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(), Store: store,
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
-		Extensions: []extension.Extension{coding.New(0), agents.New(sub), daxa2a.New(daxa2a.Options{Subagent: sub})},
+		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: agents.Options{Model: "scripted"}})},
 	}, id)
 	if err != nil {
 		t.Fatal(err)
@@ -256,44 +262,47 @@ func leftHeld(t *testing.T, o Options, name, args string) (id, call string) {
 }
 
 // Prompt, which the REPL, -p and ACP use, does not wait on a person for a
-// held task call: the model is told the tool is unknown.
-func TestAPromptAnswersAHeldTaskCall(t *testing.T) {
-	ctx := context.Background()
-	o := Options{
-		Model: "scripted", Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
-		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
-		Extensions: []extension.Extension{coding.New(0), wasTask()},
-	}
-	id, call := leftHeld(t, o, "task", `{"input":"ask"}`)
+// held call of a removed tool: the model is told the tool is unknown.
+func TestAPromptAnswersAHeldCallOfARemovedTool(t *testing.T) {
+	for _, name := range removed {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			o := Options{
+				Model: "scripted", Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
+				Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
+				Extensions: []extension.Extension{coding.New(0), wasTool(name)},
+			}
+			id, call := leftHeld(t, o, name, `{"input":"ask"}`)
 
-	model := &oldTaskSeen{}
-	sub := agents.Options{Model: "scripted"}
-	o.Streamer = model
-	o.Extensions = []extension.Extension{coding.New(0), agents.New(sub), daxa2a.New(daxa2a.Options{Subagent: sub})}
-	r, err := Resume(ctx, o, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	if _, err := r.Prompt(ctx, openresponses.UserText("go on")); err != nil {
-		t.Fatalf("Prompt: %v", err)
-	}
-	if got := outputOf(model.inputs, call); got != `Error: unknown tool "task"` {
-		t.Errorf("the model was told of the pending call %q", got)
+			model := &oldTaskSeen{}
+			o.Streamer = model
+			o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: agents.Options{Model: "scripted"}})}
+			r, err := Resume(ctx, o, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			if _, err := r.Prompt(ctx, openresponses.UserText("go on")); err != nil {
+				t.Fatalf("Prompt: %v", err)
+			}
+			if got, want := outputOf(model.inputs, call), fmt.Sprintf("Error: unknown tool %q", name); got != want {
+				t.Errorf("the model was told of the pending call %q, want %q", got, want)
+			}
+		})
 	}
 }
 
-// A tool a start only leaves out is not a removed one: a held fork,
-// resumed without dax-agents, is still the person's to decide.
-func TestAHeldForkWithAgentsOffIsStillAskedAbout(t *testing.T) {
+// A tool a start only leaves out is not a removed one: a held
+// peer_create, resumed with agents off, is still the person's to decide.
+func TestAHeldPeerCreateWithAgentsOffIsStillAskedAbout(t *testing.T) {
 	ctx := context.Background()
 	sub := agents.Options{Model: "scripted"}
 	o := Options{
 		Model: "scripted", Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
-		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Ask: []string{agents.ForkTool}}},
-		Extensions: []extension.Extension{coding.New(0), agents.New(sub), daxa2a.New(daxa2a.Options{Subagent: sub})},
+		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Ask: []string{daxa2a.CreateTool}}},
+		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: sub})},
 	}
-	id, _ := leftHeld(t, o, agents.ForkTool, `{"input":"look"}`)
+	id, _ := leftHeld(t, o, daxa2a.CreateTool, `{"name":"x","description":"d"}`)
 
 	o.Streamer = &oldTaskSeen{}
 	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: sub, NoCreate: true})}
@@ -302,8 +311,8 @@ func TestAHeldForkWithAgentsOffIsStillAskedAbout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if asked := HeldPermissions(r); len(asked) != 1 || asked[0].Call.Name != agents.ForkTool {
-		t.Errorf("the person is asked about %+v, want the fork call", asked)
+	if asked := HeldPermissions(r); len(asked) != 1 || asked[0].Call.Name != daxa2a.CreateTool {
+		t.Errorf("the person is asked about %+v, want the peer_create call", asked)
 	}
 	if _, err := r.Prompt(ctx, openresponses.UserText("go on")); !errors.Is(err, ErrHeld) {
 		t.Errorf("Prompt: %v, want ErrHeld", err)
@@ -336,7 +345,7 @@ func TestALiveCallOfARemovedToolAsksNobody(t *testing.T) {
 		return s, asked
 	}
 
-	for _, name := range []string{"task", "explore"} {
+	for _, name := range []string{"task", "explore", "fork"} {
 		t.Run(name, func(t *testing.T) {
 			s, asked := session(t, &scripted{calls: [][2]string{{name, `{"input":"look"}`}}})
 			if len(*asked) != 0 {
@@ -370,17 +379,17 @@ func TestALiveCallOfARemovedToolAsksNobody(t *testing.T) {
 	})
 
 	t.Run("a task tool of the program's own", func(t *testing.T) {
-		_, asked := session(t, &scripted{calls: [][2]string{{"task", `{"input":"ask"}`}}}, wasTask())
+		_, asked := session(t, &scripted{calls: [][2]string{{"task", `{"input":"ask"}`}}}, wasTool("task"))
 		if len(*asked) != 1 || (*asked)[0] != "task" {
 			t.Errorf("asked about %q, want the task call", *asked)
 		}
 	})
 }
 
-// A rule "yes, always" saved that names the task tool, or its model
-// claim, is told of at the start, with what to expect, once, whether or
-// not the session's options hold it too.
-func TestASavedRuleOfTheTaskToolIsLogged(t *testing.T) {
+// A rule "yes, always" saved that names a removed tool, fork, task or
+// task's model claim, is told of at the start, with what to expect, once,
+// whether or not the session's options hold it too.
+func TestASavedRuleOfARemovedToolIsLogged(t *testing.T) {
 	ctx := context.Background()
 	userDir := t.TempDir()
 	var logged []string
@@ -390,7 +399,7 @@ func TestASavedRuleOfTheTaskToolIsLogged(t *testing.T) {
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
 		Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: sub})},
 		Log: func(format string, args ...any) {
-			if line := fmt.Sprintf(format, args...); strings.Contains(line, "v0.0.80") {
+			if line := fmt.Sprintf(format, args...); strings.Contains(line, "matches nothing") {
 				logged = append(logged, line)
 			}
 		},
@@ -407,7 +416,7 @@ func TestASavedRuleOfTheTaskToolIsLogged(t *testing.T) {
 		t.Fatalf("logged %q with nothing saved", logged)
 	}
 	file := DefaultGrantsFile(userDir)
-	for _, rule := range []string{"task_model(opus-9)", "task"} {
+	for _, rule := range []string{"task_model(opus-9)", "task", "fork"} {
 		if err := saveGrant(file, desc, rule, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -423,6 +432,7 @@ func TestASavedRuleOfTheTaskToolIsLogged(t *testing.T) {
 	want := []string{
 		`[allow rule "task_model(opus-9)" ` + said + "you are asked again before a peer runs that model]",
 		`[allow rule "task" ` + said + "nothing replaces it, since the peer tools are allowed]",
+		`[allow rule "fork" (saved, ` + file + `) names the fork tool, which has been removed, so it matches nothing: it was saved by "yes, always": nothing replaces it, since the peer tools are allowed]`,
 	}
 	if strings.Join(logged, "\n") != strings.Join(want, "\n") {
 		t.Errorf("logged %q, want %q", logged, want)
@@ -431,7 +441,7 @@ func TestASavedRuleOfTheTaskToolIsLogged(t *testing.T) {
 	// A reopen's options hold the file's rules already.
 	logged = nil
 	carried := *opts.Policy
-	carried.Saved = []string{"task_model(opus-9)", "task"}
+	carried.Saved = []string{"task_model(opus-9)", "task", "fork"}
 	opts.Policy = &carried
 	third, err := New(ctx, opts)
 	if err != nil {

@@ -13,7 +13,6 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 
-	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
@@ -128,7 +127,6 @@ func TestTheSessionRunsTheExtensionsToolsThroughItsExecutor(t *testing.T) {
 			Matchers: extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{"deploy": {Match: agentpolicy.GlobMatcher("env")}}),
 			Policy:   policy.Rules{Allow: []string{"deploy(staging)"}},
 		},
-		agents.New(agents.Options{Model: o.Model}),
 	}
 	o = withPeerTools(o, o.Model)
 	s, err := New(ctx, o)

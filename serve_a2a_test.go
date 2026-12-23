@@ -33,7 +33,6 @@ import (
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
-	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/skills"
 	"github.com/ChristopherDavenport/dax/extension"
@@ -846,11 +845,7 @@ func TestASkillGrantLastsForItsTask(t *testing.T) {
 	rig := startRig(t, &steps{}, policy.Rules{}, func(o *agent.Options) {
 		o.Streamer = model
 		o.ViewGrace = 200 * time.Millisecond
-		for i, e := range o.Extensions {
-			if e.Name == agents.Name {
-				o.Extensions[i] = skills.New(skills.Options{Trust: true})
-			}
-		}
+		o.Extensions = append(o.Extensions, skills.New(skills.Options{Trust: true}))
 		skill := filepath.Join(o.UserDir, "skills", "greet", "SKILL.md")
 		if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
 			t.Fatal(err)

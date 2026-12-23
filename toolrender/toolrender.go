@@ -1,8 +1,8 @@
 // Package toolrender draws dax's tool calls in the terminal client: a
 // [toolview.Renderer] for each of dax-coding's read, write, edit, glob,
-// grep, ls and bash (Renderers), for dax-agents' fork and for the task
-// and explore calls of older records (SubAgents), and for dax-a2a's calls to remote agents (Peers). Each
-// extension hands its own through
+// grep, ls and bash (Renderers), for the fork, task and explore calls of
+// older records (SubAgents), and for dax-a2a's calls to remote agents
+// (Peers). Each extension hands its own through
 // extension.Extension.Renderers, and a front gives the client the
 // extensions' together (extension.Renderers) through
 // console.WithToolRenderers. Summarizers are the one-line sums of a
@@ -53,9 +53,9 @@ func Renderers(dir string) toolview.Renderers {
 	}
 }
 
-// SubAgents are the renderers of dax-agents' fork calls, and of task and
-// explore, which were sub-agents it offered until v0.0.80 and v0.0.69
-// and are drawn for the records that hold their calls: the brief, and
+// SubAgents are the renderers of fork, task and explore, sub-agent tools
+// dax had (task until v0.0.80, explore until v0.0.69), which are drawn
+// for the records that hold their calls: the brief, and
 // the start of the report, or for a background start the id it ran
 // under. A renderer requires of the schema only the properties every
 // version of its tool had, input and model: task's context, which it
