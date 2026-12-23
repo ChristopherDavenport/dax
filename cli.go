@@ -769,6 +769,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		BoxConfine:     boxConfineOf(settings.Box),
 		PeerPlaces:     peerPlaces,
 		Unavailable:    unavailable,
+		WorkspaceName:  settings.WorkspaceName,
 		UserDir:        agent.DefaultUserDir(),
 		MemoryDir:      settings.MemoryDir,
 		PlanModel:      settings.PlanModel,

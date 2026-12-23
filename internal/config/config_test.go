@@ -74,6 +74,48 @@ func TestCoAuthorPrecedence(t *testing.T) {
 	}
 }
 
+// workspace_name is the user's, the last file's that sets it, held to its
+// alphabet, and refused in a project's.
+func TestWorkspaceNamePrecedence(t *testing.T) {
+	one := parse(t, `{"workspace_name":"laptop"}`, false)
+	two := parse(t, `{"workspace_name":"desk_2.lan"}`, false)
+	for _, c := range []struct {
+		name   string
+		layers []Layer
+		want   string
+	}{
+		{"default", nil, ""},
+		{"a file's", []Layer{one}, "laptop"},
+		{"a later file's", []Layer{one, two}, "desk_2.lan"},
+		{"a later file without one", []Layer{one, parse(t, `{}`, false)}, "laptop"},
+		{"a project without one", []Layer{one, parse(t, `{}`, true)}, "laptop"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := Resolve(c.layers, Flags{}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.WorkspaceName != c.want {
+				t.Errorf("WorkspaceName = %q, want %q", s.WorkspaceName, c.want)
+			}
+		})
+	}
+	for name, c := range map[string]struct {
+		json    string
+		project bool
+	}{
+		"a project's":  {`{"workspace_name":"laptop"}`, true},
+		"a space":      {`{"workspace_name":"my laptop"}`, false},
+		"a newline":    {`{"workspace_name":"a\nb"}`, false},
+		"past 64":      {`{"workspace_name":"` + strings.Repeat("a", 65) + `"}`, false},
+		"not a string": {`{"workspace_name":3}`, false},
+	} {
+		if _, err := Parse([]byte(c.json), "/x/config.json", c.project); err == nil || !strings.Contains(err.Error(), "workspace_name") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestPrecedenceIsFileThenFlags(t *testing.T) {
 	user := parse(t, `{"provider":"openresponses","model":"u-model","base_url":"https://u.example/v1","api_key_env":"U_KEY","think":false,"show_reasoning":true}`, false)
 	proj := parse(t, `{"policy":{"ask":["write"]}}`, true)

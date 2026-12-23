@@ -62,6 +62,9 @@ func New(o Options) extension.Extension {
 	return extension.Extension{
 		Name: Name,
 		Owns: []string{agentskill.ToolName, ManageTool},
+		// The person's skills are on the machine dax runs on, and the skill
+		// tool runs there, the project's read through the workspace.
+		MachineTools: []string{agentskill.ToolName, ManageTool},
 		// A peer may read a skill when its creator gives it the tool;
 		// writing the person's learned skills stays the main
 		// conversation's.

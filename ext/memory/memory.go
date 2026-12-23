@@ -86,6 +86,8 @@ func New(dir string, opts ...Option) extension.Extension {
 		// memory_read is the kit's to offer: under an index scope
 		// (WithIndex), and in a request whose block the budget dropped.
 		Owns: []string{agentmemory.SaveTool, agentmemory.PatchTool, agentmemory.ForgetTool, agentmemory.SearchTool, agentmemory.ReadTool, agentmemory.InsertTool, agentkit.ConversationSearchTool},
+		// The store is on the machine dax runs on, wherever the tools act.
+		MachineTools: []string{agentmemory.SaveTool, agentmemory.PatchTool, agentmemory.ForgetTool, agentmemory.SearchTool, agentmemory.ReadTool, agentmemory.InsertTool, agentkit.ConversationSearchTool},
 		// A peer may be given any of them by name, each call decided by the
 		// session's policy.
 		PeerTools: []string{agentmemory.SaveTool, agentmemory.PatchTool, agentmemory.ForgetTool, agentmemory.SearchTool, agentmemory.ReadTool, agentmemory.InsertTool, agentkit.ConversationSearchTool},

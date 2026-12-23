@@ -293,6 +293,11 @@ type Options struct {
 	// Instructions is text of the user's own, from the config's
 	// instructions_file, added to dax's part of the system prompt.
 	Instructions string
+	// WorkspaceName, when set, is what the model and the person are told the
+	// machine dax runs on is called, in place of its hostname, in a session
+	// whose tools act in more than one workspace: the user's config's
+	// workspace_name. Letters, digits, ".", "_" and "-", at most 64 bytes.
+	WorkspaceName string
 
 	// AgentsMD reads UserDir/AGENTS.md, AgentsMDGlobal and the
 	// AGENTS.md chain from the repository's root down to the
@@ -605,6 +610,14 @@ type MCPServerInfo struct {
 	// there (agentworkspace's Server.Secrets): it informs the listing
 	// alone, since a server not marked may still hold one.
 	HoldsSecrets bool
+	// Workspace is the name of the workspace its tools act in, as the
+	// session's prompt has it, in a session whose tools act in more than
+	// one; empty otherwise, and for one dax does not place. A server at a
+	// URL acts in the machine it is reached from.
+	Workspace string
+	// OwnContainer says it runs in a container of its own, a box's unit,
+	// and Workspace names that. It is set where Workspace is.
+	OwnContainer bool
 	// Added is the label RemoveMCP takes, for a server AddMCP started;
 	// empty for one the session opened with.
 	Added string
@@ -674,6 +687,9 @@ type Session struct {
 	// place is the place statement the session works in (place.go),
 	// computed once when it opens; empty when the session has none.
 	place workspace.Place
+	// spaces are the names of the workspaces the tools act in and the
+	// prompt's section of them (workspaces.go), made once when it opens.
+	spaces *workspaces
 
 	live live
 	// switching is held for the whole of a switch of model or of
@@ -926,7 +942,10 @@ func (s *Session) withPinnedFacts(cfg agentturn.Config) agentturn.Config {
 // withModeTurn is cfg with the session's skillsTurn and modeTurn after
 // its BeforeTurn.
 func (s *Session) withModeTurn(cfg agentturn.Config) agentturn.Config {
-	cfg.BeforeTurn = agentturn.ChainBeforeTurn(cfg.BeforeTurn, s.skillsTurn, s.modeTurn)
+	added := func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error) {
+		return s.workspaceNotes(), nil
+	}
+	cfg.BeforeTurn = agentturn.ChainBeforeTurn(cfg.BeforeTurn, s.skillsTurn, s.modeTurn, added)
 	return cfg
 }
 
@@ -1101,6 +1120,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	}
 	if o.MaxSubagentDepth != nil && *o.MaxSubagentDepth < 0 {
 		return nil, errors.New("a limit on sub-agent depth is zero or more")
+	}
+	if n := o.WorkspaceName; n != "" && !workspaceName.MatchString(n) {
+		return nil, fmt.Errorf("workspace name %q: want letters, digits, \".\", \"_\" and \"-\", at most 64 bytes", n)
 	}
 	// Every model call the session makes, a sub-agent's or a fold's
 	// summary among them, goes through the meter.
@@ -1357,6 +1379,10 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			s.reserved = append(s.reserved, final)
 		}
 	}
+	// The names of the workspaces the tools act in, a box's units, each in
+	// a container of its own, among them (workspaces.go).
+	s.spaces = newWorkspaces(o, ws, s.place, beside, boxUnits(ctx, o, offered))
+	s.spaces.bindTools(a, o.Extensions)
 	if err := xenv.buildSubagentTools(o.Extensions); err != nil {
 		return nil, err
 	}
@@ -1402,7 +1428,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		agentkit.WithModel(model, o.Model),
 		agentkit.WithReasoning(o.reasoningFor(ctx, o.Model)),
 		agentkit.WithRetry(agentturn.Retry{MaxAttempts: 3}),
-		agentkit.WithInstructions(s.systemPrompt()),
 		agentkit.WithInstructionRefresh(o.InstructionRefresh),
 	)
 	if o.MaxTurns > 0 {
@@ -1570,6 +1595,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if len(later) > 0 {
 		kopts = append(kopts, agentkit.WithDeferredMCP(later...))
 	}
+	// The prompt, once the servers are placed: it says where each acts.
+	s.spaces.build(s.servers)
+	kopts = append(kopts, agentkit.WithInstructions(s.systemPrompt()))
 	if o.Compact > 0 || compactsByWindow(o) {
 		fold := agentkit.WithFoldObserver(func(_ context.Context, f compact.Fold) {
 			switch {
@@ -2348,6 +2376,7 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 	if err := s.serversChanged(ctx, "the MCP server "+name+" added", name); err != nil {
 		return "", errors.Join(err, s.RemoveMCP(label))
 	}
+	s.noteAdded(name)
 	return label, nil
 }
 
@@ -2361,14 +2390,19 @@ func (s *Session) RemoveMCP(label string) error {
 	// The label "" is that of every server the session did not start
 	// mid-way, which this leaves as they are.
 	removed := func(m MCPServerInfo) bool { return label != "" && m.Added == label }
+	var gone []string
 	for _, m := range s.servers {
 		if removed(m) {
 			delete(s.mcpIDs, m.Name)
+			gone = append(gone, m.Name)
 		}
 	}
 	s.servers = slices.DeleteFunc(s.servers, removed)
 	s.added = slices.DeleteFunc(s.added, func(a addedMCP) bool { return a.label == label })
 	s.serversMu.Unlock()
+	for _, name := range gone {
+		s.forgetAdded(name)
+	}
 	return errors.Join(err, s.serversChanged(context.Background(), "an MCP server removed", ""))
 }
 
@@ -2379,6 +2413,7 @@ func (s *Session) mcpServers() []MCPServerInfo {
 	s.serversMu.Lock()
 	out := append([]MCPServerInfo{}, s.servers...)
 	s.serversMu.Unlock()
+	s.nameServers(out)
 	if s.Kit == nil {
 		return out
 	}
@@ -3278,6 +3313,12 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 			if v.Action != agentturn.Defer {
 				why, subject = h.Reason, ""
 			}
+			// Where the call acts, as this sub-agent sees it, goes before
+			// the reason; only here is the sub-agent's place on ctx.
+			asks := childAsks(name, inWorkspace(s.actsIn(extension.PlaceCellFrom(ctx), info.Call.Name), why))
+			if s.spaces != nil {
+				s.spaces.remember(info.Call.CallID, asks)
+			}
 			var args json.RawMessage
 			if h != nil {
 				args = h.Args
@@ -3307,7 +3348,7 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 			// A decline is told in dax's words, as a person's refusal
 			// of the main agent's call is (Refusal), and what the
 			// answerer said follows them (agentturn.Ask, #304).
-			return &agentturn.ToolDecision{Action: agentturn.Defer, Reason: childAsks(name, why), Subject: subject, Args: args, By: agentpolicy.ByPolicy,
+			return &agentturn.ToolDecision{Action: agentturn.Defer, Reason: asks, Subject: subject, Args: args, By: agentpolicy.ByPolicy,
 				DeclineText: childDeclined(why)}, nil
 		}
 		// The verdict is returned rather than left implicit, so the

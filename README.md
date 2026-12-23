@@ -963,6 +963,7 @@ names the file and the field.
 | `instruction_refresh` | when the instructions are rendered again: `when_cold` (the default; held while the prompt cache is warm, the memory changes told as a note), `never` or `each_call` (see above) |
 | `cache_ttl`, `subagent_cache_ttl` | how long Claude's prompt cache keeps the main conversation's requests, `1h` (the default) or `5m`, and the sub-agents', `5m` (the default) or `1h`; `anthropic` and `vertex` only (see above) |
 | `instructions_file` | your own instructions, added to the system prompt after dax's; a relative path is relative to the file that names it |
+| `workspace_name` | what your machine is called to the model and in `/mcp`, in place of its hostname, when a session's tools act on [more than one machine](#more-than-one-machine); letters, digits, `.`, `_` and `-`, at most 64 bytes |
 | `skills_dirs` | more skill directories, after `.dax/skills` and `~/.dax/skills`; one that does not exist is an error |
 | `agents_md_global` | your own instruction files for every session, whatever the repository holds, such as an `AGENTS.md` in a directory above your checkouts: read on this machine after `~/.dax/AGENTS.md` and before the repository's `AGENTS.md` chain, in order; a missing one is skipped; a relative path is relative to the file that names it |
 | `follow_links` | directories outside the project, each absolute or under `~/`, that a symbolic link inside the project may lead into and be followed by the file tools, as though what it leads to were in the project: `read`, `write`, `edit`, `ls`, `glob` and `grep` act through it, and the policy decides a call on the path's name in the project, so your rules for the project apply and nothing asks just for going through such a link. A link anywhere else out stays refused, and a call whose path goes through one asks. A directory that does not exist is an error as the session starts. Your config alone sets it (it widens what the tools reach); the last file that names it replaces the list, `[]` clearing it. Only a workspace on this machine follows: a served workspace (`--workspace`, `--box`, an executor at a URL) follows nothing, and neither do `dax workspace` and `dax execute`, which read no config |
@@ -1013,7 +1014,7 @@ drop the shipped allow rules (their asks and denies stay), and set
 that is stricter than yours. It cannot bring back what you dropped or
 loosen what you set, and its rules rank below yours so they cannot cancel
 one of yours. It may **not** set `provider`, `model`, `subagent_model`, `models`, `subagent_default`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `instruction_refresh`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
-`instructions_file`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors`, `hooks`, `language_servers`, `language_servers_max` or `checks_file`: dax
+`instructions_file`, `workspace_name`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors`, `hooks`, `language_servers`, `language_servers_max` or `checks_file`: dax
 refuses the file with an error naming the field and saying to put it in
 your own config. (Where the model runs, what it is told and remembers, and
 what programs start are decisions that send your code, your files and your
@@ -1194,6 +1195,67 @@ your own config can say that. An MCP server that needs one names it in
 its own `secret_env` instead, with `"in": "host"`: that server alone
 is given it, on this machine, and its value is redacted from what the
 server writes.
+
+## More than one machine
+
+A session in a box, over ssh or through an executor has tools on two
+machines: `read`, `bash` and checks act there, while memory, skills, an
+`"in": "host"` MCP server and a server at a URL act on yours. When that
+is so the model is told, in its prompt:
+
+```
+Workspaces:
+- dax-app-1a2b3c4d (yours; container, isolated, /work, no network): read, write, edit, glob, grep, ls, bash, background, check*, mcp__lint__*
+- laptop (not isolated, network): skill*, memory_*, conversation_search, mcp__gh__*
+
+Each tool acts in the workspace that lists it.
+Workspaces do not share files: send content, not paths.
+```
+
+A box's unit (an MCP server in a container of its own) is a line of its
+own, named by its server:
+
+```
+- gh (container of its own, beside dax-app-1a2b3c4d, no network): mcp__gh__*
+```
+
+Where each name comes from:
+
+- your machine: `workspace_name` in your own config, as you write it,
+  else its hostname;
+- the workspace the tools act in: the host of an `ssh://` URL; a box's
+  name, else the first 12 characters of a container's id; over an
+  executor, the machine it says it is on, else its ref, the host of its
+  ref's URL or its id; for a served workspace, the host of its URL; for
+  a peer in a place of its own (`place: clone`), the peer's name;
+- a box's unit: its server's name;
+- a servers workspace: the name it has under `servers_workspaces`, or
+  `servers` for `servers_workspace`.
+
+A name another machine or the hostname gives is not used when it is not
+letters, digits, `.`, `_` and `-` of at most 64 bytes, or is `local`,
+`host`, `localhost` or a loopback address: `workspace-<n>` stands in.
+Two alike are told apart by `-2`, which your machine's never takes. A
+root or another value that is not a plain one is written in quotes, so
+it cannot read as more than it is.
+
+**Your machine's name is sent to the model's provider this way**, and to
+a sub-agent's or a peer's, is kept in the session's record, and is read
+by the model that answers an A2A caller, who can ask it. Set
+`workspace_name` to send that in place of your hostname.
+
+What is said of each is what dax knows of it. Where it cannot tell
+whether workspaces share files (a box in `rw` mode mounts your project,
+a unit may mount it too, an executor may be a container on your own
+directory), it says only that a path in one may mean nothing in another.
+
+With one machine there is no list and no name, and the prompt is as it
+always is. With two or more, `/mcp` and every permission question name
+the workspace, the question as the agent asking sees it; the terminal
+client's permission panel for your own session's calls does not yet. A
+server `/mcp add` starts leaves the prompt as it was: the model is told
+where it acts in a message, which compacting the conversation may
+drop.
 
 ## The tools in a sandbox: `dax execute`
 

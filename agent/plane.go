@@ -219,7 +219,13 @@ func (s *Session) resume(ctx context.Context, answers ...agentturn.Answer) (*age
 func (s *Session) Permissions(end *agentturn.RunEnd) []Permission {
 	var out []Permission
 	for _, p := range s.ctl.Permissions(end) {
-		out = append(out, Permission{Call: p.Call, Reason: about(p.Reason, p.Subject)})
+		reason := about(p.Reason, p.Subject)
+		if p.Call != nil {
+			// With two or more workspaces, where the call acts, first
+			// (workspaces.go).
+			reason = inWorkspace(s.actsIn(nil, p.Call.Name), reason)
+		}
+		out = append(out, Permission{Call: p.Call, Reason: reason})
 	}
 	return out
 }
@@ -424,6 +430,34 @@ func (s *Session) ask(ctx context.Context, q agenttool.Elicitation) (agenttool.A
 // errNoOne is a question asked with no front answering questions.
 var errNoOne = errors.New("nobody is answering questions")
 
+// askedWords is the question put for call, whose own words are message, and
+// whether it is a sub-agent's of this session. Where the call acts, in a
+// session with two or more workspaces, is said in dax's words before any a
+// tool or another agent wrote (workspaces.go). A sub-agent's question says
+// it already, from the sub-agent's view, and another agent's call acts in
+// none of them.
+func (s *Session) askedWords(call agentturn.AskedCall, message string) (string, bool) {
+	var reason string
+	if call.Decision != nil {
+		reason = call.Decision.Reason
+	}
+	switch {
+	case call.Parent == "" && isChildAsk(reason) && !s.theirs(call, reason):
+		// A sub-agent's call (agentturn.Ask puts it, as dax-memory's pass
+		// does): the question is dax's own text, the sub-agent and the
+		// policy's reason, as before agentturn.Ask framed it.
+		return reason, true
+	case call.Parent != "":
+		if name := s.actsIn(nil, call.Name); name != "" && call.Callee == "" {
+			return "a tool in " + name + " asks: " + message, false
+		}
+		return "a tool asks: " + message, false
+	case call.Callee == "":
+		return inWorkspace(s.actsIn(nil, call.Name), message), false
+	}
+	return message, false
+}
+
 // elicit is the session's ToolElicitor, which is for permission alone: a
 // call the policy asks about (agentturn.Ask puts it, the call on the
 // context) goes to the fronts answering as a question event. Any other
@@ -437,19 +471,13 @@ func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttoo
 		s.opts.log("[%s asks you a question; dax does not put a tool's question to you: %s]", askingTool(ctx), clipRunes(view.CleanLine(q.Message), maxToolQuestion))
 		return nobody, nil
 	}
-	switch {
-	case call.Parent == "" && call.Decision != nil && isChildAsk(call.Decision.Reason):
-		// A sub-agent's call (agentturn.Ask puts it, as dax-memory's
-		// pass does): the
-		// question is dax's own text, the sub-agent and the policy's
-		// reason, as before agentturn.Ask framed it.
-		q.Message = call.Decision.Reason
+	message, child := s.askedWords(call, q.Message)
+	q.Message = message
+	if child {
 		// The fronts show the call as the sub-agent made it: the stamp
 		// its facts claim added for the run is dax's, not the call's.
 		call.Args = s.unstamped(call.Name, call.Args)
 		ctx = agentturn.ContextWithAskedCall(ctx, call)
-	case call.Parent != "":
-		q.Message = "a tool asks: " + q.Message
 	}
 	// A held task's permission waits for somebody who can answer it,
 	// however long, on the goroutine that asks for its task alone: ctx

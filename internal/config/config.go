@@ -154,6 +154,12 @@ type Config struct {
 	// InstructionsFile is a file of your own instructions, added to
 	// the system prompt after dax's and before the AGENTS.md chain.
 	InstructionsFile string `json:"instructions_file,omitempty"`
+	// WorkspaceName is what the machine dax runs on is called, to the model
+	// and in /mcp, in place of its hostname, in a session whose tools act
+	// in more than one workspace: letters, digits, ".", "_" and "-", at
+	// most 64 bytes. Your file only: a repository does not name your
+	// machine.
+	WorkspaceName string `json:"workspace_name,omitempty"`
 	// SkillsDirs are further directories of skills, searched after
 	// .dax/skills and ~/.dax/skills.
 	SkillsDirs []string `json:"skills_dirs,omitempty"`
@@ -1143,6 +1149,9 @@ func Parse(data []byte, path string, project bool) (Layer, error) {
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// workspaceName is what workspace_name may be.
+var workspaceName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
 var mcpName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 // CheckMCPName reports whether name can name an MCP server: letters,
@@ -1238,6 +1247,9 @@ func (l *Layer) validate() error {
 			return fmt.Errorf("follow_links: %q: want an absolute directory, or one under ~/", d)
 		}
 	}
+	if n := c.WorkspaceName; n != "" && !workspaceName.MatchString(n) {
+		return fmt.Errorf(`workspace_name %q: want letters, digits, ".", "_" and "-", at most 64 bytes`, n)
+	}
 	switch {
 	case c.Herdr != "" && c.Herdr != "auto" && c.Herdr != "off":
 		return fmt.Errorf(`herdr %q: want auto or off`, c.Herdr)
@@ -1299,7 +1311,7 @@ func (l *Layer) validate() error {
 			{"api_key_env", c.APIKeyEnv != ""}, {"api_key_command", len(c.APIKeyCommand) > 0},
 			{"api_key_login", c.APIKeyLogin != ""}, {"session_header", c.SessionHeader != ""}, {"client_header", c.ClientHeader != ""},
 			{"cache_ttl", c.CacheTTL != ""}, {"subagent_cache_ttl", c.SubagentCacheTTL != ""},
-			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""},
+			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""}, {"workspace_name", c.WorkspaceName != ""},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
 			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"language_servers_max", c.LanguageServersMax != 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
 			{"pricing_file", c.PricingFile != ""}, {"checks_file", c.ChecksFile != ""}, {"project_file", c.ProjectFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
@@ -2555,6 +2567,7 @@ type Settings struct {
 	InstructionRefresh  string // when_cold, never or each_call
 	Agents              bool
 	InstructionsFile    string
+	WorkspaceName       string // empty: the machine's hostname
 	SkillsDirs          []string
 	AgentsMDGlobal      []string // the user's own instruction files, absolute
 	// FollowLinks are the directories a link in the workspace may be
@@ -2800,6 +2813,10 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		}
 		if l.InstructionsFile != "" {
 			s.InstructionsFile = l.InstructionsFile
+		}
+		if l.WorkspaceName != "" && !l.Project {
+			// Refused in a project's file when it was read.
+			s.WorkspaceName = l.WorkspaceName
 		}
 		for _, d := range l.SkillsDirs {
 			if !slices.Contains(s.SkillsDirs, d) {

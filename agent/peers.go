@@ -64,7 +64,7 @@ func (s *Session) PeerConfig() agentturn.Config {
 	// a caller's context (extension.Env.Caller), so the kit renders
 	// each of its requests with no memory block, and the text a run
 	// starts with, which its record keeps, holds none either.
-	cfg.Instructions = agentsession.JoinInstructions(s.callerMD.parts(withoutMemory(s.Kit.Parts())))
+	cfg.Instructions = s.callerPrompt(agentsession.JoinInstructions(s.callerMD.parts(withoutMemory(s.Kit.Parts()))))
 	// Nor the tools the person keeps to themselves: a caller is not
 	// offered them, and the agent card does not name them.
 	cfg.Tools = s.offeredToCallers(cfg.Tools)
