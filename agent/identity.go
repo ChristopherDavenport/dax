@@ -282,8 +282,8 @@ func extrasOf(o Options, d workspace.Descriptor, beside []ServersBeside, names [
 			out[headerSubagentModel] = m
 		}
 	}
-	if ex := o.Executor; ex != nil && ex.addr != "" {
-		if mark, err := json.Marshal(executorMark{SHA256: ex.addr}); err == nil {
+	if addr := o.reached().addr; addr != "" {
+		if mark, err := json.Marshal(executorMark{SHA256: addr}); err == nil {
 			out[headerExecutor] = mark
 		}
 	}

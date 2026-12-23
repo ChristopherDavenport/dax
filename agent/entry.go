@@ -1,14 +1,17 @@
 package agent
 
-// This file is how a workspace that is not reached in this process is opened:
-// one entry, Workspace, and one function over it, OpenWorkspace. A box this
-// program serves, a directory over ssh, an executor a command starts and one
-// at a URL differ in what their entries say.
+// This file is the workspace a session works in: what dax itself knows of it
+// (reached), how a session opens it and its tools, and how a workspace that is
+// not reached in this process is connected to: one entry, Workspace, and one
+// function over it, OpenWorkspace. A box this program serves, a directory over
+// ssh, an executor a command starts and one at a URL differ in what their
+// entries say.
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +27,108 @@ import (
 
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/render"
+	"github.com/ChristopherDavenport/dax/tool"
 )
+
+// reached is what dax itself knows of the workspace a session works in,
+// whatever that workspace says of itself. It is zero for one reached in this
+// process: the program's (Options.Workspace) or the local directory.
+type reached struct {
+	// connected says an executor reaches the workspace over a connection.
+	connected bool
+	// addr is the hash of the address it was reached at, "" for none.
+	addr string
+	// kind is Workspace's: kindSSH, or "".
+	kind string
+	// made, once and hide are Workspace's Made, Once and Hide.
+	made, once bool
+	hide       []string
+	// placeMode is what Executor.SetPlaceMode said.
+	placeMode workspace.MakeMode
+}
+
+// reached is what dax knows of the workspace a session under o works in.
+func (o Options) reached() reached {
+	x := o.Executor
+	if x == nil {
+		return reached{}
+	}
+	return reached{connected: true, addr: x.addr, kind: x.kind, made: x.made, once: x.once, hide: x.hide, placeMode: x.placeMode}
+}
+
+// here says the workspace whose descriptor is d is a directory of this
+// machine: an executor's is somewhere else, whatever its descriptor says.
+func (r reached) here(d workspace.Descriptor) bool {
+	return !r.connected && d.Kind == workspace.KindLocal && d.Ref == ""
+}
+
+// givenWorkspace is the workspace o names, the executor's or the program's
+// own, nil when the session works in the local directory.
+func (o Options) givenWorkspace() workspace.Workspace {
+	if o.Executor != nil {
+		return o.Executor.Workspace()
+	}
+	return o.Workspace
+}
+
+// localWorkspace opens the local directory; the caller closes it.
+func (o Options) localWorkspace() (workspace.Workspace, error) {
+	local, err := workspace.NewLocal(o.Dir, tool.DefaultEnv(o.PassEnv, o.secrets()...), o.localOptions()...)
+	if err != nil {
+		return nil, fmt.Errorf("workspace: %w", err)
+	}
+	return local, nil
+}
+
+// openWorkspace is the workspace a session under o works in, and whether the
+// session opened it and so closes it.
+func (o Options) openWorkspace() (ws workspace.Workspace, own bool, err error) {
+	ws = o.givenWorkspace()
+	if o.Executor != nil {
+		if o.Workspace != nil {
+			return nil, false, errors.New("both an executor and a workspace: the executor's tools act in its own")
+		}
+		// The project's files are read through the executor. One
+		// whose files cannot be read (gone, or too slow) fails the
+		// session here, with that said, rather than as one part of
+		// the prompt or another.
+		if _, err := fs.Stat(ws.FS(), "."); err != nil {
+			return nil, false, fmt.Errorf("the executor's workspace cannot be read: %w", err)
+		}
+	}
+	if err := checkSecretEnv(o); err != nil {
+		return nil, false, err
+	}
+	if ws != nil {
+		return ws, false, nil
+	}
+	if ws, err = o.localWorkspace(); err != nil {
+		return nil, false, err
+	}
+	return ws, true, nil
+}
+
+// openTools is what runs the extensions' tools of a session under o over ws,
+// and the extensions whose tools are not bound: the executor's connection,
+// which the session does not close, else one served in this process on files.
+func (o Options) openTools(ctx context.Context, ws workspace.Workspace, files *tool.Files) (connect.Executor, map[string]bool, error) {
+	switch {
+	case o.executor != nil:
+		return o.executor, nil, nil
+	case o.Executor == nil:
+		x, err := inProcess(ctx, o.Extensions, ws, o.MaxReadBytes, files)
+		return x, nil, err
+	}
+	if err := o.Executor.runs(o.Extensions); err != nil {
+		return nil, nil, err
+	}
+	// A claim-only extension's set at another version is not bound.
+	skip, notes := o.Executor.unbound(o.Extensions)
+	for _, n := range notes {
+		fmt.Fprintln(LabelledWarnings("dax"), n)
+	}
+	return keepOpen{o.Executor.r}, skip, nil
+}
 
 // Workspace says how one workspace is reached and what dax itself knows of it.
 // A box, a directory over ssh and an executor are each one of these; what

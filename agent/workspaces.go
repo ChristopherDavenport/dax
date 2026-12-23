@@ -154,10 +154,9 @@ func (w *workspaces) names() []string {
 func newWorkspaces(o Options, ws workspace.Workspace, p workspace.Place, beside []ServersBeside, units []boxUnit) *workspaces {
 	w := &workspaces{units: map[string]int{}, beside: map[string]int{}, at: map[string]int{}, asked: map[string]string{}}
 	d := ws.Descriptor()
-	ssh := o.Executor != nil && o.Executor.kind == kindSSH
-	// This machine's directory, unless an executor reaches it: an
-	// executor's directory is somewhere else, whatever its descriptor says.
-	local := o.Executor == nil && d.Kind == workspace.KindLocal && d.Ref == ""
+	r := o.reached()
+	ssh := r.kind == kindSSH
+	local := r.here(d)
 
 	// The kind is said where it is dax's own word: ssh's, the box this
 	// program serves, or a workspace the program gave.
@@ -165,9 +164,9 @@ func newWorkspaces(o Options, ws workspace.Workspace, p workspace.Place, beside 
 	switch {
 	case ssh:
 		props = append(props, "ssh")
-	case o.Executor == nil && d.Kind != workspace.KindLocal:
+	case !r.connected && d.Kind != workspace.KindLocal:
 		props = append(props, kindWord(d.Kind))
-	case o.Executor != nil && o.Executor.made && d.Kind == workspace.KindContainer:
+	case r.made && d.Kind == workspace.KindContainer:
 		props = append(props, workspace.KindContainer)
 	}
 	props = append(props, isolationWords(p)...)
@@ -236,7 +235,7 @@ func newWorkspaces(o Options, ws workspace.Workspace, p workspace.Place, beside 
 		w.beside[where(b.Workspace)] = len(w.all)
 		w.all = append(w.all, machine{name: besides[i]})
 	}
-	w.apart = ssh || o.Executor != nil && o.Executor.made && o.Executor.placeMode == workspace.ModeClone
+	w.apart = ssh || r.made && r.placeMode == workspace.ModeClone
 	return w
 }
 

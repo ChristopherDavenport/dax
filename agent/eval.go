@@ -17,8 +17,6 @@ import (
 	"github.com/ChristopherDavenport/agentturn/session"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
-
-	"github.com/ChristopherDavenport/dax/tool"
 )
 
 // A dax configuration run under an evaluation runner (agenteval's
@@ -81,15 +79,12 @@ func headerUnder(ctx context.Context, o Options) agentsession.Header {
 // sessionWorkspace is the workspace a session under o acts in, as open
 // chooses it, and what releases it.
 func sessionWorkspace(o Options) (workspace.Workspace, func(), error) {
-	switch {
-	case o.Executor != nil:
-		return o.Executor.Workspace(), func() {}, nil
-	case o.Workspace != nil:
-		return o.Workspace, func() {}, nil
+	if ws := o.givenWorkspace(); ws != nil {
+		return ws, func() {}, nil
 	}
-	local, err := workspace.NewLocal(o.Dir, tool.DefaultEnv(o.PassEnv, o.secrets()...), o.localOptions()...)
+	local, err := o.localWorkspace()
 	if err != nil {
-		return nil, nil, fmt.Errorf("workspace: %w", err)
+		return nil, nil, err
 	}
 	return local, func() { local.Close() }, nil
 }

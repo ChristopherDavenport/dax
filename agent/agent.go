@@ -1093,29 +1093,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		return nil, errors.New("no model")
 	}
 	base := o
-	ws, ownWS := o.Workspace, false
-	if o.Executor != nil {
-		if ws != nil {
-			return nil, errors.New("both an executor and a workspace: the executor's tools act in its own")
-		}
-		ws = o.Executor.Workspace()
-		// The project's files are read through the executor. One
-		// whose files cannot be read (gone, or too slow) fails the
-		// session here, with that said, rather than as one part of
-		// the prompt or another.
-		if _, err := fs.Stat(ws.FS(), "."); err != nil {
-			return nil, fmt.Errorf("the executor's workspace cannot be read: %w", err)
-		}
-	}
-	if err := checkSecretEnv(o); err != nil {
+	ws, ownWS, err := o.openWorkspace()
+	if err != nil {
 		return nil, err
-	}
-	if ws == nil {
-		local, err := workspace.NewLocal(o.Dir, tool.DefaultEnv(o.PassEnv, o.secrets()...), o.localOptions()...)
-		if err != nil {
-			return nil, fmt.Errorf("workspace: %w", err)
-		}
-		ws, ownWS = local, true
 	}
 	o = o.named()
 	if o.MaxTurns < 0 || o.MaxTokens < 0 || o.MaxCost < 0 {
@@ -1197,32 +1177,12 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// The extensions' tools run in the executor, one served in this
 	// process when the session is given none; the session decides on their
 	// calls and runs them through it.
-	s.x = o.executor
-	var skip map[string]bool
-	if s.x == nil && o.Executor != nil {
-		if err := o.Executor.runs(o.Extensions); err != nil {
-			return nil, err
-		}
-		s.x = keepOpen{o.Executor.r}
-		// A claim-only extension's set at another version is not bound.
-		var notes []string
-		skip, notes = o.Executor.unbound(o.Extensions)
-		for _, n := range notes {
-			fmt.Fprintln(LabelledWarnings("dax"), n)
-		}
+	x, skip, err := o.openTools(ctx, ws, s.files)
+	if err != nil {
+		return nil, err
 	}
-	if s.x == nil {
-		x, err := inProcess(ctx, o.Extensions, ws, o.MaxReadBytes, s.files)
-		if err != nil {
-			return nil, err
-		}
-		s.x = x
-	}
-	var hide []string
-	if o.Executor != nil {
-		hide = o.Executor.hide
-	}
-	a, err := buildFrom(ctx, o.Extensions, te, s.x, hide, skip)
+	s.x = x
+	a, err := buildFrom(ctx, o.Extensions, te, s.x, o.reached().hide, skip)
 	if err != nil {
 		return nil, err
 	}
@@ -1253,7 +1213,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		// whatever its descriptor says (an executor of kind local may
 		// be on another host), so no file above it is read from here.
 		dir := o.Dir
-		if o.Executor != nil {
+		if o.reached().connected {
 			dir = ""
 		}
 		userDir := o.UserDir
