@@ -447,13 +447,13 @@ type ToolEnv struct {
 	MaxReadBytes int64
 	// Served is set when the tools are served over MCP to a session that
 	// reaches them through an executor (`dax execute`), not run in the
-	// session's own process, over any connection (stdio or HTTP). MCP
-	// carries no task's output, so a tool whose description says where
-	// its output is shows it there: the background tool says it is not
-	// available over the connection. A tool served this way that uses
-	// agenttool.RunAsTask must stop its work in Close: the executor ends
-	// a session's tasks with the session, and a task's work the tool
-	// leaves running would outlive it.
+	// session's own process, over any connection (stdio or HTTP). The
+	// output a task's work writes (agenttool.TaskWriter) is read from
+	// there as it is from the session's own tasks, so a tool need say
+	// nothing of it; dax's own tools are the same either way. A tool
+	// served this way that uses agenttool.RunAsTask must stop its work in
+	// Close: the executor ends a session's tasks with the session, and a
+	// task's work the tool leaves running would outlive it.
 	Served bool
 	// NoTasks is set with Served when the connection takes no MCP Tasks
 	// (HTTP offers none): a call the session makes runs in the call, and

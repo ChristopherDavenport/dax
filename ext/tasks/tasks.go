@@ -21,6 +21,7 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -59,6 +60,16 @@ const (
 	// lineMost is the most of a task's message its line shows.
 	lineMost = 120
 )
+
+// endedNote is what task_output says of a task that has ended, in place of
+// output: what a task prints is read while it runs and let go at its end,
+// and its end, however it came, is the call's late result.
+const endedNote = "[this task has ended; its output is no longer read here: its result is the call's late result, which comes by itself if you do not have it yet]"
+
+// detachedNote is what task_output says of a task whose handle stopped
+// following it (agenttool.ErrTaskDetached): agentturn delivers no late
+// result for it.
+const detachedNote = "[the connection to this task was lost: it may still run there, but no result of it will come]"
 
 // retiredWait is the tool that waited for a task to end, until
 // v0.0.69. Waiting is ending the turn (workspace-mcp's tools/taskguide).
@@ -209,8 +220,12 @@ func (r *registry) find(id string) (*entry, error) {
 // error reading it are the text of whoever runs the task: quoted where
 // not plain (package foreign).
 func (e *entry) line(ctx context.Context) string {
+	return e.lineOf(e.task.State(ctx))
+}
+
+// lineOf is line for a state already read, or the error reading it.
+func (e *entry) lineOf(st agenttool.TaskState, err error) string {
 	head := fmt.Sprintf("[%s] %s (call %s)", foreign.ID(e.id), foreign.ID(e.tool), foreign.ID(e.call))
-	st, err := e.task.State(ctx)
 	if err != nil {
 		return head + ": state unreadable: " + strconv.Quote(oneLine(err.Error()))
 	}
@@ -299,8 +314,19 @@ func (r *registry) list(ctx context.Context) string {
 // output is e's line and its output since the model's last read of it,
 // the last show bytes of that; or, for a task whose owner keeps no
 // output (agenttool.TaskOutput), its line alone, which holds its message.
+// An ended task's output is not read (endedNote), nor that of one the
+// session no longer follows (detachedNote).
 func (r *registry) output(ctx context.Context, e *entry) string {
-	head := e.line(ctx)
+	st, err := e.task.State(ctx)
+	head := e.lineOf(st, err)
+	switch {
+	case err != nil:
+		return head
+	case errors.Is(st.Err, agenttool.ErrTaskDetached):
+		return head + "\n" + detachedNote
+	case st.Status.Terminal():
+		return head + "\n" + endedNote
+	}
 	to, ok := e.task.(agenttool.TaskOutput)
 	if !ok {
 		return head + "\n[this task keeps no output; its message is in the line above]"
@@ -311,6 +337,11 @@ func (r *registry) output(ctx context.Context, e *entry) string {
 	text, next, err := to.Output(ctx, since)
 	if err != nil {
 		return head + "\n[output unreadable: " + strconv.Quote(oneLine(err.Error())) + "]"
+	}
+	if len(text) == 0 && next > since {
+		// No bytes of what was written since: the task ended as it was
+		// read, and its output was let go. Its line says so by now.
+		return e.line(ctx) + "\n" + endedNote
 	}
 	dropped := next - int64(len(text)) - since
 	if len(text) > show {
