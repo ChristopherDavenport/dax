@@ -40,6 +40,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,6 +59,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/boxpeer"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/foreign"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/toolrender"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
@@ -277,16 +279,11 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 	if d.Text == "" && artifacts == nil {
 		return extension.FramedEvent{}, false
 	}
-	// The task's ID is the remote server's text, and About is outside
-	// the untrusted markers: it is quoted, as the name is.
-	about := fmt.Sprintf("a further answer of the agent %q, on its task %q", d.Agent, d.Task)
+	var cut string
 	if d.TextCut != nil {
-		about += fmt.Sprintf("; its text is cut to %d of %d bytes", d.TextCut.Shown, d.TextCut.Of)
+		cut = fmt.Sprintf("its text is cut to %d of %d bytes; ", d.TextCut.Shown, d.TextCut.Of)
 	}
-	if d.Last {
-		// First, since About is cut at its end.
-		about = lastReport + "; " + about
-	}
+	about := reportAbout(ev.ID, d.Agent, d.Task, d.Last, cut)
 	text := d.Text
 	if artifacts != nil {
 		var buf bytes.Buffer
@@ -298,6 +295,40 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 		}
 	}
 	return extension.FramedEvent{About: about, Text: text, MaxBytes: reportFrameBytes}, true
+}
+
+const (
+	// reportNameBytes is the most of the agent's name, and of its task's
+	// ID, that a report's header shows.
+	reportNameBytes = 64
+	// reportAboutBytes is the most of About an event's header shows (the
+	// session cuts it there).
+	reportAboutBytes = 256
+)
+
+// reportAbout is what a report's header says of it, at most
+// reportAboutBytes, so the header's cut takes none of it. It is outside
+// the untrusted markers, so the agent's name and the task's ID, a remote
+// server's text, are quoted, and cut to the room the rest leaves. What
+// must stay comes first: that it is the last report, then cut, that its
+// text was. The task is left out where the event's ID names it, which the
+// header shows before About: tools/a2a gives a report <task>/report/<n>.
+func reportAbout(id, agent, task string, last bool, cut string) string {
+	about := cut + "a further answer of the agent "
+	if last {
+		about = lastReport + "; " + about
+	}
+	named := strings.HasPrefix(id, task+"/report/")
+	agent, task = foreign.Cut(agent, reportNameBytes), foreign.Cut(task, reportNameBytes)
+	room := reportAboutBytes - len(about)
+	if named {
+		return about + foreign.Quote(agent, room)
+	}
+	const on = ", on its task "
+	room -= len(on)
+	// The task has at least half the room, and what the name leaves of it.
+	quoted := foreign.Quote(task, max(room/2, room-len(strconv.Quote(agent))))
+	return about + foreign.Quote(agent, room-len(quoted)) + on + quoted
 }
 
 // reportFrameBytes is the most of a report a frame holds: a report is

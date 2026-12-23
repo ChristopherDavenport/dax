@@ -113,6 +113,7 @@ package's shape.
 - `internal/render`: the REPL's event printer.
 - `internal/private`: the private-directory check.
 - `internal/heldtask`: the mark of a held task's question on its way up through created peers.
+- `internal/foreign`: a remote's task ID or status as written in the model's text outside any markers, plain or cut and quoted.
 
 ## Siblings
 

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agenttool"
+
+	"github.com/ChristopherDavenport/dax/internal/foreign"
 )
 
 // ListTool lists the session's peers and their conversations.
@@ -196,14 +198,25 @@ func (d Definition) listing(b *strings.Builder, off string) {
 	fmt.Fprintf(b, "  model %s; tools %s\n  %s\n", model, tools, state)
 }
 
+// lineBreaks are what a reader may take for the end of a line, as
+// tools/a2a marks a remote agent's words.
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+
 // listing writes what peers says of p: its name and where it runs, what
 // it is for, what it was established with, and each conversation with
 // its state as far as this process knows it.
 func (p *peer) listing(b *strings.Builder) {
 	fmt.Fprintf(b, "%s: %s\n", p.name, p.where)
-	for _, line := range strings.Split(strings.TrimSpace(p.description), "\n") {
+	// A configured peer's description is its own card's: each line is
+	// marked as its words, so none reads as a line of this listing. A
+	// created peer's is the one the model gave it.
+	mark, description := "  ", strings.TrimSpace(p.description)
+	if p.outlives {
+		mark, description = "  | ", lineBreaks.Replace(description)
+	}
+	for _, line := range strings.Split(description, "\n") {
 		if line != "" {
-			b.WriteString("  " + line + "\n")
+			b.WriteString(mark + line + "\n")
 		}
 	}
 	if p.detail != "" {
@@ -235,7 +248,8 @@ func (p *peer) listing(b *strings.Builder) {
 		since, busy := p.since[l]
 		switch f := p.flights[l]; {
 		case f != nil:
-			fmt.Fprintf(b, "  conversation %s: working since %s on its task %s, in the background; a message is delivered into it\n", l, since.Format("15:04:05"), f.task.ID())
+			// The task's ID may be a remote agent's text: cut and quoted.
+			fmt.Fprintf(b, "  conversation %s: working since %s on its task %q, in the background; a message is delivered into it\n", l, since.Format("15:04:05"), foreign.Cut(f.task.ID(), foreign.IDBytes))
 		case busy:
 			fmt.Fprintf(b, "  conversation %s: answering a message since %s\n", l, since.Format("15:04:05"))
 		default:

@@ -670,7 +670,8 @@ the session's record names the URL each message reached.
   that peer: `"allow": ["peer(reviewer)"]`, or `peer(*)` for all of them
   (a glob over the name). The three tools themselves are allowed. The
   card's description and skills are what `peers` tells the model of the
-  peer: text the remote agent wrote, worth reading before you allow it.
+  peer, each line marked `  | `: text the remote agent wrote, worth
+  reading before you allow it.
 - **A rule written for an earlier dax.** Until v0.0.71 each configured
   peer was a tool of its own, named by its key, and was allowed by that
   name (`"allow": ["reviewer"]`). No tool has that name now, so such a

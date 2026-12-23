@@ -652,8 +652,9 @@ const backgroundArg = "background"
 
 // backgroundID is the task id a background start's output names, as
 // workspace-mcp's tools/taskguide.Started writes it: "… is running as
-// task 3f2a. …".
-var backgroundID = regexp.MustCompile(`is running as task (\S+?)\.(?:\s|$)`)
+// task 3f2a. …". An ID that a remote server chose and that holds more
+// than a plain word is written quoted.
+var backgroundID = regexp.MustCompile(`is running as task ("(?:[^"\\]|\\.)*"|\S+?)\.(?:\s|$)`)
 
 func (r agentRenderer) Head(c view.Call) (toolview.Line, bool) {
 	a := parseArgs(c.Args)

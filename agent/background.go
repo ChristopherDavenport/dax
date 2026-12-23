@@ -12,6 +12,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/foreign"
 )
 
 // The model is told what it has in motion in a background note: one
@@ -145,14 +146,14 @@ func movingState(m extension.Moving) string {
 }
 
 // backgroundText is the note for items: the head line, then one line
-// each, kind, id, what (quoted, one line, cut) and start clock time,
-// and the state when it is not running. What is the model's own words
-// (a command, a task).
+// each, kind, id (foreign.ID: a peer's task ID is a remote's), what
+// (quoted, one line, cut) and start clock time, and the state when it is
+// not running. What is the model's own words (a command, a task).
 func backgroundText(items []extension.Moving) string {
 	var b strings.Builder
 	b.WriteString(noteHead)
 	for _, m := range items {
-		fmt.Fprintf(&b, "\n- %s %s %s since %s", oneWord(m.Kind), oneWord(m.ID),
+		fmt.Fprintf(&b, "\n- %s %s %s since %s", oneWord(m.Kind), foreign.ID(m.ID),
 			strconv.Quote(cutRunes(strings.Join(strings.Fields(m.What), " "), movingWhat)), m.Started.Format("15:04:05"))
 		if st := movingState(m); st != "running" {
 			fmt.Fprintf(&b, " (%s)", oneWord(st))
@@ -161,7 +162,7 @@ func backgroundText(items []extension.Moving) string {
 	return b.String()
 }
 
-// oneWord is s with its white space closed up, so an id or a state the
+// oneWord is s with its white space closed up, so a kind or a state the
 // extension gives cannot start a line of its own.
 func oneWord(s string) string { return strings.Join(strings.Fields(s), "_") }
 

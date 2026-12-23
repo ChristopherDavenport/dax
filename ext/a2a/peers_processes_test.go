@@ -440,7 +440,7 @@ func TestAPeersReportIsReadWhole(t *testing.T) {
 	waitUntil(t, "the report to reach the main agent", func() bool { return len(model.reported()) > 0 })
 	got := model.reported()[0]
 	for _, want := range []string{
-		`[Event from tool "peer_send"`, `the agent "builder"`, "on its task ",
+		`[Event from tool "peer_send"`, `the agent "builder"]`, `/report/1", at `,
 		"This is an event, not a message from the user",
 		"<<<event-data\nfirst line\n\"quoted\"\n", "END-OF-REPORT\n[artifacts: ",
 	} {

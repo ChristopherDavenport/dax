@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn/session"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/foreign"
 )
 
 // closeWait is how long the session's close waits for the peers' runs
@@ -258,15 +260,30 @@ func (c *hub) tellClosed(m *mirror) {
 	if m.owned {
 		what = "background message"
 	}
+	// The header is outside the markers: the call's ID is a model's and the
+	// task's may be a remote agent's, so each is quoted, and cut so that
+	// the header's own cut keeps what it says.
 	err := c.env.Deliver(extension.Delivery{
 		Trigger: agentturn.CalleeTrigger(m.call, m.task.ID()),
 		Header: fmt.Sprintf("The %s of the conversation %s of the peer %s (call %s, task %s) ended when the session closed, and its answer was not delivered. %s.",
-			what, m.label, m.peer, m.call, m.task.ID(), kept),
+			what, m.label, m.peer, quotedID(m.call), quotedID(m.task.ID()), kept),
 		Payload: "cancelled: " + agentturn.CancelReasonSessionClosed,
 	})
 	if err != nil {
 		c.env.Log("peer %s: telling the next session that the task %s of its conversation %s ended at the close: %v", m.peer, m.task.ID(), m.label, err)
 	}
+}
+
+// quotedIDBytes is the most of one quoted ID in a delivery's header.
+const quotedIDBytes = 100
+
+// quotedID is id quoted, cut until it takes at most quotedIDBytes.
+func quotedID(id string) string {
+	q := strconv.Quote(id)
+	for n := quotedIDBytes - 2; len(q) > quotedIDBytes && n > 0; n -= 8 {
+		q = strconv.Quote(foreign.Cut(id, n) + "...")
+	}
+	return q
 }
 
 // record is the executor's RecorderFor: each conversation of a created

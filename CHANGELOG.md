@@ -8,6 +8,8 @@ versions may break flags and the config file.
 ## Unreleased
 
 - Changed: the model reads every event in one form: a header `[Event from <source>: type "<name>", ...]`, where the source is an MCP server, a tool's call, another watched source, dax itself or `an origin dax no longer knows`, then one line saying it is untrusted data, then the payload between `<<<event-data` and `event-data>>>`. dax's own notice of a provider now carries the same untrusted-data line and no id.
+- Fixed: IDs, task statuses and messages, and a configured peer's card description, which a remote chooses, can no longer add lines or read as dax's words in late results' headers, `peer_send`, `peers`, peer reports and close notices, the background note, a new task's guidance and the task tools: they are quoted, a long one cut, and the card's lines in `peers` are marked `  | ` (an ID of letters, digits and `. _ : -` alone stays unquoted in the background note, the guidance and the task tools). A report's header now always says that its text was cut, and leaves the task out where the event's id names it.
+- Dependencies: agentturn, `front/a2a`, `session` and `tools/a2a` v0.0.60 (the IDs and names agentturn writes for the model outside the untrusted-data markers are quoted).
 
 ## v0.0.101 - 2026-12-22
 

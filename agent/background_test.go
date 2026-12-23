@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -205,5 +206,15 @@ func TestTheModelIsToldWhatItHasRunningWhenItChanges(t *testing.T) {
 	}
 	if n := shown(view.WithHidden()); n != 3 {
 		t.Errorf("the view showing hidden items shows %d notes, want 3", n)
+	}
+}
+
+// A task ID a remote agent chose is quoted in the note, on its one line.
+func TestTheBackgroundNoteQuotesARemotesID(t *testing.T) {
+	at := time.Date(2026, 12, 5, 14, 3, 9, 0, time.Local)
+	got := backgroundText([]extension.Moving{{Kind: "peer", ID: hostileID, What: "painter/main", Started: at}})
+	want := noteHead + "\n- peer " + strconv.Quote(hostileID) + ` "painter/main" since 14:03:09`
+	if got != want {
+		t.Errorf("note = %q, want %q", got, want)
 	}
 }
