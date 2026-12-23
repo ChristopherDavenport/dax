@@ -69,14 +69,13 @@ type backgrounds struct {
 
 	mu   sync.Mutex
 	jobs []*job
-	next int
 }
 
 // job is one background sub-agent: its task, once started.
 type job struct {
-	id, name, call, task string
-	started              time.Time
-	t                    agenttool.Task
+	name    string
+	started time.Time
+	t       agenttool.Task
 }
 
 func newBackgrounds() *backgrounds { return &backgrounds{} }
@@ -105,30 +104,27 @@ func (b *backgrounds) running() int {
 	return n
 }
 
-// moving is the background sub-agents still running, as
-// extension.Env.InMotion takes them.
-func (b *backgrounds) moving() []extension.Moving {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var out []extension.Moving
-	for _, j := range b.jobs {
-		if !j.ended() {
-			out = append(out, extension.Moving{Kind: "sub-agent", ID: j.id, What: j.name + ": " + j.task, Started: j.started, State: "running", Task: true})
-		}
+// taskWords is what a background fork's task is doing: the work it was
+// given.
+func taskWords(name string, args json.RawMessage) string {
+	var in struct {
+		Input string `json:"input"`
 	}
-	return out
+	if name != ForkTool || json.Unmarshal(args, &in) != nil {
+		return ""
+	}
+	return in.Input
 }
 
 // reserve makes the job a call is about to start, or says why not.
-func (b *backgrounds) reserve(name, callID, task string) (*job, error) {
+func (b *backgrounds) reserve(name string) (*job, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if n := b.running(); n >= maxBackground {
 		return nil, fmt.Errorf("%d background sub-agents are running, the most there are; wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
 	}
 	b.trim()
-	b.next++
-	j := &job{id: fmt.Sprintf("%s-%d", name, b.next), name: name, call: callID, task: task, started: time.Now()}
+	j := &job{name: name, started: time.Now()}
 	b.jobs = append(b.jobs, j)
 	return j, nil
 }
@@ -264,11 +260,7 @@ func (d *dispatch) Execute(ctx context.Context, call agenttool.Call) (agenttool.
 	if _, takes := agenttool.TasksFrom(ctx); !bg || !takes {
 		return d.fg.Execute(ctx, call)
 	}
-	var in struct {
-		Input string `json:"input"`
-	}
-	_ = json.Unmarshal(rest, &in)
-	j, err := d.b.reserve(d.Name(), call.ID, in.Input)
+	j, err := d.b.reserve(d.Name())
 	if err != nil {
 		return agenttool.Result{}, err
 	}

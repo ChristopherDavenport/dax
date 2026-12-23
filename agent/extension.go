@@ -78,6 +78,9 @@ type assembly struct {
 	// extensions that set EventConsent.
 	frames     map[string]eventFramer
 	consenting []string
+	// words are the extensions' TaskWords, by the name of each of their
+	// tools.
+	words map[string]func(string, json.RawMessage) string
 }
 
 // eventFramer is extension.Extension.FrameEvent.
@@ -98,7 +101,7 @@ const mcpPrefixLower = "mcp__"
 // checks what each claims (buildFrom). On an error the tools built are
 // closed.
 func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error) {
-	x, err := inProcess(exts, env.Workspace, env.MaxReadBytes, sessionTools{files: env.Files, deliver: env.Deliver, inMotion: env.InMotion})
+	x, err := inProcess(exts, env.Workspace, env.MaxReadBytes, sessionTools{files: env.Files, deliver: env.Deliver})
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +158,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	if err != nil {
 		return nil, err
 	}
-	a := &assembly{bound: map[string]bool{}, route: route, set: set, frames: map[string]eventFramer{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
+	a := &assembly{bound: map[string]bool{}, route: route, set: set, frames: map[string]eventFramer{}, words: map[string]func(string, json.RawMessage) string{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
 	extNames := map[string]bool{}
 	claimed := map[string]string{} // lower-case name -> the extension that has it
 	claim := func(ext, name, what string) error {
@@ -275,6 +278,11 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		if e.FrameEvent != nil {
 			for n := range own {
 				a.frames[n] = e.FrameEvent
+			}
+		}
+		if e.TaskWords != nil {
+			for n := range own {
+				a.words[n] = e.TaskWords
 			}
 		}
 		if e.EventConsent {
@@ -778,8 +786,6 @@ func (e *sessionEnv) OnClose(fn func()) {
 	defer e.s.closeMu.Unlock()
 	e.s.onClose = append(e.s.onClose, fn)
 }
-
-func (e *sessionEnv) InMotion(list func() []extension.Moving) { e.s.track(list) }
 
 // beforeCall is t with the extension's step run before each call: after the
 // policy allowed it, and with the step's note said before the result.

@@ -37,13 +37,12 @@ func setVersionOf(e extension.Extension) string {
 
 // sessionTools are the parts of a tool environment a session owns and
 // gives its tools, which a served set does not have: its files, the one
-// lock its writes share, and the hooks a tool reports to. A served set
-// (`dax execute`) has no hooks, the session that runs its tools being
-// another process, so both are nil there.
+// lock its writes share, and the hook a tool reports to. A served set
+// (`dax execute`) has no hook, the session that runs its tools being
+// another process, so it is nil there.
 type sessionTools struct {
-	files    *tool.Files
-	deliver  func(extension.Delivery) error
-	inMotion func(list func() []extension.Moving)
+	files   *tool.Files
+	deliver func(extension.Delivery) error
 }
 
 // inProcess is the executor of exts' tools in this process: each
@@ -115,7 +114,7 @@ func toolSets(exts func(maxRead int64) ([]extension.Extension, error), t session
 }
 
 // setOf is extension e's set, its tools built over env as the session
-// gives them: the session's files and hooks, and env's workspace, read
+// gives them: the session's files and hook, and env's workspace, read
 // limit and served and task settings.
 func setOf(e extension.Extension, t sessionTools, env toolset.Env) toolset.Set {
 	files := t.files
@@ -131,7 +130,6 @@ func setOf(e extension.Extension, t sessionTools, env toolset.Env) toolset.Set {
 		Served:       env.Served,
 		NoTasks:      env.NoTasks,
 		Deliver:      t.deliver,
-		InMotion:     t.inMotion,
 	}
 	return toolset.Set{
 		ID:       setID(e),

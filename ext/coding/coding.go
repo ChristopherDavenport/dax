@@ -82,16 +82,10 @@ func New(maxRead int64) extension.Extension {
 				// Over MCP a task's output is not carried yet (agenttool RFC 0002).
 				proc = append(proc, tool.WithoutTaskOutput())
 			}
-			if e.InMotion != nil {
-				l := &tool.ProcessList{}
-				// A process a created peer's call started is the peer's
-				// (extension.WithOwner), and is listed as such.
-				proc = append(proc, tool.WithList(l), tool.WithOwner(extension.OwnerFrom))
-				e.InMotion(running(l))
-			}
 			return tool.BuiltinsWith(e.Files, maxRead, proc)
 		},
-		ReadOnly: []string{"read", "glob", "grep", "ls", "bash"},
+		TaskWords: taskWords,
+		ReadOnly:  []string{"read", "glob", "grep", "ls", "bash"},
 		// read_output reads the session's own kept outputs, so it runs
 		// where the session does, through the kit.
 		Owns: []string{"read_output"},
@@ -129,16 +123,15 @@ func New(maxRead int64) extension.Extension {
 	}
 }
 
-// running lists l's processes as work in motion, for the session's
-// background note and status line.
-func running(l *tool.ProcessList) func() []extension.Moving {
-	return func() []extension.Moving {
-		var out []extension.Moving
-		for _, p := range l.Running() {
-			out = append(out, extension.Moving{Kind: "process", ID: strconv.Itoa(p.ID), What: p.Command, Started: p.Started, State: "running", Task: p.Task, Owner: p.Owner})
-		}
-		return out
+// taskWords is what a background process's task is doing: its command.
+func taskWords(name string, args json.RawMessage) string {
+	var in struct {
+		Command string `json:"command"`
 	}
+	if name != "background" || json.Unmarshal(args, &in) != nil {
+		return ""
+	}
+	return in.Command
 }
 
 // ExitTrigger is the kind of the trigger a background process's exit is

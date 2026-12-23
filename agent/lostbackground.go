@@ -49,10 +49,13 @@ func (s *Session) endLostBackground(ctx context.Context) {
 	}
 	fn := rec.RecordFunc()
 	tasks, _ := session.OpenTasks(sess, rec.ReadOptions()...)
+	path := sess.Path(sess.Leaf())
 	for _, t := range tasks {
 		// The kit's run context: a run the resumed task's events start
 		// takes its values from it, as a prompted run does.
 		if s.ag != nil && s.ag.ResumeTaskNamed(agenttool.ContextWithRecorder(s.ctl.RunContext(ctx), fn), t.CallID, t.Tool, t.Started) == nil {
+			// What the background note says of it, off the record.
+			s.keepResumed(t.CallID, recordedTaskCall(path, t.CallID, t.Tool, t.Started.ID))
 			continue
 		}
 		// Only a closed agent refuses: the task reads as lost.

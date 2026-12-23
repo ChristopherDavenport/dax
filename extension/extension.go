@@ -26,7 +26,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
@@ -323,6 +322,17 @@ type Extension struct {
 	// may be another program's words.
 	FrameEvent func(tool string, ev agenttool.EventOccurrence) (f FramedEvent, ok bool)
 
+	// TaskWords, when set, says in a few words what a task one of this
+	// extension's tools handed back is doing (a command, a sub-agent's
+	// work): the words of its line in the session's background note, which
+	// tells the model at the start of a run what it has running. It is
+	// made from the call's arguments alone, so it must be pure and needs
+	// nothing of where the tool ran. The session asks it only of a call of
+	// a tool of this extension, quotes what it returns on one line and cuts
+	// it; "", and an extension without one, show the arguments as compact
+	// JSON.
+	TaskWords func(tool string, args json.RawMessage) string
+
 	// EventConsent says that an allow by a rule this extension ships is
 	// the user's consent for the events of the tasks its tools start, so
 	// they may start a run of an idle agent, as those of a call a rule
@@ -449,10 +459,6 @@ type ToolEnv struct {
 	// elsewhere, `dax execute`) it is nil, and a tool that wants to
 	// report to the session makes do without. It does not block.
 	Deliver func(Delivery) error
-	// InMotion registers the tools' background work, as Env.InMotion
-	// does. Like Deliver it is set only for tools that run where the
-	// session does, and nil otherwise.
-	InMotion func(list func() []Moving)
 }
 
 // Delivery is an input an extension hands the session on its own time,
@@ -519,33 +525,6 @@ type Rule struct {
 	Layer string
 	// Path is the file it came from, "" when the session was not told.
 	Path string
-}
-
-// Moving is one piece of background work still in motion, as
-// Env.InMotion and ToolEnv.InMotion give it.
-type Moving struct {
-	// Kind is what it is, in a word: process, sub-agent.
-	Kind string
-	// ID is its id, as the tool that started it and lists it names it.
-	ID string
-	// What says what it is in a line: a command, a sub-agent's name and
-	// task. The session cuts it and shows it as a quoted string.
-	What string
-	// Started is when it started; the session shows the clock time,
-	// never an elapsed time, which would change every request.
-	Started time.Time
-	// State is where it is: running, or another word the extension's
-	// own list uses.
-	State string
-	// Task says it runs as a task (agenttool RFC 0002), which the
-	// session counts among its tasks, so a count of what may start a
-	// run (agent.Session.Listening) leaves it out of the rest.
-	Task bool
-	// Owner is whose work it is when it is not the main conversation's:
-	// the owner on the context of the call that started it (WithOwner),
-	// and "" for the main agent's and its sub-agents'. The session tells
-	// the main agent only the work with no owner.
-	Owner string
 }
 
 // workdirKey carries the working directory of a peer's run.
@@ -692,12 +671,10 @@ type Place interface {
 type ownerKey struct{}
 
 // WithOwner marks ctx as the run of an agent that is not the session's
-// main conversation and has background work of its own: owner names it
-// (dax-a2a gives a created peer's conversation, by its spawn ID). A tool
-// that lists what it has in motion carries OwnerFrom of the starting
-// call's context in Moving.Owner, so the main agent is not told that
-// work is its own. A fork's run is not marked: what it starts
-// is the main conversation's.
+// main conversation and has tools and work of its own: owner names it
+// (dax-a2a gives a created peer's conversation, by its spawn ID, and
+// reads it to tell which conversation a peer call is made in). A fork's
+// run is not marked: what it does is the main conversation's.
 func WithOwner(ctx context.Context, owner string) context.Context {
 	return context.WithValue(ctx, ownerKey{}, owner)
 }
@@ -958,16 +935,6 @@ type Env interface {
 	OnClose(fn func())
 	// Places derives places for peers, nil when the session's place cannot.
 	Places() Places
-	// InMotion registers list as the extension's background work still in
-	// motion: a process still running, a sub-agent still working. The
-	// session calls list as a main-agent run starts and as the status
-	// line is drawn: it tells the model what list gives in a note at the
-	// start of a run, when the set (kind, id, state) differs from what it
-	// last told, so the model knows what it has running after the call
-	// that started it has scrolled back, and counts it in the status
-	// line. list must be cheap, must not block, and must give the same
-	// items while nothing starts, ends or changes state.
-	InMotion(list func() []Moving)
 }
 
 // Renderers are the extensions' renderers for a session rooted at dir,
