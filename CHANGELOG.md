@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.102 - 2026-12-23
 
 - Changed: the model's note of what it has running (`[Background, still running]`) is now made from the agent's open tasks alone, so a session whose tools run elsewhere (a box, ssh) is told of its background commands, and of any MCP server's task, as a local one is. Each line is the tool, the task id (what `task_cancel` takes), a few words of the call (a command, the peer and conversation, else the arguments) and the time it started; it was the kind (`process`, `sub-agent`, `peer`), with the process number or a sub-agent's id, and a state. What is no task is no longer listed: a command started where no task is taken (an executor over HTTP).
 - Changed: `extension.Extension.TaskWords` is new: an extension says the words of a task's line from the call's tool and arguments. Removed: `extension.Env.InMotion`, `extension.ToolEnv.InMotion`, `extension.Moving` and `agent.Session.InMotion`; an extension registers no list of its work now, and work it wants told runs as a task. An `extension.Env` or `ToolEnv` implementation or literal drops `InMotion`.
