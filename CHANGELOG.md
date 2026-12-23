@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.103 - 2026-12-23
 
 - Security: since v0.0.62, when the task tools were added, under `dax serve --a2a` a caller's `tasks` listed the person's tasks and those of other callers, and its `task_output` and `task_cancel` reached them, as the person's reached a caller's. Each caller now sees its own work alone, and you see none of a caller's.
 - Changed: the tools of a local session run over MCP in memory, on the same server a box's tools run on, in place of being called directly: what holds of a command in a box holds in a local session.
