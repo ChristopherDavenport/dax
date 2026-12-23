@@ -96,7 +96,7 @@ type hub struct {
 	env extension.Env
 	sub agents.Options
 	// clones is where the peers with a place of their own are registered, for
-	// dax-peer's step before bring; nil registers none.
+	// dax-peer's bring; nil registers none.
 	clones *boxpeer.Registry
 	// noCreate is Options.NoCreate (off).
 	noCreate bool

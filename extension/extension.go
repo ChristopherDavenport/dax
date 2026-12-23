@@ -20,7 +20,6 @@ package extension
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -80,15 +79,6 @@ type Extension struct {
 	// and its rules, matchers and ReadOnly may name it) and is offered to
 	// no one; one it serves is the extension's tool as any other.
 	SetTools []string
-
-	// BeforeCall is a step the session runs for a call of one of the
-	// extension's Tools after the policy allowed it and before it runs: an
-	// error refuses the call, answered as the tool's own error, and a note
-	// is put before the call's result in the same text the model reads, so
-	// a step that changed the world says so in the result. It is built over
-	// the session's ToolEnv, as the tools are. dax-peer's step for bring is
-	// the one: it hands over an idle peer's place first.
-	BeforeCall func(ToolEnv) func(ctx context.Context, tool string, args json.RawMessage) (note string, err error)
 
 	// InDir says how a call of one of the extension's tools is carried out
 	// in another working directory, for a peer given one (WithWorkdir): it
@@ -608,79 +598,61 @@ func PlaceCellFrom(ctx context.Context) *PlaceCell {
 // and what it holds reaches the session only when it is brought.
 type Places interface {
 	// Open derives a place from the session's, opens it as a session of its own
-	// and has the calls made under cell go to it. Its credential is the harness's
-	// alone: no tool result, record or model ever holds it.
+	// and has the calls made under cell go to it.
 	Open(ctx context.Context, cell *PlaceCell) (Place, error)
-	// Reopen opens again the place with the handle, which a peer left resting: it
-	// has the box give the place a new credential, which the harness makes and
-	// keeps in memory. A place that cannot be opened again (a session holds it,
-	// it is gone, the box does not know the handle, or its credential was
-	// replaced twice in a row) is a *PlaceUnavailableError carrying the place's
-	// state; any other error is not known to be final.
+	// Reopen opens again the place with the handle, which a peer left resting. A
+	// place that is gone, held or open in another session is a
+	// *PlaceUnavailableError carrying its state; any other error is not known to
+	// be final.
 	Reopen(ctx context.Context, cell *PlaceCell, handle string) (Place, error)
 	// Keep says the place's handle may go on the record, so that a resumed
 	// session finds a resting place again: the session's store is private to
-	// the user and the place persists. No credential is ever recorded.
+	// the user and the place persists.
 	Keep() bool
-	// State is the state the box tells of the place with the handle, which no
-	// session holds open: offered, working, resting, held, brought, gone or kept.
+	// State is the state of the place with the handle: working (a session holds
+	// it, or its holder is gone), resting, held or gone.
 	State(ctx context.Context, handle string) (string, error)
-	// Drop drops the place with the handle, in whatever state it is, without
-	// opening it. A place that is gone is no error.
+	// Drop drops the place with the handle, which no session holds, without
+	// opening it: a place that is held by one is refused. A place that is gone
+	// is no error.
 	Drop(ctx context.Context, handle string) error
-	// DropIf drops the place with the handle only if its state is still expected:
-	// it reads the state immediately before the drop and refuses, with
-	// ErrPlaceChanged, when it differs. The box has no compare-and-drop, so a
-	// change between that read and the drop is possible and the window is only as
-	// small as one call to the box allows. A place that is gone is no error.
-	DropIf(ctx context.Context, handle, expected string) error
+	// Derived lists the places derived from the session's, each with its state
+	// and, for a held one, the heads it holds.
+	Derived(ctx context.Context) ([]workspace.DerivedChild, error)
+	// Bring writes the held work of the place with the handle into the session's
+	// place, as branches brought/<handle>/<branch>, and ends that place.
+	Bring(ctx context.Context, handle string) (workspace.Brought, error)
 }
 
-// ErrPlaceChanged is what Places.DropIf returns when the place's state is no
-// longer the one expected.
-var ErrPlaceChanged = errors.New("the place changed state")
-
-// ErrPlaceUnavailable is what Places.Reopen returns for a place that cannot be opened
-// again right now. The error is a *PlaceUnavailableError, which says what state the
-// box tells the place is in, so the caller can tell a place that is kept as it was
-// (resting: try again) from one that is held, in use elsewhere or gone.
-var ErrPlaceUnavailable = errors.New("the place cannot be opened again")
-
-// PlaceUnavailableError is Reopen's refusal, with the state the box tells of the place
-// when it was read after the refusal (one of the PlaceState constants; PlaceStateGone
-// for a handle the box no longer lists). It matches ErrPlaceUnavailable.
+// PlaceUnavailableError is Places.Reopen's refusal of a place that cannot be opened
+// again, with its state: held, working (in use elsewhere) or gone (a handle the box
+// does not list).
 type PlaceUnavailableError struct {
 	State string
 	Err   error
 }
 
 func (e *PlaceUnavailableError) Error() string {
-	return fmt.Sprintf("%s (%s): %v", ErrPlaceUnavailable, e.State, e.Err)
+	return fmt.Sprintf("the place cannot be opened again (%s): %v", e.State, e.Err)
 }
-func (e *PlaceUnavailableError) Unwrap() error        { return e.Err }
-func (e *PlaceUnavailableError) Is(target error) bool { return target == ErrPlaceUnavailable }
+func (e *PlaceUnavailableError) Unwrap() error { return e.Err }
 
-// The states Places.State tells, as the box's derived tool names them.
+// The states Places.State tells, as the maker names them.
 const (
-	PlaceStateOffered = "offered"
 	PlaceStateWorking = "working"
 	PlaceStateResting = "resting"
 	PlaceStateHeld    = "held"
-	PlaceStateBrought = "brought"
 	PlaceStateGone    = "gone"
-	// PlaceStateKept is a place the maker keeps and this box process cannot open:
-	// its work may be there and cannot be brought from here.
-	PlaceStateKept = "kept"
 )
 
 // Place is a peer's own place, open.
 type Place interface {
-	// Handle is short and public; the session's tools name the place by it.
+	// Handle is public; the session's tools name the place by it.
 	Handle() string
 	// Return ends the place's own session with its work returned to the
 	// session's place, held until it is brought: the peer's hand-over.
 	Return(ctx context.Context) error
-	// Drop ends the place and drops its work.
+	// Drop ends the place and drops its work. On an error the place stays open.
 	Drop(ctx context.Context) error
 	// Close ends the place's own session, leaving the place resting.
 	Close() error

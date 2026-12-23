@@ -6,11 +6,9 @@ package dax
 // /return and /abandon say which.
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -269,24 +267,13 @@ func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSetting
 // being returned or abandoned and how long it may take; afterwards, what the
 // end brought back is said to w.
 // A persistent place no command ended is left running, and said so. lc's
-// return and abandon are bounded and not cut by ctx's cancellation.
-func endPlace(ctx context.Context, lc *boxplace.Lifecycle, id string, e *placeEnd, persistent bool, w io.Writer) {
-	endPlaceWith(ctx, lc, id, e, persistent, w, nil)
-}
-
-// peersOne is what the person is told when they let the peers' work wait: the box keeps
-// the place, and drops the peers' work with it after Peers.LeftMaxAge, an hour.
-const peersOne = "the place is kept, and the peers' work with it, on a one-hour timer: after an hour the place and the work the peers did in their own places are dropped"
-
-// endPlaceWith is endPlace that, when the place's end is refused because peers' places
-// would be lost, shows the box's list and asks onPeers whether to drop them: yes ends
-// the place with them dropped; no, or none to ask (onPeers nil), keeps the place as a
-// failed return does, with the peers' work on the box's one-hour timer, which is said.
-func endPlaceWith(ctx context.Context, lc *boxplace.Lifecycle, id string, e *placeEnd, persistent bool, w io.Writer, onPeers func(list string) bool) {
+// return and abandon are bounded and not cut by ctx's cancellation. It reports
+// whether the place was returned or abandoned.
+func endPlace(ctx context.Context, lc *boxplace.Lifecycle, id string, e *placeEnd, persistent bool, w io.Writer) bool {
 	how := e.get()
 	if how == "" && persistent {
 		fmt.Fprintf(w, "place %s left running (persistent): /return or /abandon in a session over this project ends it\n", id)
-		return
+		return false
 	}
 	verb, doing, end := "returned", "returning", lc.Return
 	if how == "abandon" {
@@ -296,48 +283,18 @@ func endPlaceWith(ctx context.Context, lc *boxplace.Lifecycle, id string, e *pla
 	// wait, so the person does not take the pause for a hang.
 	fmt.Fprintf(w, "%s place %s (gives up after %v; Ctrl-C leaves it for the next session's sweep)\n", doing, id, boxplace.ReturnTimeout)
 	r, err := end(ctx)
-	if list, ok := boxplace.PeersRefusal(err); ok {
-		fmt.Fprintf(w, "place %s still holds peers' places that would be lost: %s\n", id, view.Clean(list))
-		if onPeers != nil && onPeers(list) {
-			if how == "abandon" {
-				r, err = lc.AbandonDropping(ctx)
-			} else {
-				r, err = lc.ReturnDropping(ctx)
-			}
-		} else {
-			fmt.Fprintf(w, "place %s: %s\n", id, peersOne)
-			return
-		}
-	}
 	if err != nil {
 		fmt.Fprintf(w, "place %s: %s\n", id, view.Clean(err.Error()))
 		fmt.Fprintln(w, placeIndent(view.Clean(boxplace.Summary(r))))
-		return
+		return false
 	}
 	fmt.Fprintf(w, "place %s %s:\n%s\n", id, verb, placeIndent(view.Clean(boxplace.Summary(r))))
+	return true
 }
 
 // placeIndent puts two spaces before each line of s.
 func placeIndent(s string) string {
 	return "  " + strings.ReplaceAll(s, "\n", "\n  ")
-}
-
-// dropPeersAnswer is how the session's end answers a place that still holds peers'
-// places: a one-shot run (-p) cannot ask, and drops them, printing the list; a
-// terminal asks once; anything else is no one to ask, and keeps the place.
-func dropPeersAnswer(batch bool) func(list string) bool {
-	return func(list string) bool {
-		switch {
-		case batch:
-			fmt.Fprintf(os.Stderr, "dropping them (a run with -p cannot ask): %s\n", view.Clean(list))
-			return true
-		case isTerminal(os.Stdin) && isTerminal(os.Stdout):
-			fmt.Fprint(os.Stderr, "Drop them and end the place? [y/N] ")
-			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-			return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes")
-		}
-		return false
-	}
 }
 
 // networkWord is a place's network mode as the person reads it: internal is a place

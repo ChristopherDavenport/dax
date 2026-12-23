@@ -232,6 +232,11 @@ func TestPeersMaxInTheHostConfig(t *testing.T) {
 			t.Errorf("profile %s: %d, %v; want %d", profile, r.PeersMax, err, want)
 		}
 	}
+	// Set by neither, it is the default.
+	h.PeersMax = 0
+	if r, err := h.Resolve(Request{}); err != nil || r.PeersMax != 8 || DefaultPeersMax != 8 {
+		t.Errorf("unset: %d, %v; want 8", r.PeersMax, err)
+	}
 	for _, bad := range []HostConfig{{PeersMax: -1}, {PeersMax: MaxPeers + 1}, {Profiles: map[string]Profile{"default": {Workspace: "workspace", PeersMax: 99}}}} {
 		if err := bad.Check(); err == nil || !strings.Contains(err.Error(), "peers_max") {
 			t.Errorf("%+v: %v", bad, err)

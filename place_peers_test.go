@@ -3,12 +3,12 @@ package dax
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -29,12 +29,17 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
+	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
+// placeInResult finds a place's id, its handle, in the footer of a peer's result.
+var placeInResult = regexp.MustCompile(`place ([0-9a-f]{12}) \(`)
+
 // messageModel is the peer's model: each message it is sent (a user message) has a
 // list of calls of its own, made one after another, then it answers. It keeps the
-// text of the messages it was sent.
+// text of the messages it was sent. $PLACE in a call's arguments is the handle the
+// first result that names one gave.
 type messageModel struct {
 	perMessage [][][2]string
 
@@ -82,7 +87,11 @@ func (m *messageModel) CreateStream(_ context.Context, req openresponses.Request
 		if err != nil {
 			return err
 		}
-		if err := call.Arguments(calls[step][1]); err != nil {
+		args := calls[step][1]
+		if found := placeInResult.FindStringSubmatch(strings.Join(outs, "\n")); found != nil {
+			args = strings.ReplaceAll(args, "$PLACE", found[1])
+		}
+		if err := call.Arguments(args); err != nil {
 			return err
 		}
 		if err := call.Close(); err != nil {
@@ -136,68 +145,12 @@ func (d *duo) CreateStream(ctx context.Context, req openresponses.Request, sink 
 	return d.parent.CreateStream(ctx, req, sink)
 }
 
-// seqRand is an injected source of randomness: 32 bytes of a counter and a seed, so a
-// test knows each token that is made.
-type seqRand struct {
-	mu     sync.Mutex
-	seed   byte
-	n      byte
-	chunks [][]byte
-}
-
-// tokens are the tokens made from what the source gave, in order.
-func (r *seqRand) tokens() []boxplace.Token {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []boxplace.Token
-	for _, c := range r.chunks {
-		tok, _ := boxplace.MintToken(bytes.NewReader(c))
-		out = append(out, tok)
-	}
-	return out
-}
-
-func (r *seqRand) Read(p []byte) (int, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.n++
-	for i := range p {
-		p[i] = r.seed ^ r.n ^ byte(i*7)
-	}
-	r.chunks = append(r.chunks, bytes.Clone(p))
-	return len(p), nil
-}
-
-// recordingPlaces is PeerPlaces over the rig's box, with the source of randomness its
-// tokens came from, so a test knows every token the harness made and can look for them
-// (and their hashes) in what the model is shown and in everything kept.
-type recordingPlaces struct {
-	agent.PeerPlaces
-	rnd *seqRand
-}
-
-// forms are what a token is looked for as: itself, its verifier, and the other
-// encodings of the verifier's bytes.
-func forms(t boxplace.Token) []string {
-	sum := sha256.Sum256([]byte(t.Reveal()))
-	return []string{t.Reveal(), t.Verifier(), base64.StdEncoding.EncodeToString(sum[:]), base64.RawURLEncoding.EncodeToString(sum[:]), base64.RawStdEncoding.EncodeToString(sum[:]), base64.URLEncoding.EncodeToString(sum[:])}
-}
-
-// allForms are the forms of every token the rig's places made.
-func (r *recordingPlaces) allForms() []string {
-	var out []string
-	for _, t := range r.rnd.tokens() {
-		out = append(out, forms(t)...)
-	}
-	return out
-}
-
 // peerRig is a session in a box over the fake maker, with peers' places.
 type peerRig struct {
 	m      *peerFakeMaker
 	lc     *boxplace.Lifecycle
 	ex     *agent.Executor
-	places *recordingPlaces
+	places *boxPeers
 	reg    *boxpeer.Registry
 	parent string // the session's place
 	opts   agent.Options
@@ -212,10 +165,18 @@ func newPeerRig(t *testing.T, model openresponses.Streamer) *peerRig {
 // with the check set offered, when eco.
 func newPeerRigEco(t *testing.T, model openresponses.Streamer, eco bool) *peerRig {
 	t.Helper()
-	ctx := context.Background()
 	m := newPeerFakeMaker(t)
 	m.eco = eco
-	srv := boxOver(t, m)
+	return newPeerRigOn(t, model, m, "")
+}
+
+// newPeerRigOn is a session in a box over m, started as dax starts one (the sweep,
+// then the make). With a state directory the session's place is persistent.
+func newPeerRigOn(t *testing.T, model openresponses.Streamer, m *peerFakeMaker, stateDir string) *peerRig {
+	t.Helper()
+	ctx := context.Background()
+	eco := m.eco
+	srv := boxOverIn(t, m, stateDir)
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(ctx, st); err != nil {
 		t.Fatal(err)
@@ -226,16 +187,19 @@ func newPeerRigEco(t *testing.T, model openresponses.Streamer, eco bool) *peerRi
 	}
 	t.Cleanup(func() { ex.Close() })
 	lc := boxplace.NewLifecycle(ex)
-	made, _, err := lc.Make(ctx, "clone", false)
+	lifetime := ""
+	if stateDir != "" {
+		lifetime = config.BoxLifetimePersistent
+	}
+	made, err := startPlace(ctx, lc, config.BoxSettings{Mode: config.BoxModeClone, Lifetime: lifetime}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ex.Adopt(placeDescriptor(made), "box")
-	if !ex.Serves(wsbox.PeerSetID) {
-		t.Fatal("the box does not serve the peer set")
+	if !ex.Serves(wsbox.PlacesSetID) {
+		t.Fatal("the box does not serve the places set")
 	}
-	rnd := &seqRand{seed: 0x5a}
-	places := &recordingPlaces{PeerPlaces: &boxPeers{srv: srv, parent: lc, client: testClient, rand: rnd}, rnd: rnd}
+	places := &boxPeers{srv: srv, parent: lc, main: made.ID, client: testClient}
 	reg := boxpeer.NewRegistry()
 	base := t.TempDir()
 	sub := agents.Options{Model: "echo"}
@@ -288,8 +252,8 @@ const commitPeer = `git add peer.txt && git -c user.name=t -c user.email=t@t com
 // A peer created with place clone works in a place of its own across messages: its
 // write lands there and not in the session's place, which cannot read it; an idle peer
 // is handed over by bring, which says so and writes the work under the handle; the next
-// message starts the peer in a fresh copy. No secret and no place id is anywhere the
-// model reads.
+// message starts the peer in a fresh copy. The session's own place is named nowhere the
+// models read.
 func TestAClonePeerWorksInItsOwnPlaceAndIsBroughtIdle(t *testing.T) {
 	peer := &messageModel{perMessage: [][][2]string{
 		{{"write", `{"path":"peer.txt","content":"from the peer\n"}`}, {"bash", `{"command":"` + commitPeer + `"}`}, {"write", `{"path":"loose.txt","content":"left uncommitted\n"}`}},
@@ -300,12 +264,13 @@ func TestAClonePeerWorksInItsOwnPlaceAndIsBroughtIdle(t *testing.T) {
 		{"peer_send", `{"peer":"worker","input":"write peer.txt"}`},
 		{"bash", `{"command":"test ! -e peer.txt && echo absent"}`},
 		{"derived", `{}`},
-		{"bring", `{"handle":"p1"}`},
-		{"bash", `{"command":"git for-each-ref refs/remotes/derived && git show refs/remotes/derived/p1/main:peer.txt && git show refs/remotes/derived/p1/main:loose.txt"}`},
+		{"bring", `{"handle":"` + p1 + `"}`},
+		{"bash", `{"command":"git for-each-ref refs/heads/brought && git show refs/heads/brought/` + p1 + `/main:peer.txt && git show refs/heads/brought/` + p1 + `/main:loose.txt"}`},
 		{"peer_send", `{"peer":"worker","input":"one more thing"}`},
 		{"derived", `{}`},
 	}}}
-	rig := newPeerRig(t, model)
+	seen := &capturing{inner: model}
+	rig := newPeerRig(t, seen)
 	s, outs := rig.run(t, "go")
 	defer s.Close()
 	if len(outs) != 8 {
@@ -313,19 +278,19 @@ func TestAClonePeerWorksInItsOwnPlaceAndIsBroughtIdle(t *testing.T) {
 	}
 	for i, want := range map[int]string{
 		0: "Created the peer worker",
-		1: "place p1 (working)",
+		1: "place " + p1 + " (working)",
 		2: "absent",
 		3: `"working"`,
-		4: "p1 was idle with its place still open, so its own session returned first",
-		5: "refs/remotes/derived/p1/main",
-		6: "place p2 (working)",
-		7: `"brought"`,
+		4: p1 + " was idle with its place still open, so its own session returned first",
+		5: "refs/heads/brought/" + p1 + "/main",
+		6: "place " + p2 + " (working)",
+		7: `"reason":"brought"`,
 	} {
 		if !strings.Contains(outs[i], want) {
 			t.Errorf("output %d = %q, want it to hold %q", i, outs[i], want)
 		}
 	}
-	if !strings.Contains(outs[1], "`bring p1` writes its work to refs/remotes/derived/p1/") || !strings.Contains(outs[1], "unbrought work is dropped when this session ends") {
+	if !strings.Contains(outs[1], "`bring "+p1+"` writes its work to refs/heads/brought/"+p1+"/") || !strings.Contains(outs[1], "a later `dax --box` run, about a day later, lands it in the person's repository as a branch") {
 		t.Errorf("the peer's result does not end with the line about bringing: %q", outs[1])
 	}
 	// What was brought is the peer's commit and what it left uncommitted, committed for it.
@@ -348,28 +313,14 @@ func TestAClonePeerWorksInItsOwnPlaceAndIsBroughtIdle(t *testing.T) {
 	}
 	texts := peer.sent()
 	if len(texts) != 2 || !strings.Contains(texts[0], "a copy of the main agent's files as they stood at") ||
-		!strings.Contains(texts[1], "Your earlier work was handed over as p1; you are in a fresh copy") {
+		!strings.Contains(texts[1], "Your earlier work was handed over as "+p1+"; you are in a fresh copy") {
 		t.Errorf("the peer's messages: %q", texts)
 	}
-	// Nothing the model reads names a secret or a place.
-	id := s.ID()
-	data := projectedOf(t, rig.opts, s)
-	secrets := rig.places.allForms()
-	if len(secrets) != 2*len(forms(boxplace.Token{})) {
-		t.Fatalf("%d token forms were derived, want 2 tokens", len(secrets))
-	}
-	var children []string
-	for _, pid := range placeIDs(rig.m) {
-		if pid != rig.parent {
-			children = append(children, pid)
-		}
-	}
-	if len(children) != 2 {
-		t.Fatalf("%d derived places, want 2", len(children))
-	}
-	for _, needle := range append(secrets, children...) {
-		if needle != "" && strings.Contains(string(data)+strings.Join(outs, "\n"), needle) {
-			t.Errorf("session %s shows %q to the model or its record", id, needle)
+	// Nothing a model reads names the session's own place (the record's header
+	// does, which no model reads).
+	for i, req := range seen.all() {
+		if bytes.Contains(req, []byte(rig.parent)) {
+			t.Errorf("request %d to a model names the session's place %s", i, rig.parent)
 		}
 	}
 }
@@ -419,10 +370,10 @@ func TestTwoClonePeersEachWorkInTheirOwnPlace(t *testing.T) {
 			{"peer_send", `{"peer":"alpha","input":"ALPHA: write the first file"}`},
 			{"peer_send", `{"peer":"beta","input":"BETA: write your file"}`},
 			{"peer_send", `{"peer":"alpha","input":"write the second file"}`},
-			{"bring", `{"handle":"p2"}`},
+			{"bring", `{"handle":"` + p2 + `"}`},
 			{"peer_send", `{"peer":"alpha","input":"write the third file"}`},
-			{"bring", `{"handle":"p1"}`},
-			{"bash", `{"command":"echo p1: $(git ls-tree -r --name-only refs/remotes/derived/p1/main) && echo p2: $(git ls-tree -r --name-only refs/remotes/derived/p2/main)"}`},
+			{"bring", `{"handle":"` + p1 + `"}`},
+			{"bash", `{"command":"echo A: $(git ls-tree -r --name-only refs/heads/brought/` + p1 + `/main) && echo B: $(git ls-tree -r --name-only refs/heads/brought/` + p2 + `/main)"}`},
 			{"derived", `{}`},
 		}},
 	}
@@ -433,35 +384,35 @@ func TestTwoClonePeersEachWorkInTheirOwnPlace(t *testing.T) {
 		t.Fatalf("%d outputs, want 10: %q", len(outs), outs)
 	}
 	for i, want := range map[int]string{
-		2: "place p1 (working)",
-		3: "place p2 (working)",
-		4: "place p1 (working)",
-		6: "place p1 (working)",
+		2: "place " + p1 + " (working)",
+		3: "place " + p2 + " (working)",
+		4: "place " + p1 + " (working)",
+		6: "place " + p1 + " (working)",
 	} {
 		if !strings.Contains(outs[i], want) {
 			t.Errorf("output %d = %q, want it to hold %q", i, outs[i], want)
 		}
 	}
 	// What each place returned is its own peer's work alone.
-	var p1, p2 string
+	var a, b string
 	for _, line := range strings.Split(outs[8], "\n") {
-		if rest, ok := strings.CutPrefix(line, "p1: "); ok {
-			p1 = rest
+		if rest, ok := strings.CutPrefix(line, "A: "); ok {
+			a = rest
 		}
-		if rest, ok := strings.CutPrefix(line, "p2: "); ok {
-			p2 = rest
+		if rest, ok := strings.CutPrefix(line, "B: "); ok {
+			b = rest
 		}
 	}
 	for _, name := range []string{"alpha1.txt", "alpha2.txt", "alpha3.txt"} {
-		if !strings.Contains(p1, name) {
-			t.Errorf("p1's work lacks %s: %q", name, p1)
+		if !strings.Contains(a, name) {
+			t.Errorf("alpha's work lacks %s: %q", name, a)
 		}
-		if strings.Contains(p2, name) {
-			t.Errorf("p2's work holds the other peer's %s: %q", name, p2)
+		if strings.Contains(b, name) {
+			t.Errorf("beta's work holds the other peer's %s: %q", name, b)
 		}
 	}
-	if !strings.Contains(p2, "beta1.txt") || strings.Contains(p1, "beta1.txt") {
-		t.Errorf("beta1.txt belongs in p2 alone: p1 %q, p2 %q", p1, p2)
+	if !strings.Contains(b, "beta1.txt") || strings.Contains(a, "beta1.txt") {
+		t.Errorf("beta1.txt belongs in beta's alone: alpha %q, beta %q", a, b)
 	}
 	// And what each peer saw in its own tree, while both places were open.
 	model.peers["ALPHA"].mu.Lock()
@@ -476,7 +427,7 @@ func TestTwoClonePeersEachWorkInTheirOwnPlace(t *testing.T) {
 	if strings.Contains(betaSaw, "alpha1.txt") {
 		t.Errorf("beta saw alpha's file in its place: %q", betaSaw)
 	}
-	if strings.Count(outs[9], `"brought"`) != 2 {
+	if strings.Count(outs[9], `"reason":"brought"`) != 2 {
 		t.Errorf("derived after both were brought: %q", outs[9])
 	}
 	// One place a peer: alpha kept its own through beta's bring.
@@ -491,27 +442,9 @@ func placeIDs(m *peerFakeMaker) []string {
 	return append([]string(nil), m.order...)
 }
 
-func projectedOf(t *testing.T, o agent.Options, s *agent.Session) []byte {
-	t.Helper()
-	id := s.ID()
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	path, err := agent.Project(context.Background(), o.Root, id, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
-// A session that ends with a peer's work unbrought: the box refuses the place's return and
-// lists what would be lost; with nobody to ask the place is kept, with the peer's work on
-// the box's one-hour timer, said so; answered yes, the place ends with the peers dropped.
-func TestTheEndOfASessionWithAClonePeerAsksBeforeDroppingItsWork(t *testing.T) {
+// A session that ends with a peer's work unbrought: the session's place is returned
+// with nothing asked, and one line says how many peers' places are left.
+func TestTheEndOfASessionSaysWhatItsPeersPlacesKeep(t *testing.T) {
 	peer := &messageModel{perMessage: [][][2]string{{{"write", `{"path":"peer.txt","content":"x\n"}`}}}}
 	model := &duo{peer: peer, parent: &scriptedCalls{calls: [][2]string{
 		{"peer_create", `{"name":"worker","description":"works","place":"clone"}`},
@@ -524,23 +457,23 @@ func TestTheEndOfASessionWithAClonePeerAsksBeforeDroppingItsWork(t *testing.T) {
 	}
 	ctx := context.Background()
 	var out bytes.Buffer
-	endPlaceWith(ctx, rig.lc, rig.parent, &placeEnd{}, false, &out, nil)
-	for _, want := range []string{"still holds peers' places that would be lost", "p1 is resting", "one-hour timer"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("with nobody to ask: %q lacks %q", out.String(), want)
-		}
+	if !endPlace(ctx, rig.lc, rig.parent, &placeEnd{}, false, &out) {
+		t.Fatalf("the place was not returned: %q", out.String())
 	}
-	if strings.Contains(out.String(), "returned:") {
-		t.Errorf("the place was returned with nobody's yes: %q", out.String())
-	}
-	var asked []string
 	out.Reset()
-	endPlaceWith(ctx, rig.lc, rig.parent, &placeEnd{}, false, &out, func(list string) bool { asked = append(asked, list); return true })
-	if len(asked) != 1 || !strings.Contains(asked[0], "p1 is resting") {
-		t.Errorf("asked with %q", asked)
+	rig.places.sayLeft(ctx, &out)
+	want := "peers' places left with work that may not be brought: 1; later dax --box runs land it as branches in your repository\n"
+	if out.String() != want {
+		t.Errorf("the line: %q, want %q", out.String(), want)
 	}
-	if !strings.Contains(out.String(), "returned:") || !strings.Contains(out.String(), "p1") {
-		t.Errorf("after yes: %q", out.String())
+	// Nothing left, no line.
+	if err := rig.places.parent.Drop(ctx, p1); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	rig.places.sayLeft(ctx, &out)
+	if out.Len() != 0 {
+		t.Errorf("a line with nothing left: %q", out.String())
 	}
 }
 

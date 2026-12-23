@@ -142,6 +142,7 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
 	}
 	opts := checkout.DockerOptions{
+		MaxPlaces:  maxPlaces,
 		Networks:   networks,
 		PlaceProxy: placeProxy,
 		FetchProxy: sidecar,
@@ -161,6 +162,12 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 	}
 	return opts, req, nil
 }
+
+// maxPlaces is the most places the maker's state directory holds at once: every
+// box session of every project on this machine, check runs, and the stopped copies
+// nobody brought, which rest for about a day. What bounds the running ones is
+// peers_max a session; this bounds what is left behind.
+const maxPlaces = 64
 
 // refuseMounts refuses MCP units that mount files: a unit beside a place
 // mounts nothing.

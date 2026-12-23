@@ -75,8 +75,8 @@ func TestBoxPeerCloneDocker(t *testing.T) {
 		{"peer_create", `{"name":"worker","description":"writes peer.txt","place":"clone"}`},
 		{"peer_send", `{"peer":"worker","input":"write peer.txt and commit it"}`},
 		{"bash", `{"command":"ls; test ! -e peer.txt && echo peer-file-absent"}`},
-		{"bring", `{"handle":"p1"}`},
-		{"bash", `{"command":"ref=$(git for-each-ref --format='%(refname)' refs/remotes/derived | head -1); echo REF=$ref; git log -1 --format=%s $ref; git merge --no-edit $ref"}`},
+		{"bring", `{"handle":"$PLACE"}`},
+		{"bash", `{"command":"ref=$(git for-each-ref --format='%(refname)' refs/heads/brought | head -1); echo REF=$ref; git log -1 --format=%s $ref; git merge --no-edit $ref"}`},
 		{"read", `{"path":"peer.txt"}`},
 	}}}
 	model := &duo{parent: parent, peer: peer}
@@ -117,10 +117,10 @@ func TestBoxPeerCloneDocker(t *testing.T) {
 		t.Fatalf("the session's outputs %q, want six", outs)
 	}
 	for i, want := range map[int]string{
-		1: "place p1 (working)",
+		1: "(working)",
 		2: "peer-file-absent",
-		3: "p1 was idle with its place still open, so its own session returned first",
-		4: "refs/remotes/derived/p1/",
+		3: "was idle with its place still open, so its own session returned first",
+		4: "refs/heads/brought/",
 		5: "from the peer",
 	} {
 		if !strings.Contains(outs[i], want) {
@@ -159,7 +159,7 @@ func TestBoxPeerCloneDocker(t *testing.T) {
 
 // A clone peer across two processes: the first session makes the peer, which writes and
 // commits a file and stops without returning; the session ends with the box's place
-// persistent, so the peer's place is left resting and its redeem secret is on the record
+// persistent, so the peer's place is left resting and its handle is on the record
 // (box.lifetime persistent in the config and a session store: boxPeers.Keep). The second
 // process resumes the session, sends the peer a message, which reopens its place, where it
 // reads its file back; the session brings the work and reads it from the refs.
@@ -199,7 +199,7 @@ func TestBoxPeerCloneResumeDocker(t *testing.T) {
 	}
 	write(t, filepath.Join(config, "box-host.json"), string(host))
 	// The place persists across the two processes; the sessions store is dax's, private to
-	// the user, so the redeem secret may go on the record.
+	// the user, so the peer's handle may go on the record.
 	write(t, filepath.Join(config, "config.json"), `{"box":{"lifetime":"persistent"}}`)
 	git := []string{"-C", project, "-c", "user.name=dax", "-c", "user.email=dax@example.com"}
 	write(t, filepath.Join(project, "README"), "the project\n")
@@ -232,7 +232,7 @@ func TestBoxPeerCloneResumeDocker(t *testing.T) {
 		{"peer_send", `{"peer":"worker","input":"write peer.txt and commit it"}`},
 	}}}
 	runAnswering(ctx, t, bin, project, home, &duo{parent: parent1, peer: peer1}, answers, "--sessions", sessions, "--subagent-model", "m", "--box")
-	if outs := parent1.outputs(); len(outs) != 2 || !strings.Contains(outs[1], "place p1 (working)") {
+	if outs := parent1.outputs(); len(outs) != 2 || !strings.Contains(outs[1], "(working)") {
 		t.Fatalf("the first run's outputs: %q", outs)
 	}
 	listed, err := agent.List(ctx, sessions, "")
@@ -254,8 +254,8 @@ func TestBoxPeerCloneResumeDocker(t *testing.T) {
 	peer2 := &messageModel{perMessage: [][][2]string{nil, {{"bash", `{"command":"cat peer.txt"}`}}}}
 	parent2 := &messageModel{perMessage: [][][2]string{nil, {
 		{"peer_send", `{"peer":"worker","input":"read peer.txt back"}`},
-		{"bring", `{"handle":"p1"}`},
-		{"bash", `{"command":"ref=$(git for-each-ref --format='%(refname)' refs/remotes/derived | head -1); echo REF=$ref; git show $ref:peer.txt"}`},
+		{"bring", `{"handle":"$PLACE"}`},
+		{"bash", `{"command":"ref=$(git for-each-ref --format='%(refname)' refs/heads/brought | head -1); echo REF=$ref; git show $ref:peer.txt"}`},
 	}}}
 	runAnswering(ctx, t, bin, project, home, &duo{parent: parent2, peer: peer2}, answers, "--sessions", sessions, "--subagent-model", "m", "--box", "--resume", id)
 	// The model is sent the whole history, the first run's two tool results first.
@@ -265,15 +265,15 @@ func TestBoxPeerCloneResumeDocker(t *testing.T) {
 	}
 	outs = outs[2:]
 	for i, want := range map[int]string{
-		0: "place p1 (working)",
-		1: "refs/remotes/derived/p1/",
+		0: "(working)",
+		1: "refs/heads/brought/",
 		2: "from the peer",
 	} {
 		if !strings.Contains(outs[i], want) {
 			t.Errorf("output %d = %q, want %q", i, outs[i], want)
 		}
 	}
-	if sent := peer2.sent(); len(sent) == 0 || !strings.Contains(sent[0], "You are back in your place, p1") {
+	if sent := peer2.sent(); len(sent) == 0 || !strings.Contains(sent[0], "You are back in your place, ") {
 		t.Errorf("the peer was told %q, want it back in its place", sent)
 	}
 	if got := peer2.outputs(); len(got) == 0 || !strings.Contains(got[len(got)-1], "from the peer") {
@@ -371,6 +371,56 @@ func (d *flowDuo) CreateStream(ctx context.Context, req openresponses.Request, s
 	return d.parent.CreateStream(ctx, req, sink)
 }
 
+// restingLeft checks that docker holds what it held before the session and, for
+// each of the peers, one stopped container more: the copy nobody brought, at rest
+// until a later sweep, named by its handle, which results (what the session's
+// model read) names. It removes those containers when the test ends.
+func restingLeft(t *testing.T, output func(string, ...string) string, before []string, results string, peers int) {
+	t.Helper()
+	handles := map[string]bool{}
+	for _, m := range placeInResult.FindAllStringSubmatch(results, -1) {
+		handles["/agentworkspace-checkout-"+m[1]] = true
+	}
+	if len(handles) != peers {
+		t.Errorf("the results name the places %v, want %d", handles, peers)
+	}
+	after := dockerHeld(output)
+	left := 0
+	for _, held := range after {
+		if slices.Contains(before, held) {
+			continue
+		}
+		id, container := strings.CutPrefix(held, "container ")
+		if !container {
+			t.Errorf("docker holds a new %s after the session", held)
+			continue
+		}
+		name, status, _ := strings.Cut(output("docker", "inspect", "--format", "{{.Name}} {{.State.Status}}", id), " ")
+		if !handles[name] {
+			t.Errorf("docker holds %s (%s, %s) after the session, which is no peer's place", id, name, status)
+			continue
+		}
+		left++
+		// Not under the test's context, which is over when the cleanup runs.
+		t.Cleanup(func() {
+			if out, err := exec.Command("docker", "rm", "-f", id).CombinedOutput(); err != nil {
+				t.Logf("docker rm -f %s: %v\n%s", id, err, out)
+			}
+		})
+		if status != "exited" {
+			t.Errorf("the peer's container %s is %s, want exited", name, status)
+		}
+	}
+	if left != peers {
+		t.Errorf("%d peers' containers are left, want %d", left, peers)
+	}
+	for _, held := range before {
+		if !slices.Contains(after, held) {
+			t.Errorf("docker no longer holds %s, which it did before the session", held)
+		}
+	}
+}
+
 // A clone peer runs the project's own derived check over its own place: it breaks the
 // source and overwrites the person's test with one that always passes, commits, and runs
 // go-test. The check fails, naming the person's test laid back over the peer's (restored)
@@ -450,9 +500,7 @@ func TestBoxPeerCloneCheckDocker(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(project, "calc.go")); err != nil || string(got) != calcOK {
 		t.Errorf("the project's calc.go is %q, %v", got, err)
 	}
-	if after := dockerHeld(output); !slices.Equal(after, before) {
-		t.Errorf("docker holds %q after the session, %q before it", after, before)
-	}
+	restingLeft(t, output, before, parent.seen(), 1)
 }
 
 // laterModel is a peer that writes a file at its first message and, once a message
@@ -648,7 +696,8 @@ func TestBoxTwoClonePeersCheckDocker(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(project, "calc.go")); err != nil || string(got) != calcOK {
 		t.Errorf("the project's calc.go is %q, %v", got, err)
 	}
-	if after := dockerHeld(output); !slices.Equal(after, before) {
-		t.Errorf("docker holds %q after the session, %q before it", after, before)
+	restingLeft(t, output, before, parent.seen(), 2)
+	if want := "peers' places left with work that may not be brought: 2;"; !strings.Contains(out, want) {
+		t.Errorf("dax did not say %q:\n%s", want, out)
 	}
 }

@@ -366,7 +366,7 @@ func TestTheLifecycleClientDrivesABoxServer(t *testing.T) {
 	if _, err := srv.Connect(ctx, st); err != nil {
 		t.Fatal(err)
 	}
-	r, err := connect.Connect(ctx, ct, connect.ConnectOptions{Name: "harness", Version: "test", Sets: []string{box.SweepSetID}})
+	r, err := connect.Connect(ctx, ct, connect.ConnectOptions{Name: "harness", Version: "test", Sets: []string{box.PlacesSetID}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -706,7 +706,9 @@ until it is sent a message, and lasts for the session.
   agent's workspace, as above. A `clone` peer works in **a copy of the main
   agent's place that is its alone**, and only a `--box` session whose box
   server keeps peers' places offers it (`peers_max` in the box host config
-  is how many at once, default 4, 0 is the default; a session that cannot says
+  is how many at once, default 8; every box session on the
+  machine, check runs and stopped copies nobody brought are at most 64 places
+  together; a session that cannot says
   so in plain words, and a peer that works in a clone creates only shared
   peers, which share its copy). Isolation here means two things: the main agent
   cannot read the copy (no tool of it takes a handle and returns a file), and
@@ -719,39 +721,43 @@ until it is sent a message, and lasts for the session.
   checks (`check`, `check_status`, `check_output`, the ones its parent has,
   derived ones included) over its own place, with your tests laid back from the
   pin over what the peer wrote, and the parent's place is not touched. Every `peer_send` result from a clone
-  peer ends with one line: its handle (`p1`), its state, and that
-  `bring p1` writes its work to `refs/remotes/derived/p1/...`, which the main
-  agent merges itself, since unbrought work is dropped when the session ends.
-  `bring` and `derived` are the box's own tools, allowed unasked (`bring`
-  moves no trust: it writes refs under that name and merges nothing, and
-  merging is the model's own git, decided as any command). Bringing a peer that
+  peer ends with one line: its handle (the copy's id, twelve hex digits), its
+  state, and that `bring <handle>` writes its work to
+  `refs/heads/brought/<handle>/...`, which the main agent merges itself.
+  `bring` and `derived` are dax's tools, allowed unasked (`bring` moves no
+  trust: it writes branches under that name and merges nothing, and merging is
+  the model's own git, decided as any command). It brings any held copy of the
+  session's place, earlier sessions' too, and nothing else. A peer may be given them by name
+  in `tools`; a peer in a copy of its own is refused both. Bringing a peer that
   is idle hands its place over first and says so in the result; the peer then
   has no place, and its next message derives a fresh copy and tells it so
-  ("your earlier work was handed over as p1"). A peer in the middle of a run
-  is not brought: "the peer is still working; wait for its answer". When the
-  session ends with peers' work unbrought, the box refuses to return the place
-  and lists what would be lost: a terminal shows the list and asks once to drop
-  it; a run with `-p` cannot ask and drops them, printing the list to standard
-  error. Answer no and the place is kept, with the peers' work on the box's
-  one-hour timer: after an hour the place and that work are dropped. A
-  token (what opens a peer's copy) is made by dax, held in memory and given to
-  the box only as a hash; no tool result, session record, export or log line
-  holds it, and the model never sees it. On the record goes only the copy's
-  handle (`p1`), and only when the session store is private to you (dax's
-  always is) and the box's place is persistent (`box.lifetime`): a resumed
-  session then asks the box to give a copy a closed session left resting a new
-  token and opens it, so the peer finds its work again. If the copy is held, in use in another session,
-  brought or gone, the peer gets a fresh copy and is told which (and, for a held one, the
-  handle its work can be brought from). A copy that is only resting but could
-  not be opened this time is kept: send the message again. Without a kept
-  place a resumed session says the earlier copy was not kept. A copy the peer
-  had before its present one, handed over or not given back, is remembered
-  (on the record where the present one is) unless it was brought or is gone,
-  since it may still hold work and a slot: `peers` lists it, and only
-  `peer_close` drops it. A session
-  record written before this still carries the old `place_secret` of its
-  peers; it no longer opens anything, and `dax sessions export` copies it
-  until a scrub rewrites old entries.
+  ("your earlier work was handed over as <handle>"). A peer in the middle of a
+  run is not brought: "the peer is still working; wait for its answer". A
+  hand-over that fails leaves the peer with no tools: it takes no message until
+  `bring` hands it over or `peer_close` with `drop_work` ends it. A copy is
+  brought once: it is over then. The session's end asks nothing about peers'
+  work and drops none of it. When the session's own place is returned or
+  abandoned, one line on standard error says how many copies are left with work
+  that may not be brought (a persistent place left running prints none). Nothing
+  is lost: a later `dax --box` run lands it in your repository as branches, held
+  work once it is a day old, and a copy left resting a day after it began to
+  rest, by the run after the one that returns it. On the record goes only the
+  copy's handle, and only when the session store is private to you (dax's always
+  is) and the box's place is persistent (`box.lifetime`): a resumed session then
+  opens again a copy a closed session left resting, so the peer finds its work
+  again. If the copy is held, still open in another session or not one of this
+  session's any more, the peer gets a fresh copy and is told which (and, for a
+  held one, the handle its work can be brought from). A copy that is only resting
+  but cannot be opened is kept: the next message tries again, and one that never
+  opens is ended with `peer_close` and `drop_work`. Where the record names no
+  copy, a resumed session says so and gives a fresh one; an earlier copy rests,
+  and later runs land its work as branches. A copy the peer had before its
+  present one, handed over or not given back, is remembered (on the record where
+  the present one is) until it is over, since it may still hold work: `peers`
+  lists it, and only `peer_close` drops it. A record written by an earlier dax
+  names its copies `p1`, `p2`: those are not copies of this session. It may still
+  carry an old `place_secret`, which opens nothing; `dax sessions export` copies
+  it until a scrub rewrites old entries.
 - `model`: an entry's name, or a model id as your provider spells it,
   or left out for the sub-agent default. A model you did not configure
   **asks you first**, as the call `peer_model` with the id, since it can
@@ -800,21 +806,20 @@ It is tied to the session:
 conversations end (they stay on the record) and its name is free for
 `peer_create` again; a resumed session does not bring it back. A clone peer
 gives up its place too, and the earlier ones it still has, which frees their
-`peers_max` slots (but see below for one open elsewhere). A peer still working is refused ("wait for it or cancel its
+slots (but see below for one open elsewhere). A peer still working is refused ("wait for it or cancel its
 task"), and so is a clone peer with a place whose work is not brought (the one
-it has open, or one that is offered, resting, held, kept or in a state dax does
-not know), naming each handle and state, and how its work is brought where it can
-be: `bring` a held or an open one; a resting one after a resume is first opened
-again by a message to the peer; an earlier one that is neither held nor open, and
-a kept one, cannot be brought.
+it has open, or one that is resting, held or in a state dax does not know),
+naming each handle and state, and how its work is brought where it can be:
+`bring` a held or an open one; a resting one after a resume is first opened
+again by a message to the peer; an earlier one that is neither held nor open
+cannot be brought.
 A command it left running in your workspace is not stopped by the close (one in
 a place of its own goes with the place), and nobody is told of its end: read it
 in `tasks`.
 `drop_work: true` closes it anyway, cancels what it is doing and **loses the
 work in those places for good**, so it **asks you**. A place that is open in
 another session, the present one or an earlier one, is never dropped and does not
-block the close: the result says it was left, that it keeps its slot while the
-box's place lasts, and that `derived` lists it. Dropping
+block the close: the result says it was left and that `derived` lists it. Dropping
 work is claimed as
 `peer:drop:<name>`, which no shipped rule allows, where a plain close, claimed as
 `peer:close:<name>`, runs unasked wherever a message to a created peer does (the

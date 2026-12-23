@@ -11,7 +11,6 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
-	"github.com/ChristopherDavenport/workspace-mcp/box"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/maker"
 	"github.com/ChristopherDavenport/workspace-mcp/tools"
@@ -21,17 +20,6 @@ import (
 // with a context of its own (Lifecycle). It is the box server's own bound.
 const ReturnTimeout = 10 * time.Minute
 
-// The lifecycle tools' names, as the box server serves them.
-const (
-	toolMake    = "make"
-	toolReturn  = "return"
-	toolAbandon = "abandon"
-	toolSweep   = "sweep"
-	toolDerive  = "derive"
-	toolReissue = "reissue"
-	toolDrop    = "drop"
-)
-
 // Caller is what the box's tools are called through: a connected executor's
 // Call (connect.Remote's), or any other that answers a call the same way.
 type Caller interface {
@@ -39,7 +27,9 @@ type Caller interface {
 }
 
 // Lifecycle is the harness's client of a box server's lifecycle tools: the
-// sweep at a session's start, the make, and the return or abandon at its end.
+// sweep at a session's start, the make, and the return or abandon at its end;
+// and of the tools of the box's places set (box.PlacesSetID), which the
+// connection that calls them asks for.
 // Each call runs inline, as the harness's own, so a call that answers a task is
 // an error, as connect.Maker's is.
 type Lifecycle struct{ c Caller }
@@ -58,7 +48,7 @@ type makeArgs struct {
 // done with each. It runs before a make.
 func (l *Lifecycle) Sweep(ctx context.Context) ([]agentworkspace.Swept, error) {
 	var out []agentworkspace.Swept
-	err := l.call(ctx, toolSweep, struct{}{}, &out, &out)
+	err := l.call(ctx, "sweep", struct{}{}, &out, &out)
 	return out, err
 }
 
@@ -73,7 +63,7 @@ func (l *Lifecycle) Make(ctx context.Context, mode agentworkspace.MakeMode, pers
 		Found bool                `json:"found"`
 	}
 	var partial agentworkspace.Made
-	if err := l.call(ctx, toolMake, makeArgs{Mode: mode, Persistent: persistent}, &ans, &partial); err != nil {
+	if err := l.call(ctx, "make", makeArgs{Mode: mode, Persistent: persistent}, &ans, &partial); err != nil {
 		return partial, false, err
 	}
 	return ans.Made, ans.Found, nil
@@ -83,62 +73,29 @@ func (l *Lifecycle) Make(ctx context.Context, mode agentworkspace.MakeMode, pers
 // not cut by ctx's cancel: it ends when the box's maker does, or at
 // ReturnTimeout. A partial result comes back beside an error.
 func (l *Lifecycle) Return(ctx context.Context) (agentworkspace.Returned, error) {
-	return l.end(ctx, toolReturn)
+	return l.end(ctx, "return")
 }
 
 // Abandon ends the session's place and brings back what its return can, under
 // the same bound as Return.
 func (l *Lifecycle) Abandon(ctx context.Context) (agentworkspace.Returned, error) {
-	return l.end(ctx, toolAbandon)
+	return l.end(ctx, "abandon")
 }
 
 // end is Return or Abandon: the tool runs under ReturnTimeout, and ctx's cancel
 // does not reach it.
 func (l *Lifecycle) end(ctx context.Context, tool string) (agentworkspace.Returned, error) {
-	return l.endWith(ctx, tool, false)
-}
-
-// ReturnDropping is Return with the derived places the place still holds
-// dropped (drop_peers): what Return refuses to end while any is live.
-func (l *Lifecycle) ReturnDropping(ctx context.Context) (agentworkspace.Returned, error) {
-	return l.endWith(ctx, toolReturn, true)
-}
-
-// AbandonDropping is Abandon with the derived places the place still holds dropped.
-func (l *Lifecycle) AbandonDropping(ctx context.Context) (agentworkspace.Returned, error) {
-	return l.endWith(ctx, toolAbandon, true)
-}
-
-// PeersRefusal says whether err is a return's or abandon's refusal because the place
-// still holds derived places, and gives the box's own list of what would be lost.
-func PeersRefusal(err error) (list string, ok bool) {
-	if err == nil {
-		return "", false
-	}
-	text := err.Error()
-	_, after, found := strings.Cut(text, "still holds derived places that would be lost: ")
-	if !found {
-		return "", false
-	}
-	list, _, _ = strings.Cut(after, ". Bring the held ones")
-	return list, true
-}
-
-func (l *Lifecycle) endWith(ctx context.Context, tool string, dropPeers bool) (agentworkspace.Returned, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ReturnTimeout)
 	defer cancel()
 	var out agentworkspace.Returned
 	var raw json.RawMessage
-	args := struct {
-		DropPeers bool `json:"drop_peers,omitempty"`
-	}{dropPeers}
-	if err := l.call(ctx, tool, args, &raw, &out); err != nil {
+	if err := l.call(ctx, tool, struct{}{}, &raw, &out); err != nil {
 		return out, err
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return out, fmt.Errorf("boxplace: %s answered what is not its result: %w", tool, err)
 	}
-	if tool == toolReturn {
+	if tool == "return" {
 		// The box's return says, for each configured check, whether the tree it
 		// carried is the tree the check last ran on. Summary shows a return's
 		// notes, so the words are not dropped.
@@ -297,44 +254,56 @@ func shortLine(s string) string {
 	return s
 }
 
-// Derive derives a place for a peer from the session's place: the handle, which names
-// it to the model. The harness made the token and sends only its verifier, so
-// nothing the box answers can hold the token. The call is the harness's: its
-// set (box.PeerPlaceSetID) is asked for by the connection that makes it.
-func (l *Lifecycle) Derive(ctx context.Context, verifier string) (box.DeriveResult, error) {
-	var out box.DeriveResult
-	err := l.call(ctx, toolDerive, struct {
-		Verifier string `json:"verifier"`
-	}{verifier}, &out, nil)
-	return out, err
+// Derive makes this session's place a new one from a snapshot of the place
+// from, which another session holds.
+func (l *Lifecycle) Derive(ctx context.Context, from string) (agentworkspace.Made, error) {
+	return l.arrive(ctx, "derive", struct {
+		From string `json:"from"`
+	}{from})
 }
 
-// Reissue gives the derived place with the handle a new token, by its verifier: the
-// old token opens nothing from then on. The box refuses while a session holds the
-// place and once it is over, in fixed words.
-func (l *Lifecycle) Reissue(ctx context.Context, handle, verifier string) (box.ReissueResult, error) {
-	var out box.ReissueResult
-	err := l.call(ctx, toolReissue, struct {
-		Handle   string `json:"handle"`
-		Verifier string `json:"verifier"`
-	}{handle, verifier}, &out, nil)
-	return out, err
+// Reopen makes this session's place the place id, which nobody holds.
+func (l *Lifecycle) Reopen(ctx context.Context, id string) (agentworkspace.Made, error) {
+	return l.arrive(ctx, "reopen", struct {
+		Place string `json:"place"`
+	}{id})
 }
 
-// Derived lists the derived places the place holds, each with its state, as the
-// derived tool tells them.
-func (l *Lifecycle) Derived(ctx context.Context) ([]box.PeerView, error) {
-	var out struct {
-		Derived []box.PeerView `json:"derived"`
+// arrive is Derive or Reopen, which answer as make does.
+func (l *Lifecycle) arrive(ctx context.Context, tool string, args any) (agentworkspace.Made, error) {
+	var ans struct {
+		Made agentworkspace.Made `json:"made"`
 	}
-	err := l.call(ctx, "derived", struct{}{}, &out, nil)
+	err := l.call(ctx, tool, args, &ans, nil)
+	return ans.Made, err
+}
+
+// Bring writes the held work of the returned place from into this session's
+// place, under the name as, and ends from.
+func (l *Lifecycle) Bring(ctx context.Context, from, as string) (agentworkspace.Brought, error) {
+	var out agentworkspace.Brought
+	err := l.call(ctx, "bring", struct {
+		From string `json:"from"`
+		As   string `json:"as"`
+	}{from, as}, &out, nil)
+	return out, err
+}
+
+// Derived lists the places derived from the place of, as the maker has them.
+func (l *Lifecycle) Derived(ctx context.Context, of string) ([]agentworkspace.DerivedChild, error) {
+	var out struct {
+		Derived []agentworkspace.DerivedChild `json:"derived"`
+	}
+	err := l.call(ctx, "derived", struct {
+		Of string `json:"of"`
+	}{of}, &out, nil)
 	return out.Derived, err
 }
 
-// Drop drops the derived place with the handle, whatever state it is in.
-func (l *Lifecycle) Drop(ctx context.Context, handle string) error {
+// Drop ends the place id, which nobody holds, with its work.
+func (l *Lifecycle) Drop(ctx context.Context, id string) error {
 	var out json.RawMessage
-	return l.call(ctx, toolDrop, struct {
-		Handle string `json:"handle"`
-	}{handle}, &out, nil)
+	return l.call(ctx, "drop", struct {
+		Place string `json:"place"`
+	}{id}, &out, nil)
 }

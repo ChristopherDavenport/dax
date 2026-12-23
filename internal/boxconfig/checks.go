@@ -218,13 +218,17 @@ func checkLanguage(prefix string, servers []string, max int) error {
 	return nil
 }
 
-// MaxPeers bounds peers_max.
-const MaxPeers = 16
+// DefaultPeersMax is peers_max where neither the host nor the profile sets it,
+// and MaxPeers bounds it.
+const (
+	DefaultPeersMax = 8
+	MaxPeers        = 16
+)
 
 // checkPeersMax refuses a peers_max out of its bounds.
 func checkPeersMax(prefix string, n int) error {
 	if n < 0 || n > MaxPeers {
-		return fmt.Errorf("%speers_max %d: between 0 (the default, 4) and %d", prefix, n, MaxPeers)
+		return fmt.Errorf("%speers_max %d: between 0 (the default, %d) and %d", prefix, n, DefaultPeersMax, MaxPeers)
 	}
 	return nil
 }

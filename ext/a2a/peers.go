@@ -163,12 +163,11 @@ type Definition struct {
 	Cloned bool   `json:"cloned,omitempty"`
 	// PlaceHandle is the open place's, put on the record only where the session's
 	// store is private to the user and the place persists, so that a resumed session
-	// finds a resting place again and has the box reissue its credential. No
-	// credential is ever on the record: an older record's place_secret member is
-	// not read and is not written again.
+	// opens a resting place again. An older record's handle (p1) names no place, and
+	// its place_secret member is not read and is not written again.
 	PlaceHandle string `json:"place_handle,omitempty"`
 	// EarlierPlaces are the handles of the places the peer had before PlaceHandle
-	// that were not brought or gone when it moved on, and so may hold work, oldest
+	// that were not gone when it moved on, and so may hold work, oldest
 	// first; peer_close drops them. It is written where PlaceHandle is.
 	EarlierPlaces []string `json:"earlier_places,omitempty"`
 	// Closed says the peer was closed (peer_close): the last entry of a name on the

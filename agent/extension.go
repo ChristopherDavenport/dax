@@ -188,21 +188,13 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		}
 		own := map[string]bool{}
 		var tools []connect.Bound
-		var pre func(context.Context, string, json.RawMessage) (string, error)
-		if e.BeforeCall != nil {
-			pre = e.BeforeCall(env)
-		}
 		for _, t := range set.Tools() {
 			if t.Set != setID(e) || skip[t.Set] {
 				continue
 			}
 			a.bound[t.Set] = true
 			tools = append(tools, t)
-			adapter := t.Adapter
-			if pre != nil {
-				adapter = beforeCall(adapter, pre)
-			}
-			a.tools = append(a.tools, adapter)
+			a.tools = append(a.tools, t.Adapter)
 			if err := claim(e.Name, t.Name(), "tool"); err != nil {
 				return nil, err
 			}
@@ -773,25 +765,4 @@ func (e *sessionEnv) OnClose(fn func()) {
 	e.s.closeMu.Lock()
 	defer e.s.closeMu.Unlock()
 	e.s.onClose = append(e.s.onClose, fn)
-}
-
-// beforeCall is t with the extension's step run before each call: after the
-// policy allowed it, and with the step's note said before the result.
-func beforeCall(t agenttool.Tool, pre func(context.Context, string, json.RawMessage) (string, error)) agenttool.Tool {
-	return agenttool.Wrap(t, func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-		note, err := pre(ctx, t.Name(), call.Args)
-		if err != nil {
-			return agenttool.Result{}, err
-		}
-		res, err := t.Execute(ctx, call)
-		if err == nil && note != "" {
-			switch {
-			case len(res.Output.Parts) > 0:
-				res.Output.Parts = append(openresponses.Contents{&openresponses.Text{Text: note + "\n\n"}}, res.Output.Parts...)
-			default:
-				res.Output.Text = note + "\n\n" + res.Output.Text
-			}
-		}
-		return res, err
-	})
 }
