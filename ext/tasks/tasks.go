@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/foreign"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
@@ -175,9 +177,14 @@ func (e *entry) ended() bool {
 }
 
 // find is the task id names: by its whole id, by a unique prefix of at
-// least 6 characters, or by the ID of the call that started it.
+// least 6 characters, or by the ID of the call that started it; as it is
+// or quoted, as foreign.ID writes one, which cuts a very long one to a
+// prefix of it.
 func (r *registry) find(id string) (*entry, error) {
 	id = strings.TrimSpace(id)
+	if u, err := strconv.Unquote(id); err == nil && strings.HasPrefix(id, `"`) {
+		id = u
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if e, ok := r.byID[id]; ok {
@@ -187,7 +194,7 @@ func (r *registry) find(id string) (*entry, error) {
 	for _, e := range r.all {
 		if e.call == id || (len(id) >= 6 && strings.HasPrefix(e.id, id)) {
 			if hit != nil {
-				return nil, fmt.Errorf("task %q is ambiguous; give more of its id", id)
+				return nil, fmt.Errorf("task %q is ambiguous; give more of its id, or the id of its call", id)
 			}
 			hit = e
 		}
@@ -198,21 +205,24 @@ func (r *registry) find(id string) (*entry, error) {
 	return hit, nil
 }
 
-// line is e's state in one line.
+// line is e's state in one line. The task's ID, status and message and an
+// error reading it are the text of whoever runs the task: quoted where
+// not plain (package foreign).
 func (e *entry) line(ctx context.Context) string {
+	head := fmt.Sprintf("[%s] %s (call %s)", foreign.ID(e.id), foreign.ID(e.tool), foreign.ID(e.call))
 	st, err := e.task.State(ctx)
 	if err != nil {
-		return fmt.Sprintf("[%s] %s (call %s): state unreadable: %v", e.id, e.tool, e.call, err)
+		return head + ": state unreadable: " + strconv.Quote(oneLine(err.Error()))
 	}
-	state := string(st.Status)
+	state := foreign.Status(st.Status)
 	if !st.Status.Terminal() {
 		state += " for " + time.Since(e.started).Round(time.Second).String()
 	}
 	msg := ""
 	if m := oneLine(st.Message); m != "" {
-		msg = ": " + m
+		msg = ": " + strconv.Quote(m)
 	}
-	return fmt.Sprintf("[%s] %s (call %s) %s%s", e.id, e.tool, e.call, state, msg)
+	return head + " " + state + msg
 }
 
 // listArgs are the tasks tool's arguments: none.
@@ -300,7 +310,7 @@ func (r *registry) output(ctx context.Context, e *entry) string {
 	r.mu.Unlock()
 	text, next, err := to.Output(ctx, since)
 	if err != nil {
-		return head + "\n[output unreadable: " + err.Error() + "]"
+		return head + "\n[output unreadable: " + strconv.Quote(oneLine(err.Error())) + "]"
 	}
 	dropped := next - int64(len(text)) - since
 	if len(text) > show {

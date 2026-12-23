@@ -2,11 +2,13 @@ package agent
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/openresponses"
 
+	"github.com/ChristopherDavenport/dax/internal/foreign"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
@@ -28,11 +30,13 @@ func withTaskGuide(t agenttool.Tool) agenttool.Tool {
 		if err != nil || res.Task == nil {
 			return res, err
 		}
+		// The ID may be a remote server's, and a text of agentturn's
+		// names it quoted.
 		id := res.Task.ID()
-		if strings.Contains(outputText(res.Output), id) {
+		if text := outputText(res.Output); strings.Contains(text, id) || strings.Contains(text, strconv.Quote(id)) {
 			return res, nil
 		}
-		guide := taskguide.Started(what, id)
+		guide := taskguide.Started(what, foreign.ID(id))
 		switch {
 		case len(res.Output.Parts) > 0:
 			res.Output.Parts = append(res.Output.Parts, &openresponses.InputText{Text: guide})

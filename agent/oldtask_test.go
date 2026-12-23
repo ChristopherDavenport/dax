@@ -149,7 +149,7 @@ func TestASessionWithTaskCallsStillResumes(t *testing.T) {
 		}
 	}
 	all := strings.Join(said, "\n")
-	for _, want := range []string{"report of one", "running in the background as task-1", "task task-1: failed", `the task was lost: agentturn: the agent has no tool "task"`} {
+	for _, want := range []string{"report of one", "running in the background as task-1", `task "task-1": failed`, `the task was lost: agentturn: the agent has no tool "task"`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the model was not told %q:\n%s", want, all)
 		}

@@ -178,7 +178,7 @@ func TestConfiguredAndCreatedPeersAreListedAndAddressedAlike(t *testing.T) {
 	t.Logf("peers:\n%s", got[3])
 	for _, want := range []string{
 		"2 peers. Send one a message with peer_send.\n\n",
-		"painter: configured, at " + up.URL + "\n  Paints things.\n  relation subsession: its task is stopped if a call is abandoned\n  conversation main: idle\n\n",
+		"painter: configured, at " + up.URL + "\n  | Paints things.\n  relation subsession: its task is stopped if a call is abandoned\n  conversation main: idle\n\n",
 		"scout: created, in this session\n  looks things up\n  model scripted; tools ",
 	} {
 		if !strings.Contains(got[3], want) {

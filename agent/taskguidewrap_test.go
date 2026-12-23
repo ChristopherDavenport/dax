@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -65,5 +66,39 @@ func TestTheTaskGuideTellsTheModelOfATaskItWasNotTold(t *testing.T) {
 	}
 	if withTaskGuide(nil) != nil {
 		t.Error("withTaskGuide(nil) is not nil")
+	}
+}
+
+// A task ID a remote server chose is quoted in the guidance, and a text
+// that names it quoted is not told it again.
+func TestTheTaskGuideQuotesARemotesID(t *testing.T) {
+	task := jobTask{id: hostileID, done: make(chan struct{})}
+	run := func(said string) string {
+		inner := agenttool.NewFunc("slow", "A slow tool.", nil, func(context.Context, agenttool.Call) (agenttool.Result, error) {
+			r := agenttool.Text(said)
+			r.Task = task
+			return r, nil
+		})
+		got, err := withTaskGuide(inner).Execute(context.Background(), agenttool.Call{ID: "c1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Output.Text
+	}
+	got := run("under way")
+	if want := "under way\n" + taskguide.Started("The work of slow", strconv.Quote(hostileID)); got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+	if strings.Count(got, "\n") != 1 {
+		t.Errorf("the ID added a line: %q", got)
+	}
+	named := "its task " + strconv.Quote(hostileID) + " waits"
+	if got := run(named); got != named {
+		t.Errorf("text = %q, want it as it was", got)
+	}
+	// A very long ID is cut in the guidance.
+	task.id = strings.Repeat("a", 1000)
+	if got, want := run("under way"), "under way\n"+taskguide.Started("The work of slow", strings.Repeat("a", 256)); got != want {
+		t.Errorf("text = %q, want %q", got, want)
 	}
 }

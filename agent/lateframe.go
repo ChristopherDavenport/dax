@@ -10,6 +10,7 @@ package agent
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/ChristopherDavenport/agenttool"
@@ -17,6 +18,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/foreign"
 )
 
 // lateAnswerBytes is the most of a sub-agent's or a peer message's answer
@@ -63,17 +65,23 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 			payload = fmt.Sprintf("The task was cancelled (%s) before it produced a result.", st.Message)
 		}
 	}
-	status := string(st.Status)
+	// A status agenttool does not know is a server's own string: quoted.
+	status := foreign.Status(st.Status)
 	// A completed task whose result says it is an error (a process that
 	// exited non-zero) is told so, in the words agentturn's and
 	// openresponses' frames use; a work error says "failed" already.
 	isErr := st.Status == agenttool.TaskCompleted && st.Result != nil && st.Result.IsError
+	// The header is outside the markers: the call's ID and the tool are a
+	// model's and the task's ID may be a remote agent's or server's, so
+	// each is quoted, and bounded so that the status and the closing
+	// bracket stay within the header's cut.
 	// A call compacted away has no tool name to give.
-	call := late.CallID
+	call := quoted(late.CallID)
 	if late.Tool != "" {
-		call += " (" + late.Tool + ")"
+		call += " (" + quoted(late.Tool) + ")"
 	}
-	header := fmt.Sprintf("[The late result of your call %s, task %s: %s.]", call, st.ID, status+withError(isErr))
+	task := quoted(st.ID)
+	header := fmt.Sprintf("[The late result of your call %s, task %s: %s.]", call, task, status+withError(isErr))
 	max := deliveryHeaderBytes
 	if haveDetails {
 		// The task is completed, whatever the work ended in (a work
@@ -86,7 +94,7 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 		case extension.LateNeedsApproval:
 			status = "stopped"
 		}
-		header = fmt.Sprintf("[The late result of your call %s, task %s: %s.", call, st.ID, status+withError(isErr))
+		header = fmt.Sprintf("[The late result of your call %s, task %s: %s.", call, task, status+withError(isErr))
 		header += " " + lateSentence(details)
 		if details.Note != "" {
 			header += " " + details.Note
@@ -105,6 +113,20 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 		return openresponses.UserText(text), nil
 	}
 	return openresponses.UserMessage(append(openresponses.Contents{&openresponses.InputText{Text: text}}, rest...)...), nil
+}
+
+// quotedBytes is the most of one quoted value of a header: what %q over
+// oneLine takes when nothing in the value needs escaping.
+const quotedBytes = 133
+
+// quoted is s as one quoted value of a header, %q over oneLine, cut
+// further when its escapes would take it past quotedBytes.
+func quoted(s string) string {
+	q := strconv.Quote(oneLine(s))
+	for n := 120; len(q) > quotedBytes && n > 0; n -= 8 {
+		q = strconv.Quote(clipLine(s, n))
+	}
+	return q
 }
 
 // withError is the words after a status for a result marked as an error.

@@ -53,6 +53,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/foreign"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
@@ -1170,8 +1171,9 @@ func (p *peer) steer(ctx context.Context, label string, f *flight, input string)
 	if err != nil {
 		return agenttool.Result{}, fmt.Errorf("delivering to the working conversation %s of %s: %w", label, p.name, err)
 	}
-	return text(fmt.Sprintf("[delivered to agent %q, which is still working on its task %s (%s) in the conversation %s. It reads the message before it goes on; its answer arrives by itself, as a report if its work goes on after it and else as the late result of the call that started the task.]",
-		p.name, task.ID, task.Status.State, label)), nil
+	// The task's ID and state are the remote agent's text: cut and quoted.
+	return text(fmt.Sprintf("[delivered to agent %q, which is still working on its task %q (%q) in the conversation %s. It reads the message before it goes on; its answer arrives by itself, as a report if its work goes on after it and else as the late result of the call that started the task.]",
+		p.name, foreign.Cut(string(task.ID), foreign.IDBytes), foreign.Cut(string(task.Status.State), foreign.IDBytes), label)), nil
 }
 
 // flying is the conversation's task in flight, or nil.

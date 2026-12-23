@@ -27,7 +27,7 @@ import (
 )
 
 // heldTask finds, in a peer_send output, the task the call handed back.
-var heldTask = regexp.MustCompile(`its task (\S+) waits`)
+var heldTask = regexp.MustCompile(`its task "([^"\\]+)" waits`)
 
 // heldScript is the model of both sides. The main agent makes calls, one
 // a request, in order, and answers anything else with "caller saw: " and
