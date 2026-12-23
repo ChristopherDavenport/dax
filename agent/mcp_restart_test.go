@@ -425,7 +425,7 @@ func TestAnMCPServerInTheExecutorIsStartedAgainAfterAReconnect(t *testing.T) {
 	defer CaptureWarnings(&warned)()
 	box := t.TempDir()
 	t.Setenv(executorRoot, box)
-	ex, err := DialExecutor(ctx, []string{os.Args[0]}, ExecutorOptions{Name: "dax", Version: "test"})
+	ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}

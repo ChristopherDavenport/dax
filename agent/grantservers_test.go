@@ -72,7 +72,7 @@ func TestAnOfferedServersIdentity(t *testing.T) {
 	if got := id(o, at("", ""), "p"); got != nil {
 		t.Errorf("a server with no address was identified: %+v", got)
 	}
-	box := Options{Executor: &Executor{trustPlace: true}}
+	box := Options{Executor: &Executor{made: true}}
 	if got := id(box, at("", ""), "u"); got == nil || *got != (grantServer{Origin: originBox, Name: "u"}) {
 		t.Errorf("a box's unit: %+v", got)
 	}

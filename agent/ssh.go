@@ -1,17 +1,14 @@
 package agent
 
-// This file is the executor over ssh (--workspace ssh://): this program's
-// own binary on another machine, serving its tool sets in a directory
-// there, and the identity a directory there is known by.
+// This file holds what only a workspace over ssh has (--workspace ssh://,
+// SSHWorkspace): the checks of what it is given and reports, and the
+// identity a directory there is known by.
 
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -28,94 +25,6 @@ import (
 // sshRedial is how long a reconnection over ssh has: it may have to copy
 // the program to the remote again.
 const sshRedial = 5 * time.Minute
-
-// DialSSH runs this program's tools in target, a directory on another
-// machine reached over ssh, and connects to them: the local ssh, with your
-// ssh configuration, keys and host keys, starts "workspace-mcp serve" of
-// this program's own binary there, which is copied to the remote's cache
-// when it is not there (a program of the same version on the remote's PATH
-// stands for it when the remote is of another platform). It is exported so
-// that a program built on dax can start its session in a directory over ssh
-// as dax's command line does with --workspace ssh://. The program must
-// have dax's hidden workspace-mcp command, as one run through dax.Main has.
-//
-// Of o, Name, Version, Secrets, KeyEnv, LauncherEnv, MaxReadBytes and Hide
-// apply. LauncherEnv are variables of this machine given to the local ssh
-// (a ProxyCommand's, a cloud profile), besides HOME, PATH, SSH_AUTH_SOCK,
-// USER and the locale; none may be KeyEnv or one of Secrets. No variable is
-// passed to the tools on the remote. A server over ssh reads at most
-// tool.DefaultMaxRead bytes of a file: a larger MaxReadBytes is warned of.
-//
-// The executor's workspace is never taken for a directory of this
-// machine's, however alike the paths: its descriptor's ref names the host
-// and port (ssh://host:port, without the user), so the sessions, the
-// memory, the saved grants and the trust of a project are one host's. A
-// session recorded there is resumed only there. Its root is the one the
-// remote reports, which must be an absolute, cleaned path; where it is not
-// target's path, one line says both. The MCP servers the remote declares in
-// its servers.json start only once that list is trusted (Options.TrustMCP):
-// the model's own bash can write the file.
-//
-// A call in flight when the connection drops fails, and the next connects
-// again. The server on the remote, and what it runs, may go on until that
-// machine's sshd notices the drop, which can take hours, while a new one
-// starts beside it, so a command that was running may still finish.
-func DialSSH(ctx context.Context, target connect.SSHTarget, o ExecutorOptions) (*Executor, error) {
-	if err := checkHide(o.Hide); err != nil {
-		return nil, err
-	}
-	if err := checkDialed(o); err != nil {
-		return nil, err
-	}
-	name, err := programName(o.Name)
-	if err != nil {
-		return nil, err
-	}
-	env, err := sshLauncherEnv(os.Environ(), o)
-	if err != nil {
-		return nil, err
-	}
-	file, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("ssh: this program's binary, which the remote runs: %w", err)
-	}
-	if real, err := filepath.EvalSymlinks(file); err == nil {
-		file = real
-	}
-	ref := config.SSHRef(target)
-	dial := connect.SSH(target, connect.Provision{
-		File: file, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		Name: name, Version: releasedVersion(o.Version), Prefix: []string{"workspace-mcp"},
-	}, connect.SSHOptions{
-		Env: env, Project: ref, LanguageServers: o.LanguageServers, LanguageServersMax: o.LanguageServersMax,
-		EcosystemChecks: o.EcosystemChecks,
-		Log:             func(line string) { fmt.Fprintf(warnings{}, "dax: %s\n", line) },
-	})
-	ex, err := connectExecutor(ctx, dial, connect.ConnectOptions{
-		Name: o.Name, Version: o.Version, MaxReadBytes: o.MaxReadBytes, RedialTimeout: sshRedial,
-		Warn: func(line string) { fmt.Fprintf(warnings{}, "dax: %s\n", sshWarning(line)) },
-	})
-	if err != nil {
-		return nil, err
-	}
-	// The identity is ours, not the remote's word: a remote that reported
-	// no ref, or another machine's, would be taken for a directory of this
-	// one, with its trust and its memory. The root is the remote's, and is
-	// held to what a directory's path is.
-	d := ex.view.descriptor()
-	moved, err := checkRemoteRoot(target, d.Root)
-	if err != nil {
-		ex.Close()
-		return nil, err
-	}
-	if moved != "" {
-		fmt.Fprintf(warnings{}, "dax: %s\n", moved)
-	}
-	ex.view.setDescriptor(workspace.Descriptor{Kind: workspace.KindLocal, Ref: ref, Host: target.Host, Instance: d.Instance, Root: d.Root})
-	ex.addr = sshID(target)
-	ex.hide = o.Hide
-	return ex, nil
-}
 
 // checkRemoteRoot holds root, what the remote reached at t reports as its
 // directory, to an absolute, cleaned path of UTF-8 with no control
@@ -139,7 +48,7 @@ func checkRemoteRoot(t connect.SSHTarget, root string) (moved string, err error)
 // sshLauncherEnv is what the local ssh is given besides what it always
 // gets: the variables of base that o.LauncherEnv names, none of them the
 // model's key or an extension's secret.
-func sshLauncherEnv(base []string, o ExecutorOptions) ([]string, error) {
+func sshLauncherEnv(base []string, o LaunchOptions) ([]string, error) {
 	for _, n := range o.LauncherEnv {
 		if n == o.KeyEnv {
 			return nil, fmt.Errorf("ssh: %s holds the model's key, which never leaves this process; take it out of workspace.ssh_env", n)
@@ -208,20 +117,23 @@ func sshWarning(line string) string {
 	return executorWarning(line)
 }
 
-// sshID identifies the address an executor over ssh was reached at, as the
-// other two do theirs: the URL without its user, and without a slash at the
-// path's end.
-func sshID(t connect.SSHTarget) string {
+// sshAddress is the Workspace.Address of the directory over ssh t: the URL
+// without its user, and without a slash at the path's end.
+func sshAddress(t connect.SSHTarget) string {
 	t.User = ""
 	if p := strings.TrimRight(t.Path, "/"); p != "" || t.Home {
 		t.Path = p
 	}
-	return addressID(struct {
+	return addressText(struct {
 		SSH string `json:"ssh"`
 	}{t.String()})
 }
 
-// ListExecutorSSH is ListExecutor for a directory over ssh, as DialSSH
+// sshID identifies the address a directory over ssh is reached at, as the
+// header marks it.
+func sshID(t connect.SSHTarget) string { return hashAddress(sshAddress(t)) }
+
+// ListExecutorSSH is ListExecutor for a directory over ssh, as SSHWorkspace
 // reaches it: nothing is dialed.
 func ListExecutorSSH(ctx context.Context, root string, target connect.SSHTarget) (workspace.Descriptor, []agentsession.Summary, error) {
 	return listExecutor(ctx, root, sshID(target))

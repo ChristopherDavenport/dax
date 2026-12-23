@@ -58,8 +58,9 @@ package's shape.
   dax's own included, is built from.
 - `agent`: the session: one `agentkit.New`, the extensions, the
   policy, MCP servers, workspace, record, modes, grants, the human
-  plane (`plane.go`), A2A peers, and the executor a command, a URL or
-  `ssh.go` (`--workspace ssh://`) reaches.
+  plane (`plane.go`), A2A peers, and the executor a box, a command, a URL
+  or ssh (`--workspace ssh://`) reaches, all opened from one entry
+  (`entry.go`: `Workspace`, `OpenWorkspace`).
 - `policy`: the permission modes, and one source per extension merged
   with the user's and the project's rules.
 - `ext/coding` (dax-coding): the coding tools, their rules and the

@@ -70,7 +70,7 @@ type renaming struct {
 	// the tools of any other set are renamed.
 	claimed map[string]bool
 	// hidden are the IDs of the sets the session keeps out of its tools
-	// (ExecutorOptions.Hide): Tools lists none of their tools, so they are
+	// (Workspace.Hide): Tools lists none of their tools, so they are
 	// neither renamed nor checked nor counted, and the model is never
 	// offered them.
 	hidden map[string]bool

@@ -228,7 +228,7 @@ func TestAnExecutorThatIsGoneIsOneEventNotOnePerCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ss.Close()
-	ex, err := ConnectExecutor(ctx, ct, ExecutorOptions{Name: "dax", Version: "test"})
+	ex, err := OpenWorkspace(ctx, Workspace{Dial: transportDial(ct), Once: true}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}

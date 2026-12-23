@@ -360,7 +360,7 @@ func TestEventsOverAStdioServerInAnExecutor(t *testing.T) {
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	t.Setenv(executorRoot, t.TempDir())
-	ex, err := DialExecutor(ctx, []string{os.Args[0]}, ExecutorOptions{Name: "dax", Version: "test"})
+	ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}

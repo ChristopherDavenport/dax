@@ -807,7 +807,7 @@ func TestTheTUIHoldsTheLaunchersStderrWhileItHasTheScreen(t *testing.T) {
 	t.Setenv("DAX_TEST_LAUNCHER_FIFO", fifo)
 	script := `(read line < "$DAX_TEST_LAUNCHER_FIFO"; printf 'launcher: \033[31m%s\n' "$line" >&2) &
 exec "$0"`
-	ex, err := agent.DialExecutor(ctx, []string{"sh", "-c", script, os.Args[0]}, agent.ExecutorOptions{Name: "dax", Version: "test"})
+	ex, err := openCommand(ctx, []string{"sh", "-c", script, os.Args[0]})
 	if err != nil {
 		t.Fatal(err)
 	}

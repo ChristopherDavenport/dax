@@ -80,7 +80,7 @@ func (c *startCounting) StartServer(ctx context.Context, name string, stderr io.
 // placeSession is a session over a box place this process serves: its
 // workspace states place (nil for none), and it offers each of names as the
 // test binary's MCP server, with statements' statements. trust is
-// ExecutorOptions.TrustPlace.
+// Workspace.Made.
 func placeSession(t *testing.T, trust bool, place *workspace.Place, statements map[string]workspace.Place, names []string, mode string, edit func(*Options)) (*Session, *startCounting) {
 	t.Helper()
 	ctx := context.Background()
@@ -118,7 +118,7 @@ func placeSession(t *testing.T, trust bool, place *workspace.Place, statements m
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ss.Close() })
-	ex, err := ConnectExecutor(ctx, ct, ExecutorOptions{Name: "dax", Version: "test", TrustPlace: trust})
+	ex, err := OpenWorkspace(ctx, Workspace{Dial: transportDial(ct), Once: true, Made: trust}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +422,7 @@ func TestAFailedStartInProcessSaysItsCause(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { ss.Close() })
-			ex, err := ConnectExecutor(ctx, ct, ExecutorOptions{Name: "dax", Version: "test", TrustPlace: true, ServerFailure: tc.failure})
+			ex, err := OpenWorkspace(ctx, Workspace{Dial: transportDial(ct), Once: true, Made: true, ServerFailure: tc.failure}, testClient)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -220,8 +220,7 @@ func newPeerRigEco(t *testing.T, model openresponses.Streamer, eco bool) *peerRi
 	if _, err := srv.Connect(ctx, st); err != nil {
 		t.Fatal(err)
 	}
-	xo := agent.ExecutorOptions{Name: "dax", Version: "test", Hide: boxHiddenSets, Sets: boxAskedSets, TrustPlace: true}
-	ex, err := agent.ConnectExecutor(ctx, ct, xo)
+	ex, err := agent.OpenWorkspace(ctx, boxWorkspace(ct, boxAskedSets), testClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +235,7 @@ func newPeerRigEco(t *testing.T, model openresponses.Streamer, eco bool) *peerRi
 		t.Fatal("the box does not serve the peer set")
 	}
 	rnd := &seqRand{seed: 0x5a}
-	places := &recordingPlaces{PeerPlaces: &boxPeers{srv: srv, parent: lc, xo: xo, rand: rnd}, rnd: rnd}
+	places := &recordingPlaces{PeerPlaces: &boxPeers{srv: srv, parent: lc, client: testClient, rand: rnd}, rnd: rnd}
 	reg := boxpeer.NewRegistry()
 	base := t.TempDir()
 	sub := agents.Options{Model: "echo"}

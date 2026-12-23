@@ -39,7 +39,7 @@ const (
 	headerWorkspace = "dax:workspace"
 	// headerExecutor is the header member holding, for a session whose
 	// tools ran through an executor, {"sha256": hex}: the hash of the
-	// address it was reached by (executorCommandID, executorURLID).
+	// address it was reached by (Workspace.Address).
 	// The address itself is never written: a session file is exported
 	// and shared, and a command line can carry what its user would not
 	// want in one.
@@ -135,33 +135,51 @@ type executorMark struct {
 	SHA256 string `json:"sha256"`
 }
 
-// executorCommandID is the identity of an executor started by the
-// program argv[0] with the arguments argv[1:]: the hash of the argv,
-// so the command line a config file gives as a string and the one it
-// gives as an array are one executor when they split alike.
-func executorCommandID(argv []string) string {
-	return addressID(struct {
+// commandAddress is the Workspace.Address of an executor started by the
+// program argv[0] with the arguments argv[1:]: the argv, so the command
+// line a config file gives as a string and the one it gives as an array are
+// one executor when they split alike.
+func commandAddress(argv []string) string {
+	return addressText(struct {
 		Command []string `json:"command"`
 	}{argv})
 }
 
-// executorURLID is the identity of an executor serving at endpoint:
-// the hash of the URL with its scheme and host in lower case and a
-// path of "/" dropped, which name the same server.
-func executorURLID(endpoint string) string {
-	return addressID(struct {
+// executorCommandID identifies that executor, as the header marks it.
+func executorCommandID(argv []string) string { return hashAddress(commandAddress(argv)) }
+
+// urlAddress is the Workspace.Address of an executor serving at endpoint:
+// the URL with its scheme and host in lower case and a path of "/"
+// dropped, which name the same server.
+func urlAddress(endpoint string) string {
+	return addressText(struct {
 		URL string `json:"url"`
 	}{normalURL(endpoint)})
 }
 
-func addressID(v any) string {
+// executorURLID identifies that executor, as the header marks it.
+func executorURLID(endpoint string) string { return hashAddress(urlAddress(endpoint)) }
+
+// addressText is v, what an address is made of, as a text; "" for one that
+// cannot be written.
+func addressText(v any) string {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return ""
 	}
-	sum := sha256.Sum256(data)
+	return string(data)
+}
+
+// hashAddress is the hash an address is recorded as, "" for none.
+func hashAddress(address string) string {
+	if address == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(address))
 	return hex.EncodeToString(sum[:])
 }
+
+func addressID(v any) string { return hashAddress(addressText(v)) }
 
 // normalURL is endpoint as it identifies a server: trimmed, its scheme
 // and host in lower case, and a path that is only "/" dropped.
@@ -539,7 +557,7 @@ func fillNames(ctx context.Context, store agentsession.Store, listed []Listed) e
 }
 
 // ListExecutor returns the sessions of the project an executor started
-// by argv serves, as DialExecutor would start it, without starting it:
+// by argv serves, as CommandWorkspace would start it, without starting it:
 // the workspace the latest session reached by that command recorded,
 // and every session recorded in that workspace, newest first, whichever
 // address reached it. A command no recorded session used lists
@@ -554,7 +572,7 @@ func ListExecutor(ctx context.Context, root string, argv []string) (workspace.De
 }
 
 // ListExecutorURL is ListExecutor for an executor serving at endpoint,
-// as DialExecutorURL reaches it.
+// as URLWorkspace reaches it.
 func ListExecutorURL(ctx context.Context, root, endpoint string) (workspace.Descriptor, []agentsession.Summary, error) {
 	return listExecutor(ctx, root, executorURLID(endpoint))
 }

@@ -3990,11 +3990,14 @@ interface, and the rest of dax cannot tell them apart:
 
 `agent.Options.Workspace` takes one; without it the session opens a
 `workspace.Local` over `Dir` and closes it. `agent.Options.Executor`
-takes an executor in its place (`agent.DialExecutor`, which starts `dax
-execute` as `--executor` does, or `agent.DialSSH`, as `--workspace
-ssh://` does, which needs the program's `workspace-mcp` command, as one
-run through `dax.Main` has), whose tools act where it runs; the
-caller closes it. `agent.Options.Store` takes
+takes an executor in its place, whose tools act where it runs; the
+caller closes it. `agent.OpenWorkspace` opens one from an
+`agent.Workspace`, which says how it is reached: `agent.CommandWorkspace`
+starts `dax execute` as `--executor` does, `agent.URLWorkspace` reaches
+one that listens, `agent.SSHWorkspace` is `--workspace ssh://`, which
+needs the program's `workspace-mcp` command, as one run through
+`dax.Main` has, and a program that serves its own place writes the
+entry's `Dial` itself. `agent.Options.Store` takes
 the session store the same way: an `agentsession.Store` the caller
 opened and closes, or, without it, the content-addressed store at
 `Root`. A remote store client (agentsession's RFC 0003) is meant to fit
@@ -4006,7 +4009,7 @@ What is not there yet:
   (`dax workspace`, `--workspace`); a container workspace is a
   program's to provide until agentworkspace ships one. `dax execute`
   serves the tools from inside a sandbox and `--executor`
-  (`agent.Options.Executor`, `agent.DialExecutor`) runs a session's
+  (`agent.Options.Executor`, `agent.OpenWorkspace`) runs a session's
   tools and MCP servers there and reads the project's files through
   it.
 - RFC 0003's client is not a drop-in `Store`: opening takes a lease,

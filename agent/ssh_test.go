@@ -90,8 +90,9 @@ exec sh -c "$1"
 	return dir
 }
 
-// dialFake dials url through the fake ssh already on PATH.
-func dialFake(t *testing.T, url string, o ExecutorOptions) *Executor {
+// dialFake opens url through the fake ssh already on PATH, for a session
+// that reads at most maxRead bytes of a file, when given.
+func dialFake(t *testing.T, url string, o SSHOptions, maxRead ...int64) *Executor {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -102,9 +103,13 @@ func dialFake(t *testing.T, url string, o ExecutorOptions) *Executor {
 	if o.Name == "" {
 		o.Name, o.Version = "dax", "test"
 	}
-	ex, err := DialSSH(ctx, target, o)
+	c := Client{Name: o.Name, Version: o.Version}
+	if len(maxRead) > 0 {
+		c.MaxReadBytes = maxRead[0]
+	}
+	ex, err := openSSH(ctx, target, o, c)
 	if err != nil {
-		t.Fatalf("DialSSH %s: %v", url, err)
+		t.Fatalf("opening %s: %v", url, err)
 	}
 	t.Cleanup(func() { ex.Close() })
 	return ex
@@ -134,7 +139,7 @@ func TestADirectoryOverSSHIsNotThisMachinesOfTheSamePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	here.Dir = dir
-	ex := dialFake(t, "ssh://me@box.example"+dir, ExecutorOptions{})
+	ex := dialFake(t, "ssh://me@box.example"+dir, SSHOptions{})
 
 	d := ex.Workspace().Descriptor()
 	want := workspace.Descriptor{Kind: workspace.KindLocal, Ref: "ssh://box.example", Host: "box.example", Root: dir, Instance: d.Instance}
@@ -287,8 +292,8 @@ func TestASessionIsNotResumedAcrossSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	here.Dir = dir
-	box := sshOptions(t, here, dialFake(t, "ssh://box"+dir, ExecutorOptions{}))
-	other := sshOptions(t, here, dialFake(t, "ssh://other"+dir, ExecutorOptions{}))
+	box := sshOptions(t, here, dialFake(t, "ssh://box"+dir, SSHOptions{}))
+	other := sshOptions(t, here, dialFake(t, "ssh://other"+dir, SSHOptions{}))
 	// For the server /mcp add starts below.
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 
@@ -436,7 +441,7 @@ func TestTheServersARemoteDeclaresNeedTrust(t *testing.T) {
 	// open is a session over a fresh connection, and what it said.
 	open := func(trust bool) (tools []string, said []string, pong string) {
 		held.Reset()
-		ex := dialFake(t, "ssh://box"+dir, ExecutorOptions{})
+		ex := dialFake(t, "ssh://box"+dir, SSHOptions{})
 		so := sshOptions(t, o, ex)
 		so.TrustMCP = trust
 		s, err := New(ctx, so)
@@ -517,7 +522,7 @@ func TestHooksOverSSH(t *testing.T) {
 	write(t, filepath.Join(dir, "a"), "a")
 	out := t.TempDir()
 	pre, post := filepath.Join(out, "pre"), filepath.Join(out, "post")
-	ex := dialFake(t, "ssh://box"+dir, ExecutorOptions{})
+	ex := dialFake(t, "ssh://box"+dir, SSHOptions{})
 	o := options(t, &scripted{calls: [][2]string{{"ls", `{}`}}})
 	o = sshOptions(t, o, ex)
 	o = withHooks(o, "ls", hookScript(t, "cat > '"+pre+"'\n"), hookScript(t, "cat > '"+post+"'\n"))
@@ -583,13 +588,13 @@ func TestTheRootARemoteReports(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			ex, err := DialSSH(ctx, target, ExecutorOptions{Name: "dax", Version: "test"})
+			ex, err := openSSH(ctx, target, SSHOptions{Name: "dax", Version: "test"}, testClient)
 			if err == nil {
 				defer ex.Close()
 			}
 			if tc.refused != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.refused) {
-					t.Fatalf("DialSSH: %v, want %q", err, tc.refused)
+					t.Fatalf("opening it: %v, want %q", err, tc.refused)
 				}
 				return
 			}
@@ -685,7 +690,7 @@ func TestSSHIsGivenOnlyWhatItsSettingNames(t *testing.T) {
 	t.Setenv("PLAINVAR", "not-for-ssh-either")
 	t.Setenv("DAXMODELVAR", "sk-model")
 	dir := t.TempDir()
-	dialFake(t, "ssh://box"+dir, ExecutorOptions{LauncherEnv: []string{"AWS_SESSION_TOKEN"}, PassEnv: []string{"OTHER_TOKEN"}, KeyEnv: "DAXMODELVAR"})
+	dialFake(t, "ssh://box"+dir, SSHOptions{LaunchOptions: LaunchOptions{LauncherEnv: []string{"AWS_SESSION_TOKEN"}, PassEnv: []string{"OTHER_TOKEN"}, KeyEnv: "DAXMODELVAR"}})
 	env, err := os.ReadFile(filepath.Join(fake, "env"))
 	if err != nil {
 		t.Fatal(err)
@@ -700,13 +705,13 @@ func TestSSHIsGivenOnlyWhatItsSettingNames(t *testing.T) {
 	}
 	target, _ := connect.ParseSSH("ssh://box" + dir)
 	for _, tc := range []struct {
-		o    ExecutorOptions
+		o    LaunchOptions
 		want string
 	}{
-		{ExecutorOptions{KeyEnv: "DAXMODELVAR", LauncherEnv: []string{"DAXMODELVAR"}}, "holds the model's key"},
-		{ExecutorOptions{Secrets: []string{"OTHER_TOKEN"}, LauncherEnv: []string{"OTHER_TOKEN"}}, "holds an extension's credential"},
+		{LaunchOptions{KeyEnv: "DAXMODELVAR", LauncherEnv: []string{"DAXMODELVAR"}}, "holds the model's key"},
+		{LaunchOptions{Secrets: []string{"OTHER_TOKEN"}, LauncherEnv: []string{"OTHER_TOKEN"}}, "holds an extension's credential"},
 	} {
-		if _, err := DialSSH(context.Background(), target, tc.o); err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "workspace.ssh_env") {
+		if _, err := SSHWorkspace(target, SSHOptions{LaunchOptions: tc.o}); err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "workspace.ssh_env") {
 			t.Errorf("%+v: %v, want %q", tc.o, err, tc.want)
 		}
 	}
@@ -742,7 +747,7 @@ func TestALargerReadLimitOverSSHIsSaidOnce(t *testing.T) {
 		var held syncBuffer
 		restore := CaptureWarnings(&held)
 		defer restore()
-		ex := dialFake(t, "ssh://box"+dir, ExecutorOptions{MaxReadBytes: maxRead})
+		ex := dialFake(t, "ssh://box"+dir, SSHOptions{}, maxRead)
 		model := &offeredTools{}
 		o := options(t, model)
 		o.MaxReadBytes = maxRead
@@ -801,14 +806,14 @@ func TestTheProgramProvisionedOverSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"Acme Agent", "-x", "a/b"} {
-		if _, err := DialSSH(context.Background(), target, ExecutorOptions{Name: name}); err == nil || !strings.HasPrefix(err.Error(), "ssh: the program's name ") {
-			t.Errorf("DialSSH as %q: %v", name, err)
+		if _, err := openSSH(context.Background(), target, SSHOptions{Name: name}, Client{Name: name}); err == nil || !strings.HasPrefix(err.Error(), "ssh: the program's name ") {
+			t.Errorf("opening it as %q: %v", name, err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(fake, "calls")); err == nil {
 		t.Error("ssh ran for a name that is refused")
 	}
-	dialFake(t, "ssh://box"+dir, ExecutorOptions{Name: "dax", Version: Version})
+	dialFake(t, "ssh://box"+dir, SSHOptions{Name: "dax", Version: Version})
 	copies, err := os.ReadDir(filepath.Join(fake, "home", ".cache", "workspace-mcp"))
 	if err != nil || len(copies) != 1 || !regexp.MustCompile(`^dax-[0-9a-f]{12}$`).MatchString(copies[0].Name()) {
 		t.Errorf("a development build's copy is %v, %v; want it named by its checksum alone", copies, err)
@@ -833,7 +838,7 @@ func TestSSHPassesTheEcosystemChecks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dialFake(t, "ssh://box.example"+dir, ExecutorOptions{EcosystemChecks: tc.eco})
+			dialFake(t, "ssh://box.example"+dir, SSHOptions{EcosystemChecks: tc.eco})
 			calls, err := os.ReadFile(filepath.Join(fake, "calls"))
 			if err != nil {
 				t.Fatal(err)
@@ -874,7 +879,7 @@ func TestADerivedCheckOverSSHAsksUnlessAllowed(t *testing.T) {
 			}
 			write(t, filepath.Join(dir, "go.mod"), "module example.test/x\n\ngo 1.22\n")
 			write(t, filepath.Join(dir, "x.go"), "package x\n")
-			ex := dialFake(t, "ssh://box.example"+dir, ExecutorOptions{EcosystemChecks: []string{"go"}})
+			ex := dialFake(t, "ssh://box.example"+dir, SSHOptions{EcosystemChecks: []string{"go"}})
 			o := offeredOptions(t, model, ex)
 			o.Extensions = append(o.Extensions, boxcheck.New(boxcheck.Options{}))
 			o.Policy = &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: tc.allow}}

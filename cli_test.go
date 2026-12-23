@@ -367,7 +367,7 @@ func TestTheProjectConfigIsReadThroughTheExecutor(t *testing.T) {
 	write(t, filepath.Join(here, ".dax", "config.json"), `{"policy":{"deny":["bash(rm:*)"]}}`)
 	write(t, filepath.Join(outside, "config.json"), `{"policy":{"deny":["bash(curl:*)"]}}`)
 	t.Setenv(executeRoot, box)
-	ex, err := agent.DialExecutor(ctx, []string{os.Args[0]}, agent.ExecutorOptions{Name: "dax", Version: "test"})
+	ex, err := openCommand(ctx, []string{os.Args[0]})
 	if err != nil {
 		t.Fatal(err)
 	}

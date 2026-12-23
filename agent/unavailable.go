@@ -332,7 +332,7 @@ func (s *Session) executorLost(err error) {
 		s.providers.lostForGood(workspaceProvider, providerGone, what+wordsChanged)
 	case errors.Is(err, connect.ErrUnreachable):
 		words, line := wordsSilent, "not answering"
-		if s.opts.Executor != nil && s.opts.Executor.permanent {
+		if s.opts.Executor != nil && s.opts.Executor.once {
 			words, line = wordsGone, "gone"
 		}
 		s.unavail.add(workspaceProvider, line)

@@ -71,7 +71,7 @@ func TestLanguageToolsThroughAnExecutor(t *testing.T) {
 		}
 	}
 	argv := []string{"env", workspaceMCPEnv + "=1", os.Args[0], "workspace-mcp", "serve", "--dir=" + dir, "--processes", "--language-servers=go"}
-	ex, err := agent.DialExecutor(ctx, argv, agent.ExecutorOptions{Name: "dax", Version: "test"})
+	ex, err := openCommand(ctx, argv)
 	if err != nil {
 		t.Fatal(err)
 	}

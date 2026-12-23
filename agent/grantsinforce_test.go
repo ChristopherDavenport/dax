@@ -187,7 +187,7 @@ func TestASavedGrantOfABoxsOrAnExecutorsServer(t *testing.T) {
 	over := func(address string, place bool) side {
 		return side{under: func(o *Options) {
 			ex, _ := box.dial(t)
-			ex.addr, ex.trustPlace = address, place
+			ex.addr, ex.made = address, place
 			o.Executor, o.TrustMCP = ex, true
 		}}
 	}

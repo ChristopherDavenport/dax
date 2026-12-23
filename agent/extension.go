@@ -126,7 +126,7 @@ func build(exts []extension.Extension, env extension.ToolEnv) (*assembly, error)
 // executor's to say, through the tool's facts claim. It closes nothing:
 // x is the caller's. skip are the sets not bound, which a claim-only
 // extension's set is at another version than the executor serves. hide are the sets whose tools the session keeps out
-// of its tools (ExecutorOptions.Hide); an extension's set may not be one.
+// of its tools (Workspace.Hide); an extension's set may not be one.
 func buildFrom(ctx context.Context, exts []extension.Extension, env extension.ToolEnv, x connect.Executor, remote bool, hide []string, skip map[string]bool) (*assembly, error) {
 	// setIDs are the IDs of the sets the session's extensions' tools are
 	// in. The tools of any other set are bound under their prefixed names

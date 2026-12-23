@@ -727,19 +727,19 @@ func TestAnExecutorsSetAtAnotherVersionIsRefused(t *testing.T) {
 	}
 }
 
-// DialExecutor starts the executor with this machine's environment
+// CommandWorkspace starts the executor with this machine's environment
 // less its credentials: the model's key, by the variable it came from
 // though its name does not look like a credential's, never reaches the
 // executor or what it runs, even when pass_env names it. A program that
 // is not an executor is refused.
-func TestDialExecutorKeepsTheKeyHere(t *testing.T) {
+func TestCommandWorkspaceKeepsTheKeyHere(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	t.Setenv(executorRoot, t.TempDir())
 	t.Setenv("DAXMODELVAR", "sk-model")
 	t.Setenv("MY_TOKEN", "tok-leak")
 	t.Setenv("PLAINVAR", "visible")
-	ex, err := DialExecutor(ctx, []string{os.Args[0]}, ExecutorOptions{Name: "dax", Version: "test", KeyEnv: "DAXMODELVAR", PassEnv: []string{"DAXMODELVAR"}})
+	ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{KeyEnv: "DAXMODELVAR", PassEnv: []string{"DAXMODELVAR"}}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -760,17 +760,17 @@ func TestDialExecutorKeepsTheKeyHere(t *testing.T) {
 
 	t.Setenv(executorRoot, "")
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	if ex, err := DialExecutor(ctx, []string{os.Args[0]}, ExecutorOptions{}); err == nil || !strings.Contains(err.Error(), "not a workspace-mcp server") {
+	if ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{}, Client{}); err == nil || !strings.Contains(err.Error(), "not a workspace-mcp server") {
 		if ex != nil {
 			ex.Close()
 		}
 		t.Errorf("a plain MCP server: %v", err)
 	}
-	if _, err := DialExecutor(ctx, []string{filepath.Join(t.TempDir(), "nothing")}, ExecutorOptions{}); err == nil {
+	if _, err := openCommand(ctx, []string{filepath.Join(t.TempDir(), "nothing")}, LaunchOptions{}, Client{}); err == nil {
 		t.Error("a command that does not exist connected")
 	}
 	for _, argv := range [][]string{nil, {}, {"  "}, {"", "dax"}} {
-		if _, err := DialExecutor(ctx, argv, ExecutorOptions{}); err == nil || !strings.Contains(err.Error(), "empty command") {
+		if _, err := openCommand(ctx, argv, LaunchOptions{}, Client{}); err == nil || !strings.Contains(err.Error(), "empty command") {
 			t.Errorf("%q: %v", argv, err)
 		}
 	}
@@ -783,21 +783,21 @@ func TestTheLaunchersEnvironment(t *testing.T) {
 	base := []string{"PATH=/bin", "SSH_AUTH_SOCK=/tmp/agent.sock", "AWS_SESSION_TOKEN=aws", "GITHUB_TOKEN=gh", "MODELKEY=sk", "OPENAI_API_KEY=sk-openai", "PLAIN=p"}
 	for _, tc := range []struct {
 		name string
-		o    ExecutorOptions
+		o    LaunchOptions
 		want string
 		err  string
 	}{
-		{"credentials removed", ExecutorOptions{KeyEnv: "MODELKEY"}, "PATH=/bin PLAIN=p", ""},
-		{"the launcher's own", ExecutorOptions{KeyEnv: "MODELKEY", LauncherEnv: []string{"SSH_AUTH_SOCK", "AWS_SESSION_TOKEN"}}, "PATH=/bin SSH_AUTH_SOCK=/tmp/agent.sock AWS_SESSION_TOKEN=aws PLAIN=p", ""},
-		{"pass_env's too", ExecutorOptions{KeyEnv: "MODELKEY", PassEnv: []string{"GITHUB_TOKEN"}, LauncherEnv: []string{"SSH_AUTH_SOCK"}}, "PATH=/bin SSH_AUTH_SOCK=/tmp/agent.sock GITHUB_TOKEN=gh PLAIN=p", ""},
-		{"never the key, though pass_env names it", ExecutorOptions{KeyEnv: "MODELKEY", PassEnv: []string{"MODELKEY"}}, "PATH=/bin PLAIN=p", ""},
-		{"the key named for the launcher", ExecutorOptions{KeyEnv: "MODELKEY", LauncherEnv: []string{"SSH_AUTH_SOCK", "MODELKEY"}}, "", "MODELKEY holds the model's key"},
-		{"no key variable (a key command)", ExecutorOptions{LauncherEnv: []string{"OPENAI_API_KEY"}}, "PATH=/bin MODELKEY=sk OPENAI_API_KEY=sk-openai PLAIN=p", ""},
+		{"credentials removed", LaunchOptions{KeyEnv: "MODELKEY"}, "PATH=/bin PLAIN=p", ""},
+		{"the launcher's own", LaunchOptions{KeyEnv: "MODELKEY", LauncherEnv: []string{"SSH_AUTH_SOCK", "AWS_SESSION_TOKEN"}}, "PATH=/bin SSH_AUTH_SOCK=/tmp/agent.sock AWS_SESSION_TOKEN=aws PLAIN=p", ""},
+		{"pass_env's too", LaunchOptions{KeyEnv: "MODELKEY", PassEnv: []string{"GITHUB_TOKEN"}, LauncherEnv: []string{"SSH_AUTH_SOCK"}}, "PATH=/bin SSH_AUTH_SOCK=/tmp/agent.sock GITHUB_TOKEN=gh PLAIN=p", ""},
+		{"never the key, though pass_env names it", LaunchOptions{KeyEnv: "MODELKEY", PassEnv: []string{"MODELKEY"}}, "PATH=/bin PLAIN=p", ""},
+		{"the key named for the launcher", LaunchOptions{KeyEnv: "MODELKEY", LauncherEnv: []string{"SSH_AUTH_SOCK", "MODELKEY"}}, "", "MODELKEY holds the model's key"},
+		{"no key variable (a key command)", LaunchOptions{LauncherEnv: []string{"OPENAI_API_KEY"}}, "PATH=/bin MODELKEY=sk OPENAI_API_KEY=sk-openai PLAIN=p", ""},
 		// An extension's secret (a peer's token_env) whose name looks
 		// like nothing's.
-		{"never an extension's secret", ExecutorOptions{KeyEnv: "MODELKEY", Secrets: []string{"PLAIN"}}, "PATH=/bin", ""},
-		{"never an extension's secret, though pass_env names it", ExecutorOptions{Secrets: []string{"PLAIN"}, PassEnv: []string{"PLAIN"}}, "PATH=/bin MODELKEY=sk", ""},
-		{"an extension's secret named for the launcher", ExecutorOptions{Secrets: []string{"PLAIN"}, LauncherEnv: []string{"PLAIN"}}, "", "PLAIN holds an extension's credential"},
+		{"never an extension's secret", LaunchOptions{KeyEnv: "MODELKEY", Secrets: []string{"PLAIN"}}, "PATH=/bin", ""},
+		{"never an extension's secret, though pass_env names it", LaunchOptions{Secrets: []string{"PLAIN"}, PassEnv: []string{"PLAIN"}}, "PATH=/bin MODELKEY=sk", ""},
+		{"an extension's secret named for the launcher", LaunchOptions{Secrets: []string{"PLAIN"}, LauncherEnv: []string{"PLAIN"}}, "", "PLAIN holds an extension's credential"},
 	} {
 		env, err := launcherEnv(base, tc.o)
 		if tc.err != "" {
@@ -813,7 +813,7 @@ func TestTheLaunchersEnvironment(t *testing.T) {
 
 	// The refusal comes before anything starts.
 	ran := filepath.Join(t.TempDir(), "ran")
-	if _, err := DialExecutor(context.Background(), []string{"touch", ran}, ExecutorOptions{KeyEnv: "MODELKEY", LauncherEnv: []string{"MODELKEY"}}); err == nil || !strings.Contains(err.Error(), "never reaches the executor") {
+	if _, err := openCommand(context.Background(), []string{"touch", ran}, LaunchOptions{KeyEnv: "MODELKEY", LauncherEnv: []string{"MODELKEY"}}, Client{}); err == nil || !strings.Contains(err.Error(), "never reaches the executor") {
 		t.Errorf("the key named for the launcher: %v", err)
 	}
 	if _, err := os.Stat(ran); !errors.Is(err, fs.ErrNotExist) {
@@ -848,7 +848,7 @@ export DAX_TEST_EXECUTOR_ROOT="$1"
 exec "$0"`
 	var before syncBuffer
 	undo := CaptureWarnings(&before)
-	ex, err := DialExecutor(ctx, []string{"sh", "-c", script, os.Args[0], root}, ExecutorOptions{Name: "dax", Version: "test", KeyEnv: "DAXMODELVAR", LauncherEnv: []string{"SSH_AUTH_SOCK", "MY_TOKEN"}})
+	ex, err := openCommand(ctx, []string{"sh", "-c", script, os.Args[0], root}, LaunchOptions{KeyEnv: "DAXMODELVAR", LauncherEnv: []string{"SSH_AUTH_SOCK", "MY_TOKEN"}}, testClient)
 	undo()
 	if err != nil {
 		t.Fatal(err)

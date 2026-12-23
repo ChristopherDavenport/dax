@@ -44,9 +44,10 @@ type sessionOpener interface {
 type boxPeers struct {
 	srv    sessionOpener
 	parent *boxplace.Lifecycle
-	// xo are the options the session's own connection to the box has, so a peer's
-	// is the same: the same hidden sets, the same trust in the place's statement.
-	xo agent.ExecutorOptions
+	// failure is the box server's StartFailure, and client what the session is
+	// to its own connection to the box: a peer's connection is given both.
+	failure func(name string) error
+	client  agent.Client
 	// keep says the place's handle may go on the record: the session's store is
 	// private to the user and the place persists. No token ever does.
 	keep bool
@@ -178,10 +179,18 @@ func (b *boxPeers) open(ctx context.Context, handle string, tok boxplace.Token) 
 	if _, err := b.srv.ConnectDerived(ctx, st, tok.Reveal()); err != nil {
 		return nil, err
 	}
-	xo := b.xo
-	// A peer's own session asks for no harness set: it refuses derive and sweep.
-	xo.Sets = nil
-	ex, err := agent.ConnectExecutor(ctx, ct, xo)
+	// The peer's entry is written out, so that a field a box's entry gains is
+	// not a peer's unseen: the same hidden sets and the same trust in the
+	// place's statement as the session's own, and no harness set asked for,
+	// since a peer's session refuses derive and sweep.
+	ex, err := agent.OpenWorkspace(ctx, agent.Workspace{
+		Dial: func(context.Context) (mcp.Transport, error) { return ct, nil }, Once: true,
+		Made: true, Hide: boxHiddenSets,
+		// The units are the box server's, offered to every connection of it:
+		// this says why the last start of the unit of that name failed,
+		// whether the session or one of its peers started it.
+		ServerFailure: b.failure,
+	}, b.client)
 	if err != nil {
 		return nil, err
 	}

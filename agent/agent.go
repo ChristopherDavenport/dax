@@ -234,9 +234,9 @@ type Options struct {
 	// name-<workspace>, the other's. A name is a DNS label. Each is the
 	// caller's to close, after the session.
 	ServersWorkspaces map[string]workspace.Workspace
-	// Executor runs the extensions' tools elsewhere, in `dax execute`
-	// (DialExecutor), in place of building them in this process over a
-	// workspace: their calls, facts and stamps are the executor's, and
+	// Executor, which OpenWorkspace gives, runs the extensions' tools
+	// elsewhere, in `dax execute`, in place of building them in this
+	// process over a workspace: their calls, facts and stamps are the executor's, and
 	// the session records its workspace. Setting both Executor and
 	// Workspace is an error. Every extension with Tools must be one the
 	// executor runs, and no extension's matcher may give a served
@@ -252,7 +252,7 @@ type Options struct {
 	// derives them. Nil is a session whose peers share its place.
 	PeerPlaces PeerPlaces
 	// BoxConfine is the session's box.confine, for an Executor that is a
-	// box place this program serves (ExecutorOptions.TrustPlace):
+	// box place this program serves (Workspace.Made):
 	// config.ConfineUnits or config.ConfineWorkspace has the policy take
 	// that box's tools as confined (confine.go), so a bare ask rule for
 	// them does not ask. Empty or config.ConfineOff, and any value with
@@ -411,7 +411,7 @@ type Options struct {
 	NoMCPTrustFile bool
 	// MaxReadBytes is the most bytes of a file a tool should read,
 	// which extension.ToolEnv carries; zero is tool.DefaultMaxRead.
-	// With an Executor, its tools take ExecutorOptions.MaxReadBytes,
+	// With an Executor, its tools take Client.MaxReadBytes,
 	// given when it was dialed, and not this.
 	MaxReadBytes int64
 	// PassEnv names credential-looking variables the processes of the
