@@ -484,8 +484,8 @@ func TestANestedPeersServerDiesWithTheSessionAndWithTheCancelOfItsCreatorsTask(t
 				}
 				t.Logf("task_cancel: %q", outputs(end))
 				// The server is B's, held by B's task, and then A's: the
-				// main agent's background note names its own call to A
-				// alone.
+				// main agent's background note names its own call to A,
+				// and the server as B's.
 				var notes []string
 				model.mu.Lock()
 				for _, u := range model.users["main"] {
@@ -494,9 +494,9 @@ func TestANestedPeersServerDiesWithTheSessionAndWithTheCancelOfItsCreatorsTask(t
 					}
 				}
 				model.mu.Unlock()
-				if len(notes) != 1 || strings.Count(notes[0], "\n- ") != 1 || !strings.Contains(notes[0], "\n- "+daxa2a.SendTool+" ") ||
-					!strings.Contains(notes[0], `"ay/main"`) || strings.Contains(notes[0], "sleep") {
-					t.Errorf("the main agent's notes = %q, want one, of its peer_send to ay alone", notes)
+				if len(notes) != 1 || strings.Count(notes[0], "\n- ") != 2 || !strings.Contains(notes[0], "\n- "+daxa2a.SendTool+" ") ||
+					!strings.Contains(notes[0], `"ay/main"`) || !strings.Contains(lineOf(notes[0], "- background "), "(started by the peer bee)") {
+					t.Errorf("the main agent's notes = %q, want one, of its peer_send to ay and bee's server", notes)
 				}
 			case "close":
 				if err := sess.Close(); err != nil {

@@ -771,8 +771,11 @@ type Session struct {
 	// start.
 	noteMu    sync.Mutex
 	taskCalls map[string]taskCall
-	told      string
-	words     map[string]func(string, json.RawMessage) string
+	// shared is the one list of the tasks of workspace tools, whichever
+	// agent's call made them (shared.go).
+	shared sharedList
+	told   string
+	words  map[string]func(string, json.RawMessage) string
 
 	ag     *agentturn.Agent  // the one agent
 	ctl    *agentkit.Control // the kit's control of it, which the session's own delegates to
@@ -1225,6 +1228,11 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	s.retiredNames = a.retired
 	s.set = a.set
 	s.bound = a.bound
+	// The tools whose tasks the session lists for every agent (shared.go).
+	s.shared.tools = map[string]bool{}
+	for _, t := range a.allTools() {
+		s.shared.tools[t.Name()] = true
+	}
 	a.route.lost = s.executorLost
 	s.grantRules = a.grantRules
 	s.personOnly = a.personOnly
@@ -1418,9 +1426,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		kopts = append(kopts, eo...)
 	}
 	// Last, so it sees each result as the other hooks leave it: what the
-	// background note says of the tasks the main agent's calls hand back.
-	// A caller's and an eval's agent are built from this configuration and
-	// run it too (keepTaskCall).
+	// session keeps of the tasks calls hand back (keepTaskCall). A caller's
+	// and an eval's agent are built from this configuration and run it too,
+	// and sub-agents take it with ChildAfterToolCall.
 	kopts = append(kopts, agentkit.WithAfterToolCall(s.keepTaskCall))
 
 	kopts = append(kopts,

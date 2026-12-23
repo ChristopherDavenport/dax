@@ -27,7 +27,7 @@ var ownTask = regexp.MustCompile(`is running as task (\S+)\.`)
 // A created peer is offered tasks, task_output and task_cancel beside
 // the tools it was granted. Its tasks lists the command it started and
 // not the main agent's mirrored task; the main agent's tasks lists the
-// mirrored peer_send task and not the peer's command; and the peer's
+// mirrored peer_send task and, as the peer's, its command; and the peer's
 // task_cancel of its own task ends the conversation's held task, whose
 // answer reaches the main agent as the late result. No call is asked
 // about.
@@ -110,8 +110,8 @@ func TestACreatedPeerHasItsOwnTaskTools(t *testing.T) {
 			if len(out) != 2 {
 				t.Fatalf("the second run has %d outputs, want tasks' and peer_send's", len(out))
 			}
-			if !strings.Contains(out[0], daxa2a.SendTool) || strings.Contains(out[0], tc.command) {
-				t.Errorf("the main agent's tasks = %q, want its mirrored %s task and not the peer's command", out[0], daxa2a.SendTool)
+			if !strings.Contains(out[0], daxa2a.SendTool) || !strings.Contains(lineOf(out[0], tc.command), "(started by the peer builder)") {
+				t.Errorf("the main agent's tasks = %q, want its mirrored %s task and the peer's command as the peer's", out[0], daxa2a.SendTool)
 			}
 			if !strings.Contains(out[1], "delivered") {
 				t.Errorf("the message to the working peer = %q, want it delivered", out[1])

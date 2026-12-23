@@ -550,7 +550,7 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 		return agenttool.Result{}, err
 	}
 	def.Generation = c.closed[a.Name]
-	p, err := c.serveDefined(ctx, kit, def, cfg)
+	p, err := c.serveDefined(ctx, kit, def, cfg, cell)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
@@ -729,7 +729,7 @@ func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition
 	if err != nil {
 		return nil, err
 	}
-	p, err := c.serveDefined(ctx, kit, d, cfg)
+	p, err := c.serveDefined(ctx, kit, d, cfg, cell)
 	if err != nil {
 		return nil, err
 	}
@@ -762,11 +762,11 @@ func (c *peerSet) configOf(ctx context.Context, d Definition, cell *extension.Pl
 }
 
 // serveDefined serves cfg, the configuration of the peer d defines
-// (configOf).
-func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config) (*peer, error) {
+// (configOf), which works in the place of cell, nil for the session's own.
+func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config, cell *extension.PlaceCell) (*peer, error) {
 	// The tools the peer is given, before what serving adds of its own.
 	given := toolNames(cfg.ResolveTools(ctx))
-	p, err := c.serve(ctx, kit, d, cfg)
+	p, err := c.serve(ctx, kit, d, cfg, given, cell)
 	if err != nil {
 		return nil, err
 	}
@@ -792,7 +792,8 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 
 // serve is the engine below a peer's name: it serves cfg, the peer's
 // configuration, behind front/a2a and joins tools/a2a to it in memory.
-func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config) (*peer, error) {
+// given are the names of the peer's tools, and cell its place.
+func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config, given []string, cell *extension.PlaceCell) (*peer, error) {
 	var err error
 	// The kit's parts after the peer's own prompt: the memory block and
 	// the AGENTS.md chain, rendered for each request and recorded as
@@ -830,8 +831,8 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, d Definition, cf
 	// of its puts up is.
 	cfg.AskTaskQuestions = main.Tasks
 	// With tasks of its own come the tools that list, read and cancel
-	// them, over the peer's own tasks alone (peers_own.go).
-	cfg = withOwnTasks(cfg)
+	// them, and what else runs of the tools it holds (peers_own.go).
+	cfg = withOwnTasks(cfg, c.env, given, cell)
 	// A peer the peer sends to may answer again while its own task is
 	// held: that report arrives as an event on the call's inbox, and
 	// wakes this peer as one wakes the main agent.

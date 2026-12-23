@@ -17,6 +17,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/foreign"
 )
 
@@ -28,15 +29,16 @@ import (
 // cached prefix, and it is on the record, so the request hash holds.
 //
 // The set in motion is the main agent's open tasks (agentturn's
-// Agent.Tasks) and nothing else: whatever runs on after its call is a
-// task the agent holds, wherever the tool ran and whoever offers it. A
-// created peer's own tasks are the peer's agent's.
-// What the note says of a task is what the session saw of the call that
-// handed it back (taskCall).
+// Agent.Tasks), since whatever runs on after its call is a task the agent
+// holds, wherever the tool ran and whoever offers it, and the tasks on the
+// session's list (shared.go) that another of the person's agents started
+// with a workspace tool: a created peer's command, which runs on when the
+// peer ends. What the note says of a task is what the session saw of the
+// call that handed it back (taskCall, sharedTask).
 //
 // It is sent only when the set (each task's tool and id, in whatever
 // order) differs from what the last note told, never mid-run, and not
-// when no task is open: each end is delivered as a message anyway.
+// when no task is open.
 
 // noteHead is the background note's first line.
 const noteHead = "[Background, still running]"
@@ -56,27 +58,35 @@ type taskCall struct {
 	task agenttool.Task
 }
 
-// keepTaskCall is the after-tool hook that keeps what the background note
-// says of each task a call of the main agent's hands back. It never
-// changes the result. The main agent's configuration is copied whole for
-// the agents of A2A callers (PeerConfig) and of an eval (eval.go), so it
-// runs for their calls too: a caller's is left out, since a caller is told
-// nothing and its tasks are not the main agent's, and what an eval's agent
-// keeps is never read, no note being built for it.
+// keepTaskCall is the after-tool hook that sees each task a call of any
+// agent of the session hands back: the main agent's, an A2A caller's
+// (PeerConfig), an eval's (eval.go) and every sub-agent's
+// (ChildAfterToolCall). It never changes the result. A task of a workspace
+// tool goes on the session's list (shared.go). What the background note
+// says of the main agent's own tasks, a workspace tool's or not, is kept of
+// its calls alone: a caller is told nothing, and a sub-agent's call IDs may
+// be the main agent's.
 func (s *Session) keepTaskCall(ctx context.Context, info agentturn.ToolResultInfo) (*agentturn.ToolOverride, error) {
 	if info.Err != nil || info.Result.Task == nil || info.Call == nil {
 		return nil, nil
 	}
-	if _, ok := callerOf(ctx); ok {
+	c := taskCall{
+		id: info.Result.Task.ID(), tool: info.Call.Name, args: json.RawMessage(info.Call.Arguments),
+		started: time.Now(), task: info.Result.Task,
+	}
+	s.shared.add(ctx, c.shared(info.Call.CallID))
+	if _, ok := callerOf(ctx); ok || extension.OwnerFrom(ctx) != "" || extension.AgentNameFrom(ctx) != "" {
 		return nil, nil
 	}
 	s.noteMu.Lock()
 	defer s.noteMu.Unlock()
-	s.keepTask(info.Call.CallID, taskCall{
-		id: info.Result.Task.ID(), tool: info.Call.Name, args: json.RawMessage(info.Call.Arguments),
-		started: time.Now(), task: info.Result.Task,
-	})
+	s.keepTask(info.Call.CallID, c)
 	return nil, nil
+}
+
+// shared is c, of the call callID, as the session's list keeps it.
+func (c taskCall) shared(callID string) sharedTask {
+	return sharedTask{call: callID, tool: c.tool, args: c.args, started: c.started, task: c.task}
 }
 
 // keepTask keeps c for the call callID; the caller holds noteMu.
@@ -99,6 +109,8 @@ func (s *Session) keepResumed(callID string, c taskCall) {
 		return
 	}
 	c.task = t
+	// The list learns it too, as it would have from the call.
+	s.shared.add(context.Background(), c.shared(callID))
 	s.noteMu.Lock()
 	defer s.noteMu.Unlock()
 	s.keepTask(callID, c)
@@ -134,9 +146,13 @@ func recordedTaskCall(path []agentsession.Entry, callID, tool, taskID string) ta
 type openTask struct {
 	callID, id, tool, words string
 	started                 time.Time
+	// agent is the name of the agent that started it, "" for the main
+	// agent's own.
+	agent string
 }
 
-// openTasks is the main agent's open tasks, oldest first, those whose
+// openTasks is the main agent's open tasks, and those of the session's list
+// that another of its agents started (shared.go), oldest first, those whose
 // start is not known last. It asks no task its state, which for a remote
 // one can be a call over the network: a run's start does not wait on one.
 func (s *Session) openTasks() []openTask {
@@ -187,6 +203,15 @@ func (s *Session) openTasks() []openTask {
 			}
 			out = append(out, o)
 		}
+	}
+	// What the person's other agents left running, which the main agent
+	// holds every workspace tool to see. Its own are told above, and one of
+	// its own carries no agent's name, so each task is told once.
+	for _, t := range s.shared.visible(context.Background(), func(string) bool { return true }) {
+		if t.agent == "" || taskEnded(t.task) {
+			continue
+		}
+		out = append(out, openTask{callID: t.call, id: t.task.ID(), tool: t.tool, words: s.taskWords(t.tool, t.args), started: t.started, agent: t.agent})
 	}
 	slices.SortFunc(out, func(a, b openTask) int {
 		if a.started.IsZero() != b.started.IsZero() {
@@ -307,9 +332,10 @@ func taskKey(tasks []openTask) string {
 
 // backgroundText is the note for tasks: the head line, then one line
 // each, tool, task id (what task_cancel takes), the words of its call
-// (quoted, one line, cut) and the clock time it started, left out when
-// not known. The words are the model's own (a command, a task). A tool's
-// name and a task's ID may be a remote's, so each is written by
+// (quoted, one line, cut), the clock time it started, left out when
+// not known, and the peer that started it, when the main agent did not.
+// The words are the model's own (a command, a task). A tool's name, a
+// task's ID and a peer's name may be another's text, so each is written by
 // foreign.ID: quoted unless plain, and cut when very long.
 func backgroundText(tasks []openTask) string {
 	var b strings.Builder
@@ -319,6 +345,9 @@ func backgroundText(tasks []openTask) string {
 			strconv.Quote(cutRunes(strings.Join(strings.Fields(t.words), " "), movingWhat)))
 		if !t.started.IsZero() {
 			fmt.Fprintf(&b, " since %s", t.started.Local().Format("15:04:05"))
+		}
+		if t.agent != "" {
+			fmt.Fprintf(&b, " (started by the peer %s)", foreign.ID(t.agent))
 		}
 	}
 	return b.String()

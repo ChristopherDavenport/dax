@@ -384,6 +384,18 @@ ssh (where the remote runs this dax or a later one), and its end comes as the ca
 the last 16 KiB it printed that the call had not shown. What it printed is
 not read back once it has ended.
 
+**What runs belongs to the workspace.** An agent that holds the tool that
+started a command can see it with `tasks`, read it with `task_output` and
+stop it with `task_cancel`, whoever started it: a command a peer started
+is in the main agent's list, marked `(started by the peer NAME)`, and a
+peer with `background` sees the main agent's. Ending or cancelling a peer
+stops no command in a box, over ssh or through an executor (where the
+tools run in dax's own process, the peer's end still stops its commands).
+Only the agent that started a command is told its end; another reads it in
+`tasks`. Each A2A caller's work is that caller's alone, and is stopped
+when the caller's task ends or is cancelled. A `place: clone` peer and
+the agents outside its place do not see each other's.
+
 **The agent waits by ending its turn.** No tool waits for a task, a
 background process or a background sub-agent: its end arrives as the call's late result
 (the call's own second output on the record) and starts the next run, so an agent with nothing left to do but
@@ -771,8 +783,9 @@ It is tied to the session:
 - Each call it makes is decided by the session's policy, as a
   sub-agent's is; a message to it asks nothing more.
 - It acts in the session's workspace, and has `tasks`, `task_output` and
-  `task_cancel` of its own for the background work it starts, which the
-  main agent's note of what is still running leaves out.
+  `task_cancel`, for the background work it starts and what else runs
+  there of the tools it holds. A command it left running is in the main
+  agent's `tasks` and its note of what is still running, as the peer's.
 - It ends when the session closes, and a resumed session builds it
   again from the record.
 

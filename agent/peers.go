@@ -141,7 +141,13 @@ func (p *PeerRecord) ID() string { return p.rec.SessionID() }
 // from, which a front is told with each (who: the caller, say). detach
 // undoes it once the run is over, and revokes the skill grants the run
 // made, as the session's own end at its next message, so the kit keeps
-// nothing for a conversation between its tasks but its compaction. The
+// nothing for a conversation between its tasks but its compaction. detach
+// is for when the host lets go of a and its tasks, which it closes first
+// (agentturn's CloseTasks), as front/a2a does: it cancels what a left
+// running in a workspace, and, when the caller's task is over and not
+// waiting on an answer (callerTaskOver), what the caller's other agents left
+// too (shared.go). It can hold the caller's final status up to
+// callerStopWait. The
 // run's model and reasoning are set on a first (callerModel), and the
 // conversation folds under that model's budget (pinCaller); the kit
 // keeps the fold it made, for its next task, among its last 1024
@@ -156,10 +162,11 @@ func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string)
 	}
 	unsubscribe := p.rec.Attach(a)
 	id := p.rec.SessionID()
+	run, caller := ctx, who+" (session "+id+")"
 	ctx = agentkit.ContextWithRecorder(ctx, p.rec)
 	ctx = session.ContextWithSessionID(ctx, id)
 	ctx = agentmemory.WithSession(ctx, id)
-	ctx = context.WithValue(ctx, peerKey{}, who+" (session "+id+")")
+	ctx = context.WithValue(ctx, peerKey{}, caller)
 	p.s.pinCaller(ctx, cfg.ModelName)
 	// The tools of its record it goes on without (callermoved.go), and the
 	// servers its other loaded tools are on, which run before its run: New
@@ -168,7 +175,10 @@ func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string)
 	ctx = context.WithValue(ctx, heldToolsKey{}, heldRun{p: p, held: held, from: from})
 	p.startLoaded(ctx, held)
 	grants := context.WithoutCancel(ctx)
+	p.s.shared.attach(caller)
 	return ctx, func() {
+		// Before the record lets go, so it takes what the cancel writes.
+		p.s.shared.detach(grants, caller, callerTaskOver(run, a))
 		unsubscribe()
 		n, err := p.s.Kit.RevokeSkillGrants(grants)
 		if n > 0 {
