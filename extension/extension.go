@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
@@ -693,6 +694,40 @@ type Place interface {
 	Close() error
 }
 
+// SharedTask is a task that a call of a workspace tool handed back, as
+// the session keeps it for the agents that hold the tool (Env.SharedTasks):
+// a command left running, say. The session keeps the handle, and no output
+// and no history.
+type SharedTask struct {
+	// Call is the ID of the call that handed the task back, and Tool the
+	// name of its tool.
+	Call, Tool string
+	// Agent is the name of the agent that made the call (WithAgentName),
+	// "" for the conversation's own agent.
+	Agent string
+	// Started is when the call handed the task back, zero when not known.
+	Started time.Time
+	// Task is the task's handle.
+	Task agenttool.Task
+}
+
+// agentNameKey carries the name of the agent whose run it is.
+type agentNameKey struct{}
+
+// WithAgentName marks ctx as the run of the agent called name, one that is
+// not the conversation's own (dax-a2a's created peers): the tasks its calls
+// hand back are kept under that name (Env.SharedTasks).
+func WithAgentName(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, agentNameKey{}, name)
+}
+
+// AgentNameFrom is the name WithAgentName put on ctx, and "" for none: the
+// conversation's own agent.
+func AgentNameFrom(ctx context.Context) string {
+	name, _ := ctx.Value(agentNameKey{}).(string)
+	return name
+}
+
 // ownerKey carries the owner of the work a run starts.
 type ownerKey struct{}
 
@@ -888,9 +923,25 @@ type Env interface {
 	// past it.
 	SubagentDepth() int
 	// ChildAfterToolCall is the AfterToolCall hook a sub-agent's
-	// configuration takes: every extension's AfterToolCall, in order,
-	// as the main agent runs them. Nil when no extension has one.
+	// configuration takes: every extension's AfterToolCall, in order, as
+	// the main agent runs them, and then the session's own, which keeps
+	// the tasks of workspace tools (SharedTasks). A sub-agent that runs
+	// in a place of its own (PlaceCell) is to call it with the cell on
+	// the context, and one with a name with that (WithAgentName).
 	ChildAfterToolCall() func(context.Context, agentturn.ToolResultInfo) (*agentturn.ToolOverride, error)
+	// SharedTasks are the tasks that calls of workspace tools (the
+	// executor's: the extensions' tool sets, and the sets none claims)
+	// handed back, whichever agent of the session made the call, so that
+	// an agent holding a tool can list, read and stop what runs of it, as
+	// dax-tasks does. They are those the agent on ctx may see, oldest
+	// first: those of an A2A caller's conversation (Caller) are that
+	// conversation's alone, and the person's never a caller's; an agent in a
+	// place of its own (PlaceCellFrom) sees those of its place alone, and
+	// no other agent sees them; and holds says which tools the reading
+	// agent holds, a task of any other tool being left out, as every task
+	// is with a nil holds. The reader's own calls are among them. A task
+	// is dropped some time after it ended.
+	SharedTasks(ctx context.Context, holds func(tool string) bool) []SharedTask
 	// Omit reports an instruction source the extension left out, as the
 	// start lines show them: a repository's skills directory that is a
 	// link out of it, say.

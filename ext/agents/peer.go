@@ -152,6 +152,12 @@ func inWorkdir(cfg agentturn.Config, dir string, cell *extension.PlaceCell, own 
 			return hook(with(ctx), info)
 		}
 	}
+	// The hook that lists a call's task reads the place it runs in.
+	if hook := cfg.AfterToolCall; hook != nil && cell != nil {
+		cfg.AfterToolCall = func(ctx context.Context, info agentturn.ToolResultInfo) (*agentturn.ToolOverride, error) {
+			return hook(extension.WithPlaceCell(ctx, cell), info)
+		}
+	}
 	if turn := cfg.BeforeTurn; turn != nil {
 		cfg.BeforeTurn = func(ctx context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
 			return turn(with(ctx), info)
