@@ -318,8 +318,7 @@ func outputsOf(end *agentturn.RunEnd) []string {
 
 // byMessage is the model of a served session's agents: a caller's
 // conversation makes the calls of the message it was sent (by the
-// message's text), a fork of it lists the peers, and a peer says how many
-// messages it has been sent. With peer set, a peer makes those calls
+// message's text), and a peer says how many messages it has been sent. With peer set, a peer makes those calls
 // instead, and then does not answer until its run is cancelled.
 type byMessage struct {
 	calls map[string][][2]string
@@ -352,8 +351,6 @@ func (m byMessage) CreateStream(ctx context.Context, req openresponses.Request, 
 			<-ctx.Done()
 			return ctx.Err()
 		}
-	case strings.Contains(last, "You are now a fork"):
-		calls = [][2]string{{"peers", `{}`}}
 	default:
 		calls = m.calls[last]
 	}
@@ -432,27 +429,6 @@ func say1(s *a2aServed, contextID, text string) {
 	}
 	if task.Status.State != a2a.TaskStateCompleted {
 		s.t.Fatalf("%s: the task is %s", text, task.Status.State)
-	}
-}
-
-// A caller's loop is the conversation's: a fork that lists the peers
-// first does not make the fork's session the loop's, so a peer the
-// conversation created is found, with its conversation, after a restart.
-func TestAnA2ACallersPeerIsFoundAfterARestartWhenAForkCallsFirst(t *testing.T) {
-	fork := [2]string{"fork", `{"input":"list the peers"}`}
-	m := byMessage{calls: map[string][][2]string{
-		"make": {fork, {"peer_create", `{"name":"scout","description":"looks around"}`}, {"peer_send", `{"peer":"scout","input":"hi"}`}},
-		"back": {fork, {"peer_send", `{"peer":"scout","input":"again"}`}},
-	}}
-	s, restart := restarting(t, m)
-	say1(s, "c1", "make")
-	if out := callerOutputs(s, "c1"); len(out) != 3 || !strings.Contains(out[2], "seen 1 user messages") {
-		t.Fatalf("before the restart: %q", out)
-	}
-	s = restart()
-	say1(s, "c1", "back")
-	if out := callerOutputs(s, "c1"); len(out) != 5 || !strings.Contains(out[4], "seen 2 user messages") {
-		t.Errorf("after the restart: %q, want scout to have seen both messages", out)
 	}
 }
 

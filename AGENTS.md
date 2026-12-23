@@ -5,7 +5,7 @@ an Open Responses model, under a policy, recording every session. It is a
 product that assembles the sibling libraries, and a minimal core meant to
 be extended: the session knows no tool, and everything the model can do
 comes from an `extension.Extension`. dax's own capabilities are
-extensions like any other (dax-coding, dax-agents, dax-skills,
+extensions like any other (dax-coding, dax-skills,
 dax-memory, dax-a2a), and a Go program runs `dax.Main` with its own. Where the
 tools act is a `workspace.Workspace` (the agentworkspace module), and
 this machine's directory is one implementation of it: dax should behave the same whether its tools
@@ -64,7 +64,7 @@ package's shape.
   with the user's and the project's rules.
 - `ext/coding` (dax-coding): the coding tools, their rules and the
   policy tests (`exploit_test.go`, `widen_test.go`, `gitconfig_test.go`).
-- `ext/agents` (dax-agents): fork, and what a created peer is built from (its workdir and, with a place cell, its own place).
+- `ext/agents`: no extension; what a created peer is built from (its model, tools, prompt, workdir and, with a place cell, its own place).
 - `ext/skills` (dax-skills): skill directories, the project's screened,
   and `skill_manage`.
 - `ext/memory` (dax-memory): the memory store, its tools and the

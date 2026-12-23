@@ -155,7 +155,8 @@ func (s meteredCompactor) Compact(ctx context.Context, req openresponses.Compact
 // it, its sub-agents' sessions included, so a resumed session's limits
 // go on from there. A record that cannot be read counts nothing more.
 //
-// A child with a base, a fork of its parent's conversation, opens with
+// A child with a base, a fork of its parent's conversation (a fork
+// call's, in records made while dax had that tool), opens with
 // its parent's entries, which the parent's walk counted: of such a
 // child only its own entries are added, as agentsession.DelegatedWork
 // counts it. The session resumed is counted whole, base or none: what

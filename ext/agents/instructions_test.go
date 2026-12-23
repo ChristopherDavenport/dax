@@ -72,17 +72,18 @@ func TestAPeersGivenInstructionsAreItsOwnPrompt(t *testing.T) {
 			t.Errorf("the peer's instructions lack the kit's AGENTS.md part %q", p.Text)
 		}
 	}
-	for _, not := range []string{"You are a sub-agent of", "You are dax, a coding agent", "let peers do", "fork: work that depends"} {
+	for _, not := range []string{"You are a sub-agent of", "You are dax, a coding agent", "let peers do"} {
 		if strings.Contains(got, not) {
 			t.Errorf("the peer's instructions carry %q:\n%s", not, got)
 		}
 	}
 }
 
-// The guides to fork and to the peers are the main agent's: a peer's
-// default prompt, dax's prompt under the sub-agent preamble, has neither.
+// The guide to the peers is the main agent's: a peer's default prompt,
+// dax's prompt under the sub-agent preamble, has it not. Nothing the main
+// agent is told, its prompt or a tool of its, speaks of the removed fork.
 func TestTheMainAgentsGuidesStayOutOfAPeersPrompt(t *testing.T) {
-	guides := []string{"fork: work that depends", "let peers do"}
+	const guide = "let peers do"
 	model := &briefed{parent: scripted{calls: peerCalls("worker", "look around", nil)}}
 	s, err := agent.New(context.Background(), withPeers(t, model, &agents.Options{}))
 	if err != nil {
@@ -93,10 +94,19 @@ func TestTheMainAgentsGuidesStayOutOfAPeersPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	main := s.Agent().Config().Instructions
-	for _, want := range guides {
-		if !strings.Contains(main, want) {
-			t.Errorf("the main agent's instructions lack %q", want)
+	if !strings.Contains(main, guide) {
+		t.Errorf("the main agent's instructions lack %q", guide)
+	}
+	told := main
+	for _, tl := range s.Tools() {
+		b, err := json.Marshal(tl)
+		if err != nil {
+			t.Fatal(err)
 		}
+		told += "\n" + string(b)
+	}
+	if strings.Contains(strings.ToLower(told), "fork") {
+		t.Errorf("the main agent is told of a fork:\n%s", told)
 	}
 	model.mu.Lock()
 	defer model.mu.Unlock()
@@ -107,10 +117,8 @@ func TestTheMainAgentsGuidesStayOutOfAPeersPrompt(t *testing.T) {
 	if !strings.Contains(got, "You are dax, a coding agent") {
 		t.Errorf("the peer's default prompt lacks dax's prompt:\n%s", got)
 	}
-	for _, not := range guides {
-		if strings.Contains(got, not) {
-			t.Errorf("the peer's prompt carries %q", not)
-		}
+	if strings.Contains(got, guide) {
+		t.Errorf("the peer's prompt carries %q", guide)
 	}
 }
 

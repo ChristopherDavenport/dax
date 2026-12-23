@@ -62,10 +62,10 @@ func New(o Options) extension.Extension {
 	return extension.Extension{
 		Name: Name,
 		Owns: []string{agentskill.ToolName, ManageTool},
-		// A child may read a skill, a fork as the main agent does and a
-		// sub-agent when its caller gives it the tool; writing the
-		// person's learned skills stays the main conversation's.
-		ForkTools: []string{agentskill.ToolName},
+		// A peer may read a skill when its creator gives it the tool;
+		// writing the person's learned skills stays the main
+		// conversation's.
+		PeerTools: []string{agentskill.ToolName},
 		// The learned skills are the person's: an A2A caller is refused
 		// skill_manage outright, and reads only installed skills
 		// (callerReads).

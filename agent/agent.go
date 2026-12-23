@@ -4,7 +4,7 @@
 // content-addressed store (RFC 0002), and the extensions that offer
 // everything else (Options.Extensions; see package extension). The
 // session knows no tool: dax's file tools and bash are dax-coding's, the
-// sub-agents dax-agents', and so on. What the kit cannot express is
+// sub-agents dax-a2a's, and so on. What the kit cannot express is
 // wired here by hand beside it, each place saying why.
 //
 // The package is pre-1.0 and its API may change between minor versions.
@@ -94,7 +94,7 @@ type Options struct {
 	Description string
 	// Extensions are everything the session offers the model past
 	// itself, in order: dax's command line gives dax-coding, and
-	// dax-agents, dax-skills and dax-memory as the settings say. With
+	// dax-a2a, dax-skills and dax-memory as the settings say. With
 	// none the model has no tools but MCP servers'.
 	Extensions []extension.Extension
 	// Streamer is the model; dax's command line builds one from the
@@ -856,9 +856,6 @@ type Session struct {
 	// closes (Env.OnClose).
 	closeMu sync.Mutex
 	onClose []func()
-	// wraps are the extensions' replacements of the tools they own,
-	// by tool name, set by their Kit options.
-	wraps map[string]func(agenttool.Tool) agenttool.Tool
 	// dl are the session's deliveries (deliver.go), made on first use.
 	dlMu sync.Mutex
 	dl   *deliverer
@@ -1280,9 +1277,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// A read's image is shown only to a model that takes images (images.go).
 	xenv := &sessionEnv{s: s, a: a, te: te, agentsMD: agentsText, eng: &engine}
 	s.frames, s.words = a.frames, a.words
-	// An extension may replace or drop a tool it owns first
-	// (Env.WrapOwned, from its Kit).
-	s.wraps = map[string]func(agenttool.Tool) agenttool.Tool{}
 	// The agent takes tasks (agenttool RFC 0002, experimental): a tool
 	// may answer at once and go on as a task, whose end comes back as
 	// the call's late result. An abort cancels the run's tasks.
@@ -1300,11 +1294,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	kopts = append(kopts, agentkit.WithEvents(consented...),
 		agentkit.WithEventFrame(s.frameEvent))
 	kopts = append(kopts, agentkit.WithToolWrap(func(_ string, t agenttool.Tool) agenttool.Tool {
-		if w := s.wraps[t.Name()]; w != nil {
-			if t = w(t); t == nil {
-				return nil
-			}
-		}
 		// The task guidance is outermost, so no cap cuts it
 		// (taskguidewrap.go).
 		return withTaskGuide(s.capTool(s.imageGate(t)))
@@ -1396,7 +1385,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		if e.Kit == nil {
 			continue
 		}
-		eo, err := e.Kit(kitEnv{xenv, e.Owns})
+		eo, err := e.Kit(xenv)
 		if err != nil {
 			return nil, fmt.Errorf("extension %s: %w", e.Name, err)
 		}
@@ -2138,8 +2127,8 @@ func held(p agentturn.PendingCall) bool {
 // sends no signature the new model refuses; the recorder writes those
 // requests' responses unhashed.
 //
-// The side units that run the main model, forks, follow it from their
-// next call. The context follows it too (window.go): the new model's
+// What runs the main model beside the conversation, the memory pass,
+// follows it from its next run. The context follows it too (window.go): the new model's
 // window, from Options.WindowOf, and a compaction budget sized from the
 // window, recorded when they change; the next fold's summary is asked
 // of the new model.
@@ -2438,8 +2427,8 @@ func (s *Session) MemoryDir() string { return s.opts.MemoryDir }
 func (s *Session) Dir() string { return s.opts.Dir }
 
 // SetThink turns reasoning on or off for later runs, fitted to the
-// model in force, and keeps the setting for a later SetModel. Forks
-// follow it from their next call, and peers created from now on.
+// model in force, and keeps the setting for a later SetModel. The memory
+// pass follows it from its next run, and peers created from now on.
 func (s *Session) SetThink(on bool) error {
 	s.switching.Lock()
 	defer s.switching.Unlock()
@@ -2460,7 +2449,7 @@ func (s *Session) SetThink(on bool) error {
 // liveOptions is the session's Options with the reasoning in force:
 // Think as /think or the live entry set it, and Effort as the live
 // entry set it, else Options.Effort. What asks for reasoning on the
-// session's behalf (a fork, the memory pass, a sub-agent's call) reads
+// session's behalf (the memory pass, a sub-agent's call) reads
 // these, not the Options the session started with.
 func (s *Session) liveOptions() Options {
 	o := s.opts
@@ -3310,10 +3299,11 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 					s.childAsked.add(info.Call.CallID, a)
 				}
 			}
-			// The deferral stands, and tools/agent's WithAskParent puts
-			// it to the fork call's elicitor with agentturn.Ask: the
-			// question the fronts show is this reason (elicit), and
-			// with nobody to ask the sub-agent ends input-required.
+			// The deferral stands, and whoever runs the sub-agent puts
+			// it (a created peer's task, dax-memory's pass with
+			// agentturn.Ask): the question the fronts show is this
+			// reason (elicit), and with nobody to ask the sub-agent
+			// ends input-required.
 			// A decline is told in dax's words, as a person's refusal
 			// of the main agent's call is (Refusal), and what the
 			// answerer said follows them (agentturn.Ask, #304).
@@ -3333,7 +3323,7 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 
 // sessionGrantFor is v, a child's verdict under its own grant scope, or
 // the verdict under its session's scope when a grant in force there
-// allows the call: a child, a sub-agent or a fork, inherits what the
+// allows the call: a child, a sub-agent, inherits what the
 // main conversation was granted, the person's grant for the session
 // ("a", policy.SourceSession) and the tools of a skill the main agent
 // read, for as long as the main conversation holds it. It applies only

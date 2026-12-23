@@ -14,21 +14,17 @@ import (
 	"github.com/ChristopherDavenport/openresponses/echo"
 
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
-	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
-// The agents setting, off, leaves dax-agents out and tells dax-a2a to
-// create no peer, which its guide shows; on, both offer side units.
+// The agents setting, off, tells dax-a2a to create no peer, which its
+// guide shows; on, it offers side units.
 func TestAgentsOffSelectsNoSideUnits(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		var p program
 		exts, err := p.selected(choice{Agents: on, SubagentModel: "m"})
 		if err != nil {
 			t.Fatal(err)
-		}
-		if hasExtension(exts, agents.Name) != on {
-			t.Errorf("agents %v: dax-agents built %v", on, !on)
 		}
 		i := slices.IndexFunc(exts, func(e extension.Extension) bool { return e.Name == daxa2a.Name })
 		if i < 0 {
@@ -72,8 +68,8 @@ func (a *offered) CreateStream(_ context.Context, req openresponses.Request, sin
 	return em.Complete()
 }
 
-// On the command line: with --agents=false the model is offered neither
-// peer_create nor fork, and the sub-agent model needs no price under a
+// On the command line: with --agents=false the model is not offered
+// peer_create, and the sub-agent model needs no price under a
 // cost limit, since nothing runs on it; with agents on it does.
 func TestTheAgentsFlagWithholdsSideUnitsOnTheCommandLine(t *testing.T) {
 	home(t)
@@ -118,10 +114,8 @@ func TestTheAgentsFlagWithholdsSideUnitsOnTheCommandLine(t *testing.T) {
 			if len(model.tools) == 0 {
 				t.Fatal("the model was not asked")
 			}
-			for _, name := range []string{daxa2a.CreateTool, agents.ForkTool} {
-				if slices.Contains(model.tools, name) != tc.on {
-					t.Errorf("%s offered %v: %v", name, !tc.on, model.tools)
-				}
+			if slices.Contains(model.tools, daxa2a.CreateTool) != tc.on {
+				t.Errorf("%s offered %v: %v", daxa2a.CreateTool, !tc.on, model.tools)
 			}
 			if !slices.Contains(model.tools, daxa2a.SendTool) {
 				t.Errorf("%s is not offered: %v", daxa2a.SendTool, model.tools)

@@ -15,7 +15,6 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
-	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/acp"
@@ -160,7 +159,7 @@ func TestAnACPReplayUpdatesTheCallWithItsLateResult(t *testing.T) {
 	o := agent.Options{
 		Model: "scripted", Streamer: &backgroundThenEnd{command: "sleep 1; echo DONE-P"},
 		Dir: filepath.Join(base, "project"), Root: filepath.Join(base, "sessions"), UserDir: filepath.Join(base, "user"),
-		Extensions: []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools()},
+		Extensions: []extension.Extension{coding.New(0), peerTools()},
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {

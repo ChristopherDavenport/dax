@@ -439,7 +439,8 @@ func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttoo
 	}
 	switch {
 	case call.Parent == "" && call.Decision != nil && isChildAsk(call.Decision.Reason):
-		// A sub-agent's call (tools/agent's WithAskParent puts it): the
+		// A sub-agent's call (agentturn.Ask puts it, as dax-memory's
+		// pass does): the
 		// question is dax's own text, the sub-agent and the policy's
 		// reason, as before agentturn.Ask framed it.
 		q.Message = call.Decision.Reason

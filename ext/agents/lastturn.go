@@ -8,8 +8,9 @@ import (
 )
 
 // lastTurnSource is the instructions layer source of the last-turn
-// note on a sub-agent's record, so the note reads as composed by
-// dax-agents and never as the main agent's words.
+// note on a sub-agent's record, so the note reads as composed by dax
+// and never as the main agent's words. Records hold it, so it keeps the
+// name of the extension that wrote it first.
 const lastTurnSource = "dax.agents"
 
 // lastTurnNote is what a sub-agent is told as its last turn starts. A

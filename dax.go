@@ -8,9 +8,9 @@
 // compaction) knows no tool. Everything the model can do comes from an
 // extension.Extension, and dax's own are extensions like any other:
 // dax-coding (package ext/coding) has the file tools and bash,
-// dax-agents fork, dax-skills skills,
-// dax-memory memory, dax-a2a the user's A2A peers, dax-toolsearch the
-// large MCP servers' tools held back until the model loads them. A program built on dax adds its own with
+// dax-skills skills, dax-memory memory, dax-a2a the user's A2A peers and
+// those the model creates, dax-toolsearch the large MCP servers' tools
+// held back until the model loads them. A program built on dax adds its own with
 // WithExtension, on the same terms, and may leave one of dax's out with
 // WithoutExtension; it keeps the flags, the config files, the
 // providers, the session store and the fronts.
@@ -89,8 +89,11 @@ func WithExtension(e extension.Extension) Option {
 }
 
 // WithoutExtension leaves out the dax extension called name (dax-coding,
-// dax-agents, dax-skills, dax-memory or dax-a2a), whatever the settings say. A
-// name that is none of them is an error at start.
+// dax-skills, dax-memory or dax-a2a), whatever the settings say. A name
+// that is none of them is an error at start, except dax-agents, an
+// extension dax had, which leaves nothing out. dax-a2a also draws the
+// calls of tools dax no longer has (task, explore, fork), so without it
+// an old record's are drawn as raw text.
 func WithoutExtension(name string) Option {
 	return func(p *program) { p.without = append(p.without, name) }
 }
@@ -146,14 +149,18 @@ func Main(ctx context.Context, args []string, opts ...Option) int {
 	return 0
 }
 
-// daxExtensions are the names WithoutExtension takes.
-var daxExtensions = []string{coding.Name, agents.Name, skills.Name, memory.Name, a2a.Name}
+// daxExtensions are dax's extensions WithoutExtension leaves out, and
+// goneExtensions those dax had, which it still takes.
+var (
+	daxExtensions  = []string{coding.Name, skills.Name, memory.Name, a2a.Name}
+	goneExtensions = []string{agents.Name}
+)
 
 // extensions are defaults, dax's as the settings chose them, less those
 // the program left out, then the program's.
 func (p program) extensions(defaults []extension.Extension) ([]extension.Extension, error) {
 	for _, n := range p.without {
-		if !slices.Contains(daxExtensions, n) {
+		if !slices.Contains(daxExtensions, n) && !slices.Contains(goneExtensions, n) {
 			return nil, fmt.Errorf("WithoutExtension(%q): dax's extensions are %v", n, daxExtensions)
 		}
 	}
@@ -171,8 +178,7 @@ func (p program) extensions(defaults []extension.Extension) ([]extension.Extensi
 type choice struct {
 	// MaxReadBytes is dax-coding's read limit; zero is the default.
 	MaxReadBytes int64
-	// Agents builds dax-agents and lets dax-a2a create peers, which run
-	// on SubagentModel.
+	// Agents lets dax-a2a create peers, which run on SubagentModel.
 	Agents        bool
 	SubagentModel string
 	// Models is the user's model catalogue, the entries a sub-agent or
@@ -216,9 +222,6 @@ type choice struct {
 // model, and, of those with Tools, what `execute` serves.
 func (p program) selected(c choice) ([]extension.Extension, error) {
 	defaults := []extension.Extension{coding.New(c.MaxReadBytes)}
-	if c.Agents {
-		defaults = append(defaults, agents.New(agents.Options{Model: c.SubagentModel, Models: c.Models}))
-	}
 	if c.Skills {
 		defaults = append(defaults, skills.New(skills.Options{Dirs: c.SkillsDirs, Trust: c.TrustSkills}))
 	}

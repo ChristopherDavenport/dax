@@ -24,7 +24,7 @@ func askPeer(input string, more ...map[string]any) [][2]string {
 }
 
 // peerTools is dax-a2a creating peers on the echo model, beside the
-// dax-agents these tests give their sessions.
+// extensions these tests give their sessions.
 func peerTools() extension.Extension {
 	return daxa2a.New(daxa2a.Options{Subagent: agents.Options{Model: "echo"}})
 }

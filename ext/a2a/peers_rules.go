@@ -27,10 +27,13 @@ import (
 // model is offered.
 const ModelCall = "peer_model"
 
-// The task tool was removed in v0.0.80. These are its name and its model
-// claim's, as a rule of the user's or a project's may still have them.
+// The removed sub-agent tools: task, removed in v0.0.80, explore, removed
+// in v0.0.69, and fork. task_model was task's model claim, as a rule of
+// the user's or a project's may still have it.
 const (
 	retiredTask      = "task"
+	retiredExplore   = "explore"
+	retiredFork      = "fork"
 	retiredModelCall = "task_model"
 )
 
@@ -77,7 +80,7 @@ func (c *hub) createFacts(_ context.Context, args json.RawMessage) (agenttool.Fa
 }
 
 // roles are the names a created peer's model once took for the
-// session's two models. A call naming one is refused (dax-agents'
+// session's two models. A call naming one is refused (ext/agents'
 // pick); a definition on the record naming one is built again on the
 // model it resolved to (restore).
 var roles = []string{"main", "subagent"}
@@ -149,9 +152,10 @@ func withModelMatchers(ms map[string]agentpolicy.ToolMatcher) map[string]agentpo
 //
 // One is a configured peer's own tool, which each peer was until
 // v0.0.71: the rule text is the peer's name, or the name with a
-// specifier. The other is the task tool, removed in v0.0.80, and its
-// model claim, task_model, in the user's rules, the project's and the
-// ones "yes, always" saved; a name a configured peer has is the first's.
+// specifier. The others are the fork tool, and the task tool, removed in
+// v0.0.80, with its model claim, task_model, in the user's rules, the
+// project's and the ones "yes, always" saved; a name a configured peer
+// has is the first's.
 func staleRules(env extension.Env, names []string) {
 	for _, r := range env.Rules() {
 		where := r.Layer
@@ -167,6 +171,7 @@ func staleRules(env extension.Env, names []string) {
 		// A saved rule is not one the user wrote: it is told as what
 		// will happen now, not as what to write.
 		saved := r.Layer == "saved"
+		gone := "the task tool, removed in v0.0.80"
 		var instead string
 		switch {
 		case namesTool(r.Text, retiredModelCall) && !slices.Contains(names, retiredModelCall):
@@ -175,18 +180,27 @@ func staleRules(env extension.Env, names []string) {
 				instead = `it was saved by "yes, always": you are asked again before a peer runs that model`
 			}
 		case namesTool(r.Text, retiredTask) && !slices.Contains(names, retiredTask):
-			instead = "write " + CreateTool + " instead"
-			if r.Effect == "allow" {
-				instead = "nothing is needed in its place, since the peer tools are allowed"
-			}
-			if saved {
-				instead = `it was saved by "yes, always": nothing replaces it, since the peer tools are allowed`
-			}
+			instead = insteadOfSubAgent(r.Effect, saved)
+		case namesTool(r.Text, retiredFork) && !slices.Contains(names, retiredFork):
+			gone = "the fork tool, which has been removed"
+			instead = insteadOfSubAgent(r.Effect, saved)
 		default:
 			continue
 		}
-		env.Log("[%s rule %q (%s) names the task tool, removed in v0.0.80, so it matches nothing: %s]", r.Effect, r.Text, where, instead)
+		env.Log("[%s rule %q (%s) names %s, so it matches nothing: %s]", r.Effect, r.Text, where, gone, instead)
 	}
+}
+
+// insteadOfSubAgent is what a rule of effect that names a removed
+// sub-agent tool is told: a created peer does such work now.
+func insteadOfSubAgent(effect string, saved bool) string {
+	switch {
+	case saved:
+		return `it was saved by "yes, always": nothing replaces it, since the peer tools are allowed`
+	case effect == "allow":
+		return "nothing is needed in its place, since the peer tools are allowed"
+	}
+	return "write " + CreateTool + " instead"
 }
 
 // namesTool reports whether the rule text names the tool name, bare or

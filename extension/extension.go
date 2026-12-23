@@ -2,7 +2,7 @@
 // offers the model, past the session itself (the model, the store, the
 // policy engine, the workspace, AGENTS.md, MCP servers and compaction),
 // comes from an Extension: the coding tools are dax-coding's, the
-// fork is dax-agents', the peers dax-a2a's, skills dax-skills', memory
+// peers dax-a2a's, skills dax-skills', memory
 // dax-memory's. None of them is special. Each is built from what this
 // package offers, and a program built on dax adds its own on the same
 // terms, or leaves one of dax's out.
@@ -109,7 +109,7 @@ type Extension struct {
 	// kit, the policy and Env.Tools hold are stand-ins whose calls,
 	// facts claims and replay claims go to the executor; a tool's own
 	// value is the executor's, which closes it. Tools an extension
-	// adds through Kit (memory, fork, the peer tools, skill) are control: they
+	// adds through Kit (memory, the peer tools, skill) are control: they
 	// run where the session does, and never go to the executor.
 	Tools func(ToolEnv) []agenttool.Tool
 	// ReadOnly names the Tools that only look (Env.ReadOnlyTools), which
@@ -125,28 +125,20 @@ type Extension struct {
 	// facts claim (agenttool.Factual) is decided on that claim, as a
 	// call of one of Tools is, once the session's kit is built.
 	Owns []string
-	// ForkTools names, of the tools in Owns, those a fork of the main
-	// agent may call. A fork is the main agent continued on a branch of
-	// its conversation (dax-agents' fork): it is sent every tool its
-	// parent is, so that its requests begin as its parent's do, and
-	// what it may not call is refused when it calls it. A tool in Owns
-	// acts on the session, where a tool in Tools acts on the
-	// workspace, and one that changes what outlives a child, the
-	// session's tasks, its mode, the tools it has loaded, is the main
-	// conversation's alone: so a name in Owns is refused in a fork
-	// unless it is named here (Env.ForkRefused). A name that is not in
-	// Owns is an error.
-	ForkTools []string
-	// PeerTools names, of the tools in Owns, those beside ForkTools that
-	// the main agent, or a peer that holds them, may give a peer it
-	// creates (dax-a2a's peer_create, tools argument): a tool that acts
-	// on the conversation that calls it and on nothing of the session's
-	// main conversation, so a peer's call of it is that peer's own
+	// PeerTools names, of the tools in Owns, those the main agent, or a
+	// peer that holds them, may give a peer it creates (dax-a2a's
+	// peer_create, tools argument): a tool that acts on the conversation
+	// that calls it and on nothing of the session's main conversation, so
+	// a peer's call of it is that peer's own. A tool in Owns acts on the
+	// session, where a tool in Tools acts on the workspace, and one that
+	// changes what outlives a peer's run, the session's tasks, its mode,
+	// the tools it has loaded, is the main conversation's alone: so a
+	// name in Owns is not given to a peer unless it is named here
 	// (Env.PeerRefused names the rest). A name that is not in Owns is an
 	// error.
 	PeerTools []string
 	// Retired names tools the extension, or one before it, offered once
-	// and that no longer exist: dax-a2a's task and explore. A call of
+	// and that no longer exist: dax-a2a's task, explore and fork. A call of
 	// one is answered as an unknown tool's and nobody is asked about it,
 	// whether the model makes it now or a resumed session holds it for
 	// approval. A name the session has a tool for today, this
@@ -358,7 +350,8 @@ type Extension struct {
 	// the record, and declines (ok false) a call whose arguments or
 	// schema it was not written for, such as one an older version
 	// recorded; the client then draws the call as raw text. Two
-	// extensions may not draw one tool.
+	// extensions may not draw one tool, but a renderer of a name the
+	// extension declares Retired gives way to another's.
 	Renderers func(dir string) toolview.Renderers
 
 	// Summarizers say in one line what a run of the extension's calls
@@ -376,7 +369,9 @@ type Extension struct {
 	// toolview.Workspace tool acts in the workspace (dax-coding's read,
 	// bash...), a toolview.Harness tool is the agent's own machinery
 	// (sub-agents, memory, skills). A tool no extension names here is
-	// drawn as toolview.Unknown. Two extensions may not name one tool.
+	// drawn as toolview.Unknown. Two extensions may not name one tool,
+	// but the origin of a name the extension declares Retired gives way
+	// to another's.
 	Origins map[string]toolview.Origin
 }
 
@@ -673,8 +668,7 @@ type ownerKey struct{}
 // WithOwner marks ctx as the run of an agent that is not the session's
 // main conversation and has tools and work of its own: owner names it
 // (dax-a2a gives a created peer's conversation, by its spawn ID, and
-// reads it to tell which conversation a peer call is made in). A fork's
-// run is not marked: what it does is the main conversation's.
+// reads it to tell which conversation a peer call is made in).
 func WithOwner(ctx context.Context, owner string) context.Context {
 	return context.WithValue(ctx, ownerKey{}, owner)
 }
@@ -780,7 +774,7 @@ type Env interface {
 	// resumed session's recorded one, or what /model subagent last set.
 	// "" says the session names none, and a sub-agent runs Live's
 	// model. An extension that runs children of its own on the cheaper
-	// model reads it at each call, as dax-agents does.
+	// model reads it at each call, as dax-a2a's peer_create does.
 	SubagentLive() string
 	// Priced says whether a call to model may start under the session's
 	// cost limit: nil with no limit, or when the pricing knows model,
@@ -842,14 +836,8 @@ type Env interface {
 	// that is another server's than the record's. Call it only once the
 	// policy has admitted the call that asks, since it may run a command.
 	StartTool(ctx context.Context, name string) (agenttool.Tool, error)
-	// ForkRefused names the tools a fork of the main agent is sent and
-	// may not call, sorted: every extension's Owns but its ForkTools.
-	// An extension that offers a fork refuses them in the fork's
-	// BeforeToolCall, ahead of ChildPolicy, and names them to the fork.
-	ForkRefused() []string
 	// PeerRefused names the tools a peer created by a conversation may
-	// not be given, sorted: every extension's Owns but its ForkTools and
-	// its PeerTools.
+	// not be given, sorted: every extension's Owns but its PeerTools.
 	PeerRefused() []string
 	// SubagentDepth is how many levels of sub-agents may nest below the
 	// ones the main agent starts, the user's max_subagent_depth: 0 is
@@ -902,17 +890,6 @@ type Env interface {
 	// in its trigger, the session closed). It does not block, and may
 	// be called from any goroutine.
 	Deliver(d Delivery) error
-	// WrapOwned, called from the extension's Kit, says how to replace
-	// each tool the extension owns (a name in Owns) as the session's
-	// kit is made: fn is called once for each, with the tool the kit
-	// made of it, and returns the tool the model is offered in its
-	// place, or nil to leave it out of what the model is offered. A
-	// tool it replaces or drops stays the extension's to call, which
-	// is the point: dax-agents offers one fork for its foreground and
-	// background calls this way, the tool the model sees in place of
-	// the one the kit made. fn sees no other extension's tool. Called anywhere but
-	// the extension's Kit, it does nothing.
-	WrapOwned(fn func(agenttool.Tool) agenttool.Tool)
 	// CheckoutsMoved says a call may have moved the version control
 	// state of the checkouts holding dirs, names relative to the
 	// workspace's root, or made or removed one there: a git command
@@ -939,23 +916,44 @@ type Env interface {
 
 // Renderers are the extensions' renderers for a session rooted at dir,
 // for a front to hand the terminal client. Two extensions that draw one
-// tool are an error.
+// tool are an error, except that an extension's renderer of a name it
+// declares Retired gives way to another's, whose tool it is now.
 func Renderers(dir string, exts []Extension) (toolview.Renderers, error) {
 	out := toolview.Renderers{}
-	by := map[string]string{}
+	by := map[string]Extension{}
 	for _, e := range exts {
 		if e.Renderers == nil {
 			continue
 		}
 		for name, r := range e.Renderers(dir) {
-			if by[name] != "" {
-				return nil, fmt.Errorf("extensions %s and %s both draw %s", by[name], e.Name, name)
+			keep, other := claims(by, e, name)
+			if other != "" {
+				return nil, fmt.Errorf("extensions %s and %s both draw %s", other, e.Name, name)
 			}
-			by[name] = e.Name
-			out[name] = r
+			if keep {
+				out[name] = r
+			}
 		}
 	}
 	return out, nil
+}
+
+// claims says whether what e gives for name is to be kept, by the
+// extensions that gave it before, and records it in by. An extension's
+// for a name it declares Retired gives way to another's, and of two
+// that both declare it Retired the first is kept. other is the
+// extension e's claim clashes with, "" for none.
+func claims(by map[string]Extension, e Extension, name string) (keep bool, other string) {
+	prev, ok := by[name]
+	switch {
+	case !ok:
+	case slices.Contains(e.Retired, name):
+		return false, ""
+	case !slices.Contains(prev.Retired, name):
+		return false, prev.Name
+	}
+	by[name] = e
+	return true, ""
 }
 
 // Summarizers are the extensions' summarizers for a session rooted at
@@ -982,17 +980,20 @@ func Summarizers(dir string, exts []Extension) (toolview.Summarizers, error) {
 // Origins are the extensions' Origins as the terminal client's
 // classifier (console.WithToolOrigin): a tool's origin, or
 // toolview.Unknown for one no extension names. Two extensions that
-// name one tool are an error.
+// name one tool are an error, a name one of them declares Retired apart,
+// as for Renderers.
 func Origins(exts []Extension) (func(name string) toolview.Origin, error) {
 	out := map[string]toolview.Origin{}
-	by := map[string]string{}
+	by := map[string]Extension{}
 	for _, e := range exts {
 		for name, o := range e.Origins {
-			if by[name] != "" {
-				return nil, fmt.Errorf("extensions %s and %s both say where %s acts", by[name], e.Name, name)
+			keep, other := claims(by, e, name)
+			if other != "" {
+				return nil, fmt.Errorf("extensions %s and %s both say where %s acts", other, e.Name, name)
 			}
-			by[name] = e.Name
-			out[name] = o
+			if keep {
+				out[name] = o
+			}
 		}
 	}
 	return func(name string) toolview.Origin { return out[name] }, nil

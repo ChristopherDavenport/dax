@@ -16,12 +16,12 @@ import (
 // output as its Output, State ended and no Background. These helpers draw
 // it as the tool's ordinary result would be drawn.
 
-// waitingOn begins the output of a sub-agent, fork or peer that stopped on
+// waitingOn begins the output of a sub-agent or peer that stopped on
 // a call nobody could approve (ext/agents' LateResult).
 const waitingOn = "[waiting on:"
 
 // lateAnswer is a completed late output as the markdown answer of a
-// sub-agent, a fork or a peer. A failed or cancelled end, one that waits
+// sub-agent or a peer. A failed or cancelled end, one that waits
 // on a call and an empty answer decline: lateBody draws them.
 func lateAnswer(c view.Call) (string, bool) {
 	if c.Late == nil || c.Late.Status != agentsession.LateCompleted || c.Failed || c.State != view.CallEnded {

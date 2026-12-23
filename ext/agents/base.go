@@ -1,8 +1,8 @@
 package agents
 
-// What a side unit that is not a fork is built from: a created peer's
-// configuration (dax-a2a's peer_create, through PeerConfig in peer.go)
-// before its name, prompt, model and tools are set on it.
+// What a side unit is built from: a created peer's configuration
+// (dax-a2a's peer_create, through PeerConfig in peer.go) before its name,
+// prompt, model and tools are set on it.
 
 import (
 	"strings"
@@ -20,8 +20,8 @@ const peerPreamble = "The agent that created you gives you work in messages. Car
 	"them), what you ran and its result, and anything left undone or uncertain. Others may be working in " +
 	"the same project at the same time; change only the files your work is about."
 
-// maxTurns bounds a side unit's run, a peer's answer to a message or a
-// fork's work; a coding task takes many turns.
+// maxTurns bounds a side unit's run, a peer's answer to a message; a
+// coding task takes many turns.
 const maxTurns = 100
 
 // base is the configuration a created peer is built from: a coding agent
@@ -59,8 +59,8 @@ func ownInstructions(env extension.Env, given string) string {
 }
 
 // mainGuides are the extensions whose instructions guide the main agent
-// in dividing its work, left out of a peer's prompt: dax-agents' guide
-// to fork and dax-a2a's to peers. A peer is given peer tools only by
-// name, with their descriptions; the guides speak to the agent that
-// converses with the person.
-var mainGuides = []string{Name, "dax-a2a"}
+// in dividing its work, left out of a peer's prompt: dax-a2a's guide to
+// peers. A peer is given peer tools only by name, with their
+// descriptions; the guide speaks to the agent that converses with the
+// person.
+var mainGuides = []string{"dax-a2a"}

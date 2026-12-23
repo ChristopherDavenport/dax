@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"io"
 	"net"
 	"net/http"
@@ -79,10 +80,11 @@ func TestTheExtension(t *testing.T) {
 	// session, with or without configured remotes; both claims ask until
 	// a user's rule lifts them. No remote is a tool of its own; the
 	// renderers of the tools they were are kept, for a session recorded
-	// then. A fork may list the peers and do nothing else with them.
-	// task_model, the removed task tool's claim, is owned too, so a rule
-	// naming it still builds; it is no tool, and is not named to a fork
-	// as refused.
+	// then. A created peer may be given the four peer tools. task_model,
+	// the removed task tool's claim, is owned too, so a rule naming it
+	// still builds; it is no tool, and is not named to a peer as refused.
+	// The removed sub-agent tools are retired, and their calls still
+	// drawn.
 	tools := []string{daxa2a.CreateTool, daxa2a.SendTool, daxa2a.ListTool}
 	claims := []string{daxa2a.PeerCall, daxa2a.ModelCall}
 	owns := append(append(append(slices.Clone(tools), daxa2a.CloseTool), claims...), "task_model")
@@ -94,8 +96,16 @@ func TestTheExtension(t *testing.T) {
 	if !slices.Equal(e.Owns, owns) || e.Tools != nil || e.Kit == nil {
 		t.Errorf("with peers: %+v", e)
 	}
-	if !slices.Equal(e.ForkTools, []string{daxa2a.ListTool, "task_model"}) {
-		t.Errorf("a fork may call %v, want the listing alone", e.ForkTools)
+	if want := []string{daxa2a.CreateTool, daxa2a.SendTool, daxa2a.CloseTool, daxa2a.ListTool, "task_model"}; !slices.Equal(e.PeerTools, want) {
+		t.Errorf("a peer may be given %v, want %v", e.PeerTools, want)
+	}
+	if want := []string{"task", "explore", "fork"}; !slices.Equal(e.Retired, want) {
+		t.Errorf("retired %v, want %v", e.Retired, want)
+	}
+	for _, name := range e.Retired {
+		if e.Renderers("")[name] == nil || e.Origins[name] != toolview.Harness {
+			t.Errorf("a %s call of an older record is not drawn as the harness's", name)
+		}
 	}
 	if p := e.Policy; !slices.Equal(p.Allow, append(slices.Clone(tools), "peer_close(peer:close:*)")) || !slices.Equal(p.Ask, claims) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, claims) {
 		t.Errorf("ships rules %+v and lifts %v; a message to a configured peer asks by default", p, e.Lifts)

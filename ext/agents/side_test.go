@@ -120,9 +120,8 @@ func layers(userDir string) extension.Extension {
 }
 
 // options is a session in a fresh project, user directory and store,
-// on the given model, with dax-coding, AGENTS.md, a skill and memory,
-// and dax-agents when sub is not nil.
-func options(t *testing.T, model openresponses.Streamer, sub *agents.Options) agent.Options {
+// on the given model, with dax-coding, AGENTS.md, a skill and memory.
+func options(t *testing.T, model openresponses.Streamer) agent.Options {
 	t.Helper()
 	base := t.TempDir()
 	o := agent.Options{
@@ -136,16 +135,7 @@ func options(t *testing.T, model openresponses.Streamer, sub *agents.Options) ag
 	write(t, filepath.Join(o.Dir, "AGENTS.md"), "Run go test before saying done.\n")
 	write(t, filepath.Join(o.UserDir, "skills", "greet", "SKILL.md"),
 		"---\nname: greet\ndescription: How to greet the user.\nallowed-tools: Bash(echo:*)\n---\nSay hello.\n")
-	o.Extensions = []extension.Extension{coding.New(0)}
-	if sub != nil {
-		// With no sub-agent model there is no peer to create; the tests
-		// here run theirs on the main model's name, unless they name one.
-		if sub.Model == "" && len(sub.Models) == 0 {
-			sub.Model = "echo"
-		}
-		o.Extensions = append(o.Extensions, agents.New(*sub))
-	}
-	o.Extensions = append(o.Extensions, layers(o.UserDir))
+	o.Extensions = []extension.Extension{coding.New(0), layers(o.UserDir)}
 	return o
 }
 
@@ -160,14 +150,6 @@ func outputs(s *agent.Session) []string {
 	return out
 }
 
-func toolNames(s *agent.Session) []string {
-	var names []string
-	for _, tl := range s.Tools() {
-		names = append(names, tl.Name)
-	}
-	return names
-}
-
 func requestTools(req openresponses.Request) string {
 	var names []string
 	for _, tl := range req.Tools {
@@ -178,11 +160,16 @@ func requestTools(req openresponses.Request) string {
 	return strings.Join(names, ",")
 }
 
-// withPeers is options with dax-a2a among the extensions, on the same
-// sub-agent options, so the main agent creates peers as well as forking.
+// withPeers is options with dax-a2a among the extensions, on the
+// sub-agent options, so the main agent creates peers.
 func withPeers(t *testing.T, model openresponses.Streamer, sub *agents.Options) agent.Options {
 	t.Helper()
-	o := options(t, model, sub)
+	// With no sub-agent model there is no peer to create; the tests here
+	// run theirs on the main model's name, unless they name one.
+	if sub.Model == "" && len(sub.Models) == 0 {
+		sub.Model = "echo"
+	}
+	o := options(t, model)
 	o.Extensions = append(o.Extensions, daxa2a.New(daxa2a.Options{Subagent: *sub}))
 	return o
 }
@@ -198,31 +185,18 @@ func peerCalls(name, input string, extra map[string]any) [][2]string {
 	return [][2]string{{daxa2a.CreateTool, string(c)}, {daxa2a.SendTool, string(m)}}
 }
 
-// sideKinds are the two side units a session starts.
-var sideKinds = []string{agents.ForkTool, "peer"}
+// sideName is the peer sideCalls creates, which its policy questions
+// name.
+const sideName = "worker"
 
-// sideCalls are the main agent's calls that start one side unit of kind
-// on input: a fork, or a peer called worker.
-func sideCalls(kind, input string) [][2]string {
-	if kind == agents.ForkTool {
-		args, _ := json.Marshal(map[string]string{"input": input})
-		return [][2]string{{agents.ForkTool, string(args)}}
-	}
-	return peerCalls("worker", input, nil)
-}
-
-// sideName is what a side unit's policy question calls it.
-func sideName(kind string) string {
-	if kind == agents.ForkTool {
-		return agents.ForkTool
-	}
-	return "worker"
-}
+// sideCalls are the main agent's calls that start one side unit on
+// input: a peer called sideName.
+func sideCalls(input string) [][2]string { return peerCalls(sideName, input, nil) }
 
 // isSide reports whether req is a side unit's: a peer's, known by the
-// preamble in its instructions, or a fork's, by its directive.
+// preamble in its instructions.
 func isSide(req openresponses.Request) bool {
-	return strings.Contains(req.Instructions, "You are a sub-agent of") || isFork(req)
+	return strings.Contains(req.Instructions, "You are a sub-agent of")
 }
 
 // sideModels is a scripted parent and a scripted side unit. It keeps the
@@ -262,10 +236,10 @@ func (m *sideModels) parentToldOf(want string) bool {
 	return false
 }
 
-func runSide(t *testing.T, kind string, childCalls [][2]string, rules policy.Rules, fallback string, approve func(*openresponses.FunctionCall, string) bool) (agent.Options, *sideModels, *agent.Session) {
+func runSide(t *testing.T, childCalls [][2]string, rules policy.Rules, fallback string, approve func(*openresponses.FunctionCall, string) bool) (agent.Options, *sideModels, *agent.Session) {
 	t.Helper()
 	model := &sideModels{
-		parent: scripted{calls: sideCalls(kind, "write hello.txt saying hi")},
+		parent: scripted{calls: sideCalls("write hello.txt saying hi")},
 		child:  scripted{calls: childCalls},
 	}
 	o := withPeers(t, model, &agents.Options{Model: "flash"})
@@ -286,7 +260,7 @@ func runSide(t *testing.T, kind string, childCalls [][2]string, rules policy.Rul
 var writeHello = [][2]string{{"write", `{"path":"hello.txt","content":"hi\n"}`}}
 
 func TestACreatedPeerChangesTheProject(t *testing.T) {
-	o, model, s := runSide(t, "peer", writeHello, policy.Rules{}, "allow", nil)
+	o, model, s := runSide(t, writeHello, policy.Rules{}, "allow", nil)
 	if data, err := os.ReadFile(filepath.Join(o.Dir, "hello.txt")); err != nil || string(data) != "hi\n" {
 		t.Fatalf("hello.txt: %q, %v", data, err)
 	}
@@ -308,15 +282,10 @@ func TestACreatedPeerChangesTheProject(t *testing.T) {
 			t.Errorf("the peer's instructions lack %q", want)
 		}
 	}
-	// The guides to fork and to the peers are the main agent's.
+	// The guide to the peers is the main agent's.
 	main := s.Agent().Config().Instructions
-	for _, guide := range []string{"let peers do", "fork: work that depends"} {
-		if strings.Contains(req.Instructions, guide) {
-			t.Errorf("the peer's instructions carry %q", guide)
-		}
-		if !strings.Contains(main, guide) {
-			t.Errorf("the main agent's instructions lack %q", guide)
-		}
+	if guide := "let peers do"; strings.Contains(req.Instructions, guide) || !strings.Contains(main, guide) {
+		t.Errorf("%q is in the peer's instructions, or not in the main agent's", guide)
 	}
 	if strings.Contains(req.Instructions, "greet") {
 		t.Error("the peer's instructions carry the skill catalogue")
@@ -338,82 +307,73 @@ func TestACreatedPeerChangesTheProject(t *testing.T) {
 }
 
 func TestASideUnitIsGovernedByThePolicy(t *testing.T) {
-	for _, kind := range sideKinds {
-		t.Run(kind, func(t *testing.T) {
-			// A deny holds in the side unit.
-			o, model, _ := runSide(t, kind, writeHello, policy.Rules{Deny: []string{"write"}}, "allow", nil)
-			if _, err := os.Stat(filepath.Join(o.Dir, "hello.txt")); err == nil {
-				t.Error("a denied write ran in the side unit")
-			}
-			if len(model.childReqs) != 2 {
-				t.Errorf("the side unit made %d requests, want the denied call's and its answer's", len(model.childReqs))
-			}
+	// A deny holds in the side unit.
+	o, model, _ := runSide(t, writeHello, policy.Rules{Deny: []string{"write"}}, "allow", nil)
+	if _, err := os.Stat(filepath.Join(o.Dir, "hello.txt")); err == nil {
+		t.Error("a denied write ran in the side unit")
+	}
+	if len(model.childReqs) != 2 {
+		t.Errorf("the side unit made %d requests, want the denied call's and its answer's", len(model.childReqs))
+	}
 
-			// An ask goes to the user, named as the side unit's.
-			var asked []string
-			o, _, _ = runSide(t, kind, writeHello, policy.Rules{}, "ask", func(c *openresponses.FunctionCall, reason string) bool {
-				asked = append(asked, reason)
-				return false
-			})
-			if len(asked) != 1 || !strings.Contains(asked[0], "the "+sideName(kind)+" sub-agent asks") {
-				t.Errorf("asked %q", asked)
-			}
-			if _, err := os.Stat(filepath.Join(o.Dir, "hello.txt")); err == nil {
-				t.Error("a write the user refused ran")
-			}
+	// An ask goes to the user, named as the side unit's.
+	var asked []string
+	o, _, _ = runSide(t, writeHello, policy.Rules{}, "ask", func(c *openresponses.FunctionCall, reason string) bool {
+		asked = append(asked, reason)
+		return false
+	})
+	if len(asked) != 1 || !strings.Contains(asked[0], "the "+sideName+" sub-agent asks") {
+		t.Errorf("asked %q", asked)
+	}
+	if _, err := os.Stat(filepath.Join(o.Dir, "hello.txt")); err == nil {
+		t.Error("a write the user refused ran")
+	}
 
-			// With nobody to ask, the side unit's call stays deferred and
-			// the call that started it says so, naming it, so the main agent
-			// sees an error (agentturn RFC 0001 Composition, as a tool;
-			// #163); it is not told to make the call itself, under the
-			// conversation's grants.
-			o, model, _ = runSide(t, kind, writeHello, policy.Rules{}, "ask", nil)
-			if _, err := os.Stat(filepath.Join(o.Dir, "hello.txt")); err == nil {
-				t.Error("an asked write ran with nobody to ask")
-			}
-			if !model.parentToldOf("needs input before it can finish") || !model.parentToldOf("write(") {
-				t.Errorf("the main agent was not told the side unit waits on the write: %q", itemsOutputs(model.parentReqs[len(model.parentReqs)-1].Input))
-			}
-		})
+	// With nobody to ask, the side unit's call stays deferred and the
+	// call that started it says so, naming it, so the main agent sees an
+	// error (agentturn RFC 0001 Composition, as a tool; #163); it is not
+	// told to make the call itself, under the conversation's grants.
+	o, model, _ = runSide(t, writeHello, policy.Rules{}, "ask", nil)
+	if _, err := os.Stat(filepath.Join(o.Dir, "hello.txt")); err == nil {
+		t.Error("an asked write ran with nobody to ask")
+	}
+	if !model.parentToldOf("needs input before it can finish") || !model.parentToldOf("write(") {
+		t.Errorf("the main agent was not told the side unit waits on the write: %q", itemsOutputs(model.parentReqs[len(model.parentReqs)-1].Input))
 	}
 }
 
 // A side unit's session records a decision for each call the policy
 // allowed, as the main agent's does.
 func TestASideUnitRecordsItsPolicyDecisions(t *testing.T) {
-	for _, kind := range sideKinds {
-		t.Run(kind, func(t *testing.T) {
-			o, _, s := runSide(t, kind, writeHello, policy.Rules{}, "allow", nil)
-			parent := s.ID()
-			if err := s.Close(); err != nil {
-				t.Fatal(err)
-			}
-			sums, err := agent.List(context.Background(), o.Root, o.Dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, sum := range sums {
-				if sum.Header.ParentSession != parent {
-					continue
-				}
-				path, err := agent.Project(context.Background(), o.Root, sum.Header.ID, t.TempDir())
-				if err != nil {
-					t.Fatal(err)
-				}
-				data, _ := os.ReadFile(path)
-				if !strings.Contains(string(data), `"type":"decision"`) || !strings.Contains(string(data), `"by":"policy"`) {
-					t.Errorf("the side unit's session records no policy decision:\n%s", data)
-				}
-				return
-			}
-			t.Fatal("no session of the side unit's")
-		})
+	o, _, s := runSide(t, writeHello, policy.Rules{}, "allow", nil)
+	parent := s.ID()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
 	}
+	sums, err := agent.List(context.Background(), o.Root, o.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sum := range sums {
+		if sum.Header.ParentSession != parent {
+			continue
+		}
+		path, err := agent.Project(context.Background(), o.Root, sum.Header.ID, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := os.ReadFile(path)
+		if !strings.Contains(string(data), `"type":"decision"`) || !strings.Contains(string(data), `"by":"policy"`) {
+			t.Errorf("the side unit's session records no policy decision:\n%s", data)
+		}
+		return
+	}
+	t.Fatal("no session of the side unit's")
 }
 
 // The model is a role or an id with no space in it, written once, and a
-// side unit is given work, a fork's or a message to a peer; each is
-// refused before one starts, and the main agent sees why.
+// message to a peer is given work; each is refused before one starts,
+// and the main agent sees why.
 func TestASideUnitsArgumentsAreChecked(t *testing.T) {
 	create := func(extra string) [2]string {
 		return [2]string{daxa2a.CreateTool, `{"name":"x","description":"d",` + extra + `}`}
@@ -424,7 +384,6 @@ func TestASideUnitsArgumentsAreChecked(t *testing.T) {
 	}{
 		{[][2]string{create(`"model":"gpt 9"`)}, `model "gpt 9": want an entry's name or a model id`},
 		{[][2]string{create(`"Model":"gpt-9"`)}, `argument "Model" is "model" in another case`},
-		{[][2]string{{agents.ForkTool, `{"input":"  "}`}}, "input is required"},
 		{[][2]string{{daxa2a.CreateTool, `{"name":"x","description":"d"}`}, {daxa2a.SendTool, `{"peer":"x","input":"  "}`}}, "input is required"},
 	} {
 		model := &sideModels{parent: scripted{calls: tc.calls}}
@@ -466,16 +425,17 @@ func TestASideUnitsHeldCallIsAQuestion(t *testing.T) {
 		childSaw  string
 		parentSaw string
 	}{
-		"allowed":             {outcome{allow: true}, true, "", ""},
-		"refused":             {outcome{note: "not now"}, false, "not now", ""},
-		"allowed with a note": {outcome{allow: true, note: "keep it short"}, true, `{"type":"message","role":"user","content":[{"type":"input_text","text":"keep it short"}]}`, ""},
+		"allowed": {outcome{allow: true}, true, "", ""},
+		"refused": {outcome{note: "not now"}, false, "not now", ""},
+		// What the person says with an approval reaches a peer as what
+		// its caller said (front/a2a's words).
+		"allowed with a note": {outcome{allow: true, note: "keep it short"}, true, `{"type":"message","role":"user","content":[{"type":"input_text","text":"The caller session said: keep it short"}]}`, ""},
 		"nobody to ask":       {outcome{err: errors.New("no client")}, false, "", "needs input before it can finish"},
 	}
-	run := func(kind string, name string) {
-		tc := cases[name]
-		t.Run(kind+"/"+name, func(t *testing.T) {
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
 			model := &sideModels{
-				parent: scripted{calls: sideCalls(kind, "write hello.txt")},
+				parent: scripted{calls: sideCalls("write hello.txt")},
 				child:  scripted{calls: [][2]string{{"write", `{"path":"hello.txt","content":"hi\\n"}`}}},
 			}
 			o := withPeers(t, model, &agents.Options{})
@@ -508,7 +468,7 @@ func TestASideUnitsHeldCallIsAQuestion(t *testing.T) {
 				// Nobody holds the questions: nothing is asked, and the
 				// call that started it fails input-required.
 				t.Errorf("asked %q with nobody holding the questions", asked)
-			case tc.ask.err == nil && (len(asked) != 1 || !strings.HasPrefix(asked[0], "write: the "+sideName(kind)+" sub-agent asks")):
+			case tc.ask.err == nil && (len(asked) != 1 || !strings.HasPrefix(asked[0], "write: the "+sideName+" sub-agent asks")):
 				t.Errorf("asked %q", asked)
 			}
 			_, err = os.Stat(filepath.Join(o.Dir, "hello.txt"))
@@ -519,12 +479,6 @@ func TestASideUnitsHeldCallIsAQuestion(t *testing.T) {
 				t.Errorf("the main agent was not told %q", tc.parentSaw)
 			}
 			if want := tc.childSaw; want != "" {
-				// A difference between the two: what the person says with
-				// an approval reaches a fork as the person's own message, and
-				// a peer as what its caller said (front/a2a's words).
-				if kind == "peer" && tc.ask.allow {
-					want = `{"type":"message","role":"user","content":[{"type":"input_text","text":"The caller session said: keep it short"}]}`
-				}
 				model.mu.Lock()
 				last := model.childReqs[len(model.childReqs)-1]
 				model.mu.Unlock()
@@ -537,11 +491,6 @@ func TestASideUnitsHeldCallIsAQuestion(t *testing.T) {
 				}
 			}
 		})
-	}
-	for _, kind := range sideKinds {
-		for name := range cases {
-			run(kind, name)
-		}
 	}
 }
 
@@ -584,7 +533,7 @@ func (m *childModels) CreateStream(ctx context.Context, req openresponses.Reques
 	return (&scripted{}).CreateStream(ctx, req, sink)
 }
 
-// late is an extension listed after dax-agents, with a tool that only
+// late is an extension listed after dax-coding, with a tool that only
 // looks and one that changes something.
 func late() extension.Extension {
 	tool := func(name string) agenttool.Tool {
@@ -612,7 +561,7 @@ func investigateAndWork(look []string, work string) [][2]string {
 // program named otherwise names itself to its peers.
 func TestThePeersTakeEveryExtensionsTools(t *testing.T) {
 	model := &childModels{parent: scripted{calls: investigateAndWork([]string{"read", "glob", "grep", "ls", "bash", "peek"}, "poke it")}}
-	o := options(t, model, &agents.Options{})
+	o := options(t, model)
 	o.Name, o.Version = "acme", "1.0"
 	o.Extensions = append(o.Extensions, daxa2a.New(daxa2a.Options{Subagent: agents.Options{Model: "echo"}}), late())
 	s, err := agent.New(context.Background(), o)
@@ -679,7 +628,7 @@ func TestThePeersAskTheSubagentsOwnModel(t *testing.T) {
 }
 
 // A created peer runs the session's sub-agent model: the one the session
-// starts with over dax-agents' own, and, for a peer created after it, the
+// starts with over the options' own, and, for a peer created after it, the
 // one SetSubagentModel names.
 func TestThePeersRunTheSessionsSubagentModel(t *testing.T) {
 	model := &sideModels{parent: scripted{calls: peerCalls("first", "write hello.txt saying hi", nil)}}

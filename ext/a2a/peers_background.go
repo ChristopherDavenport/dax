@@ -3,9 +3,8 @@ package a2a
 // A message sent in the background, and what the record keeps of a
 // conversation's task so a resumed session can say whose it was.
 //
-// peer_send's background argument is fork's: the call returns at once
-// with a task of the main agent's (agenttool.RunAsTaskFunc, as
-// dax-agents' dispatch runs a background fork), and the peer's
+// With peer_send's background argument the call returns at once with a
+// task of the main agent's (agenttool.RunAsTaskFunc), and the peer's
 // answer is the call's late result, in the words every background call
 // of dax's ends in (agents.LateResult). The conversation's turn is held
 // for the whole run and the conversation has a flight from the start,
@@ -16,14 +15,12 @@ package a2a
 // task back to, so the call follows the peer's task to its end,
 // whatever the peer left running.
 //
-// The call asks as a background fork does: through the call's
-// elicitor, which the task keeps (agenttool RFC 0002, Questions), so a
-// call the peer escalates is put to a front that is still attached, and
-// with none the message ends naming the call (tools/a2a's
-// InputRequiredError, framed by agents.LateResult).
+// The call asks through its elicitor, which the task keeps (agenttool
+// RFC 0002, Questions), so a call the peer escalates is put to a front
+// that is still attached, and with none the message ends naming the call
+// (tools/a2a's InputRequiredError, framed by agents.LateResult).
 //
-// What differs from fork's background: the cap is this tool's own
-// (maxBackground messages at once, not counted with forks), and a
+// The cap is this tool's own (maxBackground messages at once), and a
 // conversation takes one at a time by its turn.
 
 import (
@@ -47,11 +44,7 @@ import (
 )
 
 // maxBackground is the most messages that run in the background at
-// once, over every peer. It is counted apart from dax-agents' four
-// background forks: the two caps bound different spending (a
-// fork runs on this session's model; a configured peer spends
-// nothing of it), and sharing one would need dax-agents to export its
-// count, which no other extension could reach.
+// once, over every peer.
 const maxBackground = 4
 
 // maxBackgroundAll is the most the person's loops run together (the main

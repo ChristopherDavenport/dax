@@ -240,7 +240,7 @@ func newPeerRigEco(t *testing.T, model openresponses.Streamer, eco bool) *peerRi
 	reg := boxpeer.NewRegistry()
 	base := t.TempDir()
 	sub := agents.Options{Model: "echo"}
-	exts := []extension.Extension{coding.New(0), agents.New(sub), a2a.New(a2a.Options{Subagent: sub, Clones: reg}), boxpeer.New(reg)}
+	exts := []extension.Extension{coding.New(0), a2a.New(a2a.Options{Subagent: sub, Clones: reg}), boxpeer.New(reg)}
 	if eco {
 		exts = append(exts, boxcheck.New(boxcheck.Options{}))
 	}
@@ -595,7 +595,7 @@ func TestPlaceCloneNeedsABoxSession(t *testing.T) {
 		o := agent.Options{
 			Model: "echo", Dir: base, Root: filepath.Join(base, "sessions"), UserDir: filepath.Join(base, "user"),
 			Streamer:   &steps{parent: [][2]string{{"peer_create", `{"name":"w","description":"d","place":"` + place + `"}`}}},
-			Extensions: []extension.Extension{coding.New(0), agents.New(sub), a2a.New(a2a.Options{Subagent: sub})},
+			Extensions: []extension.Extension{coding.New(0), a2a.New(a2a.Options{Subagent: sub})},
 			Policy:     &policy.Settings{Builtin: true, Fallback: "allow"},
 		}
 		s, err := agent.New(context.Background(), o)

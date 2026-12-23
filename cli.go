@@ -446,7 +446,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// the user set (a config file, --subagent-model) is one even when it
 	// names the main model; the provider's own sub-agent name, when it
 	// is only the main model's, is not: with no default there are no
-	// side units but forks, and peer_create is not offered.
+	// side units, and peer_create is not offered.
 	subagent := subagentDefault(m.Name, m.SubagentName, settings.Sources["subagent_model"])
 	// With a catalogue its Default entry is the sub-agent default, and
 	// with no Default entry there is none.
@@ -1068,7 +1068,7 @@ func modelEntries(s config.Settings) []agent.ModelEntry {
 	return out
 }
 
-// agentEntries are the catalogue's entries as dax-agents takes them.
+// agentEntries are the catalogue's entries as ext/agents takes them.
 func agentEntries(es []agent.ModelEntry) []agents.ModelEntry {
 	var out []agents.ModelEntry
 	for _, e := range es {

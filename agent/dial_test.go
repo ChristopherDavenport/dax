@@ -264,7 +264,7 @@ func (m *instructed) CreateStream(ctx context.Context, req openresponses.Request
 }
 
 // remoteOptions is a session in a fresh project whose tools run in the
-// box: dax-coding, dax-skills, dax-memory, dax-agents and acme, the
+// box: dax-coding, dax-skills, dax-memory, dax-a2a and acme, the
 // project's own AGENTS.md in its directory here. No extension's Tools
 // may be built in this process: the tools, their facts and their
 // stamps are the executor's.

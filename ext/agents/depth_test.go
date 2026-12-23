@@ -19,12 +19,14 @@ import (
 func TestPeersNestToTheSessionsDepth(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		depth int
+		depth *int
+		limit int
 		want  int
 	}{
-		{"none nested", 0, 1},
-		{"one level", 1, 2},
-		{"two levels", 2, 3},
+		{"none nested", new(0), 0, 1},
+		{"one level", new(1), 1, 2},
+		{"two levels", new(2), 2, 3},
+		{"the default, three", nil, 3, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Every peer creates another, handing the peer tools on, until
@@ -32,7 +34,7 @@ func TestPeersNestToTheSessionsDepth(t *testing.T) {
 			again := peerCalls("again", "again", map[string]any{"tools": []string{"read", daxa2a.CreateTool, daxa2a.SendTool}})
 			model := &sideModels{parent: scripted{calls: again}, child: scripted{calls: again}}
 			o := withPeers(t, model, &agents.Options{})
-			o.MaxSubagentDepth = &tc.depth
+			o.MaxSubagentDepth = tc.depth
 			o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
 			s, err := agent.New(context.Background(), o)
 			if err != nil {
@@ -57,7 +59,7 @@ func TestPeersNestToTheSessionsDepth(t *testing.T) {
 			if started != tc.want {
 				t.Errorf("%d peers ran, want %d", started, tc.want)
 			}
-			want := "peer_create: sub-agents nest at most " + string(rune('0'+tc.depth)) + " deep below the ones the main agent starts (max_subagent_depth); do this part yourself"
+			want := "peer_create: sub-agents nest at most " + string(rune('0'+tc.limit)) + " deep below the ones the main agent starts (max_subagent_depth); do this part yourself"
 			if !strings.Contains(refused, want) {
 				t.Errorf("the creation past the limit read %q, want %q", refused, want)
 			}

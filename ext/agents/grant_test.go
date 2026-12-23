@@ -67,7 +67,7 @@ func probing(ran *int) extension.Extension {
 	return extension.Extension{
 		Name:      "test-probe",
 		Owns:      []string{"probe"},
-		ForkTools: []string{"probe"},
+		PeerTools: []string{"probe"},
 		Policy:    policy.Rules{Allow: []string{"probe"}},
 		Kit: func(extension.Env) ([]agentkit.Option, error) {
 			return []agentkit.Option{agentkit.WithTools(probe)}, nil
@@ -145,12 +145,12 @@ func TestAPeerIsGivenToolsSentAsAStringHoldingTheList(t *testing.T) {
 }
 
 // What a creation may not give: a tool that is the main conversation's
-// own, fork, and a name that is no tool of the caller's. Each is refused
-// and no peer of the name is there to send to.
+// own, and a name that is no tool of the caller's, a removed tool's among
+// them. Each is refused and no peer of the name is there to send to.
 func TestAPeerIsRefusedToolsThatAreNotItsCreatorsToGive(t *testing.T) {
 	for tools, want := range map[string]string{
 		`["read","memory_save"]`: "tools: memory_save is the main conversation's own and cannot be given to a peer",
-		`["fork"]`:               "tools: fork is the main conversation's own",
+		`["fork"]`:               "tools: fork is not one of your tools",
 		`["read","nonesuch"]`:    "tools: nonesuch is not one of your tools",
 		`["read","explore"]`:     "tools: explore is not one of your tools",
 		`[" "]`:                  "tools: name at least one tool",
@@ -201,5 +201,19 @@ func TestAPeerHandsOnNoMoreThanItHas(t *testing.T) {
 	defer model.mu.Unlock()
 	if out := itemsOutputs(model.first["outer"].Input); out != "" {
 		t.Errorf("the outer peer's first request holds outputs: %s", out)
+	}
+}
+
+// An extension gives a created peer only tools it owns.
+func TestPeerToolsAreTheExtensionsOwn(t *testing.T) {
+	o := withPeers(t, &byBrief{}, &agents.Options{})
+	o.Extensions = append(o.Extensions, extension.Extension{Name: "test-stray", Owns: []string{"mine"}, PeerTools: []string{"read"}})
+	s, err := agent.New(context.Background(), o)
+	if err == nil {
+		s.Close()
+		t.Fatal("a peer was given a tool its extension does not own")
+	}
+	if !strings.Contains(err.Error(), `gives a created peer "read"`) {
+		t.Errorf("the error does not say which: %v", err)
 	}
 }

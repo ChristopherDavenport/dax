@@ -73,14 +73,14 @@ var catalogue = agents.Options{Models: []agents.ModelEntry{
 }}
 
 // catalogueRun runs one turn of a session over model with sub as the
-// sub-agent options of dax-a2a and of the extensions in extra.
-func catalogueRun(t *testing.T, model openresponses.Streamer, sub agents.Options, extra ...extension.Extension) *agentturn.RunEnd {
+// sub-agent options of dax-a2a.
+func catalogueRun(t *testing.T, model openresponses.Streamer, sub agents.Options) *agentturn.RunEnd {
 	t.Helper()
 	sess, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:      agentsession.NewMemoryStore(),
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{daxa2a.CreateTool, daxa2a.SendTool}}},
-		Extensions: append([]extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: sub})}, extra...),
+		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: sub})},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +116,7 @@ func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			model := &toolsSeen{}
-			catalogueRun(t, model, tc.sub, agents.New(tc.sub))
+			catalogueRun(t, model, tc.sub)
 			model.mu.Lock()
 			defer model.mu.Unlock()
 			t.Logf("tools: %v", model.tools)

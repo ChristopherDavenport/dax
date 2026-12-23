@@ -148,8 +148,8 @@ type Config struct {
 	// holds them for the whole conversation; each_call renders them
 	// before every call. Your file only: holding is not a tightening.
 	InstructionRefresh string `json:"instruction_refresh,omitempty"`
-	// Agents offers peer_create, for agents the main agent creates, and
-	// fork; default true.
+	// Agents offers peer_create, for agents the main agent creates;
+	// default true.
 	Agents *bool `json:"agents,omitempty"`
 	// InstructionsFile is a file of your own instructions, added to
 	// the system prompt after dax's and before the AGENTS.md chain.

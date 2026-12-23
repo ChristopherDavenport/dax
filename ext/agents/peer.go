@@ -1,8 +1,7 @@
 package agents
 
-// What dax-a2a's created peers need of dax-agents: a peer's
-// instructions, model and tools are resolved here (base, pick, grant),
-// beside what fork shares of them.
+// What dax-a2a's created peers need of this package: a peer's
+// instructions, model and tools are resolved here (base, pick, grant).
 
 import (
 	"context"
@@ -100,14 +99,6 @@ func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 		cfg = inWorkdir(cfg, dir, p.Cell, p.OwnPlace)
 	}
 	return cfg, nil
-}
-
-// Deeper refuses, with the words a call past max_subagent_depth gets, a
-// call of name made at a level that may start none: the check a
-// peer_create makes, which counts levels with fork.
-func Deeper(ctx context.Context, name string, max int) error {
-	_, err := deeper(ctx, name, max)
-	return err
 }
 
 // clonePlace is what a peer in a place of its own is told, once, in its instructions:

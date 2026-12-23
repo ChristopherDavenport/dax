@@ -2,9 +2,9 @@ package provider
 
 // The router: the model catalogue's connections behind one streamer
 // (docs/plans/proposals/model-catalogue.md section 3). The session
-// keeps one Options.Streamer, so the meter, the image filter,
-// compaction and fork see one model as before; the router sends each
-// request by its model id to the connection that serves the id.
+// keeps one Options.Streamer, so the meter, the image filter and
+// compaction see one model as before; the router sends each request by
+// its model id to the connection that serves the id.
 
 import (
 	"context"

@@ -33,7 +33,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ChristopherDavenport/dax/agent"
-	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/authn"
@@ -149,7 +148,7 @@ func (s *served) attach() *tuiRig {
 	f := &attachFront{
 		hc:      s.hc,
 		name:    "dax",
-		exts:    []extension.Extension{coding.New(0), agents.New(agents.Options{Model: "echo"}), peerTools()},
+		exts:    []extension.Extension{coding.New(0), peerTools()},
 		console: []console.Option{console.WithInput(pr), console.WithOutput(r.out), console.WithoutSignalHandler(), console.WithWindowSize(220, 50)},
 		out:     r.pre,
 	}

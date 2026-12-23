@@ -12,24 +12,6 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
-// grantKey carries, on the context of a call that builds a created
-// peer's own peer, the names of the tools the creating conversation
-// holds: it hands on no more than it has. A call with none on its
-// context is the main agent's, or a fork's, whose tools are the main
-// agent's.
-type grantKey struct{}
-
-// Holding is ctx as a call made by a conversation that holds only the
-// tools named, and whose runs are level side units below the main
-// agent's: what grant and the depth check (Deeper) read of it, in place
-// of anything ctx carries. dax-a2a puts it on every call that builds a
-// created peer's own peer, or counts its level, since those follow from
-// what the creating conversation holds and not from the call that
-// happens to build it: the send that builds a recorded peer again is one.
-func Holding(ctx context.Context, names []string, level int) context.Context {
-	return context.WithValue(context.WithValue(ctx, grantKey{}, slices.Clone(names)), depthKey{}, level)
-}
-
 // grant is the tools a peer_create gives its peer, and whether they
 // differ from def, the tools the peer has when the call names none.
 //
@@ -43,8 +25,7 @@ func Holding(ctx context.Context, names []string, level int) context.Context {
 // in the main conversation asks in the peer. Refused are the tools that
 // act on the main conversation (extension.Env.PeerRefused, which leaves
 // out the peer tools: a peer a conversation creates is a loop of its
-// own, and may create peers), and fork, which is the main agent's own
-// continuation.
+// own, and may create peers).
 //
 // An A2A caller's conversation is not the person's: its call may name
 // only tools of def, so what a caller's peer has is the default or less,
@@ -81,7 +62,7 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 			continue
 		}
 		seen[n] = true
-		if n == ForkTool || slices.Contains(refused, n) {
+		if slices.Contains(refused, n) {
 			return nil, false, fmt.Errorf("tools: %s is the main conversation's own and cannot be given to a peer", n)
 		}
 		if nested && !slices.Contains(held, n) {
