@@ -516,7 +516,15 @@ func TestACallersTaskIsNotKept(t *testing.T) {
 	if ids := keptTasks(s); len(ids) != 0 {
 		t.Errorf("the session keeps a caller's calls, of the tasks %q", ids)
 	}
-	board.finish("a")
+	// The caller's agent is the test's, not the session's, whose close waits
+	// for its own alone. Its tasks are closed as a host does it, so nothing
+	// writes the record once the store's directory goes; the job is left
+	// running, since its end would start a run.
+	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := a.CloseTasks(wctx); err != nil {
+		t.Errorf("closing the caller's tasks: %v", err)
+	}
 }
 
 // The words are quoted on one line and cut, the time is left out when not
