@@ -388,8 +388,7 @@ func startNested(t *testing.T, sess *agent.Session) context.Context {
 
 // A nested peer's background process ends after its turn: the nested
 // peer is woken, answers, and the answer travels up as the late result of
-// each call, to the main agent; the main agent is told of the process
-// nowhere.
+// each call, to the main agent.
 func TestANestedPeersProcessWakesItAndTheAnswerTravelsUp(t *testing.T) {
 	start, _ := json.Marshal(map[string]string{"action": "start", "command": "sleep 2; echo NESTED-END"})
 	model := &nestScript{calls: map[string][][2]string{
@@ -409,13 +408,6 @@ func TestANestedPeersProcessWakesItAndTheAnswerTravelsUp(t *testing.T) {
 	for _, want := range []string{"main woken:", "A woken:", "B woken:", "NESTED-END"} {
 		if !strings.Contains(last, want) {
 			t.Errorf("the main agent's last answer lacks %q", want)
-		}
-	}
-	// The process is B's, held by B's task, and then A's: the main agent's
-	// note of work in motion names the peer A alone.
-	for _, m := range sess.InMotion() {
-		if m.Owner != "" || strings.Contains(m.What, "sleep") {
-			t.Errorf("the main agent is told of %+v", m)
 		}
 	}
 }
@@ -491,6 +483,21 @@ func TestANestedPeersServerDiesWithTheSessionAndWithTheCancelOfItsCreatorsTask(t
 					t.Fatalf("the cancelling run: %+v, %v", end, err)
 				}
 				t.Logf("task_cancel: %q", outputs(end))
+				// The server is B's, held by B's task, and then A's: the
+				// main agent's background note names its own call to A
+				// alone.
+				var notes []string
+				model.mu.Lock()
+				for _, u := range model.users["main"] {
+					if strings.HasPrefix(u, "[Background, still running]") {
+						notes = append(notes, u)
+					}
+				}
+				model.mu.Unlock()
+				if len(notes) != 1 || strings.Count(notes[0], "\n- ") != 1 || !strings.Contains(notes[0], "\n- "+daxa2a.SendTool+" ") ||
+					!strings.Contains(notes[0], `"ay/main"`) || strings.Contains(notes[0], "sleep") {
+					t.Errorf("the main agent's notes = %q, want one, of its peer_send to ay alone", notes)
+				}
 			case "close":
 				if err := sess.Close(); err != nil {
 					t.Logf("close: %v", err)

@@ -748,13 +748,15 @@ type Session struct {
 	// afterTool is the extensions' after-tool hooks composed, the
 	// main agent's and every sub-agent's (aftertool.go); nil for none.
 	afterTool afterHook
-	// inMotion are the lists the extensions registered (InMotion), in
-	// the order they did.
-	inMotionMu sync.Mutex
-	inMotion   []func() []extension.Moving
-	// told is the set in motion the last background note told
-	// (movingKey), under inMotionMu; empty for none.
-	told string
+	// taskCalls is what the background note says of the calls that
+	// handed back the main agent's open tasks, by call ID, and told the
+	// set the last note told (taskKey), empty for none; both under
+	// noteMu. words are the extensions' TaskWords, by tool name, set at
+	// start.
+	noteMu    sync.Mutex
+	taskCalls map[string]taskCall
+	told      string
+	words     map[string]func(string, json.RawMessage) string
 
 	ag     *agentturn.Agent  // the one agent
 	ctl    *agentkit.Control // the kit's control of it, which the session's own delegates to
@@ -1169,7 +1171,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// scrubbed (mcpServer).
 	env := tool.DefaultEnv(o.PassEnv, o.secrets()...)
 	s.env = env
-	te := extension.ToolEnv{Workspace: ws, Files: s.files, MaxReadBytes: o.MaxReadBytes, Deliver: s.deliver, InMotion: s.track}
+	te := extension.ToolEnv{Workspace: ws, Files: s.files, MaxReadBytes: o.MaxReadBytes, Deliver: s.deliver}
 	// The extensions' tools run in the executor; the session decides
 	// on their calls and runs them through it.
 	s.x = o.executor
@@ -1187,7 +1189,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 	}
 	if s.x == nil {
-		x, err := inProcess(o.Extensions, ws, o.MaxReadBytes, sessionTools{files: s.files, deliver: s.deliver, inMotion: s.track})
+		x, err := inProcess(o.Extensions, ws, o.MaxReadBytes, sessionTools{files: s.files, deliver: s.deliver})
 		if err != nil {
 			return nil, err
 		}
@@ -1277,7 +1279,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// child agent's among them, in every placement (outputcap.go).
 	// A read's image is shown only to a model that takes images (images.go).
 	xenv := &sessionEnv{s: s, a: a, te: te, agentsMD: agentsText, eng: &engine}
-	s.frames = a.frames
+	s.frames, s.words = a.frames, a.words
 	// An extension may replace or drop a tool it owns first
 	// (Env.WrapOwned, from its Kit).
 	s.wraps = map[string]func(agenttool.Tool) agenttool.Tool{}
@@ -1400,6 +1402,11 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		kopts = append(kopts, eo...)
 	}
+	// Last, so it sees each result as the other hooks leave it: what the
+	// background note says of the tasks the main agent's calls hand back.
+	// A caller's and an eval's agent are built from this configuration and
+	// run it too (keepTaskCall).
+	kopts = append(kopts, agentkit.WithAfterToolCall(s.keepTaskCall))
 
 	kopts = append(kopts,
 		agentkit.WithName(o.Name, o.Description),

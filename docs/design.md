@@ -912,9 +912,10 @@ front/a2a's `RecorderFor` records it as a subsession of the creating
 conversation's session linked by that ID, so the served side needs no table from one
 to the other. Its requests come from the principal `session`. It has
 the task tools over a registry of its own (`tasks.ForAgent`), and its
-runs carry the conversation as their owner (`extension.WithOwner`):
-what it starts is listed with that `Moving.Owner`, and the main
-agent's note of what is in motion leaves it out. It ends when the
+runs carry the conversation as their owner (`extension.WithOwner`),
+which tells a peer call's conversation. What it starts is a task of its
+own agent's, so the main agent's background note, made from the main
+agent's tasks, does not list it. It ends when the
 session closes; a task cut by the close is queued for the resumed
 session's first run through `Env.Deliver`.
 
@@ -1336,31 +1337,44 @@ background starts, which package `agent` cannot read without naming a
 tool, or a job record of its own; neither is built.
 
 What is still in motion is told to the model in a short note, when it
-changes, not on every request: an extension registers a list with
-`Env.InMotion` (`ToolEnv.InMotion` for an execution tool), dax-coding
-its running processes (`tool.ProcessList`), dax-agents its running
-background forks, dax-a2a the peers' tasks it mirrors. An item started
-by an agent of the session that is not the
-main conversation, a created peer, carries its owner
-(`extension.Moving.Owner`, from `extension.OwnerFrom` of the starting
-call's context; dax-coding's process tool asks it through
-`tool.WithOwner`), and the note leaves it out: that agent tells its own
-work through its own task tools. When a run starts (`Session.Prompt`, or a `Deliver` or
-`Accept` with no run going and no call waiting on a person: every
-front's input passes there) and the set in motion,
-each item's kind, id and state, differs from what the last note told,
-the session appends one hidden item (`agentturn.Hidden`) to that input
+changes, not on every request. It is made from the main agent's open
+tasks alone (`agentturn.Agent.Tasks`): everything that runs on after its
+call is one, wherever the tool ran and whoever offers it, so a local, a
+box and an ssh session and any MCP server's task are told alike. A
+created peer's own work is a task of the peer's agent, and is not the
+main agent's to be told. When a run starts (`Session.Prompt`, or a
+`Deliver` or `Accept` with no run going and no call waiting on a person:
+every front's input passes there) and the set of open tasks, each one's
+tool and id in whatever order, differs from what the last note told, the
+session appends one hidden item (`agentturn.Hidden`) to that input
 (`agent/background.go`): `[Background, still running]` and a line for
-each item, kind, id, what it is (quoted, one line, cut to 80 runes),
-clock start time, and its state when not running. It is hidden rather
-than marked with provenance because it is the session's own notice, not
-text composed from a file. Being the input's last item it costs only its
-own tokens and keeps the provider's cached prefix, and being recorded it
-keeps the request hash. No note is added mid-run (a steer), and none
-when nothing is in motion, since each end is delivered as the call's late result.
-Whether the last note was compacted away is not tracked: the set is
-told again only when it changes. A process under an executor elsewhere
-is not listed (`ToolEnv.InMotion` is nil there).
+each task, oldest first and those with no known start last: the tool, the
+task id (what `task_cancel`
+takes, quoted unless it is plain and cut at 256 bytes, `internal/foreign`), words of the call (quoted, one line,
+cut to 80 runes) and the clock time it started. The words are the
+extension's (`Extension.TaskWords`, from the call's arguments alone:
+`background`'s command, a fork's input, `peer_send`'s
+`<peer>/<conversation>`), or else the arguments as compact JSON.
+
+The session keeps each call's tool, arguments and time as its after-tool
+hook sees the task handed back, until the task ends; an A2A caller's
+call, whose agent runs a copy of the same hook, is not kept. It never
+asks a task its state, which for a remote one is a call over the network.
+On a resume it reads them off the record, for each task the agent takes
+up again: the arguments from the call's `function_call` item and the time
+from its started `agenttool.Background` record
+(`agent/lostbackground.go`). A task no hook saw, a call cut as it
+returned, is told from the conversation, with no time.
+
+The note is hidden rather than marked with provenance because it is the
+session's own notice, not text composed from a file. Being the input's
+last item it costs only its own tokens and keeps the provider's cached
+prefix, and being recorded it keeps the request hash. No note is added
+mid-run (a steer), and none when no task is open, since each end is
+delivered as the call's late result. Whether the last note was compacted
+away is not tracked: the set is told again only when it changes. Work
+that is no task is not listed: a process where the harness takes none, an
+executor's over HTTP for one.
 
 ### Events
 

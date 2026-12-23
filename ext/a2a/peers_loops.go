@@ -140,9 +140,6 @@ func newHub(env extension.Env, sub agents.Options) *hub {
 	h := &hub{env: env, sub: sub, sets: map[string]*peerSet{}, notes: map[string]loopNote{}}
 	h.stop, h.end = context.WithCancel(context.Background())
 	env.OnClose(h.close)
-	// Gap three: the main agent's background note lists each mirrored
-	// task as one item (peers_moving.go).
-	env.InMotion(h.moving)
 	return h
 }
 

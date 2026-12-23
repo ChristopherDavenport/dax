@@ -74,8 +74,7 @@ type mirror struct {
 	kept bool
 	// rec is the context of the peer_send call that handed the task
 	// back, without its cancellation: where the task's records go.
-	rec     context.Context
-	started time.Time
+	rec context.Context
 }
 
 // ended is the error a peer_create or peer_send gets once the session
@@ -107,7 +106,7 @@ func (c *hub) run() (release func(), err error) {
 func (c *hub) mirror(ctx context.Context, p *peer, label string, t agenttool.Task, owned bool) *mirror {
 	call, _ := agenttool.CallFrom(ctx)
 	m := &mirror{peer: p.name, label: label, loop: p.c.key, kept: p.outlives && !owned, owned: owned, call: call.ID,
-		task: t, rec: context.WithoutCancel(ctx), started: time.Now()}
+		task: t, rec: context.WithoutCancel(ctx)}
 	c.endMu.Lock()
 	if c.mirrors == nil {
 		c.mirrors = map[*mirror]struct{}{}
@@ -343,8 +342,6 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	default:
 		detach = kit.AttachChild(a)
 	}
-	// What the run starts in the background is the conversation's, not
-	// the main agent's (peers_moving.go).
 	// The run is cut when the loop that created the peer ends (loopCtx),
 	// which the session's close ends too.
 	// What the conversation's own peer tools go by (loopNote).

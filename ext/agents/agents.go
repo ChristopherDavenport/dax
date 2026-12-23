@@ -97,11 +97,11 @@ func New(o Options) extension.Extension {
 		// fork in turn, to the session's depth.
 		ForkTools:    []string{ForkTool},
 		Instructions: o.guide(),
+		TaskWords:    taskWords,
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
 			bg := newBackgrounds()
 			bg.depth = env.SubagentDepth
 			env.WrapOwned(bg.wrap)
-			env.InMotion(bg.moving)
 			// A call the session's policy asks about inside a fork is put
 			// to whoever answers the fork call's questions, and with
 			// nobody to ask the call fails input-required (agentturn RFC
