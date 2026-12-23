@@ -126,6 +126,10 @@ func TestPeerCloseEndsAPeerAndFreesItsName(t *testing.T) {
 	if !strings.Contains(out[4], "Closed the peer reviewer.") {
 		t.Errorf("the close: %q", out[4])
 	}
+	// The peer started nothing, so the close says nothing of a command.
+	if strings.Contains(out[4], "left running") {
+		t.Errorf("the close of a peer with no command running: %q", out[4])
+	}
 	if strings.Contains(out[5], "reviewer") || !strings.Contains(out[5], "painter") {
 		t.Errorf("peers after the close: %q", out[5])
 	}
@@ -198,7 +202,8 @@ func TestAResumedSessionDoesNotReviveAClosedPeer(t *testing.T) {
 }
 
 // A peer working in the background is not closed unless drop_work says so, which cancels
-// its work; the name is free after.
+// what it is doing; the command it left running goes on, listed to the main agent as its,
+// which stops it; the name is free after.
 func TestPeerCloseRefusesAWorkingPeerUnlessDropWork(t *testing.T) {
 	const command = "sleep 31.8147"
 	model := &heldScript{command: command}
@@ -229,22 +234,13 @@ func TestPeerCloseRefusesAWorkingPeerUnlessDropWork(t *testing.T) {
 	if !strings.Contains(out[2], "the peer builder is still working: wait for it or cancel its task") {
 		t.Errorf("a close of a working peer: %q", out[2])
 	}
-	if !strings.Contains(out[3], "Closed the peer builder.") {
+	if !strings.Contains(out[3], "Closed the peer builder.") || !strings.Contains(out[3], "A command it left running goes on") {
 		t.Errorf("a close with drop_work: %q", out[3])
 	}
 	if !strings.Contains(out[len(out)-1], "Created the peer builder") {
 		t.Errorf("the name was not free: %q", out[len(out)-1])
 	}
-	gone := false
-	for wait := time.Now().Add(5 * time.Second); time.Now().Before(wait); time.Sleep(50 * time.Millisecond) {
-		if !running(command) {
-			gone = true
-			break
-		}
-	}
-	if !gone {
-		t.Errorf("the peer's command still runs 5s after the close with drop_work")
-	}
+	runsOnAsThePeers(t, sess, "builder", 1, func() bool { return running(command) }, func() bool { return !running(command) })
 }
 
 // transcriptOutputs are the texts of every function call output in the session's

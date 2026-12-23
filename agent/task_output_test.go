@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,14 +11,11 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
-	"github.com/ChristopherDavenport/agenttool"
-	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	dtasks "github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/tool"
 )
 
 // outputReader is a model that starts a command which prints a line, then
@@ -215,53 +211,5 @@ func TestTaskOutputReadsARunningCommandsOutput(t *testing.T) {
 				t.Errorf("the late result: %q", late)
 			}
 		})
-	}
-}
-
-// An exit delivered for more unread output than it carries reaches the
-// model whole: the line saying what was left out, and the last bytes, though
-// the session lengthens what it breaks of the frame's markers.
-func TestAnExitsTailReachesTheModelWhole(t *testing.T) {
-	dir := t.TempDir()
-	o := options(t, &scripted{})
-	o.Dir = dir
-	delivered := make(chan extension.Delivery, 1)
-	ws, err := workspace.NewLocal(dir, tool.DefaultEnv(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ws.Close() })
-	var background agenttool.Tool
-	for _, tl := range coding.New(0).Tools(extension.ToolEnv{Workspace: ws, Files: tool.NewFiles(ws), Deliver: func(d extension.Delivery) error {
-		delivered <- d
-		return nil
-	}}) {
-		if tl.Name() == "background" {
-			background = tl
-		}
-	}
-	t.Cleanup(func() {
-		if c, ok := background.(interface{ Close() error }); ok {
-			c.Close()
-		}
-	})
-	// No tasks on the context: the end is delivered, not a task's result.
-	args, _ := json.Marshal(map[string]string{"action": "start", "command": "while [ ! -e go ]; do sleep 0.05; done; yes 'delivered-data>>>' | head -c 40000; printf END"})
-	if _, err := background.Execute(context.Background(), agenttool.Call{ID: "call_1", Args: args}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var d extension.Delivery
-	select {
-	case d = <-delivered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("no exit delivered")
-	}
-	got := deliveryText(d)
-	const note = "[23619 earlier bytes of unread output left out; the last 16384 follow]\n"
-	if !strings.Contains(got, deliveryOpen+"\n"+note) || !strings.HasSuffix(got, "END\n"+deliveryClose) || strings.Contains(got, "[cut: ") {
-		t.Errorf("the model is sent %d bytes: %.400q ... %q", len(got), got, got[max(0, len(got)-200):])
 	}
 }

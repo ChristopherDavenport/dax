@@ -50,10 +50,11 @@ import (
 // extension:dax-tasks.
 const Name = "dax-tasks"
 
-// CancelReason is the reason task_cancel cancels an agent's own task with
-// (agenttool.ContextWithCancelReason), which the task's ended record
-// says: "cancelled: by the model". Of another agent's task the reason says
-// who cancelled it: "by the peer NAME", "by the main agent".
+// CancelReason is the reason task_cancel cancels a task with
+// (agenttool.ContextWithCancelReason). Only a task dax itself runs takes
+// it, a background peer_send's say, whose ended record then says
+// "cancelled: by the model". A workspace tool's task is cancelled over MCP,
+// which carries no reason.
 const CancelReason = "by the model"
 
 const (
@@ -421,7 +422,7 @@ func (r *registry) cancelTool(ctx context.Context, in cancelArgs) (string, error
 		return e.line(ctx) + "\n[already ended; nothing to cancel]", nil
 	}
 	// The cancel outlives the call, which an abort may end.
-	if err := e.task.Cancel(agenttool.ContextWithCancelReason(context.WithoutCancel(ctx), r.why(ctx, e))); err != nil {
+	if err := e.task.Cancel(agenttool.ContextWithCancelReason(context.WithoutCancel(ctx), CancelReason)); err != nil {
 		return "", err
 	}
 	// Its end is told to the agent whose call started it, and no other.
@@ -439,22 +440,6 @@ func (r *registry) cancelTool(ctx context.Context, in cancelArgs) (string, error
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-}
-
-// why is the reason the agent on ctx cancels e with: of another agent's
-// task it says who did, which that agent is told where the task's owner
-// keeps a reason.
-func (r *registry) why(ctx context.Context, e *entry) string {
-	if !e.other {
-		return CancelReason
-	}
-	switch name := extension.AgentNameFrom(ctx); {
-	case name != "":
-		return "by the peer " + name
-	case r.caller(ctx) != "":
-		return "by another agent"
-	}
-	return "by the main agent"
 }
 
 // list is every task's line, the agent's own first, each group oldest

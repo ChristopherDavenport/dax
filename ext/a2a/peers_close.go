@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +45,8 @@ type closeArgs struct {
 const closeDescription = "End a peer you created with " + CreateTool + ": its conversations end, and its name is free for " + CreateTool + " again. " +
 	"A peer in a place of its own (place clone) gives up its places too, which frees their slots. " +
 	"A peer that is still working is not closed: wait for it or cancel its task. " +
+	"A command it left running in your workspace is not stopped by the close: it goes on until it is stopped or the session ends, " +
+	"and nobody is told of its end; read it in `tasks`. " +
 	"A peer whose places hold work you have not brought (`bring <handle>` brings it) is not closed either; " +
 	"drop_work: true closes it anyway, cancels what it is doing and loses that work for good, and the person is asked first. " +
 	"A peer the user configured cannot be closed."
@@ -288,7 +291,28 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	if working {
 		out += " Its running work was cancelled; what it answers from now on is discarded."
 	}
+	if c.leftRunning(ctx, a.Name) {
+		out += " A command it left running goes on until it is stopped or the session ends, and nobody is told of its end: read it in `tasks`."
+	}
 	return text(out), nil
+}
+
+// leftRunning says whether a command that the peer called name started is
+// still running, as the session's list shows it to the agent on ctx. One in
+// a place of the peer's own is not shown to it.
+func (c *peerSet) leftRunning(ctx context.Context, name string) bool {
+	every := func(string) bool { return true }
+	return slices.ContainsFunc(c.env.SharedTasks(ctx, every), func(t extension.SharedTask) bool {
+		if t.Agent != name {
+			return false
+		}
+		select {
+		case <-t.Task.Done():
+			return false
+		default:
+			return true
+		}
+	})
 }
 
 // beginClose marks the peer closing, which no send gets past, unless it is working and

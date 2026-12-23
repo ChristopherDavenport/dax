@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 	wscommand "github.com/ChristopherDavenport/workspace-mcp/command"
@@ -853,6 +854,17 @@ func TestSSHPassesTheEcosystemChecks(t *testing.T) {
 	}
 }
 
+// callsOnce is scripted making its call in its first answer alone. scripted
+// starts its calls again at each message of the user's, and the late result of
+// a call that ran as a task, as a check does, arrives as one: it would call
+// again at each, until the test's context ended.
+type callsOnce struct{ scripted }
+
+func (m *callsOnce) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	defer func() { m.calls = nil }()
+	return m.scripted.CreateStream(ctx, req, sink)
+}
+
 // A derived check's run over ssh asks, as it does in a local directory, until the
 // user's rule for its ecosystem allows it. The remote has a go.mod and, as a go on
 // its PATH (without one the check is not offered), a stub.
@@ -871,7 +883,7 @@ func TestADerivedCheckOverSSHAsksUnlessAllowed(t *testing.T) {
 			if err := os.Chmod(filepath.Join(fake, "bin", "go"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			model := &scripted{calls: [][2]string{{"check", `{"name":"go-test"}`}}}
+			model := &callsOnce{scripted{calls: [][2]string{{"check", `{"name":"go-test"}`}}}}
 			here := options(t, model)
 			dir, err := filepath.EvalSymlinks(here.Dir)
 			if err != nil {
@@ -894,11 +906,15 @@ func TestADerivedCheckOverSSHAsksUnlessAllowed(t *testing.T) {
 				t.Fatalf("the session has no check tool over ssh: %v", toolNames(s))
 			}
 			var asked []string
-			if _, err := promptOn(ctx, s, "check it", func(c *openresponses.FunctionCall, reason string) bool {
+			end, err := promptOn(ctx, s, "check it", func(c *openresponses.FunctionCall, reason string) bool {
 				asked = append(asked, c.Name+": "+reason)
 				return true
-			}); err != nil {
+			})
+			if err != nil {
 				t.Fatal(err)
+			}
+			if end.Reason != agentturn.ReasonDone {
+				t.Fatalf("run ended %s, want done", end.Reason)
 			}
 			if got := slices.ContainsFunc(asked, func(a string) bool { return strings.HasPrefix(a, "check: ") }); got != tc.asked {
 				t.Errorf("check asked %v, want %v (%v)", got, tc.asked, asked)

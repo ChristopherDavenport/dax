@@ -1,0 +1,496 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/ChristopherDavenport/agentpolicy"
+	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn"
+	workspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/agentworkspace/remote"
+
+	dtasks "github.com/ChristopherDavenport/dax/ext/tasks"
+	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/authn"
+	"github.com/ChristopherDavenport/dax/tool"
+)
+
+// shellWorkspace is dir as a workspace whose commands find a shell.
+func shellWorkspace(t *testing.T, dir string) *workspace.Local {
+	t.Helper()
+	ws, err := workspace.NewLocal(dir, tool.DefaultEnv(nil))
+	must(t, err)
+	t.Cleanup(func() { ws.Close() })
+	return ws
+}
+
+// remoteOfDir is dir served over agentworkspace's remote and dialed, a
+// workspace.Workspace that is not Local and whose files and processes are
+// reached over HTTP.
+func remoteOfDir(t *testing.T, dir string) workspace.Workspace {
+	t.Helper()
+	h, err := remote.NewHandler(shellWorkspace(t, dir), remote.WithAuthenticator(authn.New(map[string]remote.Principal{
+		"tok": {Name: "test", Scopes: []remote.Scope{remote.ScopeRead, remote.ScopeWrite, remote.ScopeExec}},
+	}).Authenticator(remote.ErrUnauthenticated)))
+	must(t, err)
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { h.Close() })
+	c, err := remote.Dial(t.Context(), srv.URL, remote.WithHTTPClient(bearer(t, srv.URL, "tok")))
+	must(t, err)
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+// A session given no executor serves its tools in this process and reaches
+// them over MCP in memory, whatever workspace it has: a read, an edit, a
+// failing command, and a background command read with task_output, whose
+// end is the call's late result.
+func TestASessionsToolsRunThroughAServerInThisProcess(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		workspace func(t *testing.T, dir string) workspace.Workspace
+		kind      string
+	}{
+		{"this directory", nil, workspace.KindLocal},
+		{"a stand-in container", func(t *testing.T, dir string) workspace.Workspace {
+			ws := &boxed{Local: shellWorkspace(t, dir)}
+			t.Cleanup(func() { ws.Close() })
+			return ws
+		}, workspace.KindContainer},
+		{"a remote", remoteOfDir, workspace.KindRemote},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			model := &byOutputs{steps: []func([]string) [2]string{
+				func([]string) [2]string { return [2]string{"read", `{"path":"a.txt"}`} },
+				func([]string) [2]string {
+					return [2]string{"edit", `{"path":"a.txt","old_string":"one","new_string":"two"}`}
+				},
+				func([]string) [2]string { return [2]string{"bash", `{"command":"echo out; echo err >&2; exit 3"}`} },
+				func([]string) [2]string {
+					return [2]string{"background", `{"action":"start","command":"echo started; while [ ! -e go ]; do sleep 0.05; done; echo finished"}`}
+				},
+				func(outs []string) [2]string {
+					return [2]string{"task_output", `{"id":"` + servedTaskID(outs[3]) + `"}`}
+				},
+			}}
+			o := options(t, model)
+			o.Extensions = append(o.Extensions, dtasks.New())
+			write(t, filepath.Join(o.Dir, "a.txt"), "one\n")
+			if tc.workspace != nil {
+				o.Workspace = tc.workspace(t, o.Dir)
+			}
+			s, err := New(ctx, o)
+			must(t, err)
+			defer s.Close()
+			if _, ok := s.x.(*inMemory); !ok {
+				t.Fatalf("the tools run through %T, want the server in this process", s.x)
+			}
+			if d := s.x.Descriptor(); d.Kind != tc.kind {
+				t.Errorf("the executor says it acts in a %s workspace, want %s", d.Kind, tc.kind)
+			}
+			_, err = promptOn(ctx, s, "go", nil)
+			must(t, err)
+			outs := outputs(s)
+			if len(outs) != 5 {
+				t.Fatalf("outputs = %q, want five", outs)
+			}
+			for i, want := range []string{"one", "a.txt", "out", "is running as task ", "started"} {
+				if !strings.Contains(outs[i], want) {
+					t.Errorf("output %d = %q, want %q in it", i, outs[i], want)
+				}
+			}
+			if !strings.Contains(outs[2], "err") || !strings.Contains(outs[2], "3") || strings.HasPrefix(outs[2], "executor:") {
+				t.Errorf("the failing command = %q", outs[2])
+			}
+			if b, err := os.ReadFile(filepath.Join(o.Dir, "a.txt")); err != nil || string(b) != "two\n" {
+				t.Errorf("a.txt = %q, %v", b, err)
+			}
+			write(t, filepath.Join(o.Dir, "go"), "")
+			waitCond(t, "the late result", func() bool { return lateOutput(s) != "" })
+			if late := lateOutput(s); !strings.Contains(late, "exited 0") || !strings.HasSuffix(late, "finished") {
+				t.Errorf("the late result = %q", late)
+			}
+		})
+	}
+}
+
+// pidIn is the process ID the file holds, once it holds one.
+func pidIn(t *testing.T, path string) int {
+	t.Helper()
+	var pid int
+	waitCond(t, "a process ID in "+path, func() bool {
+		b, err := os.ReadFile(path)
+		if err != nil || !strings.HasSuffix(string(b), "\n") {
+			return false
+		}
+		pid, err = strconv.Atoi(strings.TrimSpace(string(b)))
+		return err == nil
+	})
+	return pid
+}
+
+// gone waits for the process to be gone.
+func gone(t *testing.T, what string, pid int) {
+	t.Helper()
+	waitCond(t, what+" to be gone", func() bool { return syscall.Kill(pid, 0) != nil })
+}
+
+// withChild is a command that says its own process ID and its child's, and
+// waits for the child.
+const withChild = `echo $$ > parent; sleep 60 & echo $! > child; wait`
+
+// Esc on a running command kills it and what it started.
+func TestAnAbortKillsARunningCommandAndItsChildren(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	o := options(t, &scripted{calls: [][2]string{{"bash", `{"command":"` + withChild + `"}`}}})
+	s, err := New(ctx, o)
+	must(t, err)
+	defer s.Close()
+	done := make(chan *agentturn.RunEnd, 1)
+	go func() {
+		end, _ := promptOn(ctx, s, "run it", nil)
+		done <- end
+	}()
+	parent, child := pidIn(t, filepath.Join(o.Dir, "parent")), pidIn(t, filepath.Join(o.Dir, "child"))
+	s.Abort()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the run did not end")
+	}
+	gone(t, "the command", parent)
+	gone(t, "the command's child", child)
+}
+
+// A person's interrupt of the main agent's run cancels the tasks that run's
+// own calls handed back: one handed back already, and one whose call had not
+// answered yet, which no agent would otherwise hear of.
+func TestAnAbortCancelsTheRunsOwnBackgroundCommand(t *testing.T) {
+	start := [2]string{"background", `{"action":"start","command":"` + withChild + `"}`}
+	for _, tc := range []struct {
+		name  string
+		calls [][2]string
+		// ready is the file whose presence says the run may be interrupted.
+		ready string
+	}{
+		{"before the call answers", [][2]string{start}, "child"},
+		{"once the task is handed back", [][2]string{start, {"bash", `{"command":"echo $$ > later; sleep 60"}`}}, "later"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			o := options(t, &scripted{calls: tc.calls})
+			s, err := New(ctx, o)
+			must(t, err)
+			defer s.Close()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = promptOn(ctx, s, "run it", nil)
+			}()
+			pidIn(t, filepath.Join(o.Dir, tc.ready))
+			parent, child := pidIn(t, filepath.Join(o.Dir, "parent")), pidIn(t, filepath.Join(o.Dir, "child"))
+			s.Abort()
+			select {
+			case <-done:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the run did not end")
+			}
+			gone(t, "the command", parent)
+			gone(t, "the command's child", child)
+			waitCond(t, "no task open", func() bool { return len(s.Agent().Tasks()) == 0 })
+		})
+	}
+}
+
+// After dax is killed, a resumed local session does not stop what a
+// background command left running, since its record names no process: it
+// records the task as lost, and the command runs on.
+func TestAResumeAfterAKillRecordsTheCommandLostAndLeavesItRunning(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"echo $$ > pid; exec sleep 60"}`}}})
+	s, err := New(ctx, o)
+	must(t, err)
+	defer s.Close()
+	_, err = promptOn(ctx, s, "start it", nil)
+	must(t, err)
+	pid := pidIn(t, filepath.Join(o.Dir, "pid"))
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	// The store as a dax killed now would leave it: no close ran.
+	killed := o
+	killed.Root = filepath.Join(t.TempDir(), "sessions")
+	killed.Streamer = &scripted{}
+	must(t, os.CopyFS(killed.Root, os.DirFS(o.Root)))
+
+	r, err := Resume(ctx, killed, s.ID())
+	must(t, err)
+	defer r.Close()
+	var last agenttool.Background
+	waitCond(t, "the task's ended record", func() bool {
+		for _, rec := range taskRecords(t, r) {
+			last = rec
+		}
+		return last.Phase == agenttool.BackgroundEnded
+	})
+	if !strings.HasPrefix(last.Reason, "lost") {
+		t.Errorf("the task's ended record = %+v, want lost", last)
+	}
+	if syscall.Kill(pid, 0) != nil {
+		t.Error("the resume stopped the command, which its record does not name")
+	}
+}
+
+// The close writes the end of a task only where the record still has the
+// task open, so one that ended as the session closed has its end once.
+func TestTheCloseEndsOnlyTheTasksTheRecordHasOpen(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"sleep 60"}`}}})
+	s, err := New(ctx, o)
+	must(t, err)
+	defer s.Close()
+	_, err = promptOn(ctx, s, "start it", nil)
+	must(t, err)
+	var kept []agentturn.KeptTask
+	for callID, task := range s.Agent().Tasks() {
+		kept = append(kept, agentturn.KeptTask{CallID: callID, Tool: "background", TaskID: task.ID()})
+	}
+	if len(kept) != 1 {
+		t.Fatalf("tasks = %+v, want the command's", kept)
+	}
+	ended := func(entries []agentsession.Entry) (n int) {
+		for _, e := range entries {
+			c, ok := e.(*agentsession.CustomEntry)
+			if !ok || c.NS != agenttool.BackgroundNS {
+				continue
+			}
+			var bg agenttool.Background
+			must(t, json.Unmarshal(c.Data, &bg))
+			if bg.Phase == agenttool.BackgroundEnded {
+				n++
+			}
+		}
+		return n
+	}
+	s.endServedTasks(ctx, kept)
+	if n := ended(sessionEntries(t, s)); n != 1 {
+		t.Fatalf("an open task's ended records = %d, want one", n)
+	}
+	s.endServedTasks(ctx, kept)
+	if n := ended(sessionEntries(t, s)); n != 1 {
+		t.Errorf("an ended task's ended records = %d, want still one", n)
+	}
+	id := s.ID()
+	must(t, s.Close())
+	if n := ended(record(t, o, id)); n != 1 {
+		t.Errorf("after the close, ended records = %d, want one", n)
+	}
+}
+
+// The write lock of the tools served and of what still writes in this
+// process is one: an edit waits for an update the process holds.
+func TestAServedEditTakesTheSessionsWriteLock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	o := options(t, &scripted{calls: [][2]string{{"edit", `{"path":"a.txt","old_string":"one","new_string":"two"}`}}})
+	write(t, filepath.Join(o.Dir, "a.txt"), "one\n")
+	s, err := New(ctx, o)
+	must(t, err)
+	defer s.Close()
+	done := make(chan error, 1)
+	_, err = s.files.Update("a.txt", 0, func(b []byte) ([]byte, error) {
+		go func() {
+			_, err := promptOn(ctx, s, "edit it", nil)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Errorf("the edit did not wait for the lock: %v, %q", err, outputs(s))
+			done <- err
+		case <-time.After(500 * time.Millisecond):
+		}
+		return append(b, "three\n"...), nil
+	})
+	must(t, err)
+	must(t, <-done)
+	if b, err := os.ReadFile(filepath.Join(o.Dir, "a.txt")); err != nil || string(b) != "two\nthree\n" {
+		t.Errorf("a.txt = %q, %v; want both writes", b, err)
+	}
+}
+
+// goroutines are the stacks of the goroutines that run, by their ID.
+func goroutines() map[string]string {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	out := map[string]string{}
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if f := strings.Fields(g); len(f) > 1 {
+			out[f[1]] = g
+		}
+	}
+	return out
+}
+
+// noneLeft waits for every goroutine that did not run at before, and that
+// is of the connection or the server, to end.
+func noneLeft(t *testing.T, before map[string]string) {
+	t.Helper()
+	var left []string
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		left = nil
+		for id, g := range goroutines() {
+			if _, was := before[id]; !was && slices.ContainsFunc([]string{"modelcontextprotocol/go-sdk", "workspace-mcp", "ChristopherDavenport/agenttool"}, func(m string) bool { return strings.Contains(g, m) }) {
+				left = append(left, g)
+			}
+		}
+		if len(left) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("goroutines left:\n%s", strings.Join(left, "\n\n"))
+		}
+	}
+}
+
+// Closing a session with a background command running ends the command and
+// its children, leaves no goroutine of the connection's or the server's,
+// and records the task as ended. The executor may be closed again.
+func TestClosingASessionEndsItsBackgroundCommand(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	before := goroutines()
+	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"` + withChild + `"}`}}})
+	s, err := New(ctx, o)
+	must(t, err)
+	_, err = promptOn(ctx, s, "start it", nil)
+	must(t, err)
+	parent, child := pidIn(t, filepath.Join(o.Dir, "parent")), pidIn(t, filepath.Join(o.Dir, "child"))
+	x, id := s.x, s.ID()
+	must(t, s.Close())
+	must(t, x.Close())
+	gone(t, "the command", parent)
+	gone(t, "the command's child", child)
+	noneLeft(t, before)
+	var last agenttool.Background
+	for _, e := range record(t, o, id) {
+		if c, ok := e.(*agentsession.CustomEntry); ok && c.NS == agenttool.BackgroundNS {
+			must(t, json.Unmarshal(c.Data, &last))
+		}
+	}
+	if last.Phase != agenttool.BackgroundEnded {
+		t.Errorf("the task's last record = %+v, want it ended", last)
+	}
+}
+
+// A matcher may give no subjects for a tool of Tools: what a served call
+// touches is for its facts claim to say, in this process as elsewhere.
+func TestAMatcherMayNotGiveAServedToolsSubjects(t *testing.T) {
+	o := options(t, &scripted{})
+	o.Extensions = append(o.Extensions, extension.Extension{
+		Name:  "acme",
+		Tools: func(extension.ToolEnv) []agenttool.Tool { return []agenttool.Tool{fn("deploy", nil)} },
+		Matchers: extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{"deploy": {
+			Subjects: func(context.Context, json.RawMessage) ([]agentpolicy.Subject, error) { return nil, nil },
+		}}),
+	})
+	s, err := New(context.Background(), o)
+	if err == nil {
+		s.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "a served tool's subjects come from its facts claim") {
+		t.Errorf("New = %v, want the matcher refused", err)
+	}
+}
+
+// The task a tool of Tools hands back is the server's to the session: it
+// is listed under the server's ID, its end is the call's late result, and
+// once the session is closed and resumed no task record is left open, the
+// close having ended the one still running.
+func TestAToolsOwnTaskIsTheServersToTheSession(t *testing.T) {
+	ctx := context.Background()
+	board := &jobBoard{jobs: map[string]chan struct{}{}}
+	o := options(t, &scripted{calls: [][2]string{jobCall("a"), jobCall("b")}})
+	o.Extensions = append(o.Extensions, extension.Extension{Name: "jobs", Tools: func(extension.ToolEnv) []agenttool.Tool {
+		return []agenttool.Tool{board.job()}
+	}})
+	s, err := New(ctx, o)
+	must(t, err)
+	_, err = promptOn(ctx, s, "start the jobs", nil)
+	must(t, err)
+	tasks := s.Agent().Tasks()
+	if len(tasks) != 2 {
+		t.Fatalf("tasks = %v, want the two jobs'", tasks)
+	}
+	for _, task := range tasks {
+		if id := task.ID(); id == "a" || id == "b" {
+			t.Errorf("a job's task is listed as %s, the tool's own ID", id)
+		}
+	}
+	board.finish("a")
+	waitCond(t, "the first job's late result", func() bool { return strings.Contains(lateOutput(s), "job-a-finished") })
+	waitCond(t, "the run it started to end", func() bool { return idle(s) })
+	id := s.ID()
+	must(t, s.Close())
+
+	r, err := Resume(ctx, o, id)
+	must(t, err)
+	defer r.Close()
+	waitCond(t, "the second job's task ended", func() bool {
+		for _, rec := range taskRecords(t, r) {
+			if rec.Phase != agenttool.BackgroundEnded {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// A session that cannot open leaves nothing running, and closes the tools
+// it built.
+func TestASessionThatFailsToOpenLeavesNoServer(t *testing.T) {
+	before := goroutines()
+	var closed atomic.Int32
+	o := options(t, &scripted{})
+	o.Extensions = append(o.Extensions,
+		extension.Extension{Name: "first", Tools: func(extension.ToolEnv) []agenttool.Tool { return []agenttool.Tool{closer("held", &closed)} }},
+		extension.Extension{Name: "second", Tools: func(extension.ToolEnv) []agenttool.Tool {
+			return []agenttool.Tool{agenttool.NewFunc("read", "Read.", nil, func(context.Context, agenttool.Call) (agenttool.Result, error) {
+				return agenttool.Result{}, nil
+			})}
+		}})
+	if s, err := New(context.Background(), o); err == nil || !strings.Contains(err.Error(), "two tools named") {
+		if s != nil {
+			s.Close()
+		}
+		t.Fatalf("New = %v, want two tools named read", err)
+	}
+	if n := closed.Load(); n != 1 {
+		t.Errorf("the tool built was closed %d times, want once", n)
+	}
+	noneLeft(t, before)
+}

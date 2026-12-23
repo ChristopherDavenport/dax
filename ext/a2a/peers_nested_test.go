@@ -452,9 +452,10 @@ func TestANestedPeersReportReachesThePeerThatSentTheMessage(t *testing.T) {
 	}
 }
 
-// A nested peer's server dies with the session's close, and with the
-// task_cancel of the main agent's task for the peer that created it.
-func TestANestedPeersServerDiesWithTheSessionAndWithTheCancelOfItsCreatorsTask(t *testing.T) {
+// A nested peer's server dies with the session's close. The task_cancel of
+// the main agent's task for the peer that created it leaves it running,
+// listed to the main agent as the nested peer's, which stops it.
+func TestANestedPeersServerDiesWithTheSessionAndOutlivesTheCancelOfItsCreatorsTask(t *testing.T) {
 	for _, how := range []string{"task_cancel", "close"} {
 		t.Run(how, func(t *testing.T) {
 			pidfile := filepath.Join(t.TempDir(), "server.pid")
@@ -498,13 +499,14 @@ func TestANestedPeersServerDiesWithTheSessionAndWithTheCancelOfItsCreatorsTask(t
 					!strings.Contains(notes[0], `"ay/main"`) || !strings.Contains(lineOf(notes[0], "- background "), "(started by the peer bee)") {
 					t.Errorf("the main agent's notes = %q, want one, of its peer_send to ay and bee's server", notes)
 				}
+				runsOnAsThePeers(t, sess, "bee", 1, func() bool { return alive(pid) }, func() bool { return !alive(pid) })
 			case "close":
 				if err := sess.Close(); err != nil {
 					t.Logf("close: %v", err)
 				}
-			}
-			if !gone(pid) {
-				t.Errorf("pid %d still runs after the %s", pid, how)
+				if !gone(pid) {
+					t.Errorf("pid %d still runs after the %s", pid, how)
+				}
 			}
 		})
 	}

@@ -23,6 +23,8 @@ func (kitEnv) Kit() *agentkit.Kit { return &agentkit.Kit{} }
 
 func (kitEnv) Log(string, ...any) {}
 
+func (kitEnv) SharedTasks(context.Context, func(string) bool) []extension.SharedTask { return nil }
+
 // noTasks is a Tasks that starts nothing.
 type noTasks struct{ agenttool.Tasks }
 

@@ -1193,9 +1193,10 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// scrubbed (mcpServer).
 	env := tool.DefaultEnv(o.PassEnv, o.secrets()...)
 	s.env = env
-	te := extension.ToolEnv{Workspace: ws, Files: s.files, MaxReadBytes: o.MaxReadBytes, Deliver: s.deliver}
-	// The extensions' tools run in the executor; the session decides
-	// on their calls and runs them through it.
+	te := extension.ToolEnv{Workspace: ws, Files: s.files, MaxReadBytes: o.MaxReadBytes}
+	// The extensions' tools run in the executor, one served in this
+	// process when the session is given none; the session decides on their
+	// calls and runs them through it.
 	s.x = o.executor
 	var skip map[string]bool
 	if s.x == nil && o.Executor != nil {
@@ -1211,7 +1212,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 	}
 	if s.x == nil {
-		x, err := inProcess(o.Extensions, ws, o.MaxReadBytes, sessionTools{files: s.files, deliver: s.deliver})
+		x, err := inProcess(ctx, o.Extensions, ws, o.MaxReadBytes, s.files)
 		if err != nil {
 			return nil, err
 		}
@@ -1221,7 +1222,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if o.Executor != nil {
 		hide = o.Executor.hide
 	}
-	a, err := buildFrom(ctx, o.Extensions, te, s.x, o.Executor != nil, hide, skip)
+	a, err := buildFrom(ctx, o.Extensions, te, s.x, hide, skip)
 	if err != nil {
 		return nil, err
 	}
@@ -2569,13 +2570,17 @@ func (s *Session) close() error {
 	// events close, so none is watched again, nor said to be, as they do.
 	s.cancelWatching()
 	// The agent's tasks end first, while the record their ended records
-	// go to is open; no late result is delivered for them. A server's
-	// task is left running for a resumed session to find again.
+	// go to is open; no late result is delivered for them. A task of a
+	// server's is left for a resumed session to find again, but for those
+	// of the tools served in this process, which end with the server
+	// (endServedTasks).
 	if s.ag != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), closeTasksTimeout)
-		if _, err := s.ag.CloseTasks(ctx); err != nil {
+		kept, err := s.ag.CloseTasks(ctx)
+		if err != nil {
 			s.opts.log("the session's tasks did not end: %v", err)
 		}
+		s.endServedTasks(ctx, kept)
 		cancel()
 	}
 	// What extensions started ends first, while the record it writes to

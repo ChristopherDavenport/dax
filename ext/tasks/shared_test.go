@@ -141,29 +141,3 @@ func TestAnotherHandleOfATaskIsReadFromThen(t *testing.T) {
 		t.Errorf("tasks = %q, want the new handle's state", got)
 	}
 }
-
-// Cancelling another agent's task says who did it, which a task that keeps
-// its reason tells its own agent; one's own is the model's.
-func TestCancellingAnothersTaskSaysWhoDid(t *testing.T) {
-	for _, tc := range []struct {
-		name, reader, caller, starter, want string
-	}{
-		{"a peer", "bee", "", "", "by the peer bee"},
-		{"the main agent", "", "", "bee", "by the main agent"},
-		{"a caller's agent", "", "alice", "bee", "by another agent"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := startStep(t, &agenttool.LocalTasks{})
-			env := &sharedEnv{who: tc.caller, shared: []extension.SharedTask{{Call: "c1", Tool: "background", Agent: tc.starter, Task: s.task}}}
-			tools := (&registry{env: env}).tools()
-			ctx := extension.WithAgentName(context.Background(), tc.reader)
-			if _, err := tools[2].Execute(ctx, agenttool.Call{ID: "c", Args: []byte(`{"id":"` + s.task.ID() + `"}`)}); err != nil {
-				t.Fatal(err)
-			}
-			<-s.task.Done()
-			if st, err := s.task.State(context.Background()); err != nil || !strings.Contains(st.Message, tc.want) {
-				t.Errorf("the task says %q (%v), want %q in it", st.Message, err, tc.want)
-			}
-		})
-	}
-}

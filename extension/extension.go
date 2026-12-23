@@ -105,13 +105,20 @@ type Extension struct {
 	// from Env.Tools, a created peer say, in this order.
 	//
 	// They are the session's execution: what touches the world. The
-	// session runs them through its executor, which today is these
-	// tools in this process and may be another machine, so what the
-	// kit, the policy and Env.Tools hold are stand-ins whose calls,
-	// facts claims and replay claims go to the executor; a tool's own
-	// value is the executor's, which closes it. Tools an extension
-	// adds through Kit (memory, the peer tools, skill) are control: they
-	// run where the session does, and never go to the executor.
+	// session runs them through its executor, an MCP server that may be
+	// on another machine and is in this process when the session is given
+	// none, so what the kit, the policy and Env.Tools hold are stand-ins
+	// whose calls, facts claims and replay claims go over MCP to the
+	// server. A tool's own value is the server's, which closes it; a call
+	// reaches it with the server's context, not the values of the
+	// caller's, and its arguments and result cross as MCP carries them: an
+	// error is its text, a result's Details are the wire's. A tool that
+	// starts tasks (agenttool.RunAsTask) must stop their work in Close:
+	// the server ends a session's tasks with the session, and a task's work
+	// the tool leaves running would outlive it. Tools an
+	// extension adds through Kit (memory, the peer tools, skill) are
+	// control: they run where the session does, and never go to the
+	// executor.
 	Tools func(ToolEnv) []agenttool.Tool
 	// ReadOnly names the Tools that only look (Env.ReadOnlyTools), which
 	// dax-a2a names to the main agent as the ones to give a
@@ -190,7 +197,9 @@ type Extension struct {
 	// one that brings Subjects too is an error at start. A tool with no
 	// claim is matched on its arguments as given, or on a matcher's own
 	// Subjects, which, as a claim, may name only the extension's own
-	// tools: a subject that names another's asks. They are built over
+	// tools: a subject that names another's asks. Subjects are for a
+	// tool Kit adds (Owns) alone: a tool of Tools is served, and one
+	// whose matcher gives them is an error at start. They are built over
 	// the session's ToolEnv, as the tools are.
 	Matchers func(ToolEnv) map[string]agentpolicy.ToolMatcher
 	// Aliases are names a rule may use for several of the extension's
@@ -446,33 +455,16 @@ type ToolEnv struct {
 	// MaxReadBytes is the most of a file a tool should read; zero is
 	// tool.DefaultMaxRead.
 	MaxReadBytes int64
-	// Served is set when the tools are served over MCP to a session that
-	// reaches them through an executor (`dax execute`), not run in the
-	// session's own process, over any connection (stdio or HTTP). The
-	// output a task's work writes (agenttool.TaskWriter) is read from
-	// there as it is from the session's own tasks, so a tool need say
-	// nothing of it; dax's own tools are the same either way. A tool
-	// served this way that uses agenttool.RunAsTask must stop its work in
-	// Close: the executor ends a session's tasks with the session, and a
-	// task's work the tool leaves running would outlive it.
-	Served bool
-	// NoTasks is set with Served when the connection takes no MCP Tasks
-	// (HTTP offers none): a call the session makes runs in the call, and
-	// the end of a background process is delivered to nobody, so a tool
-	// whose description promises a task's end says otherwise there.
+	// NoTasks is set when the tools are served over a connection that
+	// takes no MCP Tasks (HTTP offers none): a call the session makes runs
+	// in the call, and the end of a background process is delivered to
+	// nobody, so a tool whose description promises a task's end says
+	// otherwise there.
 	NoTasks bool
-	// Deliver hands the session an input that arrives on its own time:
-	// a background process's exit, say (see Delivery), for the next run,
-	// starting none. It is the
-	// session's own, so it is set only for tools that run where the
-	// session does; when the tools run in another process (an executor
-	// elsewhere, `dax execute`) it is nil, and a tool that wants to
-	// report to the session makes do without. It does not block.
-	Deliver func(Delivery) error
 }
 
 // Delivery is an input an extension hands the session on its own time,
-// with Env.Deliver or ToolEnv.Deliver: the result of work the model
+// with Env.Deliver: the result of work the model
 // started and went on without, which the session takes as the agent's
 // own. It never starts a run: agenttool RFC 0002 lets a harness start a
 // run on input no person gave only for a producer with an open started

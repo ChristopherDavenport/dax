@@ -319,8 +319,9 @@ func running(pattern string) bool {
 }
 
 // The main agent's mirrored task cancelled, the peer's task ends, its
-// background command is stopped, and the conversation takes a next
-// message, which sees the earlier ones.
+// background command goes on, listed to the main agent as the peer's, which
+// stops it, and the conversation takes a next message, which sees the
+// earlier ones.
 func TestACreatedPeersHeldTaskIsCancelled(t *testing.T) {
 	const command = "sleep 31.7253"
 	model := &heldScript{command: command}
@@ -353,16 +354,7 @@ func TestACreatedPeersHeldTaskIsCancelled(t *testing.T) {
 	if n := len(sess.Agent().Tasks()); n != 0 {
 		t.Errorf("the main agent holds %d tasks after the cancel", n)
 	}
-	gone := false
-	for wait := time.Now().Add(5 * time.Second); time.Now().Before(wait); time.Sleep(50 * time.Millisecond) {
-		if !running(command) {
-			gone = true
-			break
-		}
-	}
-	if !gone {
-		t.Errorf("the peer's command still runs 5s after the cancel")
-	}
+	runsOnAsThePeers(t, sess, "builder", 1, func() bool { return running(command) }, func() bool { return !running(command) })
 	model.add(daxa2a.SendTool, `{"peer":"builder","input":"again"}`)
 	end, err = agent.Drive(ctx, sess, accepting(t), openresponses.UserText("again"))
 	if err != nil || end.Reason != agentturn.ReasonDone {

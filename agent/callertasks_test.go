@@ -7,10 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
 	dtasks "github.com/ChristopherDavenport/dax/ext/tasks"
+	"github.com/ChristopherDavenport/dax/extension"
 )
 
 // dax-tasks' tools are the session's and its A2A callers' alike: given the
@@ -85,22 +88,32 @@ func TestACallerAndThePersonCannotReachEachOthersTasks(t *testing.T) {
 	model.script()
 }
 
-// A resumed session's tasks lists a task it found again, as its own.
+// A resumed session's tasks lists a task it found again, as its own. It
+// is found where the tool's server outlives the session, an executor the
+// caller keeps: a local session's server ends with the session.
 func TestAResumedSessionListsATaskTakenUpAgain(t *testing.T) {
 	ctx := context.Background()
 	board := &jobBoard{jobs: map[string]chan struct{}{}}
+	ex := inMemoryExecutor(t, Workspace{}, inMemoryServe(), func(toolset.Env) (toolset.Set, error) {
+		return toolset.Set{ID: "test/jobs", Version: "1", Tools: []agenttool.Tool{board.job()}}, nil
+	})
 	model := &heard{}
-	o := options(t, model)
-	o.Extensions = append(slices.Clone(o.Extensions), board.ext(), dtasks.New())
+	o := offeredOptions(t, model, ex)
+	o.Extensions = append(slices.Clone(o.Extensions), extension.Extension{Name: "jobs", Set: extension.ToolSet{ID: "test/jobs", Version: "1"}, SetTools: []string{"job"}}, dtasks.New())
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	model.script(jobCall("found"))
-	if _, err := promptOn(ctx, s, "start it", nil); err != nil {
+	// The person allows the call, which the executor's policy asks about.
+	if _, err := promptOn(ctx, s, "start it", func(*openresponses.FunctionCall, string) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	model.script()
+	var task string
+	for _, tk := range s.Agent().Tasks() {
+		task = tk.ID()
+	}
 	id := s.ID()
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -116,8 +129,8 @@ func TestAResumedSessionListsATaskTakenUpAgain(t *testing.T) {
 	}
 	model.script()
 	outs := outputs(r)
-	if got := outs[len(outs)-1]; !strings.HasPrefix(got, "[found] job (call ") || strings.Contains(got, "started by") {
-		t.Errorf("tasks = %q, want the task taken up again", got)
+	if got := outs[len(outs)-1]; task == "" || !strings.HasPrefix(got, "["+task+"] job (call ") || strings.Contains(got, "started by") {
+		t.Errorf("tasks = %q, want the task %q taken up again", got, task)
 	}
 	board.finish("found")
 }
