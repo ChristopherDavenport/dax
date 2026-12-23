@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"slices"
@@ -1306,12 +1307,17 @@ var atExit struct {
 	mu    sync.Mutex
 	next  int
 	funcs map[int]func() error
+	// exiting is set while exitNow runs them.
+	exiting atomic.Bool
 }
 
 // closeAtExit runs fn when dax ends: when the returned function is
 // called (defer it), before exitNow exits, and on SIGHUP, which a
 // closed terminal or a killed tmux session sends and which would
-// otherwise end the process where it stands. fn runs once.
+// otherwise end the process where it stands. fn runs once. While
+// exitNow runs, the returned function does not return: the process is
+// ending, so what its caller deferred before it, a box's return among
+// them, does not start.
 func closeAtExit(fn func() error) (done func()) {
 	var once sync.Once
 	run := func() error { once.Do(func() { _ = fn() }); return nil }
@@ -1334,29 +1340,38 @@ func closeAtExit(fn func() error) (done func()) {
 		}
 	}()
 	return func() {
-		signal.Stop(hup)
-		close(stop)
-		atExit.mu.Lock()
+		// Run while SIGHUP is still caught, so that a hang up meanwhile
+		// waits for it in exitNow and does not cut it off.
+		_ = run()
+		atExit.mu.Lock() // held while exitNow runs
 		delete(atExit.funcs, id)
 		atExit.mu.Unlock()
-		_ = run()
+		signal.Stop(hup)
+		close(stop)
 	}
 }
 
 // exitNow ends the process with code after what closeAtExit holds has
-// run.
+// run, the newest first, as deferred calls run, or after exitWait. A second
+// Ctrl-C, or a SIGTERM, while they do ends the process at once.
 func exitNow(code int) {
 	atExit.mu.Lock()
-	funcs := make([]func() error, 0, len(atExit.funcs))
-	for _, f := range atExit.funcs {
-		funcs = append(funcs, f)
-	}
-	atExit.mu.Unlock()
-	for _, f := range funcs {
-		_ = f()
+	atExit.exiting.Store(true)
+	// Both are reached only where a test replaces osExit.
+	defer atExit.mu.Unlock()
+	defer atExit.exiting.Store(false)
+	// Not SIGHUP, which a closing terminal can send twice.
+	signal.Reset(os.Interrupt, syscall.SIGTERM)
+	defer time.AfterFunc(exitWait, func() { osExit(code) }).Stop()
+	for _, id := range slices.Backward(slices.Sorted(maps.Keys(atExit.funcs))) {
+		_ = atExit.funcs[id]()
 	}
 	osExit(code)
 }
+
+// exitWait is the longest exitNow takes, over the bounds a session's close
+// has of its own: after a hang up there is no terminal to end dax from.
+const exitWait = time.Minute
 
 // osExit is os.Exit, which a test replaces.
 var osExit = os.Exit

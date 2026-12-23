@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,6 +35,12 @@ import (
 // `dax execute`.
 const executeRoot = "DAX_TEST_EXECUTE_ROOT"
 
+// runDaxEnv has the test binary be dax, and staysArg an MCP server.
+const (
+	runDaxEnv = "DAX_TEST_RUN_DAX"
+	staysArg  = "mcp-that-stays"
+)
+
 // executeListen, set with executeRoot, has the test binary serve over
 // HTTP at that address.
 const executeListenEnv = "DAX_TEST_EXECUTE_LISTEN"
@@ -51,6 +58,18 @@ const (
 )
 
 func TestMain(m *testing.M) {
+	// atexit_test.go's: a server that ignores the end of its input, asked
+	// for by its arguments since it inherits dax's environment, and dax.
+	if len(os.Args) == 3 && os.Args[1] == staysArg {
+		if os.WriteFile(os.Args[2], []byte(strconv.Itoa(os.Getpid())), 0o600) == nil {
+			serveTestMCP()
+			time.Sleep(time.Hour)
+		}
+		os.Exit(1)
+	}
+	if os.Getenv(runDaxEnv) == "1" {
+		os.Exit(Main(context.Background(), os.Args[1:]))
+	}
 	if os.Getenv(testMCPServerEnv) == "1" {
 		os.Exit(serveTestMCP())
 	}

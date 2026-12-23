@@ -207,7 +207,15 @@ type boxPeer struct {
 
 func (p *boxPeer) Handle() string             { return p.handle }
 func (p *boxPeer) Executor() connect.Executor { return p.ex.Backend() }
-func (p *boxPeer) Close() error               { return p.ex.Close() }
+
+// Close closes the connection to the peer's place, which has the box settle
+// the place: not where dax is exiting (exitNow), which starts no return.
+func (p *boxPeer) Close() error {
+	if atExit.exiting.Load() {
+		return nil
+	}
+	return p.ex.Close()
+}
 
 // Return implements agent.PeerPlace: the place's own session returns, holding its
 // work, which the session's place then brings.

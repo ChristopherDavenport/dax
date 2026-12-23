@@ -580,7 +580,11 @@ being one conversation), the editor's permissions answering the session's
 (allow once, reject, allow always as a session grant when dax offers
 a rule), its stdio MCP servers started on this machine under
 `--trust-mcp` alone with their `env` as `secret_env` values, and its
-`cwd` the start directory or below it. `dax serve` is in place of a front: it serves the session
+`cwd` the start directory or below it. The session is closed on every
+way out of a front, also those that skip deferred calls (a Ctrl-C that
+exits, a lost terminal: `closeAtExit`, newest first, a run still going
+aborted first); a second Ctrl-C meanwhile ends dax at once, and no
+box's return starts there. `dax serve` is in place of a front: it serves the session
 (`front/control` with `agent.Controls` as its commands, the record
 through agentsession's `remote`) behind one bearer token (each 401
 naming `Bearer realm="dax"`, `internal/authn`'s challenge), holding
@@ -771,8 +775,13 @@ What is not equal yet, and why:
   placed in the workspace (the default) runs there only when it is a
   `workspace.Starter`, over the process's pipes
   (`mcpworkspace.CommandTransport`), at its root and with its
-  environment; in a workspace that cannot start a process, it runs on
-  this machine, with this machine's environment scrubbed. An executor's
+  environment; in a workspace that cannot start a process, or placed
+  on the host, it is started the same way on this machine, by this
+  process's working directory as a workspace over this machine's
+  environment scrubbed. So it runs in a process group of its own: it
+  cannot ask on the terminal, Ctrl-C does not reach it, and closing
+  the session ends it and what it started. A directory that cannot be
+  opened skips the server. An executor's
   view is a Starter, so with `--executor` this machine runs none of
   these. The servers the
   workspace offers of its own
@@ -1428,10 +1437,8 @@ way), and an agent in a place of its own sees that place's items alone.
 The end of a peer stops nothing on the list. The one command it does stop
 is one whose call was cancelled before it answered, a `background` command
 in its first second: no agent was told of its task, so the server cancels
-it (`stopAbandoned`, in every extension's set dax serves: in its own
-process, in `dax execute` and in `dax workspace-mcp`; not in the sets
-workspace-mcp makes itself, as its checks). A gap remains, known: a cancel
-that lands after the tool's check and before the client takes the answer
+it (agenttool's mcpserver, for every tool). A gap remains, known: a cancel
+that lands after the server's check and before the client takes the answer
 leaves the process running, not listed, until the session closes. The place
 to close it is mcpclient, where a cancelled call whose response turns out
 to be a task would send `tasks/cancel`. Nor does the session's

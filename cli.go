@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/client"
@@ -955,8 +956,8 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	}
 	// The session to close at the end: the one opened here, or the one
 	// a front moved to (/new, /resume).
-	var cur *agent.Session
-	fi.switched = func(n *agent.Session) { cur = n }
+	var cur atomic.Pointer[agent.Session]
+	fi.switched = cur.Store
 	var f front
 	if serving {
 		// dax serve is in place of a front: the views attach to it.
@@ -976,8 +977,18 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	}
 	// With a hub hosted or a workspace dialed, the whole close is
 	// bounded, so a workspace that went away does not hold the exit.
-	cur = sess
-	defer func() { closeSession(cur, append([]*hostedHub{hosted}, swHosted...), dialed...) }()
+	cur.Store(sess)
+	end := func() error {
+		return closeSession(cur.Load(), append([]*hostedHub{hosted}, swHosted...), dialed...)
+	}
+	if serving {
+		// dax serve stops on the signals itself, and returns.
+		defer end()
+	} else {
+		// Closed also on the ways out that skip deferred calls, which
+		// would leave what the session started running.
+		defer closeAtExit(end)()
+	}
 	// The front is the session's human plane: it drives the session as
 	// agentturn's control contract, with dax's controls, as a front over
 	// a wire would.

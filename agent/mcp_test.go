@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -298,45 +299,130 @@ func TestAnMCPServerStartsInTheWorkspace(t *testing.T) {
 	}
 }
 
-// A workspace that cannot start a process leaves the server on this
-// machine, as before, with the scrubbed environment.
-func TestAnMCPServerRunsHereWhenTheWorkspaceCannotStartIt(t *testing.T) {
-	ctx := context.Background()
-	ws := localWorkspace(t, t.TempDir())
-	env := []string{"PATH=/bin"}
-	dial, err := mcpServer(struct{ workspace.Workspace }{ws}, "srv", "server arg", env)
+// runOnce starts what dial dials and waits for it to end.
+func runOnce(t *testing.T, dial mcpDial) {
+	t.Helper()
+	tr, err := dial(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A command transport connects once, so a restart gets a new one,
-	// the same command in the same environment.
-	var cmds []*mcp.CommandTransport
-	for range 2 {
-		tr, err := dial(ctx)
+	conn, err := tr.Connect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if m, err := conn.Read(context.Background()); err == nil {
+		t.Fatalf("read %v", m)
+	}
+}
+
+// A workspace that cannot start a process leaves the server on this
+// machine, in this process's directory, with the scrubbed environment.
+func TestAnMCPServerRunsHereWhenTheWorkspaceCannotStartIt(t *testing.T) {
+	ws := localWorkspace(t, t.TempDir())
+	here := t.TempDir()
+	t.Chdir(here)
+	var got syncBuffer
+	defer CaptureWarnings(&got)()
+	env := []string{"PATH=/bin:/usr/bin"}
+	s := &Session{ws: struct{ workspace.Workspace }{ws}, env: env}
+	defer s.closeHost()
+	server := MCPServer{Name: "srv", Command: `/bin/sh -c 'echo "$0" >>ran; echo down >&2' arg`}
+	ran := func(dir string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, "ran"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		ct, ok := tr.(*mcp.CommandTransport)
-		if !ok {
-			t.Fatalf("transport: %T", tr)
+		return string(b)
+	}
+	dial, info, err := s.mcpDialOf(server)
+	if err != nil || info.Placement != PlacedHost {
+		t.Fatal(info.Placement, err)
+	}
+	// Each start is a process of its own, as a restart needs.
+	runOnce(t, dial)
+	runOnce(t, dial)
+	if ran(here) != "arg\narg\n" || !slices.Equal(s.host.Env(), env) {
+		t.Errorf("ran %q with %v", ran(here), s.host.Env())
+	}
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(got.String(), "mcp srv: down\n"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("stderr = %q", got.String())
 		}
-		if strings.Join(ct.Command.Args, "|") != "server|arg" || strings.Join(ct.Command.Env, " ") != "PATH=/bin" || ct.Command.Stderr == nil {
-			t.Errorf("command: %v %v", ct.Command.Args, ct.Command.Env)
-		}
-		cmds = append(cmds, ct)
 	}
-	if cmds[0] == cmds[1] || cmds[0].Command == cmds[1].Command {
-		t.Error("a restart reuses the command transport that connected")
+	s.ws = ws
+	dial, info, err = s.mcpDialOf(server)
+	if err != nil || info.Placement != PlacedWorkspace {
+		t.Fatal(info.Placement, err)
 	}
-	if dial, err := mcpServer(ws, "srv", "server arg", env); err != nil {
-		t.Fatal(err)
-	} else if tr, err := dial(ctx); err != nil {
-		t.Fatal(err)
-	} else if _, ok := tr.(*mcp.CommandTransport); ok {
-		t.Errorf("a workspace.Local's transport is this machine's command transport, not one started in the workspace")
+	runOnce(t, dial)
+	if ran(ws.Root()) != "arg\n" {
+		t.Errorf("a workspace that can start a process ran %q", ran(ws.Root()))
 	}
-	if _, err := mcpServer(ws, "srv", "  ", env); err == nil {
+	if _, _, err := s.mcpDialOf(MCPServer{Name: "srv", Command: "  "}); err == nil {
 		t.Error("an empty command should be an error")
+	}
+}
+
+// A server placed on the host starts in this process's directory, not the
+// session's, with the scrubbed environment: no credential, and no other
+// server's secret. A secret holder starts the same way, with its own.
+func TestAHostMCPServerStartsHereWithoutSecrets(t *testing.T) {
+	t.Setenv("PLAIN", "plain")
+	t.Setenv("OPENAI_API_KEY", "sk-leak")
+	t.Setenv("DAXHELDVALUE", "held-by-one-server")
+	o := options(t, &echo.Adapter{})
+	here := t.TempDir()
+	t.Chdir(here)
+	script := func(file string) string {
+		return `sh -c 'echo "$PLAIN|$OPENAI_API_KEY|$DAXHELDVALUE" >` + file + `'`
+	}
+	o.MCP = []MCPServer{
+		{Name: "hosted", Command: script("hosted"), Host: true},
+		{Name: "holder", Command: script("holder"), Host: true, SecretEnv: []string{"DAXHELDVALUE"}},
+	}
+	// Neither speaks MCP, so both are skipped once they have run.
+	s, err := New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for file, want := range map[string]string{"hosted": "plain||\n", "holder": "plain||held-by-one-server\n"} {
+		if b, err := os.ReadFile(filepath.Join(here, file)); string(b) != want {
+			t.Errorf("%s: %q, %v; want %q", file, b, err, want)
+		}
+	}
+}
+
+// A directory of this machine that cannot be opened skips the servers that
+// would start in it, and the session goes on.
+func TestAnUnopenableDirectorySkipsTheHostServers(t *testing.T) {
+	t.Setenv("DAXHELDVALUE", "held-by-one-server")
+	o := options(t, &echo.Adapter{})
+	o.MCP = []MCPServer{
+		{Name: "hosted", Command: "true", Host: true},
+		{Name: "holder", Command: "true", Host: true, SecretEnv: []string{"DAXHELDVALUE"}},
+	}
+	gone := filepath.Join(t.TempDir(), "gone")
+	if err := os.Mkdir(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(gone)
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	var got syncBuffer
+	defer CaptureWarnings(&got)()
+	s, err := New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, name := range []string{"hosted", "holder"} {
+		if want := "mcp " + name + ": did not start: getwd: "; !strings.Contains(got.String(), want) {
+			t.Errorf("warnings %q lack %q", got.String(), want)
+		}
 	}
 }
 
