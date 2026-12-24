@@ -1376,12 +1376,6 @@ const exitWait = time.Minute
 // osExit is os.Exit, which a test replaces.
 var osExit = os.Exit
 
-// strandedTicks is how many idle looks, 200ms apart, awaitTasks gives
-// input queued with no task left and no run going before it returns,
-// leaving the input on the record for a resume: a delivery starts no
-// run (agenttool RFC 0002), and nothing else would in a one-shot run.
-const strandedTicks = 5
-
 // awaitTasks keeps a request open while the tasks its run started are
 // in motion (agenttool RFC 0002, The harness's part, step 7), for a
 // front that answers one request with what the agent did: -p, which
@@ -1394,10 +1388,9 @@ const strandedTicks = 5
 // which answers and resumes it and returns how that ended; with a nil
 // asked it is left as it is. It stops waiting at ctx's end (-p's
 // --timeout or interrupt, the editor's cancel), leaving the tasks to
-// whoever holds the session. The agent is idle only when seen so twice, 200ms apart: a
-// task leaves the list just before its late result starts a run. Input
-// still queued then, which no run will take, holds it strandedTicks
-// looks at most.
+// whoever holds the session. The agent says when its tasks are at rest: a
+// task leaves its list before its late result starts a run. Input left
+// queued then, which no run will take, stays on the record for a resume.
 func awaitTasks(ctx context.Context, t agentturn.Control, end *agentturn.RunEnd, asked func(context.Context, *agentturn.RunEnd) (*agentturn.RunEnd, error)) (*agentturn.RunEnd, error) {
 	ag, ok := t.(interface{ Agent() *agentturn.Agent })
 	if !ok || ag.Agent() == nil {
@@ -1413,21 +1406,11 @@ func awaitTasks(ctx context.Context, t agentturn.Control, end *agentturn.RunEnd,
 		}
 		return nil
 	})()
-	idle := 0
+	wait, stop := context.WithCancel(ctx)
+	defer stop()
 	for {
-		st := t.State()
-		if len(ag.Agent().Tasks()) == 0 && !st.Running {
-			// Input queued with nothing to take it (a delivery, which
-			// starts no run) is left on the record for a resume, once it
-			// has stayed so long that no late result is about to start
-			// the run that would.
-			idle++
-			if queued := st.Steering + st.FollowUps; queued == 0 && idle >= 2 || idle >= strandedTicks {
-				return end, nil
-			}
-		} else {
-			idle = 0
-		}
+		rest := make(chan error, 1)
+		go func() { rest <- ag.Agent().WaitForTasks(wait) }()
 		select {
 		case e := <-ends:
 			end = e
@@ -1440,9 +1423,11 @@ func awaitTasks(ctx context.Context, t agentturn.Control, end *agentturn.RunEnd,
 					end = next
 				}
 			}
-		case <-ctx.Done():
-			return end, nil
-		case <-time.After(200 * time.Millisecond):
+		case err := <-rest:
+			// A run's end is told before the agent is at rest.
+			if err != nil || len(ends) == 0 {
+				return end, nil
+			}
 		}
 	}
 }
