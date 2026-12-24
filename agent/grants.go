@@ -100,9 +100,11 @@ func (s *Session) GrantOffer(ctx context.Context, callID string) GrantOffer {
 }
 
 // keepable says whether rule can be kept for the project: a rule of an
-// MCP server's tool only while dax can say which server it is.
+// MCP server's tool only while dax can say which server it is, and never
+// one of a made workspace's.
 func (s *Session) keepable(rule string) bool {
-	return s.opts.grantsFile() != "" && (!namesMCPTool(rule) || s.ruleServer(rule).identity() != nil)
+	id := s.ruleServer(rule).identity()
+	return s.opts.grantsFile() != "" && (!namesMCPTool(rule) || id != nil && id.Origin != originWorkspace)
 }
 
 // Grant makes the grant a person chose with their approval of the
@@ -234,6 +236,9 @@ func (s *Session) regrant(ctx context.Context) {
 		ofMCP = ofMCP || named
 		server, ok := servers[rule]
 		switch {
+		case named && ok && server.Origin == originWorkspace:
+			// The workspace it was granted in ended with its session.
+			continue
 		case namesAny(rule, s.moved):
 			moved = append(moved, rule)
 			continue

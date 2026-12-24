@@ -53,20 +53,17 @@ func (l *Lifecycle) Sweep(ctx context.Context) ([]agentworkspace.Swept, error) {
 }
 
 // Make makes the session's place in mode, persistent or not, when the box
-// server allows them. found reports whether the box took the location's running
+// server allows them. The place's statement is the whole one the box answers. found reports whether the box took the location's running
 // persistent place rather than making one; a box that does not say reads as
 // made. On an error, the place the make left behind, if any, comes back beside
 // it.
 func (l *Lifecycle) Make(ctx context.Context, mode agentworkspace.MakeMode, persistent bool) (agentworkspace.Made, bool, error) {
-	var ans struct {
-		Made  agentworkspace.Made `json:"made"`
-		Found bool                `json:"found"`
-	}
+	var ans arrived
 	var partial agentworkspace.Made
 	if err := l.call(ctx, "make", makeArgs{Mode: mode, Persistent: persistent}, &ans, &partial); err != nil {
 		return partial, false, err
 	}
-	return ans.Made, ans.Found, nil
+	return ans.made(), ans.Found, nil
 }
 
 // Return brings the session's place's work back to its location. The call is
@@ -82,14 +79,19 @@ func (l *Lifecycle) Abandon(ctx context.Context) (agentworkspace.Returned, error
 	return l.end(ctx, "abandon")
 }
 
-// end is Return or Abandon: the tool runs under ReturnTimeout, and ctx's cancel
-// does not reach it.
-func (l *Lifecycle) end(ctx context.Context, tool string) (agentworkspace.Returned, error) {
+// whole is call for what ends a place or moves its work: it runs under
+// ReturnTimeout, and ctx's cancel does not reach it.
+func (l *Lifecycle) whole(ctx context.Context, tool string, args, out, partial any) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ReturnTimeout)
 	defer cancel()
+	return l.call(ctx, tool, args, out, partial)
+}
+
+// end is Return or Abandon.
+func (l *Lifecycle) end(ctx context.Context, tool string) (agentworkspace.Returned, error) {
 	var out agentworkspace.Returned
 	var raw json.RawMessage
-	if err := l.call(ctx, tool, struct{}{}, &raw, &out); err != nil {
+	if err := l.whole(ctx, tool, struct{}{}, &raw, &out); err != nil {
 		return out, err
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -130,6 +132,9 @@ func (l *Lifecycle) call(ctx context.Context, tool string, args, out, partial an
 		if hasFailure && f.ModeUnsupported {
 			return modeError{err}
 		}
+		if hasFailure && f.Reason != "" {
+			return reasonError{err, f.Reason}
+		}
 		return err
 	}
 	if res.Task != nil {
@@ -148,7 +153,18 @@ func (l *Lifecycle) call(ctx context.Context, tool string, args, out, partial an
 type failure struct {
 	ModeUnsupported bool            `json:"mode_unsupported,omitempty"`
 	Partial         json.RawMessage `json:"partial,omitempty"`
+	// Reason is the box's stable code of a refusal (box.Reason...).
+	Reason string `json:"reason,omitempty"`
 }
+
+// reasonError is a refusal with its code, which connect.Reason reads.
+type reasonError struct {
+	error
+	reason string
+}
+
+func (e reasonError) Reason() string { return e.reason }
+func (e reasonError) Unwrap() error  { return e.error }
 
 // failureOf is the failure record in details, which is the record itself in
 // process and the RemoteRecord an MCP client makes of it.
@@ -257,53 +273,53 @@ func shortLine(s string) string {
 // Derive makes this session's place a new one from a snapshot of the place
 // from, which another session holds.
 func (l *Lifecycle) Derive(ctx context.Context, from string) (agentworkspace.Made, error) {
-	return l.arrive(ctx, "derive", struct {
+	var ans arrived
+	err := l.call(ctx, "derive", struct {
 		From string `json:"from"`
-	}{from})
+	}{from}, &ans, nil)
+	return ans.made(), err
 }
 
-// Reopen makes this session's place the place id, which nobody holds.
-func (l *Lifecycle) Reopen(ctx context.Context, id string) (agentworkspace.Made, error) {
-	return l.arrive(ctx, "reopen", struct {
-		Place string `json:"place"`
-	}{id})
+// arrived is the answer of make and derive.
+type arrived struct {
+	Made  agentworkspace.Made   `json:"made"`
+	Place *agentworkspace.Place `json:"place"`
+	Found bool                  `json:"found"`
 }
 
-// arrive is Derive or Reopen, which answer as make does.
-func (l *Lifecycle) arrive(ctx context.Context, tool string, args any) (agentworkspace.Made, error) {
-	var ans struct {
-		Made agentworkspace.Made `json:"made"`
+// made is the place, with the box's whole statement when it answered one.
+func (a arrived) made() agentworkspace.Made {
+	if a.Place != nil {
+		a.Made.Place = *a.Place
 	}
-	err := l.call(ctx, tool, args, &ans, nil)
-	return ans.Made, err
+	return a.Made
+}
+
+// Land lands the held work of the place id, which nobody holds, in the person's
+// repository.
+func (l *Lifecycle) Land(ctx context.Context, id string) (agentworkspace.Returned, error) {
+	var out agentworkspace.Returned
+	err := l.whole(ctx, "land", struct {
+		Place string `json:"place"`
+	}{id}, &out, &out)
+	return out, err
 }
 
 // Bring writes the held work of the returned place from into this session's
 // place, under the name as, and ends from.
 func (l *Lifecycle) Bring(ctx context.Context, from, as string) (agentworkspace.Brought, error) {
 	var out agentworkspace.Brought
-	err := l.call(ctx, "bring", struct {
+	err := l.whole(ctx, "bring", struct {
 		From string `json:"from"`
 		As   string `json:"as"`
 	}{from, as}, &out, nil)
 	return out, err
 }
 
-// Derived lists the places derived from the place of, as the maker has them.
-func (l *Lifecycle) Derived(ctx context.Context, of string) ([]agentworkspace.DerivedChild, error) {
-	var out struct {
-		Derived []agentworkspace.DerivedChild `json:"derived"`
-	}
-	err := l.call(ctx, "derived", struct {
-		Of string `json:"of"`
-	}{of}, &out, nil)
-	return out.Derived, err
-}
-
 // Drop ends the place id, which nobody holds, with its work.
 func (l *Lifecycle) Drop(ctx context.Context, id string) error {
 	var out json.RawMessage
-	return l.call(ctx, "drop", struct {
+	return l.whole(ctx, "drop", struct {
 		Place string `json:"place"`
 	}{id}, &out, nil)
 }

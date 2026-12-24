@@ -225,23 +225,32 @@ func TestLifecycleReturnAndAbandon(t *testing.T) {
 	}
 }
 
-// TestEndIsNotCutByTheCallersCancel: a return the harness calls with its turn
-// cancelled still runs, under the return timeout.
+// TestEndIsNotCutByTheCallersCancel: what ends a place or moves its work, called with
+// the harness's turn cancelled, still runs, under the return timeout.
 func TestEndIsNotCutByTheCallersCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	f := &fakeCaller{res: answer(t, agentworkspace.Returned{})}
-	if _, err := NewLifecycle(f).Return(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if f.ctxErr != nil {
-		t.Errorf("the call's context was done (%v); the caller's cancel reached the return", f.ctxErr)
-	}
-	if !f.hasDeadline {
-		t.Fatal("the return has no deadline")
-	}
-	if left := time.Until(f.deadline); left > ReturnTimeout || left < ReturnTimeout-time.Minute {
-		t.Errorf("the return's deadline is %v away, want about %v", left, ReturnTimeout)
+	for name, call := range map[string]func(*Lifecycle) error{
+		"return": func(l *Lifecycle) error { _, err := l.Return(ctx); return err },
+		"bring":  func(l *Lifecycle) error { _, err := l.Bring(ctx, "0123456789ab", "x"); return err },
+		"land":   func(l *Lifecycle) error { _, err := l.Land(ctx, "0123456789ab"); return err },
+		"drop":   func(l *Lifecycle) error { return l.Drop(ctx, "0123456789ab") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeCaller{res: answer(t, struct{}{})}
+			if err := call(NewLifecycle(f)); err != nil {
+				t.Fatal(err)
+			}
+			if f.ctxErr != nil {
+				t.Errorf("the call's context was done (%v); the caller's cancel reached it", f.ctxErr)
+			}
+			if !f.hasDeadline {
+				t.Fatal("the call has no deadline")
+			}
+			if left := time.Until(f.deadline); left > ReturnTimeout || left < ReturnTimeout-time.Minute {
+				t.Errorf("the call's deadline is %v away, want about %v", left, ReturnTimeout)
+			}
+		})
 	}
 }
 
@@ -265,7 +274,6 @@ func TestLifecycleSweep(t *testing.T) {
 // answers.
 func TestLifecyclePlacesCalls(t *testing.T) {
 	made := map[string]any{"made": agentworkspace.Made{ID: "0123456789ab"}}
-	held := []agentworkspace.DerivedChild{{ID: "0123456789ab", State: agentworkspace.StateHeld}}
 	brought := agentworkspace.Brought{Repos: []agentworkspace.BroughtRepo{{Path: "."}}}
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -276,12 +284,8 @@ func TestLifecyclePlacesCalls(t *testing.T) {
 	}{
 		{"derive", `{"from":"ffffffffffff"}`, made,
 			func(l *Lifecycle) (any, error) { m, err := l.Derive(ctx, "ffffffffffff"); return m.ID, err }, "0123456789ab"},
-		{"reopen", `{"place":"0123456789ab"}`, made,
-			func(l *Lifecycle) (any, error) { m, err := l.Reopen(ctx, "0123456789ab"); return m.ID, err }, "0123456789ab"},
 		{"bring", `{"from":"0123456789ab","as":"x"}`, brought,
 			func(l *Lifecycle) (any, error) { return l.Bring(ctx, "0123456789ab", "x") }, brought},
-		{"derived", `{"of":"ffffffffffff"}`, map[string]any{"derived": held},
-			func(l *Lifecycle) (any, error) { return l.Derived(ctx, "ffffffffffff") }, held},
 		{"drop", `{"place":"0123456789ab"}`, map[string]any{},
 			func(l *Lifecycle) (any, error) { return nil, l.Drop(ctx, "0123456789ab") }, nil},
 	} {

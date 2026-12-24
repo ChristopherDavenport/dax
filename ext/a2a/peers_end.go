@@ -171,17 +171,6 @@ func (c *hub) close() {
 	// created peers are still served.
 	closeTools(sets)
 	c.end()
-	// A peer's own session ends with this one, at which the box puts its place at
-	// rest.
-	for _, set := range sets {
-		set.mu.Lock()
-		for _, p := range set.peers {
-			if p.clone != nil {
-				p.clone.closePlace()
-			}
-		}
-		set.mu.Unlock()
-	}
 	if err := closeExecutors(ctx, sets); err != nil {
 		c.env.Log("created peers: agents parked for an answer had not ended %v after the session's close: %v", closeWait, err)
 	}

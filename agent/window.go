@@ -95,6 +95,13 @@ func (s *Session) servingCallers() callerStart {
 	return *s.sizing.callers
 }
 
+// servesCallers says A2A callers have been given their configuration.
+func (s *Session) servesCallers() bool {
+	s.sizing.mu.Lock()
+	defer s.sizing.mu.Unlock()
+	return s.sizing.callers != nil
+}
+
 // clockNow is the time by the session's clock.
 func (s *Session) clockNow() time.Time {
 	s.sizing.mu.Lock()

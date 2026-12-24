@@ -35,9 +35,8 @@ type assembly struct {
 	// bound are the IDs of the sets with a tool the session has: what an
 	// extension's InstructWhenBound asks.
 	bound map[string]bool
-	// route is the executor under the binding, which sends a peer's calls to
-	// the place of its own (route.go).
-	route           *routeExec
+	// told is the executor under the binding (lost.go).
+	told            *toldExec
 	set             *connect.Set
 	tools, readOnly []agenttool.Tool
 	// unclaimed are the tools of a set no extension claims, offered under
@@ -146,8 +145,8 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		}
 		hidden[h] = true
 	}
-	route := newRouteExec(x)
-	rn := newRenaming(route, setIDs)
+	told := &toldExec{Executor: x}
+	rn := newRenaming(told, setIDs)
 	rn.hidden = hidden
 	// A call made from a peer's working directory is carried out from it.
 	wd := &inDirExec{Executor: rn, rewrite: map[string]func(dir, tool string, args json.RawMessage) json.RawMessage{}}
@@ -155,7 +154,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	if err != nil {
 		return nil, err
 	}
-	a := &assembly{bound: map[string]bool{}, route: route, set: set, frames: map[string]eventFramer{}, words: map[string]func(string, json.RawMessage) string{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
+	a := &assembly{bound: map[string]bool{}, told: told, set: set, frames: map[string]eventFramer{}, words: map[string]func(string, json.RawMessage) string{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
 	extNames := map[string]bool{}
 	claimed := map[string]string{} // lower-case name -> the extension that has it
 	claim := func(ext, name, what string) error {
@@ -558,7 +557,14 @@ func (e *sessionEnv) SetMode(ctx context.Context, mode, reason string) error {
 // Tool implements extension.Env: the kit's, as it offers it outside
 // any run, else a deferred server's that is not loaded.
 func (e *sessionEnv) Tool(name string) (agenttool.Tool, bool) {
-	if t, ok := e.s.Kit.LookupTool(name); ok {
+	t, ok := e.s.Kit.LookupTool(name)
+	if !ok && e.s.Kit != nil {
+		// LookupTool reads the last list resolved outside a run, which a
+		// server added mid-session may not be in: resolve once more.
+		e.s.holdStarted()
+		t, ok = e.s.Kit.LookupTool(name)
+	}
+	if ok {
 		return t, true
 	}
 	return e.s.heldTool(name)
@@ -566,6 +572,12 @@ func (e *sessionEnv) Tool(name string) (agenttool.Tool, bool) {
 
 // StartTool implements extension.Env (firstuse.go).
 func (e *sessionEnv) StartTool(ctx context.Context, name string) (agenttool.Tool, error) {
+	// A name a record gave is not a made workspace's tool, which was made since, one
+	// still being made included.
+	if extension.IsRestoring(ctx) && e.s.made.hasTool(name) {
+		server, _ := serverOfTool(name)
+		return nil, fmt.Errorf("%s: its workspace %s has ended, and the one of that name now is another", view.CleanLine(name), server)
+	}
 	// A name a record gave, resolved again, is not given where it is now
 	// another server's than the one it was (movedNames), there or not.
 	if server, ok := serverOfTool(name); ok && extension.IsRestoring(ctx) && slices.Contains(e.s.moved, server) {
@@ -622,8 +634,8 @@ func (e *sessionEnv) Log(format string, args ...any)       { e.s.opts.log("%s", 
 func (e *sessionEnv) SystemPrompt(except ...string) string { return e.s.systemPrompt(except...) }
 
 // WithWorkspaces implements extension.Env (workspaces.go).
-func (e *sessionEnv) WithWorkspaces(prompt string, tools []string, cell *extension.PlaceCell) string {
-	return e.s.withWorkspaces(prompt, tools, cell)
+func (e *sessionEnv) WithWorkspaces(prompt string, tools []string) string {
+	return e.s.withWorkspaces(prompt, tools)
 }
 
 // Rules implements extension.Env: the user's, the project's and the

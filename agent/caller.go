@@ -136,19 +136,24 @@ func (s *Session) callerRequest(ctx context.Context, req *openresponses.Request)
 	return nil
 }
 
-// isPersonOnly reports whether t is the definition of a tool an
-// extension keeps to the person.
-func (s *Session) isPersonOnly(t openresponses.Tool) bool {
-	f, ok := t.(*openresponses.FunctionTool)
-	return ok && s.personOnly[f.Name]
+// personsAlone says no A2A caller is offered, or may call, the tool
+// called name.
+func (s *Session) personsAlone(name string) bool {
+	return s.personOnly[name] || s.made.hasTool(name)
 }
 
-// offeredToCallers is ts without the tools an extension keeps to the
-// person: what a caller's run (PeerConfig) is offered and its agent
-// card names.
+// isPersonOnly reports whether t is the definition of such a tool.
+func (s *Session) isPersonOnly(t openresponses.Tool) bool {
+	f, ok := t.(*openresponses.FunctionTool)
+	return ok && s.personsAlone(f.Name)
+}
+
+// offeredToCallers is ts without the person's alone: what a caller's run
+// (PeerConfig) is offered and its agent card names.
 func (s *Session) offeredToCallers(ts []agenttool.Tool) []agenttool.Tool {
-	if !slices.ContainsFunc(ts, func(t agenttool.Tool) bool { return s.personOnly[t.Name()] }) {
+	alone := func(t agenttool.Tool) bool { return s.personsAlone(t.Name()) }
+	if !slices.ContainsFunc(ts, alone) {
 		return ts
 	}
-	return slices.DeleteFunc(slices.Clone(ts), func(t agenttool.Tool) bool { return s.personOnly[t.Name()] })
+	return slices.DeleteFunc(slices.Clone(ts), alone)
 }

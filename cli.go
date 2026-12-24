@@ -30,7 +30,6 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	wsremote "github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/openresponses"
-	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
 	wslanguage "github.com/ChristopherDavenport/workspace-mcp/language"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
@@ -483,6 +482,24 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	if checks.Note != "" {
 		fmt.Fprintln(os.Stderr, checks.Note)
 	}
+	// The workspaces a session may make: a --box session's always, one on this machine's
+	// when the config turns them on and the box host config can make one.
+	var spaces *boxWorkspaces
+	switch {
+	case settings.Box != nil:
+		// A config that does not resolve fails the box below, in its own words.
+		spaces, _ = newBoxWorkspaces(ctx, boxHC, settings.Box.Request, settings.MaxReadBytes)
+	case settings.Workspaces != nil && len(settings.Executor) == 0 && settings.ExecutorURL == "" && settings.Workspace == nil:
+		hc, err := loadProjectHostConfig(settings.Workspaces.HostConfig, dir)
+		if err == nil {
+			spaces, err = newBoxWorkspaces(ctx, hc, settings.Workspaces.Request, settings.MaxReadBytes)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, view.Clean("dax: workspaces are on but not offered: "+err.Error()))
+		} else {
+			boxHC = hc
+		}
+	}
 	exts, err := p.selected(choice{
 		MaxReadBytes: settings.MaxReadBytes,
 		Agents:       settings.Agents, SubagentModel: subagent, Models: catalogue,
@@ -495,6 +512,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		LanguageServers:    languageServers,
 		LanguageServersMax: languageMax,
 		Checks:             checks.Local,
+		Workspaces:         spaces,
 		// What a workspace serves (checks, peers, services, language servers) is read
 		// when the session binds its tools: the claims are made for any executor.
 		ExecutorSession: settings.Box != nil || len(settings.Executor) > 0 || settings.ExecutorURL != "" || (settings.Workspace != nil && settings.Workspace.SSH != nil),
@@ -509,6 +527,15 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// Every catalogue entry's key variable is the models' alone (none in
 	// the shorthand, whose key is m.KeyEnv).
 	secrets := append(agent.Secrets(exts, m.KeyEnv, mcpServersOf(settings, s.mcp)), settings.ModelKeyEnvs()...)
+	if spaces != nil && settings.Box == nil {
+		spaces.open = func(ctx context.Context) (*boxplace.Server, error) {
+			srv, _, err := p.openBox(ctx, *settings.Workspaces, dir, boxHC, settings.MaxReadBytes, agent.LabelledWarnings("box"), &boxplace.FoundPlace{},
+				slices.Concat(settings.PassEnv, settings.ExecutorPassEnv), secrets)
+			return srv, err
+		}
+		// Closed after the session, whose close ends the workspaces' connections.
+		defer spaces.close()
+	}
 	// Where the tools act: this directory, or an executor elsewhere
 	// whose tools act where it runs. A container or a remote runtime
 	// is another workspace.Workspace, given to the session and to the
@@ -519,7 +546,6 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		wsRoot = dir
 		from   = "--executor"
 	)
-	var peerPlaces agent.PeerPlaces
 	var unavailable []agent.Unavailable
 	var (
 		// boxT is the client end of the box server the session's place is,
@@ -598,9 +624,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		} else if boxT != nil {
 			// The box server is this program's own, so its place statement is
 			// the session's whole (Made). Its lifecycle tools are the harness's,
-			// not the model's: the places set is asked for here and, like the
-			// place set, hidden from every model. A unit that does not start
-			// says why.
+			// not the model's: the places set, which a workspace derives from this
+			// place and brings into it with, is asked for here and, like the place
+			// set, hidden from every model. A unit that does not start says why.
 			entry = agent.Workspace{
 				Dial: func(context.Context) (mcp.Transport, error) { return boxT, nil }, Once: true,
 				Made: true, Ask: boxAskedSets, Hide: boxHiddenSets,
@@ -654,20 +680,12 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 				fmt.Fprintln(os.Stderr, "dax: --box: the box's tools will ask before they run: the mode of its place could not be read as clone")
 			}
 			ex.SetPlaceMode(mode)
-			// A server that serves the places set gives the session's peers one
-			// each (place clone). A place's handle goes on the record only where
-			// the store is private (dax's always is) and the place persists, so a
-			// resumed session can open a resting place again.
-			var bp *boxPeers
-			if ex.Serves(wsbox.PlacesSetID) {
-				bp = &boxPeers{srv: boxSrv.Server, parent: lc, main: made.ID, failure: boxSrv.StartFailure, client: client, keep: s.sessions != "" && settings.Box.Lifetime == config.BoxLifetimePersistent}
-				peerPlaces = bp
+			if spaces != nil {
+				spaces.srv, spaces.own, spaces.ownID, spaces.rw = boxSrv, lc, made.ID, boxSrv.PlaceMode(made.ID) == workspace.ModeRW
 			}
 			pe := &placeEnd{}
 			defer func() {
-				if endPlace(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr) && bp != nil {
-					bp.sayLeft(ctx, os.Stderr)
-				}
+				endPlace(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr)
 			}()
 			ctx = withPlaceEnd(ctx, pe)
 		}
@@ -789,7 +807,6 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// unless this command line names one.
 		ModelGiven: given("model"), Provider: settings.Provider,
 		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, ProjectText: checks.ProjectText, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Root: s.sessions, Sync: policyMode,
-		PeerPlaces:     peerPlaces,
 		Unavailable:    unavailable,
 		WorkspaceName:  settings.WorkspaceName,
 		UserDir:        agent.DefaultUserDir(),

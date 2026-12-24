@@ -223,7 +223,7 @@ func (s *Session) Permissions(end *agentturn.RunEnd) []Permission {
 		if p.Call != nil {
 			// With two or more workspaces, where the call acts, first
 			// (workspaces.go).
-			reason = inWorkspace(s.actsIn(nil, p.Call.Name), reason)
+			reason = inWorkspace(s.actsIn(p.Call.Name), reason)
 		}
 		out = append(out, Permission{Call: p.Call, Reason: reason})
 	}
@@ -448,12 +448,12 @@ func (s *Session) askedWords(call agentturn.AskedCall, message string) (string, 
 		// policy's reason, as before agentturn.Ask framed it.
 		return reason, true
 	case call.Parent != "":
-		if name := s.actsIn(nil, call.Name); name != "" && call.Callee == "" {
+		if name := s.actsIn(call.Name); name != "" && call.Callee == "" {
 			return "a tool in " + name + " asks: " + message, false
 		}
 		return "a tool asks: " + message, false
 	case call.Callee == "":
-		return inWorkspace(s.actsIn(nil, call.Name), message), false
+		return inWorkspace(s.actsIn(call.Name), message), false
 	}
 	return message, false
 }

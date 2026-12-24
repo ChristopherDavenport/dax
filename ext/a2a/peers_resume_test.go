@@ -6,6 +6,7 @@ package a2a_test
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -151,6 +152,67 @@ func TestACreatedPeerSurvivesAResume(t *testing.T) {
 	}
 	if n := verified(t, "child "+spawn, child, store); n != 0 {
 		t.Errorf("the child session: %d verifier findings", n)
+	}
+}
+
+// A peer that an earlier dax gave a copy of the session's place is refused with the
+// reason, keeps its name until it is closed, which does not build it, and is gone from
+// the session once it is.
+func TestAnEarlierClonePeerIsRefusedAndClosed(t *testing.T) {
+	store := agentsession.NewMemoryStore()
+	dir, userDir := t.TempDir(), t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	drive := func(s *agent.Session, text string) []string {
+		t.Helper()
+		end, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText(text))
+		if err != nil || end.Reason != agentturn.ReasonDone {
+			t.Fatalf("the run: %+v, %v", end, err)
+		}
+		return outputs(end)
+	}
+	first, err := agent.New(t.Context(), peerOptions(&peerScript{}, store, dir, userDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive(first, "go")
+	// The definition as v0.0.105 wrote it.
+	if _, err := first.Kit.Recorder().Annotate(ctx, daxa2a.PeerNS, json.RawMessage(`{"name":"old","description":"copies","model":"","resolved_model":"echo","place":"clone","place_handle":"0123456789ab"}`)); err != nil {
+		t.Fatal(err)
+	}
+	id := first.ID()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	create := [2]string{daxa2a.CreateTool, `{"name":"old","description":"anew"}`}
+	calls := [][2]string{{daxa2a.SendTool, `{"peer":"old","input":"one"}`}, create, {daxa2a.CloseTool, `{"name":"old"}`}}
+	resumed, err := agent.Resume(t.Context(), peerOptions(&peerScript{calls: calls}, store, dir, userDir), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := drive(resumed, "go on")
+	if len(out) != 3 {
+		t.Fatalf("outputs %q", out)
+	}
+	for i, want := range []string{"its copy 0123456789ab of the session's place is not opened again", "Close it with peer_close first", "Closed the peer old."} {
+		if !strings.Contains(out[i], want) {
+			t.Errorf("output %d = %q, want %q", i, out[i], want)
+		}
+	}
+	if err := resumed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	calls = append(calls, [2]string{daxa2a.ListTool, `{}`}, create)
+	again, err := agent.Resume(t.Context(), peerOptions(&peerScript{calls: calls}, store, dir, userDir), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { again.Close() })
+	out = drive(again, "and again")
+	if len(out) != 2 || strings.Contains(out[0], "old") || !strings.Contains(out[1], "Created the peer old") {
+		t.Errorf("after a second resume: %q", out)
 	}
 }
 

@@ -219,7 +219,7 @@ profile, `default`, of that unit alone. A file says more:
 | `profiles` | what a session asks for: `workspace`, the one unit dax's own tools run in, `mcp`, the MCP units beside it, and `checks` |
 | `language_servers`, `language_servers_max` | the ecosystems whose language servers the place's own program may run inside the container, or `all`, and how many at once; in a profile the profile's list replaces the host's (`[]` turns them off). The config is the consent for what runs there, and the image needs the server (gopls for Go); see the README's "Language servers" |
 | `ecosystem_checks` | `"all"` (the default), `"off"` or a list of ecosystems: the checks the box derives from the place's own projects with no config (`go-test` and `go-vet` for a Go module, the person's tests laid back from the commit the session started at). At the top and in a profile, the profile's replacing the host's; a check in `checks` of the same name replaces a derived one; see the README's "Checks" |
-| `peers_max` | how many places of their own the session's created peers hold at once (`place: clone`, see the README's Peers); at the top and in a profile, the profile's replacing the host's; 0 is the default, 8, at most 16. Beside it, the places of every box session on the machine, check runs and the stopped copies nobody brought are at most 64 together |
+| `peers_max` | how many made workspaces are open at once (`workspace_create`, see the README's "Workspaces"), and how many copies the box server holds at once; at the top and in a profile, the profile's replacing the host's; 0 is the default, 8, at most 16. Beside it, the places of every box session on the machine, check runs and the stopped copies nobody brought are at most 64 together |
 | `checks`, `check_kept_runs`, `check_clip_bytes` | the named checks every profile has, which a profile's own of the same name replace, and their bounds; see the README's "Checks in a box" |
 | `checkouts` | withdrawn and refused: dax ran git in a directory a box writes; remove it |
 
@@ -641,9 +641,10 @@ name and covers only that. Still in the box are such a file inside a
 directory that is ignored itself (`node_modules/p/.env`), one that is
 not ignored, one outside every repository, one in a repository that
 cannot be cloned, one ever committed, and what a persistent box made by
-an earlier dax holds. A program that needs its `.env` does not find it
-there: give it what it needs another way, or use mode `rw`, which mounts
-the project as it is.
+an earlier dax holds. A made workspace (the README's "Workspaces") leaves
+the same out, and the answer that makes it names them. A program that
+needs its `.env` does not find it there: give it what it needs another
+way, or use mode `rw`, which mounts the project as it is.
 
 Not there: the model's key and the rest of dax's environment (unless a
 file above holds them), the units' secrets, and your git credentials

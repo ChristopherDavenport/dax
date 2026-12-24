@@ -250,10 +250,6 @@ type Options struct {
 	// are read through it. It is the caller's to close, after the
 	// session.
 	Executor *Executor
-	// PeerPlaces, when set, gives the session's created peers places of their
-	// own (peer_create's place clone): the program that serves the session's place
-	// derives them. Nil is a session whose peers share its place.
-	PeerPlaces PeerPlaces
 	// Store records the session: a store the caller opened, which it
 	// closes after the session; a remote one (agentsession RFC 0003)
 	// fits here as a local one does. Nil opens the content-addressed
@@ -581,6 +577,9 @@ const (
 	// PlacedServersWorkspace is a server the servers workspace offers
 	// (Options.ServersWorkspace).
 	PlacedServersWorkspace Placement = "servers workspace"
+	// PlacedMade is a workspace made in the session
+	// (extension.Env.Workspaces).
+	PlacedMade Placement = "made workspace"
 )
 
 // MCPServerInfo is one of a session's MCP servers as Info.MCP lists
@@ -804,6 +803,8 @@ type Session struct {
 	// connects is, as a saved grant records it, nil for one it cannot
 	// identify; serversMu guards it.
 	mcpIDs map[string]*grantServer
+	// made are the workspaces made in the session (made.go).
+	made madeWorkspaces
 	// starting are the names of the servers being started mid-session
 	// (claimMCPName), under serversMu.
 	starting map[string]bool
@@ -1193,7 +1194,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	for _, t := range a.allTools() {
 		s.shared.tools[t.Name()] = true
 	}
-	a.route.lost = s.executorLost
+	a.told.lost = s.executorLost
 	s.grantRules = a.grantRules
 	s.personOnly = a.personOnly
 
@@ -1339,7 +1340,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	}
 	// Which server has each name, which a saved grant goes by.
 	for _, m := range slices.Concat(servers, offered) {
-		s.setMCPIdentity(m)
+		s.setMCPIdentity(m.Name, m.identity())
 	}
 	// A recorded name stays its server's, offered now or not.
 	for _, final := range slices.Sorted(maps.Values(recorded)) {
@@ -2299,10 +2300,14 @@ func (s *Session) claimMCPName(name string) (release func(), err error) {
 	}, nil
 }
 
-// AddMCP starts a stdio MCP server mid-session and offers its tools
-// from the next run as mcp__<name>__<tool>. It returns the label
-// RemoveMCP takes. A name another server of the session has is refused.
-func (s *Session) AddMCP(ctx context.Context, name, command string) (string, error) {
+// joinMCP connects a server mid-session, offering its tools from the next
+// run as mcp__<name>__<tool>, and returns the kit's label of it. open is
+// called once the name is held. ready is called once the kit holds the
+// server under label: it says which server it is and completes how Info
+// lists it, or removes it with an error.
+func (s *Session) joinMCP(ctx context.Context, name string,
+	open func() (mcp.Transport, []mcpclient.Option, MCPServerInfo, error),
+	ready func(label string, info *MCPServerInfo) (*grantServer, error)) (string, error) {
 	// A server whose tools would be named as an offered server's or a
 	// unit's is refused, since a rule names a unit's tools by their
 	// name, and so is one named as a configured server's.
@@ -2321,53 +2326,96 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 		return "", err
 	}
 	defer release()
-	m := MCPServer{Name: name, Command: command, origin: originAdd}
-	t, mopts, info, err := s.mcpStart(ctx, m)
+	t, opts, info, err := open()
 	if err != nil {
 		return "", err
 	}
-	label, err := s.Kit.AddMCPTransport(ctx, t, mopts...)
+	label, err := s.Kit.AddMCPTransport(ctx, t, opts...)
 	if err != nil {
+		s.made.remove(name) // a workspace's, put there by open
 		return "", err
 	}
-	s.setMCPIdentity(m)
-	// A server of this name that was skipped is here now.
-	s.unavail.remove(mcpName(name))
-	info.Added = label
+	id, err := ready(label, &info)
+	if err != nil {
+		return "", errors.Join(err, s.removeMCP(name, label))
+	}
+	info.Name = name
+	s.setMCPIdentity(name, id)
 	s.serversMu.Lock()
 	s.servers = append(s.servers, info)
-	s.added = append(s.added, addedMCP{label: label, server: MCPServer{Name: name, Command: command}})
 	s.serversMu.Unlock()
-	if err := s.serversChanged(ctx, "the MCP server "+name+" added", name); err != nil {
-		return "", errors.Join(err, s.RemoveMCP(label))
+	// Not ctx, which may carry a peer's grant scope.
+	if err := s.serversChanged(context.Background(), "the MCP server "+name+" added", name); err != nil {
+		return "", errors.Join(err, s.removeMCP(name, label))
 	}
 	s.noteAdded(name)
+	return label, nil
+}
+
+// joinDeclared is joinMCP of m, /mcp add's or an editor's.
+func (s *Session) joinDeclared(ctx context.Context, m MCPServer) (string, error) {
+	return s.joinMCP(ctx, m.Name,
+		func() (mcp.Transport, []mcpclient.Option, MCPServerInfo, error) { return s.mcpStart(ctx, m) },
+		func(label string, info *MCPServerInfo) (*grantServer, error) {
+			info.Added = label
+			if m.origin == originAdd {
+				// Kept before the server is listed, so that a /mcp remove finds it.
+				s.serversMu.Lock()
+				defer s.serversMu.Unlock()
+				s.added = append(s.added, addedMCP{label: label, server: MCPServer{Name: m.Name, Command: m.Command}})
+			}
+			return m.identity(), nil
+		})
+}
+
+// AddMCP starts a stdio MCP server mid-session and offers its tools
+// from the next run as mcp__<name>__<tool>. It returns the label
+// RemoveMCP takes. A name another server of the session has is refused.
+func (s *Session) AddMCP(ctx context.Context, name, command string) (string, error) {
+	label, err := s.joinDeclared(ctx, MCPServer{Name: name, Command: command, origin: originAdd})
+	if err != nil {
+		return "", err
+	}
+	// A server of this name that was skipped is here now.
+	s.unavail.remove(mcpName(name))
 	return label, nil
 }
 
 // RemoveMCP closes a server AddMCP started; its tools are not offered
 // from the next run, and Info no longer lists it. The kit drops a
 // server it added before it closes it, so a close that fails still
-// leaves it unlisted.
+// leaves it unlisted. A made workspace is not removed this way, since
+// closing it looks to its work first.
 func (s *Session) RemoveMCP(label string) error {
-	err := s.Kit.RemoveMCP(label)
-	s.serversMu.Lock()
+	if name, ok := s.made.labelled(label); ok {
+		return fmt.Errorf("mcp: %s is the workspace %s, made in this session; it is closed, not removed", label, name)
+	}
 	// The label "" is that of every server the session did not start
 	// mid-way, which this leaves as they are.
-	removed := func(m MCPServerInfo) bool { return label != "" && m.Added == label }
-	var gone []string
-	for _, m := range s.servers {
-		if removed(m) {
-			delete(s.mcpIDs, m.Name)
-			gone = append(gone, m.Name)
+	var name string
+	for _, m := range s.serverList() {
+		if label != "" && m.Added == label {
+			name = m.Name
 		}
 	}
-	s.servers = slices.DeleteFunc(s.servers, removed)
+	return s.removeMCP(name, label)
+}
+
+// removeMCP closes the server the kit holds under label and forgets all
+// the session keeps by its name, "" for none.
+func (s *Session) removeMCP(name, label string) error {
+	err := s.Kit.RemoveMCP(label)
+	s.serversMu.Lock()
+	delete(s.mcpIDs, name)
+	delete(s.held, name)
+	delete(s.deferred, name)
+	s.made.remove(name)
+	s.servers = slices.DeleteFunc(s.servers, func(m MCPServerInfo) bool { return m.Name == name })
 	s.added = slices.DeleteFunc(s.added, func(a addedMCP) bool { return a.label == label })
 	s.serversMu.Unlock()
-	for _, name := range gone {
-		s.forgetAdded(name)
-	}
+	s.forgetAdded(name)
+	// So that Kit.LookupTool, and a peer created now, no longer has its tools.
+	s.holdStarted()
 	return errors.Join(err, s.serversChanged(context.Background(), "an MCP server removed", ""))
 }
 
@@ -3062,10 +3110,16 @@ func (s *Session) mcpConnect(ctx context.Context, name string, dial mcpDial, eve
 // prefix: it is started again over dial when its session ends, each restart
 // and end reported, and offered MCP Tasks.
 func (s *Session) mcpOptions(name string, dial mcpDial) []mcpclient.Option {
-	return []mcpclient.Option{
+	return append([]mcpclient.Option{
 		mcpclient.WithReconnect(dial),
 		mcpclient.WithReconnected(s.mcpRestarted(name)),
 		mcpclient.WithEnded(s.mcpEnded(name)),
+	}, s.mcpCallOptions(name)...)
+}
+
+// mcpCallOptions are every server's, started again or not.
+func (s *Session) mcpCallOptions(name string) []mcpclient.Option {
+	return []mcpclient.Option{
 		// Every server is offered MCP Tasks (agenttool RFC 0002,
 		// experimental). A call takes a task only when the agent put its
 		// tasks on the call's context, so a server's slow tool answers at
@@ -3266,7 +3320,7 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 			}
 			// Where the call acts, as this sub-agent sees it, goes before
 			// the reason; only here is the sub-agent's place on ctx.
-			asks := childAsks(name, inWorkspace(s.actsIn(extension.PlaceCellFrom(ctx), info.Call.Name), why))
+			asks := childAsks(name, inWorkspace(s.actsIn(info.Call.Name), why))
 			if s.spaces != nil {
 				s.spaces.remember(info.Call.CallID, asks)
 			}

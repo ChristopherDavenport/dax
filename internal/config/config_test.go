@@ -116,6 +116,53 @@ func TestWorkspaceNamePrecedence(t *testing.T) {
 	}
 }
 
+// workspaces is the user's, off by default, the last file's that says it, and refused in
+// a project's. Its places are asked for as the user's box says, clones that end with
+// their workspace, whether or not --box puts this session in a box.
+func TestWorkspacesSetting(t *testing.T) {
+	on := parse(t, `{"workspaces":true}`, false)
+	off := parse(t, `{"workspaces":false}`, false)
+	box := parse(t, `{"box":{"profile":"go","mode":"rw","lifetime":"persistent","host_config":"/h.json"}}`, false)
+	no := false
+	for _, c := range []struct {
+		name    string
+		layers  []Layer
+		flags   Flags
+		want    bool
+		profile string
+	}{
+		{name: "default"},
+		{name: "on", layers: []Layer{on}, want: true},
+		{name: "a later file turns it off", layers: []Layer{on, off}},
+		{name: "a later file turns it on", layers: []Layer{off, on}, want: true},
+		{name: "a project without it", layers: []Layer{on, parse(t, `{}`, true)}, want: true},
+		{name: "with the user's box off", layers: []Layer{on, box}, flags: Flags{Box: &no}, want: true, profile: "go"},
+		{name: "with the session in the box", layers: []Layer{box, on}, want: true, profile: "go"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := Resolve(c.layers, c.flags, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := s.Workspaces
+			if (w != nil) != c.want {
+				t.Fatalf("Workspaces = %+v, want on: %v", w, c.want)
+			}
+			if w != nil && (w.Request.Profile != c.profile || w.Mode != BoxModeClone || w.Lifetime != BoxLifetimeSession) {
+				t.Errorf("places asked for as %+v", w)
+			}
+		})
+	}
+	for _, c := range []struct {
+		json    string
+		project bool
+	}{{`{"workspaces":true}`, true}, {`{"workspaces":false}`, true}, {`{"workspaces":"yes"}`, false}} {
+		if _, err := Parse([]byte(c.json), "/x/config.json", c.project); err == nil || !strings.Contains(err.Error(), "workspaces") {
+			t.Errorf("%s (project %v): %v", c.json, c.project, err)
+		}
+	}
+}
+
 func TestPrecedenceIsFileThenFlags(t *testing.T) {
 	user := parse(t, `{"provider":"openresponses","model":"u-model","base_url":"https://u.example/v1","api_key_env":"U_KEY","think":false,"show_reasoning":true}`, false)
 	proj := parse(t, `{"policy":{"ask":["write"]}}`, true)

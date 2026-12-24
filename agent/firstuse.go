@@ -180,7 +180,8 @@ func (s *Session) firstStarted(name string, err error) {
 
 // holdStarted has the kit list its tools once more, under no run, so that
 // those of a server just started are held (deferMCP) as every run's are,
-// without waiting for the next request.
+// without waiting for the next request, and so that Kit.LookupTool, which
+// reads such a list alone, has them.
 func (s *Session) holdStarted() {
 	if p := s.Kit.Config().ToolProvider; p != nil {
 		p(context.Background())

@@ -27,7 +27,6 @@ import (
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/tool"
-	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 )
@@ -371,55 +370,6 @@ func TestAPeerSeesWhatItHoldsTheToolOf(t *testing.T) {
 	}
 }
 
-// ownPlace derives the one place ex serves.
-type ownPlace struct {
-	agent.PeerPlaces
-	ex *agent.Executor
-}
-
-func (p ownPlace) Derive(context.Context) (agent.PeerPlace, error) { return ownPlaceOf{p.ex}, nil }
-func (ownPlace) Keep() bool                                        { return false }
-func (ownPlace) State(context.Context, string) (string, error)     { return "working", nil }
-
-type ownPlaceOf struct{ ex *agent.Executor }
-
-func (ownPlaceOf) Handle() string               { return "p1" }
-func (p ownPlaceOf) Executor() connect.Executor { return p.ex.Backend() }
-func (ownPlaceOf) Return(context.Context) error { return nil }
-func (ownPlaceOf) Drop(context.Context) error   { return nil }
-func (ownPlaceOf) Close() error                 { return nil }
-
-// A peer in a place of its own and the main agent see their own place's
-// tasks alone.
-func TestAPeerInItsOwnPlaceSeesItsPlaceAlone(t *testing.T) {
-	const mine, its = "sleep 41.4934", "sleep 41.5935"
-	model := &teamScript{}
-	model.add("main", "background", startCommand(mine))
-	model.add("main", daxa2a.CreateTool, createPeer("copy", "AAA-MARKER", `,"tools":["background"],"place":"clone"`))
-	model.add("main", daxa2a.SendTool, `{"peer":"copy","input":"go"}`)
-	model.add("AAA", "background", startCommand(its))
-	model.add("AAA", "tasks", `{}`)
-	place := servedExecutor(t)
-	sess := teamSession(t, model, func(o *agent.Options) { o.PeerPlaces = ownPlace{ex: place} })
-	out := drive(t, sess, "go")
-	if !running(mine) || !running(its) {
-		t.Fatalf("the commands are not running; outputs %q", out)
-	}
-	got := model.outputsOf("AAA")
-	if len(got) != 2 || strings.Count(got[1], "] background (call ") != 1 || strings.Contains(got[1], "started by") {
-		t.Errorf("the peer's tasks = %q, want its own command alone", got)
-	}
-	list := mainCall(t, sess, model, "tasks", `{}`)
-	if strings.Count(list, "] background (call ") != 1 || strings.Contains(list, "started by") {
-		t.Errorf("the main agent's tasks = %q, want its own command and nothing of the peer's place", list)
-	}
-	for _, u := range model.lastInput("main") {
-		if strings.Contains(u, "started by the peer") {
-			t.Errorf("the note %q tells of a task of the peer's place", u)
-		}
-	}
-}
-
 // caller is an A2A caller's conversation on sess, named by the first word
 // of what it is sent.
 func callerRuns(t *testing.T, sess *agent.Session, text string) {
@@ -492,24 +442,18 @@ func TestCallersAndThePersonSeeTheirOwnTasks(t *testing.T) {
 }
 
 // What an A2A caller's peer left running is stopped when the caller's task
-// ends, and when it is cancelled, in a place of the peer's own too.
+// ends, and when it is cancelled.
 func TestACallersEndStopsWhatItsPeerLeftRunning(t *testing.T) {
 	for _, tc := range []struct {
 		name, command string
-		cancel, clone bool
+		cancel        bool
 	}{
-		{"ended", "sleep 42.1941", false, false},
-		{"cancelled", "sleep 42.2942", true, false},
-		{"cancelled, in a place of the peer's own", "sleep 42.3943", true, true},
+		{"ended", "sleep 42.1941", false},
+		{"cancelled", "sleep 42.2942", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model := &teamScript{}
-			more, with := `,"tools":["background"]`, []func(*agent.Options){}
-			if tc.clone {
-				place := servedExecutor(t)
-				more, with = more+`,"place":"clone"`, append(with, func(o *agent.Options) { o.PeerPlaces = ownPlace{ex: place} })
-			}
-			model.add("ALICE", daxa2a.CreateTool, createPeer("helper", "AAA-MARKER", more))
+			model.add("ALICE", daxa2a.CreateTool, createPeer("helper", "AAA-MARKER", `,"tools":["background"]`))
 			model.add("ALICE", daxa2a.SendTool, `{"peer":"helper","input":"go"}`)
 			if !tc.cancel {
 				// The peer gone, the caller's agent holds no task and its task
@@ -517,7 +461,7 @@ func TestACallersEndStopsWhatItsPeerLeftRunning(t *testing.T) {
 				model.add("ALICE", daxa2a.CloseTool, `{"name":"helper","drop_work":true}`)
 			}
 			model.add("AAA", "background", startCommand(tc.command))
-			sess := teamSession(t, model, with...)
+			sess := teamSession(t, model)
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
 			exec := fronta2a.New(sess.PeerConfig(), fronta2a.WithRecorderFor(func(ctx context.Context, _ string, a *agentturn.Agent) (context.Context, func(), error) {

@@ -13,8 +13,6 @@ import (
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/openresponses"
-
-	"github.com/ChristopherDavenport/dax/internal/config"
 )
 
 // AddEditorMCP starts an MCP server the editor names for this session
@@ -30,21 +28,6 @@ func (s *Session) AddEditorMCP(ctx context.Context, name, program string, args [
 	if program == "" {
 		return "", fmt.Errorf("mcp %s: no command", name)
 	}
-	for _, u := range s.reserved {
-		if collidesWithOffered(name, u) {
-			return "", fmt.Errorf("mcp %s: the workspace's server %s offers tools under that name", name, u)
-		}
-	}
-	for _, m := range s.mcpNames {
-		if config.MCPNamesCollide(name, m) {
-			return "", fmt.Errorf("mcp %s: your config's server %s offers tools under that name; an editor's server may not stand in for one of yours", name, m)
-		}
-	}
-	release, err := s.claimMCPName(name)
-	if err != nil {
-		return "", err
-	}
-	defer release()
 	words := append([]string{program}, args...)
 	for i, w := range words {
 		words[i] = shellQuote(w)
@@ -57,24 +40,7 @@ func (s *Session) AddEditorMCP(ctx context.Context, name, program string, args [
 		}
 		slices.Sort(m.SecretEnv)
 	}
-	t, mopts, info, err := s.mcpStart(ctx, m)
-	if err != nil {
-		return "", err
-	}
-	label, err := s.Kit.AddMCPTransport(ctx, t, mopts...)
-	if err != nil {
-		return "", err
-	}
-	s.setMCPIdentity(m)
-	info.Added = label
-	s.serversMu.Lock()
-	s.servers = append(s.servers, info)
-	s.serversMu.Unlock()
-	if err := s.serversChanged(ctx, "the MCP server "+name+" added", name); err != nil {
-		return "", errors.Join(err, s.RemoveMCP(label))
-	}
-	s.noteAdded(name)
-	return label, nil
+	return s.joinDeclared(ctx, m)
 }
 
 // shellQuote is w as one word a shell, and cmdline.Split, reads back as

@@ -48,7 +48,7 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 		// A peer with no tools could do nothing it is sent; a creator
 		// holding none of the default tools names what it gives.
 		if len(out) == 0 {
-			return nil, false, fmt.Errorf("tools: you hold none of the default tools, so name the tools the peer is given (you can give: %s)", strings.Join(held, ", "))
+			return nil, false, fmt.Errorf("tools: you hold none of the default tools, so name the tools the peer is given (you can give: %s)%s", strings.Join(held, ", "), orWorkspace(env, held))
 		}
 		return out, true, nil
 	}
@@ -89,6 +89,22 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 		return nil, false, errors.New(NoToolsNamed)
 	}
 	return out, true, nil
+}
+
+// orWorkspace says, to a creator that holds tools of a made workspace, that the peer may
+// be given the workspace instead; "" to any other.
+func orWorkspace(env extension.Env, held []string) string {
+	for _, n := range held {
+		rest, ok := strings.CutPrefix(n, "mcp__")
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, "__")
+		if w, made := env.Workspaces().Find(name); made && slices.Contains(w.Tools, n) {
+			return fmt.Sprintf(", or leave tools out and pass workspace %q", name)
+		}
+	}
+	return ""
 }
 
 // NoToolsNamed is the refusal of a tools list that names no tool: leaving

@@ -168,8 +168,8 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 }
 
 // maxPlaces is the most places the maker's state directory holds at once: every
-// box session of every project on this machine, check runs, and the stopped copies
-// nobody brought, which rest for about a day. What bounds the running ones is
+// box session and workspace of every project on this machine, check runs, and the
+// stopped copies nobody brought, which rest for about a day. What bounds the running ones is
 // peers_max a session; this bounds what is left behind.
 const maxPlaces = 64
 
@@ -361,6 +361,8 @@ func Summary(r agentworkspace.Returned) string {
 				head = head[:12]
 			}
 			switch {
+			case rp.Held:
+				line = fmt.Sprintf("%s: held at %s", rp.Path, head)
 			case rp.Branch == "":
 				// Nothing landed: the repository's work is where it began.
 				line = fmt.Sprintf("%s: no new work (at %s)", rp.Path, head)

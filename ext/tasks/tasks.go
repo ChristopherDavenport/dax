@@ -124,9 +124,9 @@ func New() extension.Extension {
 // configuration and chain the hook into its AfterToolCall. After them
 // come the tasks on env's list (extension.Env.SharedTasks) of the tools
 // it holds, which other agents started; env reads who the agent is from
-// the context of each call of these tools (extension.WithAgentName,
-// WithPlaceCell). The shipped rule that allows the three names (New)
-// decides them for that agent as for the main one.
+// the context of each call of these tools (extension.WithAgentName).
+// The shipped rule that allows the three names (New) decides them for
+// that agent as for the main one.
 func ForAgent(env extension.Env, holds []string) (tools []agenttool.Tool, after func(context.Context, agentturn.ToolResultInfo) (*agentturn.ToolOverride, error)) {
 	holds = slices.Clone(holds)
 	r := &registry{env: env, holds: func(tool string) bool { return slices.Contains(holds, tool) }}

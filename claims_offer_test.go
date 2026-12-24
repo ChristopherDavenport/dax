@@ -29,8 +29,8 @@ func TestTheClaimExtensionsFollowTheExecutorNotTheMode(t *testing.T) {
 		{"local", choice{}, []string{"dax-coding", "dax-a2a", "dax-plan", "dax-toolsearch", "dax-tasks", "dax-box"}},
 		{"local, everything", choice{Agents: true, Skills: true, MemoryDir: "m"}, local},
 		{"local, language on", choice{LanguageServers: []string{"go"}}, []string{"dax-coding", "dax-a2a", "dax-plan", "dax-toolsearch", "dax-tasks", "dax-box", "dax-language"}},
-		{"executor", choice{ExecutorSession: true}, []string{"dax-coding", "dax-a2a", "dax-plan", "dax-toolsearch", "dax-tasks", "dax-box", "dax-peer", "dax-check", "dax-service"}},
-		{"executor, language on", choice{ExecutorSession: true, LanguageServers: []string{"go"}}, []string{"dax-coding", "dax-a2a", "dax-plan", "dax-toolsearch", "dax-tasks", "dax-box", "dax-peer", "dax-check", "dax-service", "dax-language"}},
+		{"executor", choice{ExecutorSession: true}, []string{"dax-coding", "dax-a2a", "dax-plan", "dax-toolsearch", "dax-tasks", "dax-box", "dax-check", "dax-service"}},
+		{"executor, language on", choice{ExecutorSession: true, LanguageServers: []string{"go"}}, []string{"dax-coding", "dax-a2a", "dax-plan", "dax-toolsearch", "dax-tasks", "dax-box", "dax-check", "dax-service", "dax-language"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var p program

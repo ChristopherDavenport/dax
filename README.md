@@ -401,8 +401,7 @@ an older dax). Only the agent that
 started a command is told its end: once a peer is closed, the end of a
 command it left running is told to nobody; read it in `tasks`. Each A2A
 caller's work is that caller's alone, and is stopped when the caller's
-task ends or is cancelled. A `place: clone` peer and
-the agents outside its place do not see each other's.
+task ends or is cancelled.
 
 **The agent waits by ending its turn.** No tool waits for a task, a
 background process or a background sub-agent: its end arrives as the call's late result
@@ -579,6 +578,68 @@ frontmatter's digest in `~/.dax/skill-approvals.json`, and its
 skill you installed does. A change to its frontmatter needs approving
 again. The model has no route to the approvals.
 
+## Workspaces: `workspace_create`
+
+The main agent can make a workspace: a copy of your project in a
+container of its own, for work to keep apart from your files, or for
+peers that work side by side. It is an ordinary MCP server of the
+session, its tools `mcp__<name>__*` (`bash`, `read`, `edit`, the checks
+and the rest the box serves). Only the main agent makes them for now.
+
+A `--box` session has it. A session on this machine has it with
+`"workspaces": true` in your config (a project's cannot set it), and
+needs a [box host config](docs/sandbox.md); dax says at the start when it
+cannot use it. A session over ssh, an executor or a served workspace does
+not. A2A callers are offered none of it.
+
+- `workspace_create` takes `name` (lowercase letters, digits and hyphens,
+  a letter first, at most 20, used once in a session) and `from`, a
+  workspace `workspaces` lists. Left out, it copies the directory dax was
+  started in, in a `--box` session too, not the box's files. Such a copy
+  holds your commit, uncommitted edits, untracked files and ignored files
+  (each up to 1 MiB, 64 MiB in all), but not those whose names
+  [look like a secret's](docs/sandbox.md), which the answer names. A copy
+  of a workspace or of the box holds no ignored files. A repository with
+  submodules or nested repositories cannot be copied, and a `--box`
+  session in mode `rw` makes none. At most `peers_max` are open at once.
+- `workspaces` lists the one you work in, this machine and those made.
+- `workspace_close` brings the work back as git branches, which nothing
+  merges: a workspace made from the directory lands them in your
+  repository, and a copy of a workspace or of the box brings them into its
+  source as `brought/<name>/...`. Uncommitted edits are in the returned
+  commit; ignored files do not come back. It is refused while a peer made
+  for it works. `drop_work` throws the work away, and asks every time.
+
+**What a yes covers.** `workspace_create` asks each time, with no
+"always". A yes allows every tool in that workspace for the session,
+`fetch` included, on the network the box profile gives it. Your deny and
+ask rules still win, but a rule for `bash`, a deny included, does not
+cover `mcp__tests__bash`. Name that tool, or `mcp__*__bash` for every
+workspace (and any MCP server's tool of that name); `"deny":
+["mcp__*__fetch"]` keeps `fetch` out. A deny or an ask may use `*`; a rule
+with a specifier, `mcp__tests__bash(rm:*)`, has nothing to read it and
+dax refuses to start on it. A hook's `matcher` is matched against the
+whole name too.
+
+**A peer in a workspace.** `peer_create`'s `workspace` gives the peer that
+workspace's coding and check tools and says where it is, and it has none
+of your file tools unless `tools` names them. `tools` may also name one
+tool, `mcp__tests__bash`. Once the workspace is closed the peer takes no
+message.
+
+**Limits.**
+
+- Plan mode refuses `workspace_create`, `workspace_close` and every tool
+  in a workspace, reads included. `workspaces` still lists them.
+- Nothing is resumed. When the session ends, `/new` and `/resume`
+  included, a workspace left open that was made from the directory is
+  returned, so its work lands as branches. A copy of a workspace or of the
+  box rests: after about a day, later `dax --box` runs, or sessions that
+  make a workspace, land it. dax says which were left open.
+- Cancelling a `workspace_create` does not stop an image pull or build it
+  began. A Ctrl-C that ends dax at once does not wait for returns; a later
+  run's sweep does what is left.
+
 ## Peers: other agents over A2A
 
 A peer is an agent the main agent converses with: it sends a peer a
@@ -705,62 +766,8 @@ until it is sent a message, and lasts for the session.
   creates works from the same directory unless it names one, relative to
   its own, and a resumed session finds the directory again. Not given, the
   peer works where the main agent does.
-- `place`: `shared` (the default) or `clone`. A shared peer works in the main
-  agent's workspace, as above. A `clone` peer works in **a copy of the main
-  agent's place that is its alone**, and only a `--box` session whose box
-  server keeps peers' places offers it (`peers_max` in the box host config
-  is how many at once, default 8; every box session on the
-  machine, check runs and stopped copies nobody brought are at most 64 places
-  together; a session that cannot says
-  so in plain words, and a peer that works in a clone creates only shared
-  peers, which share its copy). Isolation here means two things: the main agent
-  cannot read the copy (no tool of it takes a handle and returns a file), and
-  the peer cannot reach the main agent's files; both run under the same policy
-  and extensions as any peer. The copy is taken when the peer is first sent a
-  message, as the main agent's tree stands then, and the peer keeps it across
-  messages. Its instructions say so: commit your work on the current branch;
-  what you leave uncommitted is committed for you when your work is handed
-  over; you hand nothing over yourself. A clone peer can run the project's
-  checks (`check`, `check_status`, `check_output`, the ones its parent has,
-  derived ones included) over its own place, with your tests laid back from the
-  pin over what the peer wrote, and the parent's place is not touched. Every `peer_send` result from a clone
-  peer ends with one line: its handle (the copy's id, twelve hex digits), its
-  state, and that `bring <handle>` writes its work to
-  `refs/heads/brought/<handle>/...`, which the main agent merges itself.
-  `bring` and `derived` are dax's tools, allowed unasked (`bring` moves no
-  trust: it writes branches under that name and merges nothing, and merging is
-  the model's own git, decided as any command). It brings any held copy of the
-  session's place, earlier sessions' too, and nothing else. A peer may be given them by name
-  in `tools`; a peer in a copy of its own is refused both. Bringing a peer that
-  is idle hands its place over first and says so in the result; the peer then
-  has no place, and its next message derives a fresh copy and tells it so
-  ("your earlier work was handed over as <handle>"). A peer in the middle of a
-  run is not brought: "the peer is still working; wait for its answer". A
-  hand-over that fails leaves the peer with no tools: it takes no message until
-  `bring` hands it over or `peer_close` with `drop_work` ends it. A copy is
-  brought once: it is over then. The session's end asks nothing about peers'
-  work and drops none of it. When the session's own place is returned or
-  abandoned, one line on standard error says how many copies are left with work
-  that may not be brought (a persistent place left running prints none). Nothing
-  is lost: a later `dax --box` run lands it in your repository as branches, held
-  work once it is a day old, and a copy left resting a day after it began to
-  rest, by the run after the one that returns it. On the record goes only the
-  copy's handle, and only when the session store is private to you (dax's always
-  is) and the box's place is persistent (`box.lifetime`): a resumed session then
-  opens again a copy a closed session left resting, so the peer finds its work
-  again. If the copy is held, still open in another session or not one of this
-  session's any more, the peer gets a fresh copy and is told which (and, for a
-  held one, the handle its work can be brought from). A copy that is only resting
-  but cannot be opened is kept: the next message tries again, and one that never
-  opens is ended with `peer_close` and `drop_work`. Where the record names no
-  copy, a resumed session says so and gives a fresh one; an earlier copy rests,
-  and later runs land its work as branches. A copy the peer had before its
-  present one, handed over or not given back, is remembered (on the record where
-  the present one is) until it is over, since it may still hold work: `peers`
-  lists it, and only `peer_close` drops it. A record written by an earlier dax
-  names its copies `p1`, `p2`: those are not copies of this session. It may still
-  carry an old `place_secret`, which opens nothing; `dax sessions export` copies
-  it until a scrub rewrites old entries.
+- `workspace`: a made [workspace](#workspaces-workspace_create) for the
+  peer to work in, in place of yours. Not with `workdir`.
 - `model`: an entry's name, or a model id as your provider spells it,
   or left out for the sub-agent default. A model you did not configure
   **asks you first**, as the call `peer_model` with the id, since it can
@@ -783,7 +790,8 @@ until it is sent a message, and lasts for the session.
   in the main conversation asks you there. A peer hands on no more than
   it has. Not to be given: `skill_manage`, `tool_search`,
   `exit_plan_mode` and the task tools, which are the main
-  conversation's own.
+  conversation's own. With `workspace`, none of yours are given but those
+  named.
 
 A created peer runs in this process, on the same A2A code a configured
 one is reached through: dax serves it as `dax serve --a2a` serves an
@@ -796,37 +804,28 @@ It is tied to the session:
   linked by the conversation's id (`peer_<name>_<label>`).
 - Each call it makes is decided by the session's policy, as a
   sub-agent's is; a message to it asks nothing more.
-- It acts in the session's workspace, and has `tasks`, `task_output` and
+- It acts in the session's workspace, or the one it was made for, and has `tasks`, `task_output` and
   `task_cancel`, for the background work it starts and what else runs
   there of the tools it holds. A command it left running goes on until it
   is stopped or the session ends, also when the peer is closed, and is in
   the main agent's `tasks` and its note of what is still running, as the
   peer's.
 - It ends when the session closes, and a resumed session builds it
-  again from the record.
+  again from the record. It does not build one made with `workspace`, or
+  one an earlier dax gave a copy of the box (`place: clone`): such a peer
+  takes no message, and `peer_close` frees its name.
 
 `peer_close` ends a created peer before that: `name`, and `drop_work`. Its
 conversations end (they stay on the record) and its name is free for
-`peer_create` again; a resumed session does not bring it back. A clone peer
-gives up its place too, and the earlier ones it still has, which frees their
-slots (but see below for one open elsewhere). A peer still working is refused ("wait for it or cancel its
-task"), and so is a clone peer with a place whose work is not brought (the one
-it has open, or one that is resting, held or in a state dax does not know),
-naming each handle and state, and how its work is brought where it can be:
-`bring` a held or an open one; a resting one after a resume is first opened
-again by a message to the peer; an earlier one that is neither held nor open
-cannot be brought.
-A command it left running in your workspace is not stopped by the close (one in
-a place of its own goes with the place), and nobody is told of its end: read it
-in `tasks`.
-`drop_work: true` closes it anyway, cancels what it is doing and **loses the
-work in those places for good**, so it **asks you**. A place that is open in
-another session, the present one or an earlier one, is never dropped and does not
-block the close: the result says it was left and that `derived` lists it. Dropping
-work is claimed as
-`peer:drop:<name>`, which no shipped rule allows, where a plain close, claimed as
-`peer:close:<name>`, runs unasked wherever a message to a created peer does (the
-rule `peer_close(peer:close:*)`). A configured peer cannot be closed.
+`peer_create` again; a resumed session does not bring it back. A peer
+still working is refused ("wait for it or cancel its task");
+`drop_work: true` closes it anyway, cancels what it is doing, and so it
+**asks you**. A command it left running in your workspace is not stopped
+by the close, and nobody is told of its end: read it in `tasks`. Dropping
+is claimed as `peer:drop:<name>`, which no shipped rule allows, where a
+plain close, claimed as `peer:close:<name>`, runs unasked wherever a
+message to a created peer does (the rule `peer_close(peer:close:*)`). A
+configured peer cannot be closed.
 
 A conversation may create at most 256 (an A2A caller's at most 16).
 
@@ -996,6 +995,7 @@ names the file and the field.
 | `cache_ttl`, `subagent_cache_ttl` | how long Claude's prompt cache keeps the main conversation's requests, `1h` (the default) or `5m`, and the sub-agents', `5m` (the default) or `1h`; `anthropic` and `vertex` only (see above) |
 | `instructions_file` | your own instructions, added to the system prompt after dax's; a relative path is relative to the file that names it |
 | `workspace_name` | what your machine is called to the model and in `/mcp`, in place of its hostname, when a session's tools act on [more than one machine](#more-than-one-machine); letters, digits, `.`, `_` and `-`, at most 64 bytes |
+| `workspaces` | offer `workspace_create` in a session on this machine: the model may then make isolated copies in containers, by your box host config (`~/.config/dax/box-host.json`, as for `box`), once you allow each one. Default `false`; a `--box` session offers it either way, and a project's file may not set it |
 | `skills_dirs` | more skill directories, after `.dax/skills` and `~/.dax/skills`; one that does not exist is an error |
 | `agents_md_global` | your own instruction files for every session, whatever the repository holds, such as an `AGENTS.md` in a directory above your checkouts: read on this machine after `~/.dax/AGENTS.md` and before the repository's `AGENTS.md` chain, in order; a missing one is skipped; a relative path is relative to the file that names it |
 | `follow_links` | directories outside the project, each absolute or under `~/`, that a symbolic link inside the project may lead into and be followed by the file tools, as though what it leads to were in the project: `read`, `write`, `edit`, `ls`, `glob` and `grep` act through it, and the policy decides a call on the path's name in the project, so your rules for the project apply and nothing asks just for going through such a link. A link anywhere else out stays refused, and a call whose path goes through one asks. A directory that does not exist is an error as the session starts. Your config alone sets it (it widens what the tools reach); the last file that names it replaces the list, `[]` clearing it. Only a workspace on this machine follows: a served workspace (`--workspace`, `--box`, an executor at a URL) follows nothing, and neither do `dax workspace` and `dax execute`, which read no config |
@@ -1261,8 +1261,7 @@ Where each name comes from:
 - the workspace the tools act in: the host of an `ssh://` URL; a box's
   name, else the first 12 characters of a container's id; over an
   executor, the machine it says it is on, else its ref, the host of its
-  ref's URL or its id; for a served workspace, the host of its URL; for
-  a peer in a place of its own (`place: clone`), the peer's name;
+  ref's URL or its id; for a served workspace, the host of its URL;
 - a box's unit: its server's name;
 - a servers workspace: the name it has under `servers_workspaces`, or
   `servers` for `servers_workspace`.
@@ -2070,7 +2069,7 @@ project's go by the name alone.
 #### A server or set that is missing, or gone
 
 One rule holds for every tool provider: an MCP server, a set the workspace
-serves (checks, services, language servers, a peer's own place) and the
+serves (checks, services, language servers) and the
 connection to the workspace. One that cannot start, or that the session was
 set up to use and the workspace does not offer, is skipped: the session goes
 on, you are told as before, and the model is told once, in the statement it

@@ -70,13 +70,14 @@ const boundElsewhereLine = "not in force for the session, since another server h
 
 // boundElsewhere are those of scope's rules that were granted for a
 // server whose name another server has now, of the server called name,
-// or of any for "". s.grants.mu is held.
+// or of any for "", a made workspace's aside, which is gone for good.
+// s.grants.mu is held.
 func (s *Session) boundElsewhere(scope string, rules []string, name string) []string {
 	var out []string
 	for _, r := range rules {
 		bound := s.grants.bound[grantedRule{scope, r}]
 		of, _ := serverOfRule(r)
-		if bound.state != serverIdentified || name != "" && of != name {
+		if bound.state != serverIdentified || bound.server.Origin == originWorkspace || name != "" && of != name {
 			continue
 		}
 		if now := s.ruleServer(r); now.state != serverAbsent && now != bound {

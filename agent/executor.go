@@ -161,10 +161,6 @@ func (e *Executor) Adopt(d workspace.Descriptor, project string) {
 	e.view.setDescriptor(named(d, project))
 }
 
-// Backend is the connection the session's calls go through, as the session routes
-// a peer's calls to the place of its own (route.go).
-func (e *Executor) Backend() connect.Executor { return e.r }
-
 // Serves says whether the executor offers the tool set id (workspace-mcp/language,
 // say), as its offering lists its sets now.
 func (e *Executor) Serves(id string) bool {

@@ -5,7 +5,7 @@
 // person wrote, or an executor or ssh remote that serves it) is claimed, and a
 // session whose workspace does not serve it has none of its tools or text. Services are containers beside the place (a
 // database, a queue) on a network with no route out, reached by name from the place,
-// that live and die with it; a clone peer's place has instances of its own.
+// that live and die with it; a made workspace has instances of its own.
 //
 // The model names a service and never gives an image, a command or a file: what
 // runs is the person's compose file, read by the place's maker. The set's contract is

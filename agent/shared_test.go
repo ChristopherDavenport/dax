@@ -61,24 +61,15 @@ func callerCtx(who string) context.Context {
 	return context.WithValue(context.Background(), peerKey{}, who)
 }
 
-func placeCtx(key string) context.Context {
-	cell := &extension.PlaceCell{}
-	cell.Set(key)
-	return extension.WithPlaceCell(context.Background(), cell)
-}
-
-// The list keeps callers and places apart, takes the tasks of its tools
-// alone, and shows nothing where the reader's place cannot be told or it
-// holds no tool.
-func TestTheSharedListKeepsCallersAndPlacesApart(t *testing.T) {
+// The list keeps callers apart, takes the tasks of its tools alone, and shows nothing
+// to a reader that holds no tool.
+func TestTheSharedListKeepsCallersApart(t *testing.T) {
 	l := &sharedList{tools: map[string]bool{"background": true, "bash": true}}
 	person := context.Background()
 	addListed(l, person, "background", "person", false)
 	addListed(l, extension.WithAgentName(person, "bee"), "bash", "peer", false)
 	addListed(l, callerCtx("alice"), "background", "alice", false)
 	addListed(l, callerCtx("bob"), "background", "bob", false)
-	addListed(l, placeCtx("place-1"), "background", "placed", false)
-	addListed(l, placeCtx(""), "background", "nowhere", false)
 	addListed(l, person, "peer_send", "kit", false)
 
 	every := func(string) bool { return true }
@@ -92,9 +83,6 @@ func TestTheSharedListKeepsCallersAndPlacesApart(t *testing.T) {
 		{"alice's", callerCtx("alice"), every, []string{"alice"}},
 		{"bob's", callerCtx("bob"), every, []string{"bob"}},
 		{"another caller's", callerCtx("carol"), every, nil},
-		{"a place's", placeCtx("place-1"), every, []string{"placed"}},
-		{"another place's", placeCtx("place-2"), every, nil},
-		{"a place not open", placeCtx(""), every, nil},
 		{"one that holds bash", person, func(tool string) bool { return tool == "bash" }, []string{"peer"}},
 		{"one that holds nothing", person, nil, nil},
 	} {
@@ -132,21 +120,17 @@ func TestTheSharedListDropsEndedTasks(t *testing.T) {
 	}
 }
 
-// A caller's task that ends stops that caller's running work, in every
-// place, and nobody else's.
+// A caller's task that ends stops that caller's running work, and nobody else's.
 func TestACallersEndStopsItsTasksAlone(t *testing.T) {
 	l := &sharedList{tools: map[string]bool{"background": true}}
 	person := addListed(l, context.Background(), "background", "person", false)
 	bob := addListed(l, callerCtx("bob"), "background", "bob", false)
 	hers := addListed(l, callerCtx("alice"), "background", "alice", false)
-	cell := &extension.PlaceCell{}
-	cell.Set("place-1")
-	placed := addListed(l, extension.WithPlaceCell(callerCtx("alice"), cell), "background", "placed", false)
 	l.detach(context.Background(), "alice", true)
 	for _, tc := range []struct {
 		task    *listedTask
 		stopped bool
-	}{{person, false}, {bob, false}, {hers, true}, {placed, true}} {
+	}{{person, false}, {bob, false}, {hers, true}} {
 		if got := taskEnded(tc.task); got != tc.stopped {
 			t.Errorf("%s stopped = %v, want %v", tc.task.id, got, tc.stopped)
 		}

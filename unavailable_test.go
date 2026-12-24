@@ -31,9 +31,9 @@ func TestSetsConfiguredButNotServedAreUnavailable(t *testing.T) {
 		resolved *boxconfig.Resolved
 		want     []string // names
 	}{
-		{"nothing configured, nothing served", served(), false, &boxconfig.Resolved{}, []string{"peers' own places"}},
+		{"nothing configured, nothing served", served(), false, &boxconfig.Resolved{}, nil},
 		{"everything configured and served", served(all...), true, configured, nil},
-		{"configured, none served", served(), true, configured, []string{"language servers", "checks", "services", "peers' own places"}},
+		{"configured, none served", served(), true, configured, []string{"language servers", "checks", "services"}},
 		{"only the check set missing", served(wsbox.PlacesSetID, wsbox.ServiceSetID, wslanguage.ID), true, configured, []string{"checks"}},
 		{"unconfigured sets are no line", served(wsbox.PlacesSetID), false, &boxconfig.Resolved{}, nil},
 		{"language asked outside a box", served(), true, nil, []string{"language servers"}},

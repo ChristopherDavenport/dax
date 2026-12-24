@@ -6,6 +6,8 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ChristopherDavenport/agenttool"
@@ -33,19 +35,14 @@ type PeerSpec struct {
 	// Tools are the names of the tools the peer is given, any of the
 	// creator's; none is the default set.
 	Tools []string
+	// Workspace is a made workspace for the peer to work in
+	// (extension.Workspaces): it is given that workspace's tools and no default
+	// one, Tools beside them.
+	Workspace string
 	// Workdir is the directory the peer works from, inside the workspace
 	// and relative to its root, "" for the session's own. It is focus and
 	// not isolation: the peer shares the workspace and the policy.
 	Workdir string
-	// Cell, when set, makes the peer one in a place of its own (peer_create's
-	// place clone): its calls, and the policy's claims of them, are made in the
-	// place the cell names (extension.WithPlaceCell), and its instructions say
-	// what such a place is.
-	Cell *extension.PlaceCell
-	// OwnPlace says the peer's cell is its own place (a copy), where a cell
-	// without it is its creator's, which a peer that shares the creator's
-	// workspace works in.
-	OwnPlace bool
 }
 
 // PeerConfig is the configuration of a created peer: base, under the
@@ -83,7 +80,12 @@ func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 	if err != nil {
 		return cfg, err
 	}
-	tools, changed, err := o.grant(ctx, env, cfg.Tools, p.Tools)
+	names, told, err := inWorkspace(ctx, env, p)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Instructions += told
+	tools, changed, err := o.grant(ctx, env, cfg.Tools, names)
 	if err != nil {
 		return cfg, err
 	}
@@ -92,70 +94,57 @@ func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 	}
 	cfg.BeforeToolCall = env.ChildPolicy(p.Name)
 	// Where the peer's own tools act, which is not where its creator's do
-	// when it has fewer or a place of its own.
-	names := make([]string, len(cfg.Tools))
+	// when it has fewer.
+	names = make([]string, len(cfg.Tools))
 	for i, t := range cfg.Tools {
 		names[i] = t.Name()
 	}
-	if p.OwnPlace && p.Cell != nil {
-		p.Cell.SetName(p.Name)
-	}
-	cfg.Instructions = env.WithWorkspaces(cfg.Instructions, names, p.Cell)
+	cfg.Instructions = env.WithWorkspaces(cfg.Instructions, names)
 	dir := p.Workdir
 	if dir == "." {
 		dir = ""
 	}
-	if dir != "" || p.Cell != nil {
-		cfg = inWorkdir(cfg, dir, p.Cell, p.OwnPlace)
+	if dir != "" {
+		cfg = inWorkdir(cfg, dir)
 	}
 	return cfg, nil
 }
 
-// clonePlace is what a peer in a place of its own is told, once, in its instructions:
-// the place's own words, with the time it was taken said in the message that
-// opens it.
-const clonePlace = "You work in a copy of the main agent's files, a place of your own. The main agent cannot read it, and you cannot reach its files. " +
-	"Commit your work on the current branch as you go. What you leave uncommitted is committed for you when your work is handed over, and you hand nothing over yourself: " +
-	"the main agent brings your commits into its own place and merges them, and a later message may find you in a fresh copy."
+// workspaceNote is what a peer made to work in a workspace is told, before the
+// workspace's own statement.
+const workspaceNote = "\n\nYou work in the workspace %[1]s, a copy of files in a container of its own, which your mcp__%[1]s__* tools act in. " +
+	"Commit your work on the current branch as you go: whoever made the workspace closes it, which brings your commits back, what you left uncommitted among them.\n\n%[2]s"
+
+// inWorkspace is the tools p names, with those of its workspace before them, and what
+// its instructions say of that. A workspace the creator holds no tool of, and any one
+// for an A2A caller, is answered as one that does not exist.
+func inWorkspace(ctx context.Context, env extension.Env, p PeerSpec) ([]string, string, error) {
+	if p.Workspace == "" {
+		return p.Tools, "", nil
+	}
+	w, ok := env.Workspaces().Find(p.Workspace)
+	names := w.Tools
+	if held, nested := ctx.Value(grantKey{}).([]string); nested {
+		names = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !slices.Contains(held, n) })
+	}
+	if _, caller := env.Caller(ctx); caller || !ok || len(names) == 0 {
+		return nil, "", fmt.Errorf("no workspace %q: workspaces lists those there are", p.Workspace)
+	}
+	return append(slices.Clone(names), p.Tools...), fmt.Sprintf(workspaceNote, p.Workspace, w.Statement), nil
+}
 
 // inWorkdir is cfg for a peer that works from dir (in the workspace, relative to its
-// root; "" for the session's own) and, with a cell, in a place of its own: its prompt
-// says so, every call it makes and every decision about one is made with dir and the
-// cell on the context (extension.WithWorkdir, WithPlaceCell), where the session
-// carries them out from dir in the place, and its tools run so. It is the session's
-// own policy and extensions, as the main agent's: a workdir is focus, and a place of
-// its own is a copy.
-func inWorkdir(cfg agentturn.Config, dir string, cell *extension.PlaceCell, own bool) agentturn.Config {
-	var told []string
-	if own {
-		told = append(told, clonePlace)
-	}
-	if dir != "" {
-		told = append(told, "Your working directory is "+dir+", inside the shared workspace: "+
-			"relative paths and the commands you run start there. The rest of the workspace is the same files the main agent sees, under the same policy.")
-		if own {
-			told[len(told)-1] = "Your working directory is " + dir + ": relative paths and the commands you run start there."
-		}
-	}
-	cfg.Instructions = strings.TrimSpace(cfg.Instructions) + "\n\n" + strings.Join(told, "\n\n")
-	with := func(ctx context.Context) context.Context {
-		if dir != "" {
-			ctx = extension.WithWorkdir(ctx, dir)
-		}
-		if cell != nil {
-			ctx = extension.WithPlaceCell(ctx, cell)
-		}
-		return ctx
-	}
+// root): its prompt says so, and every call it makes and every decision about one is
+// made with dir on the context (extension.WithWorkdir), where the session carries them
+// out from dir and its tools run so. It is the session's own policy and extensions, as
+// the main agent's: a workdir is focus.
+func inWorkdir(cfg agentturn.Config, dir string) agentturn.Config {
+	cfg.Instructions = strings.TrimSpace(cfg.Instructions) + "\n\nYour working directory is " + dir + ", inside the shared workspace: " +
+		"relative paths and the commands you run start there. The rest of the workspace is the same files the main agent sees, under the same policy."
+	with := func(ctx context.Context) context.Context { return extension.WithWorkdir(ctx, dir) }
 	if hook := cfg.BeforeToolCall; hook != nil {
 		cfg.BeforeToolCall = func(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 			return hook(with(ctx), info)
-		}
-	}
-	// The hook that lists a call's task reads the place it runs in.
-	if hook := cfg.AfterToolCall; hook != nil && cell != nil {
-		cfg.AfterToolCall = func(ctx context.Context, info agentturn.ToolResultInfo) (*agentturn.ToolOverride, error) {
-			return hook(extension.WithPlaceCell(ctx, cell), info)
 		}
 	}
 	if turn := cfg.BeforeTurn; turn != nil {

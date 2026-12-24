@@ -160,6 +160,10 @@ type Config struct {
 	// most 64 bytes. Your file only: a repository does not name your
 	// machine.
 	WorkspaceName string `json:"workspace_name,omitempty"`
+	// Workspaces offers workspace_create in a session on this machine, which makes
+	// isolated copies in containers by your box host config; default false. A --box
+	// session offers it always. Your file only: a repository does not start containers.
+	Workspaces *bool `json:"workspaces,omitempty"`
 	// SkillsDirs are further directories of skills, searched after
 	// .dax/skills and ~/.dax/skills.
 	SkillsDirs []string `json:"skills_dirs,omitempty"`
@@ -1300,7 +1304,7 @@ func (l *Layer) validate() error {
 			{"api_key_env", c.APIKeyEnv != ""}, {"api_key_command", len(c.APIKeyCommand) > 0},
 			{"api_key_login", c.APIKeyLogin != ""}, {"session_header", c.SessionHeader != ""}, {"client_header", c.ClientHeader != ""},
 			{"cache_ttl", c.CacheTTL != ""}, {"subagent_cache_ttl", c.SubagentCacheTTL != ""},
-			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""}, {"workspace_name", c.WorkspaceName != ""},
+			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""}, {"workspace_name", c.WorkspaceName != ""}, {"workspaces", c.Workspaces != nil},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
 			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"language_servers_max", c.LanguageServersMax != 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
 			{"pricing_file", c.PricingFile != ""}, {"checks_file", c.ChecksFile != ""}, {"project_file", c.ProjectFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
@@ -2545,6 +2549,7 @@ type Settings struct {
 	Agents              bool
 	InstructionsFile    string
 	WorkspaceName       string // empty: the machine's hostname
+	Workspaces          *BoxSettings
 	SkillsDirs          []string
 	AgentsMDGlobal      []string // the user's own instruction files, absolute
 	// FollowLinks are the directories a link in the workspace may be
@@ -3094,7 +3099,11 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	// A project's layer can name neither a box, an executor nor a
 	// workspace, so the others', the last of each, decide.
 	var user Layer
+	on := false
 	for _, l := range layers {
+		if !l.Project && l.Workspaces != nil {
+			on = *l.Workspaces
+		}
 		if !l.Project && l.Box != nil {
 			user.Box = l.Box
 		}
@@ -3122,6 +3131,18 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	}
 	if s.Box, err = BoxOf(user, f); err != nil {
 		return s, err
+	}
+	if on {
+		// The places of a local session: asked for as your config's box says, always
+		// clones that end with their workspace.
+		var b Box
+		if user.Box != nil {
+			b = *user.Box
+		}
+		b.Mode, b.Lifetime = BoxModeClone, BoxLifetimeSession
+		if s.Workspaces, err = BoxOf(Layer{Config: Config{Box: &b}}, Flags{}); err != nil {
+			return s, err
+		}
 	}
 	if f.ExecutorPassEnv != nil {
 		if err := checkExecutorEnv("--executor-pass-env", f.ExecutorPassEnv); err != nil {

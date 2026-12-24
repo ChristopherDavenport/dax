@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -270,11 +271,16 @@ func TestSessionsListAll(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("--all lists:\n%s\nwant three sessions", out)
 	}
-	// Newest first.
-	for i, want := range []string{"  ssh://box:" + there, "  " + two, "  " + one} {
-		if !strings.HasSuffix(lines[i], want) {
-			t.Errorf("line %d is %q, want it to end %q", i, lines[i], want)
+	for _, want := range []string{"  ssh://box:" + there, "  " + two, "  " + one} {
+		if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasSuffix(l, want) }) {
+			t.Errorf("no line ends %q:\n%s", want, out)
 		}
+	}
+	// Newest first, by the IDs' times: a clock set back between two runs makes the
+	// later one the older.
+	id := func(l string) string { return strings.Fields(l)[2] }
+	if !slices.IsSortedFunc(lines, func(a, b string) int { return strings.Compare(id(b), id(a)) }) {
+		t.Errorf("not newest first:\n%s", out)
 	}
 	for _, args := range [][]string{{"--workspace", "ssh://box/x"}, {"--workspace", ""}, {"--executor", "ssh host dax execute"}, {"--box"}, {"--config", "c.json"}} {
 		if _, err := all(args...); err == nil || !strings.Contains(err.Error(), "goes with no "+args[0]) {

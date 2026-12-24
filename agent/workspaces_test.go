@@ -408,15 +408,8 @@ func TestAPermissionNamesTheWorkspace(t *testing.T) {
 	}
 }
 
-// namedCell is a place's cell, named as the peer whose place it is.
-func namedCell(name string) *extension.PlaceCell {
-	c := &extension.PlaceCell{}
-	c.SetName(name)
-	return c
-}
-
-// A created peer is told of the tools it is offered, a peer in a place of
-// its own by that place's name, and an A2A caller of none it may not call.
+// A created peer is told of the tools it is offered, and an A2A caller of none it may
+// not call.
 func TestEachAgentsWorkspacesAreItsTools(t *testing.T) {
 	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	lint := MCPServer{Name: "lint", Command: os.Args[0]}
@@ -428,26 +421,18 @@ func TestEachAgentsWorkspacesAreItsTools(t *testing.T) {
 	}
 	defer s.Close()
 	base := s.systemPrompt()
-	cell, other := namedCell("worker"), namedCell("laptop")
 	const apart = "Workspaces do not share files: send content, not paths."
 	for _, c := range []struct {
 		name  string
 		tools []string
-		cell  *extension.PlaceCell
 		want  string
 	}{
 		{name: "a peer's default tools", tools: []string{"read", "bash", "memory_search"},
 			want: "Workspaces:\n- dax-app-1a2b3c4d (yours; container, isolated, /work, no network): read, bash\n- laptop (not isolated, network): memory_search\n\nEach tool acts in the workspace that lists it.\n" + apart},
 		{name: "a peer with one workspace", tools: []string{"read", "bash"}},
-		{name: "a clone", tools: []string{"read", "bash", "mcp__lint__go", "memory_search"}, cell: cell,
-			want: "Workspaces:\n- worker (yours; container, isolated, /work, no network): read, bash\n- dax-app-1a2b3c4d (container, isolated, /work, no network): mcp__lint__*\n- laptop (not isolated, network): memory_search\n\nEach tool acts in the workspace that lists it.\n" + apart},
-		{name: "a clone's own peer", tools: []string{"read", "bash", "memory_search"}, cell: cell,
-			want: "Workspaces:\n- worker (yours; container, isolated, /work, no network): read, bash\n- laptop (not isolated, network): memory_search\n\nEach tool acts in the workspace that lists it.\n" + apart},
-		{name: "a clone called as this machine is", tools: []string{"read", "bash", "memory_search"}, cell: other,
-			want: "Workspaces:\n- laptop-2 (yours; container, isolated, /work, no network): read, bash\n- laptop (not isolated, network): memory_search\n\nEach tool acts in the workspace that lists it.\n" + apart},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := s.withWorkspaces(base, c.tools, c.cell)
+			got := s.withWorkspaces(base, c.tools)
 			if sec := sectionOf(got); sec != c.want {
 				t.Errorf("section\n%q\nwant\n%q", sec, c.want)
 			}
@@ -455,15 +440,10 @@ func TestEachAgentsWorkspacesAreItsTools(t *testing.T) {
 				t.Errorf("two sections:\n%s", got)
 			}
 			// A prompt of the peer's own, with no section, is given one.
-			if own := sectionOf(s.withWorkspaces("Be brief.", c.tools, c.cell)); own != c.want {
+			if own := sectionOf(s.withWorkspaces("Be brief.", c.tools)); own != c.want {
 				t.Errorf("own instructions\n%q\nwant\n%q", own, c.want)
 			}
 		})
-	}
-	// A clone's name is its peer's again when the peer is made again.
-	again := sectionOf(s.withWorkspaces(base, []string{"read", "memory_search"}, namedCell("worker")))
-	if !strings.Contains(again, "- worker (") {
-		t.Errorf("the peer made again reads\n%s", again)
 	}
 	// A caller's request whose prompt has no section of the session's keeps
 	// its own.

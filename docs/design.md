@@ -160,7 +160,7 @@ Where dax does not keep to this yet, and what each needs:
 | Wire types, the provider client | `openresponses` and its `providers/anthropic`, `providers/gemini` | `internal/provider` picks one from the config; `vertex` routes each request by model family to the anthropic or the gemini adapter over Vertex AI clients |
 | The agent loop, events, steering, follow-ups, retry | `agentturn` | `agent` configures and drives it |
 | Assembling a loop from parts | `agentkit` | `agent.open` is one `agentkit.New` call over the session's options and every extension's |
-| What the model can do | dax's extensions; a program's | `extension` is the type; `ext/coding` (dax-coding), `ext/skills` (dax-skills), `ext/memory` (dax-memory), `ext/a2a` (dax-a2a), `ext/language` (dax-language, off unless `language_servers`, or a box's config names them), `ext/boxcheck` (dax-check), `ext/boxservice` (dax-service): claims in every executor session (box, executor command or URL, ssh), whose tools and instructions the session has only when the workspace serves the set at the version dax runs (`Extension.InstructWhenBound`, read when the tools are bound, not guessed from the mode); `ext/boxpeer` (dax-peer): `bring` and `derived`, in a session with peers' places |
+| What the model can do | dax's extensions; a program's | `extension` is the type; `ext/coding` (dax-coding), `ext/skills` (dax-skills), `ext/memory` (dax-memory), `ext/a2a` (dax-a2a), `ext/language` (dax-language, off unless `language_servers`, or a box's config names them), `ext/boxcheck` (dax-check), `ext/boxservice` (dax-service): claims in every executor session (box, executor command or URL, ssh), whose tools and instructions the session has only when the workspace serves the set at the version dax runs (`Extension.InstructWhenBound`, read when the tools are bound, not guessed from the mode); `ext/workspaces` (dax-workspaces): `workspace_create`, `workspaces` and `workspace_close`, in a `--box` session, or with the user's `workspaces` |
 | A peer, remote or created | `agentturn/tools/a2a` over a2a-go's client; `agentturn/front/a2a` for a created peer, joined in memory | dax-a2a: `peer_create`, `peer_send`, `peers`; the user's `peers`, the card fetched at start, the client's token guard and `ObserveEndpoint`, the relation, the remote's question put to the session's; a created peer's configuration from `ext/agents` (`agents.Options.PeerConfig`), its conversations recorded as subsessions |
 | The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the mount, the A2A token, the card, a session per conversation, the conversations kept on disk under a lock; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
 | Tool contract, MCP client, the facts claim | `agenttool` | `tool`: dax-coding's read, write, edit, glob, grep, ls, bash, each making the facts claim (`agenttool.Factual`), and `Files`, the tools' view of a workspace; `facts/factspolicy`: the policy's subjects and the rewrite hook from those claims |
@@ -307,35 +307,17 @@ the peer inherits it or names one relative to it. The AGENTS.md of a directory
 below the session's is delivered to a peer as to the main agent (`nestedmd.go`),
 after a tool touches a path in it; the peer's first request does not hold it.
 
-A `peer_create` with `place: clone` gives its peer a place of its own, in a box
-session whose server keeps peers' places (machine 2 of agentworkspace's
-`docs/proposals/behaviours.md`). dax-a2a asks `extension.Env.Places()`, which
-`agent/peerplaces.go` makes over `Options.PeerPlaces` (the root's `place_peers.go`: the
-harness opens one more session of the box server and has its place derived from the
-parent's (`internal/boxplace`, the set `workspace-mcp/places`, which the harness asks for
-in `Options.Sets` and hides: derive, reopen, bring, drop, derived and sweep are never a
-model's). A place's id is its handle, a name and not a secret. The peer's run carries a
-`PlaceCell` on its context; `agent/route.go`, below the executor binding, sends a call,
-its claim and its replay made under a cell to the executor of that place, so the tools,
-the extensions and the policy are the same and only the place differs. dax-peer
-(`ext/boxpeer`) adds `bring` and `derived` over `Places.Bring` and `Places.Derived`, and
-only in a session with places. `bring` hands an idle peer's place over first (the peer's
-own session returns) and puts a note saying so before the result, or refuses when the
-peer is mid-run; it brings only a held place derived from the session's (`Places.State`,
-which reads `gone` for any other), and refuses a peer in a place of its own, as `derived`
-does. A peer's place is dropped by its own session (abandon) while dax holds it open, and
-by the session's otherwise; a return or drop that fails leaves that session open, its tools
-detached by the server, and after a failed return the peer takes no message until a `bring`
-hands it over. The server refuses to drop a place a session holds. The peer's
-`Definition` on the record holds `place`; the handle is put there only when
-`Places.Keep` says so, and a resumed session opens the place again (`Places.Reopen`),
-keeping the handle where it cannot and the place is not held, open elsewhere or gone. A
-peer given a fresh place keeps the handles of the earlier ones that are not gone
-(`earlier_places`): one that may hold work is never dropped for that, only by
-`peer_close`, under the same `drop_work` rule as the present one. No place, present or
-earlier, is dropped while another session has it open. The session's end returns its own
-place whatever the peers' hold, and says in one line how many peers' places are left; the maker's
-sweep lands what nobody brings.
+A made workspace (`workspace_create`, `ext/workspaces`) is a place the box
+server makes or derives, on a connection of its own (`boxworkspaces.go`),
+joined to the session as an MCP server (`extension.Env.Workspaces`,
+`agent/made.go`). It is never reconnected: the connection holds the place.
+The session grants `mcp__<name>__*`, bound to the place's id and never
+kept, and agentkit's tool filter keeps the box's lifecycle tools from every
+model. The extension keeps the table; a name is used once. A close marks
+the workspace closing, so that no peer starts in it, then returns the
+place, and brings a copy's work into its source or lands it. A peer made
+with `workspace` is built from what the join found (`agents.PeerConfig`),
+and no resumed session builds it again.
 
 A `peer_create` may name its peer's tools (`ext/agents/grant.go`):
 any of the creating conversation's, resolved by name through `Env.Tool`,
@@ -900,17 +882,15 @@ how a tool runs.
   prefix holds. With one workspace the prompt is byte for byte what it
   is without any of this.
 - A sub-agent's prompt gets the section of its own tools
-  (`Env.WithWorkspaces`). A clone peer's working line is its own place,
-  by the peer's name (`PlaceCell.SetName`): its file, check, service and
-  language tools are routed there, while an MCP server of the session's
-  stays where it is and is listed there. An A2A caller's lists no tool
-  kept to the person.
+  (`Env.WithWorkspaces`). An A2A caller's lists no tool kept to the
+  person. A made workspace's tools are in no section, and no question says
+  where they act: their names do.
 - A permission question says first, in dax's words, the workspace the
   call acts in as the agent asking sees it. A sub-agent's is worked out
   where its place is known, as the policy defers the call; a call of an
   agent elsewhere acts in none of these.
 - That two workspaces share no files is said only where it is known: a
-  box in `clone` mode, a clone peer's place, ssh, and no unit listed.
+  box in `clone` mode, ssh, and no unit listed.
 
 A limit: the message that tells of a server added by `/mcp add` is part
 of the conversation, so compaction may drop it, and the section, fixed
@@ -1443,10 +1423,10 @@ An extension reads it with `Env.SharedTasks(ctx, holds)`. dax-tasks shows
 an agent's own tasks, then those of the list it does not have, so an agent
 that holds the tool that started a command lists, reads (from an offset of
 its own) and stops it, whoever started it; one without the tool sees none.
-Two boundaries, both closed when unsure: an A2A caller's items are that
-caller's alone and the person's never a caller's (dax-tasks scopes its own
+One boundary, closed when unsure: an A2A caller's items are that caller's
+alone and the person's never a caller's (dax-tasks scopes its own
 registry, which the callers' agents share with the session's, the same
-way), and an agent in a place of its own sees that place's items alone.
+way).
 The end of a peer stops nothing on the list. The one command it does stop
 is one whose call was cancelled before it answered, a `background` command
 in its first second: no agent was told of its task, so the server cancels
