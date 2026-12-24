@@ -24,19 +24,37 @@ var madeName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,19}$`)
 // madeNote refuses an A2A caller's call, behind the tool's name.
 const madeNote = "is a tool of a workspace made in the person's session: an A2A caller cannot use it. " + policy.NoWorkAround
 
-// madeWorkspaces are the kit's label of each, by name.
+// madeWorkspaces are the session's, by name.
 type madeWorkspaces struct {
 	mu     sync.Mutex
-	byName map[string]string
+	byName map[string]*madeWorkspace
+}
+
+// madeWorkspace is one: the kit's label of its server, what it was made as, once it
+// was, and the agents made to work in it.
+type madeWorkspace struct {
+	label   string
+	as      extension.Joined
+	agents  []occupant
+	closing bool
+}
+
+type occupant struct {
+	name    string
+	working func() bool
 }
 
 func (t *madeWorkspaces) put(name, label string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.byName == nil {
-		t.byName = map[string]string{}
+		t.byName = map[string]*madeWorkspace{}
 	}
-	t.byName[name] = label
+	if w := t.byName[name]; w != nil {
+		w.label = label
+		return
+	}
+	t.byName[name] = &madeWorkspace{label: label}
 }
 
 func (t *madeWorkspaces) remove(name string) {
@@ -48,16 +66,18 @@ func (t *madeWorkspaces) remove(name string) {
 func (t *madeWorkspaces) get(name string) (label string, ok bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	label, ok = t.byName[name]
-	return label, ok
+	if w := t.byName[name]; w != nil {
+		return w.label, true
+	}
+	return "", false
 }
 
 // labelled is the name of the workspace the kit holds under label.
 func (t *madeWorkspaces) labelled(label string) (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for name, held := range t.byName {
-		if label != "" && held == label {
+	for name, w := range t.byName {
+		if label != "" && w.label == label {
 			return name, true
 		}
 	}
@@ -118,19 +138,22 @@ func (m sessionWorkspaces) Join(ctx context.Context, w extension.NewWorkspace) e
 			if !ok {
 				return nil, fmt.Errorf("workspace %s: its connection is gone", w.Name)
 			}
-			id, err := w.Make(ctx, r)
+			made, err := w.Make(ctx, r)
 			switch {
 			case err != nil:
-			case id == "":
+			case made.ID == "":
 				err = fmt.Errorf("workspace %s: its place has no id", w.Name)
 			case ctx.Err() != nil:
 				err = ctx.Err()
 			case s.shut.Load():
 				err = errors.New("the session has closed")
 			}
+			if err == nil {
+				s.made.note(w.Name, made)
+			}
 			// A maker's place id is never used twice, so no later workspace has this
 			// identity.
-			return &grantServer{Origin: originWorkspace, Name: w.Name, Place: id}, err
+			return &grantServer{Origin: originWorkspace, Name: w.Name, Place: made.ID}, err
 		})
 	if err != nil || s.Kit.Engine() == nil {
 		return err
@@ -149,4 +172,62 @@ func (m sessionWorkspaces) Leave(name string) error {
 		return fmt.Errorf("no workspace %q", name)
 	}
 	return m.s.removeMCP(name, label)
+}
+
+// note keeps what the workspace name was made as.
+func (t *madeWorkspaces) note(name string, as extension.Joined) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if w := t.byName[name]; w != nil {
+		w.as = as
+	}
+}
+
+// Find implements extension.Workspaces.
+func (m sessionWorkspaces) Find(name string) (extension.Joined, bool) {
+	t := &m.s.made
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if w := t.byName[name]; w != nil && w.as.ID != "" && !w.closing {
+		return w.as, true
+	}
+	return extension.Joined{}, false
+}
+
+// Occupy implements extension.Workspaces.
+func (m sessionWorkspaces) Occupy(name, agent string, working func() bool) {
+	t := &m.s.made
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if w := t.byName[name]; w != nil {
+		w.agents = append(w.agents, occupant{agent, working})
+	}
+}
+
+// Closing implements extension.Workspaces.
+func (m sessionWorkspaces) Closing(name string) ([]string, func()) {
+	t := &m.s.made
+	t.mu.Lock()
+	var agents []occupant
+	w := t.byName[name]
+	if w != nil {
+		w.closing = true
+		agents = slices.Clone(w.agents)
+	}
+	t.mu.Unlock()
+	reopen := func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if w != nil {
+			w.closing = false
+		}
+	}
+	var out []string
+	for _, a := range agents {
+		// Agents may go by one name, the peers of peers among them.
+		if a.working() && !slices.Contains(out, a.name) {
+			out = append(out, a.name)
+		}
+	}
+	return out, reopen
 }

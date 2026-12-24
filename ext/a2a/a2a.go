@@ -57,7 +57,6 @@ import (
 	"github.com/a2aproject/a2a-go/a2aclient/agentcard"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
-	"github.com/ChristopherDavenport/dax/ext/boxpeer"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/foreign"
 	"github.com/ChristopherDavenport/dax/policy"
@@ -119,10 +118,6 @@ type Options struct {
 	// peer_send and peers stay, for the configured peers. A session with
 	// no sub-agent default runs no created peer either.
 	NoCreate bool
-
-	// Clones is the registry dax-peer reads, which the peers with a place of
-	// their own are put in. nil registers none, and bring hands nothing over.
-	Clones *boxpeer.Registry
 
 	// transport carries the clients' requests; nil is
 	// http.DefaultTransport. Only this package's tests set it, to trust
@@ -211,7 +206,7 @@ const (
 		"- background: true on " + SendTool + " returns at once and delivers the answer later, as the call's late result, which wakes you; use it for work that is not on the path of your next step. " +
 		"When all that is left is its answer, end your turn: that is how you wait. " + taskguide.ListTool + " lists what runs and " + taskguide.CancelTool + " stops one. " +
 		"A background peer asks the user as a foreground one does; if nobody answers, a call the policy asks about stops it.\n" +
-		"- " + CloseTool + " ends a peer you are done with and frees its name, and a clone peer's place; it refuses a peer still working or whose place holds work you have not brought.\n" +
+		"- " + CloseTool + " ends a peer you are done with and frees its name; it refuses a peer still working.\n" +
 		"- Work directly when you know the file or symbol, when the change is small, or when you need to see the code to decide.\n" +
 		"- Do not repeat a search you delegated. Before you build on a peer's report, read the lines it depends on.\n" +
 		"- In your reply, pass on what a peer found, since the user sees only the start of its report; do not repeat file contents or command output.\n" +
@@ -433,7 +428,6 @@ func New(o Options) extension.Extension {
 		// A rule naming a tool that is gone says so.
 		staleRules(env, names)
 		h := newHub(env, o.Subagent)
-		h.clones = o.Clones
 		h.noCreate, h.creates = o.NoCreate, o.creates()
 		for i, r := range o.Remotes {
 			if errs[i] != nil {

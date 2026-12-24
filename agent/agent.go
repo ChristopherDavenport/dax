@@ -250,10 +250,6 @@ type Options struct {
 	// are read through it. It is the caller's to close, after the
 	// session.
 	Executor *Executor
-	// PeerPlaces, when set, gives the session's created peers places of their
-	// own (peer_create's place clone): the program that serves the session's place
-	// derives them. Nil is a session whose peers share its place.
-	PeerPlaces PeerPlaces
 	// Store records the session: a store the caller opened, which it
 	// closes after the session; a remote one (agentsession RFC 0003)
 	// fits here as a local one does. Nil opens the content-addressed
@@ -1198,7 +1194,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	for _, t := range a.allTools() {
 		s.shared.tools[t.Name()] = true
 	}
-	a.route.lost = s.executorLost
+	a.told.lost = s.executorLost
 	s.grantRules = a.grantRules
 	s.personOnly = a.personOnly
 
@@ -3324,7 +3320,7 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 			}
 			// Where the call acts, as this sub-agent sees it, goes before
 			// the reason; only here is the sub-agent's place on ctx.
-			asks := childAsks(name, inWorkspace(s.actsIn(extension.PlaceCellFrom(ctx), info.Call.Name), why))
+			asks := childAsks(name, inWorkspace(s.actsIn(info.Call.Name), why))
 			if s.spaces != nil {
 				s.spaces.remember(info.Call.CallID, asks)
 			}

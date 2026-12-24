@@ -5,6 +5,7 @@ package a2a
 // each one's conversations.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -104,7 +105,7 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	sort.Strings(lost)
 	var working, idle []listed
 	for _, l := range created {
-		if l.p != nil && l.p.working() {
+		if l.p != nil && l.p.atWork() {
 			working = append(working, l)
 		} else {
 			idle = append(idle, l)
@@ -166,14 +167,6 @@ func (l listed) name() string {
 	return l.d.Name
 }
 
-// working says the peer has a message in flight or a task in the
-// background in one of its conversations.
-func (p *peer) working() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return len(p.since) > 0 || len(p.flights) > 0
-}
-
 // listing writes what peers says of a created peer the record defines
 // and this process has not built: it has no conversation in memory, and
 // with off, why the session runs none, it will not be built.
@@ -189,11 +182,11 @@ func (d Definition) listing(b *strings.Builder, off string) {
 		model = d.Model
 	}
 	state := "not built in this process; a message to it builds it"
-	if off != "" {
+	switch why := d.gone(); {
+	case off != "":
 		state = "not run, and a message to it is refused: " + off
-	}
-	if len(d.EarlierPlaces) > 0 {
-		state += "; earlier places " + strings.Join(d.EarlierPlaces, ", ")
+	case why != "":
+		state = "not run, and a message to it is refused: " + why + "; " + CloseTool + " frees its name"
 	}
 	fmt.Fprintf(b, "  model %s; tools %s\n  %s\n", model, tools, state)
 }
@@ -221,8 +214,8 @@ func (p *peer) listing(b *strings.Builder) {
 	}
 	if p.detail != "" {
 		detail := p.detail
-		if p.clone != nil {
-			detail += p.clone.earlierText()
+		if p.def.Workspace != "" {
+			detail += "; " + cmp.Or(p.workspaceGone(), "in the workspace "+p.def.Workspace)
 		}
 		b.WriteString("  " + detail + "\n")
 	}

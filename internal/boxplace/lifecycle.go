@@ -273,26 +273,14 @@ func shortLine(s string) string {
 // Derive makes this session's place a new one from a snapshot of the place
 // from, which another session holds.
 func (l *Lifecycle) Derive(ctx context.Context, from string) (agentworkspace.Made, error) {
-	return l.arrive(ctx, "derive", struct {
-		From string `json:"from"`
-	}{from})
-}
-
-// Reopen makes this session's place the place id, which nobody holds.
-func (l *Lifecycle) Reopen(ctx context.Context, id string) (agentworkspace.Made, error) {
-	return l.arrive(ctx, "reopen", struct {
-		Place string `json:"place"`
-	}{id})
-}
-
-// arrive is Derive or Reopen, which answer as make does.
-func (l *Lifecycle) arrive(ctx context.Context, tool string, args any) (agentworkspace.Made, error) {
 	var ans arrived
-	err := l.call(ctx, tool, args, &ans, nil)
+	err := l.call(ctx, "derive", struct {
+		From string `json:"from"`
+	}{from}, &ans, nil)
 	return ans.made(), err
 }
 
-// arrived is the answer of make, derive and reopen.
+// arrived is the answer of make and derive.
 type arrived struct {
 	Made  agentworkspace.Made   `json:"made"`
 	Place *agentworkspace.Place `json:"place"`
@@ -326,17 +314,6 @@ func (l *Lifecycle) Bring(ctx context.Context, from, as string) (agentworkspace.
 		As   string `json:"as"`
 	}{from, as}, &out, nil)
 	return out, err
-}
-
-// Derived lists the places derived from the place of, as the maker has them.
-func (l *Lifecycle) Derived(ctx context.Context, of string) ([]agentworkspace.DerivedChild, error) {
-	var out struct {
-		Derived []agentworkspace.DerivedChild `json:"derived"`
-	}
-	err := l.call(ctx, "derived", struct {
-		Of string `json:"of"`
-	}{of}, &out, nil)
-	return out.Derived, err
 }
 
 // Drop ends the place id, which nobody holds, with its work.

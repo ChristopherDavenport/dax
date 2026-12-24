@@ -134,15 +134,6 @@ func unique(taken []string, n int, name string) string {
 	return out
 }
 
-// names are the names the workspaces have.
-func (w *workspaces) names() []string {
-	out := make([]string, len(w.all))
-	for i, m := range w.all {
-		out[i] = m.name
-	}
-	return out
-}
-
 // newWorkspaces names the workspaces of a session under o whose tools act
 // in ws, with the servers workspaces beside it, the box's units and the
 // place statement p.
@@ -391,26 +382,6 @@ func (w *workspaces) main(servers []MCPServerInfo) workspacesView {
 	}}
 }
 
-// own is the view of a peer whose tools run in a place of its own, called
-// name: the tools of the working workspace's sets run there, while an MCP
-// server placed in the session's workspace is still the session's.
-func (w *workspaces) own(name string, servers []MCPServerInfo) workspacesView {
-	main := w.main(servers)
-	all := append([]machine{{name: name, props: w.all[0].props}}, w.all...)
-	// The place is a copy, apart from both; the session's and this
-	// machine's are each listed only where a tool acts.
-	apart := func(groups [][]string) bool {
-		return len(w.beside) == 0 && !anyShares(all, groups) && (w.apart || len(groups[1]) == 0 || len(groups[w.here+1]) == 0)
-	}
-	return workspacesView{all: all, apart: apart, at: func(tool string) int {
-		i := main.at(tool)
-		if _, server := serverOfTool(tool); i < 0 || i == 0 && !server {
-			return i
-		}
-		return i + 1
-	}}
-}
-
 // used is how many of v's workspaces the tools act in.
 func (v workspacesView) used(tools []string) (groups [][]string, n int) {
 	groups = make([][]string, len(v.all))
@@ -580,34 +551,18 @@ func (s *Session) serverList() []MCPServerInfo {
 	return slices.Clone(s.servers)
 }
 
-// placeName is the name of the workspace a named cell's place is.
-func (w *workspaces) placeName(cell *extension.PlaceCell) string {
-	return unique(w.names(), len(w.all)+1, discovered(cell.Name()))
-}
-
-// actsIn is the name of the workspace a call of tool acts in, as the agent
-// whose place cell is given sees it (nil for one that works where the
-// session does): "" when the session has one workspace, or the tool acts in
-// none. With two or more every call is named, the working one's too, so
-// that no name says nothing.
-func (s *Session) actsIn(cell *extension.PlaceCell, tool string) string {
+// actsIn is the name of the workspace a call of tool acts in: "" when the session
+// has one workspace, or the tool acts in none. With two or more every call is
+// named, the working one's too, so that no name says nothing.
+func (s *Session) actsIn(tool string) string {
 	w := s.spaces
 	if w == nil {
 		return ""
 	}
 	servers := s.serverList()
 	v := w.main(servers)
-	switch {
-	case cell != nil && cell.Name() == "":
-		// A place dax cannot name, and the session's would be the wrong one.
+	if _, n := v.used(w.tools(servers)); n < 2 {
 		return ""
-	case cell != nil:
-		// A place of its own is a workspace beside the session's.
-		v = w.own(w.placeName(cell), servers)
-	default:
-		if _, n := v.used(w.tools(servers)); n < 2 {
-			return ""
-		}
 	}
 	if i := v.at(tool); i >= 0 {
 		return v.all[i].name
@@ -749,22 +704,12 @@ func (w *workspaces) swapSection(prompt, section string) string {
 }
 
 // withWorkspaces is extension.Env.WithWorkspaces.
-func (s *Session) withWorkspaces(prompt string, tools []string, cell *extension.PlaceCell) string {
+func (s *Session) withWorkspaces(prompt string, tools []string) string {
 	w := s.spaces
 	if w == nil {
 		return prompt
 	}
-	servers := s.serverList()
-	v := w.main(servers)
-	if cell != nil {
-		if cell.Name() == "" {
-			// The place is not one dax can name, and the session's section
-			// would name the wrong one.
-			return w.swapSection(prompt, "")
-		}
-		v = w.own(w.placeName(cell), servers)
-	}
-	return w.swapSection(prompt, v.render(tools))
+	return w.swapSection(prompt, w.main(s.serverList()).render(tools))
 }
 
 // callerPrompt is prompt as an A2A caller's requests carry it: the section

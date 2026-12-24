@@ -1,10 +1,8 @@
+// A box server over a fake place maker, for the tests of made workspaces. Each place is
+// a directory of its own and its offering an offer server over it, dialed in memory; a
+// derived place is a copy of its source's directory, git repository included, and
+// bringing its work is a fetch of its branch into another place under brought/<as>/.
 package dax
-
-// A box server over a fake place maker that keeps peers' places, for the tests of a
-// created peer in a place of its own. Each place is a directory of its own and its
-// offering an offer server over it, dialed in memory; a derived place is a copy of its
-// source's directory, git repository included, and bringing its work is a fetch of
-// its branch into another place under brought/<as>/.
 
 import (
 	"cmp"
@@ -32,13 +30,6 @@ type fakePeerPlace struct {
 	held            []workspace.BroughtRepo
 	inner           *offer.Server
 }
-
-// The ids of the fake maker's places: the session's, and the first two derived from it.
-const (
-	mainPlace = "0000000000a1"
-	p1        = "00000000b001"
-	p2        = "00000000b002"
-)
 
 // peerFakeMaker is a place maker with the session's place and the places derived from it.
 type peerFakeMaker struct {
@@ -69,8 +60,10 @@ type peerFakeMaker struct {
 	eco bool
 	// runs are the places a plan ran over, in order.
 	runs []string
-	// onBring runs as a bring begins.
-	onBring func()
+	// onBring runs as a bring begins, and returning as a return does, whose error
+	// fails it.
+	onBring   func()
+	returning func() error
 }
 
 func peerGit(t *testing.T, dir string, args ...string) string {
@@ -197,12 +190,6 @@ func (m *peerFakeMaker) Tree(_ context.Context, from string) ([]workspace.RepoTr
 	return []workspace.RepoTree{{Path: ".", Tree: "tree-" + from}}, nil
 }
 
-func (m *peerFakeMaker) ranOver() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]string(nil), m.runs...)
-}
-
 func (m *peerFakeMaker) Sweep(context.Context) ([]workspace.Swept, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -297,6 +284,11 @@ func (m *peerFakeMaker) Derived(_ context.Context, parent string) (out []workspa
 // Return of a derived place commits what it left uncommitted and holds its branch; of
 // another it lands the branch.
 func (m *peerFakeMaker) Return(_ context.Context, id string) (workspace.Returned, error) {
+	if m.returning != nil {
+		if err := m.returning(); err != nil {
+			return workspace.Returned{}, err
+		}
+	}
 	p := m.place(id)
 	if p == nil {
 		return workspace.Returned{}, workspace.ErrPlaceGone
@@ -362,23 +354,15 @@ func (m *peerFakeMaker) BringAs(_ context.Context, into, from, as string) (works
 // memory.
 func boxOver(t *testing.T, m *peerFakeMaker) *box.Server {
 	t.Helper()
-	return boxOverIn(t, m, "")
-}
-
-// boxOverIn is boxOver with a state directory, which lets a make choose a persistent
-// place.
-func boxOverIn(t *testing.T, m *peerFakeMaker, stateDir string) *box.Server {
-	t.Helper()
 	opts := box.Options{
-		StateDir: stateDir, MaxDerived: m.slots,
-		Name: "dax", Version: "test", Maker: m,
+		MaxDerived: m.slots,
+		Name:       "dax", Version: "test", Maker: m,
 		ExecArgv: func(_ context.Context, id string, _ []string) ([]string, error) {
 			return []string{"inner", id}, nil
 		},
 		Persistent: m.Persistent,
 		KeptRuns:   m.KeptRuns(),
 		Request:    workspace.MakeRequest{Location: m.root, Image: "fake"},
-		Allow:      box.Allow{Persistent: stateDir != ""},
 		Offer:      func(workspace.Made) []string { return []string{"workspace-offer", "workspace-mcp", "serve"} },
 		Sets:       []toolset.Builder{toolset.Standard()},
 		Dial: func(_ context.Context, argv []string) (sdk.Transport, error) {

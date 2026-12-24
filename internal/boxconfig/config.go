@@ -122,9 +122,9 @@ type HostConfig struct {
 	// profile's own replaces the host's when it gives one. A check in checks of the
 	// same name replaces a derived one.
 	EcosystemChecks EcosystemChecks `json:"ecosystem_checks,omitzero"`
-	// PeersMax is how many places of their own (place: clone) a session's
-	// created peers hold at once; 0 is DefaultPeersMax. A profile's own replaces
-	// the host's when it gives one.
+	// PeersMax is how many workspaces a session has open at once, and how many
+	// places its box server derives at once; 0 is DefaultPeersMax. A profile's own
+	// replaces the host's when it gives one.
 	PeersMax int `json:"peers_max,omitempty"`
 	// Services are the containers a box's place has beside it (a database, a queue),
 	// from a compose file on an internal network with no route out: see Services. A
@@ -335,8 +335,8 @@ type Resolved struct {
 	// host's: the ecosystems as written ("all" unexpanded), none for off.
 	LanguageServers    []string
 	LanguageServersMax int
-	// PeersMax is how many places of their own the session's peers hold at once:
-	// the profile's, else the host's, else DefaultPeersMax.
+	// PeersMax is how many workspaces the session has open at once: the profile's,
+	// else the host's, else DefaultPeersMax.
 	PeersMax int
 	// EcosystemChecks are the ecosystems whose checks are derived: "all" for every
 	// shipped one, none for off.

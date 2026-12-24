@@ -274,7 +274,6 @@ func TestLifecycleSweep(t *testing.T) {
 // answers.
 func TestLifecyclePlacesCalls(t *testing.T) {
 	made := map[string]any{"made": agentworkspace.Made{ID: "0123456789ab"}}
-	held := []agentworkspace.DerivedChild{{ID: "0123456789ab", State: agentworkspace.StateHeld}}
 	brought := agentworkspace.Brought{Repos: []agentworkspace.BroughtRepo{{Path: "."}}}
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -285,12 +284,8 @@ func TestLifecyclePlacesCalls(t *testing.T) {
 	}{
 		{"derive", `{"from":"ffffffffffff"}`, made,
 			func(l *Lifecycle) (any, error) { m, err := l.Derive(ctx, "ffffffffffff"); return m.ID, err }, "0123456789ab"},
-		{"reopen", `{"place":"0123456789ab"}`, made,
-			func(l *Lifecycle) (any, error) { m, err := l.Reopen(ctx, "0123456789ab"); return m.ID, err }, "0123456789ab"},
 		{"bring", `{"from":"0123456789ab","as":"x"}`, brought,
 			func(l *Lifecycle) (any, error) { return l.Bring(ctx, "0123456789ab", "x") }, brought},
-		{"derived", `{"of":"ffffffffffff"}`, map[string]any{"derived": held},
-			func(l *Lifecycle) (any, error) { return l.Derived(ctx, "ffffffffffff") }, held},
 		{"drop", `{"place":"0123456789ab"}`, map[string]any{},
 			func(l *Lifecycle) (any, error) { return nil, l.Drop(ctx, "0123456789ab") }, nil},
 	} {

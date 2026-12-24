@@ -8,10 +8,8 @@ package agent
 // list, read and stop it (extension.Env.SharedTasks, dax-tasks), and the
 // end of the agent that started it stops nothing.
 //
-// Two boundaries hold, and fail closed. An A2A caller's tasks are that
-// caller's alone, and the person's are never a caller's. An agent in a
-// place of its own (extension.PlaceCell) sees the tasks of its place alone,
-// and no other agent sees them.
+// One boundary holds, and fails closed: an A2A caller's tasks are that
+// caller's alone, and the person's are never a caller's.
 //
 // The list takes the tasks of the tools that run through the session's
 // executor, the extensions' sets' and those of a set none claims: a kit
@@ -63,9 +61,8 @@ type sharedTask struct {
 	task       agenttool.Task
 	// caller is the A2A caller's conversation (callerOf), "" the person's;
 	// agent the name of the agent that made the call, "" the
-	// conversation's own; and place the key of the place it runs in, "" the
-	// session's own.
-	caller, agent, place string
+	// conversation's own.
+	caller, agent string
 }
 
 // sharedList is the session's list.
@@ -80,25 +77,11 @@ type sharedList struct {
 	attached map[string]int
 }
 
-// placeOf is the key of the place the agent on ctx works in, "" for the
-// session's own; false when it works in a place of its own that is not
-// open, so which one cannot be told.
-func placeOf(ctx context.Context) (string, bool) {
-	cell := extension.PlaceCellFrom(ctx)
-	if cell == nil {
-		return "", true
-	}
-	key := cell.Key()
-	return key, key != ""
-}
-
 // add keeps t for the agent on ctx, when its tool's tasks are taken.
 func (l *sharedList) add(ctx context.Context, t sharedTask) {
-	place, ok := placeOf(ctx)
-	if !ok || !l.tools[t.tool] {
+	if !l.tools[t.tool] {
 		return
 	}
-	t.place = place
 	t.caller, _ = callerOf(ctx)
 	t.agent = extension.AgentNameFrom(ctx)
 	l.mu.Lock()
@@ -115,7 +98,7 @@ func (l *sharedList) add(ctx context.Context, t sharedTask) {
 	// A task taken up again, after a resume, is the same one.
 	id := t.task.ID()
 	if i := slices.IndexFunc(l.all, func(o sharedTask) bool {
-		return o.task.ID() == id && o.tool == t.tool && o.caller == t.caller && o.place == t.place
+		return o.task.ID() == id && o.tool == t.tool && o.caller == t.caller
 	}); i >= 0 {
 		l.all[i].task = t.task
 		return
@@ -154,8 +137,7 @@ func (l *sharedList) trim() {
 // visible is the tasks the agent on ctx may see, those of the tools holds
 // admits, oldest first.
 func (l *sharedList) visible(ctx context.Context, holds func(string) bool) []sharedTask {
-	place, ok := placeOf(ctx)
-	if !ok || holds == nil {
+	if holds == nil {
 		return nil
 	}
 	caller, _ := callerOf(ctx)
@@ -163,7 +145,7 @@ func (l *sharedList) visible(ctx context.Context, holds func(string) bool) []sha
 	l.trim()
 	var out []sharedTask
 	for _, t := range l.all {
-		if t.caller == caller && t.place == place {
+		if t.caller == caller {
 			out = append(out, t)
 		}
 	}

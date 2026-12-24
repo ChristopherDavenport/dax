@@ -38,6 +38,10 @@ const (
 	closeTool  = "workspace_close"
 )
 
+// work are a workspace's coding and check tools, which an agent made to work in it is
+// given; a peer is given any other by name.
+var work = []string{"read", "write", "edit", "glob", "grep", "ls", "bash", "background", "check", "check_status", "check_output"}
+
 // harness are the tools of a box server's lifecycle, places and maker sets.
 var harness = []string{"make", "return", "abandon", "status", "discards", "sweep", "derive", "reopen", "bring", "land", "drop", "derived"}
 
@@ -94,6 +98,9 @@ type table struct {
 	maker Maker
 	mu    sync.Mutex
 	rows  []*row
+	// used are the names a workspace was made under, which no later one of the session
+	// takes: what a peer holds of an ended one then names nothing.
+	used map[string]bool
 }
 
 // find is the row called name, under mu.
@@ -135,6 +142,8 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 		switch {
 		case t.find(name) != nil || name == working || name == machine:
 			return fmt.Errorf("the name %s is taken", name)
+		case t.used[name]:
+			return fmt.Errorf("the name %s was used by a workspace that has ended: choose another", name)
 		case len(t.rows) >= most:
 			return fmt.Errorf("%d workspaces are open, the most there may be: close one first", most)
 		case from == working && own != nil:
@@ -160,9 +169,10 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 	var made workspace.Made
 	var at Place
 	var tools []string
+	var statement string
 	err = t.env.Workspaces().Join(ctx, extension.NewWorkspace{
 		Name: name, Transport: link.Transport, Options: link.Options,
-		Make: func(ctx context.Context, c *mcpclient.Remote) (string, error) {
+		Make: func(ctx context.Context, c *mcpclient.Remote) (extension.Joined, error) {
 			at = link.Bind(ctx, c)
 			var err error
 			if r.into != nil {
@@ -171,18 +181,23 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 				made, err = at.Make(ctx)
 			}
 			if err != nil {
-				return "", plainly(err, r.into != nil)
+				return extension.Joined{}, plainly(err, r.into != nil)
 			}
 			// Its tools run unasked, which only a container's copy may.
 			if made.Descriptor.Kind != workspace.KindContainer {
-				return "", fmt.Errorf("the maker made a %q, not a container: it is not used", made.Descriptor.Kind)
+				return extension.Joined{}, fmt.Errorf("the maker made a %q, not a container: it is not used", made.Descriptor.Kind)
 			}
+			as := extension.Joined{ID: made.ID, Statement: place.Render(made.Place)}
+			statement = as.Statement
 			for _, tl := range c.Tools() {
 				if t.offered("", tl) {
 					tools = append(tools, tl.Name())
+					if slices.Contains(work, strings.TrimPrefix(tl.Name(), "mcp__"+name+"__")) {
+						as.Tools = append(as.Tools, tl.Name())
+					}
 				}
 			}
-			return made.ID, nil
+			return as, nil
 		},
 	})
 	if err != nil {
@@ -191,6 +206,7 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 	}
 	t.mu.Lock()
 	r.id, r.at = made.ID, at
+	t.used[name] = true
 	if n := made.Place.Network; n != nil {
 		r.network = strings.Replace("; network "+string(n.Mode), "network none", "no network", 1)
 	}
@@ -209,7 +225,7 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 	if kit := t.env.Kit(); kit != nil && kit.ToolSearch() != nil {
 		load = " (load with " + agentkit.ToolSearchTool + " any that are not offered)"
 	}
-	fmt.Fprintf(&b, "\n%s %s brings the work back.\nIts tools, from your next turn%s: %s\n\n%s", holds, closeTool, load, strings.Join(tools, ", "), place.Render(made.Place))
+	fmt.Fprintf(&b, "\n%s %s brings the work back.\nIts tools, from your next turn%s: %s\n\n%s", holds, closeTool, load, strings.Join(tools, ", "), statement)
 	return agenttool.Text(b.String()), nil
 }
 
@@ -265,6 +281,17 @@ func (t *table) close(ctx context.Context, name string, drop bool) (agenttool.Re
 	t.mu.Unlock()
 	if gone {
 		return agenttool.Result{}, none
+	}
+	// No agent starts in it from here, unless it is left open: not one returned, whose
+	// tools have ended.
+	who, reopen := t.env.Workspaces().Closing(name)
+	defer func() {
+		if !returned {
+			reopen()
+		}
+	}()
+	if len(who) > 0 {
+		return agenttool.Result{}, fmt.Errorf("%s is not closed: working in it: %s; wait for that work, or cancel its task", name, strings.Join(who, ", "))
 	}
 	var back workspace.Returned
 	var err error
@@ -358,7 +385,7 @@ func (t *table) bringBack(ctx context.Context, r *row) (string, error) {
 }
 
 type createArgs struct {
-	Name string `json:"name" desc:"The workspace's name, which its tools carry: lowercase letters, digits and hyphens, a letter first, at most 20"`
+	Name string `json:"name" desc:"The workspace's name, which its tools carry: lowercase letters, digits and hyphens, a letter first, at most 20; one used before in the session is refused"`
 	From string `json:"from,omitempty" desc:"A workspace that workspaces lists, to copy; left out, the directory dax was started in"`
 }
 
@@ -451,7 +478,7 @@ func New(m Maker) extension.Extension {
 			}}, nil
 		},
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
-			t := &table{env: env, maker: m}
+			t := &table{env: env, maker: m, used: map[string]bool{}}
 			env.OnClose(t.left)
 			return []agentkit.Option{agentkit.WithTools(t.tools()...), agentkit.WithToolFilter(t.offered)}, nil
 		},

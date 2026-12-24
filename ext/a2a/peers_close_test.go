@@ -54,7 +54,7 @@ func (s *toolSpy) CreateStream(_ context.Context, req openresponses.Request, sin
 }
 
 // The tool is offered with the two arguments and a description that says what closing
-// frees and what drop_work loses.
+// frees and what drop_work cancels.
 func TestPeerCloseIsAToolWithTwoArguments(t *testing.T) {
 	spy := &toolSpy{}
 	sess := newSession(t, spy, agentsession.NewMemoryStore())
@@ -75,7 +75,7 @@ func TestPeerCloseIsAToolWithTwoArguments(t *testing.T) {
 			t.Errorf("the schema %s lacks %s", schema, want)
 		}
 	}
-	for _, want := range []string{"name is free", "place", "drop_work: true", "loses that work", "the person is asked"} {
+	for _, want := range []string{"name is free", "drop_work: true", "cancelling what it does", "the person is asked"} {
 		if !strings.Contains(f.Description, want) {
 			t.Errorf("the description %q lacks %q", f.Description, want)
 		}

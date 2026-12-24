@@ -24,6 +24,28 @@ type Workspaces interface {
 	// Leave closes the connection of a workspace Join returned, which is what holds its
 	// place: work to keep is brought back first.
 	Leave(name string) error
+	// Find is what w.Make returned of the joined workspace that goes by name, none while
+	// it is closing.
+	Find(name string) (Joined, bool)
+	// Occupy notes an agent made to work in name, by what it is called; working, which
+	// takes no lock of the caller's, says whether it works now.
+	Occupy(name, agent string, working func() bool)
+	// Closing marks name as closing and then names the agents Occupy noted in it that
+	// work now: an agent that takes its turn and then asks Find is named here or is
+	// refused there. reopen takes the mark off, for a workspace that stays open.
+	Closing(name string) (working []string, reopen func())
+}
+
+// Joined is a workspace as it was made.
+type Joined struct {
+	// ID is the maker's id of its place, which a grant is bound to. A maker never
+	// gives one id twice.
+	ID string
+	// Tools are the names, as the session has them, of the tools an agent made to
+	// work in it is given.
+	Tools []string
+	// Statement is what such an agent's prompt says of the place.
+	Statement string
 }
 
 // NewWorkspace is a workspace to join to the session.
@@ -37,7 +59,6 @@ type NewWorkspace struct {
 	// mcpclient.WithClientOptions here keeps MCP Tasks. No mcpclient.WithReconnect: a
 	// new session of the server holds no place.
 	Options []mcpclient.Option
-	// Make makes the place over the connection and returns the maker's id of it, which
-	// a grant is bound to. A maker never gives one id twice.
-	Make func(ctx context.Context, r *mcpclient.Remote) (placeID string, err error)
+	// Make makes the place over the connection.
+	Make func(ctx context.Context, r *mcpclient.Remote) (Joined, error)
 }

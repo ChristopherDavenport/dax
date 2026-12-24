@@ -30,8 +30,5 @@ func unavailableSets(serves func(set string) bool, languageAsked bool, resolved 
 	if resolved.Services != nil && !serves(wsbox.ServiceSetID) {
 		out = append(out, agent.Unavailable{Name: "services", Reason: "the box host config names services, but the box does not serve the service set"})
 	}
-	if !serves(wsbox.PlacesSetID) {
-		out = append(out, agent.Unavailable{Name: "peers' own places", Reason: "the box does not serve them, so a peer made with place clone is refused and created peers share this place"})
-	}
 	return out
 }

@@ -1,11 +1,10 @@
 package a2a
 
-// peer_close: ends a peer the main agent created, so its name is free again and, for a
-// peer in a place of its own, the place's slot too. Its conversations end and stay on the
-// record; the peer is not brought back by a resume. What is claimed to the policy are
-// two subjects, peer:close:<name> and, with drop_work, peer:drop:<name>: the first is
-// allowed unasked wherever a message to a created peer is, the second is asked of the
-// person, since dropping a place loses the work in it.
+// peer_close: ends a peer the main agent created, so its name is free again. Its
+// conversations end and stay on the record; the peer is not brought back by a resume.
+// What is claimed to the policy are two subjects, peer:close:<name> and, with
+// drop_work, peer:drop:<name>: the first is allowed unasked wherever a message to a
+// created peer is, the second is asked of the person, since it cancels the peer's work.
 
 import (
 	"bytes"
@@ -32,23 +31,20 @@ const (
 	closeSubject = "peer:close:"
 	dropSubject  = "peer:drop:"
 	// CloseSpec is the specifier of the rule that allows closing a peer, which loses
-	// nothing: no rule allows dropping work.
+	// nothing: no rule allows cancelling its work.
 	CloseSpec = closeSubject + "*"
 )
 
 type closeArgs struct {
 	Name     string `json:"name" desc:"The created peer's name, as peers lists it"`
-	DropWork bool   `json:"drop_work,omitempty" desc:"Close the peer even while it is working, which cancels its work, and drop the work in its own places that was not brought, which is lost for good. The person is asked first. Leave out to close an idle peer whose work is brought or that has none"`
+	DropWork bool   `json:"drop_work,omitempty" desc:"Close the peer even while it is working, which cancels its work. The person is asked first. Leave out to close an idle peer"`
 }
 
 // closeDescription is the tool's own description.
 const closeDescription = "End a peer you created with " + CreateTool + ": its conversations end, and its name is free for " + CreateTool + " again. " +
-	"A peer in a place of its own (place clone) gives up its places too, which frees their slots. " +
-	"A peer that is still working is not closed: wait for it or cancel its task. " +
+	"A peer that is still working is not closed: wait for it or cancel its task, or drop_work: true closes it, cancelling what it does, and the person is asked first. " +
 	"A command it left running in your workspace is not stopped by the close: it goes on until it is stopped or the session ends, " +
 	"and nobody is told of its end; read it in `tasks`. " +
-	"A peer whose places hold work you have not brought (`bring <handle>` brings it) is not closed either; " +
-	"drop_work: true closes it anyway, cancels what it is doing and loses that work for good, and the person is asked first. " +
 	"A peer the user configured cannot be closed."
 
 // closeRules is the rule the extension ships for peer_close: closing loses nothing.
@@ -146,6 +142,9 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 		c.mu.Unlock()
 		return agenttool.Result{}, err
 	}
+	if _, unbuilt := c.defs[a.Name]; c.peers[a.Name] == nil && (unbuilt || c.failed[a.Name]) {
+		return c.closeUnbuilt(ctx, a.Name)
+	}
 	p, why := c.ensure(ctx, kit, a.Name)
 	switch {
 	case p == nil && why != "":
@@ -181,107 +180,15 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 			return refuse(fmt.Errorf("the peer %s's work did not stop in time; call %s again", a.Name, CloseTool))
 		}
 	}
-	// What the peer's own places hold decides whether closing loses work; they are read
-	// once the peer's runs have ended, all before any drop.
-	var handle, state string
-	var open bool
-	var earlier []placeState
-	if p.clone != nil {
-		if handle, state, open, err = c.cloneStateOf(ctx, p); err != nil {
-			return refuse(err)
-		}
-		if earlier, err = c.earlierStates(ctx, p); err != nil {
-			return refuse(err)
-		}
-	}
-	// A working place this session does not have open is open in another, whose it is:
-	// it is neither lost by this close nor dropped by it.
-	elsewhere := state == extension.PlaceStateWorking && !open
-	loses := unbrought(state) && !elsewhere
-	// A place left resting is brought once a message to the peer has opened it again.
-	reopens := state == extension.PlaceStateResting && p.clone.reopens(handle)
-	var drop, left []placeState
-	var lose []string // what a refusal names
-	for _, e := range earlier {
-		switch {
-		case e.state == extension.PlaceStateGone:
-			p.clone.forgetEarlier(e.handle)
-		case e.state == extension.PlaceStateWorking:
-			// Open in another session, whose it is now.
-			left = append(left, e)
-		default:
-			drop = append(drop, e)
-			if unbrought(e.state) {
-				lose = append(lose, e.brings(e.state == extension.PlaceStateHeld))
-			}
-		}
-	}
-	if !a.DropWork && len(lose) > 0 {
-		switch now := (placeState{handle, state}); {
-		case reopens:
-			lose = append(lose, fmt.Sprintf("%s is %s (send the peer a message to open it again, then `bring %s` brings it)", handle, state, handle))
-		case loses:
-			lose = append(lose, now.brings(state == extension.PlaceStateHeld || open))
-		}
-		return refuse(fmt.Errorf("the peer %s has work that is not brought: %s; drop_work: true closes it and loses that work", a.Name, strings.Join(lose, ", ")))
-	}
-	if loses && !a.DropWork {
-		switch {
-		case open || state == extension.PlaceStateHeld:
-			return refuse(fmt.Errorf("the peer %s's place %s is %s, and its work is not brought: `bring %s` first, or pass drop_work: true, which loses the work", a.Name, handle, state, handle))
-		case reopens:
-			return refuse(fmt.Errorf("the peer %s's place %s is %s, and its work is not brought: send the peer a message to open it again and then `bring %s`, or pass drop_work: true, which loses the work", a.Name, handle, state, handle))
-		}
-		return refuse(fmt.Errorf("the peer %s's place %s is %s, and its work is not brought and cannot be: pass drop_work: true to close it, which loses the work", a.Name, handle, state))
-	}
-	// The earlier places go first, each forgotten as it goes, so that a close refused
-	// half way can be made again.
-	var dropped []string
-	refuseDrop := func(at string, err error) (agenttool.Result, error) {
-		already := ""
-		if len(dropped) > 0 {
-			already = "; already dropped: " + strings.Join(dropped, ", ")
-		}
-		return refuse(fmt.Errorf("dropping the place %s of the peer %s: %w; the peer stays%s", at, a.Name, err, already))
-	}
-	for _, e := range drop {
-		if err := c.env.Places().Drop(context.WithoutCancel(ctx), e.handle); err != nil {
-			return refuseDrop(e.handle, err)
-		}
-		p.clone.forgetEarlier(e.handle)
-		dropped = append(dropped, e.String())
-	}
-	if handle != "" && state != extension.PlaceStateGone && !elsewhere {
-		if err := c.dropPlace(ctx, p, handle); err != nil {
-			return refuseDrop(handle, err)
-		}
-	}
 	// A task left waiting on the peer's question is cancelled while the
 	// peer is still served.
 	p.closeTools()
 	p.cutRuns()
-	c.finishClose(ctx, p, handle)
+	c.finishClose(ctx, p)
 	c.mu.Lock()
 	delete(c.closingNames, a.Name)
 	c.mu.Unlock()
-	const leftOpen = " was left: it is still open, in another session or in one that ended without closing it, and `derived` lists it."
-	var out string
-	switch {
-	case loses:
-		out = fmt.Sprintf("Closed the peer %s. The work in %s (%s) was dropped.", a.Name, handle, state)
-	case elsewhere:
-		out = fmt.Sprintf("Closed the peer %s. Its place %s%s", a.Name, placeState{handle, state}, leftOpen)
-	case state == extension.PlaceStateGone:
-		out = fmt.Sprintf("Closed the peer %s; its place %s is over, or is not one of this session's any more.", a.Name, handle)
-	default:
-		out = fmt.Sprintf("Closed the peer %s.", a.Name)
-	}
-	if len(dropped) > 0 {
-		out += " Dropped its earlier places: " + strings.Join(dropped, ", ") + "."
-	}
-	for _, e := range left {
-		out += fmt.Sprintf(" Its earlier place %s%s", e, leftOpen)
-	}
+	out := fmt.Sprintf("Closed the peer %s.", a.Name)
 	if working {
 		out += " Its running work was cancelled; what it answers from now on is discarded."
 	}
@@ -291,9 +198,28 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	return text(out), nil
 }
 
+// closeUnbuilt closes the peer name, which the record defines and this process has not
+// built, so it has nothing running: a created peer's work does not outlive its process,
+// and a task of one is lost on a resume without building it. It is not built for this,
+// so one that cannot be is closed too. The caller holds c.mu, which is given back.
+func (c *peerSet) closeUnbuilt(ctx context.Context, name string) (agenttool.Result, error) {
+	delete(c.defs, name)
+	delete(c.failed, name)
+	delete(c.lost, name)
+	if c.closingNames == nil {
+		c.closingNames = map[string]bool{}
+	}
+	c.closingNames[name] = true
+	c.mu.Unlock()
+	c.recordClosed(ctx, name)
+	c.mu.Lock()
+	delete(c.closingNames, name)
+	c.mu.Unlock()
+	return text(fmt.Sprintf("Closed the peer %s.", name)), nil
+}
+
 // leftRunning says whether a command that the peer called name started is
-// still running, as the session's list shows it to the agent on ctx. One in
-// a place of the peer's own is not shown to it.
+// still running, as the session's list shows it to the agent on ctx.
 func (c *peerSet) leftRunning(ctx context.Context, name string) bool {
 	every := func(string) bool { return true }
 	return slices.ContainsFunc(c.env.SharedTasks(ctx, every), func(t extension.SharedTask) bool {
@@ -309,6 +235,24 @@ func (c *peerSet) leftRunning(ctx context.Context, name string) bool {
 	})
 }
 
+// atWork says the peer has a run going, a message on its way to it or a task held.
+func (p *peer) atWork() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.live.Load() > 0 || p.talking()
+}
+
+// talking says a message to the peer holds its turn, is in flight or has a task of it
+// held. The caller holds p.mu.
+func (p *peer) talking() bool {
+	for _, ch := range p.turns {
+		if len(ch) > 0 {
+			return true
+		}
+	}
+	return len(p.flights) > 0 || len(p.since) > 0
+}
+
 // beginClose marks the peer closing, which no send gets past, unless it is working and
 // force is not set, or a close has begun. It says whether the peer was working. The
 // check and the mark are made under the lock a send takes its turn under (turn), so a
@@ -319,13 +263,7 @@ func (p *peer) beginClose(force bool) (working bool, err error) {
 	if p.closing.Load() {
 		return false, errors.New("is being closed already")
 	}
-	for _, ch := range p.turns {
-		if len(ch) > 0 {
-			working = true
-		}
-	}
-	working = working || len(p.flights) > 0 || len(p.since) > 0
-	if working && !force {
+	if working = p.talking(); working && !force {
 		return false, errors.New("is still working: wait for it or cancel its task")
 	}
 	p.closing.Store(true)
@@ -364,103 +302,13 @@ func (p *peer) cutRuns() {
 	end()
 }
 
-// cloneStateOf is the handle of the peer's own place, the state the box tells of it, and
-// whether this session has it open; all are zero for a peer that never had one. open is
-// read before the box is asked: a bring that hands the place over in between is then not
-// taken for another session that has it open.
-func (c *peerSet) cloneStateOf(ctx context.Context, p *peer) (handle, state string, open bool, err error) {
-	k := p.clone
-	k.mu.Lock()
-	handle = k.handle
-	if handle == "" {
-		handle = k.again
-	}
-	open = k.place != nil
-	k.mu.Unlock()
-	if handle == "" {
-		return "", "", false, nil
-	}
-	places := c.env.Places()
-	if places == nil {
-		return "", "", false, fmt.Errorf("the peer %s has the place %s, and this session has no place server to ask its state of", p.name, handle)
-	}
-	if state, err = places.State(ctx, handle); err != nil {
-		return "", "", false, fmt.Errorf("the state of the peer %s's place %s: %w", p.name, handle, err)
-	}
-	return handle, state, open, nil
-}
-
-// placeState is a place's handle and the state the box told of it.
-type placeState struct{ handle, state string }
-
-func (s placeState) String() string { return fmt.Sprintf("%s (%s)", s.handle, s.state) }
-
-// brings is what a refusal says of the place: its state, and how its work is brought,
-// which bringable says it can be.
-func (s placeState) brings(bringable bool) string {
-	if bringable {
-		return fmt.Sprintf("%s is %s (`bring %s` brings it)", s.handle, s.state, s.handle)
-	}
-	return fmt.Sprintf("%s is %s (it cannot be brought, and only drop_work: true ends it)", s.handle, s.state)
-}
-
-// unbrought says a place in state may hold work that was not brought: any state but
-// none and gone, so that a word this code does not know loses nothing.
-func unbrought(state string) bool {
-	switch state {
-	case "", extension.PlaceStateGone:
-		return false
-	}
-	return true
-}
-
-// earlierStates is the state the box tells of each of the peer's earlier places.
-func (c *peerSet) earlierStates(ctx context.Context, p *peer) ([]placeState, error) {
-	var out []placeState
-	for _, handle := range p.clone.earlierPlaces() {
-		places := c.env.Places()
-		if places == nil {
-			return nil, fmt.Errorf("the peer %s had the place %s, and this session has no place server to ask its state of", p.name, handle)
-		}
-		state, err := places.State(ctx, handle)
-		if err != nil {
-			return nil, fmt.Errorf("the state of the peer %s's place %s: %w", p.name, handle, err)
-		}
-		out = append(out, placeState{handle, state})
-	}
-	return out, nil
-}
-
-// dropPlace drops the peer's own place and forgets it: an open one by its own
-// session, any other by its handle. On an error the peer keeps both.
-func (c *peerSet) dropPlace(ctx context.Context, p *peer, handle string) error {
-	k := p.clone
-	k.mu.Lock()
-	place := k.place
-	k.mu.Unlock()
-	var err error
-	if ctx = context.WithoutCancel(ctx); place != nil {
-		err = place.Drop(ctx)
-	} else {
-		err = c.env.Places().Drop(ctx, handle)
-	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if err != nil {
-		k.failed = place != nil
-		return err
-	}
-	k.place, k.again = nil, ""
-	return nil
-}
-
 // closeStopWait is how long a close waits for the peer's runs and tasks to end after
 // it cancelled them.
 var closeStopWait = 5 * time.Second
 
 // cancelWork cancels the tasks of the main agent's that mirror or run the peer's work
 // and cuts its runs, and waits for them to end, at most closeStopWait: false says they
-// had not (or ctx ended), and nothing is to be dropped.
+// had not (or ctx ended).
 func (c *peerSet) cancelWork(ctx context.Context, p *peer) bool {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeStopWait)
 	defer cancel()
@@ -481,7 +329,7 @@ func (c *peerSet) cancelWork(ctx context.Context, p *peer) bool {
 		}
 	}
 	p.cutRuns()
-	for p.live.Load() > 0 || p.busy() || p.working() {
+	for p.atWork() {
 		select {
 		case <-wctx.Done():
 			return false
@@ -494,8 +342,8 @@ func (c *peerSet) cancelWork(ctx context.Context, p *peer) bool {
 }
 
 // finishClose ends what is left of a peer that is out of the set: its executor, the
-// loops its conversations were, its place's entry in the registry, and its record, which says it was closed.
-func (c *peerSet) finishClose(ctx context.Context, p *peer, handle string) {
+// loops its conversations were, and its record, which says it was closed.
+func (c *peerSet) finishClose(ctx context.Context, p *peer) {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
 	defer cancel()
 	p.mu.Lock()
@@ -512,22 +360,21 @@ func (c *peerSet) finishClose(ctx context.Context, p *peer, handle string) {
 			c.env.Log("peer %s: ending it after it was closed: %v", p.name, err)
 		}
 	}
-	if p.clone != nil {
-		p.clone.closePlace()
-		if files := c.env.ToolEnv().Files; files != nil && c.clones != nil && handle != "" {
-			c.clones.Remove(files, handle)
-		}
-	}
+	c.recordClosed(ctx, p.name)
+}
+
+// recordClosed notes that the peer name is closed: the next of the name is of the next
+// generation, and a resumed session has no such peer.
+func (c *peerSet) recordClosed(ctx context.Context, name string) {
 	c.mu.Lock()
 	if c.closed == nil {
 		c.closed = map[string]int{}
 	}
-	c.closed[p.name]++
+	c.closed[name]++
 	c.mu.Unlock()
 	if rec, _ := c.where(ctx); rec != nil {
-		d := Definition{Name: p.name, Closed: true}
-		if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, d); err != nil {
-			c.env.Log("peer %s: recording that it was closed: %v; a resumed session finds it again", p.name, err)
+		if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, Definition{Name: name, Closed: true}); err != nil {
+			c.env.Log("peer %s: recording that it was closed: %v; a resumed session finds it again", name, err)
 		}
 	}
 }

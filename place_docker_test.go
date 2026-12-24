@@ -106,17 +106,18 @@ func TestBoxPlaceDocker(t *testing.T) {
 	}
 }
 
-// dockerHeld is what docker holds, run by output, but for the egress
-// sidecars' shared network, which stays.
+// dockerHeld is what docker holds under the names dax and its place maker give, run by
+// output: others use this machine's docker too. The egress sidecars' shared network
+// stays, and is left out.
 func dockerHeld(output func(string, ...string) string) []string {
 	var out []string
 	for kind, args := range map[string][]string{
-		"container": {"ps", "-aq", "--no-trunc"},
+		"container": {"ps", "-a", "--format", "{{.Names}}"},
 		"network":   {"network", "ls", "--format", "{{.Name}}"},
 		"volume":    {"volume", "ls", "-q"},
 	} {
 		for _, name := range strings.Fields(output("docker", args...)) {
-			if name != "agentworkspace-egress" {
+			if ours := strings.HasPrefix(name, "agentworkspace-") || strings.HasPrefix(name, "dax-"); ours && name != "agentworkspace-egress" {
 				out = append(out, kind+" "+name)
 			}
 		}

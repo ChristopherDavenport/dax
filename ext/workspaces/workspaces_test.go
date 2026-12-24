@@ -274,6 +274,11 @@ func TestWorkspaces(t *testing.T) {
 			refused(create(`{"name":"c","from":"b"}`, `no workspace "b"`)),
 			closing(`{"name":"b"}`, "brought into the workspace a"),
 		}, calls: []string{"make p1", "derive p2 from p1", "return p2", "bring into p1 from p2 as b", "bring into p1 from p2 as b"}},
+		{name: "a name is used once", steps: []step{
+			create(`{"name":"w"}`),
+			closing(`{"name":"w"}`, "is closed"),
+			refused(create(`{"name":"w"}`, "the name w was used by a workspace that has ended: choose another")),
+		}, calls: []string{"make p1", "return p1"}},
 		{name: "drop_work abandons", steps: []step{
 			create(`{"name":"w"}`),
 			closing(`{"name":"w","drop_work":true}`, "its work is dropped", "bundle kept at /kept/p1"),
@@ -508,5 +513,35 @@ func TestANewSessionLeavesAWorkspaceOpen(t *testing.T) {
 	defer mu.Unlock()
 	if said := strings.Join(logged, "\n"); !strings.Contains(said, "workspaces left open: w.") {
 		t.Errorf("said %q", said)
+	}
+}
+
+// A name is used once in a session, and /new and /resume each start one that has used
+// none.
+func TestANameIsFreeInANewSession(t *testing.T) {
+	s := session(t, &fakeMaker{}, nil)
+	once := func(s *agent.Session) {
+		t.Helper()
+		if _, err := call(t, t.Context(), s, "workspace_create", `{"name":"w"}`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := call(t, t.Context(), s, "workspace_close", `{"name":"w"}`); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := call(t, t.Context(), s, "workspace_create", `{"name":"w"}`); err == nil {
+			t.Errorf("a second w was made: %q", out)
+		}
+	}
+	once(s)
+	first := s.ID()
+	for _, id := range []string{"", first} {
+		n, err := s.Reopen(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { n.Close() })
+		s.Close()
+		s = n
+		once(s)
 	}
 }

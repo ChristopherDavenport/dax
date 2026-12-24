@@ -70,7 +70,9 @@ func (f *fakeWorkspace) transport(t *testing.T) mcp.Transport {
 func (f *fakeWorkspace) spec(t *testing.T, name, id string) extension.NewWorkspace {
 	t.Helper()
 	return extension.NewWorkspace{Name: name, Transport: f.transport(t),
-		Make: func(context.Context, *mcpclient.Remote) (string, error) { return id, nil }}
+		Make: func(context.Context, *mcpclient.Remote) (extension.Joined, error) {
+			return extension.Joined{ID: id}, nil
+		}}
 }
 
 func joinMade(ctx context.Context, s *Session, w extension.NewWorkspace) error {
@@ -494,9 +496,12 @@ func TestAnA2ACallerHasNoMadeWorkspacesTool(t *testing.T) {
 	}
 	early := f.spec(t, "early", "p1")
 	made := early.Make
-	early.Make = func(ctx context.Context, r *mcpclient.Remote) (string, error) {
+	early.Make = func(ctx context.Context, r *mcpclient.Remote) (extension.Joined, error) {
 		if _, ok := serverTool(s, "mcp__early__bash"); !ok {
 			t.Error("the kit does not hold the server during the make")
+		}
+		if _, err := (&sessionEnv{s: s}).StartTool(extension.Restoring(ctx), "mcp__early__bash"); err == nil {
+			t.Error("during the make a record's name is given its tool")
 		}
 		if got := offered(s.PeerConfig()); len(got) != 0 {
 			t.Errorf("during the make a caller is offered %v", got)
@@ -558,23 +563,15 @@ func TestNothingSaysWhereAMadeWorkspaceActs(t *testing.T) {
 	}
 	join(t, s, (&fakeWorkspace{}).spec(t, "w", "p1"))
 	const made = "mcp__w__bash"
-	if got := s.actsIn(nil, made); got != "" {
+	if got := s.actsIn(made); got != "" {
 		t.Errorf("acts in %q", got)
 	}
-	if got := s.actsIn(nil, "bash"); got == "" {
+	if got := s.actsIn("bash"); got == "" {
 		t.Error("the session's bash is named nowhere")
 	}
-	var cell extension.PlaceCell
-	cell.SetName("worker")
-	if got := s.actsIn(&cell, made); got != "" {
-		t.Errorf("acts in %q, seen from a peer's place", got)
-	}
-	tools := append(toolNames(s), made)
-	for _, c := range []*extension.PlaceCell{nil, &cell} {
-		prompt := (&sessionEnv{s: s}).WithWorkspaces(s.systemPrompt(), tools, c)
-		if !strings.Contains(prompt, "Workspaces:") || strings.Contains(prompt, "mcp__w__") {
-			t.Errorf("the section: %s", prompt)
-		}
+	prompt := (&sessionEnv{s: s}).WithWorkspaces(s.systemPrompt(), append(toolNames(s), made))
+	if !strings.Contains(prompt, "Workspaces:") || strings.Contains(prompt, "mcp__w__") {
+		t.Errorf("the section: %s", prompt)
 	}
 	if notes := s.workspaceNotes(); len(notes) != 0 {
 		t.Errorf("notes: %v", notes)
@@ -598,7 +595,7 @@ func TestAFailedJoinLeavesNothing(t *testing.T) {
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
 	s := newSession(t, o)
-	failing := func(mk func(context.Context, *mcpclient.Remote) (string, error)) extension.NewWorkspace {
+	failing := func(mk func(context.Context, *mcpclient.Remote) (extension.Joined, error)) extension.NewWorkspace {
 		w := f.spec(t, "w", "p1")
 		w.Make = mk
 		return w
@@ -614,15 +611,15 @@ func TestAFailedJoinLeavesNothing(t *testing.T) {
 		want string
 	}{
 		{"the connection fails", t.Context(), broken, "no connection"},
-		{"the make fails", t.Context(), failing(func(context.Context, *mcpclient.Remote) (string, error) {
-			return "", errors.New("no image")
+		{"the make fails", t.Context(), failing(func(context.Context, *mcpclient.Remote) (extension.Joined, error) {
+			return extension.Joined{}, errors.New("no image")
 		}), "no image"},
-		{"a place with no id", t.Context(), failing(func(context.Context, *mcpclient.Remote) (string, error) {
-			return "", nil
+		{"a place with no id", t.Context(), failing(func(context.Context, *mcpclient.Remote) (extension.Joined, error) {
+			return extension.Joined{}, nil
 		}), "has no id"},
-		{"a cancelled create", cancelled, failing(func(context.Context, *mcpclient.Remote) (string, error) {
+		{"a cancelled create", cancelled, failing(func(context.Context, *mcpclient.Remote) (extension.Joined, error) {
 			cancel()
-			return "p1", nil
+			return extension.Joined{ID: "p1"}, nil
 		}), "context canceled"},
 		{"a name with an underscore", t.Context(), f.spec(t, "a_b", "p1"), "use lowercase letters"},
 		{"a name too long", t.Context(), f.spec(t, "a234567890123456789012", "p1"), "use lowercase letters"},
@@ -636,6 +633,40 @@ func TestAFailedJoinLeavesNothing(t *testing.T) {
 		}
 	}
 	join(t, s, f.spec(t, "w", "p2"))
+}
+
+// A joined workspace is found as it was made until it is closing, which names those
+// working in it, each once.
+func TestAJoinedWorkspaceKeepsWhoWorksInIt(t *testing.T) {
+	f := &fakeWorkspace{}
+	s := newSession(t, options(t, &scripted{}))
+	spaces := (&sessionEnv{s: s}).Workspaces()
+	if _, ok := spaces.Find("w"); ok {
+		t.Error("found before it was joined")
+	}
+	join(t, s, f.spec(t, "w", "p1"))
+	if w, ok := spaces.Find("w"); !ok || w.ID != "p1" {
+		t.Errorf("found %+v, %v", w, ok)
+	}
+	busy := true
+	spaces.Occupy("w", "bee", func() bool { return busy })
+	spaces.Occupy("w", "ant", func() bool { return false })
+	spaces.Occupy("w", "bee", func() bool { return busy })
+	got, reopen := spaces.Closing("w")
+	if !slices.Equal(got, []string{"bee"}) {
+		t.Errorf("working: %q", got)
+	}
+	if _, ok := spaces.Find("w"); ok {
+		t.Error("found while it is closing")
+	}
+	reopen()
+	if _, ok := spaces.Find("w"); !ok {
+		t.Error("not found once it stays open")
+	}
+	busy = false
+	if got, _ := spaces.Closing("w"); got != nil {
+		t.Errorf("working: %q", got)
+	}
 }
 
 // The connection's own options go before the session's: what they ask of the server is

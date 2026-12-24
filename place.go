@@ -15,6 +15,8 @@ import (
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
+	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/coding"
@@ -22,6 +24,17 @@ import (
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
+
+// boxAskedSets are the harness sets a box session asks its box server for, on its
+// own connection and on a workspace's: the places set, for a workspace's derive, bring,
+// land and drop, and for the sweep. No maker set is asked for: nothing here calls
+// connect.Maker.
+var boxAskedSets = []string{wsbox.PlacesSetID}
+
+// boxHiddenSets are the sets a box session keeps out of every model's tools: the
+// place's lifecycle and the places set. connect.MakerSetID is hidden too, though
+// nothing asks for it, so that a later change cannot show it.
+var boxHiddenSets = []string{wsbox.PlaceSetID, wsbox.PlacesSetID, connect.MakerSetID}
 
 // placeEnd is how a box session's place ends when the session does: "" (the
 // lifetime's way), "return" or "abandon", set by /return and /abandon.
@@ -266,13 +279,12 @@ func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSetting
 // being returned or abandoned and how long it may take; afterwards, what the
 // end brought back is said to w.
 // A persistent place no command ended is left running, and said so. lc's
-// return and abandon are bounded and not cut by ctx's cancellation. It reports
-// whether the place was returned or abandoned.
-func endPlace(ctx context.Context, lc *boxplace.Lifecycle, id string, e *placeEnd, persistent bool, w io.Writer) bool {
+// return and abandon are bounded and not cut by ctx's cancellation.
+func endPlace(ctx context.Context, lc *boxplace.Lifecycle, id string, e *placeEnd, persistent bool, w io.Writer) {
 	how := e.get()
 	if how == "" && persistent {
 		fmt.Fprintf(w, "place %s left running (persistent): /return or /abandon in a session over this project ends it\n", id)
-		return false
+		return
 	}
 	verb, doing, end := "returned", "returning", lc.Return
 	if how == "abandon" {
@@ -285,10 +297,9 @@ func endPlace(ctx context.Context, lc *boxplace.Lifecycle, id string, e *placeEn
 	if err != nil {
 		fmt.Fprintf(w, "place %s: %s\n", id, view.Clean(err.Error()))
 		fmt.Fprintln(w, placeIndent(view.Clean(boxplace.Summary(r))))
-		return false
+		return
 	}
 	fmt.Fprintf(w, "place %s %s:\n%s\n", id, verb, placeIndent(view.Clean(boxplace.Summary(r))))
-	return true
 }
 
 // placeIndent puts two spaces before each line of s.

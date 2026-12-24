@@ -3,23 +3,14 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
-	"github.com/ChristopherDavenport/workspace-mcp/box"
-	"github.com/ChristopherDavenport/workspace-mcp/connect"
-	lang "github.com/ChristopherDavenport/workspace-mcp/language"
-	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
-	"github.com/ChristopherDavenport/dax/ext/boxcheck"
-	"github.com/ChristopherDavenport/dax/ext/boxservice"
-	"github.com/ChristopherDavenport/dax/ext/language"
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
@@ -121,131 +112,10 @@ func TestABoxsUnitIsAWorkspaceOfItsOwn(t *testing.T) {
 			if len(m) != 1 || m[0].Workspace != c.at || m[0].OwnContainer != c.own {
 				t.Errorf("/mcp lists %+v", m)
 			}
-			if got := s.actsIn(nil, "mcp__gh__ping"); got != c.at {
+			if got := s.actsIn("mcp__gh__ping"); got != c.at {
 				t.Errorf("its call asks as in %q, want %q", got, c.at)
 			}
 		})
-	}
-}
-
-// placeStandIn is a set of tools that say which place they ran in.
-func placeStandIn(at, id, version string, names ...string) toolset.Builder {
-	return func(toolset.Env) (toolset.Set, error) {
-		var tools []agenttool.Tool
-		for _, n := range names {
-			tools = append(tools, agenttool.NewFunc(n, "Says where it ran.", json.RawMessage(`{"type":"object"}`),
-				func(context.Context, agenttool.Call) (agenttool.Result, error) {
-					return agenttool.Text(n + " ran in " + at), nil
-				}))
-		}
-		return toolset.Set{ID: id, Version: version, Tools: tools}, nil
-	}
-}
-
-// standInPlace is a box's executor whose check, service and language tools
-// say they ran in the place called at.
-func standInPlace(t *testing.T, at string) *Executor {
-	t.Helper()
-	return boxExecutor(t,
-		placeStandIn(at, box.CheckSetID, box.CheckSetVersion, "check"),
-		placeStandIn(at, box.ServiceSetID, box.ServiceSetVersion, "services"),
-		placeStandIn(at, lang.ID, lang.Version, "hover"))
-}
-
-// onePeerPlace derives the one place ex serves.
-type onePeerPlace struct {
-	PeerPlaces
-	ex *Executor
-}
-
-func (p onePeerPlace) Derive(context.Context) (PeerPlace, error) { return derivedStandIn{p.ex}, nil }
-func (onePeerPlace) Keep() bool                                  { return false }
-func (onePeerPlace) State(context.Context, string) (string, error) {
-	return "working", nil
-}
-
-type derivedStandIn struct{ ex *Executor }
-
-func (derivedStandIn) Handle() string               { return "p1" }
-func (p derivedStandIn) Executor() connect.Executor { return p.ex.Backend() }
-func (derivedStandIn) Return(context.Context) error { return nil }
-func (derivedStandIn) Drop(context.Context) error   { return nil }
-func (derivedStandIn) Close() error                 { return nil }
-
-// A clone peer's file, check, service and language tools act in its own
-// place, an MCP server's in the session's, and its questions name each.
-func TestAClonePeersWorkspaces(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	mine, its := standInPlace(t, "the session's place"), standInPlace(t, "the peer's place")
-	model := &taskModels{
-		parent: scripted{calls: askPeer("go", map[string]any{"place": "clone", "tools": []string{"read", "write", "check", "services", "hover", "memory_search", "mcp__lint__where"}})},
-		child: scripted{calls: [][2]string{
-			{"write", `{"path":"made","content":"by the peer"}`},
-			{"check", `{}`}, {"services", `{}`}, {"hover", `{}`},
-			{"mcp__lint__where", `{}`},
-		}},
-	}
-	o := withAgents(overExecutor(t, model, mine), "")
-	o.Extensions = append(o.Extensions, boxcheck.New(boxcheck.Options{}), boxservice.New(boxservice.Options{}), language.New(language.Options{Served: true}))
-	o.MCP = []MCPServer{{Name: "lint", Command: os.Args[0]}}
-	o.PeerPlaces = onePeerPlace{ex: its}
-	// A clone box's tools run unasked but for an ask of the person's.
-	o.Policy.User.Ask = []string{"write"}
-	s, err := New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	var mu sync.Mutex
-	asked := map[string]string{}
-	if _, err := promptOn(t.Context(), s, "go", func(c *openresponses.FunctionCall, reason string) bool {
-		mu.Lock()
-		defer mu.Unlock()
-		asked[c.Name] = reason
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	for tool, want := range map[string]string{
-		"write":            "the worker sub-agent asks: acts in worker; ",
-		"mcp__lint__where": "the worker sub-agent asks: acts in dax-app-1a2b3c4d; ",
-	} {
-		if !strings.HasPrefix(asked[tool], want) {
-			t.Errorf("%s asks %q, want it to start %q (asked %v)", tool, asked[tool], want, asked)
-		}
-	}
-	model.mu.Lock()
-	defer model.mu.Unlock()
-	if len(model.childReqs) == 0 {
-		t.Fatal("the peer made no request")
-	}
-	want := "Workspaces:\n" +
-		"- worker (yours; container, isolated, /work, no network): read, write, check, services, hover\n" +
-		"- dax-app-1a2b3c4d (container, isolated, /work, no network): mcp__lint__*\n" +
-		"- laptop (not isolated, network): memory_search\n\n" +
-		"Each tool acts in the workspace that lists it.\nWorkspaces do not share files: send content, not paths."
-	if got := sectionOf(model.childReqs[0].Instructions); got != want {
-		t.Errorf("the peer reads\n%q\nwant\n%q", got, want)
-	}
-	var outs []string
-	for _, it := range sentInput(model.childReqs[len(model.childReqs)-1]) {
-		if out, ok := it.(*openresponses.FunctionCallOutput); ok {
-			outs = append(outs, out.Output.Text)
-		}
-	}
-	for _, want := range []string{"check ran in the peer's place", "services ran in the peer's place", "hover ran in the peer's place"} {
-		if !strings.Contains(strings.Join(outs, "\n"), want) {
-			t.Errorf("the peer's calls answered %q, want %q", outs, want)
-		}
-	}
-	read := connect.Call{Tool: "read", Call: agenttool.Call{ID: "r", Args: json.RawMessage(`{"path":"made"}`)}}
-	if res, err := its.Call(t.Context(), read); err != nil || !strings.Contains(res.Output.Text, "by the peer") {
-		t.Errorf("the peer's place has no file of its write: %q, %v", res.Output.Text, err)
-	}
-	if res, err := mine.Call(t.Context(), read); err == nil && strings.Contains(res.Output.Text, "by the peer") {
-		t.Errorf("the peer's write is in the session's place")
 	}
 }
 

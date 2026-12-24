@@ -47,7 +47,6 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/boxcheck"
 	"github.com/ChristopherDavenport/dax/ext/boxfetch"
-	"github.com/ChristopherDavenport/dax/ext/boxpeer"
 	"github.com/ChristopherDavenport/dax/ext/boxservice"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/hooks"
@@ -210,8 +209,8 @@ type choice struct {
 	LanguageServersMax int
 	// ExecutorSession says the tools run in an executor's workspace (a box, an
 	// executor command or URL, or a directory over ssh), not in process: dax-language
-	// builds no tool of its own and claims the set where it is offered, and dax-check,
-	// dax-peer and dax-service are claimed where it serves them. What the workspace
+	// builds no tool of its own and claims the set where it is offered, and dax-check
+	// and dax-service are claimed where it serves them. What the workspace
 	// serves is read when the session binds its tools, not guessed here.
 	ExecutorSession bool
 	// Checks, when set, has dax-check build the check set in process, in place.
@@ -232,11 +231,7 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	if c.MemoryDir != "" {
 		defaults = append(defaults, memory.New(c.MemoryDir, memory.WithBackground(c.MemoryBackground), memory.WithIndex(c.MemoryIndex...)))
 	}
-	clones := boxpeer.NewRegistry()
-	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents, Clones: clones}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
-	if c.ExecutorSession {
-		defaults = append(defaults, boxpeer.New(clones))
-	}
+	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
 	if c.ExecutorSession || c.Checks != nil {
 		defaults = append(defaults, boxcheck.New(boxcheck.Options{Local: c.Checks}))
 	}

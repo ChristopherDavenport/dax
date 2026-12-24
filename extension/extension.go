@@ -24,7 +24,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/toolview"
@@ -537,127 +536,6 @@ func WorkdirFrom(ctx context.Context) string {
 	return dir
 }
 
-// PlaceCell holds the place a peer's calls are made in: its key names the
-// executor the session routes them to, and is empty while the peer has none.
-// It is set by whoever opens the peer's place and read by the session for each
-// call, claim and replay made on a context that carries the cell
-// (WithPlaceCell), so a peer in a place of its own is the same tools under the
-// same policy, run in its own place.
-type PlaceCell struct {
-	mu   sync.Mutex
-	key  string
-	name string
-}
-
-// Name is what the place goes by to the model and the person, "" for one
-// not named: the name of the peer whose place it is.
-func (c *PlaceCell) Name() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.name
-}
-
-// SetName names the place. Whoever makes a peer in a place of its own names
-// the cell for the peer (Env.WithWorkspaces).
-func (c *PlaceCell) SetName(name string) {
-	c.mu.Lock()
-	c.name = name
-	c.mu.Unlock()
-}
-
-// Key is the place's key, "" for none.
-func (c *PlaceCell) Key() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.key
-}
-
-// Set is the place's key, "" for none.
-func (c *PlaceCell) Set(key string) {
-	c.mu.Lock()
-	c.key = key
-	c.mu.Unlock()
-}
-
-type placeCellKey struct{}
-
-// WithPlaceCell marks ctx as the run of a peer working in the place of cell.
-func WithPlaceCell(ctx context.Context, cell *PlaceCell) context.Context {
-	return context.WithValue(ctx, placeCellKey{}, cell)
-}
-
-// PlaceCellFrom is the cell WithPlaceCell put on ctx, nil for none.
-func PlaceCellFrom(ctx context.Context) *PlaceCell {
-	c, _ := ctx.Value(placeCellKey{}).(*PlaceCell)
-	return c
-}
-
-// Places derives places of their own for peers, in a session whose place can:
-// a box session whose server keeps them. A place is a copy of the session's own
-// as it stands; the session cannot read it and it cannot reach the session's,
-// and what it holds reaches the session only when it is brought.
-type Places interface {
-	// Open derives a place from the session's, opens it as a session of its own
-	// and has the calls made under cell go to it.
-	Open(ctx context.Context, cell *PlaceCell) (Place, error)
-	// Reopen opens again the place with the handle, which a peer left resting. A
-	// place that is gone, held or open in another session is a
-	// *PlaceUnavailableError carrying its state; any other error is not known to
-	// be final.
-	Reopen(ctx context.Context, cell *PlaceCell, handle string) (Place, error)
-	// Keep says the place's handle may go on the record, so that a resumed
-	// session finds a resting place again: the session's store is private to
-	// the user and the place persists.
-	Keep() bool
-	// State is the state of the place with the handle: working (a session holds
-	// it, or its holder is gone), resting, held or gone.
-	State(ctx context.Context, handle string) (string, error)
-	// Drop drops the place with the handle, which no session holds, without
-	// opening it: a place that is held by one is refused. A place that is gone
-	// is no error.
-	Drop(ctx context.Context, handle string) error
-	// Derived lists the places derived from the session's, each with its state
-	// and, for a held one, the heads it holds.
-	Derived(ctx context.Context) ([]workspace.DerivedChild, error)
-	// Bring writes the held work of the place with the handle into the session's
-	// place, as branches brought/<handle>/<branch>, and ends that place.
-	Bring(ctx context.Context, handle string) (workspace.Brought, error)
-}
-
-// PlaceUnavailableError is Places.Reopen's refusal of a place that cannot be opened
-// again, with its state: held, working (in use elsewhere) or gone (a handle the box
-// does not list).
-type PlaceUnavailableError struct {
-	State string
-	Err   error
-}
-
-func (e *PlaceUnavailableError) Error() string {
-	return fmt.Sprintf("the place cannot be opened again (%s): %v", e.State, e.Err)
-}
-func (e *PlaceUnavailableError) Unwrap() error { return e.Err }
-
-// The states Places.State tells, as the maker names them.
-const (
-	PlaceStateWorking = "working"
-	PlaceStateResting = "resting"
-	PlaceStateHeld    = "held"
-	PlaceStateGone    = "gone"
-)
-
-// Place is a peer's own place, open.
-type Place interface {
-	// Handle is public; the session's tools name the place by it.
-	Handle() string
-	// Return ends the place's own session with its work returned to the
-	// session's place, held until it is brought: the peer's hand-over.
-	Return(ctx context.Context) error
-	// Drop ends the place and drops its work. On an error the place stays open.
-	Drop(ctx context.Context) error
-	// Close ends the place's own session, leaving the place resting.
-	Close() error
-}
-
 // SharedTask is a task that a call of a workspace tool handed back, as
 // the session keeps it for the agents that hold the tool (Env.SharedTasks):
 // a command left running, say. The session keeps the handle, and no output
@@ -792,13 +670,11 @@ type Env interface {
 	// named is to read it: the session's Workspaces: section in it (as
 	// SystemPrompt has it) replaced by that of these tools, or, in a prompt
 	// that holds none, theirs after it. There is a section only when the
-	// tools act in two or more workspaces. cell is the place the sub-agent
-	// works in when that is not the session's own, named (PlaceCell.SetName)
-	// by whoever made it, and nil otherwise. The section already in prompt
+	// tools act in two or more workspaces. The section already in prompt
 	// is found by its exact text, as the session built it: give prompt as
 	// SystemPrompt gave it, since one in which that text was altered keeps
 	// it and has this one after it.
-	WithWorkspaces(prompt string, tools []string, cell *PlaceCell) string
+	WithWorkspaces(prompt string, tools []string) string
 	// AgentsMD is the AGENTS.md chain as a request on ctx carries it:
 	// the main agent's prompt's, and on an A2A caller's context (Caller)
 	// the chain without the person's own files (~/.dax/AGENTS.md,
@@ -894,9 +770,8 @@ type Env interface {
 	// ChildAfterToolCall is the AfterToolCall hook a sub-agent's
 	// configuration takes: every extension's AfterToolCall, in order, as
 	// the main agent runs them, and then the session's own, which keeps
-	// the tasks of workspace tools (SharedTasks). A sub-agent that runs
-	// in a place of its own (PlaceCell) is to call it with the cell on
-	// the context, and one with a name with that (WithAgentName).
+	// the tasks of workspace tools (SharedTasks). A sub-agent with a name
+	// is to call it with that on the context (WithAgentName).
 	ChildAfterToolCall() func(context.Context, agentturn.ToolResultInfo) (*agentturn.ToolOverride, error)
 	// SharedTasks are the tasks that calls of workspace tools (the
 	// executor's: the extensions' tool sets, and the sets none claims)
@@ -904,9 +779,8 @@ type Env interface {
 	// an agent holding a tool can list, read and stop what runs of it, as
 	// dax-tasks does. They are those the agent on ctx may see, oldest
 	// first: those of an A2A caller's conversation (Caller) are that
-	// conversation's alone, and the person's never a caller's; an agent in a
-	// place of its own (PlaceCellFrom) sees those of its place alone, and
-	// no other agent sees them; and holds says which tools the reading
+	// conversation's alone, and the person's never a caller's; and holds
+	// says which tools the reading
 	// agent holds, a task of any other tool being left out, as every task
 	// is with a nil holds. The reader's own calls are among them. A task
 	// is dropped some time after it ended.
@@ -972,8 +846,6 @@ type Env interface {
 	// writes to is still open. The functions run once, last registered
 	// first, and should return in seconds.
 	OnClose(fn func())
-	// Places derives places for peers, nil when the session's place cannot.
-	Places() Places
 	// Workspaces joins made workspaces to the session.
 	Workspaces() Workspaces
 	// WorkspaceNames are what the workspace the session's tools act in and the machine

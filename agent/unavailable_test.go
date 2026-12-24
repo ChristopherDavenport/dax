@@ -14,7 +14,6 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
-	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
@@ -357,16 +356,6 @@ func TestNoticesOfOneProviderAreCapped(t *testing.T) {
 	}
 	if got := s2.unavail.text(); got != "Not available:\n  workspace connection: changed what it offers" {
 		t.Errorf("a later success took the line: %q", got)
-	}
-}
-
-// A clone peer's place lost is no provider's notice: nothing is told, no line is made.
-func TestAPeersPlaceLostIsNoNotice(t *testing.T) {
-	s := &Session{providers: &providerNotices{}}
-	r := &routeExec{lost: s.executorLost}
-	r.told(extension.WithPlaceCell(context.Background(), &extension.PlaceCell{}), connect.ErrUnreachable)
-	if s.providers.seq != 0 || s.unavail.text() != "" {
-		t.Error("a peer's place is a notice")
 	}
 }
 
