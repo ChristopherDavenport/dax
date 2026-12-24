@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.104 - 2026-12-24
 
 - Added: `max_subagents` in the config: how many messages to peers one conversation may have working in the background at once. A project's file may only lower it.
 - Changed: a conversation may have 8 messages to peers working in the background at once, from 4, and a session 32, from 16; A2A callers still have 16 between them.
