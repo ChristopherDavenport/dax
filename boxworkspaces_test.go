@@ -304,7 +304,7 @@ func TestTheHarnessToolsReachNoModel(t *testing.T) {
 // allows the close.
 func TestWhatAsks(t *testing.T) {
 	const covers = "after a yes every tool in the workspace runs unasked, with no network"
-	const ignored = "takes its ignored files, such as .env, which can be read there unasked"
+	const ignored = "takes its ignored files, but for those whose names look like a secret's"
 	all := [][2]string{bashCall("w", "echo ran"), {"mcp__w__read", `{"path":"README"}`}, {"mcp__w__fetch", `{"ecosystem":"go"}`}}
 	for _, c := range []struct {
 		name  string
@@ -687,7 +687,7 @@ func TestOpeningAPlace(t *testing.T) {
 		t.Error("a config that does not resolve offers workspaces")
 	}
 	got, err := newBoxWorkspaces(ctx, boxconfig.HostConfig{}, boxconfig.Request{}, 0)
-	if most, terms := got.Limits(); err != nil || most != boxconfig.DefaultPeersMax || !strings.HasPrefix(terms, "with no network, and fetch") || !strings.Contains(terms, "such as .env") {
+	if most, terms := got.Limits(); err != nil || most != boxconfig.DefaultPeersMax || !strings.HasPrefix(terms, "with no network, and fetch") || !strings.Contains(terms, "look like a secret") {
 		t.Errorf("the defaults: %d, %q, %v", most, terms, err)
 	}
 	m := newPeerFakeMaker(t)

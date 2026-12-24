@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
@@ -41,6 +42,9 @@ const (
 // work are a workspace's coding and check tools, which an agent made to work in it is
 // given; a peer is given any other by name.
 var work = []string{"read", "write", "edit", "glob", "grep", "ls", "bash", "background", "check", "check_status", "check_output"}
+
+// maxNotes is how many of the maker's notes on a make the answer has.
+const maxNotes = 20
 
 // harness are the tools of a box server's lifecycle, places and maker sets.
 var harness = []string{"make", "return", "abandon", "status", "discards", "sweep", "derive", "reopen", "bring", "land", "drop", "derived"}
@@ -216,8 +220,16 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 	for _, repo := range made.Repos {
 		fmt.Fprintf(&b, "\n- %s at %.12s %s", repo.Path, repo.Head, repo.Branch)
 	}
+	// What did not go along, by name: the maker's words.
+	for i, note := range made.Notes {
+		if i == maxNotes {
+			fmt.Fprintf(&b, "\n- and %d more notes", len(made.Notes)-i)
+			break
+		}
+		b.WriteString("\n- " + view.CleanLine(note))
+	}
 	// The maker copies ignored files from the directory, and none from a workspace.
-	holds := "It holds the working tree as it stood, ignored files such as .env included; those do not come back."
+	holds := "It holds the working tree as it stood, ignored files too, but for those whose names look like a secret's. Ignored files do not come back."
 	if r.into != nil {
 		holds = "Its uncommitted edits and untracked files went along, not its ignored files."
 	}
@@ -408,7 +420,7 @@ func (t *table) tools() []agenttool.Tool {
 		})
 	}
 	return []agenttool.Tool{
-		agenttool.New(createTool, "Make a workspace: an isolated copy in a container, with its own tools mcp__<name>__bash, read and the rest, which run unasked once the person allows this call. Without from it copies the directory dax was started in, even in a --box session, whose own tools act in the box: the working tree as it stands, ignored files such as .env included (each up to 1 MiB, 64 MiB in all). A copy of a workspace holds its commits, uncommitted edits and untracked files, not its ignored ones. "+closeTool+" brings the work back, uncommitted edits inside the returned commit; ignored files do not come back.",
+		agenttool.New(createTool, "Make a workspace: an isolated copy in a container, with its own tools mcp__<name>__bash, read and the rest, which run unasked once the person allows this call. Without from it copies the directory dax was started in, even in a --box session, whose own tools act in the box: the working tree as it stands, ignored files included (each up to 1 MiB, 64 MiB in all), but for those whose names look like a secret's, such as .env. A copy of a workspace holds its commits, uncommitted edits and untracked files, not its ignored ones. "+closeTool+" brings the work back, uncommitted edits inside the returned commit; ignored files do not come back.",
 			func(ctx context.Context, a createArgs) (agenttool.Result, error) {
 				return run(ctx, createTool, "Making the workspace "+a.Name, func(ctx context.Context) (agenttool.Result, error) { return t.create(ctx, a.Name, a.From) })
 			}),

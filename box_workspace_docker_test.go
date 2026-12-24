@@ -220,7 +220,8 @@ func given(name string) []gatedCall {
 // A workspace made from the directory: a peer given it commits, and closing it lands the
 // commit as a branch of the repository; one closed with drop_work lands nothing.
 func TestWorkspaceFromTheDirectoryDocker(t *testing.T) {
-	r := newMadeRig(t, map[string]string{"README": "the project\n"})
+	r := newMadeRig(t, map[string]string{"README": "the project\n", ".gitignore": ".env\n"})
+	write(t, filepath.Join(r.project, ".env"), "TOKEN=1\n")
 	before := dockerHeld(r.output)
 	calls := []gatedCall{{"", "workspace_create", `{"name":"w"}`}}
 	calls = append(calls, given("w")...)
@@ -231,7 +232,7 @@ func TestWorkspaceFromTheDirectoryDocker(t *testing.T) {
 		gatedCall{wait: "its work is dropped"})
 	parent := &gatedModel{calls: calls}
 	out := r.run(t, &madeDuo{parent: parent, in: map[string]*gatedModel{"w": committer("w", "peer-work"), "d": committer("d", "peer-drop")}})
-	for _, want := range []string{"Workspace w is closed", "Workspace d is closed", "its work is dropped"} {
+	for _, want := range []string{".env is not in the place: it looks like a secret", "Workspace w is closed", "Workspace d is closed", "its work is dropped"} {
 		if !strings.Contains(parent.seen(), want) {
 			t.Errorf("the session never read %q:\n%s\n%s", want, parent.seen(), out)
 		}

@@ -27,7 +27,7 @@ before changing the shape.
   `WithExtension`, `WithoutExtension`), `agent`, `extension`, `policy`,
   `tool`, `toolrender`, and `ext/coding`, `ext/agents`, `ext/skills`,
   `ext/memory`, `ext/a2a`, `ext/hooks`, `ext/plan`, `ext/toolsearch`,
-  `ext/tasks`, `ext/language`, `ext/boxcheck`, `ext/boxpeer`, `ext/boxservice`. Where the tools act is agentworkspace's
+  `ext/tasks`, `ext/language`, `ext/boxcheck`, `ext/boxservice`, `ext/workspaces`. Where the tools act is agentworkspace's
   `Workspace`, which the public API names directly (imported as
   `workspace`); dax keeps no copy or alias of it. Everything else is in `internal/`. Before v1.0.0 the public API may change in a minor
   version; a change to it gets a `Changed:` line in the changelog. Keep
@@ -52,7 +52,7 @@ package's shape.
   workspace-mcp`, hidden: workspace-mcp's command serving dax's tool
   sets, which a box's place and a directory over ssh run), `workspace.go` (`dax
   workspace`, `--workspace`), `tunnel.go` (`--connect`, `workspace.hub`),
-  `place.go` (a `--box` session's place, and its end) and `boxcmd.go` (`dax box`), `place_peers.go` (a box session's peers' own places).
+  `place.go` (a `--box` session's place, and its end) and `boxcmd.go` (`dax box`), `boxworkspaces.go` (the places of made workspaces).
 - `cmd/dax`: `dax.Main` with no options, nothing else.
 - `extension`: the `Extension` type and `Env`, what every extension,
   dax's own included, is built from.
@@ -65,7 +65,7 @@ package's shape.
   with the user's and the project's rules.
 - `ext/coding` (dax-coding): the coding tools, their rules and the
   policy tests (`exploit_test.go`, `widen_test.go`, `gitconfig_test.go`).
-- `ext/agents`: no extension; what a created peer is built from (its model, tools, prompt, workdir and, with a place cell, its own place).
+- `ext/agents`: no extension; what a created peer is built from (its model, tools, prompt, workdir and workspace).
 - `ext/skills` (dax-skills): skill directories, the project's screened,
   and `skill_manage`.
 - `ext/memory` (dax-memory): the memory store, its tools and the
@@ -75,10 +75,10 @@ package's shape.
 - `ext/a2a` (dax-a2a): peers: the tool set over the user's configured
   A2A peers and those the main agent creates in process.
 - `ext/boxfetch` (dax-box): claims a box's `fetch` (set workspace-mcp/fetch), asked of the person by default, unasked in a clone box.
-- `ext/boxpeer` (dax-peer): `bring` and `derived` over `extension.Env.Places`, only in a session with places (a box), allowed unasked; `bring` hands an idle peer's place over first; the registry dax-a2a fills.
 - `ext/boxcheck` (dax-check): owns the check set (workspace-mcp/check: `check`, `check_status`, `check_output`), allowed unasked: claims a box's, an executor's or ssh's (in any executor session, its text given only when the set is bound), or builds the in-place set itself (`checks_local.go` in the root), served as the session's other tools are: the checks file's and, by default, those derived from the project's ecosystem, whose run asks first.
 - `ext/boxservice` (dax-service): claims the service set a workspace serves (workspace-mcp/service: `services`, `service_logs`, `service_restart`; a box serves it when its host config has `services`), in any executor session; allowed unasked (a restart touches only the place's own throwaway service, which starts empty).
 - `ext/language` (dax-language): language servers as tools (workspace-mcp's `language` set), off unless `language_servers` (or a box's host config) turns them on, and in an executor session claimed where served, never failing the session; its rules allow every call but a server's start, which asks (not in a clone box).
+- `ext/workspaces` (dax-workspaces): `workspace_create`, `workspaces` and `workspace_close`, over the program's `Maker` and `extension.Env.Workspaces`.
 - `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
   over the agent's open tasks (agenttool RFC 0002).
 - `ext/toolsearch` (dax-toolsearch): large MCP servers' tools held

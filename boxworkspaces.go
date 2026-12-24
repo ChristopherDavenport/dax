@@ -58,7 +58,7 @@ func newBoxWorkspaces(ctx context.Context, hc boxconfig.HostConfig, req boxconfi
 		network = "with network to " + strings.Join(rules.Allow, ", ")
 	}
 	return &boxWorkspaces{ctx: ctx, maxRead: maxRead, most: cmp.Or(r.PeersMax, boxconfig.DefaultPeersMax),
-		terms: network + ", and fetch, where it has it, reaches the package hosts; a copy of the directory takes its ignored files, such as .env, which can be read there unasked"}, nil
+		terms: network + ", and fetch, where it has it, reaches the package hosts; a copy of the directory takes its ignored files, but for those whose names look like a secret's, and what it takes can be read there unasked"}, nil
 }
 
 func (b *boxWorkspaces) Limits() (int, string) { return b.most, b.terms }

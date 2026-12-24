@@ -111,6 +111,7 @@ func (p *fakePlace) made() workspace.Made {
 	}
 	return workspace.Made{ID: p.id, Descriptor: workspace.Descriptor{Kind: kind},
 		Repos: []workspace.Repo{{Path: ".", Head: "abcdef0123456789", Branch: "main"}},
+		Notes: append([]string{".env is not in the place: it looks like a secret"}, make([]string, 20)...),
 		Place: workspace.Place{Network: &workspace.Network{Source: workspace.SourceMade, Mode: workspace.NetworkNone}}}
 }
 
@@ -234,7 +235,7 @@ func TestWorkspaces(t *testing.T) {
 		calls []string
 	}{
 		{name: "made from the directory and closed, the branch named", steps: []step{
-			create(`{"name":"w"}`, "Workspace w is made, a copy of the directory dax was started in, on here", ". at abcdef012345 main", "mcp__w__bash", "ignored files such as .env included; those do not come back", "workspace_close brings the work back", "Network [made]: none"),
+			create(`{"name":"w"}`, "Workspace w is made, a copy of the directory dax was started in, on here", ". at abcdef012345 main", "- .env is not in the place: it looks like a secret", "- and 1 more notes", "mcp__w__bash", "ignored files too, but for those whose names look like a secret's. Ignored files do not come back", "workspace_close brings the work back", "Network [made]: none"),
 			list("", "- here: the one you work in", "- w: a copy of the directory dax was started in, on here; its tools are mcp__w__*; no network"),
 			closing(`{"name":"w"}`, "Workspace w is closed", "landed on workspace/p1/main"),
 			list("- w:", "- here"),
