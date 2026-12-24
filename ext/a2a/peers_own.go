@@ -48,3 +48,22 @@ func withOwnTasks(cfg agentturn.Config, env extension.Env, holds []string) agent
 	cfg.AfterToolCall = agentturn.ChainAfterToolCall(cfg.AfterToolCall, after)
 	return cfg
 }
+
+// withMade is cfg with the tools of the workspaces the peer makes, from the turn after
+// each is made: those holder notes that cfg's own lack.
+func withMade(cfg agentturn.Config, env extension.Env, holder *extension.Holder) agentturn.Config {
+	before := cfg
+	cfg.ToolProvider = func(ctx context.Context) []agenttool.Tool {
+		out := slices.Clone(before.ResolveTools(ctx))
+		for _, n := range holder.Tools() {
+			if slices.ContainsFunc(out, func(t agenttool.Tool) bool { return t.Name() == n }) {
+				continue
+			}
+			if t, ok := env.Workspaces().Tool(n); ok {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	return cfg
+}

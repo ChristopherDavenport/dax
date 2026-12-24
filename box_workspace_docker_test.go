@@ -30,12 +30,15 @@ import (
 // spaces aside, "" for at once. With no name it waits and nothing more.
 type gatedCall struct{ wait, name, args string }
 
-// gatedModel makes its calls in turn, sleeping in pauseTool while one waits, and then
-// answers. $BOX in a call's arguments is the name of the workspace its caller works in,
-// as workspaces said it.
+// gatedModel makes its calls in turn, sleeping in pauseTool while one waits, for two
+// minutes at most, and then answers; with ends it answers and is woken instead. Once all
+// its calls are made it answers last. $BOX in a call's arguments is the name of the
+// session's own workspace, as workspaces said it.
 type gatedModel struct {
 	calls     []gatedCall
 	pauseTool string // bash where empty
+	ends      bool
+	last      string // "did it" where empty
 
 	mu    sync.Mutex
 	texts []string
@@ -43,7 +46,7 @@ type gatedModel struct {
 
 const gatedPause = `{"command":"sleep 5"}`
 
-var worksIn = regexp.MustCompile(`- (\S+): the one you work in`)
+var worksIn = regexp.MustCompile(`- (\S+): the session's own`)
 
 func (m *gatedModel) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	made, waited := 0, 0
@@ -76,7 +79,7 @@ func (m *gatedModel) CreateStream(_ context.Context, req openresponses.Request, 
 			if found := worksIn.FindStringSubmatch(read); found != nil {
 				args = strings.ReplaceAll(args, "$BOX", found[1])
 			}
-		case waited < 120:
+		case waited < 24 && !m.ends:
 			name, args = "bash", gatedPause
 			if m.pauseTool != "" {
 				name = m.pauseTool
@@ -88,7 +91,11 @@ func (m *gatedModel) CreateStream(_ context.Context, req openresponses.Request, 
 		if err != nil {
 			return err
 		}
-		if err := msg.Text("did it"); err != nil {
+		text := "did it"
+		if made >= len(m.calls) && m.last != "" {
+			text = m.last
+		}
+		if err := msg.Text(text); err != nil {
 			return err
 		}
 		if err := msg.Close(); err != nil {
@@ -115,17 +122,22 @@ func (m *gatedModel) seen() string {
 	return strings.Join(m.texts, "\n")
 }
 
-// madeDuo routes a request to the model of the workspace its instructions name, or to
-// the session's.
+// madeDuo routes a request to the model of the workspace or the mark its instructions
+// name, or to the session's.
 type madeDuo struct {
 	echo.Adapter
-	parent *gatedModel
-	in     map[string]*gatedModel
+	parent     *gatedModel
+	in, marked map[string]*gatedModel
 }
 
 func (d *madeDuo) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	for name, m := range d.in {
 		if strings.Contains(req.Instructions, "You work in the workspace "+name+",") {
+			return m.CreateStream(ctx, req, sink)
+		}
+	}
+	for mark, m := range d.marked {
+		if strings.Contains(req.Instructions, mark) {
 			return m.CreateStream(ctx, req, sink)
 		}
 	}
@@ -218,7 +230,8 @@ func given(name string) []gatedCall {
 }
 
 // A workspace made from the directory: a peer given it commits, and closing it lands the
-// commit as a branch of the repository; one closed with drop_work lands nothing.
+// commit as a branch of the repository; one closed with drop_work lands nothing. One a
+// peer made lands, uncommitted work too, when that peer is closed.
 func TestWorkspaceFromTheDirectoryDocker(t *testing.T) {
 	r := newMadeRig(t, map[string]string{"README": "the project\n", ".gitignore": ".env\n"})
 	write(t, filepath.Join(r.project, ".env"), "TOKEN=1\n")
@@ -229,16 +242,28 @@ func TestWorkspaceFromTheDirectoryDocker(t *testing.T) {
 		gatedCall{"Workspace w is closed", "workspace_create", `{"name":"d"}`})
 	calls = append(calls, given("d")...)
 	calls = append(calls, gatedCall{"", "workspace_close", `{"name":"d","drop_work":true}`},
-		gatedCall{wait: "its work is dropped"})
+		gatedCall{"its work is dropped", "peer_create", `{"name":"maker","description":"works apart","instructions":"MARK-maker.","tools":["workspace_create"]}`},
+		gatedCall{"", "peer_send", `{"peer":"maker","input":"make a workspace and write in it"}`},
+		gatedCall{"MAKER-FINISHED", "bash", `{"command":"sleep 2"}`},
+		gatedCall{"", "peer_close", `{"name":"maker"}`},
+		gatedCall{wait: "Closed the peer maker."})
 	parent := &gatedModel{calls: calls}
-	out := r.run(t, &madeDuo{parent: parent, in: map[string]*gatedModel{"w": committer("w", "peer-work"), "d": committer("d", "peer-drop")}})
-	for _, want := range []string{".env is not in the place: it looks like a secret", "Workspace w is closed", "Workspace d is closed", "its work is dropped"} {
+	maker := &gatedModel{ends: true, last: "MAKER-FINISHED", calls: []gatedCall{
+		{"", "workspace_create", `{"name":"p"}`},
+		{"Workspace p is made", "mcp__p__write", `{"path":"loose.txt","content":"not committed\n"}`},
+	}}
+	out := r.run(t, &madeDuo{parent: parent, in: map[string]*gatedModel{"w": committer("w", "peer-work"), "d": committer("d", "peer-drop")},
+		marked: map[string]*gatedModel{"MARK-maker.": maker}})
+	for _, want := range []string{".env is not in the place: it looks like a secret", "Workspace w is closed", "Workspace d is closed", "its work is dropped", "Workspace p is closed"} {
 		if !strings.Contains(parent.seen(), want) {
 			t.Errorf("the session never read %q:\n%s\n%s", want, parent.seen(), out)
 		}
 	}
 	if log := r.commits(t); !strings.Contains(log, "peer-work") || strings.Contains(log, "peer-drop") {
 		t.Errorf("the repository's commits: %q", log)
+	}
+	if files := r.output("git", append(r.git, "log", "--all", "--format=", "--name-only")...); !strings.Contains(files, "loose.txt") {
+		t.Errorf("the closed maker's uncommitted file did not come back: %q", files)
 	}
 	if _, err := os.Stat(filepath.Join(r.project, "peer-work.txt")); err == nil {
 		t.Error("the peer's file is in the person's working tree, not on a branch alone")

@@ -584,7 +584,7 @@ The main agent can make a workspace: a copy of your project in a
 container of its own, for work to keep apart from your files, or for
 peers that work side by side. It is an ordinary MCP server of the
 session, its tools `mcp__<name>__*` (`bash`, `read`, `edit`, the checks
-and the rest the box serves). Only the main agent makes them for now.
+and the rest the box serves). So can a peer [given the tools](#a-peer-that-makes-one).
 
 A `--box` session has it. A session on this machine has it with
 `"workspaces": true` in your config (a project's cannot set it), and
@@ -602,7 +602,11 @@ not. A2A callers are offered none of it.
   of a workspace or of the box holds no ignored files. A repository with
   submodules or nested repositories cannot be copied, and a `--box`
   session in mode `rw` makes none. At most `peers_max` are open at once.
-- `workspaces` lists the one you work in, this machine and those made.
+- `workspaces` lists the session's own workspace, this machine and the
+  others you hold a tool of. An agent lists the workspaces it made, works
+  in or holds a tool of, may close one it does not work in, and hears of no
+  other: a name it may not have is only said to be one that "cannot be
+  used".
 - `workspace_close` brings the work back as git branches, which nothing
   merges: a workspace made from the directory lands them in your
   repository, and a copy of a workspace or of the box brings them into its
@@ -627,10 +631,33 @@ of your file tools unless `tools` names them. `tools` may also name one
 tool, `mcp__tests__bash`. Once the workspace is closed the peer takes no
 message.
 
+#### A peer that makes one
+
+A peer given `workspace_create` (name it in `peer_create`'s `tools`, with
+`workspaces` and `workspace_close`) makes workspaces of its own. It asks
+you as the main agent's does, and the peer has the tools from its next
+turn. The workspace is that peer's: the main agent and other peers are
+offered none of its tools and are not told of it, unless its maker hands
+a tool of it, or the workspace, to a peer of its own.
+
+`peer_close` of a maker first closes what it and the peers under it made,
+bringing the work back as branches and naming them; it never drops any,
+with `drop_work` either. If one cannot be closed, the peer stays; with
+`drop_work`, a peer under it may still be stopping, and the next
+`peer_close` closes it. Closing a peer brings its workspaces' work back in
+every mode, plan mode and a deny of `workspace_close` included.
+
 **Limits.**
 
 - Plan mode refuses `workspace_create`, `workspace_close` and every tool
-  in a workspace, reads included. `workspaces` still lists them.
+  in a workspace, reads included, a peer's calls too. `workspaces` still
+  lists them.
+- A resumed session builds a peer again without the workspace tools it
+  was named, and tells it. A peer made with `workspace`, or with no other
+  tool, takes no message.
+- When a message to a peer is cancelled, the peers *it* made go on without
+  the workspaces they had. Closing the maker, or the session's end, brings
+  the work back.
 - Nothing is resumed. When the session ends, `/new` and `/resume`
   included, a workspace left open that was made from the directory is
   returned, so its work lands as branches. A copy of a workspace or of the

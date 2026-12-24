@@ -80,6 +80,11 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 			}
 			t = k
 		}
+		// One it holds that the session's tool filter keeps out: a tool of a
+		// workspace a peer made.
+		if t == nil && nested && slices.Contains(extension.HolderFrom(ctx).Tools(), n) {
+			t, _ = env.Workspaces().Tool(n)
+		}
 		if t == nil {
 			return nil, false, fmt.Errorf("tools: %s is not one of your tools", n)
 		}

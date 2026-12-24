@@ -7,16 +7,18 @@ versions may break flags and the config file.
 
 ## Unreleased
 
-- Added: `workspace_create`, `workspaces` and `workspace_close`. The main agent makes a workspace, a copy in a container that is an MCP server of the session (`mcp__<name>__*`), and closing it brings the work back as git branches. Only the main agent makes them for now.
+- Fixed: a session resumed with a changed tool set could leave a created peer's conversation refusing every message ("task is waiting on 1 tool call(s)"), where it was cut off in a call of a tool the peer no longer has.
+- Added: `workspace_create`, `workspaces` and `workspace_close`. The main agent makes a workspace, a copy in a container that is an MCP server of the session (`mcp__<name>__*`), and closing it brings the work back as git branches.
 - Added: approving a `workspace_create` allows every tool in that workspace for the session, `fetch` included. Your deny and ask rules still hold, and a rule for `bash` does not cover `mcp__<name>__bash`: name that, or `mcp__*__bash`.
 - Added: `workspaces` in your own config offers these tools in a session on this machine, off by default. A `--box` session always has them.
 - Added: `peer_create` takes `workspace`: the peer works in that workspace, with its coding and check tools.
+- Added: a peer given `workspace_create` makes workspaces of its own, which the main agent and other peers are not told of. `peer_close` closes what the peer and its peers made, in every mode, bringing the work back and dropping none. A resumed peer goes on without the workspace tools it was named.
 - Removed: `peer_create`'s `place`, and with it `place: clone`, `bring` and `derived`: make a workspace and give it to the peer. `place: clone` copied the box; in a `--box` session name the box's workspace in `from` to copy the box, since `from` left out copies your directory.
 - Changed: a resumed session does not build again a peer an earlier dax gave a copy (`place: clone`). It takes no message, `peer_close` frees its name, and later `dax --box` runs land what work is left in its copy as branches.
 - Changed: `peers_max` is the most workspaces open at once, and the most copies of a box or of a workspace the box server holds at once.
 - Fixed: a peer could not be given a tool of an MCP server added during the session, and could be given one of a server removed since.
 - Changed: an MCP server an editor gives over ACP, refused for its name, is said in the words of `/mcp add`'s refusal.
-- Changed: the public API: `extension.Env` gains `Workspaces` and `WorkspaceNames` (a program that implements `Env` itself must add them) and its `WithWorkspaces` takes no place cell; `extension.Workspaces`, `NewWorkspace` and `Joined`, the package `ext/workspaces` and `agent.PlacedMade` are new; `agents.PeerSpec` and `a2a.Definition` gain `Workspace`.
+- Changed: the public API: `extension.Env` gains `Workspaces` and `WorkspaceNames` (a program that implements `Env` itself must add them) and its `WithWorkspaces` takes no place cell; `extension.Workspaces`, `NewWorkspace`, `Joined`, `Holder`, `WithHolder` and `HolderFrom`, the package `ext/workspaces` and `agent.PlacedMade` are new; `agents.PeerSpec` and `a2a.Definition` gain `Workspace`, and `a2a.Definition` gains `Made`.
 - Changed: the public API: removed are the package `ext/boxpeer`; `extension.Env.Places`, `Places`, `Place`, `PlaceCell`, `WithPlaceCell`, `PlaceCellFrom`, `PlaceUnavailableError` and the `PlaceState` constants; `agent.Options.PeerPlaces`, `PeerPlaces`, `PeerPlace` and `Executor.Backend`; `a2a.Options.Clones`, `PlaceShared`, `PlaceClone` and `Definition.EarlierPlaces`; and `agents.PeerSpec.Cell` and `OwnPlace`.
 
 ## v0.0.106 - 2026-12-24

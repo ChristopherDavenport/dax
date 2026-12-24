@@ -1285,9 +1285,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	kopts = append(kopts, agentkit.WithEvents(consented...),
 		agentkit.WithEventFrame(s.frameEvent))
 	kopts = append(kopts, agentkit.WithToolWrap(func(_ string, t agenttool.Tool) agenttool.Tool {
-		// The task guidance is outermost, so no cap cuts it
-		// (taskguidewrap.go).
-		return withTaskGuide(s.capTool(s.imageGate(t)))
+		return s.wrapTool(t)
 	}))
 	// The session's MCP servers are decided before the extensions' Kit,
 	// whose Env.Rules says which saved grants are in force with them.

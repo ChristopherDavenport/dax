@@ -45,10 +45,12 @@ import (
 // tools the peer was given and the level its runs are at, which are what
 // it may hand on; and the recorder and session its records go to.
 type loopNote struct {
-	held  []string
-	level int
-	rec   *session.Recorder
-	sid   string
+	held []string
+	// holder is what the peer of the loop holds of the made workspaces.
+	holder *extension.Holder
+	level  int
+	rec    *session.Recorder
+	sid    string
 }
 
 // errNoNote is what a peer tool gets in a created peer's conversation the
@@ -342,7 +344,9 @@ func (c *peerSet) holding(ctx context.Context) context.Context {
 		return ctx
 	}
 	n := c.noteOf()
-	return agents.Holding(ctx, n.held, n.level)
+	// What it was given of a workspace is in both.
+	made := slices.DeleteFunc(n.holder.Tools(), func(t string) bool { return slices.Contains(n.held, t) })
+	return agents.Holding(ctx, slices.Concat(n.held, made), n.level)
 }
 
 // where is the recorder and the session the loop's records go to: the

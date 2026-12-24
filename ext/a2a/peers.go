@@ -159,6 +159,9 @@ type Definition struct {
 	// Workspace is the made workspace the peer was created to work in, which no
 	// resumed session has open.
 	Workspace string `json:"workspace,omitempty"`
+	// Made are the names in Tools that were a made workspace's, which no resumed
+	// session has.
+	Made []string `json:"made,omitempty"`
 	// Place and Cloned are on the record of a peer an earlier dax gave a copy of the
 	// session's place, its own or its creator's: no session opens that again.
 	Place  string `json:"place,omitempty"`
@@ -321,11 +324,12 @@ type peer struct {
 	// in this process.
 	cfg  agentturn.Config
 	exec *fronta2a.Executor
-	// given are the names of the tools a created peer was given, and level
-	// the sub-agent calls its runs are below the main agent's: what a
-	// conversation of it may hand on (loopNote).
-	given []string
-	level int
+	// given are the names of the tools a created peer was given, holder what it holds
+	// of the made workspaces, and level the sub-agent calls its runs are below the
+	// main agent's: what a conversation of it may hand on (loopNote).
+	given  []string
+	holder *extension.Holder
+	level  int
 
 	mu sync.Mutex
 	// tools are the peer's conversations, by label: one tools/a2a tool
@@ -363,7 +367,7 @@ func (c *peerSet) touch(p *peer) { p.used = time.Now() }
 // establishing to fill.
 func (c *peerSet) newPeer(name string) *peer {
 	stop, end := context.WithCancel(context.Background())
-	return &peer{c: c, name: name,
+	return &peer{c: c, name: name, holder: &extension.Holder{},
 		tools: map[string]agenttool.Tool{}, contexts: map[string]string{},
 		turns: map[string]chan struct{}{}, since: map[string]time.Time{},
 		flights: map[string]*flight{}, flown: map[string]chan struct{}{},
@@ -526,6 +530,13 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 		return agenttool.Result{}, err
 	}
 	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: []string(a.Tools), Workdir: workdir, Workspace: a.Workspace}
+	// Before the tools are resolved, so that a workspace that closes meanwhile is still
+	// recorded as one.
+	for _, n := range def.Tools {
+		if _, made := c.env.Workspaces().Tool(strings.TrimSpace(n)); made {
+			def.Made = append(def.Made, strings.TrimSpace(n))
+		}
+	}
 	cfg, err := c.configOf(ctx, def)
 	if err != nil {
 		return agenttool.Result{}, err
@@ -717,9 +728,20 @@ func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*
 // two halves. ctx is the context of the call that makes it, which says
 // whose call it is (agents.Options.PeerConfig).
 func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition) (*peer, error) {
+	var lost []string
+	d.Tools = slices.DeleteFunc(slices.Clone(d.Tools), func(n string) bool {
+		made := slices.Contains(d.Made, strings.TrimSpace(n))
+		if made {
+			lost = append(lost, n)
+		}
+		return made
+	})
 	cfg, err := c.configOf(ctx, d)
 	if err != nil {
 		return nil, err
+	}
+	if lost != nil {
+		cfg.Instructions += "\n\nYou no longer have " + strings.Join(lost, ", ") + ", of a workspace made before."
 	}
 	return c.serveDefined(ctx, kit, d, cfg)
 }
@@ -728,12 +750,15 @@ func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition
 var copyID = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
 // gone says why the peer d defines is not built again from the record, "" when it is:
-// it was made to work where no resumed session does, and it never works in the shared
-// workspace in that place's stead.
+// it was made to work where it cannot now, and it never works in the shared workspace
+// in that place's stead.
 func (d Definition) gone() string {
 	switch {
 	case d.Workspace != "":
-		return endedWorkspace(d.Workspace)
+		return "it no longer has its workspace " + d.Workspace
+	case len(d.Made) > 0 && !slices.ContainsFunc(d.Tools, func(n string) bool { return !slices.Contains(d.Made, strings.TrimSpace(n)) }):
+		// It never falls back to the default tools.
+		return "it no longer has any tool it was given, each of them a workspace's"
 	case copyID.MatchString(d.PlaceHandle):
 		// A sweep of the box server's, of any later run, returns a copy at rest once it
 		// is past the bound, and the next lands what it holds (agentworkspace's checkout).
@@ -745,9 +770,6 @@ func (d Definition) gone() string {
 	return ""
 }
 
-// endedWorkspace is what is said of a peer whose made workspace is over.
-func endedWorkspace(name string) string { return "its workspace " + name + " has ended" }
-
 // workspaceGone says the workspace the peer was made to work in is over or on its way
 // to it, "" while it is open or for a peer made to work in none.
 func (p *peer) workspaceGone() string {
@@ -757,7 +779,7 @@ func (p *peer) workspaceGone() string {
 	if _, ok := p.c.env.Workspaces().Find(p.def.Workspace); ok {
 		return ""
 	}
-	return endedWorkspace(p.def.Workspace) + " or is being closed"
+	return "its workspace " + p.def.Workspace + " has ended or is being closed"
 }
 
 // configOf is the configuration of the peer d defines. What the loop may
@@ -775,12 +797,19 @@ func (c *peerSet) configOf(ctx context.Context, d Definition) (agentturn.Config,
 func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config) (*peer, error) {
 	// The tools the peer is given, before what serving adds of its own.
 	given := toolNames(cfg.ResolveTools(ctx))
-	p, err := c.serve(ctx, kit, d, cfg, given)
+	holder := c.noteOf().holder.Under()
+	for _, n := range given {
+		if _, made := c.env.Workspaces().Tool(n); made {
+			holder.Add(n)
+		}
+	}
+	holder.Session = slices.ContainsFunc(c.env.Tools(), func(t agenttool.Tool) bool { return slices.Contains(given, t.Name()) })
+	p, err := c.serve(ctx, kit, d, cfg, given, holder)
 	if err != nil {
 		return nil, err
 	}
 	p.def = d
-	p.given, p.level = given, 1
+	p.given, p.holder, p.level = given, holder, 1
 	if nestedKey(c.key) {
 		p.level = c.noteOf().level + 1
 	}
@@ -798,8 +827,8 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 
 // serve is the engine below a peer's name: it serves cfg, the peer's
 // configuration, behind front/a2a and joins tools/a2a to it in memory.
-// given are the names of the peer's tools.
-func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config, given []string) (*peer, error) {
+// given are the names of the peer's tools, and holder what it holds of made workspaces.
+func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config, given []string, holder *extension.Holder) (*peer, error) {
 	var err error
 	// The kit's parts after the peer's own prompt: the memory block and
 	// the AGENTS.md chain, rendered for each request and recorded as
@@ -838,7 +867,7 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, d Definition, cf
 	cfg.AskTaskQuestions = main.Tasks
 	// With tasks of its own come the tools that list, read and cancel
 	// them, and what else runs of the tools it holds (peers_own.go).
-	cfg = withOwnTasks(cfg, c.env, given)
+	cfg = withMade(withOwnTasks(cfg, c.env, given), c.env, holder)
 	// A peer the peer sends to may answer again while its own task is
 	// held: that report arrives as an event on the call's inbox, and
 	// wakes this peer as one wakes the main agent.
@@ -1017,7 +1046,20 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 	if err != nil {
 		return nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
 	}
-	return items, nil
+	// A call cut with its run has no output on the record and none will come: a created
+	// peer has no call its caller answers, and what it asked was held in memory alone. It
+	// is dropped, as front/a2a drops one of a tool the peer still has (closeOwnPending),
+	// which would else take it for the caller's and refuse every later message.
+	answered := map[string]bool{}
+	for _, item := range items {
+		if o, ok := item.(*openresponses.FunctionCallOutput); ok {
+			answered[o.CallID] = true
+		}
+	}
+	return slices.DeleteFunc(items, func(item openresponses.Item) bool {
+		c, ok := item.(*openresponses.FunctionCall)
+		return ok && !answered[c.CallID]
+	}), nil
 }
 
 // send is peer_send: the message goes to the peer's conversation as an

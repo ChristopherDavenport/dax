@@ -236,7 +236,7 @@ func TestWorkspaces(t *testing.T) {
 	}{
 		{name: "made from the directory and closed, the branch named", steps: []step{
 			create(`{"name":"w"}`, "Workspace w is made, a copy of the directory dax was started in, on here", ". at abcdef012345 main", "- .env is not in the place: it looks like a secret", "- and 1 more notes", "mcp__w__bash", "ignored files too, but for those whose names look like a secret's. Ignored files do not come back", "workspace_close brings the work back", "Network [made]: none"),
-			list("", "- here: the one you work in", "- w: a copy of the directory dax was started in, on here; its tools are mcp__w__*; no network"),
+			list("", "- here: the session's own", "- w: a copy of the directory dax was started in, on here; its tools are mcp__w__*; no network"),
 			closing(`{"name":"w"}`, "Workspace w is closed", "landed on workspace/p1/main"),
 			list("- w:", "- here"),
 		}, calls: []string{"make p1", "return p1"}},
@@ -263,7 +263,7 @@ func TestWorkspaces(t *testing.T) {
 		}, calls: []string{"make p1", "make p2"}},
 		{name: "a return that fails is closed again", steps: []step{
 			create(`{"name":"w"}`),
-			failing("return", boom, closing(`{"name":"w"}`, "w is not closed: boom\nIts tools have ended and its work is held: workspace_close it again")),
+			failing("return", boom, closing(`{"name":"w"}`, "w is not closed: boom\nIts tools have ended and its work is held: close it again")),
 			list("returned", "- w:"),
 			closing(`{"name":"w"}`, "is closed"),
 		}, calls: []string{"make p1", "return p1", "return p1"}},
@@ -278,7 +278,7 @@ func TestWorkspaces(t *testing.T) {
 		{name: "a name is used once", steps: []step{
 			create(`{"name":"w"}`),
 			closing(`{"name":"w"}`, "is closed"),
-			refused(create(`{"name":"w"}`, "the name w was used by a workspace that has ended: choose another")),
+			refused(create(`{"name":"w"}`, "the name w cannot be used: choose another")),
 		}, calls: []string{"make p1", "return p1"}},
 		{name: "drop_work abandons", steps: []step{
 			create(`{"name":"w"}`),
@@ -319,14 +319,14 @@ func TestWorkspaces(t *testing.T) {
 			"return p3", "bring into p1 from p3 as c", "drop p3"}},
 		{name: "at most as many as the box allows", most: 1, steps: []step{
 			create(`{"name":"a"}`),
-			refused(create(`{"name":"b"}`, "1 workspaces are open, the most there may be")),
+			refused(create(`{"name":"b"}`, "at most 1 workspaces may be open at once: one has to be closed first")),
 			closing(`{"name":"a"}`),
 			create(`{"name":"b"}`),
 		}, calls: []string{"make p1", "return p1", "make p2"}},
 		{name: "names", steps: []step{
-			refused(create(`{"name":"here"}`, "the name here is taken")),
+			refused(create(`{"name":"here"}`, "the name here cannot be used: choose another")),
 			create(`{"name":"a"}`),
-			refused(create(`{"name":"a"}`, "the name a is taken")),
+			refused(create(`{"name":"a"}`, "the name a cannot be used: choose another")),
 			refused(create(`{"name":"b","from":"nothing"}`, `no workspace "nothing": workspaces lists those there are`)),
 			refused(closing(`{"name":"nothing"}`, `no workspace "nothing"`)),
 			refused(create(`{"name":"B_2"}`, "use lowercase letters")),

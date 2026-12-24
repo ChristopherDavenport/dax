@@ -2,7 +2,11 @@ package extension
 
 import (
 	"context"
+	"slices"
+	"strings"
+	"sync"
 
+	"github.com/ChristopherDavenport/agenttool"
 	mcpclient "github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -27,6 +31,9 @@ type Workspaces interface {
 	// Find is what w.Make returned of the joined workspace that goes by name, none while
 	// it is closing.
 	Find(name string) (Joined, bool)
+	// Tool is the tool called name of a joined workspace, as the session calls a
+	// server's, one the session's tool filter keeps out included.
+	Tool(name string) (agenttool.Tool, bool)
 	// Occupy notes an agent made to work in name, by what it is called; working, which
 	// takes no lock of the caller's, says whether it works now.
 	Occupy(name, agent string, working func() bool)
@@ -34,6 +41,79 @@ type Workspaces interface {
 	// work now: an agent that takes its turn and then asks Find is named here or is
 	// refused there. reopen takes the mark off, for a workspace that stays open.
 	Closing(name string) (working []string, reopen func())
+}
+
+// Holder is what a created peer holds of the made workspaces, put on the context of its
+// runs (WithHolder). The main agent has none: it holds the session's tools.
+type Holder struct {
+	// Session says the peer was given a tool of the session's own.
+	Session bool
+	above   *Holder
+	mu      sync.Mutex
+	tools   []string
+	closers []func(context.Context) (string, error)
+}
+
+// Under is the holder of a peer made by h's, h being nil for the main agent.
+func (h *Holder) Under() *Holder { return &Holder{above: h} }
+
+// Add notes tools of made workspaces that the peer holds.
+func (h *Holder) Add(tools ...string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.tools = append(h.tools, tools...)
+}
+
+// Tools are the names of the tools noted.
+func (h *Holder) Tools() []string {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.tools)
+}
+
+// Made notes a workspace the peer made. close ends it, bringing its work back, and
+// answers what became of it, "" for one already ended.
+func (h *Holder) Made(close func(context.Context) (string, error)) {
+	for ; h != nil; h = h.above {
+		h.mu.Lock()
+		h.closers = append(h.closers, close)
+		h.mu.Unlock()
+	}
+}
+
+// Close ends what h's peer and those under it made, oldest first, so a source closes
+// before its copies, and stops at one that fails.
+func (h *Holder) Close(ctx context.Context) (string, error) {
+	h.mu.Lock()
+	closers := slices.Clone(h.closers)
+	h.mu.Unlock()
+	var said []string
+	for _, c := range closers {
+		s, err := c(ctx)
+		if s != "" {
+			said = append(said, s)
+		}
+		if err != nil {
+			return strings.Join(said, "\n"), err
+		}
+	}
+	return strings.Join(said, "\n"), nil
+}
+
+type holderKey struct{}
+
+// WithHolder marks ctx as a run of the created peer h is of.
+func WithHolder(ctx context.Context, h *Holder) context.Context {
+	return context.WithValue(ctx, holderKey{}, h)
+}
+
+// HolderFrom is the Holder WithHolder put on ctx, nil for the main agent.
+func HolderFrom(ctx context.Context) *Holder {
+	h, _ := ctx.Value(holderKey{}).(*Holder)
+	return h
 }
 
 // Joined is a workspace as it was made.
