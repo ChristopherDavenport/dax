@@ -56,6 +56,9 @@ type Options struct {
 	// StateDir is where the place maker keeps its places
 	// (checkout.DockerOptions.StateDir); empty is the maker's default.
 	StateDir string
+	// LooksSecret says which ignored files a clone place leaves out
+	// (checkout.DockerOptions.LooksSecret); nil leaves out none.
+	LooksSecret func(path string) bool
 	// Project is the session's project name, passed to the offering's
 	// --project; "" omits it.
 	Project string
@@ -153,6 +156,7 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 		StateDir:   o.StateDir,
 		// How many runs' output a place keeps, which check_output reads.
 		MaxKeptRuns: o.Host.CheckKeptRuns,
+		LooksSecret: o.LooksSecret,
 	}
 	if sc := serviceConfig(r.Services); sc != nil {
 		if err := sc.Check(); err != nil {

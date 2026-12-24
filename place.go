@@ -17,6 +17,7 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
@@ -175,18 +176,19 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 		newServer = boxplace.NewServer
 	}
 	srv, err := newServer(ctx, boxplace.Options{
-		Host:       hc,
-		Request:    s.Request,
-		Mode:       workspace.MakeMode(s.Mode),
-		Persistent: s.Lifetime == config.BoxLifetimePersistent,
-		Location:   projectDir,
-		Workdir:    workdir,
-		Dax:        self,
-		Project:    name,
-		Say:        func(line string) { fmt.Fprintln(w, view.Clean(line)) },
-		Found:      found,
-		PassEnv:    passEnv,
-		Never:      never,
+		Host:        hc,
+		Request:     s.Request,
+		Mode:        workspace.MakeMode(s.Mode),
+		Persistent:  s.Lifetime == config.BoxLifetimePersistent,
+		Location:    projectDir,
+		Workdir:     workdir,
+		Dax:         self,
+		Project:     name,
+		LooksSecret: coding.LooksSecret,
+		Say:         func(line string) { fmt.Fprintln(w, view.Clean(line)) },
+		Found:       found,
+		PassEnv:     passEnv,
+		Never:       never,
 	}, boxplace.ServerSettings{
 		Name: p.name, Version: p.version, Sets: sets, MaxReadBytes: maxRead,
 		// Held with dax's warnings while a front has the screen.

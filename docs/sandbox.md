@@ -617,9 +617,9 @@ use mode `rw`, or ask rules, for a project you want to be asked about.
 A clone box holds more of yours than the files you committed, and its
 tools now read all of it without asking:
 
-- your gitignored files, a real `.env` among them: each file up to
-  1 MiB, 64 MiB in all, and ignored directories whole (up to 64 of
-  them), as overlays;
+- your gitignored files, but for those whose names look like a secret's
+  (below): each file up to 1 MiB, 64 MiB in all, and ignored directories
+  whole (up to 64 of them), as overlays;
 - your uncommitted changes and untracked files;
 - where the box's directory is not itself a repository, everything else
   in it, as an overlay;
@@ -631,6 +631,19 @@ tools now read all of it without asking:
   dependencies, your other projects' too;
 - a repository that cannot be cloned, bound read-only with its `.git`,
   a token in its remote URL included.
+
+A gitignored file or directory whose name looks like a secret's stays
+out, and the start of the session names each: `.env*`, `.npmrc`,
+`.netrc`, `.pgpass`, `.git-credentials`, `id_*`, `credentials*`,
+`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*secret*`, `.kube/config`,
+`.docker/config.json`, `.aws` and `.ssh`, in any case. It is a guard by
+name and covers only that. Still in the box are such a file inside a
+directory that is ignored itself (`node_modules/p/.env`), one that is
+not ignored, one outside every repository, one in a repository that
+cannot be cloned, one ever committed, and what a persistent box made by
+an earlier dax holds. A program that needs its `.env` does not find it
+there: give it what it needs another way, or use mode `rw`, which mounts
+the project as it is.
 
 Not there: the model's key and the rest of dax's environment (unless a
 file above holds them), the units' secrets, and your git credentials

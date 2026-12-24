@@ -70,13 +70,13 @@ func TestABackgroundProcessEndIsDrawnAsACommandsOutput(t *testing.T) {
 		expanded         []string
 		collapsedNoLines bool
 	}{
-		{name: "exit 0", command: "sleep 1; echo one; echo two", first: "[1] exited 0 after 1s: sleep 1; echo one; echo two",
+		{name: "exit 0", command: "sleep 1.4; echo one; echo two", first: "[1] exited 0 after 1s: sleep 1.4; echo one; echo two",
 			collapsed: []string{"· 2 lines (ctrl+o)"},
 			expanded:  []string{"one", "two", "exit 0 after 1s"}},
-		{name: "exit 0 with no output", command: "sleep 1", first: "[1] exited 0 after 1s: sleep 1",
+		{name: "exit 0 with no output", command: "sleep 1.4", first: "[1] exited 0 after 1s: sleep 1.4",
 			collapsed: []string{},
 			expanded:  []string{"exit 0 after 1s"}},
-		{name: "exit 3", command: "sleep 1; echo a; echo b; echo c; echo d; echo oops; exit 3", first: "[1] exited 3 after 1s: ",
+		{name: "exit 3", command: "sleep 1.4; echo a; echo b; echo c; echo d; echo oops; exit 3", first: "[1] exited 3 after 1s: ",
 			collapsed: []string{"exit 3 after 1s", "… 2 lines before", "c", "d", "oops"},
 			expanded:  []string{"a", "b", "c", "d", "oops", "exit 3 after 1s"}},
 	} {
@@ -100,7 +100,7 @@ func TestABackgroundProcessEndIsDrawnAsACommandsOutput(t *testing.T) {
 
 func TestAKilledBackgroundProcessIsDrawnAsKilled(t *testing.T) {
 	rs := Renderers("")
-	c := realProcessEnd(t, "sleep 1; kill -9 $$")
+	c := realProcessEnd(t, "sleep 1.4; kill -9 $$")
 	t.Logf("the tool wrote %q", c.Output)
 	got := drawn(rs["background"].Body(c, true))
 	if len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "killed by signal after") {
