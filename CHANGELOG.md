@@ -10,7 +10,9 @@ versions may break flags and the config file.
 - Fixed: `dax -p` and an editor's turn over ACP could end while the result of a background task was on its way to the model, which then never acted on it.
 - Changed: a `--box` session in mode `clone` leaves gitignored files whose names look like a secret's (`.env*`, `*.pem`, `id_*`, `credentials*`, `*secret*` and the others a read of asks about) out of the box, and names each at the start. A program in the box that needs its `.env` does not find it. `docs/sandbox.md` lists what is not covered.
 - Changed: the public API: `ext/coding` has `LooksSecret`.
-- Dependencies: agentworkspace v0.0.29, whose place maker can leave ignored files that look like a secret out of a clone.
+- Changed: a Go check runs on the Go version the project asks for: the installed go, or the newer one its `go.mod` or `go.work` names. A project that needed a newer Go than the installed one failed before anything compiled, told as tests that did not run. On your machine go takes that version from the module cache or downloads it, checked against the checksum database; a check may now do that.
+- Changed: in a box, go, the checks' and a command's, runs on the version the project names when your module cache holds it; nothing is downloaded there. Where the cache lacks it, go fails and names it: run `go` in the project on your machine once, or use an image with that version. A `toolchain` line newer than the image's Go, which was passed over, counts too.
+- Dependencies: agentworkspace v0.0.30, whose place maker can leave ignored files that look like a secret out of a clone and whose go in a place follows the project's version; workspace-mcp v0.0.24 and agentecosystem v0.0.5, whose Go checks do.
 
 ## v0.0.105 - 2026-12-24
 
