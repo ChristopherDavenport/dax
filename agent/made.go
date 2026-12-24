@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/ChristopherDavenport/agenttool"
 	mcpclient "github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -192,6 +193,25 @@ func (m sessionWorkspaces) Find(name string) (extension.Joined, bool) {
 		return w.as, true
 	}
 	return extension.Joined{}, false
+}
+
+// Tool implements extension.Workspaces.
+func (m sessionWorkspaces) Tool(name string) (agenttool.Tool, bool) {
+	server, _ := serverOfTool(name)
+	label, ok := m.s.made.get(server)
+	if !ok {
+		return nil, false
+	}
+	r, ok := m.s.Kit.MCP(label)
+	if !ok {
+		return nil, false
+	}
+	for _, t := range r.Tools() {
+		if t.Name() == name {
+			return m.s.wrapTool(t), true
+		}
+	}
+	return nil, false
 }
 
 // Occupy implements extension.Workspaces.

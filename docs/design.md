@@ -319,6 +319,19 @@ place, and brings a copy's work into its source or lands it. A peer made
 with `workspace` is built from what the join found (`agents.PeerConfig`),
 and no resumed session builds it again.
 
+A created peer given the three tools makes its own. What an agent may list
+and close is one rule, what it holds a tool of: the main agent the
+session's tools, a peer those its `extension.Holder` notes, which dax-a2a
+puts on the context of the peer's runs. A holder notes made workspaces'
+tools alone. A peer-made server is filtered out
+of the session's tools, and reaches its maker, and whom it hands it to,
+through `extension.Workspaces.Tool`, from the maker's next turn (a
+`ToolProvider` over the peer's own). The holder also keeps what the peer
+and those under it made: `peer_close` calls it, which closes each as
+`workspace_close` does without dropping, and keeps the peer if one fails.
+A peer's definition records which of its tools were a workspace's (`made`),
+so that a peer built again leaves those out.
+
 A `peer_create` may name its peer's tools (`ext/agents/grant.go`):
 any of the creating conversation's, resolved by name through `Env.Tool`,
 which finds an extension's, the kit's own and a deferred MCP server's

@@ -123,14 +123,19 @@ func inWorkspace(ctx context.Context, env extension.Env, p PeerSpec) ([]string, 
 		return p.Tools, "", nil
 	}
 	w, ok := env.Workspaces().Find(p.Workspace)
-	names := w.Tools
-	if held, nested := ctx.Value(grantKey{}).([]string); nested {
-		names = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !slices.Contains(held, n) })
-	}
+	_, nested := ctx.Value(grantKey{}).([]string)
+	// The creator's: a peer's those its holder notes, the main agent's the session's.
+	names := slices.DeleteFunc(slices.Clone(w.Tools), func(n string) bool {
+		if nested {
+			return !slices.Contains(extension.HolderFrom(ctx).Tools(), n)
+		}
+		_, has := env.Tool(n)
+		return !has
+	})
 	if _, caller := env.Caller(ctx); caller || !ok || len(names) == 0 {
 		return nil, "", fmt.Errorf("no workspace %q: workspaces lists those there are", p.Workspace)
 	}
-	return append(slices.Clone(names), p.Tools...), fmt.Sprintf(workspaceNote, p.Workspace, w.Statement), nil
+	return append(names, p.Tools...), fmt.Sprintf(workspaceNote, p.Workspace, w.Statement), nil
 }
 
 // inWorkdir is cfg for a peer that works from dir (in the workspace, relative to its

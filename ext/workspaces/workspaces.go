@@ -91,6 +91,9 @@ type row struct {
 	// into takes a copy's work, nil from the directory; source is into's row, if any.
 	into   Place
 	source *row
+	// maker is the peer that made it, nil for the main agent: the server of one a peer
+	// made is offered to no one but through that peer's holder.
+	maker *extension.Holder
 	// op is held through a close, and through a bring into this one.
 	op sync.Mutex
 	// returned and gone are under the table's lock.
@@ -122,16 +125,34 @@ func (t *table) remove(r *row) {
 	t.rows = slices.DeleteFunc(t.rows, func(o *row) bool { return o == r })
 }
 
-// offered keeps a workspace's harness tools from every model (agentkit.WithToolFilter).
+// offered keeps a workspace's harness tools from every model, and every tool of one a
+// peer made from the session's (agentkit.WithToolFilter).
 func (t *table) offered(_ string, tl agenttool.Tool) bool {
 	rest, ok := strings.CutPrefix(tl.Name(), "mcp__")
 	name, tool, cut := strings.Cut(rest, "__")
-	if !ok || !cut || !slices.Contains(harness, tool) {
+	if !ok || !cut {
 		return true
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.find(name) == nil
+	r := t.find(name)
+	return r == nil || r.maker == nil && !slices.Contains(harness, tool)
+}
+
+// holds says the agent on ctx holds a tool of r: a peer one it was handed or made, the
+// main agent the session's tools, which are every workspace's that no peer made.
+func holds(ctx context.Context, r *row) bool {
+	h := extension.HolderFrom(ctx)
+	if h == nil {
+		return r.maker == nil
+	}
+	return slices.ContainsFunc(h.Tools(), func(n string) bool { return strings.HasPrefix(n, "mcp__"+r.name+"__") })
+}
+
+// ofSession says the agent on ctx holds a tool of the session's own workspace.
+func ofSession(ctx context.Context) bool {
+	h := extension.HolderFrom(ctx)
+	return h == nil || h.Session
 }
 
 // create makes the workspace name, from the workspace from, "" for the directory.
@@ -139,22 +160,27 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 	working, machine := t.env.WorkspaceNames()
 	own, ownID := t.maker.Own()
 	most, _ := t.maker.Limits()
-	r := &row{name: name, from: "the directory dax was started in, on " + machine}
+	maker := extension.HolderFrom(ctx)
+	r := &row{name: name, from: "the directory dax was started in, on " + machine, maker: maker}
 	var sourceID string
+	session := ofSession(ctx)
+	none := fmt.Errorf("no workspace %q: %s lists those there are", from, listTool)
 	t.mu.Lock()
 	err := func() error {
 		switch {
-		case t.find(name) != nil || name == working || name == machine:
-			return fmt.Errorf("the name %s is taken", name)
-		case t.used[name]:
-			return fmt.Errorf("the name %s was used by a workspace that has ended: choose another", name)
+		// One answer, so that it tells nothing of a workspace the caller holds none of.
+		case t.find(name) != nil || t.used[name] || name == working || name == machine:
+			return fmt.Errorf("the name %s cannot be used: choose another", name)
 		case len(t.rows) >= most:
-			return fmt.Errorf("%d workspaces are open, the most there may be: close one first", most)
+			return fmt.Errorf("at most %d workspaces may be open at once: one has to be closed first", most)
 		case from == working && own != nil:
+			if !session {
+				return none
+			}
 			r.into, sourceID, r.from = own, ownID, "the workspace "+from
 		case from != "" && from != machine:
-			if r.source = t.find(from); r.source == nil || r.source.at == nil || r.source.returned {
-				return fmt.Errorf("no workspace %q: %s lists those there are", from, listTool)
+			if r.source = t.find(from); r.source == nil || r.source.at == nil || r.source.returned || !holds(ctx, r.source) {
+				return none
 			}
 			r.into, sourceID, r.from = r.source.at, r.source.id, "the workspace "+from
 		}
@@ -164,6 +190,10 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 	t.mu.Unlock()
 	if err != nil {
 		return agenttool.Result{}, err
+	}
+	// peer_close of the maker ends it, which never drops.
+	if maker != nil {
+		maker.Made(func(ctx context.Context) (string, error) { return t.end(ctx, r, false) })
 	}
 	link, err := t.maker.Open(ctx)
 	if err != nil {
@@ -194,7 +224,7 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 			as := extension.Joined{ID: made.ID, Statement: place.Render(made.Place)}
 			statement = as.Statement
 			for _, tl := range c.Tools() {
-				if t.offered("", tl) {
+				if !slices.Contains(harness, strings.TrimPrefix(tl.Name(), "mcp__"+name+"__")) {
 					tools = append(tools, tl.Name())
 					if slices.Contains(work, strings.TrimPrefix(tl.Name(), "mcp__"+name+"__")) {
 						as.Tools = append(as.Tools, tl.Name())
@@ -207,6 +237,10 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 	if err != nil {
 		t.remove(r)
 		return agenttool.Result{}, err
+	}
+	// The maker holds every tool of it, from here.
+	if maker != nil {
+		maker.Add(tools...)
 	}
 	t.mu.Lock()
 	r.id, r.at = made.ID, at
@@ -234,7 +268,7 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 		holds = "Its uncommitted edits and untracked files went along, not its ignored files."
 	}
 	load := ""
-	if kit := t.env.Kit(); kit != nil && kit.ToolSearch() != nil {
+	if kit := t.env.Kit(); maker == nil && kit != nil && kit.ToolSearch() != nil {
 		load = " (load with " + agentkit.ToolSearchTool + " any that are not offered)"
 	}
 	fmt.Fprintf(&b, "\n%s %s brings the work back.\nIts tools, from your next turn%s: %s\n\n%s", holds, closeTool, load, strings.Join(tools, ", "), statement)
@@ -254,17 +288,21 @@ func plainly(err error, derived bool) error {
 	return fmt.Errorf("no workspace could be made of the directory (a repository with submodules or nested repositories cannot be copied): %w", err)
 }
 
-// list is the workspaces the caller works in and holds tools of.
-func (t *table) list() (agenttool.Result, error) {
+// list is the workspaces the caller holds a tool of, and this machine.
+func (t *table) list(ctx context.Context) (agenttool.Result, error) {
 	working, machine := t.env.WorkspaceNames()
-	lines := []string{"- " + working + ": the one you work in"}
-	if machine != working {
+	session := ofSession(ctx)
+	var lines []string
+	if session {
+		lines = append(lines, "- "+working+": the session's own")
+	}
+	if machine != working || !session {
 		lines = append(lines, "- "+machine+": this machine, the directory dax was started in")
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, r := range t.rows {
-		if r.at == nil {
+		if r.at == nil || !holds(ctx, r) {
 			continue
 		}
 		line := fmt.Sprintf("- %s: a copy of %s; its tools are mcp__%s__*%s", r.name, r.from, r.name, r.network)
@@ -276,23 +314,37 @@ func (t *table) list() (agenttool.Result, error) {
 	return agenttool.Text(strings.Join(lines, "\n")), nil
 }
 
-// close ends the workspace name, bringing its work back, or dropping it.
+// close is workspace_close: it ends the workspace name, if the caller holds it.
 func (t *table) close(ctx context.Context, name string, drop bool) (agenttool.Result, error) {
-	none := fmt.Errorf("no workspace %q: %s lists those there are", name, listTool)
 	t.mu.Lock()
 	r := t.find(name)
-	made := r != nil && r.at != nil
+	held := r != nil && r.at != nil && holds(ctx, r)
 	t.mu.Unlock()
-	if !made {
-		return agenttool.Result{}, none
+	var said string
+	var err error
+	if held {
+		said, err = t.end(ctx, r, drop)
 	}
+	if said == "" && err == nil {
+		err = fmt.Errorf("no workspace %q: %s lists those there are", name, listTool)
+	}
+	return agenttool.Text(said), err
+}
+
+// end ends r, bringing its work back, or dropping it, and says what became of it; ""
+// with no error for one already ended.
+func (t *table) end(ctx context.Context, r *row, drop bool) (string, error) {
+	name := r.name
 	r.op.Lock()
 	defer r.op.Unlock()
 	t.mu.Lock()
-	gone, returned := r.gone, r.returned
+	gone, made, returned := r.gone, r.at != nil, r.returned
 	t.mu.Unlock()
-	if gone {
-		return agenttool.Result{}, none
+	switch {
+	case gone:
+		return "", nil
+	case !made:
+		return "", fmt.Errorf("%s is not closed: it is still being made", name)
 	}
 	// No agent starts in it from here, unless it is left open: not one returned, whose
 	// tools have ended.
@@ -303,7 +355,7 @@ func (t *table) close(ctx context.Context, name string, drop bool) (agenttool.Re
 		}
 	}()
 	if len(who) > 0 {
-		return agenttool.Result{}, fmt.Errorf("%s is not closed: working in it: %s; wait for that work, or cancel its task", name, strings.Join(who, ", "))
+		return "", fmt.Errorf("%s is not closed: working in it: %s; wait for that work, or cancel its task", name, strings.Join(who, ", "))
 	}
 	var back workspace.Returned
 	var err error
@@ -339,16 +391,16 @@ func (t *table) close(ctx context.Context, name string, drop bool) (agenttool.Re
 	}
 	switch {
 	case err != nil && returned:
-		return agenttool.Result{}, fmt.Errorf("%s is returned and its work is held, but was not brought back or dropped; %s it again: %w", name, closeTool, err)
+		return "", fmt.Errorf("%s is returned and its work is held, but was not brought back or dropped; close it again: %w", name, err)
 	case err != nil:
-		return agenttool.Result{}, fmt.Errorf("%s is not closed: %w\nIts tools have ended and its work is held: %s it again%s", name, err, closeTool, after(back))
+		return "", fmt.Errorf("%s is not closed: %w\nIts tools have ended and its work is held: close it again%s", name, err, after(back))
 	}
 	err = t.env.Workspaces().Leave(name)
 	t.remove(r)
 	if err != nil {
 		said += "\nclosing its connection: " + err.Error()
 	}
-	return agenttool.Text("Workspace " + name + " is closed: " + said), nil
+	return "Workspace " + name + " is closed: " + said, nil
 }
 
 // after is what a return or an abandon answered, on lines of its own, "" for nothing.
@@ -407,30 +459,24 @@ type closeArgs struct {
 }
 
 func (t *table) tools() []agenttool.Tool {
-	// run refuses all but the main agent, and makes a task of what may take long.
-	run := func(ctx context.Context, tool, doing string, fn agenttool.TaskFunc) (agenttool.Result, error) {
-		if extension.AgentNameFrom(ctx) != "" {
-			return agenttool.Result{}, fmt.Errorf("%s is the main conversation's: a peer cannot use it yet", tool)
-		}
-		if doing == "" {
-			return fn(ctx)
-		}
+	// run makes a task of what may take long.
+	run := func(ctx context.Context, doing string, fn agenttool.TaskFunc) (agenttool.Result, error) {
 		return agenttool.RunAsTaskFunc(ctx, fn, func(k agenttool.Task) agenttool.Result {
 			return agenttool.Text(fmt.Sprintf("%s is running as task %s. Its result comes to you by itself.", doing, k.ID()))
 		})
 	}
 	return []agenttool.Tool{
-		agenttool.New(createTool, "Make a workspace: an isolated copy in a container, with its own tools mcp__<name>__bash, read and the rest, which run unasked once the person allows this call. Without from it copies the directory dax was started in, even in a --box session, whose own tools act in the box: the working tree as it stands, ignored files included (each up to 1 MiB, 64 MiB in all), but for those whose names look like a secret's, such as .env. A copy of a workspace holds its commits, uncommitted edits and untracked files, not its ignored ones. "+closeTool+" brings the work back, uncommitted edits inside the returned commit; ignored files do not come back.",
+		agenttool.New(createTool, "Make a workspace: an isolated copy in a container, with its own tools mcp__<name>__bash, read and the rest, which run unasked once the person allows this call. Without from it copies the directory dax was started in, even in a --box session, whose own tools act in the box: the working tree as it stands, ignored files included (each up to 1 MiB, 64 MiB in all), but for those whose names look like a secret's, such as .env. A copy of a workspace holds its commits, uncommitted edits and untracked files, not its ignored ones. "+closeTool+" brings the work back, uncommitted edits inside the returned commit; ignored files do not come back. A peer given this tool wants workspaces and workspace_close named too.",
 			func(ctx context.Context, a createArgs) (agenttool.Result, error) {
-				return run(ctx, createTool, "Making the workspace "+a.Name, func(ctx context.Context) (agenttool.Result, error) { return t.create(ctx, a.Name, a.From) })
+				return run(ctx, "Making the workspace "+a.Name, func(ctx context.Context) (agenttool.Result, error) { return t.create(ctx, a.Name, a.From) })
 			}),
-		agenttool.New(listTool, "List the workspaces: the one you work in and those you made, by name.",
+		agenttool.New(listTool, "List the workspaces you work in, made or hold a tool of, by name.",
 			func(ctx context.Context, _ agenttool.NoArgs) (agenttool.Result, error) {
-				return run(ctx, listTool, "", func(context.Context) (agenttool.Result, error) { return t.list() })
+				return t.list(ctx)
 			}, agenttool.WithAnnotations(agenttool.Annotations{ReadOnly: true})),
 		agenttool.New(closeTool, "Close a workspace and bring its work back as git branches, which nothing merges: one made from the directory lands there, a copy of a workspace is brought into it. Commands still running in it end.",
 			func(ctx context.Context, a closeArgs) (agenttool.Result, error) {
-				return run(ctx, closeTool, "Closing the workspace "+a.Name, func(ctx context.Context) (agenttool.Result, error) { return t.close(ctx, a.Name, a.DropWork) })
+				return run(ctx, "Closing the workspace "+a.Name, func(ctx context.Context) (agenttool.Result, error) { return t.close(ctx, a.Name, a.DropWork) })
 			}),
 	}
 }
@@ -477,6 +523,7 @@ func New(m Maker) extension.Extension {
 		Owns: []string{createTool, listTool, closeTool},
 		// An A2A caller is offered none of them.
 		PersonOnly: []string{createTool, listTool, closeTool},
+		PeerTools:  []string{createTool, listTool, closeTool},
 		Policy:     policy.Rules{Allow: []string{listTool, closeTool}},
 		Origins:    extension.Harness(createTool, listTool, closeTool),
 		ModeRules:  map[string]policy.Rules{policy.ModePlan: {Deny: []string{createTool, closeTool}}},

@@ -180,6 +180,14 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 			return refuse(fmt.Errorf("the peer %s's work did not stop in time; call %s again", a.Name, CloseTool))
 		}
 	}
+	// What it and the peers under it made is brought back first, never dropped.
+	back, err := p.holder.Close(ctx)
+	if err != nil {
+		if back != "" {
+			back += "\n"
+		}
+		return refuse(fmt.Errorf("%sthe peer %s stays: %w\nCall %s again to close it", back, a.Name, err, CloseTool))
+	}
 	// A task left waiting on the peer's question is cancelled while the
 	// peer is still served.
 	p.closeTools()
@@ -189,6 +197,9 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	delete(c.closingNames, a.Name)
 	c.mu.Unlock()
 	out := fmt.Sprintf("Closed the peer %s.", a.Name)
+	if back != "" {
+		out += "\n" + back
+	}
 	if working {
 		out += " Its running work was cancelled; what it answers from now on is discarded."
 	}

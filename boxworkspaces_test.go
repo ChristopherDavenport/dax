@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -48,11 +49,18 @@ type prompted struct {
 	// childSent and childTold are a peer's last request's tools and instructions.
 	childSent []string
 	childTold string
+	// peers are the models of the peers whose instructions hold their mark.
+	peers map[string]*peerModel
 }
 
 func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for mark, p := range m.peers {
+		if strings.Contains(req.Instructions, mark) {
+			return p.answer(req, sink)
+		}
+	}
 	child := strings.Contains(req.Instructions, "You are a sub-agent of dax")
 	var calls [][2]string
 	var sent []string
@@ -66,7 +74,7 @@ func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, 
 	} else {
 		m.sent = sent
 	}
-	step := 0
+	step, task := 0, ""
 	for _, it := range req.Input {
 		switch v := it.(type) {
 		case *openresponses.Message:
@@ -77,6 +85,9 @@ func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, 
 			}
 		case *openresponses.FunctionCallOutput:
 			step++
+			if found := startedTask.FindStringSubmatch(v.Output.Text); found != nil {
+				task = found[1]
+			}
 			if child {
 				m.childSaw = v.Output.Text
 			}
@@ -88,7 +99,7 @@ func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, 
 		if err != nil {
 			return err
 		}
-		if err := call.Arguments(calls[step][1]); err != nil {
+		if err := call.Arguments(strings.ReplaceAll(calls[step][1], "$TASK", task)); err != nil {
 			return err
 		}
 		if err := call.Close(); err != nil {
@@ -108,6 +119,10 @@ func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, 
 	}
 	return em.Complete()
 }
+
+// startedTask finds the id of a task a call started, which $TASK in a later call of the
+// script names.
+var startedTask = regexp.MustCompile(`running as task ([0-9a-f]{32})`)
 
 // spacesRig is a session with dax-workspaces over a box server on the fake maker.
 type spacesRig struct {
@@ -189,7 +204,13 @@ func (r *spacesRig) run(t *testing.T, calls ...[2]string) []string {
 			r.asked, r.why = append(r.asked, c.Name), append(r.why, reason)
 			return agent.PermitAnswer{Allow: !slices.Contains(r.deny, c.Name)}
 		},
-		Reply: func(agentturn.Question) agenttool.Answer { return agenttool.Answer{Action: agenttool.ActionAccept} },
+		Reply: func(q agentturn.Question) agenttool.Answer {
+			// A peer's call the policy asks about comes as a question.
+			if q.Call != nil {
+				r.asked, r.why = append(r.asked, q.Call.Name), append(r.why, q.Elicitation.Message)
+			}
+			return agenttool.Answer{Action: agenttool.ActionAccept}
+		},
 	}, openresponses.UserText(prompt))
 	if err != nil {
 		t.Fatal(err)
@@ -481,7 +502,7 @@ func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
 		t.Fatalf("the peer's tool did not run while w was open: %q", r.model.childSaw)
 	}
 	r.run(t, [2]string{"workspace_close", `{"name":"w"}`})
-	if got := strings.Join(r.run(t, [2]string{"workspace_create", `{"name":"w"}`}), "\n"); !strings.Contains(got, "the name w was used by a workspace that has ended") {
+	if got := strings.Join(r.run(t, [2]string{"workspace_create", `{"name":"w"}`}), "\n"); !strings.Contains(got, "the name w cannot be used: choose another") {
 		t.Errorf("a second w: %q", got)
 	}
 	r.model.child = [][2]string{bashCall("w", "touch peer-came-back && ls")}
@@ -547,12 +568,12 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 	}
 
 	again := [2]string{"peer_send", `{"peer":"p","input":"again"}`}
-	refused := func(when string) {
+	refused := func(when, why string) {
 		t.Helper()
-		if got := strings.Join(r.run(t, again), "\n"); !strings.Contains(got, "its workspace w has ended") {
+		if got := strings.Join(r.run(t, again), "\n"); !strings.Contains(got, why) {
 			t.Errorf("a send %s: %q", when, got)
 		}
-		if got := strings.Join(r.run(t, [2]string{"peers", `{"name":"p"}`}), "\n"); !strings.Contains(got, "its workspace w has ended") || strings.Contains(got, "in the workspace w") {
+		if got := strings.Join(r.run(t, [2]string{"peers", `{"name":"p"}`}), "\n"); !strings.Contains(got, why) || strings.Contains(got, "in the workspace w") {
 			t.Errorf("peers %s: %q", when, got)
 		}
 	}
@@ -560,10 +581,10 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 		t.Errorf("peers while it is open: %q", got)
 	}
 	r.run(t, [2]string{"workspace_close", `{"name":"w"}`})
-	refused("after the close")
+	refused("after the close", "its workspace w has ended")
 	r.resume(t)
 	r.create(t, `{"name":"w"}`)
-	refused("in a resumed session")
+	refused("in a resumed session", "it no longer has its workspace w")
 }
 
 // resume closes the rig's session and takes it up again, which leaves no workspace open.
@@ -581,21 +602,31 @@ func (r *spacesRig) resume(t *testing.T) {
 	r.s = s
 }
 
-// A recorded peer handed a tool by its name is not built over the tool a later
-// workspace has of that name, and is closed without being built.
+// A resumed session does not give a recorded peer a tool of an ended workspace, nor of a
+// later one of the name: the peer goes on without it and is told, and one with none
+// left takes no message, which a further resume finds the same.
 func TestARecordedPeerDoesNotTakeALaterWorkspacesTool(t *testing.T) {
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
-	create := [2]string{"peer_create", `{"name":"p","description":"d","tools":["mcp__w__bash"]}`}
-	r.run(t, create)
-	r.resume(t)
-	r.create(t, `{"name":"w"}`)
-	out := r.run(t, [2]string{"peer_send", `{"peer":"p","input":"go"}`}, [2]string{"peer_close", `{"name":"p"}`}, create)
-	for i, want := range []string{"the one of that name now is another", "Closed the peer p.", "Created the peer p"} {
-		if i >= len(out) || !strings.Contains(out[i], want) {
-			t.Errorf("answered %q, want %q in turn", out, want)
+	p, q := &peerModel{}, &peerModel{}
+	r.peers(map[string]*peerModel{"MARK-p.": p, "MARK-q.": q})
+	create := made("q", `,"tools":["mcp__w__bash"]`)
+	r.run(t, made("p", `,"tools":["mcp__w__bash","read"]`), create)
+	for _, when := range []string{"resumed", "resumed again"} {
+		r.resume(t)
+		r.create(t, `{"name":"w"}`)
+		out := r.run(t, sendTo("p", false), sendTo("q", false), [2]string{"peers", `{"name":"q"}`})
+		says(t, when+": the send to the peer with a tool left", out[0], "done")
+		says(t, when+": it is told", p.told, "You no longer have mcp__w__bash")
+		if !slices.Contains(p.offered, "read") || slices.ContainsFunc(p.offered, func(n string) bool { return n == "mcp__w__bash" || n == "bash" }) {
+			t.Errorf("%s: it is offered %v", when, p.offered)
+		}
+		for _, o := range out[1:] {
+			says(t, when+": the peer with none left", o, "it no longer has any tool it was given")
 		}
 	}
+	out := r.run(t, [2]string{"peer_close", `{"name":"q"}`}, create)
+	says(t, "its name", strings.Join(out, "\n"), "Closed the peer q.", "Created the peer q")
 }
 
 // A send that comes while a workspace is being closed, its return under way, is refused,
@@ -734,8 +765,8 @@ func TestTheWorkspaceToolsAreSelectedWithAMaker(t *testing.T) {
 	}
 	r := newSpacesRig(t, false, nil)
 	for _, n := range []string{"workspace_create", "workspaces", "workspace_close"} {
-		if !slices.Contains(r.env.PeerRefused(), n) {
-			t.Errorf("a peer can be given %s", n)
+		if slices.Contains(r.env.PeerRefused(), n) {
+			t.Errorf("a peer cannot be given %s", n)
 		}
 	}
 }

@@ -7,6 +7,10 @@ package a2a_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/dax/ext/tasks"
+	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/policy"
 	"slices"
 	"strings"
 	"testing"
@@ -253,5 +257,59 @@ func TestTwoSendsToOneConversationRunInOrder(t *testing.T) {
 	}
 	if !strings.Contains(sends[second], "items: [user assistant user]") {
 		t.Errorf("the second answer = %q, want it to have seen the first message and its answer", sends[second])
+	}
+}
+
+// A peer's conversation cut in a tool call goes on when it is read from the record, also
+// where the peer no longer has that tool: a resume with a changed tool set.
+func TestACutCallOnTheRecordDoesNotStopTheConversation(t *testing.T) {
+	store := agentsession.NewMemoryStore()
+	dir, userDir := t.TempDir(), t.TempDir()
+	started := make(chan struct{}, 1)
+	hold := extension.Extension{Name: "hold", Policy: policy.Rules{Allow: []string{"hold"}},
+		Tools: func(extension.ToolEnv) []agenttool.Tool {
+			return []agenttool.Tool{agenttool.NewFunc("hold", "Waits.", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, _ agenttool.Call) (agenttool.Result, error) {
+				started <- struct{}{}
+				<-ctx.Done()
+				return agenttool.Result{}, ctx.Err()
+			})}
+		}}
+	model := &teamScript{}
+	options := func(more ...extension.Extension) agent.Options {
+		o := peerOptions(model, store, dir, userDir)
+		o.Policy.User.Allow = append(o.Policy.User.Allow, "task_cancel")
+		o.Extensions = append(append(o.Extensions, tasks.New()), more...)
+		return o
+	}
+	first, err := agent.New(t.Context(), options(hold))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model.add("main", daxa2a.CreateTool, createPeer("reader", "AAA-MARKER", ""))
+	model.add("main", daxa2a.SendTool, `{"peer":"reader","input":"wait","background":true}`)
+	model.add("AAA", "hold", `{}`)
+	out := drive(t, first, "go")
+	_, task, ok := strings.Cut(out[len(out)-1], "running as task ")
+	if !ok || len(task) < 32 {
+		t.Fatalf("the send answered %q", out)
+	}
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the peer's call never began")
+	}
+	mainCall(t, first, model, "task_cancel", `{"id":"`+task[:32]+`"}`)
+	id := first.ID()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	resumed, err := agent.Resume(t.Context(), options(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resumed.Close() })
+	if got := mainCall(t, resumed, model, daxa2a.SendTool, `{"peer":"reader","input":"again"}`); got != "ok" {
+		t.Errorf("the resumed peer's next message answered %q", got)
 	}
 }

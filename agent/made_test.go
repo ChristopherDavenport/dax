@@ -19,6 +19,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ChristopherDavenport/dax/ext/toolsearch"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 )
@@ -636,7 +637,7 @@ func TestAFailedJoinLeavesNothing(t *testing.T) {
 }
 
 // A joined workspace is found as it was made until it is closing, which names those
-// working in it, each once.
+// working in it, each once, and gives their tools.
 func TestAJoinedWorkspaceKeepsWhoWorksInIt(t *testing.T) {
 	f := &fakeWorkspace{}
 	s := newSession(t, options(t, &scripted{}))
@@ -652,6 +653,14 @@ func TestAJoinedWorkspaceKeepsWhoWorksInIt(t *testing.T) {
 	spaces.Occupy("w", "bee", func() bool { return busy })
 	spaces.Occupy("w", "ant", func() bool { return false })
 	spaces.Occupy("w", "bee", func() bool { return busy })
+	if tl, ok := spaces.Tool("mcp__w__bash"); !ok || tl.Name() != "mcp__w__bash" {
+		t.Errorf("its tool: %v, %v", tl, ok)
+	}
+	for _, name := range []string{"mcp__w__nothing", "mcp__x__bash", "bash"} {
+		if _, ok := spaces.Tool(name); ok {
+			t.Errorf("a tool %s", name)
+		}
+	}
 	got, reopen := spaces.Closing("w")
 	if !slices.Equal(got, []string{"bee"}) {
 		t.Errorf("working: %q", got)
@@ -766,5 +775,41 @@ func TestAMadeWorkspacesToolsAreHeldBackUnlessCallersAreServed(t *testing.T) {
 		if got := s.deferMCP("mcp:#1 w", big); got == serves {
 			t.Errorf("serving callers %v: held back %v", serves, got)
 		}
+	}
+}
+
+// A held-back tool of a made workspace, in no list the session offers until loaded, is
+// still found by name, which is how the main agent gives the workspace to a peer.
+func TestAHeldBackWorkspaceToolIsFoundByName(t *testing.T) {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "ws", Version: "1"}, nil)
+	mcp.AddTool(srv, &mcp.Tool{Name: "big", Description: strings.Repeat("big. ", MCPDeferBytes/4)},
+		func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+			return &mcp.CallToolResult{}, nil, nil
+		})
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(context.Background(), st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ss.Close() })
+	model := &scripted{}
+	o := options(t, model)
+	o.Extensions = append(o.Extensions, toolsearch.New())
+	s := newSession(t, o)
+	spec := (&fakeWorkspace{}).spec(t, "w", "p1")
+	spec.Transport = ct
+	join(t, s, spec)
+	env := &sessionEnv{s: s}
+	if _, ok := env.Tool("mcp__w__big"); !ok {
+		t.Error("the held-back tool is not found")
+	}
+	if _, err := s.Prompt(t.Context(), openresponses.UserText("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := env.Tool("mcp__w__big"); !ok {
+		t.Error("the held-back tool is not found after a turn")
+	}
+	if info := s.Info().MCP; len(info) != 1 || info[0].Deferred != 1 || info[0].Loaded != 0 {
+		t.Errorf("not held back, so this shows nothing: %+v", info)
 	}
 }
