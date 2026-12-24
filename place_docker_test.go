@@ -62,6 +62,10 @@ func TestBoxPlaceDocker(t *testing.T) {
 	output("git", append(git, "init", "--quiet")...)
 	output("git", append(git, "add", "of-the-project")...)
 	output("git", append(git, "commit", "--quiet", "-m", "init")...)
+	// Ignored by git: .env stays out of the place, and its neighbour does not.
+	write(t, filepath.Join(project, ".git", "info", "exclude"), ".env\n*.local\n")
+	write(t, filepath.Join(project, ".env"), "TOKEN=1\n")
+	write(t, filepath.Join(project, "settings.local"), "here\n")
 
 	bin := buildDax(ctx, t, root)
 	before := held()
@@ -72,6 +76,7 @@ func TestBoxPlaceDocker(t *testing.T) {
 	command, err := json.Marshal(map[string]string{"command": strings.Join([]string{
 		`for i in 1 2 3 4 5; do wget -T 10 -q -O /dev/null http://example.com/ && { echo allowed-ok; break; }; sleep 3; done`,
 		`if wget -T 10 -q -O /dev/null http://example.org/; then echo refused-not; else echo refused-ok; fi`,
+		`test ! -e .env && test -f settings.local && echo secret-out-ok`,
 		`echo in-the-place > made && git add made && git -c user.name=dax -c user.email=dax@example.com commit -qm made-in-the-place && echo committed-ok`,
 	}, "\n")})
 	if err != nil {
@@ -80,12 +85,12 @@ func TestBoxPlaceDocker(t *testing.T) {
 	model := &oneCall{name: "bash", args: string(command)}
 	out := runBuilt(ctx, t, bin, project, home, model, "--sessions", filepath.Join(root, "sessions"), "--box")
 
-	for _, want := range []string{"allowed-ok", "refused-ok", "committed-ok"} {
+	for _, want := range []string{"allowed-ok", "refused-ok", "committed-ok", "secret-out-ok"} {
 		if !strings.Contains(model.got(), want) {
 			t.Errorf("the call in the place did not say %s:\n%s", want, model.got())
 		}
 	}
-	for _, want := range []string{"made (clone, network allow)", " returned:", "landed on "} {
+	for _, want := range []string{"made (clone, network allow)", " returned:", "landed on ", ".env is not in the place"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("dax did not say %q", want)
 		}

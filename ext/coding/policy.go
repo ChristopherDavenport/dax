@@ -13,6 +13,8 @@ package coding
 import (
 	"context"
 	"encoding/json"
+	pathpkg "path"
+	"slices"
 	"strings"
 
 	"github.com/ChristopherDavenport/agentpolicy"
@@ -60,6 +62,23 @@ const allowRules = "read glob grep ls " +
 var secretPaths = []string{
 	".env*", ".npmrc", ".netrc", ".pgpass", ".git-credentials", "id_*", "credentials*", "*.pem", "*.key", "*.p12", "*.pfx",
 	"*secret*", ".kube/config", ".docker/config.json", ".aws/**", ".ssh/**", ".aws", ".ssh",
+}
+
+// LooksSecret reports whether path, slash-separated and relative, has a name that
+// secretPaths holds, its own or a directory's above it, in any case.
+func LooksSecret(path string) bool {
+	names := strings.Split(strings.ToLower(path), "/")
+	for i, name := range names {
+		two := strings.Join(names[i:min(i+2, len(names))], "/")
+		if slices.ContainsFunc(secretPaths, func(s string) bool {
+			one, _ := pathpkg.Match(s, name)
+			both, _ := pathpkg.Match(s, two)
+			return one || both
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // askRules is the ask list dax-coding ships: reads of the secret-looking
