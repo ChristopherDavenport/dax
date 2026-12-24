@@ -476,7 +476,7 @@ the person chose another in plan mode: the user's decision of
 session is still in plan. Leaving plan any other way (Shift-Tab past
 it, `/mode`) puts back the model `plan_model` replaced, before the next
 run, unless the person chose another meanwhile. The session
-keeps the settings it built the policy from (the box's confinement
+keeps the settings it built the policy from (a box's tools
 included) and a switch rebuilds them and replaces the engine's policy
 with agentpolicy's `SetPolicy`, journaled with the mode as its reason,
 so the sub-agents, which decide through the same engine, follow; a
@@ -824,8 +824,12 @@ What is not equal yet, and why:
   none; a box's
   units, which the user's box config names, need none, and a box is what
   this program serves, never what an executor says of itself.
-  `box.confine` goes by the same: the place statements of the box place it
-  serves in process (`agent/confine.go`).
+  The tools of a box this program made as a clone run unasked
+  (`policy.Settings.Box`, filled by `agent/boxtools.go` from the sets the
+  session binds); `policy.Build` leaves out the shipped asks that reach
+  those tools alone and keeps every deny and every ask of the person's
+  and the project's, plan mode and a `fallback` of `deny` take no notice
+  of them, and an A2A caller's call is floored without it (`peerFloor`).
   A trusted one is given to the kit as a deferred server
   (`agent/firstuse.go`, agentkit's `WithDeferredMCP`) when an extension
   gives the session `tool_search`, and is started at its first use: a load,
@@ -838,7 +842,7 @@ What is not equal yet, and why:
   offered servers are connected at open.
   A server placed on
   the host (`"in": "host"`) or at a `url` is called from this machine
-  whatever the workspace, its tools never taken as confined. A `url`'s
+  whatever the workspace, its tools never a box's. A `url`'s
   OAuth is dax's (the library is the capability, the app does auth):
   go-sdk's `AuthorizationCodeHandler` with mcpclient's `StoreTokens`,
   the grant in the user's private `~/.dax/mcp-tokens.json`, never a

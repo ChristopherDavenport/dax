@@ -206,32 +206,68 @@ func TestTheFallback(t *testing.T) {
 	}
 }
 
-// SourceBox's rules are bare asks for the tools box.confine names:
-// bash, write and edit, and a unit's tools by the one glob it takes.
-// A call of one asks under SourceBox's rule, whatever the fallback;
-// anything else Build refuses.
+// SourceBox allows the tools that act in a box, the extensions' shipped
+// allow list kept or not, and leaves out the shipped asks that reach those
+// tools alone: an ask of a tool outside the box, or of an alias that reaches
+// one, holds. Every deny holds, the user's and the project's asks still ask,
+// and plan mode and a fallback of deny take no notice of the box.
 func TestBoxRules(t *testing.T) {
-	s := Settings{Builtin: true, Fallback: "allow", Box: []string{"bash", "write", "edit", "mcp__files__*"}}
-	for _, tool := range []string{"bash", "write", "edit", "mcp__files__read_file"} {
-		v := verdict(t, s, tool, `{}`)
-		if v.Action != agentturn.Defer || v.Rule == nil || v.Rule.Source.Name != SourceBox {
-			t.Errorf("%s: %v by %v, want an ask from %s", tool, v.Action, v.Rule, SourceBox)
+	compound := `{"env":"prod"}`
+	other := Shipped{Name: "other", Rules: Rules{Ask: []string{"publish"}}, Owns: []string{"publish"}}
+	box := func(edit func(*Settings)) Settings {
+		s := Settings{Fallback: "ask", Box: []string{"deploy"}, Shipped: []Shipped{
+			acme(Rules{Allow: []string{"rollback"}, Ask: []string{"deploy(prod)", "rollback"}, Deny: []string{"deploy(forbidden)"}}), other}}
+		if edit != nil {
+			edit(&s)
 		}
+		return s
 	}
-	if v := verdict(t, s, "mcp__other__x", `{}`); v.Action != agentturn.Allow {
-		t.Errorf("another server's tool: %v, want the fallback's allow", v.Action)
+	aliased := func(s *Settings) {
+		s.Shipped[0].Aliases = map[string][]string{"Ship": {"deploy", "rollback"}}
+		s.Shipped[0].Rules.Ask = []string{"Ship"}
 	}
-	for _, bad := range []string{"read", "mcp__*", "mcp__files__x", "mcp__Files__*", "mcp__a_b__*", "bash(rm:*)", "*"} {
-		if _, err := Build(Settings{Box: []string{bad}}); err == nil || !strings.Contains(err.Error(), "policy box") {
-			t.Errorf("box rule %q: %v", bad, err)
-		}
+	denying := func(s *Settings) { s.Fallback, s.User.Allow = "deny", []string{"deploy(dev)"} }
+	for _, tc := range []struct {
+		name, tool, args string
+		s                Settings
+		want             agentturn.ToolAction
+		by               string
+	}{
+		{"fallback deny: the shipped ask stays", "deploy", compound, box(denying), agentturn.Defer, SourceExtension("acme")},
+		{"fallback deny: an allow of the user's still allows", "deploy", env("dev"), box(denying), agentturn.Allow, SourceUser},
+		{"allowed, its shipped ask left out", "deploy", compound, box(nil), agentturn.Allow, SourceBox},
+		{"with builtin off", "deploy", compound, box(func(s *Settings) { s.Builtin = false }), agentturn.Allow, SourceBox},
+		{"its ask of a tool outside the box holds", "rollback", compound, box(nil), agentturn.Defer, SourceExtension("acme")},
+		{"an ask of an alias that reaches outside the box holds", "deploy", compound, box(aliased), agentturn.Defer, SourceExtension("acme")},
+		{"an ask of an alias all in the box is left out", "deploy", compound, box(func(s *Settings) { aliased(s); s.Box = []string{"deploy", "rollback"} }), agentturn.Allow, SourceBox},
+		{"another extension's ask holds", "publish", `{}`, box(nil), agentturn.Defer, SourceExtension("other")},
+		{"a shipped deny holds", "deploy", env("forbidden"), box(nil), agentturn.Block, SourceExtension("acme")},
+		{"the user's ask holds", "deploy", compound, box(func(s *Settings) { s.User.Ask = []string{"deploy(prod)"} }), agentturn.Defer, SourceUser},
+		{"the user's deny holds", "deploy", compound, box(func(s *Settings) { s.User.Deny = []string{"deploy"} }), agentturn.Block, SourceUser},
+		{"the project's ask holds", "deploy", compound, box(func(s *Settings) { s.Project.Ask = []string{"deploy"} }), agentturn.Defer, SourceProject},
+		{"the project's deny holds", "deploy", compound, box(func(s *Settings) { s.Project.Deny = []string{"deploy(prod)"} }), agentturn.Block, SourceProject},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := verdict(t, tc.s, tc.tool, tc.args)
+			if v.Action != tc.want || v.Rule == nil || v.Rule.Source.Name != tc.by {
+				t.Errorf("= %v by %v (%s), want %v by %s", v.Action, v.Rule, v.Reason, tc.want, tc.by)
+			}
+		})
+	}
+	// A fallback of deny holds: the box allows nothing.
+	if v := verdict(t, box(denying), "deploy", env("test")); v.Action != agentturn.Block {
+		t.Errorf("with fallback deny: %v (%s), want refused", v.Action, v.Reason)
+	}
+	// Plan mode, as with no box.
+	if v := verdict(t, box(func(s *Settings) { s.Mode = ModePlan }), "deploy", `{"env":"dev"}`); v.Action != agentturn.Defer {
+		t.Errorf("in plan mode: %v (%s), want as with no box", v.Action, v.Reason)
 	}
 }
 
 // A user's allow of one server's every tool, mcp__gh__*, runs them
 // unasked (agentpolicy's server glob, #149), and reaches no further: a
-// project's deny of one of them still denies, a box's ask for a unit's
-// tools still asks, and another server's tool still asks.
+// project's deny of one of them still denies, and another server's tool still
+// asks.
 func TestAnAllowOfAServersEveryTool(t *testing.T) {
 	user := func(edit func(*Settings)) Settings {
 		s := Settings{Builtin: true, Fallback: "ask", User: Rules{Allow: []string{"mcp__gh__*"}}}
@@ -250,7 +286,6 @@ func TestAnAllowOfAServersEveryTool(t *testing.T) {
 		{"one added later too", user(nil), "mcp__gh__create_issue", agentturn.Allow},
 		{"another server's still asks", user(nil), "mcp__slack__post", agentturn.Defer},
 		{"a project's deny still denies", user(func(s *Settings) { s.Project.Deny = []string{"mcp__gh__create_issue"} }), "mcp__gh__create_issue", agentturn.Block},
-		{"a box's ask still asks", user(func(s *Settings) { s.Box = []string{"mcp__gh__*"} }), "mcp__gh__list_issues", agentturn.Defer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if v := verdict(t, tc.s, tc.tool, `{}`); v.Action != tc.want {

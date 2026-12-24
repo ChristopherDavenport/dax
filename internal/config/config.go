@@ -641,13 +641,8 @@ type Box struct {
 	Checkout  *BoxCheckout `json:"checkout,omitempty"`
 	RemoteDax string       `json:"remote_dax,omitempty"`
 	SSH       []string     `json:"ssh,omitempty"`
-	// Confine says which of the box's tools the session's policy takes
-	// as confined, so a bare ask rule for them does not ask: off (the
-	// default), units (the MCP units whose place statements give them no
-	// files beyond their own, a read-only project and no internet), or
-	// workspace (those and the workspace's bash, write and edit, in a
-	// clone with its internet off). See docs/sandbox.md, "Fewer
-	// questions in a box".
+	// Confine asked for a box's tools to run unasked, which a clone box's
+	// now do, so it is refused. The field stays so the refusal names it.
 	Confine string `json:"confine,omitempty"`
 	// Mode is how the project is given to the box: clone (the default)
 	// has the box work on clones of it, and its work comes back as
@@ -662,22 +657,6 @@ type Box struct {
 	// repository itself now (mode), so false is refused and true is ignored,
 	// with a line that says so. The field stays so the refusal names it.
 	Guard *bool `json:"guard,omitempty"`
-}
-
-// The values of Box.Confine.
-const (
-	ConfineOff       = "off"
-	ConfineUnits     = "units"
-	ConfineWorkspace = "workspace"
-)
-
-// CheckConfine refuses a value Box.Confine does not take.
-func CheckConfine(field, v string) error {
-	switch v {
-	case "", ConfineOff, ConfineUnits, ConfineWorkspace:
-		return nil
-	}
-	return fmt.Errorf("%s %q: want off, units or workspace", field, v)
 }
 
 // The values of Box.Mode and Box.Lifetime.
@@ -722,8 +701,6 @@ type BoxSettings struct {
 	Request boxconfig.Request
 	// HostConfig is Box's.
 	HostConfig string
-	// Confine is Box's, ConfineOff when it says nothing.
-	Confine string
 	// Mode and Lifetime are Box's, BoxModeClone and BoxLifetimeSession
 	// when it says nothing.
 	Mode, Lifetime string
@@ -2142,7 +2119,7 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 		for _, x := range []struct {
 			name string
 			v    *string
-		}{{"--box-host", f.BoxHost}, {"--box-profile", f.BoxProfile}, {"--box-internet", f.BoxInternet}, {"--box-confine", f.BoxConfine}} {
+		}{{"--box-host", f.BoxHost}, {"--box-profile", f.BoxProfile}, {"--box-internet", f.BoxInternet}} {
 			if x.v != nil {
 				return nil, fmt.Errorf("%s goes with --box or a box in your config", x.name)
 			}
@@ -2189,12 +2166,6 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 		}
 		b.Tighten = &t
 	}
-	if f.BoxConfine != nil {
-		if err := CheckConfine("--box-confine", *f.BoxConfine); err != nil {
-			return nil, err
-		}
-		b.Confine = *f.BoxConfine
-	}
 	if err := b.check("box"); err != nil {
 		if f.BoxHost != nil {
 			return nil, fmt.Errorf("--box-host: %w", err)
@@ -2203,10 +2174,6 @@ func BoxOf(user Layer, f Flags) (*BoxSettings, error) {
 	}
 	s := &BoxSettings{HostConfig: b.HostConfig}
 	s.Request = boxconfig.Request{Profile: b.Profile, MCP: b.MCP}
-	s.Confine = b.Confine
-	if s.Confine == "" {
-		s.Confine = ConfineOff
-	}
 	s.Mode, s.Lifetime = b.Mode, b.Lifetime
 	if s.Mode == "" {
 		s.Mode = BoxModeClone
@@ -2257,8 +2224,8 @@ func (b Box) check(field string) error {
 			return err
 		}
 	}
-	if err := CheckConfine(field+".confine", b.Confine); err != nil {
-		return err
+	if b.Confine != "" {
+		return fmt.Errorf("%s.confine is gone: in a clone box its tools run unasked; add ask rules to be asked; for a unit's tools, add the allow rule mcp__<unit>__*", field)
 	}
 	if err := CheckBoxMode(field+".mode", b.Mode); err != nil {
 		return err
@@ -2521,8 +2488,6 @@ type Flags struct {
 	// BoxInternet its tightened internet, for the run.
 	Box                              *bool
 	BoxHost, BoxProfile, BoxInternet *string
-	// BoxConfine replaces box.confine for the run.
-	BoxConfine *string
 	// Workspace replaces workspace.url: the URL where dax workspace
 	// serves; "" clears the config's workspace.
 	Workspace *string

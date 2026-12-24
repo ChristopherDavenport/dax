@@ -350,7 +350,10 @@ in one response run side by side.
 - **An investigation** is a peer given only the tools that look
   (`"tools": ["read", "glob", "grep", "ls", "bash"]`, which
   `peer_create`'s description spells out). `bash` there runs unasked
-  only what the policy finds read-only.
+  only what the policy finds read-only, except in a `--box` session in
+  mode `clone`, where [the box's tools run
+  unasked](docs/sandbox.md#fewer-questions-in-a-box): such a peer's
+  `bash` can write in the box, since only the policy held it to looking.
 
 A peer's run is bounded at 100 turns. As its last turn
 starts it is told so, to call no tool and to answer with what it has and
@@ -1021,7 +1024,7 @@ names the file and the field.
 | `checks_file` | a JSON file of [checks](#checks) (`checks`, `check_kept_runs`, `check_clip_bytes`) a session whose tools run on this machine offers the model, run in place as you; it must lie outside the project. See [Checks](#checks) |
 | `language_servers` | the ecosystems whose language servers the model's [language tools](#language-servers) may start (`go`, `rust`, ...), or `["all"]`; default none, which offers no language tool. A language server runs the project's code to analyse it, so a start asks you unless a rule allows it. The last of your files that names it replaces the list, and `[]` turns it off |
 | `executor` | `{"command": "docker exec -i box dax execute --root /work"}`: run the tools, and the MCP servers, in `dax execute` started by that command (see below), or `{"url": "http://127.0.0.1:7777"}` in `dax execute --listen` already serving there; one or the other. `command` is a command line, split as a shell splits words (`'…'`, `"…"`, `\`) with nothing expanded (no `$VAR`, `~` or globs), or an array, `["docker", "exec", "-i", "box", "dax", "execute", "--root", "/my work"]`, used exactly; no shell runs either |
-| `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, a place on this machine's docker made from the box host config, `~/.config/dax/box-host.json` (see below); `{}` is its default profile. `host` is `local`, the one value (an `ssh://` host is refused: see [A directory over ssh](#a-directory-over-ssh---workspace-ssh)); `profile` names one of the config's; `mcp` which of the profile's MCP units (each an MCP server in a container of its own, with its own internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. `host_config` names another box host config. `project`, `remote_dax`, `ssh` and `checkout` are refused. The image, runtime and internet's ceiling are the box host config's. `confine` (`off`, `units`, `workspace`) has the policy take the box's tools as confined where their place allows, so a bare ask for them does not ask; `workspace` claims a `clone` place alone, and does nothing for an `rw` one, where a command can write what your git hooks run (docs/sandbox.md, "Fewer questions in a box"). `mode` (`clone`, the default, or `rw`) is how the project is given to the box: `clone` has it work on clones, its work coming back as branches; `rw` has it work on the project's own files. `lifetime` (`session`, the default, or `persistent`) is how long the box's place lasts: `session` makes it at the session's start and returns it at its end; `persistent` keeps one place per project running across sessions, until it is returned or abandoned. A project's file may not set a `box` at all. Not with `executor` (its `pass_env` alone may stay) |
+| `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, a place on this machine's docker made from the box host config, `~/.config/dax/box-host.json` (see below); `{}` is its default profile. `host` is `local`, the one value (an `ssh://` host is refused: see [A directory over ssh](#a-directory-over-ssh---workspace-ssh)); `profile` names one of the config's; `mcp` which of the profile's MCP units (each an MCP server in a container of its own, with its own internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. `host_config` names another box host config. `project`, `remote_dax`, `ssh` and `checkout` are refused. The image, runtime and internet's ceiling are the box host config's. `mode` (`clone`, the default, or `rw`) is how the project is given to the box: `clone` has it work on clones, its work coming back as branches, and [its tools run without asking](docs/sandbox.md#fewer-questions-in-a-box); `rw` has it work on the project's own files. `confine` is gone and refused. `lifetime` (`session`, the default, or `persistent`) is how long the box's place lasts: `session` makes it at the session's start and returns it at its end; `persistent` keeps one place per project running across sessions, until it is returned or abandoned. A project's file may not set a `box` at all. Not with `executor` (its `pass_env` alone may stay) |
 | `box.guard` | gone: `false` is refused and `true` is ignored with one line, so remove the setting. `box.mode` `clone` works on clones. `rw` keeps the hooks and config under `.git` and the hook files in `.husky` out of the box's reach, but a program in the box can change what a hook runs, such as `node_modules/.bin`, and your next git command may run it; `clone` does not have this |
 | `workspace` | `{"url": "https://box.example:7779", "token_env": "DAX_WORKSPACE_TOKEN", "tls_ca": "ca.pem"}`: run the tools here, in a workspace `dax workspace` serves there (see [A served workspace](#a-served-workspace-dax-workspace)). `url` is https, or http to a loopback host, with no user, password, query or fragment; `token_env` names the variable holding its token (default `DAX_WORKSPACE_TOKEN`), which only the workspace is sent and `pass_env` may not name; `tls_ca`, for https, a CA certificate to verify its certificate against in place of the system's. Or `{"url": "ssh://[user@]host[:port]/path"}`, a directory on another machine, with no `token_env` or `tls_ca` ([A directory over ssh](#a-directory-over-ssh---workspace-ssh)). Your file only; not with `executor` or `box` |
 | `workspace.hub` | `{"listen": ":7780", "name": "build", "token_env": "DAX_TUNNEL_TOKEN", "tls_cert": "hub.pem", "tls_key": "hub-key.pem", "wait": "60s"}`, in place of `workspace.url`: host a hub for a workspace that dials in (`dax workspace --connect`, see [A workspace that dials in](#a-workspace-that-dials-in-dax-workspace---connect)), and act in it once it does. `listen` is a loopback address unless `tls_cert` and `tls_key` are given; the upgrade path is `/tunnel`. `name` is the workspace's name and identity, a DNS label; `token_env` the variable holding the one token that enrolls it (default `DAX_TUNNEL_TOKEN`, at least 32 bytes, taken out of the environment before any process starts, and no other credential's variable); `wait` how long to wait for it (default `60s`). Your file only; not with `url`, `executor` or `box` |
@@ -1090,7 +1093,6 @@ servers](#trusting-offered-servers)).
 | `--servers-workspace URL` | overrides `servers_workspace.url` (or its `hub`): a `dax workspace` granted servers alone, whose offered MCP servers the session connects beside wherever its tools act, its token from `$DAX_SERVERS_WORKSPACE_TOKEN` or `servers_workspace.token_env`; `""` clears the config's. Stands beside `--workspace`, `--executor` and `--box` |
 | `--box` | run the tools in this project's box (see below), with `box`'s settings or the box host config's default profile; `--box=false` runs here despite the config's `box`. Refused with an executor: clear the config's with `--executor ""` |
 | `--box-host local`, `--box-profile NAME` | with `--box` or a `box` in your config, override `box.host` and `box.profile` |
-| `--box-confine off\|units\|workspace` | with `--box`, `box.confine` for this run; `workspace` does nothing for an `rw` place |
 | `--box-internet off\|allow\|on` | with `--box`, narrow the profile's internet for this run; `allow` keeps the profile's hosts (or `box.tighten`'s). A place is one session's, and a persistent one keeps the network it was made with |
 | `--pricing-file path` | JSON file of model prices for the terminal client's session cost, and for `--max-cost` |
 | `--max-turns N` | overrides `max_turns`; `0` turns it off |
@@ -1125,8 +1127,8 @@ servers](#trusting-offered-servers)).
 | `ls` | one directory, sorted, directories with `/`, files with their size |
 | `bash` | a command in the working directory with a timeout; runs one at a time, its output reported as progress while it runs. A command that exits while a job it started still holds its output ends the call with the command's own exit status and a note that the job runs on; a workspace with no bash says so as the call's output, on this machine and over a served workspace alike |
 | `language_server`, `definition`, `references`, `hover`, `symbols`, `rename`, `diagnostics` | language servers as tools, off unless `language_servers` or `--language-servers` turns them on; see [Language servers](#language-servers) |
-| `check`, `check_status`, `check_output` | named checks, where the workspace serves them (a box's, from the box host config; an executor's or an ssh remote's `serve --checks`), or your own file's in a local session; see [Checks](#checks). Allowed unasked |
-| `fetch` | a box place's fetch of an ecosystem's dependencies through the place maker (the box's own tool); asked of you each time unless you allow it |
+| `check`, `check_status`, `check_output` | named checks, where the workspace serves them (a box's, from the box host config; an executor's or an ssh remote's `serve --checks`), or your own file's in a local session; see [Checks](#checks). Allowed unasked, but for a derived check's run |
+| `fetch` | a box place's fetch of an ecosystem's dependencies through the place maker (the box's own tool); asked of you each time unless you allow it, or the box is a `clone` ([Fewer questions in a box](docs/sandbox.md#fewer-questions-in-a-box)) |
 | `read_output` | the whole of a result that was cut to `bash_max_output` or `mcp_max_output`, by the output id (`out_…`) it names: numbered lines from an offset, or the lines matching a pattern. It reads only an output this session kept, never a blob by its hash or another session's, where the session runs |
 | `background` | a long-lived command (a dev server, a watcher) started in the background (`start`); one still running is a task, which `task_output` reads while it runs (the last 16 KiB of what came since the last read) and `task_cancel` stops, and whose end comes by itself; at most 8 running, each ended with the session. A start is decided as `bash`'s call of its line (the same rules, the same stamp), so `git status` starts unasked and `npm run dev` asks. Through an executor over HTTP, which takes no task, it runs on with nothing that reads it or reports its end. In a workspace that cannot start a process, run the command with `bash` |
 
@@ -1150,7 +1152,9 @@ pushed to the model and nothing is attached to a write's result. `rename`
 returns the edits and applies none; the model applies them with `edit`.
 
 A language server runs the project's code to analyse it, so a server that is
-not running is started only after you say so: a query on one asks (the
+not running is started only after you say so (in a `--box` session in mode
+`clone` it runs in the box and [starts
+unasked](docs/sandbox.md#fewer-questions-in-a-box)): a query on one asks (the
 question names `language_server:start:<ecosystem>:<dir>`), as does
 `language_server` with action `start`, and once it runs every query is allowed.
 `language_server` status, stop and rescan run unasked. To say yes beforehand,
@@ -1177,10 +1181,11 @@ Where the tools run decides who starts the servers and what turns them on:
   off), and the place's own program runs the servers inside the container, so
   the image needs the server (gopls for Go). That config is the consent for what
   runs there. When both your config and the box's say something, one line at the
-  start says which applies. A start still asks you, so you know; to have none
-  asked in a box, allow it with a rule of yours:
-  `definition(language_server:start:go:*)` and its siblings, or
-  `language_server(language_server:start:*)`.
+  start says which applies. In a `clone` box a start runs unasked
+  ([Fewer questions in a box](docs/sandbox.md#fewer-questions-in-a-box)). In
+  an `rw` one it still asks you, so you know; to have none asked there,
+  allow it with a rule of yours: `definition(language_server:start:go:*)` and
+  its siblings, or `language_server(language_server:start:*)`.
 
 The extension is named dax-language, and its calls are drawn in the terminal
 client as what they ask (`definition a.go:12:5`) with the first line of the
@@ -1609,6 +1614,8 @@ and in every result: **a check in a box is definitive, a check in place is not.*
   To say yes for good for one ecosystem write
   `"allow": ["check(check:derived:go)"]`; a deny refuses. A check from
   your own file (below) runs unasked, as do `check_status` and `check_output`.
+  In a `--box` session in mode `clone` a derived run asks no one either
+  ([Fewer questions in a box](docs/sandbox.md#fewer-questions-in-a-box)).
 - **Over ssh**, `ecosystem_checks` goes to the remote's `serve` as
   `--ecosystem-checks` (`"all"` or the list; `"off"` passes nothing), so the
   checks are derived from the project in the remote directory and run there, in
@@ -2497,6 +2504,14 @@ Path rules (`read(.env)`, `write(docs/**)`, `Read(secrets/**)`) are written rela
 An asked call prints `? allow bash {"command":"..."} (reason) [y/N]`.
 Your answer is recorded in the session as a person's.
 
+In a `--box` session in mode `clone` the tools that act in the box run
+without asking, in every mode but `plan`, and so without dax's own
+questions about secret-looking paths: what a mode or the paragraphs above
+say asks is then only what your own or the project's ask rules name, and
+the tools that are not the box's (memory, MCP servers, `peer_close` with
+`drop_work`). Deny rules hold. See [Fewer questions in a
+box](docs/sandbox.md#fewer-questions-in-a-box).
+
 ### Permission modes
 
 A mode is the same rules made stricter or looser as a whole, which you
@@ -2512,7 +2527,7 @@ client, which moves to the next of `default`, `acceptEdits`, `plan` and
 | `default` | the rules as they are: what no rule allows asks |
 | `acceptEdits` | `write` and `edit` run without asking, but for a path that changes what runs or is trusted (`.git`, `.dax`, `.github`, `.circleci`, `.husky`, `.vscode`, `.idea`, `.gitlab-ci.yml`, `.pre-commit-config.yaml`, at any depth) or looks like a secret (the paths a read asks about, `.env*` among them); commands and other tools still ask |
 | `plan` | for reading and planning: what would ask is refused without asking, in plan's words, as in `dontAsk`, and `write` and `edit` are denied even where your own rules allow them, so only reads and the read-only commands run. The one call that asks is `exit_plan_mode`, with which the model puts its plan to you: the plan is shown whole (in the terminal client above the permission panel, in the REPL before the question). Approve it and the session moves to `acceptEdits` from the model's next turn and to `act_model` when you set one (with `plan_model` set and no `act_model`, back to the model you had before plan mode, unless you chose another in it), the switch recorded as `plan approved`, and the model carries the plan out; refuse it with a reason and it stays in plan mode and is told why. `plan_model` is the model plan mode moves to; leave plan mode another way (Shift-Tab, `/mode`) and the model you had before it comes back, unless you chose another meanwhile. `exit_plan_mode` is refused bare in every other mode, and an A2A caller is refused it in any |
-| `dontAsk` | what would ask is refused without asking, and the model is told not to work around it: only what a rule allows runs. The rules are `default`'s, so a carve-out lifts no more than it does there, and in a box under `box.confine` a confined call still runs. It is what `-p` does with every question once its input ends |
+| `dontAsk` | what would ask is refused without asking, and the model is told not to work around it: only what a rule allows runs. The rules are `default`'s, so a carve-out lifts no more than it does there, and in a clone box [the box's tools still run](docs/sandbox.md#fewer-questions-in-a-box). It is what `-p` does with every question once its input ends |
 | `bypassPermissions` | nothing asks: what no deny rule refuses runs. The asks become allows and the fallback is set aside, so under `"fallback": "deny"` (yours or a project's) a call no rule names runs too, as it did under `--no-policy` before modes |
 
 A mode never loosens what an A2A caller of `dax serve --a2a` may do: it
@@ -2669,10 +2684,10 @@ machine matters.
 
 - **Asks by default.** Every call that is not on a short allow list asks
   you first: writes, edits, every command that is not one simple read-only
-  command, memory writes and every MCP tool. Your answer is recorded. In
-  a box, `box.confine` lets the box's own confinement stand in for some
-  of those questions ([docs/sandbox.md](docs/sandbox.md), "Fewer
-  questions in a box").
+  command, memory writes and every MCP tool. Your answer is recorded. A
+  `--box` session in mode `clone` is the exception: the tools that act in
+  the box, `bash`, `write` and `edit` among them, run without asking
+  ([docs/sandbox.md](docs/sandbox.md), "Fewer questions in a box").
 - **Auto-allows a small, checked set.** The read-only tools (`read`,
   `glob`, `grep`, `ls`, confined to the working directory) and bash lines
   that parse in a safe subset of the syntax (simple commands joined by
@@ -3089,8 +3104,8 @@ model wrote.
   config, the project's `.dax/config.json`, `~/.dax/grants.json` for the
   rules kept with `A`) and its rules, deny, ask and allow, as the engine
   holds them, so a grant of an MCP server's tool shows only while its
-  [server](#yes-always) has the name (an alias such as `Read` expanded), the box's confinement
-  claim, and the grant sets in force with their scope (a skill's, yours
+  [server](#yes-always) has the name (an alias such as `Read` expanded), a clone box's
+  tools under `dax:box`, and the grant sets in force with their scope (a skill's, yours
   for the session, and the memory pass's own `a` under the pass's
   scope). `git push` ran unasked? This shows the `allow
   bash(git push:*)` in your config. It works during a run, and over
@@ -3403,9 +3418,12 @@ dax serve --a2a --listen 127.0.0.1:7878
   still asks an attached view, and is refused with none; under
   `dontAsk` (yours, or a project's `default_mode`) it is refused
   without asking anyone. Your
-  rules, the rules you kept with `A` and a box's confinement hold for
-  it as for you; a grant you made for your own session (`a`) does not
-  reach it. A switch never reaches a caller's run, so a batch of its
+  rules and the rules you kept with `A` hold for it as for you; a grant
+  you made for your own session (`a`) does not reach it, and neither
+  does a clone box's [running its tools
+  unasked](docs/sandbox.md#fewer-questions-in-a-box), so in a box a
+  skill's grant of one of the box's tools does not let a caller's call
+  run unasked either. A switch never reaches a caller's run, so a batch of its
   calls is decided under one policy. Under a looser mode a skill's
   grant does not let a caller's call run unasked, since it is held to
   the rules alone; under `default` it does, as before.

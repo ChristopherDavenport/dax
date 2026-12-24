@@ -80,9 +80,9 @@ func (m *callSeq) outputs() []string {
 }
 
 // A box whose host config turns on the go language server: the model asks where
-// Hello is defined (the person is asked once, and says yes; the server starts in
-// the container), asks the servers' state (ready, unasked), the session returns,
-// and no container is left.
+// Hello is defined (the server starts in the container, asking no one, since the
+// box is a clone), asks the servers' state (ready), the session returns, and no
+// container is left.
 func TestBoxLanguageDocker(t *testing.T) {
 	image, runtime := liveSetting(t, "DAX_BOX_IMAGE"), liveSetting(t, "DAX_BOX_RUNTIME")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -130,8 +130,8 @@ func TestBoxLanguageDocker(t *testing.T) {
 		{"definition", `{"file":"b.go","line":3,"symbol":"Hello"}`},
 		{"language_server", `{"action":"status"}`},
 	}}
-	// The default mode, with the person's answers on standard input: a yes for
-	// each question, of which the start of the server is the only one.
+	// The default mode, with a yes on standard input for any question there
+	// is, of which there should be none.
 	out := runAnswering(ctx, t, bin, project, home, model, "y\ny\ny\n", "--sessions", filepath.Join(root, "sessions"), "--box")
 
 	outs := model.outputs()
@@ -144,8 +144,8 @@ func TestBoxLanguageDocker(t *testing.T) {
 	if !strings.Contains(outs[1], "ready") {
 		t.Errorf("language_server status answered %q, want the go server ready", outs[1])
 	}
-	if n := strings.Count(out, "language_server:start:go"); n != 1 {
-		t.Errorf("the start of the go server was asked %d times, want once:\n%s", n, out)
+	if strings.Contains(out, "language_server:start:go") {
+		t.Errorf("the start of the go server was asked about:\n%s", out)
 	}
 	if !strings.Contains(out, " returned:") {
 		t.Errorf("dax did not say the place was returned:\n%s", out)

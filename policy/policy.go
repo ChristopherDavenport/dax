@@ -16,7 +16,7 @@ package policy
 import (
 	"errors"
 	"fmt"
-	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ChristopherDavenport/agentpolicy"
@@ -26,10 +26,8 @@ import (
 const (
 	SourceUser    = "dax:config"
 	SourceProject = "dax:project"
-	// SourceBox is the rules a session's box.confine adds: a bare ask
-	// for each tool the box confines, which a confined call of it skips
-	// (agentpolicy's WithConfinement), so the tool asks only when the
-	// call is not confined.
+	// SourceBox is the allow rules for the tools that act in a box
+	// (Settings.Box): what a verdict of one names in the session's record.
 	SourceBox = "dax:box"
 	// SourceSession is the rules a person granted for the session ("a",
 	// yes for this session): a grant set under the conversation's grant
@@ -77,12 +75,12 @@ type Settings struct {
 	// project's and the saved rules came from, which their sources name
 	// (agentpolicy's Source.Path) so a listing says where a rule is.
 	UserPath, ProjectPath, SavedPath string
-	// Box are the tools a session's box.confine takes as confined, each
-	// a bare ask of source SourceBox: dax-coding's bash, write and edit
-	// by name, and an MCP unit's tools as mcp__<unit>__*, the one glob
-	// it takes, since a unit's tools are listed only once it connects.
-	// What it names asks as the default would, unless the call is
-	// confined.
+	// Box are the tools allowed because they act in a box, a place made
+	// for the session that holds its work apart. In every mode but plan
+	// each is allowed by a rule of source SourceBox, Builtin or not, and
+	// the extensions' ask rules that reach those tools alone are left
+	// out. Every deny holds, and so do the user's and the project's asks.
+	// With Fallback "deny" the box changes nothing.
 	Box []string
 }
 
@@ -98,6 +96,9 @@ type Shipped struct {
 	// Owns are the names its rules may use: its tools and its aliases.
 	// A rule naming anything else is an error.
 	Owns []string
+	// Aliases are the tools each alias its rules may name stands for,
+	// which Settings.Box reads.
+	Aliases map[string][]string
 	// Lifts are its tools whose asks a user's allow rule with a
 	// specifier for the same tool lifts.
 	Lifts []string
@@ -152,6 +153,10 @@ func Build(s Settings) (agentpolicy.Policy, error) {
 	var sets []agentpolicy.RuleSet
 	lifts := map[string]bool{}
 	names := map[string]bool{}
+	var inBox []string
+	if mode != ModePlan && s.Fallback != "deny" {
+		inBox = s.Box
+	}
 	// The shipped rules are read whether or not their allow rules are
 	// kept, so a program's bad rule is its error and not one a user's
 	// "builtin": false hides.
@@ -209,6 +214,17 @@ func Build(s Settings) (agentpolicy.Policy, error) {
 		for _, t := range sh.Lifts {
 			lifts[strings.ToLower(t)] = true
 		}
+		// Any ask that fires beats any allow, with a specifier or without,
+		// so those the box's allow is to answer are left out: each whose
+		// tool, an alias expanded, is in it. One that also reaches a tool
+		// outside the box stays.
+		set.Ask = slices.DeleteFunc(set.Ask, func(r agentpolicy.Rule) bool {
+			tools := sh.Aliases[r.Tool]
+			if len(tools) == 0 {
+				tools = []string{r.Tool}
+			}
+			return !slices.ContainsFunc(tools, func(n string) bool { return !slices.Contains(inBox, n) })
+		})
 		sets = append(sets, set)
 	}
 	for _, l := range []struct {
@@ -249,13 +265,10 @@ func Build(s Settings) (agentpolicy.Policy, error) {
 		}
 		sets = append(sets, set)
 	}
-	if len(s.Box) > 0 {
+	if len(inBox) > 0 {
 		set := agentpolicy.RuleSet{Source: agentpolicy.Source{Name: SourceBox, Trusted: true, Rank: rankExtension}}
-		for _, name := range s.Box {
-			if !boxTool(name) {
-				return agentpolicy.Policy{}, fmt.Errorf("policy box: %q: want bash, write, edit or mcp__<unit>__*", name)
-			}
-			set.Ask = append(set.Ask, agentpolicy.Rule{Tool: name})
+		for _, name := range inBox {
+			set.Allow = append(set.Allow, agentpolicy.Rule{Tool: name})
 		}
 		sets = append(sets, set)
 	}
@@ -280,24 +293,6 @@ func Build(s Settings) (agentpolicy.Policy, error) {
 // the policy's by default: not to get the same result another way, and
 // to leave the choice to the user (#150).
 const NoWorkAround = "Do not get the same result another way (another tool, a script, another path); if it is still needed, say so and let the user decide."
-
-// boxTool reports whether name is one SourceBox may name: a file tool
-// or the shell by name, or every tool of one MCP unit, whose name is
-// letters, digits and dashes (box.UnitName's).
-func boxTool(name string) bool {
-	switch name {
-	case "bash", "write", "edit":
-		return true
-	}
-	unit, ok := strings.CutPrefix(name, "mcp__")
-	if !ok {
-		return false
-	}
-	unit, ok = strings.CutSuffix(unit, "__*")
-	return ok && boxUnit.MatchString(unit)
-}
-
-var boxUnit = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // owned refuses a shipped rule that reaches past its extension: one
 // naming a tool or alias the extension does not own, a tool pattern,

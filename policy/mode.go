@@ -30,8 +30,7 @@ const (
 	// only what a rule allows runs. The rules are those of the default
 	// mode: the refusal is the session's, which refuses each call the
 	// engine would defer (DontAskNote), so a carve-out lifts only what
-	// it lifts in default and a box's confinement still answers its
-	// asks.
+	// it lifts in default, and a box's tools still run (Settings.Box).
 	ModeDontAsk = "dontAsk"
 	// ModeBypass asks about nothing: what no deny rule refuses runs,
 	// whatever the fallback.
@@ -83,7 +82,7 @@ func NextMode(m string) string {
 func DescribeMode(m string) string {
 	switch m {
 	case ModeAcceptEdits:
-		return "The permission mode is now acceptEdits: file writes and edits run without asking, but for paths that change what runs or is trusted; commands and other tools still ask the user."
+		return "The permission mode is now acceptEdits: file writes and edits run without asking, but for the paths a rule still asks about; every other call runs or asks the user as the rules say."
 	case ModePlan:
 		return "The permission mode is now plan: research and plan only. Reads and read-only commands run; writes and edits are refused, and so is every call that would ask the user. When your plan is ready, call exit_plan_mode with it: the user approves it before anything changes. " + NoWorkAround
 	case ModeDontAsk:
@@ -91,7 +90,7 @@ func DescribeMode(m string) string {
 	case ModeBypass:
 		return "The permission mode is now bypassPermissions: calls run without asking the user, except those a deny rule refuses."
 	}
-	return "The permission mode is now default: reads run; writes, edits, commands and other tools ask the user first."
+	return "The permission mode is now default: what the rules allow runs, and every other call asks the user first."
 }
 
 // DontAskNote is the reason of a call dontAsk refuses for asking.

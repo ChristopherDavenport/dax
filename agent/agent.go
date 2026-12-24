@@ -254,13 +254,6 @@ type Options struct {
 	// own (peer_create's place clone): the program that serves the session's place
 	// derives them. Nil is a session whose peers share its place.
 	PeerPlaces PeerPlaces
-	// BoxConfine is the session's box.confine, for an Executor that is a
-	// box place this program serves (Workspace.Made):
-	// config.ConfineUnits or config.ConfineWorkspace has the policy take
-	// that box's tools as confined (confine.go), so a bare ask rule for
-	// them does not ask. Empty or config.ConfineOff, and any value with
-	// another executor or none, claims nothing.
-	BoxConfine string
 	// Store records the session: a store the caller opened, which it
 	// closes after the session; a remote one (agentsession RFC 0003)
 	// fits here as a local one does. Nil opens the content-addressed
@@ -1455,12 +1448,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			}
 			settings.Saved = s.savedRules(settings.Saved, s.modes.kept)
 		}
-		// box.confine: the box's tools the policy takes as confined, and
-		// the rules that make that matter (confine.go).
-		confine, err := confineBox(ctx, o, a.set, &settings, a.matchers, a.aliases, sessionNames(s.serverNames))
-		if err != nil {
-			return nil, err
-		}
+		// In a box place made as a clone, its tools run unasked (boxtools.go).
+		settings.Box = o.boxTools(a)
+		s.modes.boxFloor = boxFloor(settings.Box, settings.Shipped, o.Extensions)
 		p, err := policy.Build(settings)
 		if err != nil {
 			return nil, err
@@ -1484,10 +1474,10 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			return nil, err
 		}
 		lookup := agentpolicy.WithToolsFor(func(ctx context.Context, name string) (agenttool.Tool, bool) { return s.Kit.LookupToolFor(ctx, name) })
-		if s.modes.peers, err = agentpolicy.Build(pp, a.matchers, append([]agentpolicy.Option{agentpolicy.WithAliases(a.aliases), lookup}, confine...)...); err != nil {
+		if s.modes.peers, err = agentpolicy.Build(pp, a.matchers, agentpolicy.WithAliases(a.aliases), lookup); err != nil {
 			return nil, err
 		}
-		hooks := append([]agentpolicy.Option{
+		hooks := []agentpolicy.Option{
 			agentpolicy.WithAliases(a.aliases),
 			// retiredRefusal is here, not ahead of the engine, so that the
 			// batch hold reads a sibling of a removed tool as refused and
@@ -1496,7 +1486,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			agentpolicy.WithHooks(s.retiredRefusal, s.peerFloor, s.personOnlyRefusal, s.dontAskRefusal),
 			agentpolicy.WithHooks(decide...),
 			agentpolicy.WithAnsweringHooks(notForCallers(answer)...),
-		}, confine...)
+		}
 		kopts = append(kopts, agentkit.WithPolicy(p, a.matchers, hooks...))
 		if h := a.hook(); h != nil {
 			kopts = append(kopts, agentkit.WithBeforeToolCall(h))
@@ -2314,7 +2304,7 @@ func (s *Session) claimMCPName(name string) (release func(), err error) {
 // RemoveMCP takes. A name another server of the session has is refused.
 func (s *Session) AddMCP(ctx context.Context, name, command string) (string, error) {
 	// A server whose tools would be named as an offered server's or a
-	// unit's is refused, since box.confine claims a unit's tools by their
+	// unit's is refused, since a rule names a unit's tools by their
 	// name, and so is one named as a configured server's.
 	for _, u := range s.reserved {
 		if collidesWithOffered(name, u) {
@@ -2769,8 +2759,8 @@ type mcpDial func(context.Context) (mcp.Transport, error)
 // two servers under one prefix, and one's rules the other's; so is a name agentworkspace does not allow a
 // server (workspace.ValidServerName: no underscore), which remote's
 // client already refuses but a provider given in Options need not: "u_"
-// would have tools mcp__u___<tool>, which box.confine takes for unit
-// u's.
+// would have tools mcp__u___<tool>, which a rule for unit u's
+// mcp__u__* would take.
 func offeredServers(ctx context.Context, sp workspace.ServerProvider, by string, placed Placement, at string) ([]MCPServer, error) {
 	list, err := sp.Servers(ctx)
 	if err != nil {
@@ -3247,9 +3237,6 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 		// A sub-agent's own grants for the session, which a new message
 		// of the person's may have ended, are in force again.
 		s.ownGrantsHeld(ctx)
-		// A sub-agent's call is decided without box.confine's own claim
-		// (confine.go): only what the policy allows anyway runs unasked.
-		ctx = childDecision(ctx, name)
 		bctx, done := set.PinBatch(ctx, info)
 		defer done() // a no-op after the done below, which comes before the question
 		v, err := e.Would(bctx, info)

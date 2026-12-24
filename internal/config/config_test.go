@@ -1444,30 +1444,24 @@ func TestExecutorOfIsResolves(t *testing.T) {
 
 func TestBoxPrecedence(t *testing.T) {
 	// box.guard true is ignored and false is refused.
-	local := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
-	guardSet := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, GuardIgnored: true}
+	local := BoxSettings{Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
+	guardSet := BoxSettings{Mode: BoxModeClone, Lifetime: BoxLifetimeSession, GuardIgnored: true}
 	user := parse(t, `{"box":{"profile":"go","tighten":{"memory":"2g","allow":["proxy.golang.org"]}}}`, false)
 	rwPersistent := parse(t, `{"box":{"mode":"rw","lifetime":"persistent"}}`, false)
-	fromMode := BoxSettings{Confine: ConfineOff, Mode: BoxModeRW, Lifetime: BoxLifetimePersistent}
+	fromMode := BoxSettings{Mode: BoxModeRW, Lifetime: BoxLifetimePersistent}
 	empty := parse(t, `{"box":{}}`, false)
 	executor := parse(t, `{"executor":{"command":"ssh host dax execute"}}`, false)
 	envOnly := parse(t, `{"box":{},"executor":{"pass_env":["SSH_AUTH_SOCK"]}}`, false)
-	fromFile := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Profile: "go", Tighten: boxconfig.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
+	fromFile := BoxSettings{Mode: BoxModeClone, Lifetime: BoxLifetimeSession, Request: boxconfig.Request{Profile: "go", Tighten: boxconfig.Tighten{Memory: "2g", Allow: []string{"proxy.golang.org"}}}}
 	flagProfile := fromFile
 	flagProfile.Request.Profile = "big"
 	flagOn := fromFile
 	flagOn.Request.Tighten = boxconfig.Tighten{Memory: "2g", Internet: "on"}
 	flagAllow := fromFile
 	flagAllow.Request.Tighten = boxconfig.Tighten{Memory: "2g", Internet: "allow", Allow: []string{"proxy.golang.org"}}
-	confined := parse(t, `{"box":{"confine":"units"}}`, false)
-	fromConfined := BoxSettings{Confine: ConfineUnits, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
-	flagConfine := BoxSettings{Confine: ConfineWorkspace, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
-	flagConfineOff := BoxSettings{Confine: ConfineOff, Mode: BoxModeClone, Lifetime: BoxLifetimeSession}
 	guardOff := parse(t, `{"box":{}}`, false)
 	guardOff.Box.Guard = ptr(false)
 	guardOn := parse(t, `{"box":{"guard":true}}`, false)
-	confinedUnguarded := parse(t, `{"box":{"confine":"units"}}`, false)
-	confinedUnguarded.Box.Guard = ptr(false)
 	for _, tc := range []struct {
 		name  string
 		user  Layer
@@ -1476,15 +1470,8 @@ func TestBoxPrecedence(t *testing.T) {
 		err   string
 	}{
 		{"none", Layer{}, Flags{}, nil, ""},
-		{"the file's confine", confined, Flags{}, &fromConfined, ""},
-		{"--box-confine replaces the file's", confined, Flags{BoxConfine: ptr("workspace")}, &flagConfine, ""},
-		{"--box-confine off", confined, Flags{BoxConfine: ptr("off")}, &flagConfineOff, ""},
-		{"a bad --box-confine", Layer{}, Flags{Box: ptr(true), BoxConfine: ptr("everything")}, nil, "want off, units or workspace"},
-		{"--box-confine without a box", Layer{}, Flags{BoxConfine: ptr("workspace")}, nil, "--box-confine goes with --box"},
-		{"box.confine workspace", parse(t, `{"box":{"confine":"workspace"}}`, false), Flags{}, &flagConfine, ""},
 		{"box.guard false in the file", guardOff, Flags{}, nil, "box.guard false is gone"},
 		{"box.guard true in the file is ignored", guardOn, Flags{}, &guardSet, ""},
-		{"box.guard false with confine units", confinedUnguarded, Flags{}, nil, "box.guard false is gone"},
 		{"the flag alone is a local box host's default profile", Layer{}, Flags{Box: ptr(true)}, &local, ""},
 		{"an empty box in the file", empty, Flags{}, &local, ""},
 		{"the file's profile and tightenings", user, Flags{}, &fromFile, ""},
@@ -1552,7 +1539,8 @@ func TestBoxValidation(t *testing.T) {
 		{`{"box":{"host":"SSH://-oProxyCommand=x"}}`, "use --workspace ssh://user@host/path,"},
 		{`{"box":{"profile":"go --x"}}`, "box.profile"},
 		{`{"box":{"guard":false}}`, "box.guard false is gone: a box protects the repository itself"},
-		{`{"box":{"confine":"all"}}`, "box.confine"},
+		{`{"box":{"confine":"workspace"}}`, "box.confine is gone: in a clone box its tools run unasked; add ask rules to be asked; for a unit's tools, add the allow rule mcp__<unit>__*"},
+		{`{"box":{"confine":"off"}}`, "box.confine is gone"},
 		{`{"box":{"mcp":["git hub"]}}`, "box.mcp"},
 		{`{"box":{"tighten":{"memory":"lots"}}}`, "box.tighten.memory"},
 		{`{"box":{"tighten":{"cpus":-1}}}`, "box.tighten.cpus"},
@@ -1587,8 +1575,7 @@ func TestBoxValidation(t *testing.T) {
 	if _, err := Parse([]byte(`{"box":{}}`), "/work/proj/.dax/config.json", true); err == nil || !strings.Contains(err.Error(), "box: a project file may only tighten") {
 		t.Errorf("a project's box: %v", err)
 	}
-	// Nor that its tools are confined, which would turn its asks into
-	// allows.
+	// Nor box.confine, which is the user's to remove.
 	if _, err := Parse([]byte(`{"box":{"confine":"workspace"}}`), "/work/proj/.dax/config.json", true); err == nil || !strings.Contains(err.Error(), "box: a project file may only tighten") {
 		t.Errorf("a project's box.confine: %v", err)
 	}

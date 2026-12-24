@@ -288,8 +288,8 @@ func (namedOffer) StartServer(context.Context, string, io.Writer) (workspace.Pro
 
 // A name agentworkspace does not allow a server is refused from any
 // provider given in Options, a servers workspace's or the session's
-// own: "u_" would have tools mcp__u___<tool>, which box.confine takes
-// for a unit u's.
+// own: "u_" would have tools mcp__u___<tool>, which a rule for unit u's
+// mcp__u__* would take.
 func TestAnOfferedNameThatIsNoServersIsRefused(t *testing.T) {
 	for _, name := range []string{"u_", "U", "a__b", ""} {
 		o := options(t, &scripted{})

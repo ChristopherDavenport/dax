@@ -164,7 +164,6 @@ wants, and may only narrow the rest. Your config's `box`:
 | `host_config` | the box host config to read in place of `~/.config/dax/box-host.json` (an absolute path) |
 | `mode` | `clone` (the default) or `rw` (see above) |
 | `lifetime` | `session` (the default) or `persistent` (see above) |
-| `confine` | `off` (the default), `units` or `workspace` (see [Fewer questions in a box](#fewer-questions-in-a-box)) |
 
 | Flag | |
 |---|---|
@@ -172,7 +171,6 @@ wants, and may only narrow the rest. Your config's `box`:
 | `--box-host local` | in place of `box.host` |
 | `--box-profile NAME` | in place of `box.profile` |
 | `--box-internet off\|allow\|on` | narrow the profile's internet for this run |
-| `--box-confine off\|units\|workspace` | `box.confine` for this run |
 
 Only your config can name a box; a project's `.dax/config.json` may
 not, and `box` is refused beside an `executor` that names a command or
@@ -270,8 +268,7 @@ own, which runs in the workspace's image; `off` is no network. It
 mounts nothing. A unit with a secret needs hosts, and not `on`, as rule
 1 says, and may not be given a variable docker itself reads (`PATH`,
 `HOME`, `DOCKER_*`, `SSH_*` and the like). A runtime other than runsc,
-kata or runc is run as it is named and stated as runc, so `box.confine`
-claims nothing of it.
+kata or runc is run as it is named and stated as runc.
 
 The units are listed with the box (`/mcp`), and each starts at its
 first use, in `/tmp` with `HOME=/home/unit` (the image's `WORKDIR` is
@@ -563,96 +560,94 @@ What a box under Kata does, as checked here:
 
 ### Fewer questions in a box
 
-A box limits what an approved call can reach; on its own it does not
-change how often you are asked. `box.confine` in your config (or
-`--box-confine` for a run) lets it:
+In a box made in mode `clone`, the tools that act in the box run without
+asking: `read`, `write`, `edit`, `glob`, `grep`, `ls`, `bash` and
+`background`; `check`, `check_status` and `check_output`, a derived
+check's run included; `services`, `service_logs` and `service_restart`;
+the [language tools](../README.md#language-servers), a server's start
+included; and `fetch`. So do your peers' and sub-agents' calls of them.
+There is nothing to set, and it holds under every runtime, `runc` too,
+with any internet the box has. What a call writes stays in the box until
+it is returned, and comes back to you as git branches.
 
-```json
-{ "box": { "confine": "workspace" } }
-```
+That is every question of dax's own about these tools, the one before
+reading a path that looks like a secret (`.env`, a key) included: what
+is in the box is what a command there can read anyway.
 
-- `units`: a unit's tools run unasked when its place statement gives it
-  no internet, no secrets, no files of yours, and a runtime with a
-  kernel of its own, `runsc` or `kata` (not `runc`). A unit with
-  internet or a secret keeps asking: the box keeps its token in, not
-  what an API call does with it. So a unit under another runtime
-  (sysbox, youki, Firecracker) keeps asking, and dax warns of it when
-  the session starts.
-- `workspace`: those, and the workspace's `bash`, `write` and `edit`
-  when the workspace unit has no internet, runs under gVisor or Kata,
-  and the place is in `clone` mode, where the work comes back as git
-  objects only.
+What still holds:
 
-dax takes a box's word only from the box place it serves itself. An
-executor or a workspace that says it is a box is not believed, and dax
-warns of one that does. It reads each unit's place statement, without
-starting it, and the workspace's, and judges by those alone: a member
-that is missing, or that the maker did not make, keeps the call asking,
-and so does a statement it cannot read, which it says.
+- **Deny rules**, yours, the project's and dax's own.
+- **A `fallback` of `deny`**, yours or a project's: the box then changes
+  nothing, so only what a rule allows runs.
+- **Your ask rules and the project's.** An ask rule brings the question
+  back for what it matches and no more: `"ask": ["Read(ci:.env)"]` asks
+  before `read` or `cat` opens it, while `sh -c 'cat .env'`, or any
+  program, still prints the file. To be asked before every command,
+  write `"ask": ["bash"]`, with `background`, `write` and `edit` beside
+  it for the rest of what changes files.
+- **`plan` mode**, which refuses what it refuses anywhere. Under
+  `dontAsk` the box's tools run.
+- **Everything that is not the box's**: memory, MCP servers (the box's
+  units among them), `peer_close` with `drop_work`, and the rest of the
+  session's tools. To run a unit's tools unasked, allow them by name:
+  `"allow": ["mcp__<unit>__*"]`.
+- **A2A callers** of `dax serve --a2a`: a caller's call of one of these
+  tools is decided as it is without a box, in every mode, so it asks an
+  attached view and is refused with none.
 
-In an `rw` place `workspace` does nothing, and one line at start says
-so: the place holds the repository's `.git`, the configured hooks path
-and `.husky` read-only, but not what a hook runs, so a confined command
-could write a script or a `node_modules/.bin` program that your next
-commit's hook runs on your machine. The mode is what the place was made in,
-which for a persistent place found running may not be what `box.mode`
-says now; a mode dax cannot read is not claimed. Units are claimed in
-either mode.
+A peer given only the tools that look (`read`, `glob`, `grep`, `ls`,
+`bash`) is not held to reading in a clone box: only the policy held its
+`bash` to looking, so it can write there.
 
-What it does, in the policy's terms: the session takes those calls as
-confined (agentpolicy's `ConfinedBy`) and adds a bare ask rule for each
-such tool, of source `dax:box`, which a confined call skips. A deny
-rule still denies, an ask rule with a specifier (`bash(git push:*)`,
-`Read(ci:.env*)`) still asks, and nothing the policy allows without
-`box.confine` starts asking with it. Your own bare ask for one of these
-tools (`"ask": ["bash"]`) is skipped the same way; to be asked every
-time in a box, write `bash(*)`. The verdict in the record says what
-confined the call: `confined by box:runsc:workspace, so bash does not
-ask`.
+In an `rw` box nothing changes: the box writes your own files, so every
+rule and question is as on your machine. The mode is what the place was
+made in, which for a persistent place found running may not be what
+`box.mode` says now; a mode dax cannot read is not taken for `clone`.
+dax takes a box's word only from the box place it serves itself: an
+executor, a workspace or a directory over ssh that says it is a box is
+asked about as any other.
 
-The workspace is a clone of your project, and what a confined call
-writes there comes back to you as branches; that is the point, and the
-reason not every call is taken as confined:
+The box's tools show in `/permissions` as allow rules of source
+`dax:box`. What runs in the box is otherwise the box's business, not the
+policy's: a command can rewrite anything in the clone, CI config and
+environment files included, and none of that runs on your machine until
+you take the branches and run it. Read what comes back before you do, or
+use mode `rw`, or ask rules, for a project you want to be asked about.
 
-- **Protected paths ask.** A `write` or `edit` of, or a bash line that
-  names, `.git` (what git on your machine trusts), `.dax`, an
-  environment file (`.env*`, `.envrc`), CI (`.github`, `.gitlab-ci.yml`,
-  `.circleci`), hooks (`.husky`, `.pre-commit-config.yaml`) or editor
-  settings (`.vscode`, `.idea`) asks as it does without a box, in any
-  directory and any case, links followed for the file tools. A Makefile
-  is not protected: it is source, as everything a build reads is.
-- **A bash line is confined only when it can be read.** The analyzer
-  must read the whole line (no subject it cannot name), and the line
-  must hide nothing: no `$`, backquote, `<(`, `>(` or backslash; no
-  program that runs another or code given as text (a shell, `eval`,
-  `env`, `xargs`, `find`, an interpreter); no `git`, which writes
-  `.git`; no word that is the project's root (`.`), a parent, an
-  absolute path, `~` or a glob over dot files. Anything else asks as
-  without a box. `go test ./...`, `rm -rf build` and `cp src/a.go
-  build/` run; `sh -c '...'`, `git commit` and `rm -rf .` ask.
-- **A redirect asks.** What a line writes through `>` is decided as a
-  write, which the line's confinement does not cover.
-- **Sub-agents get nothing from it.** That an investigation changes
-  nothing rests on the analyzer, so a sub-agent's call runs unasked
-  only when the policy allows it without `box.confine`.
-- **A repository cannot use it.** Only your config can set `confine`.
-  A project's `.dax/config.json` bare ask for a tool `box.confine`
-  covers keeps that tool asking: `bash`, `write` and `edit` are then
-  not confined at all, and a unit a project's ask names is not either.
+A clone box holds more of yours than the files you committed, and its
+tools now read all of it without asking:
 
-What it does not do: a confined command's own program is otherwise the
-box's business, not the policy's. A test can rewrite any source in the
-project, an environment file or CI config included, and `cp` follows a
-link the repository already has; none of that runs on your machine
-until you run it. Turn `box.confine` on for projects whose code you
-would run on your own machine without reading it first.
+- your gitignored files, a real `.env` among them: each file up to
+  1 MiB, 64 MiB in all, and ignored directories whole (up to 64 of
+  them), as overlays;
+- your uncommitted changes and untracked files;
+- where the box's directory is not itself a repository, everything else
+  in it, as an overlay;
+- each repository's whole object store, read-only at
+  `/checkout/objects/N`: every branch's and tag's history, and stashes
+  and dropped commits while git keeps them;
+- your dependency caches for the project's languages, whole (Go's module
+  cache, npm's and Cargo's among them), so the source of private
+  dependencies, your other projects' too;
+- a repository that cannot be cloned, bound read-only with its `.git`,
+  a token in its remote URL included.
+
+Not there: the model's key and the rest of dax's environment (unless a
+file above holds them), the units' secrets, and your git credentials
+(the remote URLs of a cloned repository are stripped of them). Where the
+box has internet, or `fetch` is offered, a command can send any of the
+above out and nobody is asked: use an offline profile and deny `fetch`
+(`"deny": ["fetch"]`, since an offline box is offered it too), or keep
+the secret out of the project directory.
+
+`box.confine`, which did some of this on request, is gone and refused:
+remove it from your config. The `--box-confine` flag is gone with it.
 
 ### What a box does not do
 
-It limits what an approved call can reach, not how often you are
-asked: unless your `box.confine` says otherwise (see [Fewer questions
-in a box](#fewer-questions-in-a-box)), dax claims no confinement for a
-box's tools, so every rule and question is as on your machine. Its
+It limits what an approved call can reach; how often you are asked
+changes only in a `clone` box (see [Fewer questions in a
+box](#fewer-questions-in-a-box)). Its
 internet is what [The box's internet](#the-boxs-internet) gives it, and
 `on` is any host on the internet. Its process limit is per user: under
 gVisor and Kata, `--pids-limit` does not hold (both started 1000
@@ -904,8 +899,8 @@ daxbox() { dax --executor "docker exec -i $(basename "$PWD")-box dax execute --r
   in the sandbox, at its root, so their commands must exist there.
   `/mcp add <name> <command>` (in `--front repl`) starts one there
   mid-session. A server with `"in": "host"`, or a `url`, is called from
-  this machine instead, beside the sandbox; its tools are never taken
-  as confined. A project's config names servers only you trusted
+  this machine instead, beside the sandbox; its tools are asked about
+  as they are without one. A project's config names servers only you trusted
   with `--trust-mcp`, and so does what an executor offers; a box's
   units, which your own config names, need no trust.
 - Your `pass_env` and `executor.pass_env` apply only to the command
@@ -1570,10 +1565,9 @@ than through the forward, give it `tls_cert` and `tls_key` and dial
 - A `unix:` executor is refused ("not supported yet").
 - An executor at a URL authenticates no one, and is served over plain
   HTTP; keep it on loopback behind a tunnel.
-- The sandbox does not loosen the policy unless you ask it to. dax
-  claims no confinement for an executor's tools but a box's that your
-  `box.confine` names ([Fewer questions in a box](#fewer-questions-in-a-box)),
-  so every other rule and question is as on your machine.
+- An executor's sandbox does not loosen the policy: every rule and
+  question is as on your machine. A `clone` box this dax makes is the
+  exception ([Fewer questions in a box](#fewer-questions-in-a-box)).
 - A dropped connection is made again (see
   [When the connection drops](#when-the-connection-drops)), but a call
   in flight fails, and your MCP servers in the sandbox start again

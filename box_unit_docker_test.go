@@ -97,9 +97,7 @@ func TestBoxUnitDocker(t *testing.T) {
 		},
 	}
 	sessions := filepath.Join(root, "sessions")
-	// box.confine workspace reads the clone place's mode from the maker's
-	// record; a mode it cannot read is said.
-	out := runBuilt(ctx, t, bin, project, home, model, "--sessions", sessions, "--box", "--box-confine", "workspace")
+	out := runBuilt(ctx, t, bin, project, home, model, "--sessions", sessions, "--box")
 
 	got := model.got()
 	if len(got) != 2 || !strings.Contains(got[1], "pong value=[REDACTED VALUE]") {
@@ -126,9 +124,6 @@ func TestBoxUnitDocker(t *testing.T) {
 		return nil
 	}); err != nil || !recorded {
 		t.Errorf("reading the session's record: %v; the call's output found %v", err, recorded)
-	}
-	if strings.Contains(out, "box.confine workspace does nothing here") {
-		t.Errorf("the clone place's mode was not read:\n%s", out)
 	}
 	if running == "" {
 		t.Error("no container of the unit ran during the session")

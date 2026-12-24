@@ -5,6 +5,14 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: in a `--box` session in mode `clone` the tools that act in the box (the file tools, `bash` and `background`, the check, service and language tools, `fetch`) run without asking, for the main agent, its peers and sub-agents, under any runtime and in every mode but `plan`. dax's question before reading paths that look like secrets no longer comes in a clone box either, and your ignored files such as `.env` are in the box, readable unasked (`docs/sandbox.md` lists what a box holds of yours); an ask rule of your own brings a question back for what it matches alone, since `bash` could still print the file (`sh -c 'cat .env'` under `"ask": ["Read(ci:.env)"]`). Your deny and ask rules and the project's hold, and so does a `fallback` of `deny`, under which the box changes nothing. A peer given only the tools that look can write in such a box. MCP servers and a box's units, memory, `drop_work`, `rw` boxes, executors, ssh, local sessions and A2A callers are as before, but that a caller's skill grant of one of the box's tools no longer lets it run unasked in a clone box.
+- Changed: `box.confine` is removed, and a config that sets it is refused: a clone box's tools run unasked. The `--box-confine` flag is gone. A unit's tools that `units` ran unasked are asked about now; allow them with `"allow": ["mcp__<unit>__*"]`.
+- Changed: what a mode switch tells the model of `default` and `acceptEdits` says that calls run or ask as the rules say, not that commands ask.
+- Changed: the public API: `agent.Options.BoxConfine`, `agent.PolicyInfo.Confined`, `tool.ConfinableBash` and `tool.ConfinablePath` are removed. `policy.Settings.Box` is now the tools allowed because they act in a box, each by its name, in place of the bare asks `box.confine` added; `policy.Shipped` gains `Aliases`.
+- Changed: a correction to v0.0.104, which said a later `dax --box` run lands the work of a copy that was not brought: it takes later runs, not the next one. About a day after a copy came to rest one run returns it, and the run after lands it as branches.
+
 ## v0.0.104 - 2026-12-24
 
 - Added: `max_subagents` in the config: how many messages to peers one conversation may have working in the background at once. A project's file may only lower it.

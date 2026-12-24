@@ -140,20 +140,6 @@ func ChildEnv(base, pass []string, secrets ...string) []string {
 	return tools.ChildEnv(base, pass, secrets...)
 }
 
-// ConfinableBash reports whether a bash call may be taken as confined.
-// protected names path components a confined call may not name beside
-// the library's own; dax passes ".dax", its project directory.
-func ConfinableBash(args json.RawMessage, f agenttool.Facts, protected ...string) bool {
-	return tools.ConfinableBash(args, f, protected...)
-}
-
-// ConfinablePath reports whether a file tool's call may be taken as
-// confined. protected names path components beside the library's own;
-// dax passes ".dax", its project directory.
-func ConfinablePath(f agenttool.Facts, protected ...string) bool {
-	return tools.ConfinablePath(f, protected...)
-}
-
 // DefaultEnv is the current environment through ChildEnv.
 func DefaultEnv(pass []string, secrets ...string) []string {
 	return tools.DefaultEnv(pass, secrets...)

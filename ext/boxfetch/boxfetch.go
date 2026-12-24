@@ -2,7 +2,8 @@
 // packages a box with no network needs, fetched for the project in the box by
 // the place maker. The box serves it as the workspace-mcp/fetch set, so the
 // extension names that set and builds no tool of its own. The person is asked
-// first, since the fetch brings what the ecosystem writes back into the box.
+// first, since the fetch brings what the ecosystem writes back into the box,
+// except in a clone box, whose tools run unasked (policy.Settings.Box).
 // Where the executor serves no such set the extension offers nothing.
 package boxfetch
 
@@ -23,8 +24,9 @@ const Tool = "fetch"
 
 // New is dax-box. Its tool is the box's fetch, in the set the box serves
 // (box.FetchSetID, box.FetchSetVersion), offered under its own name. It has
-// no shipped rules, so fetch is asked for as any tool is; a user's allow rule
-// lets it run unasked, and a user's deny turns it off.
+// no shipped rules, so fetch is asked for as any tool is, except in a clone
+// box; a user's allow rule lets it run unasked elsewhere, and a user's deny
+// turns it off.
 func New() extension.Extension {
 	return extension.Extension{
 		Name: Name,

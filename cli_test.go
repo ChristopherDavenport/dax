@@ -471,7 +471,7 @@ func TestTheBannerNamesTheExecutor(t *testing.T) {
 	if !slices.Contains(lines, "executor: dax v1 · container box · /work") || !strings.HasSuffix(lines[0], "· /work") {
 		t.Errorf("banner %q", lines)
 	}
-	if executorLine(nil, config.ConfineWorkspace) != "" {
+	if executorLine(nil) != "" {
 		t.Error("a line for no executor")
 	}
 }

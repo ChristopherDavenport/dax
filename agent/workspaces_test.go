@@ -370,8 +370,12 @@ func TestAPermissionNamesTheWorkspace(t *testing.T) {
 		opts         func(t *testing.T, m openresponses.Streamer) Options
 		bash, memory string
 	}{
-		{"a box", func(t *testing.T, m openresponses.Streamer) Options { return overExecutor(t, m, boxExecutor(t)) },
-			"acts in dax-app-1a2b3c4d; ", "acts in laptop; "},
+		{"a box", func(t *testing.T, m openresponses.Streamer) Options {
+			o := overExecutor(t, m, boxExecutor(t))
+			// A clone box's tools run unasked but for an ask of the person's.
+			o.Policy.User.Ask = []string{"bash"}
+			return o
+		}, "acts in dax-app-1a2b3c4d; ", "acts in laptop; "},
 		{"one workspace", func(t *testing.T, m openresponses.Streamer) Options {
 			o := options(t, m)
 			o.Policy, o.WorkspaceName = confirmPolicy(t), "laptop"

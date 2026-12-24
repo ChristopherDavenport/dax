@@ -793,8 +793,8 @@ func templateHelp(ctx context.Context, ctl agent.Controls) string {
 }
 
 // permissionLines are /permissions' lines: the mode, the default, each
-// source with the file it came from and its rules, the box's
-// confinement claim, and the grant sets in force with their scope.
+// source with the file it came from and its rules (a box's tools under
+// dax:box), and the grant sets in force with their scope.
 // Every text is cleaned, since a rule or a path may hold what a
 // terminal would act on.
 func permissionLines(info agent.Info) []string {
@@ -836,9 +836,6 @@ func permissionLines(info agent.Info) []string {
 		for _, r := range p.Held {
 			lines = append(lines, "  "+r)
 		}
-	}
-	if p.Confined != "" {
-		lines = append(lines, p.Confined)
 	}
 	for _, g := range p.Grants {
 		scope := "every conversation"
