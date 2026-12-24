@@ -10,6 +10,18 @@ versions may break flags and the config file.
 - Added: `max_subagents` in the config: how many messages to peers one conversation may have working in the background at once. A project's file may only lower it.
 - Changed: a conversation may have 8 messages to peers working in the background at once, from 4, and a session 32, from 16; A2A callers still have 16 between them.
 - Changed: `agent.Options` has `MaxSubagents`, and `extension.Env` has `MaxSubagents()`.
+- Changed: a `place: clone` peer's handle is its copy's id (twelve hex digits) in place of `p1`, `p2`, and `bring` writes its work as branches `brought/<handle>/<branch>` (`refs/heads/brought/...`) in place of `refs/remotes/derived/<handle>/...`.
+- Changed: a copy is brought once. It is over then, `derived` lists it as `gone` with the reason `brought`, and `peer_close` says the place is over. The states of a copy are `working`, `resting`, `held` and `gone`.
+- Changed: the end of a `--box` session no longer asks about peers' work that was not brought, nor drops it, a `-p` run included: the place is returned whatever they hold. When the session's own place is returned or abandoned, one line says how many copies are left with work that may not be brought, and a later `dax --box` run lands their work in your repository as branches.
+- Changed: `derived` lists each copy by its `id`, which is its handle, with a held one's heads as the maker holds them (`refs/returned/heads/<branch>`), and `bring` answers the repositories and the branches it wrote. `bring` takes any held copy of the session's place, earlier sessions' too, and refuses any other handle.
+- Changed: a resting copy that cannot be opened is no longer given up for a fresh one after three messages: each message tries again, and `peer_close` with `drop_work` ends it.
+- Changed: `peer_close` no longer refuses because a copy changed state while it was closing. A hand-over or a drop of an open copy that fails leaves the peer's session with it open, so it can be made again; after such a failure the peer takes no message until then.
+- Changed: a peer created without `tools` no longer has `bring` and `derived`; name them in `tools` to give them. A peer in a copy of its own is refused both.
+- Changed: `peers_max` is the most copies dax has open at once; a resting or held copy takes none of it.
+- Changed: `peers_max` is 8 when not set (it was 4), and one machine holds at most 64 places (it was 8): every box session of every project, check runs, and the stopped copies nobody brought.
+- Changed: a resumed session does not find the copies an earlier dax recorded as `p1`, `p2`: the peer gets a fresh copy and is told the earlier one is not one of this session's. Nor, after the session's own place was ended and made again, the copies of the earlier one; their work is landed as branches as above.
+- Changed: the public API: `extension.Places` and `agent.PeerPlaces` gain `Derived` and `Bring`; `extension.Places.DropIf`, `agent.PeerPlaces.DropIf`, `extension.ErrPlaceChanged`, `PlaceStateOffered`, `PlaceStateBrought`, `PlaceStateKept`, `extension.ErrPlaceUnavailable` (match `*PlaceUnavailableError` with `errors.As`) and `extension.Extension.BeforeCall` are removed; `Places.Drop` is refused for a place a session holds, and `Place.Drop` leaves the place open on an error.
+- Dependencies: agentworkspace v0.0.28 (from v0.0.26) and workspace-mcp v0.0.23 (from v0.0.22), whose box server holds places of which none belongs to another: no tokens and no handles of its own.
 
 ## v0.0.103 - 2026-12-23
 

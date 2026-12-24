@@ -220,6 +220,9 @@ func TestPlan(t *testing.T) {
 			name: "the offering and the docker seam",
 			edit: func(o *Options) { o.Docker = fake },
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
+				if opts.MaxPlaces != 64 {
+					t.Errorf("MaxPlaces = %d, want 64: the maker's own cap is over every session of the machine", opts.MaxPlaces)
+				}
 				if opts.Offering != testDax {
 					t.Errorf("Offering = %q, want %q", opts.Offering, testDax)
 				}

@@ -2,7 +2,7 @@ package dax
 
 // A created peer in a place of its own across a resume: the session that made it ends
 // without bringing its work, the box keeps the place resting, and a session resumed
-// from the record finds the peer and has its place reissued and opens it again from the recorded handle.
+// from the record finds the peer and opens its place again by the recorded handle.
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 )
 
 // keepPlaces says the rig's places may be kept: the place's handle goes on the record.
-func (r *peerRig) keepPlaces(keep bool) { r.places.PeerPlaces.(*boxPeers).keep = keep }
+func (r *peerRig) keepPlaces(keep bool) { r.places.keep = keep }
 
 // resume runs prompt in a session resumed from the record of id, and closes it at the
 // end of the test.
@@ -49,7 +49,7 @@ func (r *peerRig) resume(t *testing.T, id, prompt string) (*agent.Session, []str
 func firstSession(t *testing.T, rig *peerRig) string {
 	t.Helper()
 	s, outs := rig.run(t, "go")
-	if len(outs) != 2 || !strings.Contains(outs[1], "place p1 (working)") {
+	if len(outs) != 2 || !strings.Contains(outs[1], "place "+p1+" (working)") {
 		s.Close()
 		t.Fatalf("the first session: %q", outs)
 	}
@@ -57,7 +57,7 @@ func firstSession(t *testing.T, rig *peerRig) string {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	awaitResting(t, rig, "p1")
+	awaitResting(t, rig, p1)
 	return id
 }
 
@@ -109,8 +109,8 @@ func TestAClonePeerResumesInItsPlace(t *testing.T) {
 		{"peers", `{}`},
 		{"peer_send", `{"peer":"worker","input":"read it back"}`},
 		{"derived", `{}`},
-		{"bring", `{"handle":"p1"}`},
-		{"bash", `{"command":"git show refs/remotes/derived/p1/main:peer.txt"}`},
+		{"bring", `{"handle":"` + p1 + `"}`},
+		{"bash", `{"command":"git show refs/heads/brought/` + p1 + `/main:peer.txt"}`},
 	}}}
 	_, outs := rig.resume(t, id, "go on")
 	if len(outs) != 5 {
@@ -119,17 +119,17 @@ func TestAClonePeerResumesInItsPlace(t *testing.T) {
 	if !strings.Contains(outs[0], "worker") {
 		t.Errorf("peers: %q", outs[0])
 	}
-	if !strings.Contains(outs[1], "place p1 (working)") {
+	if !strings.Contains(outs[1], "place "+p1+" (working)") {
 		t.Errorf("the send's result: %q", outs[1])
 	}
 	texts := peer.sent()
-	if len(texts) == 0 || !strings.Contains(texts[0], "You are back in your place, p1") {
+	if len(texts) == 0 || !strings.Contains(texts[0], "You are back in your place, "+p1) {
 		t.Errorf("the peer was told %q", texts)
 	}
 	if got := peer.outputs(); len(got) == 0 || !strings.Contains(got[len(got)-1], "from the peer") {
 		t.Errorf("the peer read back %q", got)
 	}
-	if !strings.Contains(outs[3], "refs/remotes/derived/p1/") {
+	if !strings.Contains(outs[3], "refs/heads/brought/"+p1+"/") {
 		t.Errorf("bring: %q", outs[3])
 	}
 	if !strings.Contains(outs[4], "from the peer") {
@@ -137,7 +137,7 @@ func TestAClonePeerResumesInItsPlace(t *testing.T) {
 	}
 }
 
-// A place that is gone cannot be reissued: the peer is given a fresh copy, and the peer
+// A place that is gone cannot be opened: the peer is given a fresh copy, and the peer
 // and the main agent are told it is gone.
 func TestAClonePeerWhoseKeptPlaceIsGone(t *testing.T) {
 	rig := newPeerRig(t, firstModel())
@@ -157,20 +157,21 @@ func TestAClonePeerWhoseKeptPlaceIsGone(t *testing.T) {
 	if len(outs) != 2 {
 		t.Fatalf("%d outputs, want 2: %q", len(outs), outs)
 	}
-	if !strings.Contains(outs[0], "its earlier work is gone: p1 no longer exists") || !strings.Contains(outs[0], "place p2 (working)") {
+	if !strings.Contains(outs[0], "its earlier place "+p1+" is not one of this session's any more") || !strings.Contains(outs[0], "place "+p2+" (working)") {
 		t.Errorf("the send: %q", outs[0])
 	}
 	if strings.Contains(outs[1], "not available") {
 		t.Errorf("peers lists the peer as lost: %q", outs[1])
 	}
 	texts := peer.sent()
-	if len(texts) == 0 || !strings.Contains(texts[0], "Your earlier work is gone: p1 no longer exists, so nothing can be brought") {
+	if len(texts) == 0 || !strings.Contains(texts[0], "Your place from the earlier session ("+p1+") is not one of this session's any more") {
 		t.Errorf("the peer was told %q", texts)
 	}
 }
 
 // With places not kept nothing but the definition is recorded: the resumed session's
-// message to the peer derives a fresh copy, and says the earlier place was not kept.
+// message to the peer derives a fresh copy, and says the record names no earlier place,
+// whose work a later run lands.
 func TestAClonePeerWithoutAKeptPlaceStartsFreshOnResume(t *testing.T) {
 	rig := newPeerRig(t, firstModel())
 	id := firstSession(t, rig)
@@ -183,11 +184,11 @@ func TestAClonePeerWithoutAKeptPlaceStartsFreshOnResume(t *testing.T) {
 	if len(outs) != 1 {
 		t.Fatalf("%d outputs: %q", len(outs), outs)
 	}
-	if !strings.Contains(outs[0], "not kept") {
-		t.Errorf("the send does not say the place was not kept: %q", outs[0])
+	if !strings.Contains(outs[0], "the record names no place of an earlier session for it") || !strings.Contains(outs[0], "is landed as a branch") || strings.Contains(outs[0], "gone") {
+		t.Errorf("the send does not say what became of an earlier place: %q", outs[0])
 	}
 	texts := peer.sent()
-	if len(texts) == 0 || strings.Contains(texts[0], "You are back in your place") || !strings.Contains(texts[0], "not kept") {
+	if len(texts) == 0 || strings.Contains(texts[0], "You are back in your place") || !strings.Contains(texts[0], "a later `dax --box` run lands the work in it") || strings.Contains(texts[0], "gone") {
 		t.Errorf("the peer was told %q", texts)
 	}
 }

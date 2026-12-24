@@ -182,8 +182,7 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 		}
 	}
 	// What the peer's own places hold decides whether closing loses work; they are read
-	// once the peer's runs have ended, all before any drop, and each drop is made only if
-	// its place is still so.
+	// once the peer's runs have ended, all before any drop.
 	var handle, state string
 	var open bool
 	var earlier []placeState
@@ -200,7 +199,7 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	elsewhere := state == extension.PlaceStateWorking && !open
 	loses := unbrought(state) && !elsewhere
 	// A place left resting is brought once a message to the peer has opened it again.
-	reopens := (state == extension.PlaceStateResting || state == extension.PlaceStateOffered) && p.clone.reopens(handle)
+	reopens := state == extension.PlaceStateResting && p.clone.reopens(handle)
 	var drop, left []placeState
 	var lose []string // what a refusal names
 	for _, e := range earlier {
@@ -243,20 +242,17 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 		if len(dropped) > 0 {
 			already = "; already dropped: " + strings.Join(dropped, ", ")
 		}
-		if errors.Is(err, extension.ErrPlaceChanged) {
-			return refuse(fmt.Errorf("the peer %s's place %s changed state while it was being closed; call %s again%s", a.Name, at, CloseTool, already))
-		}
 		return refuse(fmt.Errorf("dropping the place %s of the peer %s: %w; the peer stays%s", at, a.Name, err, already))
 	}
 	for _, e := range drop {
-		if err := c.env.Places().DropIf(context.WithoutCancel(ctx), e.handle, e.state); err != nil {
+		if err := c.env.Places().Drop(context.WithoutCancel(ctx), e.handle); err != nil {
 			return refuseDrop(e.handle, err)
 		}
 		p.clone.forgetEarlier(e.handle)
 		dropped = append(dropped, e.String())
 	}
 	if handle != "" && state != extension.PlaceStateGone && !elsewhere {
-		if err := c.dropPlace(ctx, p, handle, state); err != nil {
+		if err := c.dropPlace(ctx, p, handle); err != nil {
 			return refuseDrop(handle, err)
 		}
 	}
@@ -268,7 +264,7 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	c.mu.Lock()
 	delete(c.closingNames, a.Name)
 	c.mu.Unlock()
-	const leftOpen = " was left: it is open in another session, keeps its slot while this session's place lasts, and `derived` lists it."
+	const leftOpen = " was left: it is still open, in another session or in one that ended without closing it, and `derived` lists it."
 	var out string
 	switch {
 	case loses:
@@ -276,9 +272,7 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	case elsewhere:
 		out = fmt.Sprintf("Closed the peer %s. Its place %s%s", a.Name, placeState{handle, state}, leftOpen)
 	case state == extension.PlaceStateGone:
-		out = fmt.Sprintf("Closed the peer %s; its place %s was already gone.", a.Name, handle)
-	case handle != "":
-		out = fmt.Sprintf("Closed the peer %s and dropped its place %s (%s).", a.Name, handle, state)
+		out = fmt.Sprintf("Closed the peer %s; its place %s is over, or is not one of this session's any more.", a.Name, handle)
 	default:
 		out = fmt.Sprintf("Closed the peer %s.", a.Name)
 	}
@@ -411,10 +405,10 @@ func (s placeState) brings(bringable bool) string {
 }
 
 // unbrought says a place in state may hold work that was not brought: any state but
-// none, brought and gone, so that a word this code does not know loses nothing.
+// none and gone, so that a word this code does not know loses nothing.
 func unbrought(state string) bool {
 	switch state {
-	case "", extension.PlaceStateBrought, extension.PlaceStateGone:
+	case "", extension.PlaceStateGone:
 		return false
 	}
 	return true
@@ -437,28 +431,26 @@ func (c *peerSet) earlierStates(ctx context.Context, p *peer) ([]placeState, err
 	return out, nil
 }
 
-// dropPlace drops the peer's own place, open or not, if its state is still the one read,
-// and forgets it. The box has no compare-and-drop: extension.Places.DropIf re-reads the
-// state immediately before, which makes the window one call wide, not nothing.
-func (c *peerSet) dropPlace(ctx context.Context, p *peer, handle, state string) error {
+// dropPlace drops the peer's own place and forgets it: an open one by its own
+// session, any other by its handle. On an error the peer keeps both.
+func (c *peerSet) dropPlace(ctx context.Context, p *peer, handle string) error {
 	k := p.clone
 	k.mu.Lock()
 	place := k.place
 	k.mu.Unlock()
-	places := c.env.Places()
-	if places == nil {
-		return errors.New("this session has no place server")
-	}
-	if err := places.DropIf(context.WithoutCancel(ctx), handle, state); err != nil {
-		return err
-	}
-	if place != nil {
-		// The place is dropped; its own session ends and its routing with it.
-		_ = place.Close()
+	var err error
+	if ctx = context.WithoutCancel(ctx); place != nil {
+		err = place.Drop(ctx)
+	} else {
+		err = c.env.Places().Drop(ctx, handle)
 	}
 	k.mu.Lock()
+	defer k.mu.Unlock()
+	if err != nil {
+		k.failed = place != nil
+		return err
+	}
 	k.place, k.again = nil, ""
-	k.mu.Unlock()
 	return nil
 }
 

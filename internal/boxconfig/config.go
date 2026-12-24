@@ -7,6 +7,7 @@ package boxconfig
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -122,8 +123,8 @@ type HostConfig struct {
 	// same name replaces a derived one.
 	EcosystemChecks EcosystemChecks `json:"ecosystem_checks,omitzero"`
 	// PeersMax is how many places of their own (place: clone) a session's
-	// created peers hold at once; 0 is the library's default, 4. A profile's own
-	// replaces the host's when it gives one.
+	// created peers hold at once; 0 is DefaultPeersMax. A profile's own replaces
+	// the host's when it gives one.
 	PeersMax int `json:"peers_max,omitempty"`
 	// Services are the containers a box's place has beside it (a database, a queue),
 	// from a compose file on an internal network with no route out: see Services. A
@@ -334,8 +335,8 @@ type Resolved struct {
 	// host's: the ecosystems as written ("all" unexpanded), none for off.
 	LanguageServers    []string
 	LanguageServersMax int
-	// PeersMax is how many places of their own the session's peers hold at once;
-	// 0 is the library's default.
+	// PeersMax is how many places of their own the session's peers hold at once:
+	// the profile's, else the host's, else DefaultPeersMax.
 	PeersMax int
 	// EcosystemChecks are the ecosystems whose checks are derived: "all" for every
 	// shipped one, none for off.
@@ -868,10 +869,7 @@ func (h HostConfig) Resolve(r Request) (Resolved, error) {
 	if err := checkServiceNames(name, out.Checks, out.Services); err != nil {
 		return Resolved{}, err
 	}
-	out.PeersMax = h.PeersMax
-	if p.PeersMax != 0 {
-		out.PeersMax = p.PeersMax
-	}
+	out.PeersMax = cmp.Or(p.PeersMax, h.PeersMax, DefaultPeersMax)
 	want := p.MCP
 	if len(r.MCP) > 0 {
 		for _, m := range r.MCP {

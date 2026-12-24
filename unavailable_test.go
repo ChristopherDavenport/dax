@@ -22,7 +22,7 @@ func TestSetsConfiguredButNotServedAreUnavailable(t *testing.T) {
 			return false
 		}
 	}
-	all := []string{wsbox.PeerSetID, wsbox.PeerPlaceSetID, wsbox.CheckSetID, wsbox.ServiceSetID, wslanguage.ID}
+	all := []string{wsbox.PlacesSetID, wsbox.CheckSetID, wsbox.ServiceSetID, wslanguage.ID}
 	configured := &boxconfig.Resolved{Checks: map[string]boxconfig.Check{"test": {}}, Services: &boxconfig.Services{}}
 	for _, tc := range []struct {
 		name     string
@@ -34,8 +34,8 @@ func TestSetsConfiguredButNotServedAreUnavailable(t *testing.T) {
 		{"nothing configured, nothing served", served(), false, &boxconfig.Resolved{}, []string{"peers' own places"}},
 		{"everything configured and served", served(all...), true, configured, nil},
 		{"configured, none served", served(), true, configured, []string{"language servers", "checks", "services", "peers' own places"}},
-		{"only the check set missing", served(wsbox.PeerSetID, wsbox.PeerPlaceSetID, wsbox.ServiceSetID, wslanguage.ID), true, configured, []string{"checks"}},
-		{"unconfigured sets are no line", served(wsbox.PeerSetID, wsbox.PeerPlaceSetID), false, &boxconfig.Resolved{}, nil},
+		{"only the check set missing", served(wsbox.PlacesSetID, wsbox.ServiceSetID, wslanguage.ID), true, configured, []string{"checks"}},
+		{"unconfigured sets are no line", served(wsbox.PlacesSetID), false, &boxconfig.Resolved{}, nil},
 		{"language asked outside a box", served(), true, nil, []string{"language servers"}},
 		{"outside a box, nothing asked", served(), false, nil, nil},
 	} {

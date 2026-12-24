@@ -1,6 +1,7 @@
 package boxplace
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -141,7 +142,7 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 	var eco box.EcosystemChecks
 	var svc box.Services
 	var projectFileOff bool
-	peersMax := o.Host.PeersMax
+	peersMax := cmp.Or(o.Host.PeersMax, boxconfig.DefaultPeersMax)
 	if r, err := o.Host.Resolve(o.Request); err == nil {
 		checks = boxChecks(r.Checks)
 		if names, err := LanguageServers(r); err == nil {
@@ -196,12 +197,12 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		// The check set is offered when the maker can run plans and name
 		// trees (the place maker can) and there is a check; the maker's own
 		// number of kept runs is read back by the box.
-		Checks:    checks,
-		ClipBytes: o.Host.CheckClipBytes,
-		Peers:     box.Peers{Max: peersMax},
-		// Where the box keeps what it knows of a place across processes: a persistent
-		// parent's derived places, so that a resumed session finds them (the maker's own
-		// state directory, as workspace-mcp's box command does).
+		Checks:     checks,
+		ClipBytes:  o.Host.CheckClipBytes,
+		MaxDerived: peersMax,
+		// Where the box keeps what it knows of a place across processes: its checks
+		// and project file (the maker's own state directory, as workspace-mcp's box
+		// command does).
 		StateDir: placeStateDir(o),
 		// A record of a place the maker no longer has is pruned.
 		PlaceExists: placeDirExists(placeStateDir(o)),

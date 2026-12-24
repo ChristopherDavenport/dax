@@ -21,13 +21,16 @@ type placeExec struct {
 type fakePeerPlace struct {
 	handle string
 	x      *placeExec
+	// fail is what Return and Drop answer.
+	fail   error
+	closed int
 }
 
 func (p *fakePeerPlace) Handle() string               { return p.handle }
 func (p *fakePeerPlace) Executor() connect.Executor   { return p.x }
-func (p *fakePeerPlace) Return(context.Context) error { return nil }
-func (p *fakePeerPlace) Drop(context.Context) error   { return nil }
-func (p *fakePeerPlace) Close() error                 { return nil }
+func (p *fakePeerPlace) Return(context.Context) error { return p.fail }
+func (p *fakePeerPlace) Drop(context.Context) error   { return p.fail }
+func (p *fakePeerPlace) Close() error                 { p.closed++; return nil }
 
 // fakePeerPlaces derives p1, p2, ... each with an executor of its own.
 type fakePeerPlaces struct {
@@ -53,7 +56,7 @@ func TestEachPeersPlaceHasARouteOfItsOwn(t *testing.T) {
 	open := func() (*extension.PlaceCell, extension.Place) {
 		t.Helper()
 		cell := &extension.PlaceCell{}
-		pl, err := (&places{p: derived, route: route}).Open(ctx, cell)
+		pl, err := (&places{PeerPlaces: derived, route: route}).Open(ctx, cell)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,5 +107,36 @@ func TestEachPeersPlaceHasARouteOfItsOwn(t *testing.T) {
 	}
 	if got := reached(nil); got != "session" {
 		t.Errorf("a call with no cell reached %s, want the session's executor", got)
+	}
+}
+
+// A return or a drop that fails leaves the place open and routed, to be made again;
+// one that succeeds ends both, and a Close after it is harmless.
+func TestAPlaceThatFailsToEndKeepsItsRoute(t *testing.T) {
+	ctx := context.Background()
+	route := newRouteExec(&placeExec{name: "session"})
+	for name, end := range map[string]func(extension.Place) error{
+		"return": func(p extension.Place) error { return p.Return(ctx) },
+		"drop":   func(p extension.Place) error { return p.Drop(ctx) },
+	} {
+		own := &fakePeerPlace{handle: "a", x: &placeExec{name: "a"}, fail: errors.New("refused")}
+		cell := &extension.PlaceCell{}
+		pl := (&places{route: route}).attach(cell, own)
+		if err := end(pl); err == nil || own.closed != 0 {
+			t.Errorf("%s: %v, closed %d times", name, err, own.closed)
+		}
+		if _, err := route.to(extension.WithPlaceCell(ctx, cell)); err != nil {
+			t.Errorf("%s that failed ended the route: %v", name, err)
+		}
+		own.fail = nil
+		if err := end(pl); err != nil || own.closed != 1 {
+			t.Errorf("%s made again: %v, closed %d times", name, err, own.closed)
+		}
+		if _, err := route.to(extension.WithPlaceCell(ctx, cell)); !errors.Is(err, errNoPlace) {
+			t.Errorf("%s: the route after it: %v", name, err)
+		}
+		if err := pl.Close(); err != nil {
+			t.Errorf("%s: a second close: %v", name, err)
+		}
 	}
 }

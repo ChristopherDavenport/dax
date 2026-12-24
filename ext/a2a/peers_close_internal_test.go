@@ -6,6 +6,7 @@ package a2a
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -169,5 +170,99 @@ func TestCloseWaitsForARunToEndAndPutsAPeerBack(t *testing.T) {
 	c.mu.Unlock()
 	if !back || being || p.closing.Load() || p.stopCtx().Err() != nil {
 		t.Errorf("put back: in the set %v, closing name %v, closing %v, stop %v", back, being, p.closing.Load(), p.stopCtx().Err())
+	}
+}
+
+// failingPlace is a place whose hand-over and drop fail while err is set.
+type failingPlace struct {
+	extension.Place
+	err error
+}
+
+func (p *failingPlace) Return(context.Context) error { return p.err }
+func (p *failingPlace) Drop(context.Context) error   { return p.err }
+
+// After a hand-over or a drop that failed, the open place has no tools: the peer takes
+// no message and its footer does not say it is working, until a hand-over succeeds.
+func TestAPeerWhosePlaceCouldNotEndTakesNoMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(context.Context, *peerSet, *peer) error
+	}{
+		{"hand-over", func(ctx context.Context, _ *peerSet, p *peer) error { return p.clone.Handover(ctx) }},
+		{"drop", func(ctx context.Context, c *peerSet, p *peer) error { return c.dropPlace(ctx, p, "a") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, p := closeSet(t)
+			place := &failingPlace{err: errors.New("the box would not end it")}
+			p.clone = newClone(p, &extension.PlaceCell{})
+			p.clone.place, p.clone.handle = place, "a"
+			if err := tc.end(t.Context(), c, p); err == nil || !p.clone.HasPlace() {
+				t.Fatalf("a failed end: %v, place %v", err, p.clone.HasPlace())
+			}
+			_, err := c.openClone(t.Context(), p)
+			if want := "the peer w takes no message: ending its place a failed, and its tools there are gone; `bring a` hands its work over, and peer_close with drop_work: true ends it, which loses its work"; err == nil || err.Error() != want {
+				t.Errorf("openClone: %v, want %q", err, want)
+			}
+			if f := p.footer(); !strings.HasPrefix(f, "[place a (ending it failed)") {
+				t.Errorf("the footer: %q", f)
+			}
+			place.err = nil
+			if err := p.clone.Handover(t.Context()); err != nil || p.clone.HasPlace() {
+				t.Fatalf("the hand-over after it: %v, place %v", err, p.clone.HasPlace())
+			}
+			if f := p.footer(); !strings.HasPrefix(f, "[place a (handed over)") {
+				t.Errorf("the footer after it: %q", f)
+			}
+		})
+	}
+}
+
+// racedPlace is a place a bring hands over while its drop is under way, which then fails.
+type racedPlace struct {
+	extension.Place
+	k *cloneState
+}
+
+func (racedPlace) Return(context.Context) error { return nil }
+func (p racedPlace) Drop(ctx context.Context) error {
+	return errors.Join(p.k.Handover(ctx), errors.New("the place is ended"))
+}
+
+// freshPlaces opens a healthy place b.
+type freshPlaces struct{ extension.Places }
+
+type freshPlace struct{ extension.Place }
+
+func (freshPlace) Handle() string { return "b" }
+
+func (freshPlaces) Open(context.Context, *extension.PlaceCell) (extension.Place, error) {
+	return freshPlace{}, nil
+}
+func (freshPlaces) State(context.Context, string) (string, error) {
+	return extension.PlaceStateHeld, nil
+}
+func (freshPlaces) Keep() bool { return false }
+
+// toolessEnv is a placesEnv whose session has no files.
+type toolessEnv struct{ placesEnv }
+
+func (toolessEnv) ToolEnv() extension.ToolEnv { return extension.ToolEnv{} }
+
+// A drop that lost to a hand-over says nothing of the peer's next place.
+func TestAFailedDropIsNotHeldAgainstTheNextPlace(t *testing.T) {
+	h := newHub(toolessEnv{placesEnv{places: freshPlaces{}}}, agents.Options{})
+	h.main()
+	c := inLoop(t, h, t.Context())
+	p := c.newPeer("w")
+	p.clone = newClone(p, &extension.PlaceCell{})
+	p.clone.place, p.clone.handle = racedPlace{k: p.clone}, "a"
+	if err := c.dropPlace(t.Context(), p, "a"); err == nil || p.clone.HasPlace() {
+		t.Fatalf("the drop: %v, place %v", err, p.clone.HasPlace())
+	}
+	for i := range 2 {
+		if _, err := c.openClone(t.Context(), p); err != nil || p.clone.Handle() != "b" {
+			t.Fatalf("message %d after it: %v, place %s", i, err, p.clone.Handle())
+		}
 	}
 }

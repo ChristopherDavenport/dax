@@ -598,9 +598,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		} else if boxT != nil {
 			// The box server is this program's own, so its place statement is
 			// the session's whole (Made). Its lifecycle tools are the harness's,
-			// not the model's: the harness sets it asks for (derive and reissue,
-			// the sweep) are the harness's alone, asked for here, and hidden from
-			// every model. A unit that does not start says why.
+			// not the model's: the places set is asked for here and, like the
+			// place set, hidden from every model. A unit that does not start
+			// says why.
 			entry = agent.Workspace{
 				Dial: func(context.Context) (mcp.Transport, error) { return boxT, nil }, Once: true,
 				Made: true, Ask: boxAskedSets, Hide: boxHiddenSets,
@@ -649,15 +649,21 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// What box.confine goes by: the maker's record, since a found
 			// persistent place keeps its own mode, whatever box.mode says.
 			ex.SetPlaceMode(boxSrv.PlaceMode(made.ID))
-			// A server that keeps peers' places gives the session's peers one
-			// each (place clone). The place's handle (never a credential) goes on the record only where
+			// A server that serves the places set gives the session's peers one
+			// each (place clone). A place's handle goes on the record only where
 			// the store is private (dax's always is) and the place persists, so a
-			// resumed session can find a resting place again and have it reissued.
-			if ex.Serves(wsbox.PeerSetID) && ex.Serves(wsbox.PeerPlaceSetID) {
-				peerPlaces = &boxPeers{srv: boxSrv, parent: lc, failure: boxSrv.StartFailure, client: client, keep: s.sessions != "" && settings.Box.Lifetime == config.BoxLifetimePersistent}
+			// resumed session can open a resting place again.
+			var bp *boxPeers
+			if ex.Serves(wsbox.PlacesSetID) {
+				bp = &boxPeers{srv: boxSrv.Server, parent: lc, main: made.ID, failure: boxSrv.StartFailure, client: client, keep: s.sessions != "" && settings.Box.Lifetime == config.BoxLifetimePersistent}
+				peerPlaces = bp
 			}
 			pe := &placeEnd{}
-			defer endPlaceWith(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr, dropPeersAnswer(fr.prompt != ""))
+			defer func() {
+				if endPlace(ctx, lc, made.ID, pe, settings.Box.Lifetime == config.BoxLifetimePersistent, os.Stderr) && bp != nil {
+					bp.sayLeft(ctx, os.Stderr)
+				}
+			}()
 			ctx = withPlaceEnd(ctx, pe)
 		}
 		// Read once the place is made: a box lists its sets then.

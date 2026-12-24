@@ -261,26 +261,44 @@ func TestLifecycleSweep(t *testing.T) {
 	}
 }
 
-// derive and reissue send the verifier and the handle, never a token: the box is
-// given only the hash.
-func TestLifecycleDeriveAndReissueSendOnlyAVerifier(t *testing.T) {
-	tok, err := MintToken(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &fakeCaller{res: answer(t, map[string]string{"handle": "p1"})}
-	if _, err := NewLifecycle(f).Derive(context.Background(), tok.Verifier()); err != nil {
-		t.Fatal(err)
-	}
-	if f.call.Tool != "derive" || string(f.call.Args) != `{"verifier":"`+tok.Verifier()+`"}` {
-		t.Errorf("derive sent %s %s", f.call.Tool, f.call.Args)
-	}
-	f = &fakeCaller{res: answer(t, map[string]string{"handle": "p1", "state": "resting"})}
-	if _, err := NewLifecycle(f).Reissue(context.Background(), "p1", tok.Verifier()); err != nil {
-		t.Fatal(err)
-	}
-	if f.call.Tool != "reissue" || string(f.call.Args) != `{"handle":"p1","verifier":"`+tok.Verifier()+`"}` || strings.Contains(string(f.call.Args), tok.Reveal()) {
-		t.Errorf("reissue sent %s %s", f.call.Tool, f.call.Args)
+// The places set's calls send the ids they are given, and read the maker's
+// answers.
+func TestLifecyclePlacesCalls(t *testing.T) {
+	made := map[string]any{"made": agentworkspace.Made{ID: "0123456789ab"}}
+	held := []agentworkspace.DerivedChild{{ID: "0123456789ab", State: agentworkspace.StateHeld}}
+	brought := agentworkspace.Brought{Repos: []agentworkspace.BroughtRepo{{Path: "."}}}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		tool, args string
+		res        any
+		call       func(*Lifecycle) (any, error)
+		want       any
+	}{
+		{"derive", `{"from":"ffffffffffff"}`, made,
+			func(l *Lifecycle) (any, error) { m, err := l.Derive(ctx, "ffffffffffff"); return m.ID, err }, "0123456789ab"},
+		{"reopen", `{"place":"0123456789ab"}`, made,
+			func(l *Lifecycle) (any, error) { m, err := l.Reopen(ctx, "0123456789ab"); return m.ID, err }, "0123456789ab"},
+		{"bring", `{"from":"0123456789ab","as":"x"}`, brought,
+			func(l *Lifecycle) (any, error) { return l.Bring(ctx, "0123456789ab", "x") }, brought},
+		{"derived", `{"of":"ffffffffffff"}`, map[string]any{"derived": held},
+			func(l *Lifecycle) (any, error) { return l.Derived(ctx, "ffffffffffff") }, held},
+		{"drop", `{"place":"0123456789ab"}`, map[string]any{},
+			func(l *Lifecycle) (any, error) { return nil, l.Drop(ctx, "0123456789ab") }, nil},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			f := &fakeCaller{res: answer(t, tc.res)}
+			got, err := tc.call(NewLifecycle(f))
+			expectInline(t, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.call.Tool != tc.tool || string(f.call.Args) != tc.args {
+				t.Errorf("sent %s %s, want %s %s", f.call.Tool, f.call.Args, tc.tool, tc.args)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("answer %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 

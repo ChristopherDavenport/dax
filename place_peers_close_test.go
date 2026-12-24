@@ -49,21 +49,22 @@ func stateOf(rig *peerRig, id string) workspace.DerivedState {
 }
 
 // A clone peer whose place is working: refused, naming the handle and its state and the
-// two ways out; with drop_work the place is dropped and the work said lost, the slot is
-// free (the box allows one place at once here) and the name too.
+// two ways out; with drop_work the open place is dropped and the work said lost, the
+// slot is free (the box holds one derived place at once here) and the name too.
 func TestClosingAClonePeerWithWorkDropsItOnlyWithDropWork(t *testing.T) {
 	steps := &scriptedCalls{calls: [][2]string{createWorker, sendWorker, {"peer_close", `{"name":"worker"}`}}}
-	rig := newPeerRig(t, &duo{peer: workerModel(), parent: steps})
-	rig.m.limit = 1
+	m := newPeerFakeMaker(t)
+	m.slots = 1
+	rig := newPeerRigOn(t, &duo{peer: workerModel(), parent: steps}, m, "")
 	s, outs := rig.run(t, "go")
 	defer s.Close()
 	if len(outs) != 3 {
 		t.Fatalf("%d outputs, want 3: %q", len(outs), outs)
 	}
-	if !strings.Contains(outs[1], "place p1 (working)") {
+	if !strings.Contains(outs[1], "place "+p1+" (working)") {
 		t.Fatalf("the send: %q", outs[1])
 	}
-	for _, want := range []string{"p1", "working", "bring p1", "drop_work: true"} {
+	for _, want := range []string{p1, "working", "bring " + p1, "drop_work: true"} {
 		if !strings.Contains(outs[2], want) {
 			t.Errorf("the refusal %q lacks %q", outs[2], want)
 		}
@@ -84,7 +85,7 @@ func TestClosingAClonePeerWithWorkDropsItOnlyWithDropWork(t *testing.T) {
 	if len(outs) != 5 {
 		t.Fatalf("%d outputs, want 5: %q", len(outs), outs)
 	}
-	if !strings.Contains(outs[0], "Closed the peer worker. The work in p1 (working) was dropped.") {
+	if !strings.Contains(outs[0], "Closed the peer worker. The work in "+p1+" (working) was dropped.") {
 		t.Errorf("the close with drop_work: %q", outs[0])
 	}
 	if st := stateOf(rig, first); st != workspace.StateGone {
@@ -98,8 +99,8 @@ func TestClosingAClonePeerWithWorkDropsItOnlyWithDropWork(t *testing.T) {
 	}
 }
 
-// A place brought is dropped with the peer, which says so and names the handle; a place the
-// box says is gone is no work lost; one held and not brought is refused.
+// A place held and not brought is refused; once brought, or gone, closing the peer loses
+// nothing and says the place is over.
 func TestClosingAClonePeerWhosePlaceIsBroughtHeldOrGone(t *testing.T) {
 	steps := &scriptedCalls{calls: [][2]string{createWorker, sendWorker}}
 	rig := newPeerRig(t, &duo{peer: workerModel(), parent: steps})
@@ -107,26 +108,22 @@ func TestClosingAClonePeerWhosePlaceIsBroughtHeldOrGone(t *testing.T) {
 	defer s.Close()
 	first := placeIDs(rig.m)[1]
 
-	// Held, not brought.
-	rig.m.mu.Lock()
-	rig.m.places[first].state = workspace.StateHeld
-	rig.m.mu.Unlock()
-	steps.calls = [][2]string{{"peer_close", `{"name":"worker"}`}, {"bring", `{"handle":"p1"}`}, {"peer_close", `{"name":"worker"}`}, createWorker}
+	// Handed over, not brought.
+	steps.calls = [][2]string{sendWorker}
+	setState(rig, first, workspace.StateHeld)
+	steps.calls = [][2]string{{"peer_close", `{"name":"worker"}`}, {"bring", `{"handle":"` + p1 + `"}`}, {"peer_close", `{"name":"worker"}`}, createWorker}
 	outs := drive(t, s, "close")
 	if len(outs) != 4 {
 		t.Fatalf("%d outputs, want 4: %q", len(outs), outs)
 	}
-	if !strings.Contains(outs[0], "p1 is held") || !strings.Contains(outs[0], "bring p1") {
+	if !strings.Contains(outs[0], p1+" is held") || !strings.Contains(outs[0], "bring "+p1) {
 		t.Errorf("a held place: %q", outs[0])
 	}
-	if !strings.Contains(outs[1], "refs/remotes/derived/p1/") {
+	if !strings.Contains(outs[1], "refs/heads/brought/"+p1+"/") {
 		t.Errorf("bring: %q", outs[1])
 	}
-	if !strings.Contains(outs[2], "Closed the peer worker and dropped its place p1 (brought).") {
+	if !strings.Contains(outs[2], "Closed the peer worker; its place "+p1+" is over, or is not one of this session's any more.") {
 		t.Errorf("a brought place: %q", outs[2])
-	}
-	if st := stateOf(rig, first); st != workspace.StateGone {
-		t.Errorf("the brought place is %s after the close, want gone", st)
 	}
 	if !strings.Contains(outs[3], "Created the peer worker") {
 		t.Errorf("the name was not free: %q", outs[3])
@@ -134,16 +131,13 @@ func TestClosingAClonePeerWhosePlaceIsBroughtHeldOrGone(t *testing.T) {
 
 	// Gone: the second peer's place ended by the box.
 	steps.calls = [][2]string{sendWorker}
-	if outs = drive(t, s, "again"); len(outs) != 1 || !strings.Contains(outs[0], "place p2") {
+	if outs = drive(t, s, "again"); len(outs) != 1 || !strings.Contains(outs[0], "place "+p2) {
 		t.Fatalf("the second peer's message: %q", outs)
 	}
-	second := placeIDs(rig.m)[2]
-	rig.m.mu.Lock()
-	rig.m.places[second].state = workspace.StateGone
-	rig.m.mu.Unlock()
+	setState(rig, placeIDs(rig.m)[2], workspace.StateGone)
 	steps.calls = [][2]string{{"peer_close", `{"name":"worker"}`}}
 	outs = drive(t, s, "gone")
-	if len(outs) != 1 || !strings.Contains(outs[0], "Closed the peer worker; its place p2 was already gone.") {
+	if len(outs) != 1 || !strings.Contains(outs[0], "Closed the peer worker; its place "+p2+" is over, or is not one of this session's any more.") {
 		t.Errorf("a gone place: %q", outs)
 	}
 }
@@ -187,70 +181,15 @@ func TestAResumedSessionDoesNotReviveAClosedClonePeer(t *testing.T) {
 	}
 }
 
-// A place that becomes held between the state a close read and its drop is not dropped:
-// the close is refused, the peer is still listed, and the work is where it was.
-func TestAClosedPeersPlaceThatChangesBeforeTheDropIsKept(t *testing.T) {
-	steps := &scriptedCalls{calls: [][2]string{createWorker, sendWorker}}
-	rig := newPeerRig(t, &duo{peer: workerModel(), parent: steps})
-	s, _ := rig.run(t, "go")
-	defer s.Close()
-	first := placeIDs(rig.m)[1]
-
-	rig.m.mu.Lock()
-	rig.m.places[first].state = workspace.StateBrought
-	rig.m.mu.Unlock()
-	// The close reads brought; the place returns work right after.
-	rig.m.afterDerived = func() {
-		rig.m.mu.Lock()
-		rig.m.places[first].state = workspace.StateHeld
-		rig.m.mu.Unlock()
+// A held place the peer no longer has open is dropped by its handle, with drop_work.
+func TestClosingAClonePeerWithAHeldPlaceDropsItWithDropWork(t *testing.T) {
+	rig, id := restingRig(t)
+	setState(rig, p1, workspace.StateHeld)
+	_, outs := resumedRig(t, rig, id, &scriptedCalls{calls: [][2]string{dropPeer}})
+	if want := "Closed the peer worker. The work in " + p1 + " (held) was dropped."; len(outs) != 1 || outs[0] != want {
+		t.Errorf("the close: %q, want %q", outs, want)
 	}
-	steps.calls = [][2]string{{"peer_close", `{"name":"worker"}`}, {"peers", `{}`}, {"peer_close", `{"name":"worker"}`}}
-	outs := drive(t, s, "close")
-	if len(outs) != 3 {
-		t.Fatalf("%d outputs, want 3: %q", len(outs), outs)
-	}
-	if !strings.Contains(outs[0], "changed state while it was being closed; call peer_close again") {
-		t.Errorf("the close: %q", outs[0])
-	}
-	if !strings.Contains(outs[1], "worker") {
-		t.Errorf("the peer is not listed after the refused close: %q", outs[1])
-	}
-	if st := stateOf(rig, first); st != workspace.StateHeld {
-		t.Errorf("the place is %s, want held and not dropped", st)
-	}
-	if !strings.Contains(outs[2], "p1 is held") || !strings.Contains(outs[2], "bring p1") {
-		t.Errorf("the second close, which finds work not brought: %q", outs[2])
-	}
-}
-
-// A place the maker keeps and the box process cannot open ("kept") may hold work that
-// cannot be brought from here: peer_close refuses it without drop_work, naming the state.
-func TestClosingAClonePeerWhosePlaceIsKeptNeedsDropWork(t *testing.T) {
-	steps := &scriptedCalls{calls: [][2]string{createWorker, sendWorker}}
-	rig := newPeerRig(t, &duo{peer: workerModel(), parent: steps})
-	s, _ := rig.run(t, "go")
-	defer s.Close()
-	first := placeIDs(rig.m)[1]
-	rig.m.mu.Lock()
-	rig.m.places[first].state = workspace.DerivedState("kept")
-	rig.m.mu.Unlock()
-	steps.calls = [][2]string{{"peer_close", `{"name":"worker"}`}}
-	outs := drive(t, s, "close")
-	if len(outs) != 1 || !strings.Contains(outs[0], "p1 is kept") || !strings.Contains(outs[0], "drop_work: true") {
-		t.Errorf("a kept place: %q", outs)
-	}
-}
-
-func TestDerivedWordIsTheWordWithoutTheBoxsNote(t *testing.T) {
-	for in, want := range map[string]string{
-		"working":                        "working",
-		"working (open in this session)": "working",
-		"kept":                           "kept",
-		"":                               "",
-	} {
-		if got := derivedWord(in); got != want {
-			t.Errorf("derivedWord(%q) = %q, want %q", in, got, want)
-		}
+	if st := stateOf(rig, p1); st != workspace.StateGone {
+		t.Errorf("the place is %s after the close, want gone", st)
 	}
 }

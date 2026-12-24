@@ -171,8 +171,8 @@ func (c *hub) close() {
 	// created peers are still served.
 	closeTools(sets)
 	c.end()
-	// A peer's own place ends with its session: the box keeps or drops the place, by how
-	// the session's own place ends (its return asks which).
+	// A peer's own session ends with this one, at which the box puts its place at
+	// rest.
 	for _, set := range sets {
 		set.mu.Lock()
 		for _, p := range set.peers {
