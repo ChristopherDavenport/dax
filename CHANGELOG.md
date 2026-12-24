@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.107 - 2026-12-24
 
 - Fixed: a session resumed with a changed tool set could leave a created peer's conversation refusing every message ("task is waiting on 1 tool call(s)"), where it was cut off in a call of a tool the peer no longer has.
 - Added: `workspace_create`, `workspaces` and `workspace_close`. The main agent makes a workspace, a copy in a container that is an MCP server of the session (`mcp__<name>__*`), and closing it brings the work back as git branches.
