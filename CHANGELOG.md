@@ -21,6 +21,9 @@ versions may break flags and the config file.
 - Changed: what a mode switch tells the model of `default` and `acceptEdits` says that calls run or ask as the rules say, not that commands ask.
 - Changed: the public API: `agent.Options.BoxConfine`, `agent.PolicyInfo.Confined`, `tool.ConfinableBash` and `tool.ConfinablePath` are removed. `policy.Settings.Box` is now the tools allowed because they act in a box, each by its name, in place of the bare asks `box.confine` added; `policy.Shipped` gains `Aliases`.
 - Changed: a correction to v0.0.104, which said a later `dax --box` run lands the work of a copy that was not brought: it takes later runs, not the next one. About a day after a copy came to rest one run returns it, and the run after lands it as branches.
+- Fixed: a peer could not be given a tool of an MCP server added during the session, and could be given one of a server removed since.
+- Changed: an MCP server an editor gives over ACP, refused for its name, is said in the words of `/mcp add`'s refusal.
+- Changed: the public API: `extension.Env` gains `Workspaces` (a program that implements `Env` itself must add it), with `extension.Workspaces` and `extension.NewWorkspace`, and `agent` gains `PlacedMade`.
 
 ## v0.0.104 - 2026-12-24
 

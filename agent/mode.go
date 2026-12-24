@@ -449,17 +449,22 @@ const PersonOnlyNote = "is the person's own (their memory, the skills written fo
 // personOnlyRefusal is the hook, folded into the session's engine
 // beside peerFloor, that refuses an A2A caller's call, or its
 // sub-agent's, of a tool an extension keeps to the person
-// (extension.Extension.PersonOnly): the memory tools, skill_manage.
+// (extension.Extension.PersonOnly): the memory tools, skill_manage; or
+// of a made workspace's.
 // It refuses outright, whatever the rules and the mode, and asks no
 // one: the person's memory and learned skills reach every later
 // session of theirs, and one approval in an attached view would let a
 // caller read or write them. A refusal is not an ask, so it holds none
 // of the batch's other calls.
 func (s *Session) personOnlyRefusal(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
-	if _, peer := callerOf(ctx); !peer || info.Call == nil || !s.personOnly[info.Call.Name] {
+	if _, peer := callerOf(ctx); !peer || info.Call == nil || !s.personsAlone(info.Call.Name) {
 		return nil, nil
 	}
-	return &agentturn.ToolDecision{Action: agentturn.Block, Reason: info.Call.Name + " " + PersonOnlyNote, By: agentpolicy.ByPolicy}, nil
+	note := PersonOnlyNote
+	if !s.personOnly[info.Call.Name] {
+		note = madeNote
+	}
+	return &agentturn.ToolDecision{Action: agentturn.Block, Reason: info.Call.Name + " " + note, By: agentpolicy.ByPolicy}, nil
 }
 
 // asCalled is info with the arguments the model gave: a hook is handed

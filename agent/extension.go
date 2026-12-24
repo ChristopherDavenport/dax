@@ -558,7 +558,14 @@ func (e *sessionEnv) SetMode(ctx context.Context, mode, reason string) error {
 // Tool implements extension.Env: the kit's, as it offers it outside
 // any run, else a deferred server's that is not loaded.
 func (e *sessionEnv) Tool(name string) (agenttool.Tool, bool) {
-	if t, ok := e.s.Kit.LookupTool(name); ok {
+	t, ok := e.s.Kit.LookupTool(name)
+	if !ok && e.s.Kit != nil {
+		// LookupTool reads the last list resolved outside a run, which a
+		// server added mid-session may not be in: resolve once more.
+		e.s.holdStarted()
+		t, ok = e.s.Kit.LookupTool(name)
+	}
+	if ok {
 		return t, true
 	}
 	return e.s.heldTool(name)

@@ -974,6 +974,8 @@ type Env interface {
 	OnClose(fn func())
 	// Places derives places for peers, nil when the session's place cannot.
 	Places() Places
+	// Workspaces joins made workspaces to the session.
+	Workspaces() Workspaces
 }
 
 // Renderers are the extensions' renderers for a session rooted at dir,

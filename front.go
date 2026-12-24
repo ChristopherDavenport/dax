@@ -1224,6 +1224,9 @@ func stateText(m agent.MCPServerInfo) string {
 	case "changed":
 		return "not started, since its workspace changed what it offers; restart dax, and trust the list again"
 	case "ended":
+		if m.Placement == agent.PlacedMade {
+			return "ended"
+		}
 		return "ended; the next call to one of its tools starts it again"
 	case "failed":
 		return "failed to start again (" + oneLine(m.Failure, maxField) + "); the next call tries again"
@@ -1264,6 +1267,8 @@ func placedText(m agent.MCPServerInfo) string {
 		return "offered by the workspace " + at
 	case agent.PlacedServersWorkspace:
 		return "offered by the servers workspace " + at
+	case agent.PlacedMade:
+		return "in a workspace made in this session"
 	}
 	// A placement this dax does not know, from a newer one it attached
 	// to: said as it is.

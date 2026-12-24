@@ -348,6 +348,7 @@ func (w *workspaces) serverAt(m MCPServerInfo) int {
 			return i
 		}
 	}
+	// PlacedMade is among these: nothing is said of where its tools act.
 	return -1
 }
 
@@ -683,7 +684,11 @@ func (s *Session) noteAdded(name string) {
 	text := fmt.Sprintf("[The MCP server %s was added: mcp__%s__* act in %s.", name, name, v.all[at].name)
 	if w.section == "" && at != 0 {
 		// The model has no list of workspaces: the others are named here.
-		text += " Your other tools act in " + v.all[0].name + ". Send content between them, not paths."
+		others := "Your other tools"
+		if s.made.any() {
+			others += ", those of the workspaces made in this session aside,"
+		}
+		text += " " + others + " act in " + v.all[0].name + ". Send content between them, not paths."
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()

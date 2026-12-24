@@ -25,6 +25,8 @@ const (
 	originEditor  = "editor"  // an editor over ACP
 	originOffered = "offered" // a workspace
 	originBox     = "box"     // a box's units
+	// originWorkspace ends with the session: its grants are never kept.
+	originWorkspace = "workspace"
 )
 
 // grantServer is an MCP server as a saved grant records it: who declares
@@ -48,6 +50,8 @@ type grantServer struct {
 	// Declaration is, of a server of the project's config, --mcp, /mcp add
 	// or an editor, the hash of its command, URL and placement ("in").
 	Declaration string `json:"declaration_sha256,omitempty"`
+	// Place is a made workspace's: the next of its name is another server.
+	Place string `json:"place,omitempty"`
 }
 
 // declaredServer is the identity of a server m that a config, the command
@@ -112,13 +116,13 @@ func (m MCPServer) identity() *grantServer {
 
 // setMCPIdentity keeps which server has name now, once it is one the
 // session connects.
-func (s *Session) setMCPIdentity(m MCPServer) {
+func (s *Session) setMCPIdentity(name string, id *grantServer) {
 	s.serversMu.Lock()
 	defer s.serversMu.Unlock()
 	if s.mcpIDs == nil {
 		s.mcpIDs = map[string]*grantServer{}
 	}
-	s.mcpIDs[m.Name] = m.identity()
+	s.mcpIDs[name] = id
 }
 
 // serverState is what the session knows of the server whose tools a rule
