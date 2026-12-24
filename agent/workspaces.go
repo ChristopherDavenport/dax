@@ -566,6 +566,12 @@ func boxUnits(ctx context.Context, o Options, offered []MCPServer) []boxUnit {
 	return out
 }
 
+// WorkspaceNames implements extension.Env.
+func (e *sessionEnv) WorkspaceNames() (working, machine string) {
+	all := e.s.spaces.all
+	return all[0].name, all[e.s.spaces.here].name
+}
+
 // serverList is the session's MCP servers as they are placed now, without
 // what Info asks of their sessions.
 func (s *Session) serverList() []MCPServerInfo {

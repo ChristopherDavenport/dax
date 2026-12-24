@@ -361,6 +361,8 @@ func Summary(r agentworkspace.Returned) string {
 				head = head[:12]
 			}
 			switch {
+			case rp.Held:
+				line = fmt.Sprintf("%s: held at %s", rp.Path, head)
 			case rp.Branch == "":
 				// Nothing landed: the repository's work is where it began.
 				line = fmt.Sprintf("%s: no new work (at %s)", rp.Path, head)

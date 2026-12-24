@@ -45,7 +45,8 @@ func (f *fakeWorkspace) transport(t *testing.T) mcp.Transport {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "ws", Version: "1"}, nil)
 	for _, name := range madeTools {
-		mcp.AddTool(srv, &mcp.Tool{Name: name, Description: name},
+		// read and bash say they only look.
+		mcp.AddTool(srv, &mcp.Tool{Name: name, Description: name, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: name == "read" || name == "bash"}},
 			func(_ context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 				f.mu.Lock()
 				defer f.mu.Unlock()
@@ -425,9 +426,7 @@ func TestAGrantIsTheConversationsWhoeverAsked(t *testing.T) {
 	o.Policy = confirmPolicy(t)
 	s := newSession(t, o)
 	peer := agentpolicy.ContextWithGrantScope(t.Context(), s.Kit.GrantScope(t.Context())+"/peer")
-	w := f.spec(t, "w", "p1")
-	w.Hidden = true
-	if err := joinMade(peer, s, w); err != nil {
+	if err := joinMade(peer, s, f.spec(t, "w", "p1")); err != nil {
 		t.Fatal(err)
 	}
 	if got := decides(t, s, "mcp__w__bash"); got != agentturn.Allow {
@@ -438,8 +437,8 @@ func TestAGrantIsTheConversationsWhoeverAsked(t *testing.T) {
 	if !slices.Equal(s.grants.session, []string{"mcp__w__*"}) || len(s.grants.own) != 0 {
 		t.Errorf("granted %v, and under own scopes %v", s.grants.session, slices.Collect(maps.Keys(s.grants.own)))
 	}
-	if row, ok := s.made.get("w"); !ok || row.label == "" || !row.hidden {
-		t.Errorf("the table's row: %+v, %v", row, ok)
+	if label, ok := s.made.get("w"); !ok || label == "" {
+		t.Errorf("the table's row: %q, %v", label, ok)
 	}
 }
 

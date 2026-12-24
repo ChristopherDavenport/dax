@@ -69,6 +69,8 @@ type peerFakeMaker struct {
 	eco bool
 	// runs are the places a plan ran over, in order.
 	runs []string
+	// onBring runs as a bring begins.
+	onBring func()
 }
 
 func peerGit(t *testing.T, dir string, args ...string) string {
@@ -339,6 +341,9 @@ func (m *peerFakeMaker) Abandon(_ context.Context, id string) (workspace.Returne
 // BringAs fetches the held branch of the derived place from into the place into, as
 // refs/heads/brought/<as>/main, and ends from.
 func (m *peerFakeMaker) BringAs(_ context.Context, into, from, as string) (workspace.Brought, error) {
+	if m.onBring != nil {
+		m.onBring()
+	}
 	m.mu.Lock()
 	child, target := m.places[from], m.places[into]
 	if child == nil || target == nil || child.state != workspace.StateHeld {

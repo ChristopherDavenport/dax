@@ -24,27 +24,19 @@ var madeName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,19}$`)
 // madeNote refuses an A2A caller's call, behind the tool's name.
 const madeNote = "is a tool of a workspace made in the person's session: an A2A caller cannot use it. " + policy.NoWorkAround
 
-// madeWorkspace is what the session itself needs of one.
-type madeWorkspace struct {
-	label string // the kit's for the server
-	// hidden says a peer made it, so the main agent is not to be offered its tools.
-	// Nothing reads it yet.
-	hidden bool
-}
-
-// madeWorkspaces are by name.
+// madeWorkspaces are the kit's label of each, by name.
 type madeWorkspaces struct {
 	mu     sync.Mutex
-	byName map[string]madeWorkspace
+	byName map[string]string
 }
 
-func (t *madeWorkspaces) put(name string, w madeWorkspace) {
+func (t *madeWorkspaces) put(name, label string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.byName == nil {
-		t.byName = map[string]madeWorkspace{}
+		t.byName = map[string]string{}
 	}
-	t.byName[name] = w
+	t.byName[name] = label
 }
 
 func (t *madeWorkspaces) remove(name string) {
@@ -53,19 +45,19 @@ func (t *madeWorkspaces) remove(name string) {
 	delete(t.byName, name)
 }
 
-func (t *madeWorkspaces) get(name string) (madeWorkspace, bool) {
+func (t *madeWorkspaces) get(name string) (label string, ok bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	w, ok := t.byName[name]
-	return w, ok
+	label, ok = t.byName[name]
+	return label, ok
 }
 
 // labelled is the name of the workspace the kit holds under label.
 func (t *madeWorkspaces) labelled(label string) (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for name, w := range t.byName {
-		if label != "" && w.label == label {
+	for name, held := range t.byName {
+		if label != "" && held == label {
 			return name, true
 		}
 	}
@@ -112,7 +104,7 @@ func (m sessionWorkspaces) Join(ctx context.Context, w extension.NewWorkspace) e
 		func() (mcp.Transport, []mcpclient.Option, MCPServerInfo, error) {
 			// Before the kit holds the server, so no A2A caller is ever offered a tool
 			// of it.
-			s.made.put(w.Name, madeWorkspace{hidden: w.Hidden})
+			s.made.put(w.Name, "")
 			info := MCPServerInfo{Placement: PlacedMade}
 			if s.servesCallers() {
 				// The listing of held tools is every conversation's, a caller's too.
@@ -121,7 +113,7 @@ func (m sessionWorkspaces) Join(ctx context.Context, w extension.NewWorkspace) e
 			return w.Transport, s.madeOptions(w.Name, w.Options), info, nil
 		},
 		func(label string, _ *MCPServerInfo) (*grantServer, error) {
-			s.made.put(w.Name, madeWorkspace{label: label, hidden: w.Hidden})
+			s.made.put(w.Name, label)
 			r, ok := s.Kit.MCP(label)
 			if !ok {
 				return nil, fmt.Errorf("workspace %s: its connection is gone", w.Name)
@@ -136,6 +128,8 @@ func (m sessionWorkspaces) Join(ctx context.Context, w extension.NewWorkspace) e
 			case s.shut.Load():
 				err = errors.New("the session has closed")
 			}
+			// A maker's place id is never used twice, so no later workspace has this
+			// identity.
 			return &grantServer{Origin: originWorkspace, Name: w.Name, Place: id}, err
 		})
 	if err != nil || s.Kit.Engine() == nil {
@@ -150,9 +144,9 @@ func (m sessionWorkspaces) Join(ctx context.Context, w extension.NewWorkspace) e
 
 // Leave implements extension.Workspaces.
 func (m sessionWorkspaces) Leave(name string) error {
-	w, ok := m.s.made.get(name)
+	label, ok := m.s.made.get(name)
 	if !ok {
 		return fmt.Errorf("no workspace %q", name)
 	}
-	return m.s.removeMCP(name, w.label)
+	return m.s.removeMCP(name, label)
 }

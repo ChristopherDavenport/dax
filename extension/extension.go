@@ -976,6 +976,9 @@ type Env interface {
 	Places() Places
 	// Workspaces joins made workspaces to the session.
 	Workspaces() Workspaces
+	// WorkspaceNames are what the workspace the session's tools act in and the machine
+	// dax runs on go by; the two are one in a session on this machine.
+	WorkspaceNames() (working, machine string)
 }
 
 // Renderers are the extensions' renderers for a session rooted at dir,

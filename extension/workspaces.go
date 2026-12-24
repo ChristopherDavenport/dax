@@ -10,6 +10,10 @@ import (
 // Workspaces joins to the session the places an extension makes (Env.Workspaces), each an
 // MCP server of the session, its tools mcp__<name>__<tool>. No A2A caller has them, /mcp
 // remove does not take one, and nothing says they act on this machine.
+//
+// Join and Leave have the session list its tools again, which runs the hooks that filter
+// them: call neither while holding a lock such a hook takes. Leave comes only after Join
+// has returned, and one at a time for a name.
 type Workspaces interface {
 	// Join connects w's server and has w.Make make the place over that connection. It is
 	// for an isolated copy the person approved: every tool of it is granted for the
@@ -27,9 +31,6 @@ type NewWorkspace struct {
 	// Name is the workspace's and its server's: lowercase letters, digits and hyphens, a
 	// letter first, at most 20.
 	Name string
-	// Hidden says a peer makes it, so the main agent is not to be offered its tools.
-	// Nothing acts on it yet.
-	Hidden bool
 	// Transport is a new connection to the server that makes the place.
 	Transport mcp.Transport
 	// Options are the connection's own, applied before the session's, so a
@@ -37,6 +38,6 @@ type NewWorkspace struct {
 	// new session of the server holds no place.
 	Options []mcpclient.Option
 	// Make makes the place over the connection and returns the maker's id of it, which
-	// a grant is bound to.
+	// a grant is bound to. A maker never gives one id twice.
 	Make func(ctx context.Context, r *mcpclient.Remote) (placeID string, err error)
 }

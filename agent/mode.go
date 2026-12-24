@@ -509,6 +509,10 @@ func (s *Session) dontAskRefusal(ctx context.Context, info agentturn.ToolCallInf
 	if !refuses || ctx.Value(dontAskProbe{}) != nil {
 		return nil, nil
 	}
+	// The grant of a made workspace allows its tools, and nothing over MCP says which only read.
+	if mode == policy.ModePlan && info.Call != nil && s.made.hasTool(info.Call.Name) {
+		return &agentturn.ToolDecision{Action: agentturn.Block, Reason: note, By: agentpolicy.ByPolicy}, nil
+	}
 	if mode == policy.ModePlan && info.Call != nil && s.modes.planAsks[info.Call.Name] {
 		return nil, nil
 	}

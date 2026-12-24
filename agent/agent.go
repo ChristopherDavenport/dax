@@ -2362,6 +2362,12 @@ func (s *Session) joinDeclared(ctx context.Context, m MCPServer) (string, error)
 		func() (mcp.Transport, []mcpclient.Option, MCPServerInfo, error) { return s.mcpStart(ctx, m) },
 		func(label string, info *MCPServerInfo) (*grantServer, error) {
 			info.Added = label
+			if m.origin == originAdd {
+				// Kept before the server is listed, so that a /mcp remove finds it.
+				s.serversMu.Lock()
+				defer s.serversMu.Unlock()
+				s.added = append(s.added, addedMCP{label: label, server: MCPServer{Name: m.Name, Command: m.Command}})
+			}
 			return m.identity(), nil
 		})
 }
@@ -2376,9 +2382,6 @@ func (s *Session) AddMCP(ctx context.Context, name, command string) (string, err
 	}
 	// A server of this name that was skipped is here now.
 	s.unavail.remove(mcpName(name))
-	s.serversMu.Lock()
-	s.added = append(s.added, addedMCP{label: label, server: MCPServer{Name: name, Command: command}})
-	s.serversMu.Unlock()
 	return label, nil
 }
 

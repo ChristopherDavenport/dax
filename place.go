@@ -209,11 +209,9 @@ func placeDescriptor(made workspace.Made) workspace.Descriptor {
 	return made.Descriptor
 }
 
-// startPlace sweeps the places left behind through lc, then makes the
-// session's place as the box config s says, and says each step to w. A sweep
-// that fails is said and does not stop the make. It returns the made place.
-func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSettings, w io.Writer) (workspace.Made, error) {
-	say := func(line string) { fmt.Fprintln(w, view.Clean(line)) }
+// sweepPlaces sweeps the places left behind through lc and says each step. A sweep
+// that fails is said.
+func sweepPlaces(ctx context.Context, lc *boxplace.Lifecycle, say func(string)) {
 	swept, err := lc.Sweep(ctx)
 	for _, sw := range swept {
 		line := fmt.Sprintf("place %s: %s", sw.ID, sw.Action)
@@ -228,6 +226,14 @@ func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSetting
 	if err != nil {
 		say("sweep: " + err.Error())
 	}
+}
+
+// startPlace sweeps the places left behind through lc, then makes the
+// session's place as the box config s says, and says each step to w. A sweep
+// that fails is said and does not stop the make. It returns the made place.
+func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSettings, w io.Writer) (workspace.Made, error) {
+	say := func(line string) { fmt.Fprintln(w, view.Clean(line)) }
+	sweepPlaces(ctx, lc, say)
 	made, found, err := lc.Make(ctx, workspace.MakeMode(s.Mode), s.Lifetime == config.BoxLifetimePersistent)
 	if err != nil {
 		return workspace.Made{}, fmt.Errorf("make place: %w", err)
