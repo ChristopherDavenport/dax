@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.106 - 2026-12-24
 
 - Fixed: `dax -p` and an editor's turn over ACP could end while the result of a background task was on its way to the model, which then never acted on it.
 - Changed: a `--box` session in mode `clone` leaves gitignored files whose names look like a secret's (`.env*`, `*.pem`, `id_*`, `credentials*`, `*secret*` and the others a read of asks about) out of the box, and names each at the start. A program in the box that needs its `.env` does not find it. `docs/sandbox.md` lists what is not covered.
