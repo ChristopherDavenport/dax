@@ -203,7 +203,7 @@ const (
 		"A peer is an agent of its own, running beside you, that sees only what you send it.\n" +
 		"- Use one for a change you can brief completely, giving the goal, the files, the conventions and how to check it; " +
 		"and for a question whose answer means reading or searching many files: ask one focused question, ask for the conclusion with paths and lines, not file contents, " +
-		"give it only the tools that look, which " + CreateTool + "'s description lists, so it changes nothing, and split a broad sweep over several peers.\n" +
+		"give it only the tools that look, which " + CreateTool + "'s description lists, tell it to change nothing, and split a broad sweep over several peers.\n" +
 		"- Create a peer and send it its first message in one response: " + CreateTool + ", then " + SendTool + " to its default conversation. " +
 		"Several such pairs in one response run side by side; give them separate files.\n" +
 		"- Send more work on the same subject to the peer that has the context: the next revision to a reviewer, a correction to the worker that made the change. " +

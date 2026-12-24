@@ -275,10 +275,20 @@ func (s *Session) regrant(ctx context.Context) {
 }
 
 // namesAny says whether rule can name a tool of one of the servers called
-// names.
+// names: one that names a server's prefix, or a glob whose fixed start a
+// tool of it can have.
 func namesAny(rule string, names []string) bool {
 	parsed, err := agentpolicy.ParseRules(rule)
-	return err == nil && slices.ContainsFunc(names, bareAsks{parsed}.unit)
+	return err == nil && slices.ContainsFunc(names, func(server string) bool {
+		prefix := "mcp__" + server + "__"
+		return slices.ContainsFunc(parsed, func(r agentpolicy.Rule) bool {
+			if !r.Glob() {
+				return strings.HasPrefix(r.Tool, prefix)
+			}
+			lit, _, _ := strings.Cut(r.Tool, "*")
+			return strings.HasPrefix(prefix, lit) || strings.HasPrefix(lit, prefix)
+		})
+	})
 }
 
 // sessionGrantsOf is the allow rules granted for the session under the

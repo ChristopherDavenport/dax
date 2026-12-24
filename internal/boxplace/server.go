@@ -214,8 +214,8 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 		// The project's own workspace.md (project_file off turns it off).
 		ProjectFileOff: projectFileOff,
 		// The config is the consent for the servers the place's own program
-		// runs inside the container; a start still asks the person, through
-		// dax-language's rules.
+		// runs inside the container; in an rw box a start still asks the
+		// person, through dax-language's rules.
 		Language: lang,
 		OnError:  checkError(sayOf(o)),
 	}

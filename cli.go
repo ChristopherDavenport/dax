@@ -646,9 +646,14 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// did when dax execute served the place: the box named only
 			// "box" before it made one.
 			ex.Adopt(placeDescriptor(made), boxProject)
-			// What box.confine goes by: the maker's record, since a found
-			// persistent place keeps its own mode, whatever box.mode says.
-			ex.SetPlaceMode(boxSrv.PlaceMode(made.ID))
+			// What the policy goes by to run a clone box's tools unasked:
+			// the maker's record, since a found persistent place keeps its
+			// own mode, whatever box.mode says.
+			mode := boxSrv.PlaceMode(made.ID)
+			if settings.Box.Mode == config.BoxModeClone && mode != workspace.ModeClone {
+				fmt.Fprintln(os.Stderr, "dax: --box: the box's tools will ask before they run: the mode of its place could not be read as clone")
+			}
+			ex.SetPlaceMode(mode)
 			// A server that serves the places set gives the session's peers one
 			// each (place clone). A place's handle goes on the record only where
 			// the store is private (dax's always is) and the place persists, so a
@@ -784,7 +789,6 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// unless this command line names one.
 		ModelGiven: given("model"), Provider: settings.Provider,
 		Effort: openresponses.ReasoningEffort(settings.Effort), Dir: dir, ProjectText: checks.ProjectText, Workspace: ws, ServersWorkspace: sw, ServersWorkspaces: named, Executor: ex, Root: s.sessions, Sync: policyMode,
-		BoxConfine:     boxConfineOf(settings.Box),
 		PeerPlaces:     peerPlaces,
 		Unavailable:    unavailable,
 		WorkspaceName:  settings.WorkspaceName,
@@ -955,7 +959,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// interface in front.go and gets a case in selectFront.
 	fi := frontInfo{
 		Name: p.name, Version: p.version, Renderers: renderers, Summarizers: summarizers, Origin: origin,
-		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Connection: connectionOf(settings), Model: modelNames(m, peers), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(shownExecutor, boxConfineOf(settings.Box)), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
+		Provider: settings.Provider, CacheTTL: settings.CacheTTL, Connection: connectionOf(settings), Model: modelNames(m, peers), ModelInfo: modelLine, Dir: wsRoot, Executor: executorLine(shownExecutor), Workspace: wsLine, Servers: swLine, Think: settings.Think, ShowReasoning: settings.ShowReasoning, Prompt: fr.prompt, Timeout: fr.timeout, Result: fr.result, Trajectory: fr.trajectory, Snapshot: fr.snapshot, SnapshotMax: settings.SnapshotMaxBytes,
 		Policy: policySummary(settings.Policy, exts), Cost: cost, Price: opts.Price, Verbose: fr.verbose,
 		Status: settings.Status, Colors: settings.Colors, Windows: windowsOf(userWindows, m.Name, opts.Window),
 		UserConfig: user.Path,
@@ -1418,17 +1422,11 @@ func toolsEnv(s config.Settings, keyEnv string, secrets ...string) []string {
 }
 
 // executorLine is the banner's line about the executor, "" for none.
-func executorLine(ex *agent.Executor, confine string) string {
+func executorLine(ex *agent.Executor) string {
 	if ex == nil {
 		return ""
 	}
-	line := ex.String()
-	if confine == config.ConfineUnits || confine == config.ConfineWorkspace {
-		// What the user's box.confine asks of the policy, beside where
-		// the tools act.
-		line += " · confine " + confine
-	}
-	return line
+	return ex.String()
 }
 
 // pricing loads the terminal client's price source. It is empty without

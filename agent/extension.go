@@ -368,7 +368,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		}
 		if p := e.Policy; len(p.Allow)+len(p.Ask)+len(p.Deny)+len(e.Lifts)+len(e.ModeRules) > 0 {
 			slices.Sort(ruleNames)
-			a.shipped = append(a.shipped, policy.Shipped{Name: e.Name, Rules: p, Owns: ruleNames, Lifts: e.Lifts, Modes: e.ModeRules})
+			a.shipped = append(a.shipped, policy.Shipped{Name: e.Name, Rules: p, Owns: ruleNames, Aliases: e.Aliases, Lifts: e.Lifts, Modes: e.ModeRules})
 		}
 		if e.BeforeToolCall != nil {
 			if h := e.BeforeToolCall(env); h != nil {

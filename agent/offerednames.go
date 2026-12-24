@@ -47,17 +47,6 @@ type offeredName struct {
 	final string
 }
 
-// sessionNames are those of names the session's workspace offers.
-func sessionNames(names []offeredName) []offeredName {
-	var out []offeredName
-	for _, n := range names {
-		if n.from == "" {
-			out = append(out, n)
-		}
-	}
-	return out
-}
-
 // recordedName is offeredName as the header holds it.
 type recordedName struct {
 	From string `json:"from"`

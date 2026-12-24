@@ -165,13 +165,12 @@ type Workspace struct {
 	// checks. With it the executor's served place statement is the session's
 	// place whole, its made members included, where otherwise the session
 	// keeps only its toolchains and ecosystems.
-	// With no served statement the place is as without it. box.confine reads
-	// it too: it judges the box by these statements alone, the server's and
-	// each unit's, and the workspace's only for a place said to be a clone
-	// (Executor.SetPlaceMode), whose work comes back as git objects, so a
-	// program sets it only for a place a maker made. It is refused with an
-	// Address, only as a guard against a mistake: what is reached somewhere
-	// is not the program's own place.
+	// With no served statement the place is as without it. The policy goes by
+	// it too: in a place also said to be a clone (Executor.SetPlaceMode),
+	// whose work comes back as git objects, the place's tools run unasked
+	// (policy.Settings.Box), so a program sets it only for a place a maker
+	// made. It is refused with an Address, only as a guard against a mistake:
+	// what is reached somewhere is not the program's own place.
 	Made bool
 	// Ask are the IDs of the harness sets the session asks the executor for
 	// (workspace-mcp's handshake.Asked.Sets): a set marked for the harness is

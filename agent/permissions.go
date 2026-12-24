@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/ChristopherDavenport/agentpolicy"
 
@@ -13,7 +12,7 @@ import (
 
 // PolicyInfo is the policy in force, as /permissions lists it: the
 // mode, the default, each source with the file it came from and its
-// rules, the box's confinement claim, and the grant sets in force with
+// rules (a box's tools under dax:box), and the grant sets in force with
 // their scope.
 type PolicyInfo struct {
 	Mode    string `json:"mode"`
@@ -21,10 +20,7 @@ type PolicyInfo struct {
 	// Default is what a call no rule names gets, with its note.
 	Default string         `json:"default"`
 	Sources []PolicySource `json:"sources"`
-	// Confined says which tools box.confine takes as confined, and how,
-	// "" for none.
-	Confined string        `json:"confined,omitempty"`
-	Grants   []PolicyGrant `json:"grants,omitempty"`
+	Grants  []PolicyGrant  `json:"grants,omitempty"`
 	// Held are the rules of MCP servers' tools the project's grants file
 	// keeps by name, saved before a grant recorded its server, which are
 	// held back: the call they name is asked about.
@@ -87,9 +83,6 @@ func (s *Session) policyInfo() *PolicyInfo {
 	}
 	s.modes.mu.Lock()
 	if st := s.modes.settings; st != nil {
-		if len(st.Box) > 0 {
-			info.Confined = "box.confine " + s.opts.BoxConfine + ": " + strings.Join(st.Box, ", ") + " ask unless the call runs confined in the box"
-		}
 		// Those in allow still, where the file could not be changed.
 		for _, r := range slices.Concat(s.modes.kept.held, s.modes.kept.allow) {
 			if namesMCPTool(r) && !slices.Contains(st.Saved, r) && !slices.Contains(info.Held, r) {

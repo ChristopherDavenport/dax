@@ -323,7 +323,7 @@ func TestOnlyTheInProcessPlacesUnitsNeedNoTrust(t *testing.T) {
 	for _, inProcess := range []bool{true, false} {
 		var warned syncBuffer
 		restore := CaptureWarnings(&warned)
-		o := confineOptions(t, confineBoxJSON, "", nil)
+		o, _ := placeOptions(t, true, nil, map[string]workspace.Place{"files": madePlace(nil)}, []string{"files"})
 		o.Executor.made = inProcess
 		s, err := New(t.Context(), o)
 		if err != nil {

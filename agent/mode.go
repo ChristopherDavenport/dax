@@ -41,7 +41,7 @@ type modeEntry struct {
 const planModelReason = "plan_model"
 
 // modes is the session's permission mode: the settings the policy is
-// rebuilt from (the box's confinement and the extensions' rules
+// rebuilt from (the box's tools and the extensions' rules
 // included), the mode in force, one asked for during a run, and what
 // the model is told at the next turn.
 type modes struct {
@@ -75,8 +75,11 @@ type modes struct {
 	// switch holds while it replaces the policy.
 	inForce atomic.Value
 	// peers is the A2A callers' floor (peerFloor): an engine of the same
-	// rules in the default mode, which no switch touches.
-	peers *agentpolicy.Engine
+	// rules in the default mode, without the box's allow, which no switch
+	// touches. boxFloor are the tools whose calls it decides again in
+	// every mode, for that allow.
+	peers    *agentpolicy.Engine
+	boxFloor map[string]bool
 	// given are the saved rules the session's options give, and kept
 	// what the grants file keeps for the project: settings.Saved is made
 	// of them again when a server comes or goes (grantsinforce.go).
@@ -310,7 +313,8 @@ func (s *Session) applyMode(ctx context.Context, mode, why string) error {
 	// hooks expect: an A2A caller is floored (peerFloor) from the first
 	// call under a looser mode's rules, until the last under one it
 	// leaves. dontAsk's refusal starts once the swap is done; its rules
-	// are default's, so the calls between are asked as there.
+	// are default's, so the calls between are asked as there. The tools
+	// of a box's allow are floored in every mode, whatever is read.
 	from := s.modes.mode
 	during := mode
 	if policy.Stricter(mode, from) {
@@ -407,22 +411,24 @@ func (s *Session) modeNote() openresponses.Item {
 // peerFloor is the hook the session's engine folds into every decision
 // (agentpolicy.WithHooks): an A2A caller's call, or its sub-agent's,
 // is held to the default mode, whatever mode the person put the
-// session in. While the mode is looser than default (acceptEdits,
-// bypassPermissions), the caller's call is decided again by the peers'
-// engine (modes.peers: the same rule sources, saved grants and box
-// confinement, in the default mode), and that verdict stands when it
-// is stricter, since the fold keeps the strictest. In default and
-// dontAsk the session's policy is the default one, so the floor adds
-// nothing there and a caller's skill grants, which live in the
+// session in, and to the rules without the box's allow, which is not a
+// caller's. While the mode is looser than default (acceptEdits,
+// bypassPermissions), and in every mode for a tool the box's allow
+// reaches (modes.boxFloor), the caller's call is decided again by the
+// peers' engine (modes.peers: the same rule sources and saved grants,
+// in the default mode), and that verdict stands when it is stricter,
+// since the fold keeps the strictest. For any other call in default
+// and dontAsk the session's policy decides as the peers' would, so the
+// floor adds nothing and a caller's skill grants, which live in the
 // session's engine, decide as before; in dontAsk a caller's would-ask
-// call is refused as the session's is (dontAskRefusal). A switch never touches the
-// peers' engine, so a caller's batch decided across one is decided
-// under the default mode throughout.
+// call is refused as the session's is (dontAskRefusal). A switch never
+// touches the peers' engine, so a caller's batch decided across one is
+// decided under the default mode throughout.
 func (s *Session) peerFloor(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 	if _, peer := ctx.Value(peerKey{}).(string); !peer || s.modes.peers == nil {
 		return nil, nil
 	}
-	if !policy.Stricter(policy.ModeDefault, s.modes.current()) {
+	if !policy.Stricter(policy.ModeDefault, s.modes.current()) && (info.Call == nil || !s.modes.boxFloor[info.Call.Name]) {
 		return nil, nil
 	}
 	v, err := s.modes.peers.Would(ctx, asCalled(info))
@@ -467,9 +473,9 @@ func asCalled(info agentturn.ToolCallInfo) agentturn.ToolCallInfo {
 }
 
 // peerPolicy is the policy the A2A callers' floor decides under: st in
-// the default mode.
+// the default mode, with no tool allowed for acting in a box.
 func peerPolicy(st policy.Settings) (agentpolicy.Policy, error) {
-	st.Mode = policy.ModeDefault
+	st.Mode, st.Box = policy.ModeDefault, nil
 	return policy.Build(st)
 }
 
@@ -481,8 +487,8 @@ type dontAskProbe struct{}
 // session's engine, it refuses, with policy.DontAskNote, the session's
 // call (or its sub-agent's) that the engine would defer, asking no
 // one, while the mode is dontAsk. The rules stay default's, so a
-// carve-out lifts only what it lifts there and a box's confinement
-// still answers its own asks. A refusal is not an ask, so it holds
+// carve-out lifts only what it lifts there and a box's tools still
+// run. A refusal is not an ask, so it holds
 // none of the batch's other calls. An A2A caller's call is refused
 // too: a caller is held to the stricter of default and the person's
 // mode (peerFloor below default, this hook in dontAsk), so a person who

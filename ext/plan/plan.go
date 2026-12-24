@@ -74,7 +74,7 @@ func tool(env extension.Env) agenttool.Tool {
 			if err := env.SetMode(ctx, policy.ModeAcceptEdits, Approved); err != nil {
 				return "", err
 			}
-			return "The user approved the plan. The permission mode is acceptEdits from your next turn: file writes and edits run without asking; commands and other tools still ask. Carry the plan out.", nil
+			return "The user approved the plan. The permission mode is acceptEdits from your next turn: file writes and edits run without asking; other calls run or ask as the rules say. Carry the plan out.", nil
 		},
 		agenttool.WithAnnotations(agenttool.Annotations{Title: "Exit plan mode"}),
 	)

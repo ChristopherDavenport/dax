@@ -407,7 +407,7 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 				"then reports what it did or found. It sees only what you send it, so brief it completely. "+
 				"Its tools, unless you name others in tools: "+strings.Join(toolNames(c.env.Tools()), ", ")+". "+
 				"That is your own default set: a peer that creates one hands on those of them it holds, and only the main agent and a peer that holds "+CreateTool+", "+SendTool+" and "+ListTool+" can give those three, not an A2A caller. "+
-				"For a question or an investigation that should change nothing, give it only the tools that look: tools: "+quotedNames(toolNames(c.env.ReadOnlyTools()))+". "+
+				"For a question or an investigation that should change nothing, give it only the tools that look: tools: "+quotedNames(toolNames(c.env.ReadOnlyTools()))+". Its bash can still write where commands run unasked, as in a box, so tell it to change nothing. "+
 				"Several peers may work at once; give them separate files. Review what a peer reports before relying on it.",
 			// The model argument lists the session's entries, which a
 			// struct tag cannot.

@@ -112,7 +112,7 @@ type sessionFlags struct {
 	compact                                                 int
 	mcp, executor, workspace, serversWorkspace              string
 	box                                                     bool
-	boxHost, boxProfile, boxConfine, boxInternet            string
+	boxHost, boxProfile, boxInternet                        string
 	executorPassEnv                                         string
 	languageServers                                         string
 	checksFile                                              string
@@ -193,8 +193,6 @@ func (s *sessionFlags) defs() []flagDef {
 			to(func(f *config.Flags) { f.BoxHost = &s.boxHost }),
 		flagOf(&s.boxProfile, "box-profile", "", "with --box, the box host config's profile, in place of box.profile").
 			to(func(f *config.Flags) { f.BoxProfile = &s.boxProfile }),
-		flagOf(&s.boxConfine, "box-confine", "", "with --box, which of the box's tools the policy takes as confined, so a bare ask rule for them does not ask: off, units (MCP units with no internet and no files of yours beyond a read-only project) or workspace (those and bash, write and edit in a box with no internet); see docs/sandbox.md").
-			to(func(f *config.Flags) { f.BoxConfine = &s.boxConfine }),
 		flagOf(&s.boxInternet, "box-internet", "", "with --box, narrow the profile's internet for this run: off, allow (its hosts, or box.tighten's) or on; HTTP and HTTPS through the box's proxy, for every session in the box").
 			to(func(f *config.Flags) { f.BoxInternet = &s.boxInternet }),
 		flagOf(&s.executorPassEnv, "executor-pass-env", "", "variables, separated by commas, that the --executor command alone is given, credentials included (SSH_AUTH_SOCK); overrides executor.pass_env, \"\" clears it").

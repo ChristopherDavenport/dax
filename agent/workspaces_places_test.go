@@ -93,7 +93,7 @@ func TestABoxsUnitIsAWorkspaceOfItsOwn(t *testing.T) {
 			without: []string{"container of its own"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s, _ := placeSession(t, c.trust, &place, map[string]workspace.Place{"gh": c.unit}, []string{"gh"}, "", func(o *Options) {
+			s, _ := placeSession(t, c.trust, &place, map[string]workspace.Place{"gh": c.unit}, []string{"gh"}, func(o *Options) {
 				o.WorkspaceName = "laptop"
 				if !c.alone {
 					return
@@ -189,6 +189,8 @@ func TestAClonePeersWorkspaces(t *testing.T) {
 	o.Extensions = append(o.Extensions, boxcheck.New(boxcheck.Options{}), boxservice.New(boxservice.Options{}), language.New(language.Options{Served: true}))
 	o.MCP = []MCPServer{{Name: "lint", Command: os.Args[0]}}
 	o.PeerPlaces = onePeerPlace{ex: its}
+	// A clone box's tools run unasked but for an ask of the person's.
+	o.Policy.User.Ask = []string{"write"}
 	s, err := New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)

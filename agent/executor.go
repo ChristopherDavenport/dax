@@ -49,9 +49,9 @@ type Executor struct {
 
 // SetPlaceMode says the mode the maker made the box place in, clone or rw,
 // which a program that serves the place in process (Workspace.Made) knows once it
-// is made and no statement says. box.confine claims the workspace's tools of
-// such a place only when it is clone: unset, or any other, claims none. It is
-// called before the session is built.
+// is made and no statement says. The tools of such a place run unasked only
+// when it is clone (policy.Settings.Box): unset, or any other, and they ask as
+// the rules say. It is called before the session is built.
 func (e *Executor) SetPlaceMode(mode workspace.MakeMode) { e.placeMode = mode }
 
 // launcherEnv is base, this machine's environment, as the command that

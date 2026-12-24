@@ -59,7 +59,8 @@ const instructions = "Use the tools to inspect and change files and run commands
 // read, glob, grep, ls and bash are ReadOnly, the tools a sub-agent
 // is given for an investigation. bash is there though a command may write, because
 // the policy holds it to looking: only a command the analyzer finds
-// read-only runs unasked, and the rest ask, in a sub-agent as everywhere.
+// read-only runs unasked, and the rest ask, in a sub-agent as everywhere,
+// but in a clone box, whose tools run unasked (policy.Settings.Box).
 func New(maxRead int64) extension.Extension {
 	return extension.Extension{
 		Name: Name,

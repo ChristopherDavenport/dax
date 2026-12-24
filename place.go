@@ -70,15 +70,6 @@ func placeEndFrom(ctx context.Context) *placeEnd {
 	return e
 }
 
-// boxConfineOf is the session's box.confine, ConfineOff without a box:
-// a plain executor's tools are never taken as confined.
-func boxConfineOf(b *config.BoxSettings) string {
-	if b == nil {
-		return config.ConfineOff
-	}
-	return b.Confine
-}
-
 // projectPlace is the name and directory of the box of the project in dir,
 // by the directory alone, without running docker.
 func projectPlace(dir string) (name, projectDir string, err error) {
