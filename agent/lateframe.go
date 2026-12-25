@@ -11,6 +11,7 @@ package agent
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ChristopherDavenport/agenttool"
@@ -50,6 +51,10 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 			payload = st.Result.Output.Text
 			for _, p := range st.Result.Output.Parts {
 				if t, ok := lateText(p); ok {
+					// A file is a part of its own: a blank line keeps it apart.
+					if payload != "" && !strings.HasSuffix(payload, "\n\n") && !strings.HasPrefix(t, "\n\n") {
+						payload = strings.TrimSuffix(payload, "\n") + "\n\n"
+					}
 					payload += t
 					continue
 				}

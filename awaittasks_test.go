@@ -88,3 +88,54 @@ func TestAwaitTasksWaitsForAResultOnItsWay(t *testing.T) {
 		t.Errorf("awaitTasks returned before the late result's run; the model saw %q", saw)
 	}
 }
+
+// A run a late result started that ends asking is answered once the agent is
+// idle: its end is told first, and an answer there at once (piped input) was
+// refused with ErrRunning.
+func TestAwaitTasksAsksOnceTheRunIsOver(t *testing.T) {
+	model := &flow{steps: []flowStep{{name: "slow", args: `{}`}, {name: "ask", args: `{}`, after: "the late answer"}}}
+	done := make(chan struct{})
+	close(done)
+	ran := func(context.Context, agenttool.NoArgs) (agenttool.Result, error) { return agenttool.Text("ran"), nil }
+	var a *agentturn.Agent
+	a = agentturn.New(agentturn.Config{Model: model, Tasks: true,
+		Tools: []agenttool.Tool{agenttool.New("ask", "d", ran),
+			agenttool.New("slow", "d", func(context.Context, agenttool.NoArgs) (agenttool.Result, error) {
+				res := agenttool.Text("it runs as a task")
+				res.Task = slowEnd{done}
+				return res, nil
+			})},
+		BeforeToolCall: func(_ context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+			if info.Call.Name != "ask" {
+				return nil, nil
+			}
+			// Told of the end after awaitTasks, it keeps the run going.
+			a.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+				if _, ok := ev.(*agentturn.RunEnd); ok {
+					time.Sleep(200 * time.Millisecond)
+				}
+				return nil
+			})
+			return &agentturn.ToolDecision{Action: agentturn.Defer, Reason: "asks"}, nil
+		},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	end, err := a.Prompt(ctx, openresponses.UserText("go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	if _, err := awaitTasks(ctx, bareControl{a, a}, end, func(context.Context, *agentturn.RunEnd) (*agentturn.RunEnd, error) {
+		asked++
+		if a.State().Running {
+			t.Error("asked while the run was still going")
+		}
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 1 {
+		t.Errorf("asked %d times, want once", asked)
+	}
+}

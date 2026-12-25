@@ -129,6 +129,9 @@ func (sendRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if in != "" {
 		head = append(head, toolview.S(toolview.Dim, ": "), toolview.S(toolview.Plain, clipTo(lines(in)[0], headRunes)))
 	}
+	if files := strs(a, "files"); len(files) > 0 {
+		head = append(head, toolview.S(toolview.Dim, " + "+clipTo(strings.Join(files, " "), headRunes)))
+	}
 	var how []string
 	if conv := strings.TrimSpace(a.str("conversation")); conv != "" && conv != mainConversation {
 		how = append(how, "conversation "+clipTo(conv, modelRunes))

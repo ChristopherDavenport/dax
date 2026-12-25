@@ -1420,6 +1420,11 @@ func awaitTasks(ctx context.Context, t agentturn.Control, end *agentturn.RunEnd,
 		case e := <-ends:
 			end = e
 			if e.Reason == agentturn.ReasonInputRequired && asked != nil {
+				// The end is told while the run is still going, and an
+				// answer given at once would find the agent running.
+				if ag.Agent().WaitForIdle(ctx) != nil {
+					return end, nil
+				}
 				next, err := asked(ctx, e)
 				if err != nil {
 					return end, err

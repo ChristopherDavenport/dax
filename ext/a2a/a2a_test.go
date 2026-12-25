@@ -86,7 +86,7 @@ func TestTheExtension(t *testing.T) {
 	// The removed sub-agent tools are retired, and their calls still
 	// drawn.
 	tools := []string{daxa2a.CreateTool, daxa2a.SendTool, daxa2a.ListTool}
-	claims := []string{daxa2a.PeerCall, daxa2a.ModelCall}
+	claims := []string{daxa2a.PeerCall, "peer_files", daxa2a.ModelCall}
 	owns := append(append(append(slices.Clone(tools), daxa2a.CloseTool), claims...), "task_model")
 	none := daxa2a.New(daxa2a.Options{Subagent: scriptedSub})
 	if none.Name != "dax-a2a" || !slices.Equal(none.Owns, owns) || none.Kit == nil || none.Tools != nil {

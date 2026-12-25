@@ -7,16 +7,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"regexp"
 	"slices"
 	"sync"
 
 	"github.com/ChristopherDavenport/agenttool"
 	mcpclient "github.com/ChristopherDavenport/agenttool/mcpclient"
+	workspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/agentworkspace/mcpworkspace"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/dax/tool"
 )
 
 // madeName keeps a name fit for a tool's name and a rule.
@@ -212,6 +216,36 @@ func (m sessionWorkspaces) Tool(name string) (agenttool.Tool, bool) {
 		}
 	}
 	return nil, false
+}
+
+// Files implements extension.Workspaces: the files its server serves as resources
+// (mcpworkspace.ServeFiles), over the connection the session holds.
+func (m sessionWorkspaces) Files(name string) (*tool.Files, bool) {
+	if _, ok := m.Find(name); !ok {
+		return nil, false
+	}
+	label, _ := m.s.made.get(name)
+	r, ok := m.s.Kit.MCP(label)
+	if !ok || r.Session() == nil {
+		return nil, false
+	}
+	return tool.NewFiles(&madeFiles{mcpworkspace.NewFS(mcpworkspace.SessionSource(r.Session()))}), true
+}
+
+// madeFiles is a made workspace as tool.Files reads one: its files, with no root and
+// nothing written or run.
+type madeFiles struct{ fsys fs.FS }
+
+func (f *madeFiles) FS() fs.FS                        { return f.fsys }
+func (f *madeFiles) Root() string                     { return "" }
+func (f *madeFiles) Env() []string                    { return nil }
+func (f *madeFiles) Descriptor() workspace.Descriptor { return workspace.Descriptor{} }
+func (f *madeFiles) Close() error                     { return nil }
+
+func (f *madeFiles) WriteFile(context.Context, string, []byte, fs.FileMode) error { return errViewOnly }
+func (f *madeFiles) Remove(context.Context, string) error                         { return errViewOnly }
+func (f *madeFiles) Exec(context.Context, workspace.Command) (*workspace.Output, error) {
+	return nil, errViewOnly
 }
 
 // Occupy implements extension.Workspaces.

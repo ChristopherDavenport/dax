@@ -9,6 +9,8 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	mcpclient "github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ChristopherDavenport/dax/tool"
 )
 
 // Workspaces joins to the session the places an extension makes (Env.Workspaces), each an
@@ -34,6 +36,10 @@ type Workspaces interface {
 	// Tool is the tool called name of a joined workspace, as the session calls a
 	// server's, one the session's tool filter keeps out included.
 	Tool(name string) (agenttool.Tool, bool)
+	// Files is the files of the workspace called name, read only, for paths relative to
+	// its root (they have no root of their own, so no path is absolute). None for one
+	// that is gone or closing.
+	Files(name string) (*tool.Files, bool)
 	// Occupy notes an agent made to work in name, by what it is called; working, which
 	// takes no lock of the caller's, says whether it works now.
 	Occupy(name, agent string, working func() bool)

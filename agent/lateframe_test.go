@@ -92,6 +92,25 @@ func TestFrameLateResultCutsWhereItAlwaysDid(t *testing.T) {
 	}
 }
 
+// Text parts, a file a peer answered with among them, are kept apart by a
+// blank line, one only.
+func TestFrameLateResultKeepsTextPartsApart(t *testing.T) {
+	res := agenttool.Result{Output: openresponses.FunctionCallOutputData{Parts: openresponses.Contents{
+		&openresponses.Text{Text: "the answer"},
+		&openresponses.InputText{Text: "file one\n"},
+		&openresponses.InputText{Text: "file two\n\n"},
+		&openresponses.InputText{Text: "file three"},
+		&openresponses.Text{Text: "\n\na note"},
+	}}}
+	it, err := frameLateResult(agentturn.LateResult{CallID: "c", State: agenttool.TaskState{ID: "t", Status: agenttool.TaskCompleted, Result: &res}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, want := it.(*openresponses.Message).Text(), "the answer\n\nfile one\n\nfile two\n\nfile three\n\na note"; !strings.Contains(text, want) {
+		t.Errorf("frame lacks %q:\n%s", want, text)
+	}
+}
+
 // A call whose tool name is gone (compacted away) has no empty parentheses.
 func TestFrameLateResultWithoutAToolName(t *testing.T) {
 	res := agenttool.Text("x")

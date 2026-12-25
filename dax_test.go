@@ -112,7 +112,7 @@ func TestDaxA2AIsADefault(t *testing.T) {
 	var p program
 	// task_model is the removed task tool's claim, owned so that a rule
 	// naming it still builds.
-	owns := []string{a2a.CreateTool, a2a.SendTool, a2a.ListTool, a2a.CloseTool, a2a.PeerCall, a2a.ModelCall, "task_model"}
+	owns := []string{a2a.CreateTool, a2a.SendTool, a2a.ListTool, a2a.CloseTool, a2a.PeerCall, "peer_files", a2a.ModelCall, "task_model"}
 	exts, err := p.selected(choice{})
 	if err != nil {
 		t.Fatal(err)
