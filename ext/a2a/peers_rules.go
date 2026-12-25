@@ -66,15 +66,25 @@ func (c *hub) createFacts(_ context.Context, args json.RawMessage) (agenttool.Fa
 	if err != nil {
 		return agenttool.Facts{}, err
 	}
-	// The call itself, saying the events a peer is to be woken by: a
-	// question about it names them. Arguments the tool cannot read it
-	// refuses itself.
+	// The call itself, saying the events a peer is to be woken by and the
+	// peers it is handed: a question about it names them. Arguments the tool
+	// cannot read it refuses itself.
 	self := agenttool.FactCall{Args: args}
 	var a struct {
 		Events toolList `json:"events"`
+		Peers  toolList `json:"peers"`
 	}
-	if json.Unmarshal(args, &a) == nil && len(a.Events) > 0 {
-		self.Text = "create a peer woken by the events " + quotedNames(a.Events)
+	if json.Unmarshal(args, &a) == nil {
+		var what []string
+		if len(a.Events) > 0 {
+			what = append(what, "woken by the events "+quotedNames(a.Events))
+		}
+		if len(a.Peers) > 0 {
+			what = append(what, "given the peers "+quotedNames(a.Peers))
+		}
+		if what != nil {
+			self.Text = "create a peer " + strings.Join(what, " and ")
+		}
 	}
 	if c.sub.Configured(c.env, id) {
 		if self.Text == "" {

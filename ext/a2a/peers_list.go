@@ -72,6 +72,9 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	if a.Name != "" {
 		p, d, why := c.peers[a.Name], c.defs[a.Name], c.lost[a.Name]
 		_, unbuilt := c.defs[a.Name]
+		if h, given := c.handed[a.Name]; given {
+			d, unbuilt = h, true
+		}
 		c.mu.Unlock()
 		var b strings.Builder
 		switch {
@@ -96,6 +99,11 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	}
 	for name, d := range c.defs {
 		created = append(created, listed{d: d, recent: c.defOrder[name]})
+	}
+	for name, d := range c.handed {
+		if c.peers[name] == nil {
+			created = append(created, listed{d: d})
+		}
 	}
 	var lost []string
 	for name, why := range c.lost {
@@ -133,10 +141,12 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	total := len(configured) + len(working) + len(idle) + more
 	var b strings.Builder
 	off := c.off()
+	// Whether the loop holds peer_create, which only then is named to it.
+	creates := c.creates && (!nestedKey(c.key) || slices.Contains(c.noteOf().held, CreateTool))
 	switch total {
 	case 0:
 		b.WriteString("No peers")
-		if c.creates {
+		if creates {
 			b.WriteString(": create one with " + CreateTool)
 		}
 		b.WriteString(".\n")
@@ -158,7 +168,7 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		b.WriteString("\n" + l + "\n")
 	}
 	// For a loop that may create a peer and holds types to give it.
-	if types := c.eventTypes(); len(types) > 0 && c.creates && (!nestedKey(c.key) || slices.Contains(c.noteOf().held, CreateTool)) {
+	if types := c.eventTypes(); len(types) > 0 && creates {
 		fmt.Fprintf(&b, "\nEvent types you may give a peer: %s\n", strings.Join(types, ", "))
 	}
 	return text(strings.TrimRight(b.String(), "\n")), nil
@@ -176,8 +186,19 @@ func (l listed) name() string {
 // and this process has not built: it has no conversation in memory, and
 // with off, why the session runs none, it will not be built.
 func (d Definition) listing(b *strings.Builder, off string) {
-	fmt.Fprintf(b, "%s: created, in this session\n", d.Name)
+	how := "created"
+	if d.given {
+		how = "yours, given to you"
+	}
+	fmt.Fprintf(b, "%s: %s, in this session\n", d.Name, how)
 	b.WriteString("  " + strings.TrimSpace(d.Description) + "\n")
+	// Of one it was given, a peer is not told what it was established with.
+	if d.given {
+		if why := cmp.Or(off, d.why); why != "" {
+			b.WriteString("  not run, and a message to it is refused: " + why + "\n")
+		}
+		return
+	}
 	tools := "the default tools"
 	if len(d.Tools) > 0 {
 		tools = strings.Join(d.Tools, ", ")
@@ -223,6 +244,9 @@ func (p *peer) listing(b *strings.Builder) {
 			detail += "; " + cmp.Or(p.workspaceGone(), "in the workspace "+p.def.Workspace)
 		}
 		b.WriteString("  " + detail + "\n")
+	}
+	if len(p.def.Handed) > 0 {
+		b.WriteString("  was given the peers " + handedNames(p.def.Handed) + "\n")
 	}
 	if len(p.events) > 0 {
 		b.WriteString("  woken by " + strings.Join(p.events, ", ") + " while a message's task is open\n")
