@@ -1678,7 +1678,7 @@ captured. Logs and errors go to standard error.
 
 **With no configuration at all** a session over a project has checks. dax finds
 the project's ecosystem from its marker files (a `go.mod`, a `Cargo.toml`, a
-`package.json`, a `pyproject.toml`) and offers `go-test` and `go-vet` for a Go
+`package.json`, a `pyproject.toml`), at its root or in a directory below, and offers `go-test` and `go-vet` for a Go
 module (`go-test-<dir>` for a module in a directory, one pair for each module),
 `rust-test` for a Rust project, and `typescript-test` for a Node one with a
 lockfile of npm's or pnpm's (vitest, jest or `node --test`, or its `test` script

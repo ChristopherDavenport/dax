@@ -26,7 +26,7 @@ func TestBoxServices(t *testing.T) {
 			Plan:     boxconfig.Plan{Run: []boxconfig.PlanCommand{{Argv: []string{"go", "test"}}}},
 		}},
 	}
-	opts, req, err := Plan(o)
+	opts, req, err := Plan(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestBoxServices(t *testing.T) {
 	}
 
 	none := options(t)
-	opts, req, err = Plan(none)
+	opts, req, err = Plan(t.Context(), none)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestBoxServices(t *testing.T) {
 
 	bad := options(t)
 	bad.Host = boxconfig.HostConfig{Services: &boxconfig.Services{}}
-	if _, _, err := Plan(bad); err == nil {
+	if _, _, err := Plan(t.Context(), bad); err == nil {
 		t.Error("a services member with no file is refused")
 	}
 }

@@ -23,10 +23,11 @@ versions may break flags and the config file.
 - Fixed: a check whose build failed says that first, and tests that then did not run no longer read as missing; a failure that is no test's is named by its package.
 - Fixed: a test file that a check's build step changed is put back before the tests run.
 - Changed: the public API: `agent.Options` gains `PlaceNotes`.
+- Fixed: a `--box` session over a folder whose projects are below its root gets their ecosystems: the caches, the offline variables and the registries `fetch` may reach, as for a project at the root. A manifest in a `testdata` or example directory counts too. dax says at start which it found and by which files, and the place statement of a session on this machine names them. A persistent box keeps the ecosystems it was first made with: return it and make it again to get them.
 - Fixed: a command in a box gives its output and its errors in the order written.
 - Fixed: a package fetched into a box reaches its checks and the copies peers get, and an offline `pnpm install` after a fetch finds what it needs on pnpm 10 and earlier; on pnpm 11 and later it cannot succeed yet.
 - Security: a project's own files can no longer make a pnpm fetch run dependencies' build scripts or another pnpm, or load a global pnpmfile.
-- Dependencies: agentecosystem v0.0.7 (from v0.0.5), workspace-mcp v0.0.26 (from v0.0.24), agentworkspace v0.0.31 (from v0.0.30).
+- Dependencies: agentecosystem v0.0.8 (from v0.0.5), workspace-mcp v0.0.27 (from v0.0.24), agentworkspace v0.0.31 (from v0.0.30).
 - Dependencies: claude-cli-openresponses-provider v0.0.8 (from v0.0.7: a response names the model that answered it, not the one asked for, and a `claudecli.model_fallback` item says when Claude Code switched models, from which to which and why).
 
 ## v0.0.107 - 2026-12-24
