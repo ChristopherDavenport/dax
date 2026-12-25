@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.109 - 2026-12-25
 
 - Added: in a session on this machine that has checks, `check_status` with a `dir` finds the checks of a project not listed at the start, as in one repository of many. Running one asks, and a yes for the session covers that directory's check alone; `check(check:found:*)` allows them all.
 - Added: with language servers on, a query of a file adds the server of that file's own project where none covers it, or only one of a project above it, so a folder of many repositories, and worktrees under one, are served. The project must be in a git repository of the workspace that does not ignore it. Starting a server asks as before.
