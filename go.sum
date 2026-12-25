@@ -60,8 +60,8 @@ github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.30 h1:0/T0IJ3Lh
 github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.30/go.mod h1:3jwVucOgV++Y1sqBZieR6LtIFqLHhaRqMi/XN8+XLtc=
 github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.30 h1:Y2msucU+k9+AnNPVpW43aJ9JlqO5vaN1pPh6rRA3vGE=
 github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.30/go.mod h1:3tohAjyKWd5d3ce79xuDKLgYdHjwuGZtTRO81IsrGCA=
-github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.7 h1:F4mnUiVv3286Yf6OXD/TZhaFnes2uTBLkdN1qSIJQ78=
-github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.7/go.mod h1:G/wOdO0SK1YWT/Xa05FxFgzHWIe8jRzkBvP/tScMeSo=
+github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.8 h1:W3TvQciq3cdQcMcqrDofhTcIQIF3hH1S0bq5jEeu8Q8=
+github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.8/go.mod h1:G/wOdO0SK1YWT/Xa05FxFgzHWIe8jRzkBvP/tScMeSo=
 github.com/ChristopherDavenport/openresponses v0.0.27 h1:FkZprJqp745qupMn5puj3LB71amkOB6IpBwCSA+3eXM=
 github.com/ChristopherDavenport/openresponses v0.0.27/go.mod h1:oZT6GCySXw3+vL5LzrJrRI5qagBumqvwDZdp6Kr++a8=
 github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.27 h1:wxeoLAggoSVcPvNSMvCTg/17pKLa/cRlqzl02E501SE=
