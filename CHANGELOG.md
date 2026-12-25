@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.108 - 2026-12-25
 
 - Added: `peer_create` takes `peers`, names of peers the creator made, so that the new peer may talk to them: it gets `peer_send` and `peers` (with which it also reaches your configured peers), and a peer like each of its own, with the original's instructions, model, tools and workspace, built when first sent to. The creator's conversations with the original stay its own. The creator must hold `peer_send` itself.
 - Changed: the public API: `a2a.Definition` gains `Handed`, the peers handed on to the peer.
