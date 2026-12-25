@@ -55,6 +55,8 @@ type loopNote struct {
 	events []string
 	// handed are the peers the peer was given (peers_handed.go).
 	handed []Definition
+	// workspace is the made workspace the peer was made to work in.
+	workspace string
 }
 
 // errNoNote is what a peer tool gets in a created peer's conversation the

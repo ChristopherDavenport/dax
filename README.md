@@ -687,6 +687,18 @@ offered in every session:
 - `peers` lists both kinds, with what each is for, where it runs and
   its conversations.
 
+**Files.** `peer_send`'s `files` sends up to 10 files the sender's `read`
+reaches in its workspace: text up to 1 MiB each, images up to 5 MiB (1 MiB
+through a box, `--executor`, ssh or a made workspace), 8 MiB in all. A
+peer in the same workspace is better given the path. Refused: a file
+outside the workspace, one reached through a link (but not one that leads
+into a directory of your `follow_links`, which goes under the link's
+name), and in a made workspace an absolute path; then nothing is sent.
+`read`'s ask and deny rules hold each file, and to a configured peer each
+also asks, apart from messages:
+`peer_files(reviewer:docs/design.md)` allows one file,
+`peer_files(reviewer:*)` every file.
+
 ### Configured peers
 
 An agent that serves [A2A](https://a2a-protocol.org) is a peer by a

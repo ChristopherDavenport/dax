@@ -41,10 +41,10 @@ const (
 	peerField = "peer"
 )
 
-// peerMatchers are how a rule's specifier matches a PeerCall: a glob
-// over the peer's name.
+// peerMatchers are how a rule's specifier matches a PeerCall, a glob
+// over the peer's name, and a peerFilesCall.
 func peerMatchers() map[string]agentpolicy.ToolMatcher {
-	return map[string]agentpolicy.ToolMatcher{PeerCall: {Match: agentpolicy.GlobMatcher(nameField)}}
+	return map[string]agentpolicy.ToolMatcher{PeerCall: {Match: agentpolicy.GlobMatcher(nameField)}, peerFilesCall: {Match: matchPeerFiles}}
 }
 
 // link is what connect found of a configured peer: the client of its
@@ -173,8 +173,8 @@ func (c *peerSet) remember(found []Conversation, spawned []string) {
 }
 
 // peerArg is the peer a peer_send call names, "" for none. A key that
-// is peer in another case is refused: the tool's decoder would take it
-// as peer, and the call's claim would have read none.
+// is peer or files in another case is refused: the tool's decoder would
+// take it as that, and the call's claim would have read none.
 func peerArg(args json.RawMessage) (string, error) {
 	if len(bytes.TrimSpace(args)) == 0 {
 		return "", nil
@@ -184,8 +184,10 @@ func peerArg(args json.RawMessage) (string, error) {
 		return "", nil // not an object: the tool's decoder refuses it
 	}
 	for k := range m {
-		if k != peerField && strings.EqualFold(k, peerField) {
-			return "", fmt.Errorf("argument %q is %q in another case; write it once, as %q", k, peerField, peerField)
+		for _, field := range []string{peerField, filesField} {
+			if k != field && strings.EqualFold(k, field) {
+				return "", fmt.Errorf("argument %q is %q in another case; write it once, as %q", k, field, field)
+			}
 		}
 	}
 	raw, ok := m[peerField]
@@ -199,18 +201,19 @@ func peerArg(args json.RawMessage) (string, error) {
 	return name, nil
 }
 
-// facts is the claim of a peer_send call: the call itself and, for a
-// peer whose messages leave the session (a configured one), a PeerCall
-// of its name, which is what the policy is asked about. A created peer
-// claims nothing more: it acts under this session's policy, and each
-// call it makes is decided there.
+// facts is the claim of a peer_send call: the call itself, for a peer
+// whose messages leave the session (a configured one) a PeerCall of its
+// name, which is what the policy is asked about, and what its files claim
+// (fileCalls). A message to a created peer with no file claims nothing:
+// it acts under this session's policy, and each call it makes is decided
+// there.
 //
-// A name no peer has, and arguments that cannot be read, claim nothing
-// more either, and the tool refuses the call: the claim and the tool
+// A name no peer has claims no PeerCall, and arguments that cannot be read
+// claim nothing, and the tool refuses the call: the claim and the tool
 // read the name the same way (peerArg) from the same table, which the
 // session's start fills with every configured name and peer_create
 // cannot add one of, so a call that claims no peer reaches none.
-func (c *peerSet) facts(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
+func (c *peerSet) facts(ctx context.Context, args json.RawMessage) (agenttool.Facts, error) {
 	name, err := peerArg(args)
 	if err != nil {
 		return agenttool.Facts{}, err
@@ -218,17 +221,29 @@ func (c *peerSet) facts(_ context.Context, args json.RawMessage) (agenttool.Fact
 	c.mu.Lock()
 	p := c.peers[name]
 	c.mu.Unlock()
-	if p == nil || p.claim == "" {
+	calls := []agenttool.FactCall{{Args: args}}
+	says := ""
+	if p != nil {
+		says = p.claim
+	}
+	if a, err := agenttool.Decode[sendArgs](args); err == nil && len(a.Files) > 0 {
+		files, with, err := c.fileCalls(ctx, p, a.Files)
+		if err != nil {
+			return agenttool.Facts{}, err
+		}
+		calls, says = append(calls, files...), with
+	}
+	if says != "" {
+		pargs, err := json.Marshal(map[string]string{nameField: name})
+		if err != nil {
+			return agenttool.Facts{}, err
+		}
+		calls = append(calls, agenttool.FactCall{Tool: PeerCall, Args: pargs, Text: says})
+	}
+	if len(calls) == 1 {
 		return agenttool.Facts{}, nil
 	}
-	pargs, err := json.Marshal(map[string]string{nameField: name})
-	if err != nil {
-		return agenttool.Facts{}, err
-	}
-	return agenttool.Facts{Calls: []agenttool.FactCall{
-		{Args: args},
-		{Tool: PeerCall, Args: pargs, Text: p.claim},
-	}}, nil
+	return agenttool.Facts{Calls: calls}, nil
 }
 
 // appendText ends res with s, as text of its own.

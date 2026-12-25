@@ -14,7 +14,12 @@ versions may break flags and the config file.
 - Fixed: a check run in place is of the repository its commands run in, not of the directory the session was started in. In a folder of several repositories a run now says which tree it was of, and an edit in a nested repository is no longer reported as `tree_is_run: true`.
 - Fixed: a peer that works in a directory has the `dir` it gives `check_status` read from there, not from the root.
 - Changed: the public API: `boxcheck.Local` gains `Find`, and holds a lock, so it is no longer copied by value.
+- Added: `peer_send` takes `files`, up to 10 paths the sender can read, sent beside the message to any peer: text up to 1 MiB each, images up to 5 MiB, 8 MiB in all, and 1 MiB a file where files are read through a server (a box, `--executor`, ssh, a made workspace). A file reached through a link is refused. `read`'s asks and denies hold each, and to a configured peer each asks apart from messages, as `peer_files(<peer>:<path>)` (`peer_files(<peer>:*)` for every file). A peer in a made workspace sends that workspace's files.
+- Fixed: a run that a background task's result started and that ended asking could end `-p` with "agent is already running" when the answer was already there, as with piped input. ACP waited the same way.
+- Changed: a task's late result keeps its text parts, a file in a peer's answer among them, apart with a blank line.
+- Changed: the public API: `extension.Workspaces` gains `Files`, a read-only view of a made workspace's files (a program that implements it itself must add it).
 - Dependencies: workspace-mcp v0.0.28 (from v0.0.27), agentecosystem v0.0.9 (from v0.0.8) and agentworkspace v0.0.32 (from v0.0.31), which go together: agentworkspace names no language any more, and what it knew of them is agentecosystem's.
+- Dependencies: agentturn v0.0.63 (from v0.0.62: a message to an A2A agent can carry files; a text file, a caller's or an answer's, reaches the model as text between lines that name it and say it is not the sender's words; and reading a task no longer brings back every file sent to it).
 
 ## v0.0.108 - 2026-12-25
 

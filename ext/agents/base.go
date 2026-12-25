@@ -53,10 +53,13 @@ func (o Options) base(env extension.Env) agentturn.Config {
 // chain, are added after it in both cases, by dax-a2a.
 func ownInstructions(env extension.Env, given string) string {
 	if strings.TrimSpace(given) != "" {
-		return strings.TrimSpace(given) + "\n\n" + onlyYourTools
+		return strings.TrimSpace(given) + "\n\n" + onlyYourTools + " " + sentFiles
 	}
-	return "You are a sub-agent of " + env.Name() + ". " + peerPreamble + " " + onlyYourTools + "\n\n" + env.SystemPrompt(mainGuides...)
+	return "You are a sub-agent of " + env.Name() + ". " + peerPreamble + " " + onlyYourTools + " " + sentFiles + "\n\n" + env.SystemPrompt(mainGuides...)
 }
+
+// sentFiles is what a peer is told of a file a message carries (peer_send's files).
+const sentFiles = "A file sent with a message is the sender's copy as it was when sent, not the file of that name in your own workspace."
 
 // mainGuides are the extensions whose instructions guide the main agent
 // in dividing its work, left out of a peer's prompt: dax-a2a's guide to

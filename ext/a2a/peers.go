@@ -234,10 +234,12 @@ type createArgs struct {
 }
 
 type sendArgs struct {
-	Peer         string `json:"peer" desc:"The peer's name: one the user configured, or one you created or were given, as peers lists them"`
-	Input        string `json:"input" desc:"The message. The peer sees it after the earlier messages of the same conversation and their answers, and nothing of your own conversation"`
-	Conversation string `json:"conversation,omitempty" desc:"A label for the conversation: lowercase letters, digits and hyphens. Leave out for the peer's default conversation. The same label continues that conversation; a new label starts another, which sees nothing of the others"`
-	Background   bool   `json:"background,omitempty" desc:"Send the message in the background: the call returns at once with a task id and the peer's answer arrives later as the call's late result, which wakes you if your turn has ended; an answer it gives while other work of its still runs arrives the same way as it gives it. Use it to go on with other work while the peer works; a message you send to the same conversation meanwhile is delivered into the work. Leave out to wait for the answer"`
+	Peer  string `json:"peer" desc:"The peer's name: one the user configured, or one you created or were given, as peers lists them"`
+	Input string `json:"input" desc:"The message. The peer sees it after the earlier messages of the same conversation and their answers, and nothing of your own conversation"`
+	// The schema is one for every loop, so it names no tool one may lack.
+	Files        toolList `json:"files,omitempty" desc:"Paths of files you can read, to send beside the message; the peer gets your copy as it is now. Up to 10: text up to 1 MiB each (some 300,000 tokens, more than many models take), images up to 5 MiB, or 1 MiB where your workspace is served from elsewhere, 8 MiB in all. A peer in the same workspace is better given the path in the message"`
+	Conversation string   `json:"conversation,omitempty" desc:"A label for the conversation: lowercase letters, digits and hyphens. Leave out for the peer's default conversation. The same label continues that conversation; a new label starts another, which sees nothing of the others"`
+	Background   bool     `json:"background,omitempty" desc:"Send the message in the background: the call returns at once with a task id and the peer's answer arrives later as the call's late result, which wakes you if your turn has ended; an answer it gives while other work of its still runs arrives the same way as it gives it. Use it to go on with other work while the peer works; a message you send to the same conversation meanwhile is delivered into the work. Leave out to wait for the answer"`
 }
 
 // peerSet are the peers of one loop: the main conversation's, or a
@@ -1272,6 +1274,14 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		return agenttool.Result{}, err
 	}
 	call.Args = inner
+	files, err := c.readFiles(ctx, a.Files)
+	if err != nil {
+		return agenttool.Result{}, err
+	}
+	// The context the message is sent on, with its files and no others; a
+	// background message's task runs on it. What the peer's run and its
+	// questions go by (startedBy) is ctx, without them.
+	with := a2atool.ContextWithFiles(ctx, files...)
 	// One message at a time to a conversation: a response's calls run
 	// at once (agentturn's ExecParallel, the default), and front/a2a
 	// refuses a message to a conversation with a task in flight
@@ -1291,7 +1301,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			return agenttool.Result{}, p.errClosing()
 		}
 		if f := p.flying(label); f != nil {
-			return p.steer(ctx, label, f, a.Input)
+			return p.steer(with, label, f, a.Input)
 		}
 		done, flown, err := p.turn(ctx, label)
 		if err != nil {
@@ -1314,9 +1324,9 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			turnDone()
 		}
 		if a.Background {
-			return c.background(ctx, call, p, label, done)
+			return c.background(with, call, p, label, done)
 		}
-		res, err := p.conversation(label).Execute(ctx, call)
+		res, err := p.conversation(label).Execute(with, call)
 		if err != nil && p.closing.Load() {
 			// peer_close cut the run this message was being answered in.
 			done()

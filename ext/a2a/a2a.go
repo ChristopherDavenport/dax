@@ -380,8 +380,10 @@ func New(o Options) extension.Extension {
 	// task was a tool: the policy refuses to build over a rule with a
 	// specifier whose tool has no matcher, and such a rule is to get
 	// staleRules' line, not to stop the session.
-	e.Owns = append(slices.Clone(peerTools()), CloseTool, PeerCall, ModelCall, retiredModelCall)
-	e.Policy = policy.Rules{Allow: append(slices.Clone(peerTools()), closeRules()...), Ask: []string{PeerCall, ModelCall}}
+	e.Owns = append(slices.Clone(peerTools()), CloseTool, PeerCall, peerFilesCall, ModelCall, retiredModelCall)
+	e.Policy = policy.Rules{Allow: append(slices.Clone(peerTools()), closeRules()...), Ask: []string{PeerCall, peerFilesCall, ModelCall}}
+	// A file sent is a read: read's asks and denies hold it.
+	e.HeldTo = map[string][]string{SendTool: {readTool}}
 	ms := withModelMatchers(peerMatchers())
 	maps.Copy(ms, closeMatchers())
 	e.Matchers = extension.FixedMatchers(ms)
@@ -392,7 +394,7 @@ func New(o Options) extension.Extension {
 	e.Retired = gone
 	// A user's allow of a peer by name, or of a created peer's model by
 	// id, is how the ask is lifted.
-	e.Lifts = []string{PeerCall, ModelCall}
+	e.Lifts = []string{PeerCall, peerFilesCall, ModelCall}
 	// A peer a conversation creates may be given the peer tools: they act
 	// on the loop that calls them (peers_loops.go). task_model is no tool,
 	// so it is not among those a peer is refused.
