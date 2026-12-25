@@ -1,0 +1,93 @@
+package a2a
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn"
+
+	"github.com/ChristopherDavenport/dax/extension"
+)
+
+// watchingEnv is a session's environment that watches a source which says
+// nothing, holds the tool bash, and lists a command of the agent helper's
+// for whoever holds its tool.
+type watchingEnv struct{ extension.Env }
+
+func (watchingEnv) PersonPrompts() uint64 { return 0 }
+
+func (watchingEnv) WatchEvents(ctx context.Context, a *agentturn.Agent, _ []string, cursors agentturn.CursorStore) error {
+	return a.Watch(ctx, agentturn.WatchedSource{ID: "s", Src: silentSource{}, Consent: agenttool.ConsentConfig, Cursors: cursors})
+}
+
+func (watchingEnv) Tool(name string) (agenttool.Tool, bool) { return nil, name == "bash" }
+
+func (watchingEnv) SharedTasks(_ context.Context, holds func(string) bool) []extension.SharedTask {
+	all := []extension.SharedTask{{Tool: "bash", Agent: "helper", Task: runningTask{}}}
+	return slices.DeleteFunc(all, func(t extension.SharedTask) bool { return !holds(t.Tool) })
+}
+
+type silentSource struct{}
+
+func (silentSource) Watch(ctx context.Context, _ string, _ agenttool.EventSink) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+type runningTask struct{ agenttool.Task }
+
+func (runningTask) Done() <-chan struct{} { return nil }
+
+// The release of a task's watching ends the agent's watches, for a task
+// whose run never started, which nothing else ends.
+func TestTheReleaseEndsTheWatches(t *testing.T) {
+	h := &hub{env: watchingEnv{}, watches: watchCount{agents: map[*agentturn.Agent]bool{}}}
+	p := (&peerSet{hub: h}).newPeer("w")
+	p.events = []string{"ci/deploy"}
+	a := agentturn.New(agentturn.Config{})
+	release := p.startWatching(t.Context(), "c", a)
+	if len(a.Watched()) != 1 {
+		t.Fatalf("watched %v, want one source", a.Watched())
+	}
+	release()
+	for deadline := time.Now().Add(10 * time.Second); len(a.Watched()) > 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the watch was left open")
+		}
+	}
+}
+
+// While the limit is reached a new task opens no watch, rather than one
+// that is ended at once.
+func TestNothingIsOpenedAtTheLimit(t *testing.T) {
+	h := &hub{env: watchingEnv{}}
+	h.spend(maxWatchRuns)
+	p := (&peerSet{hub: h}).newPeer("w")
+	p.events = []string{"ci/deploy"}
+	a := agentturn.New(agentturn.Config{})
+	defer p.startWatching(t.Context(), "c", a)()
+	if n := len(a.Watched()) + len(a.EndedWatches()); n != 0 {
+		t.Errorf("%d watches were opened", n)
+	}
+}
+
+// A command left running is said only where the loop's tasks would list it.
+func TestLeftRunningIsOfToolsTheLoopHolds(t *testing.T) {
+	h := &hub{env: watchingEnv{}}
+	for _, tc := range []struct {
+		name string
+		c    *peerSet
+		want bool
+	}{
+		{"the main conversation", &peerSet{hub: h}, true},
+		{"a peer that holds the tool", &peerSet{hub: h, key: "peer_a_main", noted: loopNote{held: []string{"bash"}, holder: &extension.Holder{}}}, true},
+		{"a peer that does not", &peerSet{hub: h, key: "peer_a_main", noted: loopNote{held: []string{"read"}, holder: &extension.Holder{}}}, false},
+	} {
+		if got := tc.c.leftRunning(t.Context(), "helper"); got != tc.want {
+			t.Errorf("%s: leftRunning = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

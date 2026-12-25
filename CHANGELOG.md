@@ -7,6 +7,13 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: `peer_create` takes `events`, event types of your `mcp_servers` events blocks, as `server/type`, that wake the peer. Its message's task stays open while it watches, what it answers to an event reaches its creator as a report, and cancelling that task ends the watching: until then the peer is still working to `peer_close`. The main agent is woken by the same events too, since it watches what your config names.
+- Added: watching peers are woken about 32 times for each time you write, all of them together, counting every run of their tasks after the first, whatever started it. The 32nd ends all watching; what was already queued may still run, and a message sent after you next write has a peer watch again.
+- Added: `peers` lists the event types the reader may give a peer, and what wakes each peer.
+- Changed: what `/follow` queues is recorded as your words, as a typed line is, so a compaction keeps it.
+- Added: a failed `peer_send` says that a command the peer left running goes on.
+- Changed: the public API: `extension.Env` gains `EventTypes`, `WatchEvents` and `PersonPrompts` (a program that implements `Env` itself must add them), and `a2a.Definition` gains `Events`.
+- Dependencies: agentturn v0.0.61 (from v0.0.60: an A2A task stays open while its agent watches an event source, and the watches of an agent can be ended together with a reason).
 - Dependencies: claude-cli-openresponses-provider v0.0.8 (from v0.0.7: a response names the model that answered it, not the one asked for, and a `claudecli.model_fallback` item says when Claude Code switched models, from which to which and why).
 
 ## v0.0.107 - 2026-12-24

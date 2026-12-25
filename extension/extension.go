@@ -767,6 +767,28 @@ type Env interface {
 	// more. An extension that runs children in the background refuses one
 	// past it.
 	MaxSubagents() int
+	// EventTypes are the types of the MCP Events that wake the session, as
+	// "server/type", sorted: what the events blocks of the user's
+	// mcp_servers name, the entries of one server and type being one name.
+	// None where the session takes no events (agent.Options.Events).
+	EventTypes() []string
+	// WatchEvents has a watch the types named, of EventTypes, as the
+	// session's agent watches them (agentturn's Agent.Watch, with the
+	// consent of the user's config), for an agent of an extension's own
+	// (dax-a2a's watching peers): on ctx, whose values the runs an event
+	// starts have, each subscription's cursor kept in cursors. A watch
+	// that ends, for good or after failing in a row, stays ended. It opens
+	// what it can: the error says of each type it could not watch which and
+	// why, one to a line and none of it a server's words, and the others are
+	// watched.
+	WatchEvents(ctx context.Context, a *agentturn.Agent, types []string, cursors agentturn.CursorStore) error
+	// PersonPrompts counts what the person has sent the main conversation:
+	// what is under the person's trigger (agentturn.TriggerHuman), /follow's
+	// text among it, and their ! commands. An answer to a permission prompt,
+	// dax's other slash commands, what claims nobody, an event, a delivery
+	// and a late result do not count. A change says the person has been here
+	// since.
+	PersonPrompts() uint64
 	// ChildAfterToolCall is the AfterToolCall hook a sub-agent's
 	// configuration takes: every extension's AfterToolCall, in order, as
 	// the main agent runs them, and then the session's own, which keeps

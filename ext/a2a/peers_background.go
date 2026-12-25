@@ -201,6 +201,9 @@ func (c *peerSet) background(ctx context.Context, call agenttool.Call, p *peer, 
 		if !p.learn(tctx, label, res, err) && err == nil {
 			note = fmt.Sprintf("%s answered without naming a conversation, so it keeps nothing of this message: the next message to its conversation %s starts anew.", p.name, label)
 		}
+		if why := p.unwatched(label); why != "" && err == nil {
+			note = strings.TrimSpace(note + " " + why)
+		}
 		if tctx.Err() != nil {
 			// Cancelled: tools/a2a stops a subsession's task as it gives
 			// the call up and leaves a relation peer's, which task_cancel
@@ -220,6 +223,7 @@ func (c *peerSet) background(ctx context.Context, call agenttool.Call, p *peer, 
 			// not the peer's late result, and nothing of it is recorded as that.
 			return text(fmt.Sprintf("[The background message to the peer %s, conversation %s, ended after %s closed the peer: its answer was discarded.]", p.name, label, CloseTool)), nil
 		}
+		err = c.withLeft(tctx, p.name, err)
 		return agents.LateResult(extension.LateDetails{
 			Kind:           extension.LatePeerMessage,
 			Name:           p.name,

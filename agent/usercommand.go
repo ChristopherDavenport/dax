@@ -105,6 +105,8 @@ func (s *Session) RunUserCommand(ctx context.Context, line string) (UserCommand,
 	if err := s.Queue(agentturn.ContextWithTrigger(ctx, agentturn.Trigger{}), mode, openresponses.UserText(b.String())); err != nil {
 		return UserCommand{}, err
 	}
+	// The person is here all the same (extension.Env.PersonPrompts).
+	s.prompts.Add(1)
 	return c, nil
 }
 

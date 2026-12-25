@@ -66,15 +66,28 @@ func (c *hub) createFacts(_ context.Context, args json.RawMessage) (agenttool.Fa
 	if err != nil {
 		return agenttool.Facts{}, err
 	}
+	// The call itself, saying the events a peer is to be woken by: a
+	// question about it names them. Arguments the tool cannot read it
+	// refuses itself.
+	self := agenttool.FactCall{Args: args}
+	var a struct {
+		Events toolList `json:"events"`
+	}
+	if json.Unmarshal(args, &a) == nil && len(a.Events) > 0 {
+		self.Text = "create a peer woken by the events " + quotedNames(a.Events)
+	}
 	if c.sub.Configured(c.env, id) {
-		return agenttool.Facts{}, nil
+		if self.Text == "" {
+			return agenttool.Facts{}, nil
+		}
+		return agenttool.Facts{Calls: []agenttool.FactCall{self}}, nil
 	}
 	margs, err := json.Marshal(map[string]string{modelField: id})
 	if err != nil {
 		return agenttool.Facts{}, err
 	}
 	return agenttool.Facts{Calls: []agenttool.FactCall{
-		{Args: args},
+		self,
 		{Tool: ModelCall, Args: margs, Text: "run a peer on model " + id},
 	}}, nil
 }
@@ -103,6 +116,22 @@ func withModelDesc(schema json.RawMessage, desc string) json.RawMessage {
 	m["description"], _ = json.Marshal(desc)
 	props[modelField], _ = json.Marshal(m)
 	s["properties"], _ = json.Marshal(props)
+	out, err := json.Marshal(s)
+	if err != nil {
+		return schema
+	}
+	return out
+}
+
+// withoutProperty is schema without the property name.
+func withoutProperty(schema json.RawMessage, name string) json.RawMessage {
+	var s map[string]any
+	if json.Unmarshal(schema, &s) != nil {
+		return schema
+	}
+	if props, ok := s["properties"].(map[string]any); ok {
+		delete(props, name)
+	}
 	out, err := json.Marshal(s)
 	if err != nil {
 		return schema

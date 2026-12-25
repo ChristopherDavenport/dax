@@ -51,6 +51,8 @@ type loopNote struct {
 	level  int
 	rec    *session.Recorder
 	sid    string
+	// events are the event types the peer was given (peers_watch.go).
+	events []string
 }
 
 // errNoNote is what a peer tool gets in a created peer's conversation the
@@ -105,6 +107,8 @@ type hub struct {
 
 	// ending is how the peers end with the session (peers_end.go).
 	ending
+	// watches is the count of the watching peers' runs (peers_watch.go).
+	watches watchCount
 
 	remotes []remotePeer
 
@@ -135,7 +139,8 @@ type hub struct {
 
 // newHub is the peers of the session env is, ending with it.
 func newHub(env extension.Env, sub agents.Options) *hub {
-	h := &hub{env: env, sub: sub, sets: map[string]*peerSet{}, notes: map[string]loopNote{}}
+	h := &hub{env: env, sub: sub, sets: map[string]*peerSet{}, notes: map[string]loopNote{},
+		watches: watchCount{agents: map[*agentturn.Agent]bool{}}}
 	h.stop, h.end = context.WithCancel(context.Background())
 	env.OnClose(h.close)
 	return h

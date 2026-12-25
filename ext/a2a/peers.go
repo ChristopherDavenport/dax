@@ -152,6 +152,8 @@ type Definition struct {
 	ResolvedModel string `json:"resolved_model"`
 	// Tools are the tool names as given; none is the default set.
 	Tools []string `json:"tools,omitempty"`
+	// Events are the event types that wake the peer (peers_watch.go).
+	Events []string `json:"events,omitempty"`
 	// Workdir is the directory the peer works from, relative to the
 	// workspace's root, resolved when the peer was created; empty is the
 	// session's own.
@@ -199,7 +201,7 @@ func (l *toolList) UnmarshalJSON(b []byte) error {
 			return err
 		}
 		if err := json.Unmarshal([]byte(inner), &names); err != nil {
-			return fmt.Errorf("tools: a string must hold a JSON array of tool names: %w", err)
+			return fmt.Errorf("a string must hold a JSON array of names: %w", err)
 		}
 	}
 	if names == nil {
@@ -217,6 +219,9 @@ type createArgs struct {
 	Workdir      string   `json:"workdir,omitempty" desc:"A directory of the workspace for the peer to work from, relative to yours (or absolute inside the workspace); it must exist. Its relative paths and the commands it runs start there. This is focus and not isolation: it shares the same workspace and policy and can still read and write the whole of it. Leave out to work where you do"`
 	Workspace    string   `json:"workspace,omitempty" desc:"A workspace that workspaces lists, for the peer to work in: it is given that workspace's coding and check tools, and none of your own unless tools names them. Not with workdir"`
 	Tools        toolList `json:"tools,omitempty" desc:"The tools the peer is given, by name, any of your own. Leave out for your own default set: the coding tools, or, if you are a peer, those of them you hold. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours. A peer given peer_create, peer_send and peers creates and uses peers of its own; none of the three is in the default set, and only the main agent and a peer that holds them can give them, not an A2A caller"`
+	// Left out of the schema where the session has no event types (tools).
+	// The schema is one for every loop, so it names none.
+	Events toolList `json:"events,omitempty" desc:"Event types that are to wake the peer, of those you hold, by name as peers lists them. It watches them from the first message you send it: that message's task then stays open, what the peer answers to an event reaches you as a report, and cancelling that task ends the watching"`
 }
 
 type sendArgs struct {
@@ -330,8 +335,17 @@ type peer struct {
 	given  []string
 	holder *extension.Holder
 	level  int
+	// events are the event types that wake a created peer: those of its
+	// definition that its loop holds.
+	events []string
 
 	mu sync.Mutex
+	// unopened is what the latest task of a conversation could not watch,
+	// and why, and cursors are the conversations' own, so an event between
+	// two tasks of one is read by the next; both by context ID
+	// (peers_watch.go).
+	unopened map[string]string
+	cursors  map[string]*agentturn.MemoryCursors
 	// tools are the peer's conversations, by label: one tools/a2a tool
 	// each, bound to the conversation's context ID once it is known;
 	// contexts are those IDs.
@@ -368,6 +382,7 @@ func (c *peerSet) touch(p *peer) { p.used = time.Now() }
 func (c *peerSet) newPeer(name string) *peer {
 	stop, end := context.WithCancel(context.Background())
 	return &peer{c: c, name: name, holder: &extension.Holder{},
+		unopened: map[string]string{}, cursors: map[string]*agentturn.MemoryCursors{},
 		tools: map[string]agenttool.Tool{}, contexts: map[string]string{},
 		turns: map[string]chan struct{}{}, since: map[string]time.Time{},
 		flights: map[string]*flight{}, flown: map[string]chan struct{}{},
@@ -395,6 +410,13 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
+	// What peer_create says of events is in a session that takes some.
+	createParams, createEvents := withModelDesc(createSchema, c.sub.ModelDescription(c.env)), ""
+	if len(c.env.EventTypes()) == 0 {
+		createParams = withoutProperty(createParams, "events")
+	} else {
+		createEvents = " A peer given events is woken by them, as the main agent is. The watching peers together are woken about " + strconv.Itoa(maxWatchRuns) + " times for each time the person writes, and then stop watching; " + ListTool + " lists the types you may give."
+	}
 	var out []agenttool.Tool
 	// peer_create is offered as its guide is (Options.creates). Without
 	// it, peer_send and peers stay for the configured peers.
@@ -408,10 +430,10 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 				"Its tools, unless you name others in tools: "+strings.Join(toolNames(c.env.Tools()), ", ")+". "+
 				"That is your own default set: a peer that creates one hands on those of them it holds, and only the main agent and a peer that holds "+CreateTool+", "+SendTool+" and "+ListTool+" can give those three, not an A2A caller. "+
 				"For a question or an investigation that should change nothing, give it only the tools that look: tools: "+quotedNames(toolNames(c.env.ReadOnlyTools()))+". Its bash can still write where commands run unasked, as in a box, so tell it to change nothing. "+
-				"Several peers may work at once; give them separate files. Review what a peer reports before relying on it.",
+				"Several peers may work at once; give them separate files. Review what a peer reports before relying on it."+createEvents,
 			// The model argument lists the session's entries, which a
 			// struct tag cannot.
-			withModelDesc(createSchema, c.sub.ModelDescription(c.env)), c.createCall,
+			createParams, c.createCall,
 			// The state a send to the peer's default conversation names
 			// (conversationOf), so a create and that send written in one
 			// response run in that order.
@@ -479,6 +501,21 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 		return agenttool.Result{}, err
 	}
 	a.Description = strings.TrimSpace(a.Description)
+	// Each event type is one the creating loop holds, and the error names
+	// no other.
+	var events []string
+	for _, n := range a.Events {
+		if n = strings.TrimSpace(n); n == "" || slices.Contains(events, n) {
+			continue
+		}
+		switch held := c.eventTypes(); {
+		case len(held) == 0:
+			return agenttool.Result{}, fmt.Errorf("events: %q: you hold no event type, so a peer of yours is given none", n)
+		case !slices.Contains(held, n):
+			return agenttool.Result{}, fmt.Errorf("events: %q is not an event type you hold; you hold %s", n, strings.Join(held, ", "))
+		}
+		events = append(events, n)
+	}
 	kit := c.env.Kit()
 	if kit == nil {
 		return agenttool.Result{}, errors.New("the session is not built")
@@ -529,7 +566,7 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: []string(a.Tools), Workdir: workdir, Workspace: a.Workspace}
+	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: []string(a.Tools), Events: events, Workdir: workdir, Workspace: a.Workspace}
 	// Before the tools are resolved, so that a workspace that closes meanwhile is still
 	// recorded as one.
 	for _, n := range def.Tools {
@@ -581,8 +618,12 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	for _, t := range p.cfg.ResolveTools(ctx) {
 		names = append(names, t.Name())
 	}
-	return text(fmt.Sprintf("Created the peer %s on %s with the tools %s. It also has %s, %s and %s for its own background work. It has run nothing: send it a message with %s.",
-		a.Name, p.cfg.ModelName, strings.Join(names, ", "), taskguide.ListTool, taskguide.OutputTool, taskguide.CancelTool, SendTool)), nil
+	out := fmt.Sprintf("Created the peer %s on %s with the tools %s. It also has %s, %s and %s for its own background work. It has run nothing: send it a message with %s.",
+		a.Name, p.cfg.ModelName, strings.Join(names, ", "), taskguide.ListTool, taskguide.OutputTool, taskguide.CancelTool, SendTool)
+	if len(p.events) > 0 {
+		out += fmt.Sprintf(" It will watch %s from the first message you send it, and what it answers to an event reaches you as a report.", strings.Join(p.events, ", "))
+	}
+	return text(out), nil
 }
 
 // restore reads, once a process, the definitions the path to the main
@@ -810,6 +851,8 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 	}
 	p.def = d
 	p.given, p.holder, p.level = given, holder, 1
+	held := c.eventTypes()
+	p.events = slices.DeleteFunc(slices.Clone(d.Events), func(n string) bool { return !slices.Contains(held, n) })
 	if nestedKey(c.key) {
 		p.level = c.noteOf().level + 1
 	}
@@ -896,6 +939,8 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, d Definition, cf
 		// A message to a conversation whose task is working is delivered
 		// into the task (send's steer), as dax serve's would be.
 		fronta2a.WithDeliverWhileBusy(),
+		// A task stays open while the peer watches (peers_watch.go).
+		fronta2a.WithHoldForWatches(),
 		// A conversation is read from its child session when nothing in
 		// memory holds it, which is the case after a resume.
 		fronta2a.WithConversationStore(&recordedConversations{MemoryStore: &fronta2a.MemoryStore{}, c: c}),
@@ -1181,9 +1226,12 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			// send the next message in.
 			appendText(&res, fmt.Sprintf("[%s answered without naming a conversation, so it keeps nothing of this message: the next message to its conversation %s starts anew.]", p.name, label))
 		}
+		if why := p.unwatched(label); why != "" && err == nil {
+			appendText(&res, why)
+		}
 		if err != nil || res.Task == nil {
 			done()
-			return res, err
+			return res, c.withLeft(ctx, p.name, err)
 		}
 		info, _ := res.Details.(a2atool.TaskInfo)
 		p.fly(label, newFlight(info, res.Task))

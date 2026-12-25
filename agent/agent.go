@@ -854,6 +854,9 @@ type Session struct {
 	// sources names the MCP server of each watched subscription, for
 	// its events' frame (eventframe.go).
 	sources sourceServers
+	// prompts counts what the person has sent the conversation
+	// (peerevents.go's heard).
+	prompts atomic.Uint64
 	// unavail lists the providers the session has not got (unavailable.go), which a
 	// part of the instructions tells the model; providers tells it, once, of one
 	// that went away.

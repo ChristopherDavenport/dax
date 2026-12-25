@@ -290,7 +290,10 @@ func runCommand(ctx context.Context, t agentturn.Control, ctl agent.Controls, li
 		if arg == "" {
 			return commandResult{}, errors.New("usage: /follow <text>")
 		}
-		if err := t.Queue(ctx, agentturn.QueueFollowUp, openresponses.UserText(arg)); err != nil {
+		// The person typed it, as they type a line: theirs on the record,
+		// and it counts as them writing (extension.Env.PersonPrompts).
+		byPerson := agentturn.ContextWithTrigger(ctx, agent.AtTerminal)
+		if err := t.Queue(byPerson, agentturn.QueueFollowUp, openresponses.UserText(arg)); err != nil {
 			return commandResult{}, err
 		}
 		if running {

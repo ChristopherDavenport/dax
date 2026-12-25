@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -156,6 +157,10 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	for _, l := range lost {
 		b.WriteString("\n" + l + "\n")
 	}
+	// For a loop that may create a peer and holds types to give it.
+	if types := c.eventTypes(); len(types) > 0 && c.creates && (!nestedKey(c.key) || slices.Contains(c.noteOf().held, CreateTool)) {
+		fmt.Fprintf(&b, "\nEvent types you may give a peer: %s\n", strings.Join(types, ", "))
+	}
 	return text(strings.TrimRight(b.String(), "\n")), nil
 }
 
@@ -218,6 +223,9 @@ func (p *peer) listing(b *strings.Builder) {
 			detail += "; " + cmp.Or(p.workspaceGone(), "in the workspace "+p.def.Workspace)
 		}
 		b.WriteString("  " + detail + "\n")
+	}
+	if len(p.events) > 0 {
+		b.WriteString("  woken by " + strings.Join(p.events, ", ") + " while a message's task is open\n")
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
