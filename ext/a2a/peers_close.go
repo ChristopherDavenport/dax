@@ -137,6 +137,9 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	if err := c.ended(); err != nil {
 		return agenttool.Result{}, err
 	}
+	if _, given := c.handed[a.Name]; given {
+		return agenttool.Result{}, fmt.Errorf("the peer %s was given to you and is not yours to close: it ends when you do", a.Name)
+	}
 	c.mu.Lock()
 	if err := c.restore(ctx, kit); err != nil {
 		c.mu.Unlock()

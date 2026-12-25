@@ -7,6 +7,8 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: `peer_create` takes `peers`, names of peers the creator made, so that the new peer may talk to them: it gets `peer_send` and `peers` (with which it also reaches your configured peers), and a peer like each of its own, with the original's instructions, model, tools and workspace, built when first sent to. The creator's conversations with the original stay its own. The creator must hold `peer_send` itself.
+- Changed: the public API: `a2a.Definition` gains `Handed`, the peers handed on to the peer.
 - Added: `peer_create` takes `events`, event types of your `mcp_servers` events blocks, as `server/type`, that wake the peer. Its message's task stays open while it watches, what it answers to an event reaches its creator as a report, and cancelling that task ends the watching: until then the peer is still working to `peer_close`. The main agent is woken by the same events too, since it watches what your config names.
 - Added: watching peers are woken about 32 times for each time you write, all of them together, counting every run of their tasks after the first, whatever started it. The 32nd ends all watching; what was already queued may still run, and a message sent after you next write has a peer watch again.
 - Added: `peers` lists the event types the reader may give a peer, and what wakes each peer.

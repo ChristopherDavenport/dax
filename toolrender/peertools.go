@@ -63,6 +63,9 @@ func (createRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if es, ok := a.fields["events"].([]any); ok && len(es) > 0 {
 		how = append(how, "woken by "+strings.TrimPrefix(toolList(es), "tools "))
 	}
+	if ps, ok := a.fields["peers"].([]any); ok && len(ps) > 0 {
+		how = append(how, "peers "+strings.TrimPrefix(toolList(ps), "tools "))
+	}
 	if len(how) > 0 {
 		head = append(head, toolview.S(toolview.Dim, " ("+strings.Join(how, ", ")+")"))
 	}
