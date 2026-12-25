@@ -1662,8 +1662,10 @@ module (`go-test-<dir>` for a module in a directory, one pair for each module),
 `rust-test` for a Rust project, and `typescript-test` for a Node one with a
 lockfile of npm's or pnpm's (vitest, jest or `node --test`, or its `test` script
 as it is, whose pass is then not definitive). The entry for Python is not yet
-tested against a real project. The model runs one by name with `check`, `check_status` lists them, and
-a failed `go-test` names the failing tests (`tests` in the result: counts, and
+tested against a real project. A project that is found and gets no check, such as
+a Node one with no lockfile or no test script, is named in the place statement
+with the reason. The model runs one by name with `check`, `check_status` lists
+them, and a failed one names the failing tests (`tests` in the result: counts, and
 each failure's package, test and the end of its output). The model names a check
 and never gives a plan; what runs is fixed by the ecosystem or by your config.
 The one thing that differs between a box and your machine is stated plainly here
@@ -1674,13 +1676,21 @@ and in every result: **a check in a box is definitive, a check in place is not.*
   throwaway copy of the session's tree, with the project's test files
   (`**/*_test.go`, `**/testdata/**`) laid back from the commit the session
   started at, so the model cannot have weakened them: a pass is proof for the
-  tree it names. Nothing is asked.
+  tree it names. Nothing is asked. The image needs the ecosystem's tools, and a
+  Node project's dependencies are installed offline, from this machine's cache and
+  what a `fetch` brought into the box.
+  A pass is not definitive, and says why, in a few cases: a persistent box made by
+  dax v0.0.107 or before, until you return it and make it again (its checks are
+  read from its own files); a box started from a branch, whose files an agent may
+  have changed; and a `package.json` that changed or appeared and that no check was
+  made from.
 - **On this machine** a session in a directory with a project is offered the same
   checks by default (`ecosystem_checks` in your config, `--ecosystem-checks`).
   They run the project's tests in the session's own directory, as you, over
   files the model can write, so a pass is not proof against edits to the tests
   or to what they run: the result says `definitive: false` and why, and
-  nothing says "verified". Looking for the project reads directory entries and
+  nothing says "verified". A Node check may run the project's `build` or `pretest`
+  script, which writes your own `dist`. Looking for the project reads directory entries and
   runs nothing; **running a derived check asks you first**, as `go test`
   through bash would, since it runs the project's code. The question names
   `check:derived:go` and offers `a`, yes for this session, and `A`, yes kept for

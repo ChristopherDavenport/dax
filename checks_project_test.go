@@ -44,6 +44,24 @@ func TestAProjectFileIsReadOnlyInThisMachinesDirectory(t *testing.T) {
 	}
 }
 
+// A project that is found and gets no check is named in the place statement, with why.
+func TestAProjectWithNoCheckIsNamedInTheStatement(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "package.json"), `{"scripts":{"test":"vitest run"}}`)
+	for enabled, want := range map[string]int{"typescript": 1, "go": 0} {
+		m, err := checksFor(config.Settings{EcosystemChecks: []string{enabled}}, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Local != nil || len(m.PlaceNotes) != want {
+			t.Fatalf("%s: local checks %v, notes %+v", enabled, m.Local, m.PlaceNotes)
+		}
+		if want > 0 && (!strings.HasPrefix(m.PlaceNotes[0].Text, "ecosystem checks: no check for ") || !strings.Contains(m.PlaceNotes[0].Text, "lockfile")) {
+			t.Errorf("note %q", m.PlaceNotes[0].Text)
+		}
+	}
+}
+
 // A check whose whole ask would be over the bound is not offered, with a note saying so
 // (its name cleaned); a check under it is.
 func TestAProjectCheckTooLongToShowIsNotOffered(t *testing.T) {

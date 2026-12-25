@@ -51,6 +51,7 @@ func sessionPlace(ctx context.Context, o Options, ws workspace.Workspace) worksp
 		if len(o.ProjectText) > 0 {
 			p.ProjectText = append(slices.Clone(p.ProjectText), o.ProjectText...)
 		}
+		p.Notes = append(p.Notes, o.PlaceNotes...)
 		return p
 	}
 	return workspace.Place{}

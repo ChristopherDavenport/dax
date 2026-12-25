@@ -84,6 +84,9 @@ type Options struct {
 	// shows it as the project's, declared and not ours. Used only where the tools act
 	// on this machine's directory; an executor's or a box's statement is its own.
 	ProjectText []workspace.ProjectText
+	// PlaceNotes are notes the statement of this machine's directory carries beside
+	// its own, such as why a project there gets no check. Used where ProjectText is.
+	PlaceNotes []workspace.Note
 	// Name and Version are what the session calls its harness: in the
 	// system prompt, to the kit, and in the session header. Empty is
 	// dax and Version. A program built on dax gives its own.
