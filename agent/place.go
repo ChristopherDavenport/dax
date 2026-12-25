@@ -15,8 +15,8 @@ import (
 	"os"
 	"slices"
 
+	"github.com/ChristopherDavenport/agentecosystem"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
-	"github.com/ChristopherDavenport/agentworkspace/ecosystem"
 	"github.com/ChristopherDavenport/workspace-mcp/place"
 )
 
@@ -51,6 +51,7 @@ func sessionPlace(ctx context.Context, o Options, ws workspace.Workspace) worksp
 		if len(o.ProjectText) > 0 {
 			p.ProjectText = append(slices.Clone(p.ProjectText), o.ProjectText...)
 		}
+		p.Notes = append(p.Notes, o.PlaceNotes...)
 		return p
 	}
 	return workspace.Place{}
@@ -100,7 +101,7 @@ func localPlace(ctx context.Context, l *workspace.Local) workspace.Place {
 		fmt.Fprintf(warnings{}, "dax: this directory's place statement is not used: %v\n", err)
 		return workspace.Place{}
 	}
-	eco, err := ecosystem.Defaults()
+	eco, err := agentecosystem.Defaults()
 	if err != nil {
 		fmt.Fprintf(warnings{}, "dax: the ecosystems the directory declares are not read: %v\n", err)
 		return st
@@ -111,5 +112,5 @@ func localPlace(ctx context.Context, l *workspace.Local) workspace.Place {
 		return st
 	}
 	defer root.Close()
-	return workspace.MergePlace(st, workspace.Place{Ecosystems: place.Declared(root, eco)})
+	return workspace.MergePlace(st, workspace.Place{Ecosystems: place.Declared(ctx, root, eco)})
 }

@@ -50,6 +50,8 @@ type checkMode struct {
 	// ProjectText is the text of the project's workspace.md files, which the place
 	// statement shows (the config's project_file "on" in a local directory).
 	ProjectText []workspace.ProjectText
+	// PlaceNotes say which projects here get no check and why, in the place statement.
+	PlaceNotes []workspace.Note
 }
 
 // checksFor says how settings have checks, for the session started in dir:
@@ -83,7 +85,10 @@ func checksFor(settings config.Settings, dir string) (checkMode, error) {
 				return m, err
 			}
 		}
-		derived := deriveHere(dir, settings.EcosystemChecks)
+		derived, skipped := deriveHere(dir, settings.EcosystemChecks)
+		for _, n := range skipped {
+			m.PlaceNotes = append(m.PlaceNotes, workspace.Note{Source: workspace.SourceMade, Text: n})
+		}
 		var projectChecks []project.Named
 		if settings.ProjectFile && thisMachinesDirectory(settings) {
 			var notes []string
@@ -197,18 +202,23 @@ func lies(p, d string) bool {
 // deriveHere is the checks the project in dir has by its ecosystem, for the ecosystems
 // enabled ("all" for every shipped one): found from the marker files by reading
 // directory entries within the library's bounds, running nothing. A directory with no
-// project, or one it cannot read, has none.
-func deriveHere(dir string, enabled []string) []check.Derived {
+// project, or one it cannot read, has none. The notes say which projects get no check
+// and why, and that the search stopped short.
+func deriveHere(dir string, enabled []string) ([]check.Derived, []string) {
 	if len(enabled) == 0 || dir == "" {
-		return nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	derived, _, err := check.DiscoverEcosystem(ctx, os.DirFS(dir), check.EcosystemOptions{Enabled: enabled})
+	derived, rep, err := check.DiscoverEcosystem(ctx, os.DirFS(dir), check.EcosystemOptions{Enabled: enabled})
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return derived
+	notes := check.SkippedNotes(rep)
+	if rep.DirsCut || rep.EntriesCut || rep.ChecksCut {
+		notes = append(notes, "ecosystem checks: the search for projects stopped short, so a project may be missing")
+	}
+	return derived, notes
 }
 
 // projectHere reads the workspace.md files of the directory dir (the user turned them on

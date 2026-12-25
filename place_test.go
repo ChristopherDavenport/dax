@@ -104,7 +104,7 @@ func placeP2(persistent bool) agentworkspace.Made {
 // it outlives the session), or a found running persistent place. A box that
 // sends no found reads as made.
 func TestStartPlace(t *testing.T) {
-	const foundLine = "place p2 found running (persistent); it keeps the image, mode and network it was made with; /return or /abandon it to take a changed config"
+	const foundLine = "place p2 found running (persistent); it keeps the image, mode, network and ecosystems it was made with; /return or /abandon it to take a changed config"
 	const madeLine = "place p2 made (clone, network none)"
 	const persistentLine = "persistent: the place outlives this session; /return or /abandon ends it"
 	swept := answerJSON(t, []agentworkspace.Swept{{ID: "old", Action: "returned"}})

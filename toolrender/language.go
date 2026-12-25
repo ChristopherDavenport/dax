@@ -1,6 +1,7 @@
 package toolrender
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -228,7 +229,8 @@ func (checkRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 			if len(names) == 3 {
 				break
 			}
-			names = append(names, clipTo(f.Test, 60))
+			// A package that did not build, or a binary that ended early, has no test.
+			names = append(names, clipTo(cmp.Or(f.Test, f.Package), 60))
 		}
 		if len(names) > 0 {
 			text += ": " + strings.Join(names, ", ")

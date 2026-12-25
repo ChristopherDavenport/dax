@@ -252,7 +252,7 @@ func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSetting
 		return workspace.Made{}, fmt.Errorf("make place: %w", err)
 	}
 	if found {
-		say(fmt.Sprintf("place %s found running (persistent); it keeps the image, mode and network it was made with; /return or /abandon it to take a changed config", made.ID))
+		say(fmt.Sprintf("place %s found running (persistent); it keeps the image, mode, network and ecosystems it was made with; /return or /abandon it to take a changed config", made.ID))
 	} else {
 		network := ""
 		if made.Place.Network != nil {

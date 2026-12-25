@@ -16,11 +16,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ChristopherDavenport/agentecosystem"
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
 	"github.com/ChristopherDavenport/agentworkspace/container"
 	"github.com/ChristopherDavenport/agentworkspace/ecosystem"
 	"github.com/ChristopherDavenport/dax/internal/boxconfig"
+	"github.com/ChristopherDavenport/workspace-mcp/place"
 )
 
 // OfferPath is the offering binary's path in a place: the maker mounts
@@ -79,7 +81,7 @@ type Options struct {
 // workspace unit with secrets, a command or a state directory. The other MCP
 // units run beside the place (NewServer). The error names the unit, the
 // field and what to do instead.
-func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error) {
+func Plan(ctx context.Context, o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error) {
 	if !filepath.IsAbs(o.Location) || filepath.Clean(o.Location) != o.Location {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: location %q is not an absolute, clean path", o.Location)
 	}
@@ -120,9 +122,17 @@ func Plan(o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error)
 	if rt == "" {
 		rt = agentworkspace.Runtime(o.Host.Runtime)
 	}
-	all, names, err := ecosystems(o.Location)
+	all, found, err := ecosystems(ctx, o.Location)
 	if err != nil {
 		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
+	}
+	var names, by []string
+	for _, e := range found {
+		names = append(names, e.Name)
+		by = append(by, e.Name+" ("+e.Detected+")")
+	}
+	if len(by) > 0 {
+		sayOf(o)("box: ecosystems: " + strings.Join(by, ", "))
 	}
 	// The session's directory is the project's own: "." is no directory below the
 	// location, and the box derives checks only for a place that starts at it.
@@ -228,10 +238,10 @@ func egressNetwork(w boxconfig.Settings, sidecar *container.ProxySidecar) (*agen
 	return nil, nil, nil, fmt.Errorf("box: the workspace unit's internet %q: want off, on or allow", w.Rules.Internet)
 }
 
-// ecosystems are the maker's ecosystems, the shipped ones, and the names of
-// those the project under location is.
-func ecosystems(location string) ([]ecosystem.Ecosystem, []string, error) {
-	all, err := ecosystem.Defaults()
+// ecosystems are the maker's ecosystems, the shipped ones, and those of the
+// project under location, at its root or below it, each with its marker files.
+func ecosystems(ctx context.Context, location string) ([]ecosystem.Ecosystem, []agentworkspace.Ecosystem, error) {
+	all, err := agentecosystem.Defaults()
 	if err != nil {
 		return nil, nil, fmt.Errorf("box: ecosystems: %w", err)
 	}
@@ -240,11 +250,12 @@ func ecosystems(location string) ([]ecosystem.Ecosystem, []string, error) {
 		return nil, nil, fmt.Errorf("box: location %q: %w", location, err)
 	}
 	defer root.Close()
-	var names []string
-	for _, e := range ecosystem.Detect(root) {
-		names = append(names, e.Name())
+	// An ended ctx finds none, which must not pass for a location with none.
+	found := place.Declared(ctx, root, all)
+	if err := ctx.Err(); err != nil {
+		return nil, nil, fmt.Errorf("box: ecosystems: %w", err)
 	}
-	return all, names, nil
+	return all, found, nil
 }
 
 // makeLimits is the maker's limits for a CPU count, a docker memory size and a
@@ -275,7 +286,7 @@ func parseMemory(s string) (int64, error) {
 // progress said through say), the location checked against the home directory
 // and the mounts, and the place maker over it. NewServer runs it.
 func prepare(ctx context.Context, o Options, say func(string)) (*checkout.DockerMaker, agentworkspace.MakeRequest, error) {
-	opts, req, err := Plan(o)
+	opts, req, err := Plan(ctx, o)
 	if err != nil {
 		return nil, agentworkspace.MakeRequest{}, err
 	}

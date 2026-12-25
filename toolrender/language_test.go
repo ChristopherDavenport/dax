@@ -255,6 +255,15 @@ func TestACheckWithTestsThatDidNotRun(t *testing.T) {
 	}
 }
 
+// A failure that is no test's, as of a package that did not compile, is named by its package.
+func TestACheckWithAFailureOfAPackage(t *testing.T) {
+	r := Checks()["check"]
+	c := view.Call{Name: "check", Args: `{"name":"rust-test"}`, State: view.CallEnded, Output: `{"check":"rust-test","run":1,"state":"failed","tests":{"passed":3,"failed":2,"failures":[{"package":"api"},{"package":"cli","test":"adds"}]}}`}
+	if got, want := drawn(r.Body(c, false)), []string{"rust-test failed: 2 failed, 3 passed: api, adds"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
 // Tests of the person's that were skipped though their own body has no skip are said too.
 func TestACheckWithTestsSkippedUnexpectedly(t *testing.T) {
 	r := Checks()["check"]

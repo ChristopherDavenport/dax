@@ -209,6 +209,15 @@ func TestPlan(t *testing.T) {
 			},
 		},
 		{
+			name:  "projects below the root are detected, each ecosystem once",
+			files: map[string]string{"api/go.mod": "module x\n", "cli/go.mod": "module y\n", "tools/x/Cargo.toml": "[package]\n"},
+			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
+				if want := []string{"cargo", "go"}; !slices.Equal(req.Ecosystems, want) {
+					t.Errorf("Ecosystems = %q, want %q", req.Ecosystems, want)
+				}
+			},
+		},
+		{
 			name: "no project is detected",
 			check: func(t *testing.T, opts checkout.DockerOptions, req agentworkspace.MakeRequest) {
 				if len(req.Ecosystems) != 0 {
@@ -304,6 +313,9 @@ func TestPlan(t *testing.T) {
 			o.Host = tc.host
 			o.Request = tc.req
 			for name, body := range tc.files {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(o.Location, name)), 0o700); err != nil {
+					t.Fatal(err)
+				}
 				if err := os.WriteFile(filepath.Join(o.Location, name), []byte(body), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -311,7 +323,7 @@ func TestPlan(t *testing.T) {
 			if tc.edit != nil {
 				tc.edit(&o)
 			}
-			opts, req, err := Plan(o)
+			opts, req, err := Plan(t.Context(), o)
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) {
 					t.Fatalf("Plan error = %v, want one naming %q", err, tc.err)
@@ -433,12 +445,32 @@ func TestParseMemory(t *testing.T) {
 func TestAWorkdirOfDotIsNoWorkdir(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{{"", ""}, {".", ""}, {"src", "src"}} {
 		o := Options{Location: t.TempDir(), Dax: "/usr/bin/dax", Workdir: tc.in}
-		_, req, err := Plan(o)
+		_, req, err := Plan(t.Context(), o)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if req.Workdir != tc.want {
 			t.Errorf("Workdir %q: the request's is %q, want %q", tc.in, req.Workdir, tc.want)
 		}
+	}
+}
+
+// The person is told which ecosystems a place gets and by which files, below the
+// project's root as well as at it.
+func TestPlanSaysTheEcosystemsItFound(t *testing.T) {
+	o := options(t)
+	if err := os.MkdirAll(filepath.Join(o.Location, "api"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(o.Location, "api", "go.mod"), []byte("module x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	o.Say = func(s string) { said = append(said, s) }
+	if _, _, err := Plan(t.Context(), o); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"box: ecosystems: go (api/go.mod)"}; !slices.Equal(said, want) {
+		t.Errorf("said %q, want %q", said, want)
 	}
 }

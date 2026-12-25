@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -269,6 +270,22 @@ func TestProjectTextIsNotKeptFromAServedPlaceNorGivenToAForeignWorkspace(t *test
 	// Not an executor and not Local: no statement, so no project text.
 	if got := sessionPlace(context.Background(), Options{ProjectText: pt}, nil); len(got.ProjectText) != 0 {
 		t.Errorf("a workspace that is not this directory has project text: %+v", got)
+	}
+}
+
+// The notes of the options join the statement of this machine's directory, and no other.
+func TestPlaceNotesJoinTheLocalStatementAlone(t *testing.T) {
+	l, err := workspace.NewLocal(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	n := workspace.Note{Source: workspace.SourceMade, Text: "ecosystem checks: no check for x"}
+	if got := sessionPlace(context.Background(), Options{PlaceNotes: []workspace.Note{n}}, l); !slices.Contains(got.Notes, n) || len(got.Notes) != 2 {
+		t.Errorf("notes %+v", got.Notes)
+	}
+	if got := sessionPlace(context.Background(), Options{PlaceNotes: []workspace.Note{n}}, nil); len(got.Notes) != 0 {
+		t.Errorf("a workspace that is not this directory has notes: %+v", got.Notes)
 	}
 }
 
