@@ -69,7 +69,7 @@ func TestTheAskOfAProjectCheckSaysWhatWillRun(t *testing.T) {
 	n := named("unit", "0123456789abcdef00", []string{"go", "test", "./..."}, []string{"echo", "a b\u202e\nx"})
 	n.Check.Build = [][]string{{"make", "gen"}}
 	inner := claiming("check", []string{"check:run:unit", "check:project:0123456789abcdef"})
-	wrapped := withAskText(inner, map[string]project.Named{"unit": n})
+	wrapped := withAskText(inner, map[string]project.Named{"unit": n}, nil)
 	f, ok, err := agenttool.FactsOf(context.Background(), wrapped, json.RawMessage(`{"name":"unit"}`))
 	if err != nil || !ok || len(f.Calls) != 2 {
 		t.Fatalf("facts %+v %v %v", f, ok, err)
@@ -90,10 +90,10 @@ func TestTheAskOfAProjectCheckSaysWhatWillRun(t *testing.T) {
 		t.Errorf("the subject's arguments changed: %s", f.Calls[1].Args)
 	}
 	// Not a project's check, or another tool: unchanged.
-	if got := withAskText(inner, nil); got != inner {
+	if got := withAskText(inner, nil, nil); got != inner {
 		t.Error("a tool with no project check was wrapped")
 	}
-	if got := withAskText(claiming("check_status", nil), map[string]project.Named{"unit": n}); got.Name() != "check_status" {
+	if got := withAskText(claiming("check_status", nil), map[string]project.Named{"unit": n}, nil); got.Name() != "check_status" {
 		t.Error("another tool changed")
 	}
 }

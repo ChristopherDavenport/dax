@@ -358,6 +358,129 @@ func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
 	}
 }
 
+// Checks are found where the session has checks: a Local is not made to find them.
+func TestChecksAreFoundOnlyWhereThereAreChecks(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "checks.json")
+	write(t, file, `{"checks":{"t":{"plan":{"run":[{"argv":["true"]}]}}}}`)
+	all := []string{"all"}
+	for _, tc := range []struct {
+		name  string
+		gomod string // where the directory has a module
+		s     config.Settings
+		local bool
+		find  []string
+	}{
+		{"nothing derived", "", config.Settings{EcosystemChecks: all}, false, nil},
+		{"only a project that is not listed", ".x", config.Settings{EcosystemChecks: all}, false, nil},
+		{"a listed project", "a", config.Settings{EcosystemChecks: all}, true, all},
+		{"a checks file", "", config.Settings{EcosystemChecks: all, ChecksFile: file}, true, all},
+		{"ecosystem checks off", "", config.Settings{ChecksFile: file}, true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.gomod != "" {
+				if err := os.MkdirAll(filepath.Join(dir, tc.gomod), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				write(t, filepath.Join(dir, tc.gomod, "go.mod"), "module example.com/m\n\ngo 1.21\n")
+			}
+			m, err := checksFor(tc.s, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (m.Local != nil) != tc.local || m.Local != nil && !slices.Equal(m.Local.Find, tc.find) {
+				t.Errorf("local %+v, want %v finding %v", m.Local, tc.local, tc.find)
+			}
+		})
+	}
+}
+
+// A local session over a folder of repositories: check_status with a dir finds the check
+// of one not listed, running it asks once for its directory, the yes for the session holds
+// for it, and a listed check still asks.
+func TestACheckFoundInALocalSession(t *testing.T) {
+	for _, bin := range []string{"go", "git"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip(bin + " is not on PATH")
+		}
+	}
+	home(t)
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(folder)
+	const dir = ".work/my repo"
+	for _, d := range []string{"a", dir} {
+		repo := filepath.Join(folder, d)
+		if err := os.MkdirAll(repo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(repo, "go.mod"), "module example.com/m\n\ngo 1.21\n")
+		write(t, filepath.Join(repo, "m_test.go"), "package m\n\nimport \"testing\"\n\nfunc TestFails(t *testing.T) { t.Fatal(\"no\") }\n")
+		if out, err := exec.Command("git", "-C", repo, "init", "--quiet").CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v\n%s", err, out)
+		}
+	}
+	const name = "go-test-work-my-repo"
+	model := &flow{steps: []flowStep{
+		{name: "check_status", args: `{}`},
+		{name: "check_status", args: `{"dir":"` + dir + `"}`},
+		{name: "check", args: `{"name":"` + name + `"}`},
+		{name: "check_status", args: `{}`, after: `"state":"failed"`},
+		{name: "check", args: `{"name":"` + name + `"}`},
+		{name: "check", args: `{"name":"go-test-a"}`},
+	}}
+	server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
+	defer server.Close()
+	in, err := os.CreateTemp(t.TempDir(), "stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.WriteString("a\n")
+	in.Seek(0, 0)
+	old := os.Stdin
+	os.Stdin = in
+	defer func() { os.Stdin = old }()
+	var out bytes.Buffer
+	oldOut := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	done := make(chan struct{})
+	go func() { io.Copy(&out, r); close(done) }()
+	err = run(context.Background(), []string{"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
+		"--sessions", filepath.Join(t.TempDir(), "sessions"), "--mode", "default", "-p", "check my work"}, program{name: "dax", version: "test"})
+	w.Close()
+	<-done
+	os.Stdout = oldOut
+	if err != nil {
+		t.Fatal(err)
+	}
+	outs := model.outputs()
+	if len(outs) != 6 {
+		t.Fatalf("outputs %q\n%s", outs, out.String())
+	}
+	if !strings.Contains(outs[0], "go-test-a") || strings.Contains(outs[0], name) {
+		t.Errorf("the checks listed at the start: %s", outs[0])
+	}
+	if !strings.Contains(outs[1], name) {
+		t.Fatalf("check_status with a dir did not find %s: %s", name, outs[1])
+	}
+	said := out.String()
+	if n := strings.Count(said, "about: check:found:"+dir+":"); n != 1 {
+		t.Errorf("the found check asked %d times, want once:\n%s", n, said)
+	}
+	if !strings.Contains(said, "check(check:found:"+dir+":") {
+		t.Errorf("no grant of the directory was offered:\n%s", said)
+	}
+	if strings.Contains(outs[4], "denied") || strings.Contains(outs[4], "Error") {
+		t.Errorf("the second run, after a session grant, was not allowed: %s", outs[4])
+	}
+	if n := strings.Count(said, "about: check:derived:go"); n != 1 {
+		t.Errorf("the listed check asked %d times, want once: the grant is not its own\n%s", n, said)
+	}
+}
+
 // A local session reads the project's workspace.md only when the user's config says
 // project_file "on": then its check is offered, the first run asks naming the check, the file
 // and the commands (a yes for the session holds for the same file), and its body is in the
