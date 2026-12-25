@@ -5,6 +5,10 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Dependencies: claude-cli-openresponses-provider v0.0.8 (from v0.0.7: a response names the model that answered it, not the one asked for, and a `claudecli.model_fallback` item says when Claude Code switched models, from which to which and why).
+
 ## v0.0.107 - 2026-12-24
 
 - Fixed: a session resumed with a changed tool set could leave a created peer's conversation refusing every message ("task is waiting on 1 tool call(s)"), where it was cut off in a call of a tool the peer no longer has.
