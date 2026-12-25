@@ -1720,6 +1720,10 @@ and in every result: **a check in a box is definitive, a check in place is not.*
   To say yes for good for one ecosystem write
   `"allow": ["check(check:derived:go)"]`; a deny refuses. A check from
   your own file (below) runs unasked, as do `check_status` and `check_output`.
+  In a folder of several repositories, `check_status` with a `dir` finds the
+  checks of a project not listed at the start. Running one asks for its own
+  directory (`check:found:<dir>:<kind>`), and
+  `"allow": ["check(check:found:*)"]` allows them all.
   In a `--box` session in mode `clone` a derived run asks no one either
   ([Fewer questions in a box](docs/sandbox.md#fewer-questions-in-a-box)).
 - **Over ssh**, `ecosystem_checks` goes to the remote's `serve` as

@@ -118,16 +118,20 @@ func byName(ps []project.Named) map[string]project.Named {
 
 // withAskText is the check tool t with the claim's project subject saying what will run
 // (ProjectText): the same calls with the same arguments, so every rule matches as it did,
-// and a Text of the claim that names a project's file. A tool that is not check, or a check
-// with no project's, is returned as it is.
-func withAskText(t agenttool.Tool, ps map[string]project.Named) agenttool.Tool {
-	if t.Name() != "check" || len(ps) == 0 || !agenttool.IsFactual(t) {
+// and a Text of the claim that names a project's file. saw, when set, is told each claim
+// with the check it names. A tool that is not check, or one with no project's check and no
+// saw, is returned as it is.
+func withAskText(t agenttool.Tool, ps map[string]project.Named, saw func(string, agenttool.Facts)) agenttool.Tool {
+	if t.Name() != "check" || len(ps) == 0 && saw == nil || !agenttool.IsFactual(t) {
 		return t
 	}
 	facts := func(ctx context.Context, args json.RawMessage) (agenttool.Facts, error) {
 		f, _, err := agenttool.FactsOf(ctx, t, args)
 		if err != nil {
 			return f, err
+		}
+		if saw != nil {
+			saw(nameOf(args), f)
 		}
 		n, ok := ps[nameOf(args)]
 		if !ok {

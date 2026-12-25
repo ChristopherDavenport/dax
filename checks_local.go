@@ -102,6 +102,7 @@ func checksFor(settings config.Settings, dir string) (checkMode, error) {
 		}
 		if l != nil {
 			l.Derived = derived
+			l.Find = settings.EcosystemChecks
 			l.Project = projectChecks
 			l.OnError = func(ref string, err error) {
 				fmt.Fprintln(agent.LabelledWarnings("dax"), view.Clean(fmt.Sprintf("check %s: %q", ref, err.Error())))

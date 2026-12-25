@@ -5,6 +5,17 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: in a session on this machine that has checks, `check_status` with a `dir` finds the checks of a project not listed at the start, as in one repository of many. Running one asks, and a yes for the session covers that directory's check alone; `check(check:found:*)` allows them all.
+- Added: with language servers on, a query of a file adds the server of that file's own project where none covers it, or only one of a project above it, so a folder of many repositories, and worktrees under one, are served. The project must be in a git repository of the workspace that does not ignore it. Starting a server asks as before.
+- Changed: with more than 12 checks, `check_status` gives in full those that ran and the rest by name, and the `check` tool's text and the place statement name at most 12; `check_status` takes `dir` for the checks of one directory.
+- Fixed: a language server that was stopped between the policy's decision and the call is no longer started without being asked about.
+- Fixed: a check run in place is of the repository its commands run in, not of the directory the session was started in. In a folder of several repositories a run now says which tree it was of, and an edit in a nested repository is no longer reported as `tree_is_run: true`.
+- Fixed: a peer that works in a directory has the `dir` it gives `check_status` read from there, not from the root.
+- Changed: the public API: `boxcheck.Local` gains `Find`, and holds a lock, so it is no longer copied by value.
+- Dependencies: workspace-mcp v0.0.28 (from v0.0.27), agentecosystem v0.0.9 (from v0.0.8) and agentworkspace v0.0.32 (from v0.0.31), which go together: agentworkspace names no language any more, and what it knew of them is agentecosystem's.
+
 ## v0.0.108 - 2026-12-25
 
 - Added: `peer_create` takes `peers`, names of peers the creator made, so that the new peer may talk to them: it gets `peer_send` and `peers` (with which it also reaches your configured peers), and a peer like each of its own, with the original's instructions, model, tools and workspace, built when first sent to. The creator's conversations with the original stay its own. The creator must hold `peer_send` itself.

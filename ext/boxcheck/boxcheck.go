@@ -36,6 +36,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 
 	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentecosystem/project"
@@ -67,14 +68,16 @@ const DerivedSpec = "check:derived:*"
 // which a derived run in place adds: that subject falls to the default, which asks, and
 // the person's "yes, for this session" is then offered as the grant
 // check(check:derived:*) (see GrantRule), so the first answer holds. A user's allow
-// check(check:derived:go) says yes for good for one ecosystem; a deny refuses.
+// check(check:derived:go) says yes for good for one ecosystem; a deny refuses. A check
+// found when its directory was asked about claims check:found:<dir>:<kind> instead: it
+// asks too, the grant is that subject alone, and check(check:found:*) allows them all.
 func Rules() policy.Rules {
 	return policy.Rules{Allow: []string{"check_status", "check_output", "check(check:run:*)", "check(place:*)"}}
 }
 
 // grantRule is the rule "yes, always" grants for a call of the extension's tools: for
-// check, every derived run (the one subject the default asks about); nothing for the
-// tools that are never asked.
+// check, every derived run of a listed check (New has a project's and a found one's own);
+// nothing for the tools that are never asked.
 func grantRule(extension.ToolEnv) func(context.Context, string, json.RawMessage) string {
 	return func(_ context.Context, tool string, _ json.RawMessage) string {
 		if tool == "check" {
@@ -126,6 +129,13 @@ type Local struct {
 	// file>, which no shipped rule allows: the first run asks, saying what will run, and a
 	// grant is for that file's content.
 	Project []project.Named
+	// Find are the ecosystems ("all" for every one) whose checks are found, as Derived
+	// are, when check_status is asked about a dir (check.InPlaceOptions.Find).
+	Find []string
+
+	// found is the check:found: subject each check name was claimed with (see).
+	mu    sync.Mutex
+	found map[string]string
 }
 
 // Options say how the extension has the set. The zero value claims the set
@@ -157,21 +167,26 @@ func New(o Options) extension.Extension {
 		// What "yes, for this session" grants for a derived run (see Rules).
 		GrantRule: grantRule,
 		Origins:   origins,
+		// A peer's check_status asks about its own directory.
+		InDir: inDir,
 		// The calls drawn in the terminal client, from the record alone.
 		Renderers: func(string) toolview.Renderers { return toolrender.Checks() },
 	}
 	if o.Local != nil {
 		x.Tools = func(te extension.ToolEnv) []agenttool.Tool { return o.Local.tools(te) }
-		if len(o.Local.Project) > 0 {
-			ps := byName(o.Local.Project)
-			x.GrantRule = func(te extension.ToolEnv) func(context.Context, string, json.RawMessage) string {
-				base := grantRule(te)
-				return func(ctx context.Context, tool string, args json.RawMessage) string {
-					if n, ok := ps[nameOf(args)]; ok && tool == "check" {
+		ps := byName(o.Local.Project)
+		x.GrantRule = func(te extension.ToolEnv) func(context.Context, string, json.RawMessage) string {
+			base := grantRule(te)
+			return func(ctx context.Context, tool string, args json.RawMessage) string {
+				if tool == "check" {
+					if n, ok := ps[nameOf(args)]; ok {
 						return "check(" + ProjectSubject(n) + ")"
 					}
-					return base(ctx, tool, args)
+					if rule, ok := o.Local.foundRule(nameOf(args)); ok {
+						return rule
+					}
 				}
+				return base(ctx, tool, args)
 			}
 		}
 	}
@@ -190,6 +205,7 @@ func (l *Local) tools(te extension.ToolEnv) []agenttool.Tool {
 		OnError:   l.OnError,
 		Derived:   l.Derived,
 		Project:   l.Project,
+		Find:      l.Find,
 	})
 	if err != nil {
 		return nil
@@ -197,7 +213,7 @@ func (l *Local) tools(te extension.ToolEnv) []agenttool.Tool {
 	ps := byName(l.Project)
 	tools := eng.Set().Tools
 	for i, t := range tools {
-		tools[i] = withAskText(t, ps)
+		tools[i] = withAskText(t, ps, l.see)
 	}
 	return tools
 }
