@@ -107,6 +107,7 @@ func (s *Session) RunContext(ctx context.Context) context.Context { return s.ctl
 // one are released, the prompt steering their run, and so is a run
 // that ends waiting on them alone (releaseAlone).
 func (s *Session) Prompt(ctx context.Context, items ...openresponses.Item) (*agentturn.RunEnd, error) {
+	s.heard(ctx)
 	if slices.ContainsFunc(s.ag.State().Pending, held) {
 		if len(HeldPermissions(s)) > 0 {
 			return nil, ErrHeld
@@ -245,6 +246,7 @@ func about(reason, subject string) string {
 // Queue implements agentturn.Control: each item is on the record, as a
 // queued entry, before it returns.
 func (s *Session) Queue(ctx context.Context, mode agentturn.QueueMode, items ...openresponses.Item) error {
+	s.heard(ctx)
 	return s.ctl.Queue(ctx, mode, items...)
 }
 
@@ -256,6 +258,7 @@ func (s *Session) Queue(ctx context.Context, mode agentturn.QueueMode, items ...
 // the policy held. A view steers through it without waiting for the
 // next prompt.
 func (s *Session) Deliver(ctx context.Context, items ...openresponses.Item) (bool, *agentturn.RunEnd, error) {
+	s.heard(ctx)
 	items, told := s.withNote(ctx, items)
 	started, end, err := s.ctl.Deliver(ctx, items...)
 	if err == nil || end != nil {
@@ -270,6 +273,7 @@ func (s *Session) Deliver(ctx context.Context, items ...openresponses.Item) (boo
 // client.Direct sends a steer through it). The run it may start goes on
 // ctx's values without its cancellation, and only Abort ends it.
 func (s *Session) Accept(ctx context.Context, items ...openresponses.Item) (*agentturn.Delivery, error) {
+	s.heard(ctx)
 	items, told := s.withNote(ctx, items)
 	d, err := s.ctl.Accept(ctx, items...)
 	if err == nil {

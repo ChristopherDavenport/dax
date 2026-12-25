@@ -27,9 +27,12 @@ type fakeTurn struct {
 
 func (f *fakeTurn) Abort() { f.aborted = true }
 
-func (f *fakeTurn) Queue(_ context.Context, mode agentturn.QueueMode, items ...openresponses.Item) error {
+func (f *fakeTurn) Queue(ctx context.Context, mode agentturn.QueueMode, items ...openresponses.Item) error {
 	if mode != agentturn.QueueFollowUp {
 		return errors.New("queued as " + string(mode) + ", want a follow-up")
+	}
+	if agentturn.TriggerFromContext(ctx).Kind != agentturn.TriggerHuman {
+		return errors.New("queued as nobody's, want the person's")
 	}
 	for _, it := range items {
 		f.followed = append(f.followed, it.(*openresponses.Message).Text())

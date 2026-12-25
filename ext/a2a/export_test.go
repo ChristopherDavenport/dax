@@ -21,6 +21,20 @@ func (o Options) Watching(w *Watch) Options {
 	return o
 }
 
+// MaxWatchRuns is the watching peers' limit.
+const MaxWatchRuns = maxWatchRuns
+
+// Spend counts n runs against the limit, and Runs is the count since the
+// person last wrote.
+func (w *Watch) Spend(n int) { w.h.spend(n) }
+
+func (w *Watch) Runs() int {
+	w.h.spend(0)
+	w.h.watches.mu.Lock()
+	defer w.h.watches.mu.Unlock()
+	return w.h.watches.runs
+}
+
 // Loops are the keys of the loops that have a set of peers, sorted.
 func (w *Watch) Loops() []string {
 	w.h.setsMu.Lock()

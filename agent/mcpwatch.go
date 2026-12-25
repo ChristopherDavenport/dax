@@ -140,7 +140,7 @@ func (s *Session) watchServer(ctx context.Context, name string, r *mcpclient.Rem
 		if ctx.Err() != nil {
 			return
 		}
-		w, err := s.watchType(ctx, name, r, t, cursors)
+		w, err := s.watchOwn(ctx, name, r, t, cursors)
 		if errors.Is(err, agentturn.ErrEventsClosed) {
 			return
 		}
@@ -157,22 +157,32 @@ type watchedType struct {
 	src *serverSource
 }
 
-// watchType has the agent watch one event type of the server.
-func (s *Session) watchType(ctx context.Context, name string, r *mcpclient.Remote, t MCPEventType, cursors *fileCursors) (watchedType, error) {
+// watchOwn has the session's agent watch one event type of the server,
+// from where the session's cursors file has it, past what its record
+// holds.
+func (s *Session) watchOwn(ctx context.Context, name string, r *mcpclient.Remote, t MCPEventType, cursors *fileCursors) (watchedType, error) {
+	return s.watchType(ctx, s.ag, name, r, t,
+		sourceCursors{store: cursors, old: cursorKey(name, mcpclient.EventKey(t.Name, t.Arguments))},
+		s.seenEvents(mcpclient.SourceID(name, t.Name, t.Arguments)))
+}
+
+// watchType has a watch one event type of the server, its cursor kept in
+// cursors, seen being the ids of its events already delivered.
+func (s *Session) watchType(ctx context.Context, a *agentturn.Agent, name string, r *mcpclient.Remote, t MCPEventType, cursors agentturn.CursorStore, seen []string) (watchedType, error) {
 	id := mcpclient.SourceID(name, t.Name, t.Arguments)
 	s.sources.set(id, name)
 	src := &serverSource{server: name, typ: t.Name, r: r,
 		src: r.EventSource(mcpclient.EventLoop{Name: t.Name, Arguments: t.Arguments, Floor: s.opts.eventsFloor})}
-	if err := s.ag.Watch(ctx, agentturn.WatchedSource{
+	if err := a.Watch(ctx, agentturn.WatchedSource{
 		ID:     id,
 		Source: name + " " + t.Name,
 		// The user's config alone names a server's events
 		// (checkEvents refuses a project's).
 		Consent:     agenttool.ConsentConfig,
 		Src:         src,
-		Cursors:     sourceCursors{store: cursors, old: cursorKey(name, mcpclient.EventKey(t.Name, t.Arguments))},
+		Cursors:     cursors,
 		MaxFailures: s.opts.watchMaxFailures,
-		Seen:        s.seenEvents(id),
+		Seen:        seen,
 	}); err != nil {
 		if !errors.Is(err, agentturn.ErrEventsClosed) {
 			warnf("mcp %s: watching events of type %s: %v", name, t.Name, err)
@@ -235,7 +245,7 @@ func (s *Session) rewatch(ctx context.Context, name string, r *mcpclient.Remote,
 			if !r.EventsOffered() {
 				continue
 			}
-			again, err := s.watchType(ctx, name, r, w.t, cursors)
+			again, err := s.watchOwn(ctx, name, r, w.t, cursors)
 			if errors.Is(err, agentturn.ErrEventsClosed) || ctx.Err() != nil {
 				return
 			}

@@ -60,6 +60,9 @@ func (createRenderer) Head(c view.Call) (toolview.Line, bool) {
 	} else if m := createdTools.FindStringSubmatch(c.Output); m != nil && c.State == view.CallEnded {
 		how = append(how, fmt.Sprintf("%d tools", len(strings.Split(m[1], ", "))))
 	}
+	if es, ok := a.fields["events"].([]any); ok && len(es) > 0 {
+		how = append(how, "woken by "+strings.TrimPrefix(toolList(es), "tools "))
+	}
 	if len(how) > 0 {
 		head = append(head, toolview.S(toolview.Dim, " ("+strings.Join(how, ", ")+")"))
 	}

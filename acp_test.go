@@ -354,3 +354,26 @@ func TestALoadedSessionsGrantWaitsForTheEditorsServer(t *testing.T) {
 		t.Errorf("loaded with the server granted again: asked %d times", asked)
 	}
 }
+
+// An editor's /follow is refused, as dax's other slash commands are, so
+// what command queues for one is the person at the terminal's alone.
+func TestAnEditorHasNoFollow(t *testing.T) {
+	base := t.TempDir()
+	sess, err := agent.New(t.Context(), agent.Options{
+		Model: "scripted", Streamer: &steps{}, Dir: base,
+		Root: filepath.Join(base, "sessions"), UserDir: filepath.Join(base, "user"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := startACP(t, sess, base)
+	defer e.stop()
+	e.call(acp.MethodInitialize, acp.InitializeRequest{ProtocolVersion: 1})
+	var created acp.NewSessionResponse
+	json.Unmarshal(e.call(acp.MethodSessionNew, acp.NewSessionRequest{CWD: base}).Result, &created)
+	e.call(acp.MethodSessionPrompt, acp.PromptRequest{SessionID: created.SessionID, Prompt: []acp.ContentBlock{acp.Text("/follow later")}})
+	st := sess.State()
+	if us := e.updates(); !has(us, acp.UpdateAgentMessage, "slash commands act on its terminal") || st.FollowUps != 0 || len(st.Transcript) != 0 {
+		t.Errorf("updates %+v, %d queued, transcript %+v", us, st.FollowUps, st.Transcript)
+	}
+}

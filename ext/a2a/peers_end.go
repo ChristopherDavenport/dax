@@ -334,7 +334,7 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	// The run is cut when the loop that created the peer ends (loopCtx),
 	// which the session's close ends too.
 	// What the conversation's own peer tools go by (loopNote).
-	note := loopNote{held: p.given, holder: p.holder, level: p.level}
+	note := loopNote{held: p.given, holder: p.holder, level: p.level, events: p.events}
 	if err == nil {
 		note.rec, note.sid = agentkit.RecorderFromContext(cctx), session.SessionIDFromContext(cctx)
 	}
@@ -350,7 +350,11 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	if o := p.c.originCtx(owner); o != nil {
 		rctx = p.c.env.CarryCaller(o, rctx)
 	}
+	// A watching peer's new task watches, on the run's context, whose
+	// values the runs an event starts have.
+	unwatch := p.startWatching(rctx, contextID, a)
 	return rctx, func() {
+		unwatch()
 		unhook()
 		cancel()
 		detach()

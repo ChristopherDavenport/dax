@@ -203,8 +203,8 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	if working {
 		out += " Its running work was cancelled; what it answers from now on is discarded."
 	}
-	if c.leftRunning(ctx, a.Name) {
-		out += " A command it left running goes on until it is stopped or the session ends, and nobody is told of its end: read it in `tasks`."
+	if note := c.leftNote(ctx, a.Name); note != "" {
+		out += " " + note
 	}
 	return text(out), nil
 }
@@ -229,11 +229,34 @@ func (c *peerSet) closeUnbuilt(ctx context.Context, name string) (agenttool.Resu
 	return text(fmt.Sprintf("Closed the peer %s.", name)), nil
 }
 
+// leftNote is what is said of the commands the peer called name left
+// running, "" for none.
+func (c *peerSet) leftNote(ctx context.Context, name string) string {
+	if !c.leftRunning(ctx, name) {
+		return ""
+	}
+	return "A command it left running goes on until it is stopped or the session ends, and nobody is told of its end: read it in `tasks`."
+}
+
+// withLeft is err, the end of a message to the peer called name, with
+// what is said of the commands it left running.
+func (c *peerSet) withLeft(ctx context.Context, name string, err error) error {
+	if note := c.leftNote(ctx, name); err != nil && note != "" {
+		return fmt.Errorf("%w\n%s", err, note)
+	}
+	return err
+}
+
 // leftRunning says whether a command that the peer called name started is
-// still running, as the session's list shows it to the agent on ctx.
+// still running, of a tool the loop holds: one its tasks lists.
 func (c *peerSet) leftRunning(ctx context.Context, name string) bool {
-	every := func(string) bool { return true }
-	return slices.ContainsFunc(c.env.SharedTasks(ctx, every), func(t extension.SharedTask) bool {
+	holds := func(tool string) bool { _, ok := c.env.Tool(tool); return ok }
+	if nestedKey(c.key) {
+		n := c.noteOf()
+		held := slices.Concat(n.held, n.holder.Tools())
+		holds = func(tool string) bool { return slices.Contains(held, tool) }
+	}
+	return slices.ContainsFunc(c.env.SharedTasks(ctx, holds), func(t extension.SharedTask) bool {
 		if t.Agent != name {
 			return false
 		}

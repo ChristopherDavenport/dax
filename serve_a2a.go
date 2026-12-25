@@ -125,6 +125,8 @@ func newA2APeers(sess *agent.Session, o a2aOptions) (*a2aPeers, error) {
 		// task, as a message to a created peer's working conversation is,
 		// rather than refused as the conversation's task in flight.
 		fronta2a.WithDeliverWhileBusy(),
+		// As a created peer: a task stays open while its agent watches.
+		fronta2a.WithHoldForWatches(),
 	}
 	if o.escalate {
 		opts = append(opts, fronta2a.WithEscalation())
