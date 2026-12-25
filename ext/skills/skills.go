@@ -390,6 +390,6 @@ func callerReads(env extension.Env, taken func() (*agentskill.Catalog, error)) f
 		if _, ok := cat.Lookup(a.Name); ok {
 			return nil, nil
 		}
-		return &agentturn.ToolDecision{Action: agentturn.Block, Reason: fmt.Sprintf("%q is not an installed skill: an A2A caller reads only those, never the skills written for the person. %s", a.Name, policy.NoWorkAround), By: agentpolicy.ByPolicy}, nil
+		return &agentturn.ToolDecision{Action: agentturn.Block, Reason: fmt.Sprintf("%q is not an installed skill: a caller from outside reads only those, never the skills written for the person. %s", a.Name, policy.NoWorkAround), By: agentpolicy.ByPolicy}, nil
 	}
 }

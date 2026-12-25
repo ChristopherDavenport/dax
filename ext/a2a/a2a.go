@@ -28,6 +28,7 @@ package a2a
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -243,12 +244,14 @@ func (o Options) creates() bool {
 
 // frameReport words a held peer's further answer (a2atool.ReportEvent)
 // to a message peer_send sent, as the offer the loop builds from the
-// event item at every request: the header names the peer and its task,
-// and the text is the answer itself, not the JSON that carries it. The
-// report's artifacts follow the text as their compact JSON (a file part
-// is its URI and size, never its bytes); a report whose text the peer's
-// event was too large for says how much of it is shown ("text_cut").
-// Data that is not that object is left to the session's frame.
+// event item at every request: the header names the peer, beside which
+// the session names the task, and the text is the answer itself, not the
+// JSON that carries it. The report's files and data follow the text, a
+// line each (reportFiles). The header says when it is the last report,
+// and, for a report whose text the peer's event was too large for, how
+// much of it is shown ("text_cut"). The peer's name is a remote server's
+// text outside the untrusted markers, so it is cut and quoted. Data that
+// is not that object is left to the session's frame.
 func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEvent, bool) {
 	if tool != SendTool || ev.Name != a2atool.ReportEvent {
 		return extension.FramedEvent{}, false
@@ -267,64 +270,77 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 	if err := json.Unmarshal(ev.Data, &d); err != nil || d.Agent == "" || d.Task == "" {
 		return extension.FramedEvent{}, false
 	}
-	var artifacts []json.RawMessage
-	if json.Unmarshal(d.Artifacts, &artifacts) != nil || len(artifacts) == 0 {
-		artifacts = nil
-	}
-	if d.Text == "" && artifacts == nil {
+	lines := reportFiles(d.Artifacts)
+	if d.Text == "" && lines == nil {
 		return extension.FramedEvent{}, false
 	}
-	var cut string
-	if d.TextCut != nil {
-		cut = fmt.Sprintf("its text is cut to %d of %d bytes; ", d.TextCut.Shown, d.TextCut.Of)
+	if d.Text != "" {
+		lines = append([]string{d.Text}, lines...)
 	}
-	about := reportAbout(ev.ID, d.Agent, d.Task, d.Last, cut)
-	text := d.Text
-	if artifacts != nil {
-		var buf bytes.Buffer
-		if json.Compact(&buf, d.Artifacts) == nil {
-			if text != "" {
-				text += "\n"
-			}
-			text += "[artifacts: " + buf.String() + "]"
+	var about []string
+	if d.Last {
+		about = append(about, lastReport)
+	}
+	if d.TextCut != nil {
+		about = append(about, fmt.Sprintf("its text is cut to %d of %d bytes", d.TextCut.Shown, d.TextCut.Of))
+	}
+	from := "the peer " + foreign.Quote(foreign.Cut(d.Agent, reportNameBytes), reportFromBytes)
+	return extension.FramedEvent{From: from, About: strings.Join(about, "; "), Text: strings.Join(lines, "\n"), MaxBytes: reportFrameBytes}, true
+}
+
+// reportFiles are a report's files and data, a line each, by name and
+// without ids. A text part is in the report's text.
+func reportFiles(artifacts json.RawMessage) (lines []string) {
+	var list []struct {
+		Name    string
+		Omitted int `json:"parts_omitted"`
+		Parts   []struct {
+			Kind, Name, URI string
+			Media           string `json:"media_type"`
+			Bytes           int
+			Data            json.RawMessage
 		}
 	}
-	return extension.FramedEvent{About: about, Text: text, MaxBytes: reportFrameBytes}, true
+	_ = json.Unmarshal(artifacts, &list) // what is no list has no lines
+	add := func(kind, name string, what ...string) {
+		if name != "" {
+			kind += " " + strconv.Quote(name)
+		}
+		what = slices.DeleteFunc(what, func(w string) bool { return w == "" })
+		lines = append(lines, "["+strings.TrimSuffix(kind+": "+strings.Join(what, ", "), ": ")+"]")
+	}
+	for _, a := range list {
+		if a.Omitted > 0 {
+			add("files and data", a.Name, fmt.Sprintf("%d parts not shown", a.Omitted))
+		}
+		for _, p := range a.Parts {
+			var size string
+			if p.Bytes > 0 {
+				size = fmt.Sprintf("%d bytes", p.Bytes)
+			}
+			if p.Kind == "file" || p.Kind == "data" {
+				add(p.Kind, cmp.Or(p.Name, a.Name), printable(p.Media), printable(p.URI), string(p.Data), size)
+			}
+		}
+	}
+	return lines
+}
+
+// printable is s as it is, and quoted where quoting would escape any of
+// it: a control character, a line break, a quote.
+func printable(s string) string {
+	if q := strconv.Quote(s); q[1:len(q)-1] != s {
+		return q
+	}
+	return s
 }
 
 const (
-	// reportNameBytes is the most of the agent's name, and of its task's
-	// ID, that a report's header shows.
+	// reportNameBytes is the most of the peer's name that a report's
+	// header shows, and reportFromBytes the most that name takes quoted.
 	reportNameBytes = 64
-	// reportAboutBytes is the most of About an event's header shows (the
-	// session cuts it there).
-	reportAboutBytes = 256
+	reportFromBytes = 200
 )
-
-// reportAbout is what a report's header says of it, at most
-// reportAboutBytes, so the header's cut takes none of it. It is outside
-// the untrusted markers, so the agent's name and the task's ID, a remote
-// server's text, are quoted, and cut to the room the rest leaves. What
-// must stay comes first: that it is the last report, then cut, that its
-// text was. The task is left out where the event's ID names it, which the
-// header shows before About: tools/a2a gives a report <task>/report/<n>.
-func reportAbout(id, agent, task string, last bool, cut string) string {
-	about := cut + "a further answer of the agent "
-	if last {
-		about = lastReport + "; " + about
-	}
-	named := strings.HasPrefix(id, task+"/report/")
-	agent, task = foreign.Cut(agent, reportNameBytes), foreign.Cut(task, reportNameBytes)
-	room := reportAboutBytes - len(about)
-	if named {
-		return about + foreign.Quote(agent, room)
-	}
-	const on = ", on its task "
-	room -= len(on)
-	// The task has at least half the room, and what the name leaves of it.
-	quoted := foreign.Quote(task, max(room/2, room-len(strconv.Quote(agent))))
-	return about + foreign.Quote(agent, room-len(quoted)) + on + quoted
-}
 
 // reportFrameBytes is the most of a report a frame holds: a report is
 // whole in the record (up to the agent's event size), and the model is
@@ -462,7 +478,7 @@ func connect(ctx context.Context, r Remote, timeout time.Duration, rt http.Round
 	token := ""
 	if r.TokenEnv != "" {
 		if token = os.Getenv(r.TokenEnv); token == "" {
-			return link{}, fmt.Errorf("$%s, its token_env, is not set", r.TokenEnv)
+			return link{}, unoffered{"its token is not set", fmt.Errorf("$%s, its token_env, is not set", r.TokenEnv)}
 		}
 	}
 	base, _ := url.Parse(r.URL) // checked
@@ -476,15 +492,15 @@ func connect(ctx context.Context, r Remote, timeout time.Duration, rt http.Round
 	cardClient := &http.Client{Timeout: timeout, CheckRedirect: g.redirect, Transport: limitBody{rt: rt, n: maxCardBytes}}
 	card, err := agentcard.NewResolver(cardClient).Resolve(ctx, r.URL, ropts...)
 	if err != nil {
-		return link{}, fmt.Errorf("its agent card: %w", err)
+		return link{}, unoffered{unread, fmt.Errorf("its agent card: %w", err)}
 	}
 	endpoint, ok := jsonRPCEndpoint(card)
 	if !ok {
-		return link{}, errors.New("its agent card names no JSON-RPC endpoint")
+		return link{}, unoffered{"it takes no messages this program can send", errors.New("its agent card names no JSON-RPC endpoint")}
 	}
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" || origin(u) != g.origin || checkURL(endpointOf(u)) != nil {
-		return link{}, fmt.Errorf("its agent card names the endpoint %q, which is not at %s", endpoint, g.origin)
+		return link{}, unoffered{"its description names another address than its own", fmt.Errorf("its agent card names the endpoint %q, which is not at %s", endpoint, g.origin)}
 	}
 	// The client is built over the one endpoint checked, whatever else
 	// the card lists.
@@ -499,10 +515,24 @@ func connect(ctx context.Context, r Remote, timeout time.Duration, rt http.Round
 		a2aclient.WithJSONRPCTransport(&http.Client{CheckRedirect: g.redirect, Transport: rt}),
 		a2aclient.WithInterceptors(g, contextDefault{}, a2atool.ObserveEndpoint()))
 	if err != nil {
-		return link{}, fmt.Errorf("its agent card: %w", err)
+		return link{}, unoffered{unread, fmt.Errorf("its agent card: %w", err)}
 	}
 	return link{client: client, card: &one, description: selfDescription(card)}, nil
 }
+
+// unoffered is why connect offered no peer: plain words for a model, with
+// no URL, variable name or library error in them, around the cause, which
+// is what the person's note says.
+type unoffered struct {
+	plain string
+	error
+}
+
+// Unwrap returns the cause.
+func (u unoffered) Unwrap() error { return u.error }
+
+// unread is the plain words for a card that gave no client.
+const unread = "it could not be reached, or its description could not be read"
 
 // exchanged is a peer's tool as dax sends with it.
 type exchanged struct {
@@ -724,7 +754,7 @@ type guard struct {
 func (g guard) Before(ctx context.Context, req *a2aclient.Request) (context.Context, error) {
 	u, err := url.Parse(req.BaseURL)
 	if err != nil || origin(u) != g.origin {
-		return ctx, fmt.Errorf("the endpoint %q is not at %s", req.BaseURL, g.origin)
+		return ctx, errors.New("its address is not the one it was set up with, so nothing was sent")
 	}
 	if g.token != "" {
 		req.Meta.Append("Authorization", "Bearer "+g.token)
@@ -742,7 +772,7 @@ func (g guard) redirect(req *http.Request, via []*http.Request) error {
 		return errors.New("stopped after 10 redirects")
 	}
 	if origin(req.URL) != g.origin {
-		return fmt.Errorf("a redirect to %s, another origin than %s, is not followed", origin(req.URL), g.origin)
+		return errors.New("it redirects to another address, which is not followed")
 	}
 	return nil
 }

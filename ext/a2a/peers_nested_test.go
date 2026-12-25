@@ -104,7 +104,7 @@ func (s *nestScript) CreateStream(_ context.Context, req openresponses.Request, 
 	s.mu.Unlock()
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
 	// A late result wakes an agent, and so does a peer's report.
-	woken := strings.Contains(lastUser, "late result") || strings.Contains(lastUser, "agent.report")
+	woken := strings.Contains(lastUser, "late result") || strings.Contains(lastUser, `[Event from the peer "`)
 	if outputs < len(calls) && !woken {
 		c, err := em.FunctionCall("", calls[outputs][0])
 		if err != nil {
@@ -445,11 +445,11 @@ func TestANestedPeersReportReachesThePeerThatSentTheMessage(t *testing.T) {
 	pid := readPid(t, pidfile)
 	defer syscall.Kill(pid, syscall.SIGKILL)
 	openGate(ctx, t, sess, gate)
-	waitUntil(t, "A to read B's report", func() bool { return model.read("A", "agent.report", `the agent "bee"`, "B woken:") })
+	waitUntil(t, "A to read B's report", func() bool { return model.read("A", `[Event from the peer "bee", task "`, "B woken:") })
 	if !alive(pid) {
 		t.Errorf("B's server (pid %d) is not running: B ended before A read its report", pid)
 	}
-	waitUntil(t, "the main agent to read A's report", func() bool { return model.read("main", "agent.report", `the agent "ay"`, "A woken:") })
+	waitUntil(t, "the main agent to read A's report", func() bool { return model.read("main", `[Event from the peer "ay", task "`, "A woken:") })
 	if !alive(pid) {
 		t.Errorf("B's server (pid %d) is not running when the main agent reads A's report", pid)
 	}

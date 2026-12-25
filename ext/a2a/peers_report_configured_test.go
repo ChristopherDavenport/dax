@@ -98,7 +98,7 @@ func TestAConfiguredPeersReportNamesItAsConfigured(t *testing.T) {
 	r <- "CHECK-OK"
 	waitUntil(t, "the report to reach the main agent", func() bool { return len(model.reported()) > 0 })
 	got := model.reported()[0]
-	for _, want := range []string{`[Event from tool "peer_send"`, `a further answer of the agent "painter"]`, `/report/1", at `, "CHECK-OK"} {
+	for _, want := range []string{`[Event from the peer "painter", task "`, `", at `, "CHECK-OK"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the report lacks %q:\n%s", want, got)
 		}

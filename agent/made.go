@@ -23,7 +23,7 @@ import (
 var madeName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,19}$`)
 
 // madeNote refuses an A2A caller's call, behind the tool's name.
-const madeNote = "is a tool of a workspace made in the person's session: an A2A caller cannot use it. " + policy.NoWorkAround
+const madeNote = "is a tool of a workspace made in the person's own session: a caller from outside cannot use it. " + policy.NoWorkAround
 
 // madeWorkspaces are the session's, by name.
 type madeWorkspaces struct {

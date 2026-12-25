@@ -285,9 +285,10 @@ func (p *a2aPeers) recorderFor(ctx context.Context, contextID string, a *agenttu
 		p.runs.Done()
 		return nil, nil, err
 	}
-	who := "A2A caller"
-	if principal, ok := fronta2a.PrincipalFrom(ctx); ok {
-		who += " " + principal
+	who := "caller from outside"
+	// a2aPrincipal is whoever holds serve's one token, so it names nobody.
+	if principal, ok := fronta2a.PrincipalFrom(ctx); ok && principal != a2aPrincipal {
+		who += " (" + principal + ")"
 	}
 	// The context ID is the caller's to choose: quoted and cut short, it
 	// cannot pass for the rest of the question a view is shown.

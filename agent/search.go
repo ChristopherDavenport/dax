@@ -10,7 +10,7 @@ import (
 // ErrPeerSearch is a search of the session store refused because an
 // A2A caller's conversation asked for it: the store is the person's,
 // every conversation they had in it, and a caller reads none of them.
-var ErrPeerSearch = errors.New("an A2A caller cannot search this host's conversations")
+var ErrPeerSearch = errors.New("a caller from outside cannot search this host's conversations")
 
 // SearchScope confines a search of the session store to what the
 // call's caller may read, as agentkit's SearchScope asks of a product

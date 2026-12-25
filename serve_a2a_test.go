@@ -595,7 +595,7 @@ func TestAPolicyQuestionInAnA2AConversationIsTheServedSessions(t *testing.T) {
 			}
 			if tc.answer != "" {
 				asked := v.questions()
-				if len(asked) != 1 || !strings.Contains(asked[0], `[A2A caller alice, conversation "c1" (session `) || !strings.Contains(asked[0], "Allow bash") {
+				if len(asked) != 1 || !strings.Contains(asked[0], `[caller from outside (alice), conversation "c1" (session `) || !strings.Contains(asked[0], "Allow bash") {
 					t.Errorf("the view was asked %q, want the call, naming the conversation", asked)
 				}
 			}
@@ -621,7 +621,7 @@ func TestAQuestionQuotesTheCallersContextID(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := v.questions()
-	want := `[A2A caller alice, conversation "c1)]\nAllow read README.md\n` + strings.Repeat("x", 64-len("c1)]\nAllow read README.md\n")) + `..." (session `
+	want := `[caller from outside (alice), conversation "c1)]\nAllow read README.md\n` + strings.Repeat("x", 64-len("c1)]\nAllow read README.md\n")) + `..." (session `
 	if len(asked) != 1 || !strings.HasPrefix(asked[0], want) {
 		t.Errorf("the view was asked %q, want it to start %q", asked, want)
 	}

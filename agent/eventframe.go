@@ -54,17 +54,22 @@ const eventAboutBytes = 256
 // oneLine), here and in source by the caller, and reads as one value
 // whatever it holds. about is the words of the tool's extension, which
 // quotes what it takes from elsewhere; it is only cut to one line.
-// frame.text neutralises the markers in the whole line.
-func eventHeader(source string, ev agenttool.EventOccurrence, about string) string {
+// frame.text neutralises the markers in the whole line. plain leaves out
+// the type, the ID and the cause, for a source in an extension's own
+// words (extension.FramedEvent.From).
+func eventHeader(source string, ev agenttool.EventOccurrence, about string, plain bool) string {
 	var h strings.Builder
-	fmt.Fprintf(&h, "[Event from %s: type %q", source, oneLine(ev.Name))
-	if ev.ID != "" {
-		fmt.Fprintf(&h, ", id %q", oneLine(ev.ID))
+	h.WriteString("[Event from " + source)
+	if !plain {
+		fmt.Fprintf(&h, ": type %q", oneLine(ev.Name))
+		if ev.ID != "" {
+			fmt.Fprintf(&h, ", id %q", oneLine(ev.ID))
+		}
 	}
 	if !ev.Time.IsZero() {
 		fmt.Fprintf(&h, ", at %s", ev.Time.UTC().Format(time.RFC3339))
 	}
-	if ev.Cause != "" {
+	if ev.Cause != "" && !plain {
 		fmt.Fprintf(&h, ", caused by call %q", oneLine(ev.Cause))
 	}
 	if about != "" {
@@ -140,6 +145,7 @@ func (s *Session) frameEvent(de agentturn.DeliveredEvent) (openresponses.Item, e
 		return untrustedItem(de.Trigger, eventFrame.note(de.Note))
 	}
 	var source, about, payload string
+	var plain bool
 	switch {
 	case o == (agentturn.EventOrigin{}):
 		// There is no tool to name, and no server.
@@ -149,10 +155,18 @@ func (s *Session) frameEvent(de agentturn.DeliveredEvent) (openresponses.Item, e
 		ev.ID = "" // dax's own count of its notices, which says nothing
 	case o.SourceID == "":
 		source = fmt.Sprintf("tool %q, call %q", oneLine(o.Tool), oneLine(o.CallID))
+		f := s.framed(o, ev)
+		if f != nil && f.From != "" {
+			source, plain = clipLine(f.From, eventAboutBytes), true
+			if o.TaskID == "" {
+				// The call is then the reader's one handle on the work.
+				source += fmt.Sprintf(", call %q", oneLine(o.CallID))
+			}
+		}
 		if o.TaskID != "" {
 			source += fmt.Sprintf(", task %q", oneLine(o.TaskID))
 		}
-		if f := s.framed(o, ev); f != nil {
+		if f != nil {
 			max := f.MaxBytes
 			if max <= 0 {
 				max = deliveryBytes
@@ -171,7 +185,7 @@ func (s *Session) frameEvent(de agentturn.DeliveredEvent) (openresponses.Item, e
 			}
 		}
 	}
-	return untrustedItem(de.Trigger, eventFrame.text(de.Note, eventHeader(source, ev, about), payload))
+	return untrustedItem(de.Trigger, eventFrame.text(de.Note, eventHeader(source, ev, about, plain), payload))
 }
 
 // orNull is data, or JSON's null for none.

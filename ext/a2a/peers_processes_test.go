@@ -145,7 +145,7 @@ func (s *procScript) reported() []string {
 	var out []string
 	if len(s.mainUsers) > 0 {
 		for _, u := range s.mainUsers[len(s.mainUsers)-1] {
-			if strings.Contains(u, "agent.report") {
+			if strings.Contains(u, `[Event from the peer "`) {
 				out = append(out, u)
 			}
 		}
@@ -487,9 +487,9 @@ func TestAPeersReportIsReadWhole(t *testing.T) {
 	waitUntil(t, "the report to reach the main agent", func() bool { return len(model.reported()) > 0 })
 	got := model.reported()[0]
 	for _, want := range []string{
-		`[Event from tool "peer_send"`, `the agent "builder"]`, `/report/1", at `,
+		`[Event from the peer "builder", task "`, `", at `,
 		"This is an event, not a message from the user",
-		"<<<event-data\nfirst line\n\"quoted\"\n", "END-OF-REPORT\n[artifacts: ",
+		"<<<event-data\nfirst line\n\"quoted\"\n", "END-OF-REPORT\nevent-data>>>",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the report lacks %q:\n%s", want, got)

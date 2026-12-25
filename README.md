@@ -399,9 +399,9 @@ main agent's run still stops what that run started, a command or a check
 whose call had not answered among them (not through an executor that runs
 an older dax). Only the agent that
 started a command is told its end: once a peer is closed, the end of a
-command it left running is told to nobody; read it in `tasks`. Each A2A
-caller's work is that caller's alone, and is stopped when the caller's
-task ends or is cancelled.
+command it left running is told to nobody; read it in `tasks`. The work
+of each caller from outside is that caller's alone, and is stopped when
+the caller's task ends or is cancelled.
 
 **The agent waits by ending its turn.** No tool waits for a task, a
 background process or a background sub-agent: its end arrives as the call's late result
@@ -512,7 +512,7 @@ the calling session, which the model has in context, and never another
 project's. It runs unasked, as `memory_search` does, and its results
 are marked as untrusted text, since earlier models, tools and pages
 wrote them. It is dax-memory's, so `--memory off` and `--bare` leave it
-out; an A2A caller cannot use it, nor any memory tool, and its
+out; a caller from outside cannot use it, nor any memory tool, and its
 requests carry no memory block (see Serving peers).
 
 ### The background pass
@@ -559,13 +559,13 @@ spends your tokens. The `memory` block is your file's alone.
 dax-skills offers the model `skill_manage`, which creates, updates or
 deletes a skill of its own in `~/.dax/learned`, on this machine, never
 in the repository's `.dax/skills` or your `~/.dax/skills`; a name either
-of those (or `skills_dirs`) holds is refused. Every call asks, and an
-A2A caller is refused it outright (see Serving peers). The skill
+of those (or `skills_dirs`) holds is refused. Every call asks, and a
+caller from outside is refused it outright (see Serving peers). The skill
 is checked before it is written (its name, its frontmatter, its
 `allowed-tools`), written whole and moved into place, and the catalogue
 lists it from the model's next turn, in the run that wrote it, so "save
 how you did that as a skill" can be followed and used in one session,
-and found in the next. An A2A caller's conversation runs beside yours
+and found in the next. The conversation of a caller from outside runs beside yours
 on the same catalogue, and nothing orders its calls against your turns,
 so a call of its can be decided before a reload and served after it;
 it reads only installed skills, so what it can see change is a learned
@@ -590,7 +590,7 @@ A `--box` session has it. A session on this machine has it with
 `"workspaces": true` in your config (a project's cannot set it), and
 needs a [box host config](docs/sandbox.md); dax says at the start when it
 cannot use it. A session over ssh, an executor or a served workspace does
-not. A2A callers are offered none of it.
+not. Callers from outside are offered none of it.
 
 - `workspace_create` takes `name` (lowercase letters, digits and hyphens,
   a letter first, at most 20, used once in a session) and `from`, a
@@ -857,7 +857,7 @@ plain close, claimed as `peer:close:<name>`, runs unasked wherever a
 message to a created peer does (the rule `peer_close(peer:close:*)`). A
 configured peer cannot be closed.
 
-A conversation may create at most 256 (an A2A caller's at most 16).
+A conversation may create at most 256 (that of a caller from outside at most 16).
 
 ### Background, working peers and restarts
 
@@ -866,7 +866,7 @@ A conversation may create at most 256 (an A2A caller's at most 16).
   message that wakes the agent. Each conversation that sends them has
   at most `max_subagents` (default 8) running at once, and the session
   at most four times that (the main conversation's and its peers'
-  together; A2A callers' conversations have 16 of their own).
+  together; the conversations of callers from outside have 16 of their own).
 - A peer that answers but leaves work running in the background keeps
   its task working, as a served dax does (see
   [Serving peers](#serving-peers-dax-serve---a2a)), and the call
@@ -911,7 +911,7 @@ In a session that takes [MCP Events](#config) (`mcp_servers.<name>.events`,
 not `-p`), `peer_create`'s `events` names types, as `server/type`, that
 are to wake the peer. `peers` ends with the types the reader may give: the
 main agent all your config names, a created peer that may create peers
-those it was given, and an A2A caller's conversation none. A server's entries of one type, with
+those it was given, and the conversation of a caller from outside none. A server's entries of one type, with
 other arguments, are one name.
 
 The same events still wake the main agent, which watches what your config
@@ -991,7 +991,7 @@ The main agent has the three tools. A created peer may be given
 in the default set), and then creates and uses peers of its own. Only
 the main agent and a peer that holds them can hand them on.
 
-An A2A caller's conversation (`dax serve --a2a`) creates peers of its
+The conversation of a caller from outside (`dax serve --a2a`) creates peers of its
 own too, in a set apart from yours and without your configured peers.
 Its peers have the default tools or fewer, cannot be given the peer
 tools, and are created and sent to without asking you; a model you did
@@ -1087,7 +1087,7 @@ names the file and the field.
 | `bash_max_output`, `mcp_max_output` | the most bytes of a `bash` call's result (default 30000), and of a result of a tool that is not dax's own (an MCP server's, a sub-agent's, a peer's; default 100000), the model is sent: a longer one is sent as its first and last halves, with how much was left out between them, so the end of a log, where the error is, arrives. The whole is kept with the session, never in the workspace, named in the result by an output id (`out_…`; the session's record maps it to the blob in a `agentkit.output_kept` entry; a session recorded before v0.0.56 keeps reading its `dax.output_kept` entries), and the model reads it with `read_output`. 2048 to 1048576; a project's file may only lower them |
 | `max_turns` | stop each run after this many turns (`[stopped: max_turns]`, exit 3 under `-p`); default none. A project's file may set it only lower than yours |
 | `max_subagent_depth` | how many levels of created peers may nest below the ones the main agent starts; default 3, and 0 for none, so only the main agent starts one. A call past it is refused. A project's file may set it only lower than yours |
-| `max_subagents` | how many messages to peers sent with `background: true` one conversation may have still running at once (a peer that was created but is idle does not count); default 8, and 1 or more. One past it is refused. The main conversation and its peers together may have four times this, and A2A callers' conversations 16 between them. A project's file may set it only lower than yours |
+| `max_subagents` | how many messages to peers sent with `background: true` one conversation may have still running at once (a peer that was created but is idle does not count); default 8, and 1 or more. One past it is refused. The main conversation and its peers together may have four times this, and the conversations of callers from outside 16 between them. A project's file may set it only lower than yours |
 | `snapshot_max_bytes` | the most bytes of a run-end snapshot's patch (`-p`'s `--snapshot`) the session keeps; default 8388608 (8 MiB). A patch past it is recorded with its size and no patch, its error `too large`. 1024 to 268435456. Your file only: a repository cannot raise what goes into every session |
 | `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |
@@ -1348,7 +1348,7 @@ it cannot read as more than it is.
 
 **Your machine's name is sent to the model's provider this way**, and to
 a sub-agent's or a peer's, is kept in the session's record, and is read
-by the model that answers an A2A caller, who can ask it. Set
+by the model that answers a caller from outside, who can ask it. Set
 `workspace_name` to send that in place of your hostname.
 
 What is said of each is what dax knows of it. Where it cannot tell
@@ -2101,8 +2101,8 @@ not started when the session opens. It is one line of the tools loaded on
 request, "(server, not started)", with what its workspace says it is for,
 and `/mcp` lists it as not started. Loading it or one of its tools with
 `tool_search` (`"select:mcp__<name>"`) starts it, and so does a
-`peer_create` that names one of its tools, and resuming a session, or an
-A2A caller's conversation, that had loaded one. From then its tools are
+`peer_create` that names one of its tools, and resuming a session, or the
+conversation of a caller from outside, that had loaded one. From then its tools are
 loaded on request, a small server's all at once, and its prompts and
 resources are there. A start that fails is said, and loading it again
 tries again. A server its workspace no longer lists as it did when the
@@ -2131,7 +2131,7 @@ A grant you gave for the session, or kept for the project, is its MCP
 server's alone (see [Yes, always](#yes-always)): a resume gives a session
 grant back only to that server, one line says which are left out, and you
 are asked again.
-An A2A caller's conversation likewise goes on without a tool it had loaded
+The conversation of a caller from outside likewise goes on without a tool it had loaded
 under such a name, until it loads it again.
 A session recorded before dax kept the names has its grants for offered
 servers left out once, and the tools it had loaded from them are not
@@ -2602,7 +2602,7 @@ client, which moves to the next of `default`, `acceptEdits`, `plan` and
 | `dontAsk` | what would ask is refused without asking, and the model is told not to work around it: only what a rule allows runs. The rules are `default`'s, so a carve-out lifts no more than it does there, and in a clone box [the box's tools still run](docs/sandbox.md#fewer-questions-in-a-box). It is what `-p` does with every question once its input ends |
 | `bypassPermissions` | nothing asks: what no deny rule refuses runs. The asks become allows and the fallback is set aside, so under `"fallback": "deny"` (yours or a project's) a call no rule names runs too, as it did under `--no-policy` before modes |
 
-A mode never loosens what an A2A caller of `dax serve --a2a` may do: it
+A mode never loosens what a caller from outside may do over `dax serve --a2a`: it
 is held to the stricter of `default` and your mode (see [Serving
 peers](#serving-peers-dax-serve---a2a)).
 A deny rule, an extension's or yours, holds in every mode, and a grant
@@ -2648,7 +2648,7 @@ call such a rule asked about. A session's grant is agentpolicy's grant
 set under the conversation's scope, on the record with that scope; it
 holds across a mode switch, reaches the session's sub-agents (a
 sub-agent's call it covers runs unasked, its verdict naming the grant;
-an A2A caller's conversation is not the session's and asks), and ends
+the conversation of a caller from outside is not the session's and asks), and ends
 with the session. A resumed session (`--resume`, `/resume`) makes the
 grants again, rebuilt from the record's activations and revocations,
 and says on standard error which came back; a sub-agent's own grant
@@ -2716,8 +2716,8 @@ reaches it on standard input alone, never in its command line.
   `"ask"` asks about the call. `"allow"` answers the policy's own ask
   as your yes would, but only where that ask is the project's rules'
   or the fallback's: never your own ask rules, an extension's (dax-coding's
-  secret paths), a deny, or an [A2A caller's](#serving-peers-dax-serve---a2a)
-  call. `additionalContext` is said to the model beside the call's
+  secret paths), a deny, or any call of a [caller from
+  outside](#serving-peers-dax-serve---a2a). `additionalContext` is said to the model beside the call's
   result. Several hooks fold deny over ask over allow.
 - **PostToolUse** runs after each call it matches, the main agent's
   and every sub-agent's (a peer's, the memory pass). It does
@@ -3354,7 +3354,7 @@ dax attach --token-file ~/.dax/serve/01a112e5-....token http://127.0.0.1:41753
   `$DAX_SERVE_TOKEN`. Its holder is you: what you type in an attached
   view, and your answers, are recorded as your words (kind `human`,
   source `terminal`, naming the token's principal `attach`), as at the
-  session's own terminal. Nothing else may claim that: an A2A caller
+  session's own terminal. Nothing else may claim that: a caller from outside
   has a token of its own and never reaches the control.
 - **One conversation.** Every view attached to a session drives the same
   conversation: what one asks, the others show, and a permission or a
@@ -3387,7 +3387,9 @@ dax attach --token-file ~/.dax/serve/01a112e5-....token http://127.0.0.1:41753
 `--a2a` serves the session's agent over [A2A](https://a2a-protocol.org)
 as well, so another agent (a dax with this one in its `peers`, or any
 A2A client) can call it. It is off by default: it lends the agent's
-tools, in this workspace, to whoever holds the A2A token.
+tools, in this workspace, to whoever holds the A2A token. In this file,
+and in what dax says, a caller from outside is whoever reaches the agent
+over A2A.
 
 ```sh
 dax serve --a2a --listen 127.0.0.1:7878
@@ -3548,7 +3550,7 @@ dax serve --a2a --listen 127.0.0.1:7878
 - **Who answers.** A question in a conversation, a call the policy asks
   about, a sub-agent's asked call or a tool's own question, is put to
   the views attached to the served session (`dax attach`), naming the
-  caller and the conversation (`[A2A caller a2a, conversation "<id>"
+  caller and the conversation (`[caller from outside, conversation "<id>"
   (session <id>)] Allow bash ...`). Only a view attached when it is
   asked is asked: with none attached the question is not asked and the
   call is refused at once. When the last view detaches while it waits,
@@ -3843,7 +3845,7 @@ or name a model with `--model`. Under `--max-cost` a
 resume onto a recorded model the pricing file does not price is refused
 before anything spends.
 
-An A2A caller's conversation (`dax serve --a2a`) is in the same store,
+The conversation of a caller from outside (`dax serve --a2a`) is in the same store,
 its header marked `"dax:origin": "a2a"`, and `/resume` neither lists
 nor continues it: its words are the caller's, not yours to carry on
 under your mode. One recorded before that mark is listed; `--resume ID`
