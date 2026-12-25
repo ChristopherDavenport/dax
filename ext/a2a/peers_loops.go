@@ -53,6 +53,8 @@ type loopNote struct {
 	sid    string
 	// events are the event types the peer was given (peers_watch.go).
 	events []string
+	// handed are the peers the peer was given (peers_handed.go).
+	handed []Definition
 }
 
 // errNoNote is what a peer tool gets in a created peer's conversation the
@@ -328,6 +330,15 @@ func (h *hub) setLocked(key string, note loopNote) *peerSet {
 			c.absent(r.r, r.err)
 		} else {
 			c.configure(r.r, r.l)
+		}
+	}
+	// The peers the loop was given, their names taken; one the config names
+	// by now is the configured one's.
+	c.handed = map[string]Definition{}
+	for _, d := range note.handed {
+		if !c.reserved[d.Name] {
+			d.given = true
+			c.handed[d.Name], c.reserved[d.Name] = d, true
 		}
 	}
 	h.sets[key] = c

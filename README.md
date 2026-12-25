@@ -822,6 +822,8 @@ until it is sent a message, and lasts for the session.
 - `events`: event types that are to wake the peer, each `server/type`
   ([Peers that watch](#peers-that-watch)). Offered only in a session that
   takes [MCP Events](#config).
+- `peers`: names of peers the creator made, that the new one may talk
+  to ([Handing a peer on](#handing-a-peer-on)).
 
 A created peer runs in this process, on the same A2A code a configured
 one is reached through: dax serves it as `dax serve --a2a` serves an
@@ -858,6 +860,25 @@ message to a created peer does (the rule `peer_close(peer:close:*)`). A
 configured peer cannot be closed.
 
 A conversation may create at most 256 (that of a caller from outside at most 16).
+
+### Handing a peer on
+
+`peers: ["reviewer"]` on `peer_create` lets the new peer talk to a
+reviewer itself. It is given `peer_send` and `peers` for that, not
+`peer_create` or `peer_close`, and with them it also reaches your
+configured peers. Its instructions say which peers it was given. It
+reaches a peer like `reviewer` **of its own**, built when it first sends
+to it, with the original's instructions, model, tools and workspace (not
+its `events`). The conversations are the holder's: yours with `reviewer`
+stay yours, closing yours does not end its own, and its own ends with the
+holder. It may not create or close a peer of that name, and what was
+handed on is kept in your record, so it cannot widen it: a resumed
+session drops a tool you no longer hold, and does not run one whose
+workspace you had made. Only peers you created can be
+handed on, by a creator that holds `peer_send` itself: not a configured
+one (a peer with `peer_send` reaches those), not one that was itself
+given peers, not one with a copy of the box, and not past
+`max_subagent_depth`.
 
 ### Background, working peers and restarts
 
