@@ -442,6 +442,62 @@ func TestEachPeerIsOfferedOrSaysWhyNot(t *testing.T) {
 	}
 }
 
+// A model is told why a configured peer is not offered in plain words,
+// with no URL, variable name or library error; the person's note keeps
+// the cause.
+func TestWhyAPeerIsNotOfferedInAModelsWords(t *testing.T) {
+	up := serve(t, echoing{})
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	elsewhere := serveWith(t, echoing{}, serveOpts{endpoint: func(string) string { return "http://peer.invalid/rpc" }})
+	mute := serveWith(t, echoing{}, serveOpts{endpoint: func(string) string { return "" }})
+	t.Setenv("UNSET_TOKEN", "")
+	for _, c := range []struct {
+		name, plain, note string
+		remote            daxa2a.Remote
+	}{
+		{"no token", "its token is not set", "$UNSET_TOKEN", daxa2a.Remote{Name: "painter", URL: up.URL, TokenEnv: "UNSET_TOKEN"}},
+		{"no card", "it could not be reached, or its description could not be read", "its agent card: ", daxa2a.Remote{Name: "painter", URL: down.URL}},
+		{"no endpoint", "it takes no messages this program can send", "no JSON-RPC endpoint", daxa2a.Remote{Name: "painter", URL: mute.URL}},
+		{"another address", "its description names another address than its own", "peer.invalid", daxa2a.Remote{Name: "painter", URL: elsewhere.URL}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			model := &scripted{calls: [][2]string{{daxa2a.ListTool, `{}`}, {daxa2a.SendTool, sendTo("painter", "hi")}}}
+			var log logged
+			s, err := agent.New(t.Context(), agent.Options{
+				Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(),
+				Store: agentsession.NewMemoryStore(), Log: log.log,
+				Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{c.remote}})},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			end, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			read := outputs(end)
+			if len(read) != 2 {
+				t.Fatalf("outputs %q", read)
+			}
+			for _, out := range read {
+				if !strings.Contains(out, "when the session started: "+c.plain) {
+					t.Errorf("the model reads %q, want %q", out, c.plain)
+				}
+				for _, not := range []string{"://", "UNSET_TOKEN", "peer.invalid", "agent card", "JSON-RPC"} {
+					if strings.Contains(out, not) {
+						t.Errorf("the model reads %q, which holds %q", out, not)
+					}
+				}
+			}
+			if !strings.Contains(log.String(), "peer painter not offered: ") || !strings.Contains(log.String(), c.note) {
+				t.Errorf("the note %q lacks the cause %q", log.String(), c.note)
+			}
+		})
+	}
+}
+
 // A card that cannot be fetched in time does not hold the session up.
 func TestASlowCardIsNotWaitedOn(t *testing.T) {
 	block := make(chan struct{})
@@ -607,7 +663,7 @@ func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
 		before := other.requests()
 		card := serveWith(t, echoing{}, serveOpts{route: away(a2asrv.WellKnownAgentCardPath)})
 		s, log := open(t, []daxa2a.Remote{{Name: "painter", URL: card.URL, TokenEnv: "PEER_TOKEN"}}, nil, "")
-		if slices.Contains(offered(t, s), "painter") || !strings.Contains(log.String(), "another origin") {
+		if slices.Contains(offered(t, s), "painter") || !strings.Contains(log.String(), "it redirects to another address") {
 			t.Errorf("tools %v, notes %q", offered(t, s), log.String())
 		}
 		if other.requests() != before {
@@ -622,8 +678,9 @@ func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
 		if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 			t.Fatal(err)
 		}
-		if got := output(t, s); !strings.Contains(got, "another origin") {
-			t.Errorf("output %q, want the redirect refused", got)
+		const want = "it redirects to another address, which is not followed"
+		if got := output(t, s); !strings.Contains(got, want) {
+			t.Errorf("output %q, want %q", got, want)
 		}
 		if other.requests() != before {
 			t.Error("the call followed the redirect")

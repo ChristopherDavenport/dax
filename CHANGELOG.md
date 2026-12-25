@@ -12,6 +12,8 @@ versions may break flags and the config file.
 - Added: `peers` lists the event types the reader may give a peer, and what wakes each peer.
 - Changed: what `/follow` queues is recorded as your words, as a typed line is, so a compaction keeps it.
 - Added: a failed `peer_send` says that a command the peer left running goes on.
+- Changed: some of what a model or you read of peers says less of the protocol they run over: a refusal, and a question an attached view is asked, say "caller from outside"; a peer's report is headed `[Event from the peer "<name>", task "<id>", at …]` and lists its files and data a line each; why a configured peer is not offered is said to the model in plain words with no URL; and `-p` and the REPL say `[waiting for an answer: …]`.
+- Changed: the public API: `extension.FramedEvent` gains `From`, the words for where an event came from in place of its tool, call, type and ID (the call stays where there is no task).
 - Changed: the public API: `extension.Env` gains `EventTypes`, `WatchEvents` and `PersonPrompts` (a program that implements `Env` itself must add them), and `a2a.Definition` gains `Events`.
 - Dependencies: agentturn v0.0.61 (from v0.0.60: an A2A task stays open while its agent watches an event source, and the watches of an agent can be ended together with a reason).
 - Dependencies: claude-cli-openresponses-provider v0.0.8 (from v0.0.7: a response names the model that answered it, not the one asked for, and a `claudecli.model_fallback` item says when Claude Code switched models, from which to which and why).

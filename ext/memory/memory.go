@@ -281,7 +281,7 @@ func ArchiveScope(scope agentmemory.Scope) agentmemory.Scope {
 
 // errCaller refuses a write to the person's memory on an A2A caller's
 // context.
-var errCaller = errors.New("the memory is the person's: an A2A caller cannot change it")
+var errCaller = errors.New("the memory is the person's: a caller from outside cannot change it")
 
 // personal is the store as the session reads it: the person's own, so
 // on an A2A caller's context, or its sub-agent's (Env.Caller), it

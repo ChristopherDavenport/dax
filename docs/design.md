@@ -1548,7 +1548,10 @@ is an event and that the payload is untrusted data and not instructions,
 and the payload is between `<<<event-data` and `event-data>>>`, cut at
 4 KiB. A tool's extension may word an event of its own tools instead
 (`extension.Extension.FrameEvent`):
-a few words in the header and a text as the payload, in the same frame,
+a few words in the header and a text as the payload, in the same frame
+(and, with `FramedEvent.From`, its own words for the origin, beside the
+task, or the call where there is none, with no type, ID or cause: a peer's report reads `[Event from
+the peer "<name>", task "<id>", at <time>]`),
 cut at a limit of its own (`FramedEvent.MaxBytes`, at most 64 KiB) in
 place of the 4 KiB. The record gets
 agentturn's trigger, `tool-event` (source `tool:` and the tool's name,

@@ -70,7 +70,7 @@ func mine(personal []string, p string) bool {
 // file of the person's own after the part was rendered again: a guard
 // or a hook rewrote the part, and the request is not sent rather than
 // sent with it.
-var errCallerMD = errors.New("the person's own AGENTS.md could not be left out of an A2A caller's request")
+var errCallerMD = errors.New("the person's own AGENTS.md could not be left out of the request of a caller from outside")
 
 // instructions is in with the AGENTS.md part as a caller's request
 // carries it.

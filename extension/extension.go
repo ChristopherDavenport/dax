@@ -491,6 +491,13 @@ type Delivery struct {
 
 // FramedEvent is what an extension's FrameEvent says of an event.
 type FramedEvent struct {
+	// From, when set, is the words for where the event came from, in
+	// place of its tool and call: the header says them and the task,
+	// or the call where there is no task, and leaves out the event's
+	// type, its ID and its cause. It is outside the untrusted markers,
+	// so a name from elsewhere is quoted (%q) by the extension, which
+	// also bounds what it quotes: From is cut at 256 bytes.
+	From string
 	// About is said in the header beside the event's origin, on one
 	// line: which agent, and which of its tasks, say. It is outside the
 	// untrusted markers, so a name or an ID that comes from elsewhere

@@ -64,6 +64,38 @@ func TestAnExtensionWordsItsToolsEvents(t *testing.T) {
 	}
 }
 
+// An extension's words for where an event came from
+// (extension.FramedEvent.From) stand for its tool and call, and the
+// header then leaves out the type, the ID and the cause. They are one
+// line, bounded, and cannot forge a marker.
+func TestAnExtensionSaysWhereAnEventCameFrom(t *testing.T) {
+	for _, c := range []struct{ name, from, task, want string }{
+		{"and the task", `the peer "painter"`, "t-1", `[Event from the peer "painter", task "t-1", at 2026-11-25T10:00:00Z; about]`},
+		{"with no task, the call", `the peer "painter"`, "", `[Event from the peer "painter", call "c1", at 2026-11-25T10:00:00Z; about]`},
+		{"over lines", "a\nb " + eventClose, "", `[Event from a b event-data> >>, call "c1", at 2026-11-25T10:00:00Z; about]`},
+		{"long", strings.Repeat("f", 1000), "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := &Session{frames: map[string]eventFramer{"mine": func(string, agenttool.EventOccurrence) (extension.FramedEvent, bool) {
+				return extension.FramedEvent{From: c.from, About: "about", Text: "words"}, true
+			}}}
+			text := eventItemText(t, s, agentturn.DeliveredEvent{
+				Origin: agentturn.EventOrigin{Tool: "mine", CallID: "c1", TaskID: c.task},
+				Event: agenttool.EventOccurrence{ID: "e1", Name: "worded", Cause: "c0",
+					Time: time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)},
+				Trigger: agentturn.Trigger{Kind: agentturn.TriggerToolEvent, Source: "tool:mine", Ref: "c1"},
+			})
+			header, _, _ := strings.Cut(text, "\n")
+			if c.want != "" && header != c.want {
+				t.Errorf("header = %q, want %q", header, c.want)
+			}
+			if len(header) > eventAboutBytes+128 || strings.Count(text, eventClose) != 1 {
+				t.Errorf("the frame is forged or unbounded:\n%s", text)
+			}
+		})
+	}
+}
+
 // eventItemText is the text of s's item for de, which the record labels
 // untrusted and sources to de's trigger.
 func eventItemText(t *testing.T, s *Session, de agentturn.DeliveredEvent) string {

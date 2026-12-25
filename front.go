@@ -1045,7 +1045,7 @@ func ended(w io.Writer, t agentturn.Control, end *agentturn.RunEnd) {
 		showPending(w, t, "aborted")
 	case agentturn.ReasonInputRequired:
 		for _, p := range end.Pending {
-			fmt.Fprintf(w, "[input required: %s %s]\n", view.Clean(p.Call.Name), view.Clean(p.Call.Arguments))
+			fmt.Fprintf(w, "[waiting for an answer: %s %s]\n", view.Clean(p.Call.Name), view.Clean(p.Call.Arguments))
 		}
 	case agentturn.ReasonStopped:
 		fmt.Fprintf(w, "[stopped: %s]\n", end.Cause)

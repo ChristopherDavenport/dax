@@ -444,7 +444,7 @@ func (s *Session) peerFloor(ctx context.Context, info agentturn.ToolCallInfo) (*
 // PersonOnlyNote is the reason an A2A caller's call of a tool an
 // extension keeps to the person (extension.Extension.PersonOnly) is
 // refused with, behind the tool's name.
-const PersonOnlyNote = "is the person's own (their memory, the skills written for them): an A2A caller cannot use it. " + policy.NoWorkAround
+const PersonOnlyNote = "is the person's own (their memory, the skills written for them): a caller from outside cannot use it. " + policy.NoWorkAround
 
 // personOnlyRefusal is the hook, folded into the session's engine
 // beside peerFloor, that refuses an A2A caller's call, or its

@@ -81,8 +81,13 @@ func (c *peerSet) configure(r Remote, l link) {
 }
 
 // absent notes a configured peer that could not be connected when the
-// session started: its name is taken, and a message to it says why.
+// session started: its name is taken, and a message to it says why, in
+// the words a model reads (unoffered) where connect gave them.
 func (c *peerSet) absent(r Remote, why error) {
+	var u unoffered
+	if errors.As(why, &u) {
+		why = errors.New(u.plain)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reserved[r.Name] = true

@@ -546,7 +546,7 @@ func TestAnA2ACallerHasNoMadeWorkspacesTool(t *testing.T) {
 	// Whatever a caller's agent holds, the call itself is refused.
 	call := agentturn.ToolCallInfo{Call: &openresponses.FunctionCall{Name: "mcp__early__bash", Arguments: `{}`}}
 	d, err := s.personOnlyRefusal(ctx, call)
-	if err != nil || d == nil || d.Action != agentturn.Block || !strings.HasPrefix(d.Reason, "mcp__early__bash is a tool of a workspace made in the person's session") {
+	if err != nil || d == nil || d.Action != agentturn.Block || !strings.HasPrefix(d.Reason, "mcp__early__bash is a tool of a workspace made in the person's own session: a caller from outside cannot use it. ") {
 		t.Errorf("a caller's call: %+v, %v", d, err)
 	}
 	if d, err := s.personOnlyRefusal(t.Context(), call); d != nil || err != nil {
