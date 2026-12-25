@@ -201,9 +201,8 @@ type returnedCheck struct {
 	} `json:"unnamed"`
 	Note string `json:"unnamed_note"`
 	// Manifests are the manifests (go.mod, go.sum) the last run found changed since the
-	// start, and Reason says why a check is missing.
+	// start.
 	Manifests []string `json:"manifests_changed"`
-	Reason    string   `json:"reason"`
 }
 
 // checkLines are the lines a return says of its checks, one for each, and one
@@ -215,8 +214,6 @@ func checkLines(cs []returnedCheck) []string {
 	for _, c := range cs {
 		var line string
 		switch c.State {
-		case "missing":
-			line = fmt.Sprintf("check %s: missing: it existed when the place was made, but its project marker is gone, so nothing checks that work", shortLine(c.Check))
 		case "none":
 			line = fmt.Sprintf("check %s: not run, so the returned work is not verified by it", shortLine(c.Check))
 		default:

@@ -232,12 +232,9 @@ func TestCheckLines(t *testing.T) {
 	}
 	more := strings.Join(checkLines([]returnedCheck{
 		{Check: "go-test", State: "passed", LastRun: 2, TreeIsRun: "true", Manifests: []string{"go.mod", "go.sum"}},
-		{Check: "go-vet", State: "missing", TreeIsRun: "unknown"},
 	}), "\n")
-	for _, want := range []string{"check go-test: passed (run 2) on the tree returned; go.mod, go.sum changed since the session started, so a pass may rest on that", "check go-vet: missing: it existed when the place was made, but its project marker is gone"} {
-		if !strings.Contains(more, want) {
-			t.Errorf("lines %q lack %q", more, want)
-		}
+	if want := "check go-test: passed (run 2) on the tree returned; go.mod, go.sum changed since the session started, so a pass may rest on that"; more != want {
+		t.Errorf("lines = %q, want %q", more, want)
 	}
 	if checkLines(nil) != nil {
 		t.Error("no checks, no lines")

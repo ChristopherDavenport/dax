@@ -77,8 +77,8 @@ func TestAPeersCallShowsItsRequestAndAnswer(t *testing.T) {
 		t.Errorf("expanded question %q, want %q", got, want)
 	}
 
-	failed := view.Call{Name: "painter", Args: `{"input":"x"}`, State: view.CallEnded, Output: "Error: a2a: connection refused"}
-	if got, want := drawn(r.Body(failed, false)), []string{"a2a: connection refused"}; !slices.Equal(got, want) {
+	failed := view.Call{Name: "painter", Args: `{"input":"x"}`, State: view.CallEnded, Output: `Error: agent "Painter" could not be reached: connection refused`}
+	if got, want := drawn(r.Body(failed, false)), []string{`agent "Painter" could not be reached: connection refused`}; !slices.Equal(got, want) {
 		t.Errorf("failure %q, want %q", got, want)
 	}
 	if got := head(r, view.Call{Name: "painter", Args: `{"query":"x"}`}); got != "(declined)" {

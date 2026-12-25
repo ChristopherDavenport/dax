@@ -1218,8 +1218,9 @@ naming it as `path`.
 
 With `language_servers` (or `--language-servers go`, `--language-servers all`)
 the model gets `definition`, `references`, `hover`, `symbols`, `rename` and
-`diagnostics` over a language server of the project (gopls for Go, and the
-others agentecosystem ships), and `language_server`, which lists, starts, stops
+`diagnostics` over a language server of the project (gopls for Go,
+rust-analyzer for Rust, `typescript-language-server` for TypeScript and
+JavaScript, and pyright for Python, not yet tested for real), and `language_server`, which lists, starts, stops
 and rescans the servers. They are tools and nothing more: no diagnostics are
 pushed to the model and nothing is attached to a write's result. `rename`
 returns the edits and applies none; the model applies them with `edit`.
@@ -1658,8 +1659,10 @@ captured. Logs and errors go to standard error.
 the project's ecosystem from its marker files (a `go.mod`, a `Cargo.toml`, a
 `package.json`, a `pyproject.toml`) and offers `go-test` and `go-vet` for a Go
 module (`go-test-<dir>` for a module in a directory, one pair for each module),
-with entries for Rust, Node and Python that are not yet tested against a real
-project. The model runs one by name with `check`, `check_status` lists them, and
+`rust-test` for a Rust project, and `typescript-test` for a Node one with a
+lockfile of npm's or pnpm's (vitest, jest or `node --test`, or its `test` script
+as it is, whose pass is then not definitive). The entry for Python is not yet
+tested against a real project. The model runs one by name with `check`, `check_status` lists them, and
 a failed `go-test` names the failing tests (`tests` in the result: counts, and
 each failure's package, test and the end of its output). The model names a check
 and never gives a plan; what runs is fixed by the ecosystem or by your config.

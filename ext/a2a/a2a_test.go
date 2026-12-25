@@ -679,8 +679,8 @@ func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
 			t.Fatal(err)
 		}
 		const want = "it redirects to another address, which is not followed"
-		if got := output(t, s); !strings.Contains(got, want) {
-			t.Errorf("output %q, want %q", got, want)
+		if got := output(t, s); !strings.Contains(got, want) || strings.Contains(got, "://") {
+			t.Errorf("output %q, want %q and no URL", got, want)
 		}
 		if other.requests() != before {
 			t.Error("the call followed the redirect")
