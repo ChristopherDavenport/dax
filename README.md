@@ -1034,7 +1034,9 @@ on the message then ends, and its result names the call that waited.
 A question for information is not an approval and is never put to you.
 A created peer that wants to know something ends its turn asking, and
 its creator gets that as the answer; a question a tool
-itself puts in a created peer's run is cancelled.
+itself puts in a created peer's run is cancelled. [A page an MCP server
+asks you to open](#a-page-a-server-asks-you-to-open) is neither: it
+reaches you as a permission does, naming the peer.
 
 ### Who may use them
 
@@ -3073,11 +3075,11 @@ questions while the run goes, ahead of any permission:
   rather than making the call itself under the conversation's grants.
   In a session of your own with no view attached the call waits instead,
   until somebody attaches.
-**A question is the model's to answer; you are asked only for
-permission.** A question from an MCP server or a peer is the result of
+**A question is the model's to answer; you are asked for permission, and
+to open a page.** A question from an MCP server or a peer is the result of
 the model's call, and the model answers it by calling again; when it does
 not know, it asks you in the conversation. A tool's own request for
-information (any elicitation that is not a permission) is cancelled
+information (any elicitation that is neither) is cancelled
 unshown, with a line saying which tool asked.
 
 An **MCP server's question** (MCP elicitation) completes the call with
@@ -3091,9 +3093,56 @@ the terminal client, it says whose question it answers and with what. A
 question that looks like a request for a credential, in its form's fields
 or in the words of its message (password, secret, credential, API key,
 access token, one-time code, OTP and the like), is declined by dax, so
-the model is not asked it, with a line naming the server. A page to
-visit, a question of an MCP task, and a server older than MCP 2026-07-28
-that asks mid-call are answered cancel, which the result says.
+the model is not asked it, with a line naming the server: a server takes
+a credential on [a page it asks you to open](#a-page-a-server-asks-you-to-open).
+A form question of an MCP task, and one of a server older than MCP
+2026-07-28 that asks mid-call, are answered cancel, which the result says.
+
+#### A page a server asks you to open
+
+An MCP server can ask you to open a page (MCP's URL mode elicitation: a
+sign-in, a payment). That question is yours, never the model's, in the
+middle of a call or from a task. You are shown the server's name, the
+page's host, the server's message marked as its own words, and the whole
+address. dax never opens or fetches it. Yes means you will open it
+yourself, and no declines. It is not a permission: no rule, mode or grant
+answers it, and a yes grants nothing. A note you type with your answer
+goes to the server and to the model.
+
+Only a server you set up may ask: one of your config's (or a project's,
+once trusted), of `/mcp add`, of your editor's, or one a workspace offers
+(`dax workspace --servers`, a box's units). The workspace's own tools (a
+box, ssh, a served workspace) and those of a workspace made in the session
+may not, since the model's commands run there: their question is
+cancelled, with a line saying so. A server of your config that runs in
+the workspace may ask, also where that is a box and the model's commands
+run beside it: read the host before you say yes.
+
+- The terminal client and `dax attach` show it on the question panel,
+  `[y]` or `[n]`; an address too long for the panel is cut there with
+  `(ctrl+o)`, and ctrl+o shows it whole while the question waits.
+- The REPL prints the address on a line of its own: `y`, `n`, or Enter to
+  dismiss, which cancels.
+- An editor over ACP cannot be shown a page: it is cancelled, with a line
+  on standard error. So it is under `-p`, and for a caller of
+  `dax serve --a2a`, whose user is not yours to send to a page.
+- Under `dax serve` with no view attached, a page asked for in the middle
+  of a call waits until somebody attaches, as a permission does there.
+- A task's question with nobody there to answer waits until somebody is,
+  as a held task's permission does.
+- An address that is not what it looks like is shown to nobody and
+  cancelled, with a line saying why: one that is not `http` or `https`,
+  is over 4096 bytes, has a user part before the host, or holds a space or
+  a character that does not show; and one whose host is over 80 bytes, is
+  in punycode, holds anything but letters, digits, `-`, `_` and `.` (or is
+  not an IP address), or is a number a browser reads as another address
+  (`2130706433`, `127.1`).
+
+The model reads only that a page was asked for and what was answered, not
+the address or the server's message. The session's record holds both,
+with your answer, as it does other questions (`agentturn:elicitation`
+entries, which are not part of the conversation and which
+`conversation_search` does not read).
 
 A call stamped as auto-allowed that changed before it ran fails with "the
 command changed since it was allowed ... ask again", which shows in the
@@ -3639,7 +3688,8 @@ dax serve --a2a --listen 127.0.0.1:7878
   policy decided it, its refusal refuses it, both on the record under
   the caller's principal. Escalation covers only those calls: a
   sub-agent's asked call and a tool's own question still go to an
-  attached view, by the same rule. A skill's grant lasts for the task
+  attached view, by the same rule. A page an MCP server asks to be
+  opened is cancelled for a caller, and no view is asked. A skill's grant lasts for the task
   that read it, so a call it would have let run after an approval
   resumes the task is asked again. A call the policy allows after an
   asked call of the same response waits with it and runs in the model's

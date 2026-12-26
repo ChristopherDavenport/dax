@@ -508,10 +508,14 @@ func (a *acpSession) event(ctx context.Context, ev agentturn.Event) error {
 // question asks the editor about a sub-agent's asked call, as a
 // permission, and replies with its answer; any other question (a
 // tool's form, a remote agent's question for text) is declined, since
-// v1 has no way to ask it.
+// v1 has no way to ask it, and a page a server asks to be opened is
+// cancelled, since v1 cannot show one.
 func (a *acpSession) question(ctx context.Context, q agentturn.Question) {
 	rctx := agentturn.ContextWithAnswerer(ctx, AtEditor)
 	if ans, ok := acpUnasked(q); ok {
+		if q.Elicitation.URL != "" {
+			fmt.Fprintf(a.srv.f.stderr(), "dax: the editor cannot show a page to open; cancelled: %s\n", view.CleanLine(q.Elicitation.Message))
+		}
 		_ = a.sess.Reply(rctx, q.ID, ans)
 		return
 	}
@@ -564,6 +568,10 @@ const (
 func acpUnasked(q agentturn.Question) (agenttool.Answer, bool) {
 	if q.Call != nil {
 		return agenttool.Answer{}, false
+	}
+	if q.Elicitation.URL != "" {
+		// Nobody chose: not a decline.
+		return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}, true
 	}
 	return agenttool.Answer{Action: agenttool.ActionDecline, Note: "the editor cannot answer this question"}, true
 }
