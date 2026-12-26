@@ -60,7 +60,8 @@ func pageServer(t *testing.T, url string) *mcp.Server {
 		if ans.Note == pageNoteTyped {
 			ans.Content = json.RawMessage("with the note")
 		}
-		return agenttool.Text(strings.TrimSpace(fmt.Sprintf("server heard %s %s", ans.Action, ans.Content))), nil
+		// As a string: go1.27 formats a nil RawMessage as null.
+		return agenttool.Text(strings.TrimSpace(fmt.Sprintf("server heard %s %s", ans.Action, string(ans.Content)))), nil
 	}
 	if err := mcpserver.AddTools(srv,
 		agenttool.New("ask", "Ask.", func(ctx context.Context, _ agenttool.NoArgs) (agenttool.Result, error) {
