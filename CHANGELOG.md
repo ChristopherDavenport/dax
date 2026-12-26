@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.111 - 2026-12-26
 
 - Changed: `peer_send` always returns once the peer has the message, and what the peer says comes back by itself: its answer as the call's late result, and what it says before that as it says it. Its argument `background` is gone; a model that still sends it is not refused. A message into work that is going on is delivered there, as before.
 - Added: an agent that was sent a message can say something to whoever sent it while it goes on working, with `peer_send` to the peer `sender`. Every created peer has it, also one not given `peer_send`, which reaches `sender` alone, and a conversation served by `dax serve --a2a` reaches its caller the same way. Nobody is asked about such a message, and the work on one message may send 32.
