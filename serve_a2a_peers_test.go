@@ -81,10 +81,8 @@ func TestAnA2ACallersPeerCannotUseThePersonsMemoryOrSkills(t *testing.T) {
 
 func TestAnA2ACallersPeersRequestsCarryNoMemoryAndNotThePersonsAgentsMD(t *testing.T) {
 	const personal, global, project = "PERSONAL-RULE-ostrich", "GLOBAL-RULE-heron", "PROJECT-RULE-otter"
-	m := &instructionsSeen{steps: &steps{parent: viaPeer()}}
-	rig := startRig(t, m.steps, peerRules, func(o *agent.Options) {
+	m, s := runBothSides(t, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
-		o.Streamer = m
 		o.AgentsMD = true
 		g := filepath.Join(t.TempDir(), "rules.md")
 		for p, text := range map[string]string{
@@ -100,32 +98,24 @@ func TestAnA2ACallersPeersRequestsCarryNoMemoryAndNotThePersonsAgentsMD(t *testi
 			}
 		}
 		o.AgentsMDGlobal = []string{g}
-	}, nil, false)
-	// The person's own run: its peer's requests carry them.
-	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
-		t.Fatal(err)
-	}
-	mine := strings.Join(m.seen(), "\n")
+	})
+	person, theirs := m.sides(t)
+	// The person's own run and its peer's carry them.
+	mine := instructed(person)
 	for _, want := range []string{"zebra", personal, global, project} {
 		if !strings.Contains(mine, want) {
 			t.Fatalf("the person's own requests lack %q:\n%s", want, mine)
 		}
 	}
-	s := serveA2A(t, rig, false, t.TempDir())
-	if _, err := send(t, s.client(aliceToken), say("c1", "look around")); err != nil {
-		t.Fatal(err)
-	}
-	theirs := m.seen()
-	holdsAPeers(t, theirs)
-	for _, in := range theirs {
+	for _, r := range theirs {
 		for _, not := range []string{"zebra", "launch-code", personal, global} {
-			if strings.Contains(in, not) {
-				t.Errorf("a request of a caller or its peer carries %q:\n%s", not, in)
+			if strings.Contains(r.instructions, not) {
+				t.Errorf("a request of a caller or its peer carries %q:\n%s", not, r.instructions)
 			}
 		}
 	}
-	if !strings.Contains(theirs[0], project) {
-		t.Errorf("a caller's request lacks the project's AGENTS.md:\n%s", theirs[0])
+	if !strings.Contains(theirs[0].instructions, project) {
+		t.Errorf("a caller's request lacks the project's AGENTS.md:\n%s", theirs[0].instructions)
 	}
 	data, err := json.Marshal(s.session("c1").Entries())
 	if err != nil {
