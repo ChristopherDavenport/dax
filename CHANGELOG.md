@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.110 - 2026-12-26
 
 - Changed: a uv project with pytest in its `uv.lock` gets the check `python-test`, run in the project's `.venv` and judged test by test, where any Python project got a run of whatever `python` was on `PATH`, judged by its exit status. In a box its packages are installed first, offline; in a session on this machine nothing is, so run `uv sync` yourself. Other Python projects get no check, and the place statement says why. No pass is definitive yet: no list of the tests that must run is made. A persistent box made before this version keeps the check it recorded.
 - Fixed: the Python language server (pyright) finds the packages in the project's `.venv`, answers its first `references` and `rename` for the whole project, and sees a file just made. Starting it runs the project's `.venv/bin/python`.
