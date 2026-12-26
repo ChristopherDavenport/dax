@@ -7,6 +7,7 @@ package a2a_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -211,8 +212,15 @@ func drive(t *testing.T, sess *agent.Session, text string) []string {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	defer replying(t.Context(), sess, accepting(t).Reply)()
-	from := len(sess.Agent().State().Transcript)
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText(text))
+	var from int
+	var end *agentturn.RunEnd
+	err := agentturn.ErrRunning
+	// What a peer said may have the agent at work by itself.
+	for errors.Is(err, agentturn.ErrRunning) {
+		settled(t, sess)
+		from = len(sess.Agent().State().Transcript)
+		end, err = agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText(text))
+	}
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run of %q: %+v, %v", text, end, err)
 	}
