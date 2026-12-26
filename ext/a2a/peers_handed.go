@@ -52,7 +52,7 @@ func (c *peerSet) originals(ctx context.Context, kit *agentkit.Kit, holder strin
 		case given:
 			return nil, fmt.Errorf("peers: you were given %s, and hand on only a peer you created", n)
 		case c.reserved[n]:
-			return nil, fmt.Errorf("peers: %s is a peer the user configured: a peer that holds %s reaches it already, so leave it out", n, SendTool)
+			return nil, fmt.Errorf("peers: %s is an agent the user configured: a peer given %s in tools reaches it, so leave it out", n, AgentSendTool)
 		case c.closingNames[n]:
 			return nil, fmt.Errorf("peers: %s is being closed", n)
 		}

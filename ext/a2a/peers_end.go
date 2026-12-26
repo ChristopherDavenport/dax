@@ -108,6 +108,13 @@ func (c *hub) mirror(ctx context.Context, p *peer, label string, t agenttool.Tas
 	if p.choose != nil {
 		m.owner = p.c.ownerOf(p.choose(label))
 	}
+	c.track(m, sent)
+	return m
+}
+
+// track adds m to the mirrors, which takes over the place of its message
+// when sent says it took one.
+func (c *hub) track(m *mirror, sent bool) {
 	c.endMu.Lock()
 	defer c.endMu.Unlock()
 	if sent {
@@ -117,7 +124,6 @@ func (c *hub) mirror(ctx context.Context, p *peer, label string, t agenttool.Tas
 		c.mirrors = map[*mirror]struct{}{}
 	}
 	c.mirrors[m] = struct{}{}
-	return m
 }
 
 // unsent gives up the place of a message of the loop that came to no task.
@@ -194,6 +200,11 @@ func (c *hub) close() {
 	case <-done:
 	case <-ctx.Done():
 		c.env.Log("created peers: runs still going %v after the session's close asked them to end", closeWait)
+	}
+	// The runs over, so their aborts have reached the agents: the loops' ways
+	// to them close, which cancels nothing there.
+	for _, set := range sets {
+		set.closeAgents()
 	}
 	for _, m := range mirrors {
 		select {

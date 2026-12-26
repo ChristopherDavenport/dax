@@ -32,9 +32,11 @@ import (
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentskill"
 	"github.com/ChristopherDavenport/agenttool"
+	mcpclient "github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
@@ -876,6 +878,12 @@ type Env interface {
 	OnClose(fn func())
 	// Workspaces joins made workspaces to the session.
 	Workspaces() Workspaces
+	// ConnectMCP connects t, an MCP server of the extension's own, with the
+	// options every MCP server of the session gets, named name, and opts after
+	// them. The remote is the caller's: it is not in the session's list of
+	// servers nor in its Info, its tools are offered to no model unless the
+	// extension offers them, and the caller closes it.
+	ConnectMCP(ctx context.Context, name string, t mcp.Transport, opts ...mcpclient.Option) (*mcpclient.Remote, error)
 	// WorkspaceNames are what the workspace the session's tools act in and the machine
 	// dax runs on go by; the two are one in a session on this machine.
 	WorkspaceNames() (working, machine string)

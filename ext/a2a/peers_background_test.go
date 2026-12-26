@@ -10,9 +10,6 @@ import (
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/openresponses"
-	protocol "github.com/a2aproject/a2a-go/a2a"
-	"github.com/a2aproject/a2a-go/a2asrv"
-	"github.com/a2aproject/a2a-go/a2asrv/eventqueue"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/a2a"
@@ -21,24 +18,6 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 )
-
-// slowly echoes after a moment, so a message is still working when peers is
-// called.
-type slowly struct{ echoing }
-
-func (s slowly) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q eventqueue.Queue) error {
-	// It names its task first: an agent whose first word is its answer is
-	// answered in the call.
-	if err := q.Write(ctx, protocol.NewStatusUpdateEvent(reqCtx, protocol.TaskStateWorking, nil)); err != nil {
-		return err
-	}
-	select {
-	case <-time.After(1500 * time.Millisecond):
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	return s.echoing.Execute(ctx, reqCtx, q)
-}
 
 // recordText is every entry of the session id, marshalled, one a line.
 func recordText(t *testing.T, store agentsession.Store, id string) string {
@@ -56,14 +35,13 @@ func recordText(t *testing.T, store agentsession.Store, id string) string {
 	return b.String()
 }
 
-// A message to a configured peer and to a created one alike: the call returns
-// a task at once, peers shows the conversation working, and the answer is the
+// A message to a created peer: the call returns a task at once, peers shows
+// the conversation working, and the answer is the
 // call's late result in the shape every background call of dax's has. The
 // background argument peer_send had is ignored, by the policy's claim of the
 // call as by the tool.
-func TestAMessageToEitherKindOfPeerIsATask(t *testing.T) {
-	up := serve(t, slowly{})
-	for _, peer := range []string{"painter", "scout"} {
+func TestAMessageToAPeerIsATask(t *testing.T) {
+	for _, peer := range []string{"scout"} {
 		t.Run(peer, func(t *testing.T) {
 			model := &peerScript{calls: [][2]string{
 				{a2a.CreateTool, `{"name":"scout","description":"looks things up","instructions":"You are the ` + peerMarker + ` scout."}`},
@@ -73,9 +51,8 @@ func TestAMessageToEitherKindOfPeerIsATask(t *testing.T) {
 			store := agentsession.NewMemoryStore()
 			s, err := agent.New(t.Context(), agent.Options{
 				Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(), Store: store,
-				Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}},
-				Extensions: []extension.Extension{coding.New(0), a2a.New(a2a.Options{Subagent: scriptedSub,
-					Remotes: []a2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})},
+				Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{}},
+				Extensions: []extension.Extension{coding.New(0), a2a.New(a2a.Options{Subagent: scriptedSub})},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -97,9 +74,6 @@ func TestAMessageToEitherKindOfPeerIsATask(t *testing.T) {
 			if !strings.HasPrefix(got[1], want) || !strings.HasSuffix(got[1], "A message you send to this conversation meanwhile is delivered into the work.") {
 				t.Errorf("peer_send = %q, want it to start %q", got[1], want)
 			}
-			if peer == "painter" && !strings.Contains(got[2], "conversation main: working since") {
-				t.Errorf("peers says %q, want the conversation working", got[2])
-			}
 			if err := s.Agent().WaitForTasks(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -114,10 +88,7 @@ func TestAMessageToEitherKindOfPeerIsATask(t *testing.T) {
 				t.Errorf("the record holds a header of dax's")
 			}
 			t.Logf("late output: %.300s", rec[i:])
-			answer := "echo: look"
-			if peer == "scout" {
-				answer = "peer saw 1 user messages: [look]"
-			}
+			answer := "peer saw 1 user messages: [look]"
 			if !strings.Contains(rec, `"output":"`+answer) {
 				t.Errorf("the late output does not hold the peer's answer %q", answer)
 			}

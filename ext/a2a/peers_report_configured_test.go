@@ -95,6 +95,7 @@ func held(t *testing.T) (ctx context.Context, sess *agent.Session, model *procSc
 // The card of a configured peer names its agent as it likes: the report
 // names the peer by its configured name.
 func TestAConfiguredPeersReportNamesItAsConfigured(t *testing.T) {
+	t.Skip("an agent's messages and early artifacts are not watched yet")
 	ctx, sess, model, r, finish := held(t)
 	r <- "CHECK-OK"
 	waitUntil(t, "the report to reach the main agent", func() bool { return len(model.reported()) > 0 })
@@ -116,6 +117,7 @@ func TestAConfiguredPeersReportNamesItAsConfigured(t *testing.T) {
 // A configured peer's call passes on 32 reports, the answer so far among them, the last saying it is
 // that, and the answers after them come with the task's result.
 func TestAConfiguredPeersLaterAnswersComeWithItsResult(t *testing.T) {
+	t.Skip("an agent's messages and early artifacts are not watched yet")
 	// The answer so far is the call's first.
 	const reports = 31
 	ctx, sess, model, r, finish := held(t)

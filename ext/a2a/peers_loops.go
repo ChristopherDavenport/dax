@@ -10,7 +10,7 @@ package a2a
 // what ends a loop for good ends what it created.
 //
 // The hub is what the session shares: its env, the sub-agent options,
-// the configured peers (each loop has its own conversations with them),
+// the configured agents (each loop has its own way to them, agents.go),
 // and the ending of everything (peers_end.go). A loop is named by the
 // owner its runs carry (extension.OwnerFrom): "" for the main
 // conversation, and for a peer's conversation the owner chain down the
@@ -79,7 +79,7 @@ var errLoopEnded = errors.New("this conversation was cancelled: the peers it cre
 
 // off says why the session creates and runs no peer of its own, "" when
 // it does: dax's agents setting is off (Options.NoCreate), or there is
-// no sub-agent default for one to run on. The configured peers are
+// no sub-agent default for one to run on. The configured agents are
 // served elsewhere and are sent to all the same.
 func (h *hub) off() string {
 	switch {
@@ -89,15 +89,6 @@ func (h *hub) off() string {
 		return "sub-agents are off in this session: no model is set for them (subagent_model, or with a models catalogue subagent_default)"
 	}
 	return ""
-}
-
-// remotePeer is a configured peer as the session started with it, which
-// each loop's set is given its own peer of: connected, or absent with the
-// reason.
-type remotePeer struct {
-	r   Remote
-	l   link
-	err error
 }
 
 // hub is what the loops' sets share.
@@ -191,6 +182,7 @@ func (h *hub) of(ctx context.Context) (c *peerSet, done func(), err error) {
 	defer func() {
 		for _, d := range dropped {
 			d.loopEnd()
+			d.closeAgents()
 		}
 	}()
 	h.setsMu.Lock()
@@ -319,21 +311,10 @@ func (h *hub) setLocked(key string, note loopNote) *peerSet {
 		}
 	}
 	c.loopCtx, c.loopEnd = context.WithCancel(parent)
-	// configure and absent take c.mu while setsMu is held, the reverse of
-	// the order a call takes them in (of, then the set's mu). That cannot
-	// deadlock: c is not in h.sets yet, so nothing else can hold or wait
-	// for its mu.
-	for _, r := range h.remotes {
-		if strings.HasPrefix(key, callerPrefix) {
-			// A caller's peers are created ones: the person's configured
-			// peers are the person's.
-			break
-		}
-		if r.err != nil {
-			c.absent(r.r, r.err)
-		} else {
-			c.configure(r.r, r.l)
-		}
+	// The configured agents' names are taken: no created peer has one. A
+	// caller's loop reaches none of them, and may.
+	for _, a := range c.configuredFor() {
+		c.reserved[a.r.Name] = true
 	}
 	// The peers the loop was given, their names taken; one the config names
 	// by now is the configured one's.
@@ -438,6 +419,10 @@ func (h *hub) endLoop(ctx context.Context, key string) {
 	}
 	// One whose message was being sent as the first were cancelled.
 	h.cancelUnder(ctx, key)
+	// Their tasks cancelled, the loops' ways to the agents close.
+	for _, c := range ended {
+		c.closeAgents()
+	}
 }
 
 // cancelUnder cancels the tasks of the loops under key, and returns once

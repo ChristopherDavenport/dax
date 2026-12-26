@@ -130,7 +130,7 @@ func TestPeerCloseEndsAPeerAndFreesItsName(t *testing.T) {
 	if strings.Contains(out[4], "left running") {
 		t.Errorf("the close of a peer with no command running: %q", out[4])
 	}
-	if strings.Contains(out[5], "reviewer") || !strings.Contains(out[5], "painter") {
+	if strings.Contains(out[5], "reviewer") || strings.Contains(out[5], "painter") {
 		t.Errorf("peers after the close: %q", out[5])
 	}
 	if !strings.Contains(out[6], `no peer named "reviewer"`) {

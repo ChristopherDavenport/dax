@@ -27,7 +27,7 @@ const ListTool = "peers"
 const maxListed = 20
 
 type listArgs struct {
-	Name string `json:"name,omitempty" desc:"A peer's name: list that peer alone, in full. Leave out for the list: the configured peers, the created ones that are working, and the most recently used others"`
+	Name string `json:"name,omitempty" desc:"A peer's name: list that peer alone, in full. Leave out for the list: the created ones that are working, and the most recently used others"`
 }
 
 // listed is one peer in the order peers gives: a built peer, or a
@@ -84,6 +84,8 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			d.listing(&b, c.off())
 		case why != "":
 			b.WriteString(a.Name + ": not available: " + why)
+		case c.reserved[a.Name]:
+			b.WriteString(a.Name + ": an agent the user configured, which " + AgentsTool + " lists")
 		default:
 			return agenttool.Result{}, fmt.Errorf("no peer named %q: %s lists them", a.Name, ListTool)
 		}

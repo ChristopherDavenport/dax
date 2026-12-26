@@ -234,7 +234,11 @@ func (c *peerSet) resume(ctx context.Context, started agenttool.Background) (age
 	_, notBuilt := c.defs[k.Peer]
 	c.mu.Unlock()
 	whose := fmt.Sprintf("the conversation %s of the peer %s", k.Conversation, k.Peer)
+	_, configured := c.configured(k.Peer)
 	switch {
+	case p == nil && configured:
+		// A task an earlier dax recorded of a configured peer.
+		return nil, fmt.Errorf("%w: the task of %s was cut off when the session restarted, and cannot be asked for: %s is now an agent reached with %s", agenttool.ErrTaskLost, whose, k.Peer, AgentSendTool)
 	case p == nil && notBuilt:
 		// A created peer the record defines and this process has not
 		// built: its work did not outlive the session either.

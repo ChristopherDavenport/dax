@@ -260,11 +260,11 @@ type createArgs struct {
 	// Left out of the schema where the session has no event types (tools).
 	// The schema is one for every loop, so it names none.
 	Events toolList `json:"events,omitempty" desc:"Event types that are to wake the peer, of those you hold, by name as peers lists them. It watches them from the first message you send it: that message's task then stays open, what the peer answers to an event reaches you as a report, and cancelling that task ends the watching"`
-	Peers  toolList `json:"peers,omitempty" desc:"Peers you created that the new peer may talk to. It gets one like each, of its own and with the original's tools: your conversations with them stay yours, and closing yours does not end its own. For this it is given peer_send and peers, with which it also reaches the peers the user configured that you reach"`
+	Peers  toolList `json:"peers,omitempty" desc:"Peers you created that the new peer may talk to. It gets one like each, of its own and with the original's tools: your conversations with them stay yours, and closing yours does not end its own. For this it is given peer_send and peers"`
 }
 
 type sendArgs struct {
-	Peer  string `json:"peer" desc:"The peer's name: one the user configured, or one you created or were given, as peers lists them"`
+	Peer  string `json:"peer" desc:"The peer's name: one you created or were given, as peers lists them"`
 	Input string `json:"input" desc:"The message. The peer sees it after the earlier messages of the same conversation and their answers, and nothing of your own conversation"`
 	// The schema is one for every loop, so it names no tool one may lack.
 	Files        toolList `json:"files,omitempty" desc:"Paths of files you can read, to send beside the message; the peer gets your copy as it is now. Up to 10: text up to 1 MiB each (some 300,000 tokens, more than many models take), images up to 5 MiB, or 1 MiB where your workspace is served from elsewhere, 8 MiB in all. A peer in the same workspace is better given the path in the message"`
@@ -330,6 +330,11 @@ type peerSet struct {
 	// closingNames are the peers peer_close has taken out of the set and not yet
 	// ended or put back: a send or a create naming one is told so.
 	closingNames map[string]bool
+	// link is the loop's way to the configured agents (agents.go), nil until
+	// its first use; agentsMu guards it, apart from mu, since making it
+	// connects.
+	agentsMu sync.Mutex
+	link     *agentLink
 }
 
 // peer is one peer: the client that reaches it, and its conversations.
@@ -494,9 +499,15 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 			// What closing claims, and drop_work too (peers_close.go).
 			agenttool.WithFacts(c.closeFacts)))
 	}
+	// Only a session with a configured agent has agent_send to name.
+	notPeers := ""
+	if open {
+		notPeers = "An agent the user configured is not a peer: " + AgentSendTool + " sends to it. "
+	}
 	return append(out,
 		agenttool.NewFunc(SendTool,
-			"Send a message to a peer: one the user configured, or one you created or were given ("+ListTool+" lists them). "+
+			"Send a message to a peer: one you created or were given ("+ListTool+" lists them). "+
+				notPeers+
 				"The call returns once the peer has the message; what it says comes back by itself, its answer as the call's late result. "+
 				"Messages of one conversation are seen in order by the peer; it sees nothing else of yours, so a message to a new conversation holds its whole brief. "+
 				"Review a peer's report before relying on it. Peers created for separate work run at once when you write their messages in one response. "+
@@ -515,7 +526,7 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 			agenttool.WithTaskResumer(c.resumeCall),
 			agenttool.WithAnnotations(agenttool.Annotations{OpenWorld: open})),
 		agenttool.NewFunc(ListTool,
-			"List the peers you can send a message to with "+SendTool+": the ones the user configured and the ones you created or were given, "+
+			"List the peers you can send a message to with "+SendTool+": the ones you created or were given, "+
 				"each with what it is for, where it runs and its conversations.",
 			listSchema, c.listCall),
 	), nil
@@ -585,7 +596,7 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 			return fmt.Errorf("the name %s is a peer you were given; send to it with %s, or choose another name", a.Name, SendTool)
 		}
 		if c.reserved[a.Name] {
-			return fmt.Errorf("the name %s is a peer the user configured; send to it with %s, or choose another name", a.Name, SendTool)
+			return fmt.Errorf("the name %s is a peer the user configured; send to it with %s, or choose another name", a.Name, AgentSendTool)
 		}
 		if c.closingNames[a.Name] {
 			return fmt.Errorf("the peer %s is being closed; create a peer of that name once it is", a.Name)
@@ -1291,6 +1302,9 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		}
 	}
 	being := p == nil && c.closingNames[a.Peer]
+	if _, ok := c.configured(a.Peer); ok {
+		why = fmt.Sprintf("%s is an agent the user configured, which %s does not reach: send to it with %s", a.Peer, SendTool, AgentSendTool)
+	}
 	if p != nil {
 		c.touch(p)
 	}
@@ -1544,10 +1558,7 @@ func (p *peer) conversation(label string) agenttool.Tool {
 const createdPeerAskRounds = 256
 
 // build is a tools/a2a tool over the peer's client, named name, for the
-// conversation label. A created peer's calls are in the context the session
-// chose; a configured peer's are in the one the peer assigned, once that is
-// known (contextDefault), so the tool is never built again and keeps the
-// task it left waiting on a question.
+// conversation label, in the context the session chose.
 //
 // A question the peer ends its turn on is the task's result, and the next
 // message of the conversation is the reply, on that task (tools/a2a). A
@@ -1567,17 +1578,10 @@ func (p *peer) build(name, label string) agenttool.Tool {
 	if label != "" {
 		opts = append(opts, p.endOf(label))
 	}
-	// A configured peer (outlives) is a server elsewhere, whose reports
+	// A peer that outlives the session is a server elsewhere, whose reports
 	// are capped a call.
 	t := exchanged{capsReports: p.outlives}
-	switch {
-	case p.outlives:
-		t.contextID = func() string {
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			return p.contexts[label]
-		}
-	default:
+	if !p.outlives {
 		opts = append(opts, a2atool.WithInputRounds(createdPeerAskRounds))
 		if id := p.contexts[label]; id != "" {
 			opts = append(opts, a2atool.WithContextID(id))

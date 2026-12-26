@@ -19,8 +19,12 @@ import (
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 )
 
-// sentToPeer begins the output of a peer_send that handed its message to a task.
-const sentToPeer = "The message to the peer "
+// sentToPeer begins the output of a peer_send that handed its message to a
+// task, and agentAnswers is in that of an agent_send.
+const (
+	sentToPeer   = "The message to the peer "
+	agentAnswers = "The answer follows when the task ends or waits."
+)
 
 // answeredInput is a request's input as the loop holds it, with each
 // message's late result in the place of what its call returned. The late
@@ -51,16 +55,17 @@ func unanswered(input openresponses.Items) bool {
 		return false
 	}
 	o, ok := input[len(input)-1].(*openresponses.FunctionCallOutput)
-	return ok && strings.HasPrefix(o.Output.Text, sentToPeer)
+	return ok && (strings.HasPrefix(o.Output.Text, sentToPeer) || strings.Contains(o.Output.Text, agentAnswers))
 }
 
-// sendAnswers are the late results of transcript's peer_send calls, by call.
+// sendAnswers are the late results of transcript's peer_send and agent_send
+// calls, by call.
 func sendAnswers(transcript agentturn.Transcript) map[string]string {
 	sends, answers := map[string]bool{}, map[string]string{}
 	for _, it := range transcript {
 		switch v := it.(type) {
 		case *openresponses.FunctionCall:
-			sends[v.CallID] = v.Name == daxa2a.SendTool
+			sends[v.CallID] = v.Name == daxa2a.SendTool || v.Name == daxa2a.AgentSendTool
 		case *openresponses.FunctionCallOutput:
 			if _, late := openresponses.ItemLate(v); late && sends[v.CallID] {
 				answers[v.CallID] = v.Output.Text

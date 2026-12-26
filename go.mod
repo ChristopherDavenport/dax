@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.8
+	github.com/ChristopherDavenport/a2a-mcp v0.0.1
 	github.com/ChristopherDavenport/agentconsole v0.0.46
 	github.com/ChristopherDavenport/agentecosystem v0.0.10
 	github.com/ChristopherDavenport/agenteval v0.0.21
@@ -31,6 +32,7 @@ require (
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.27
 	github.com/ChristopherDavenport/workspace-mcp v0.0.29
 	github.com/a2aproject/a2a-go v0.3.15
+	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
 	github.com/charmbracelet/x/ansi v0.11.8
 	github.com/modelcontextprotocol/go-sdk v1.8.0
@@ -107,6 +109,7 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/mod v0.42.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect

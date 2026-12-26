@@ -45,13 +45,13 @@ func TestNoCreateLeavesPeerCreateOut(t *testing.T) {
 }
 
 // The guide says what the session can do with peers: the whole of it
-// when a peer can be created, how to carry on a conversation when the
-// peers are the configured ones alone, and nothing with neither.
+// when a peer can be created, the guide to the configured agents when there
+// are any, and nothing with neither.
 func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
 	const (
 		create     = "let peers do the reading"
 		create2    = "peer_create, then peer_send to its default conversation"
-		configured = "Peers are agents you hold a conversation with."
+		configured = "Agents the user configured are reached with agent_send"
 		converse   = "Name the conversation when you keep several with one peer"
 	)
 	remote := []daxa2a.Remote{{Name: "staging", URL: "https://agents.example"}}
@@ -63,9 +63,9 @@ func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
 	}{
 		{name: "a sub-agent model", opts: daxa2a.Options{Subagent: scriptedSub}, want: []string{create, create2, converse}, not: []string{configured}},
 		{name: "a catalogue with a default", opts: daxa2a.Options{Subagent: catalogue}, want: []string{create, converse}, not: []string{configured}},
-		{name: "configured peers and creation", opts: daxa2a.Options{Subagent: scriptedSub, Remotes: remote}, want: []string{create, converse}, not: []string{configured}},
-		{name: "configured peers alone", opts: daxa2a.Options{Remotes: remote}, want: []string{configured, converse}, not: []string{create, create2, "peer_create"}},
-		{name: "configured peers, creation off", opts: daxa2a.Options{Subagent: scriptedSub, Remotes: remote, NoCreate: true}, want: []string{configured, converse}, not: []string{create, create2, "peer_create"}},
+		{name: "configured peers and creation", opts: daxa2a.Options{Subagent: scriptedSub, Remotes: remote}, want: []string{create, converse, configured}},
+		{name: "configured peers alone", opts: daxa2a.Options{Remotes: remote}, want: []string{configured}, not: []string{create, create2, converse, "peer_create"}},
+		{name: "configured peers, creation off", opts: daxa2a.Options{Subagent: scriptedSub, Remotes: remote, NoCreate: true}, want: []string{configured}, not: []string{create, create2, "peer_create"}},
 		{name: "none", opts: daxa2a.Options{}},
 		{name: "a catalogue with no default", opts: daxa2a.Options{Subagent: noDefault}},
 		{name: "creation off", opts: daxa2a.Options{Subagent: scriptedSub, NoCreate: true}},

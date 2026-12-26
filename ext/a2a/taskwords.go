@@ -13,6 +13,9 @@ import (
 // a created peer itself started is a task of that peer's agent, and is in
 // no note of the main agent's.
 func taskWords(tool string, args json.RawMessage) string {
+	if tool == AgentSendTool {
+		return agentWords(args)
+	}
 	var a sendArgs
 	if tool != SendTool || json.Unmarshal(args, &a) != nil || a.Peer == "" {
 		return ""

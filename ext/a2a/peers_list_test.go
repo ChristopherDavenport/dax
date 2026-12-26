@@ -39,10 +39,9 @@ func (h holding) CreateStream(ctx context.Context, req openresponses.Request, si
 	return h.peerScript.CreateStream(ctx, req, sink)
 }
 
-// peers lists the configured peers first, then the created ones that
-// are working, then the other created ones, the most recently used
-// first and at most 20, and counts the rest; a name lists one peer in
-// full.
+// peers lists the created peers that are working, then the other created
+// ones, the most recently used first and at most 20, and counts the rest; a
+// name lists one peer in full. A configured agent is no peer of the list.
 func TestPeersStaysShortWithManyPeers(t *testing.T) {
 	store := agentsession.NewMemoryStore()
 	dir, userDir := t.TempDir(), t.TempDir()
@@ -121,8 +120,8 @@ func TestPeersStaysShortWithManyPeers(t *testing.T) {
 	}
 	listing := out[3]
 	t.Logf("peers: %s", listing)
-	if !strings.HasPrefix(listing, "32 peers.") {
-		t.Errorf("peers starts %.40q, want 32 peers", listing)
+	if !strings.HasPrefix(listing, "31 peers.") {
+		t.Errorf("peers starts %.40q, want 31 peers", listing)
 	}
 	var names []string
 	for _, line := range strings.Split(listing, "\n") {
@@ -130,10 +129,10 @@ func TestPeersStaysShortWithManyPeers(t *testing.T) {
 			names = append(names, strings.SplitN(line, ":", 2)[0])
 		}
 	}
-	// painter, the one working, the two used (the later first), then the
-	// others from the latest definition; 20 of the created idle ones.
-	want := []string{"painter", "slow", "p02", "p05"}
-	for i := 29; len(want) < 2+20; i-- {
+	// The one working, the two used (the later first), then the others from
+	// the latest definition; 20 of the created idle ones.
+	want := []string{"slow", "p02", "p05"}
+	for i := 29; len(want) < 1+20; i-- {
 		want = append(want, fmt.Sprintf("p%02d", i))
 	}
 	if strings.Join(names, " ") != strings.Join(want, " ") {

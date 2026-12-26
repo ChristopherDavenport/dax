@@ -1,14 +1,9 @@
 package a2a
 
-// A configured peer: an agent the user's config names, served elsewhere
-// and reached over HTTP. Establishing it is here (configure, after
-// connect in a2a.go fetched its card), and so is what follows from where
-// it is served: its conversations' context IDs are its own to assign, so
-// the one a first answer names is kept for the label and recorded
-// (Conversation); a message to it is claimed to the policy by the peer's
-// name (PeerCall), since it leaves this session; and a task it holds
-// outlives the session and is found again after a resume. Conversing
-// with it is peers.go's send, which is a created peer's too.
+// What a configured agent's messages claim to the policy (PeerCall), which
+// agent_send and agent_cancel do by its name (agents.go), and what is left
+// of the way peer_send reached one: the context ID a peer assigned to a
+// conversation, recorded (Conversation) by an earlier dax.
 
 import (
 	"bytes"
@@ -16,15 +11,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 	"github.com/ChristopherDavenport/openresponses"
-	"github.com/a2aproject/a2a-go/a2a"
-	"github.com/a2aproject/a2a-go/a2aclient"
 )
 
 // PeerCall is the call a message to a configured peer is decided as,
@@ -45,53 +37,6 @@ const (
 // over the peer's name, and a peerFilesCall.
 func peerMatchers() map[string]agentpolicy.ToolMatcher {
 	return map[string]agentpolicy.ToolMatcher{PeerCall: {Match: agentpolicy.GlobMatcher(nameField)}, peerFilesCall: {Match: matchPeerFiles}}
-}
-
-// link is what connect found of a configured peer: the client of its
-// checked endpoint, the card tools/a2a is given (that one endpoint,
-// under the configured name) and what the agent's own card says of it.
-type link struct {
-	client      *a2aclient.Client
-	card        *a2a.AgentCard
-	description string
-}
-
-// configure establishes the peer the user's config names r, over l. It
-// is called while the session is assembled, before any call.
-func (c *peerSet) configure(r Remote, l link) {
-	p := c.newPeer(r.Name)
-	p.remote, p.client, p.card = r, l.client, l.card
-	base, _ := url.Parse(r.URL) // checked
-	p.where = "configured, at " + origin(base)
-	p.description = l.description
-	// Served elsewhere: its tasks are not this session's to end at its
-	// close, and a message to it is the policy's to decide by its name.
-	p.outlives = true
-	p.claim = fmt.Sprintf("send a message to the peer %s (%s)", r.Name, origin(base))
-	if r.Relation == Peer {
-		p.opts = []a2atool.Option{a2atool.WithoutCancelOnAbort()}
-		p.detail = "relation peer: its work goes on if a call is abandoned"
-	} else {
-		p.detail = "relation subsession: its task is stopped if a call is abandoned"
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.peers[r.Name] = p
-	c.reserved[r.Name] = true
-}
-
-// absent notes a configured peer that could not be connected when the
-// session started: its name is taken, and a message to it says why, in
-// the words a model reads (unoffered) where connect gave them.
-func (c *peerSet) absent(r Remote, why error) {
-	var u unoffered
-	if errors.As(why, &u) {
-		why = errors.New(u.plain)
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.reserved[r.Name] = true
-	c.lost[r.Name] = fmt.Sprintf("the peer %s is configured, and could not be connected when the session started: %v", r.Name, why)
 }
 
 // ConversationNS is the namespace of the custom entry that records the

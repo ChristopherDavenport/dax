@@ -331,7 +331,7 @@ func TestPeersThatCannotBeHandedOn(t *testing.T) {
 	}{
 		{"one never created", []string{"nobody"}, `"nobody" is not a peer you created`},
 		{"the new peer itself", []string{"worker"}, "worker is the peer you are creating"},
-		{"a configured one", []string{"staging"}, "staging is a peer the user configured: a peer that holds peer_send reaches it already, so leave it out"},
+		{"a configured one", []string{"staging"}, "staging is an agent the user configured: a peer given agent_send in tools reaches it, so leave it out"},
 		{"one that was given peers", []string{"holder"}, "holder was itself given peers"},
 		{"one of two", []string{"rev", "nobody"}, `"nobody" is not a peer you created`},
 	} {

@@ -872,7 +872,7 @@ func TestANestedPeersAskedCallReachesThePersonNamingThePeer(t *testing.T) {
 }
 
 // nestedPolicySession is a session over model with the user's rules
-// allow and a configured peer, staging, at up.
+// allow and a configured agent, staging, at up.
 func nestedPolicySession(t *testing.T, model *nestScript, up *remote, allow []string) *agent.Session {
 	t.Helper()
 	opts := daxa2a.Options{Subagent: scriptedSub, CardTimeout: 2 * time.Second}
@@ -891,7 +891,7 @@ func nestedPolicySession(t *testing.T, model *nestScript, up *remote, allow []st
 }
 
 // The rules of the session decide a nested peer's calls as the main
-// agent's: a message to a configured peer asks the person unless
+// agent's: a message to a configured agent asks the person unless
 // peer(<name>) allows it, and a created peer on a model outside the
 // session's asks unless peer_model(<glob>) allows it.
 func TestARuleOfThePersonDecidesANestedPeersCalls(t *testing.T) {
@@ -904,15 +904,15 @@ func TestARuleOfThePersonDecidesANestedPeersCalls(t *testing.T) {
 		reason string
 		output string
 	}{
-		{"a configured peer asks", nil, [2]string{daxa2a.SendTool, `{"peer":"staging","input":"hi"}`}, 1, "approval required by peer", ""},
-		{"peer(name) allows it", []string{"peer(staging)"}, [2]string{daxa2a.SendTool, `{"peer":"staging","input":"hi"}`}, 0, "", "echo: hi"},
+		{"a configured agent asks", nil, [2]string{daxa2a.AgentSendTool, `{"agent":"staging","input":"hi"}`}, 1, "approval required by peer", ""},
+		{"peer(name) allows it", []string{"peer(staging)"}, [2]string{daxa2a.AgentSendTool, `{"agent":"staging","input":"hi"}`}, 0, "", "echo: hi"},
 		{"a model outside the session's asks", nil, [2]string{daxa2a.CreateTool, `{"name":"far","description":"d","model":"other-model"}`}, 1, "approval required by peer_model", ""},
 		{"peer_model(glob) allows it", []string{"peer_model(other-*)"}, [2]string{daxa2a.CreateTool, `{"name":"far","description":"d","model":"other-model"}`}, 0, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model := &nestScript{calls: map[string][][2]string{
 				"main": {
-					{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","peers"]}`},
+					{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","peers","agent_send"]}`},
 					{daxa2a.SendTool, sendTo("ay", "go")},
 				},
 				"A": {tc.call},

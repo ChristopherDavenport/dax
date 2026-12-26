@@ -149,7 +149,11 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 		return c.closeUnbuilt(ctx, a.Name)
 	}
 	p, why := c.ensure(ctx, kit, a.Name)
+	_, configured := c.configured(a.Name)
 	switch {
+	case configured:
+		c.mu.Unlock()
+		return agenttool.Result{}, fmt.Errorf("the peer %s is one the user configured: only a peer you created can be closed", a.Name)
 	case p == nil && why != "":
 		c.mu.Unlock()
 		return agenttool.Result{}, errors.New(why)
