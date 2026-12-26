@@ -453,7 +453,7 @@ func (h *hub) waiting(owners []string) bool {
 // cancelled ends the loop the conversation was, with the peers it
 // created.
 func (p *peer) landed(label string, t agenttool.Task) {
-	if p.choose == nil || p.outlives || t == nil {
+	if t == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
@@ -518,9 +518,6 @@ func (h *hub) resumeCall(ctx context.Context, started agenttool.Background) (age
 // answered and no task of the conversation is left (originHolds,
 // originWaits).
 func (p *peer) startedBy(ctx context.Context, label string) (rest func()) {
-	if p.choose == nil || p.outlives {
-		return func() {}
-	}
 	o := context.WithoutCancel(ctx)
 	owner := p.c.ownerOf(p.choose(label))
 	p.c.originMu.Lock()
@@ -635,10 +632,10 @@ func (h *hub) originCtx(owner string) context.Context {
 }
 
 // asking is the elicitor of a created peer's runs. A permission a call of
-// the peer's puts up (a peer's own peer_send, relaying what a peer of its
-// asks to run) goes to the elicitor of the call that sent the message the
-// run answers, and so up through each level to the person, the call kept
-// (agentturn.AskedCall), which names the peer that asks. A page a server
+// the peer's puts up (a peer's own peer_send or agent_send, relaying what a
+// peer of its or an agent asks to run) goes to the elicitor of the call that
+// sent the message the run answers, and so up through each level to the
+// person, the call kept (agentturn.AskedCall), which names who asks. A page a server
 // asks to be opened (a URL question) goes up the same way, with no call to
 // allow and saying who asks (askedby). Anything else is a question for
 // information, which only the model it is addressed to answers, as its
@@ -664,7 +661,7 @@ func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.An
 	if !ok {
 		return agenttool.Answer{Action: agenttool.ActionCancel}, errors.New("nobody can be asked: the call that sent the message has no one to put a question to")
 	}
-	if _, task := agentturn.TaskQuestionFrom(ctx); task || page && heldtask.Is(ctx) {
+	if _, task := agentturn.TaskQuestionFrom(ctx); task || heldtask.Is(ctx) {
 		// The caller's elicitor is not told the question is a held
 		// task's, which may wait for somebody to answer.
 		origin = heldtask.With(origin)

@@ -1,21 +1,18 @@
 package a2a
 
-// What a configured agent's messages claim to the policy (PeerCall), which
-// agent_send and agent_cancel do by its name (agents.go), and what is left
-// of the way peer_send reached one: the context ID a peer assigned to a
-// conversation, recorded (Conversation) by an earlier dax.
+// What a message claims to the policy: a configured agent's by its name
+// (PeerCall, which agent_send and agent_cancel claim, agents.go), and a
+// created peer's its files.
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
-	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 	"github.com/ChristopherDavenport/openresponses"
 )
 
@@ -39,76 +36,17 @@ func peerMatchers() map[string]agentpolicy.ToolMatcher {
 	return map[string]agentpolicy.ToolMatcher{PeerCall: {Match: agentpolicy.GlobMatcher(nameField)}, peerFilesCall: {Match: matchPeerFiles}}
 }
 
-// ConversationNS is the namespace of the custom entry that records the
-// context ID a peer assigned to a conversation: a Conversation.
-const ConversationNS = PeerNS + ".conversation"
-
-// Conversation is what the record keeps of a conversation whose context
-// ID the peer assigned: the label the session knows it by, the context
-// the peer's first answer named, and the URL the peer was configured at
-// when it did, so a context is never sent to another agent that the
-// config later gives the name. The last entry of a peer and label on the
-// session's path is the one in force.
-type Conversation struct {
-	Peer         string `json:"peer"`
-	Conversation string `json:"conversation"`
-	Context      string `json:"context"`
-	URL          string `json:"url"`
-}
-
-// learn takes from a message's result the context ID the peer answered
-// in. A conversation whose context is known (chosen here, or learned
-// before) learns nothing. A new one is kept for the label, whose tool
-// reads it at each message, and it is recorded in the session. kept
-// reports whether the conversation has a context after the message.
-func (p *peer) learn(ctx context.Context, label string, res agenttool.Result, err error) (kept bool) {
-	info, _ := res.Details.(a2atool.TaskInfo)
-	id := info.ContextID
-	var ire *a2atool.InputRequiredError
-	if id == "" && errors.As(err, &ire) {
-		id = ire.ContextID
-	}
-	p.mu.Lock()
-	known := p.contexts[label]
-	if id == "" || id == known {
-		p.mu.Unlock()
-		return known != ""
-	}
-	p.contexts[label] = id
-	p.mu.Unlock()
-	rec, _ := p.c.where(ctx)
-	if rec == nil {
-		return true
-	}
-	entry := Conversation{Peer: p.name, Conversation: label, Context: id, URL: p.remote.URL}
-	if _, aerr := rec.Annotate(context.WithoutCancel(ctx), ConversationNS, entry); aerr != nil {
-		p.c.env.Log("peer %s: recording the conversation %s: %v; it is kept until the session ends", p.name, label, aerr)
-	}
-	return true
-}
-
-// remember gives the peers the conversations the session's path
-// records, in the path's order: a context a peer assigned (found), for
-// the peer still configured at the URL it was at, and the spawn ID of a
-// subsession (spawned), for the peer that chooses that ID for the
+// remember gives the peers the conversations the session's path records:
+// each spawn ID of a subsession, for the peer that chooses that ID for its
 // label. The caller holds c.mu.
-func (c *peerSet) remember(found []Conversation, spawned []string) {
-	for _, k := range found {
-		p := c.peers[k.Peer]
-		if p == nil || p.remote.URL != k.URL || !peerName.MatchString(k.Conversation) || k.Context == "" {
-			continue
-		}
-		p.mu.Lock()
-		p.contexts[k.Conversation] = k.Context
-		p.mu.Unlock()
-	}
+func (c *peerSet) remember(spawned []string) {
 	for _, id := range spawned {
 		name, gen, label, ok := ParseSpawnID(id)
 		if !ok {
 			continue
 		}
 		p := c.peers[name]
-		if p == nil || p.choose == nil || p.gen != gen || p.choose(label) != id {
+		if p == nil || p.gen != gen || p.choose(label) != id {
 			continue
 		}
 		p.mu.Lock()
@@ -146,21 +84,14 @@ func peerArg(args json.RawMessage) (string, error) {
 	return name, nil
 }
 
-// facts is the claim of a peer_send call: the call itself, for a peer
-// whose messages leave the session (a configured one) a PeerCall of its
-// name, which is what the policy is asked about, and what its files claim
-// (fileCalls). A message to a created peer with no file claims nothing:
-// it acts under this session's policy, and each call it makes is decided
-// there.
+// facts is the claim of a peer_send call: nothing for a message with no file,
+// since a peer acts under this session's policy and each call it makes is
+// decided there, and else the call itself and what its files claim
+// (fileCalls).
 //
 // A message to sender claims nothing, and nor does one a loop that reaches
 // sender alone cannot send: nobody is asked before the tool refuses it.
-//
-// A name no peer has claims no PeerCall, and arguments that cannot be read
-// claim nothing, and the tool refuses the call: the claim and the tool
-// read the name the same way (peerArg) from the same table, which the
-// session's start fills with every configured name and peer_create
-// cannot add one of, so a call that claims no peer reaches none.
+// Arguments that cannot be read claim nothing, and the tool refuses the call.
 func (c *peerSet) facts(ctx context.Context, args json.RawMessage) (agenttool.Facts, error) {
 	name, err := peerArg(args)
 	if err != nil {
@@ -169,32 +100,15 @@ func (c *peerSet) facts(ctx context.Context, args json.RawMessage) (agenttool.Fa
 	if name == SenderPeer || c.senderOnly() {
 		return agenttool.Facts{}, nil
 	}
-	c.mu.Lock()
-	p := c.peers[name]
-	c.mu.Unlock()
-	calls := []agenttool.FactCall{{Args: args}}
-	says := ""
-	if p != nil {
-		says = p.claim
-	}
-	if a, err := agenttool.Decode[sendArgs](args); err == nil && len(a.Files) > 0 {
-		files, with, err := c.fileCalls(ctx, p, a.Files)
-		if err != nil {
-			return agenttool.Facts{}, err
-		}
-		calls, says = append(calls, files...), with
-	}
-	if says != "" {
-		pargs, err := json.Marshal(map[string]string{nameField: name})
-		if err != nil {
-			return agenttool.Facts{}, err
-		}
-		calls = append(calls, agenttool.FactCall{Tool: PeerCall, Args: pargs, Text: says})
-	}
-	if len(calls) == 1 {
+	a, err := agenttool.Decode[sendArgs](args)
+	if err != nil || len(a.Files) == 0 {
 		return agenttool.Facts{}, nil
 	}
-	return agenttool.Facts{Calls: calls}, nil
+	files, err := c.fileCalls(ctx, a.Files)
+	if err != nil {
+		return agenttool.Facts{}, err
+	}
+	return agenttool.Facts{Calls: append([]agenttool.FactCall{{Args: args}}, files...)}, nil
 }
 
 // appendText ends res with s, as text of its own.

@@ -1,7 +1,6 @@
 package a2a
 
-// peers, the tool that lists every peer the session can address, the
-// ones the user configured and the ones the main agent created, with
+// peers, the tool that lists the peers the loop created or was given, with
 // each one's conversations.
 
 import (
@@ -51,8 +50,7 @@ func (l listed) write(b *strings.Builder, off string) {
 	l.d.listing(b, off)
 }
 
-// list is peers: the configured peers, then the created ones that are
-// working, then the other created ones, the most recently used first,
+// list is peers: the ones that are working, then the others, the most recently used first,
 // at most maxListed of them and a line counting the rest. A name lists
 // that peer alone.
 func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
@@ -91,13 +89,9 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		}
 		return text(strings.TrimRight(b.String(), "\n")), nil
 	}
-	var configured, created []listed
+	var created []listed
 	for _, p := range c.peers {
-		if p.outlives {
-			configured = append(configured, listed{p: p})
-		} else {
-			created = append(created, listed{p: p, used: p.used})
-		}
+		created = append(created, listed{p: p, used: p.used})
 	}
 	for name, d := range c.defs {
 		created = append(created, listed{d: d, recent: c.defOrder[name]})
@@ -112,7 +106,6 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		lost = append(lost, name+": not available: "+why)
 	}
 	c.mu.Unlock()
-	sort.Slice(configured, func(i, j int) bool { return configured[i].p.name < configured[j].p.name })
 	sort.Strings(lost)
 	var working, idle []listed
 	for _, l := range created {
@@ -140,7 +133,7 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	if len(idle) > maxListed {
 		more, idle = len(idle)-maxListed, idle[:maxListed]
 	}
-	total := len(configured) + len(working) + len(idle) + more
+	total := len(working) + len(idle) + more
 	var b strings.Builder
 	off := c.off()
 	// Whether the loop holds peer_create, which only then is named to it.
@@ -157,7 +150,7 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	default:
 		fmt.Fprintf(&b, "%d peers. Send one a message with %s.\n", total, SendTool)
 	}
-	for _, group := range [][]listed{configured, working, idle} {
+	for _, group := range [][]listed{working, idle} {
 		for _, l := range group {
 			b.WriteString("\n")
 			l.write(&b, off)
@@ -219,25 +212,14 @@ func (d Definition) listing(b *strings.Builder, off string) {
 	fmt.Fprintf(b, "  model %s; tools %s\n  %s\n", model, tools, state)
 }
 
-// lineBreaks are what a reader may take for the end of a line, as
-// tools/a2a marks a remote agent's words.
-var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
-
 // listing writes what peers says of p: its name and where it runs, what
 // it is for, what it was established with, and each conversation with
 // its state as far as this process knows it.
 func (p *peer) listing(b *strings.Builder) {
 	fmt.Fprintf(b, "%s: %s\n", p.name, p.where)
-	// A configured peer's description is its own card's: each line is
-	// marked as its words, so none reads as a line of this listing. A
-	// created peer's is the one the model gave it.
-	mark, description := "  ", strings.TrimSpace(p.description)
-	if p.outlives {
-		mark, description = "  | ", lineBreaks.Replace(description)
-	}
-	for _, line := range strings.Split(description, "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(p.description), "\n") {
 		if line != "" {
-			b.WriteString(mark + line + "\n")
+			b.WriteString("  " + line + "\n")
 		}
 	}
 	if p.detail != "" {

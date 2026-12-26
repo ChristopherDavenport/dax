@@ -61,18 +61,24 @@ type mirror struct {
 	// loop is the loop the peer is of: whose task this is, so it is
 	// shown and counted there alone ("" for the main conversation).
 	loop string
-	// owner names the conversation as its runs do (ownerOf), "" for a
-	// configured peer's.
+	// owner names the conversation as its runs do (ownerOf), "" for an
+	// agent's task.
 	owner string
 	task  agenttool.Task
 	// call is the peer_send call that started the task.
 	call string
-	// kept says the task outlives the session (peer.outlives): the
-	// close leaves it to its peer.
+	// kept says the task outlives the session, as an agent's does: the
+	// close leaves it to the agent.
 	kept bool
 	// rec is the context of the peer_send call that handed the task
 	// back, without its cancellation: where the task's records go.
 	rec context.Context
+	// link, inbox and told are an agent's task's (agents.go): the way to the
+	// agent, the inbox of its agent_send call, nil for none, and how many
+	// events the call was told since the loop last sent to the task.
+	link  *agentLink
+	inbox agenttool.EventSink
+	told  int
 }
 
 // ended is the error a peer_create or peer_send gets once the session
@@ -103,11 +109,8 @@ func (c *hub) run() (release func(), err error) {
 // the message took a place (room), which the mirror takes over in one step.
 func (c *hub) mirror(ctx context.Context, p *peer, label string, t agenttool.Task, sent bool) *mirror {
 	call, _ := agenttool.CallFrom(ctx)
-	m := &mirror{peer: p.name, label: label, loop: p.c.key, kept: p.outlives, call: call.ID,
+	m := &mirror{peer: p.name, label: label, loop: p.c.key, owner: p.c.ownerOf(p.choose(label)), call: call.ID,
 		task: t, rec: context.WithoutCancel(ctx)}
-	if p.choose != nil {
-		m.owner = p.c.ownerOf(p.choose(label))
-	}
 	c.track(m, sent)
 	return m
 }
@@ -169,6 +172,10 @@ func (c *hub) mirrored() []*mirror {
 // ended record is written beside the peer_send call that started it,
 // "cancelled: session closed", so a resumed session reads it as ended
 // and not as lost.
+//
+// Nothing of a configured agent's is cancelled: its task goes on there, and one
+// that waits on a question or an approval is left waiting, until a resumed
+// session answers it or the agent gives it up.
 func (c *hub) close() {
 	c.endMu.Lock()
 	c.closing = true

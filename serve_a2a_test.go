@@ -1463,7 +1463,6 @@ func TestADaxCallsAServedDax(t *testing.T) {
 // runs the call and a refusal's note reaches the served side, and the
 // caller's record holds the person's answer.
 func TestADaxAnswersAServedDaxsEscalatedCall(t *testing.T) {
-	t.Skip("agent_send has no way yet to put an agent's asked call to the person (a2amcp Options.Approve)")
 	for _, approve := range []bool{true, false} {
 		t.Run(map[bool]string{true: "approved", false: "refused"}[approve], func(t *testing.T) {
 			s := startServeFront(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, nil, func(f *serveFront) {
@@ -1541,15 +1540,11 @@ func TestADaxAnswersAServedDaxsEscalatedCall(t *testing.T) {
 	}
 }
 
-// An escalated call nobody answers (the person cancels the question)
-// is refused by nobody in the person's place: the caller's call ends
-// naming the call the remote waits on, as a task's does, the remote's
-// task is given up, so the call never runs, and the person is not asked
-// it again as a text question, which could not approve it (#83's
-// review, L4). Before, dax refused the call with a note and the remote
-// went on, so the caller's model could read a success nobody approved.
-func TestAnEscalatedCallNobodyAnswersEndsTheCallNamingIt(t *testing.T) {
-	t.Skip("agent_send has no way yet to put an agent's asked call to the person (a2amcp Options.Approve)")
+// An escalated call nobody answers (the person cancels the question) is
+// refused by nobody in the person's place: the served agent's task goes on
+// waiting, the caller's call ends saying that it waits for an approval,
+// which no tool of the model's gives, and the person is asked once.
+func TestAnEscalatedCallNobodyAnswersIsLeftWaiting(t *testing.T) {
 	s := startServeFront(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, nil, func(f *serveFront) {
 		f.a2a, f.a2aEscalate, f.a2aDir = true, true, t.TempDir()
 	})
@@ -1580,11 +1575,10 @@ func TestAnEscalatedCallNobodyAnswersEndsTheCallNamingIt(t *testing.T) {
 	if len(asked) != 1 {
 		t.Errorf("the caller's person was asked %d times, want once:\n%s", len(asked), strings.Join(asked, "\n"))
 	}
-	if out := sendOutput(t, caller); !strings.Contains(out, "[waiting on: bash ") || !strings.Contains(out, "touch PEER") {
-		t.Errorf("the caller's call answered %q, want it to end naming the call the remote waits on", out)
-	}
-	if got := m.text(); !strings.Contains(got, "it needs approval for a call, and nobody answered") || !strings.Contains(got, "[waiting on: bash ") {
-		t.Errorf("the caller's model read %q, want the message stopped, needing an approval nobody gave", got)
+	for whose, got := range map[string]string{"the caller's call answered": sendOutput(t, caller), "the caller's model read": m.text()} {
+		if !strings.Contains(got, " input-required; ") || !strings.Contains(got, "It waits for an approval or a sign-in. These tools do not give one.") {
+			t.Errorf("%s %q, want the task waiting for an approval nobody gave", whose, got)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(s.rig.dir, "PEER")); err == nil {
 		t.Error("the call nobody answered ran")
@@ -1779,8 +1773,9 @@ func (callsBuilder) CreateStream(_ context.Context, req openresponses.Request, s
 // The two sides of a call mirror each other. A served dax whose model
 // starts a background command and ends its turn keeps its A2A task
 // working; the calling dax's call returns at once with a task of its own,
-// so the caller's model ends its turn too, and its last answer as the call's
-// late result, in a run of its own.
+// so the caller's model ends its turn too, the served agent's answer so far
+// reaches it as an event, and its last answer as the call's late result, each
+// in a run of its own.
 func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 	served := &backgroundThenEnd{command: "sleep 4; echo DONE-P"}
 	s := startServeFront(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = served },
@@ -1825,15 +1820,37 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 	if err := caller.Agent().WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	last := ""
-	for _, it := range caller.Agent().State().Transcript {
-		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleAssistant {
-			last = m.Text()
+	events, late, answered := fromAgent(caller)
+	if !strings.Contains(events, "ending my turn") {
+		t.Errorf("the events = %q, want the served agent's answer so far", events)
+	}
+	if !strings.Contains(late, " completed; ") || !strings.Contains(events+late, "it said DONE-P") || !answered {
+		t.Errorf("the late result = %q and the events %q, answered: %v; want the served agent's last answer read", late, events, answered)
+	}
+}
+
+// fromAgent is what came of a session's one agent_send after it returned: the
+// events' data, the late result, and whether the model answered once it had
+// them. An artifact made as the task ends is an event, which the result only
+// names, and one request may hold the result ahead of it.
+func fromAgent(sess *agent.Session) (events, late string, answered bool) {
+	for _, it := range sess.Agent().State().Transcript {
+		if ev, ok := agenttool.EventOf(it); ok {
+			events, answered = events+string(ev.Data), false
+			continue
+		}
+		switch v := it.(type) {
+		case *openresponses.FunctionCallOutput:
+			if _, is := openresponses.ItemLate(v); is {
+				late, answered = v.Output.Text, false
+			}
+		case *openresponses.Message:
+			if v.Role == openresponses.RoleAssistant && strings.HasPrefix(v.Text(), "caller saw: ") {
+				answered = true
+			}
 		}
 	}
-	if !strings.HasPrefix(last, "caller saw: ") || !strings.Contains(last, "late result") || !strings.Contains(last, "it said DONE-P") {
-		t.Errorf("the caller's last answer = %q, want it to have read the served agent's last answer as the call's late result", last)
-	}
+	return events, late, answered
 }
 
 // A session resumed while a peer's task it holds is still working finds
@@ -1920,21 +1937,12 @@ func resumeAPeersHeldTask(t *testing.T, ended bool) {
 	if err := resumed.Agent().WaitForTasks(ctx); err != nil {
 		t.Fatal(err)
 	}
-	answer := func() string {
-		last := ""
-		for _, it := range resumed.Agent().State().Transcript {
-			if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleAssistant {
-				last = m.Text()
-			}
-		}
-		return last
-	}
-	last := answer()
-	for !strings.Contains(last, "late result") && ctx.Err() == nil {
+	events, late, answered := fromAgent(resumed)
+	for !(answered && late != "") && ctx.Err() == nil {
 		time.Sleep(20 * time.Millisecond)
-		last = answer()
+		events, late, answered = fromAgent(resumed)
 	}
-	if !strings.Contains(last, "late result") || !strings.Contains(last, "it said DONE-P") || strings.Contains(last, "lost") {
-		t.Errorf("the resumed session's last answer = %q, want the served agent's last answer as the call's late result", last)
+	if !strings.Contains(late, " completed; ") || !strings.Contains(events+late, "it said DONE-P") || !answered {
+		t.Errorf("the late result = %q and the events %q, answered: %v; want the served agent's last answer read", late, events, answered)
 	}
 }

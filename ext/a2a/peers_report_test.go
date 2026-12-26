@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	a2amcp "github.com/ChristopherDavenport/a2a-mcp"
 	"github.com/ChristopherDavenport/agenttool"
 	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 
@@ -60,12 +61,15 @@ func TestAReportsFilesAndData(t *testing.T) {
 	}
 }
 
-func TestOnlyAPeerSendReportIsWorded(t *testing.T) {
+func TestOnlyTheEventsOfASendAreWorded(t *testing.T) {
 	ext := daxa2a.New(daxa2a.Options{})
 	if !ext.EventConsent {
 		t.Error("dax-a2a's rules do not consent to its peers' events")
 	}
-	const data = `{"agent":"builder","task":"t-1","text":"one\ntwo"}`
+	const (
+		data = `{"agent":"builder","task":"t-1","text":"one\ntwo"}`
+		last = `{"agent":"builder","last":true,"task":"t-1","text":"one\ntwo"}`
+	)
 	for _, c := range []struct {
 		name, tool, event, data string
 		ok                      bool
@@ -73,7 +77,12 @@ func TestOnlyAPeerSendReportIsWorded(t *testing.T) {
 		{"a report", daxa2a.SendTool, a2atool.ArtifactEvent, data, true},
 		{"a report of a session before the events had kinds", daxa2a.SendTool, "agent.report", data, true},
 		{"a message", daxa2a.SendTool, a2atool.MessageEvent, data, true},
-		{"the last report", daxa2a.SendTool, a2atool.ArtifactEvent, `{"agent":"builder","last":true,"task":"t-1","text":"one\ntwo"}`, true},
+		{"the last report of a configured peer's, of an earlier dax", daxa2a.SendTool, a2atool.ArtifactEvent, last, true},
+		{"an agent's artifact", daxa2a.AgentSendTool, a2amcp.ArtifactEvent, data, true},
+		{"an agent's message", daxa2a.AgentSendTool, a2amcp.MessageEvent, data, true},
+		{"an agent's last", daxa2a.AgentSendTool, a2amcp.ArtifactEvent, last, true},
+		{"an agent's event of a peer's tool", daxa2a.SendTool, a2amcp.ArtifactEvent, data, false},
+		{"a peer's event of an agent's tool", daxa2a.AgentSendTool, a2atool.ArtifactEvent, data, false},
 		{"another tool's", daxa2a.ListTool, a2atool.ArtifactEvent, data, false},
 		{"another event", daxa2a.SendTool, "other", data, false},
 		{"not JSON", daxa2a.SendTool, a2atool.ArtifactEvent, "one two", false},
@@ -92,14 +101,19 @@ func TestOnlyAPeerSendReportIsWorded(t *testing.T) {
 			if !ok {
 				return
 			}
-			var about string
+			about, from := "", `the peer "builder"`
+			if c.tool == daxa2a.AgentSendTool {
+				about, from = `its task "t-1"`, `the agent "builder"`
+			}
 			switch c.name {
-			case "the last report":
-				about = "this call's last report: later answers come only with the task's result, and cancelling the task loses them"
+			case "an agent's last":
+				about += "; the last you are told until you send to the task again: agent_read shows what it makes after this"
 			case "a message":
 				about = "a message it sent while it goes on working"
+			case "an agent's message":
+				about += "; a message it sent while it goes on working"
 			}
-			if got.Text != "one\ntwo" || got.About != about || got.From != `the peer "builder"` {
+			if got.Text != "one\ntwo" || got.About != about || got.From != from {
 				t.Errorf("framed = %+v", got)
 			}
 			// The model is sent what a report always was: 16 KiB and a margin.

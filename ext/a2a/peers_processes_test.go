@@ -138,7 +138,7 @@ func (s *procScript) CreateStream(_ context.Context, req openresponses.Request, 
 }
 
 // reported is the main agent's messages that carry a report of the
-// peer's, as its last request held them, but for the first, what the peer had
+// peer's or an agent's, as its last request held them, but for the first, what the peer had
 // said when it ended the turn that left its work running.
 func (s *procScript) reported() []string {
 	s.mu.Lock()
@@ -146,7 +146,7 @@ func (s *procScript) reported() []string {
 	var out []string
 	if len(s.mainUsers) > 0 {
 		for _, u := range s.mainUsers[len(s.mainUsers)-1] {
-			if strings.Contains(u, `[Event from the peer "`) && !strings.Contains(u, firstSaid("started")) && !strings.Contains(u, firstSaid("so far")) {
+			if (strings.Contains(u, `[Event from the peer "`) || strings.Contains(u, `[Event from the agent "`)) && !strings.Contains(u, firstSaid("started")) && !strings.Contains(u, firstSaid("so far")) {
 				out = append(out, u)
 			}
 		}

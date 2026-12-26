@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -205,18 +204,12 @@ func (c *peerSet) taskOf(ctx context.Context, started agenttool.Background) (k P
 	return k, ok
 }
 
-// resume is peer_send's agenttool.TaskResumer: a task a call started
-// before the process ended, by what the record says of it (taskOf).
-//
-// A configured peer's task is asked for at that peer alone, by its
-// ID, and found, is a flight of its conversation again: the turn is
-// held and a message sent meanwhile is delivered into it. A created
-// peer's task cannot outlive the process, nor did an old background
-// message's: each ends as lost, with a reason the model reads that
-// names the peer and the conversation, says the session restarted and
-// that the conversation is kept. A task the record says nothing of, one
-// recorded before dax wrote PeerTask, is asked for at every configured
-// peer (resumeAny).
+// resume is peer_send's agenttool.TaskResumer: a task a call started before
+// the process ended is lost, with a reason the model reads. A created peer's
+// did not outlive that process, nor did an old background message's: it names
+// the peer and the conversation, by what the record says of the task (taskOf),
+// and says that the conversation is kept. A configured agent's, which an
+// earlier dax sent with peer_send, cannot be asked for any more.
 func (c *peerSet) resume(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
 	if kit := c.env.Kit(); kit != nil {
 		c.mu.Lock()
@@ -227,85 +220,21 @@ func (c *peerSet) resume(ctx context.Context, started agenttool.Background) (age
 	}
 	k, ok := c.taskOf(ctx, started)
 	if !ok {
-		return c.resumeAny(ctx, started)
+		return nil, fmt.Errorf("%w: no peer of this session keeps a task after it", agenttool.ErrTaskLost)
 	}
 	c.mu.Lock()
-	p, why := c.peers[k.Peer], c.lost[k.Peer]
 	_, notBuilt := c.defs[k.Peer]
+	created, why := notBuilt || c.peers[k.Peer] != nil, c.lost[k.Peer]
 	c.mu.Unlock()
 	whose := fmt.Sprintf("the conversation %s of the peer %s", k.Conversation, k.Peer)
 	_, configured := c.configured(k.Peer)
 	switch {
-	case p == nil && configured:
-		// A task an earlier dax recorded of a configured peer.
+	case created:
+		return nil, fmt.Errorf("%w: the task of %s ended when the session restarted: a created peer's work does not outlive the session, and its answer was not delivered. %s", agenttool.ErrTaskLost, whose, kept)
+	case configured:
 		return nil, fmt.Errorf("%w: the task of %s was cut off when the session restarted, and cannot be asked for: %s is now an agent reached with %s", agenttool.ErrTaskLost, whose, k.Peer, AgentSendTool)
-	case p == nil && notBuilt:
-		// A created peer the record defines and this process has not
-		// built: its work did not outlive the session either.
-		return nil, fmt.Errorf("%w: the task of %s ended when the session restarted: a created peer's work does not outlive the session, and its answer was not delivered. %s", agenttool.ErrTaskLost, whose, kept)
-	case p == nil && why != "":
+	case why != "":
 		return nil, fmt.Errorf("%w: the task of %s was cut off when the session restarted, and cannot be asked for: %s", agenttool.ErrTaskLost, whose, why)
-	case p == nil:
-		return nil, fmt.Errorf("%w: the task of %s was cut off when the session restarted, and this session has no peer %s now", agenttool.ErrTaskLost, whose, k.Peer)
-	case k.Background && p.outlives:
-		return nil, fmt.Errorf("%w: the background message to %s was cut off when the session restarted, and its answer was not delivered. The peer runs elsewhere and may have gone on with it. %s, or to ask what it did", agenttool.ErrTaskLost, whose, kept)
-	case !p.outlives:
-		return nil, fmt.Errorf("%w: the task of %s ended when the session restarted: a created peer's work does not outlive the session, and its answer was not delivered. %s", agenttool.ErrTaskLost, whose, kept)
 	}
-	// Its late result says how long it was since the message was sent.
-	t, err := agenttool.ResumeTaskOf(context.WithValue(ctx, sentKey{}, started.At), p.conversation(k.Conversation), started)
-	if err != nil {
-		if !errors.Is(err, agenttool.ErrTaskLost) {
-			err = fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
-		}
-		return nil, fmt.Errorf("%w (the task of %s, asked for at that peer after the session restarted). %s", err, whose, kept)
-	}
-	// Found: the conversation is working again, as before the restart.
-	tctx, cancel := context.WithTimeout(ctx, time.Second)
-	done, flown, terr := p.turn(tctx, k.Conversation)
-	cancel()
-	if terr != nil || flown {
-		return t, nil
-	}
-	p.mu.Lock()
-	info := a2atool.TaskInfo{TaskID: a2a.TaskID(started.ID), ContextID: p.contexts[k.Conversation]}
-	p.mu.Unlock()
-	p.fly(k.Conversation, &flight{task: t, info: info})
-	// Found, it takes its place with no room asked.
-	m := c.mirror(ctx, p, k.Conversation, t, false)
-	go func() {
-		<-t.Done()
-		p.land(k.Conversation)
-		c.forget(m)
-		done()
-	}()
-	return t, nil
-}
-
-// resumeAny finds a task the record names no peer of at each peer whose
-// tasks outlive the session, in the order of their names.
-func (c *peerSet) resumeAny(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
-	c.mu.Lock()
-	var ps []*peer
-	for _, p := range c.peers {
-		if p.outlives {
-			ps = append(ps, p)
-		}
-	}
-	c.mu.Unlock()
-	sort.Slice(ps, func(i, j int) bool { return ps[i].name < ps[j].name })
-	var first error
-	for _, p := range ps {
-		t, err := agenttool.ResumeTaskOf(ctx, p.build(SendTool, ""), started)
-		if err == nil {
-			return t, nil
-		}
-		if first == nil || errors.Is(first, agenttool.ErrTaskLost) {
-			first = err
-		}
-	}
-	if first == nil {
-		first = fmt.Errorf("%w: no peer of this session keeps a task after it", agenttool.ErrTaskLost)
-	}
-	return nil, first
+	return nil, fmt.Errorf("%w: the task of %s was cut off when the session restarted, and this session has no peer %s now", agenttool.ErrTaskLost, whose, k.Peer)
 }

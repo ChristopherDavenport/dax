@@ -128,7 +128,7 @@ func TestACallersMessagesAreNotThePersons(t *testing.T) {
 func TestAMessageBeingSentHasItsPlace(t *testing.T) {
 	h := newHub(mostEnv{most: 2}, agents.Options{})
 	c := h.main()
-	p := &peer{c: c, name: "builder"}
+	p := &peer{c: c, name: "builder", choose: func(label string) string { return SpawnID("builder", label) }}
 	take := func() error { return c.room() }
 	if err := errors.Join(take(), take()); err != nil {
 		t.Fatal(err)

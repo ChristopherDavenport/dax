@@ -8,7 +8,9 @@ package a2a
 // descriptions and schemas, and each passes its call to the client of the
 // loop it is made in. What the extension adds is what MCP has no part in:
 // the claim the policy decides on (peer(<name>)), the limit on work going on,
-// and why an agent that could not be connected is not there.
+// why an agent that could not be connected is not there, the person's answer
+// to a call an agent asks to be allowed (approve), and the way of an agent's
+// events to the call whose task they are of (hear).
 
 import (
 	"bytes"
@@ -22,15 +24,22 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	a2amcp "github.com/ChristopherDavenport/a2a-mcp"
 	"github.com/ChristopherDavenport/a2a-mcp/connect"
+	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agenttool"
 	mcpclient "github.com/ChristopherDavenport/agenttool/mcpclient"
+	"github.com/ChristopherDavenport/agentturn"
 	a2av2 "github.com/a2aproject/a2a-go/v2/a2a"
 	a2av2client "github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/foreign"
+	"github.com/ChristopherDavenport/dax/internal/heldtask"
 )
 
 // The tools of the configured agents. A loop that holds none of them
@@ -63,7 +72,7 @@ func agentTools() []string {
 
 // agentGuide is the guide to the configured agents.
 const agentGuide = "Agents the user configured are reached with " + AgentSendTool + ", as " + AgentsTool + " lists them.\n" +
-	"- " + AgentSendTool + " returns once the agent has answered or named a task. What a task ends or asks with arrives by itself and wakes you, so do not look for it. " +
+	"- " + AgentSendTool + " returns once the agent has answered or named a task. What the agent says and makes while it works, and what the task ends or asks with, arrive by themselves and wake you, so do not look for them. " +
 	"Go on with what does not need it; when only answers are left, end your turn.\n" +
 	"- context goes on with a conversation a result named, and task answers that task's question or adds to its work. With neither, the agent starts fresh.\n" +
 	"- " + AgentReadTool + " shows a task, and " + AgentCancelTool + " asks the agent to stop one."
@@ -150,9 +159,25 @@ type agentLink struct {
 	names  []string
 	server *mcp.ServerSession
 	remote *mcpclient.Remote
+	// ctx ends when the link closes.
+	ctx  context.Context
+	stop context.CancelFunc
+
+	// hearing guards the rest, and the mirrors' told: how the loop hears what
+	// its agents say and make while they work (hear).
+	hearing sync.Mutex
+	// from is where the next poll of each event type begins; none where the
+	// server offers no events.
+	from []mcpclient.PollParams
+	// open counts the loop's tasks, and polling says the poll loop runs.
+	open    int
+	polling bool
+	// unheard are events no call was given yet.
+	unheard []unheard
 }
 
 func (l *agentLink) close() {
+	l.stop()
 	// The client first, so it reads no more of the tasks; then the follows
 	// are dropped, which cancels nothing at any agent.
 	_ = l.remote.Close()
@@ -217,7 +242,8 @@ func (c *peerSet) agentTool(on string) (agenttool.Tool, error) {
 }
 
 func (c *peerSet) connectAgents() (*agentLink, error) {
-	l := &agentLink{set: a2amcp.New(a2amcp.Options{})}
+	l := &agentLink{set: a2amcp.New(a2amcp.Options{Approve: c.approve})}
+	l.ctx, l.stop = context.WithCancel(context.Background())
 	for _, a := range c.configuredFor() {
 		if a.err != nil {
 			continue
@@ -239,9 +265,21 @@ func (c *peerSet) connectAgents() (*agentLink, error) {
 	if l.server, err = server.Connect(ctx, st, nil); err != nil {
 		return nil, err
 	}
-	if l.remote, err = c.env.ConnectMCP(ctx, "agents", ct); err != nil {
+	if l.remote, err = c.env.ConnectMCP(ctx, "agents", ct, mcpclient.WithEvents()); err != nil {
 		_ = l.server.Close()
 		return nil, err
+	}
+	for _, typ := range []string{a2amcp.MessageEvent, a2amcp.ArtifactEvent} {
+		if !l.remote.EventsOffered() {
+			break
+		}
+		// The first poll gives no event, only where they begin.
+		res, err := l.remote.PollEvents(ctx, mcpclient.PollParams{Name: typ})
+		if err != nil {
+			l.close()
+			return nil, err
+		}
+		l.from = append(l.from, mcpclient.PollParams{Name: typ, Cursor: res.Cursor})
 	}
 	return l, nil
 }
@@ -385,17 +423,20 @@ func (h *hub) agentSend(ctx context.Context, call agenttool.Call) (agenttool.Res
 		Task string `json:"task"`
 	}
 	_ = json.Unmarshal(call.Args, &a) // the server refuses what is no object
-	placed := !c.agentAtWork(name, a.Task)
-	if placed {
+	going := c.atAgent(name, a.Task)
+	if going == nil {
 		if err := c.room(); err != nil {
 			return agenttool.Result{}, err
 		}
 	}
 	res, err := t.Execute(ctx, call)
-	if res.Task != nil {
-		c.agentTask(ctx, name, res.Task, placed)
-	} else if placed {
+	switch {
+	case res.Task != nil:
+		res.Task = c.agentTask(ctx, name, res.Task, going == nil)
+	case going == nil:
 		c.unsent()
+	case err == nil && !res.IsError:
+		going.link.again(going)
 	}
 	return res, err
 }
@@ -425,33 +466,248 @@ func (h *hub) agentResume(ctx context.Context, started agenttool.Background) (ag
 		return nil, err
 	}
 	// Found, it takes its place with no room asked.
-	c.agentTask(ctx, name, task, false)
-	return task, nil
+	return c.agentTask(ctx, name, task, false), nil
 }
 
 // agentTask counts the task t of the agent called name as the loop's work
-// while it runs (hub.mirror). It outlives the session, which cancels nothing
-// at its close; the end of the loop that began it cancels it (cancelUnder).
-func (c *peerSet) agentTask(ctx context.Context, name string, t agenttool.Task, placed bool) {
+// while it runs (hub.mirror), and is t as the loop has it. It outlives the
+// session, which cancels nothing at its close; the end of the loop that began
+// it cancels it (cancelUnder). What the agent says and makes meanwhile goes to
+// the inbox of the agent_send call ctx is, as its events; a call with none (an
+// agent that takes no events) is told nothing before the task's result, which
+// then says of an artifact another call's poll fetched that agent_read shows it.
+func (c *peerSet) agentTask(ctx context.Context, name string, t agenttool.Task, placed bool) agenttool.Task {
 	call, _ := agenttool.CallFrom(ctx)
-	m := &mirror{peer: name, loop: c.key, kept: true, call: call.ID, task: t, rec: context.WithoutCancel(ctx)}
+	inbox, _ := agenttool.EventsFrom(ctx)
+	c.agentsMu.Lock()
+	l := c.link
+	c.agentsMu.Unlock()
+	if l == nil { // closed since the call
+		l = &agentLink{}
+	}
+	h := heardTask{t, make(chan struct{})}
+	m := &mirror{peer: name, loop: c.key, kept: true, call: call.ID, task: h, rec: context.WithoutCancel(ctx), link: l, inbox: inbox}
 	c.track(m, placed)
+	l.begin(c)
 	go func() {
 		<-t.Done()
+		l.end(c)
 		c.forget(m)
+		close(h.done)
+	}()
+	return h
+}
+
+// heardTask is an agent's task that ends, for the loop, once all the agent
+// said and made before its end is in the call's inbox: the inbox closes with
+// the task, and a2a-mcp's result leaves out the text of an artifact it told of
+// as an event.
+type heardTask struct {
+	agenttool.Task
+	done chan struct{}
+}
+
+// Done implements agenttool.Task.
+func (t heardTask) Done() <-chan struct{} { return t.done }
+
+// unheard is an event of a task the loop does not have yet, its agent_send
+// still returning, kept until then.
+type unheard struct {
+	ev    agenttool.EventOccurrence
+	until time.Time
+}
+
+// hearEvery is how often the loop asks what its agents said, while a task of
+// its own is open.
+const hearEvery = time.Second
+
+// begin has the loop hear of one more task: the first begins the poll loop.
+func (l *agentLink) begin(c *peerSet) {
+	l.hearing.Lock()
+	defer l.hearing.Unlock()
+	l.open++
+	if l.polling || len(l.from) == 0 {
+		return
+	}
+	l.polling = true
+	go func() {
+		for l.poll(c) {
+			select {
+			case <-l.ctx.Done():
+			case <-time.After(hearEvery):
+			}
+		}
 	}()
 }
 
-// agentAtWork says whether the loop has a task going on the agent's A2A
-// task.
-func (c *peerSet) agentAtWork(name, task string) bool {
-	return task != "" && slices.ContainsFunc(c.mirrored(), func(m *mirror) bool {
-		if m.loop != c.key || m.peer != name {
-			return false
+// poll hears once, and is false when no task is open or the link closed.
+func (l *agentLink) poll(c *peerSet) bool {
+	l.hearing.Lock()
+	defer l.hearing.Unlock()
+	if l.polling = l.open > 0 && l.ctx.Err() == nil; l.polling {
+		l.hear(c)
+	}
+	return l.polling
+}
+
+// end hears once more, for a task that has just ended, and counts it out.
+func (l *agentLink) end(c *peerSet) {
+	l.hearing.Lock()
+	defer l.hearing.Unlock()
+	l.hear(c)
+	l.open--
+}
+
+// again counts the events of m anew: the loop has sent to its task.
+func (l *agentLink) again(m *mirror) {
+	l.hearing.Lock()
+	defer l.hearing.Unlock()
+	m.told = 0
+}
+
+// hear gives each event made since the last time to the call whose task it is
+// of. An error leaves the rest to the next time. The caller holds l.hearing.
+func (l *agentLink) hear(c *peerSet) {
+	for i := range l.from {
+		p := &l.from[i]
+		for more := true; more; {
+			ctx, cancel := context.WithTimeout(l.ctx, closeWait)
+			res, err := l.remote.PollEvents(ctx, *p)
+			cancel()
+			if err != nil {
+				break
+			}
+			p.Cursor, more = res.Cursor, res.HasMore
+			for _, ev := range res.Events {
+				l.unheard = append(l.unheard, unheard{agenttool.EventOccurrence{ID: ev.EventID, Name: ev.Name, Time: ev.Timestamp, Data: ev.Data}, time.Now().Add(callWait)})
+			}
 		}
-		_, of := agentAndTask(m.task.ID())
-		return of == task
+	}
+	l.unheard = slices.DeleteFunc(l.unheard, func(u unheard) bool { return c.tell(u.ev) || time.Now().After(u.until) })
+}
+
+// agentEvent is the data of an event of an agent's (a2a-mcp's), with what dax
+// adds.
+type agentEvent struct {
+	Agent    string   `json:"agent"`
+	Task     string   `json:"task"`
+	Context  string   `json:"context,omitempty"`
+	Artifact string   `json:"artifact,omitempty"`
+	Text     string   `json:"text"`
+	TextCut  *textCut `json:"text_cut,omitempty"`
+	Last     bool     `json:"last,omitempty"`
+}
+
+// textCut says how much of a text an event has.
+type textCut struct {
+	Shown int `json:"shown_bytes"`
+	Of    int `json:"of_bytes"`
+}
+
+// maxReports is the most events of one task the loop is told until it sends to
+// the task again. Each may start a run of an idle agent, and an agent that
+// keeps on writing could otherwise do so for ever. The last says so.
+const maxReports = 32
+
+// tell puts ev in the inbox of the call whose task it is of, and is false when
+// the loop has no such task. An event too large for the inbox goes with as
+// much of its text as a frame shows.
+func (c *peerSet) tell(ev agenttool.EventOccurrence) bool {
+	var d agentEvent
+	if json.Unmarshal(ev.Data, &d) != nil {
+		return true
+	}
+	m := c.atAgent(d.Agent, d.Task)
+	if m == nil {
+		return false
+	}
+	if m.told++; m.inbox == nil || m.told > maxReports {
+		return true
+	}
+	emit := func() error {
+		ev.Data, _ = json.Marshal(d) // strings, numbers and a bool
+		return m.inbox.Emit(m.rec, ev)
+	}
+	d.Last = m.told == maxReports
+	err := emit()
+	if errors.Is(err, agentturn.ErrEventTooLarge) {
+		of := len(d.Text)
+		d.Text = foreign.Cut(d.Text, reportFrameBytes)
+		d.TextCut = &textCut{len(d.Text), of}
+		err = emit()
+	}
+	if err != nil {
+		c.env.Log("agent %s: an event of its task %s was not taken: %v", m.peer, foreign.ID(d.Task), err)
+	}
+	return true
+}
+
+// atAgent is the loop's task going on the agent's A2A task, nil for none.
+func (c *peerSet) atAgent(name, task string) *mirror {
+	for _, m := range c.mirrored() {
+		select {
+		case <-m.task.Done():
+			// The message that answers its question has a task of its own.
+			continue
+		default:
+		}
+		if at, of := agentAndTask(m.task.ID()); m.loop == c.key && at == name && of == task {
+			return m
+		}
+	}
+	return nil
+}
+
+// callWait is how long approve waits for the call that began the task to
+// have it.
+const callWait = 5 * time.Second
+
+// approve is the loop's a2amcp.Options.Approve. The call an agent asks to be
+// allowed is put to the loop's elicitor, as a call of a created peer's is
+// (tools/a2a's WithAskCaller), in words that name the agent and say which are
+// its own, on the context of the agent_send call whose task it is, where it
+// and its answer are recorded. A call that was given no task has the loop's
+// context alone. Nothing but a yes or a no decides: the task then waits on.
+func (c *peerSet) approve(ctx context.Context, a a2amcp.Approval) (a2amcp.Decision, bool) {
+	m := c.atAgent(a.Agent, a.Task)
+	for until := time.Now().Add(callWait); m == nil && ctx.Err() == nil && time.Now().Before(until); m = c.atAgent(a.Agent, a.Task) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	on := extension.WithOwner(context.Background(), c.key)
+	if m != nil {
+		on = m.rec
+	}
+	on, cancel := context.WithCancel(heldtask.With(on))
+	defer cancel()
+	defer context.AfterFunc(ctx, cancel)()
+	// What a call of the loop's asks through, which the context of a task
+	// found again has not.
+	elicit := agenttool.Elicitor(c.asking)
+	if c.key == "" {
+		elicit = c.env.Kit().Config().ToolElicitor
+	}
+	var said agenttool.Answer
+	keep := func(ctx context.Context, q agenttool.Elicitation) (ans agenttool.Answer, err error) {
+		said, err = elicit(ctx, q)
+		return said, err
+	}
+	// The agent's words are of any form: each is one line of a bounded length,
+	// and the arguments JSON. The call's id is not one of this session's,
+	// whatever the agent calls it: the answer is for this call alone, and no
+	// rule is offered with it (agent.Session.QuestionOffer).
+	oneLine := func(s string, n int) string { return clip(view.CleanLine(s), n) }
+	args := a.Arguments
+	if !json.Valid(args) {
+		args, _ = json.Marshal(string(args))
+	}
+	d, ok := agentturn.Ask(agenttool.ContextWithElicitor(on, keep), agentturn.AskedCall{
+		CallID: a.Agent + "/" + oneLine(a.CallID, 128), Name: oneLine(a.Name, 128), Args: args, Callee: a.Agent,
+		Decision: &agentturn.ToolDecision{Action: agentturn.Defer, Reason: oneLine(a.Reason, 1000)},
 	})
+	if !ok {
+		return a2amcp.Decision{}, false
+	}
+	return a2amcp.Decision{Approve: d.Action == agentturn.Allow, Note: said.Note}, true
 }
 
 // agentAndTask reads the agent's name and the A2A task's id out of an MCP

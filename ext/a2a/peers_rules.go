@@ -167,13 +167,7 @@ func checkDefinition(a createArgs) error {
 
 // created counts the created peers, built or not. The caller holds c.mu.
 func (c *peerSet) created() int {
-	n := len(c.defs)
-	for _, p := range c.peers {
-		if !p.outlives {
-			n++
-		}
-	}
-	return n
+	return len(c.defs) + len(c.peers)
 }
 
 // withModelMatchers adds to ms how a rule's specifier matches a

@@ -1,17 +1,19 @@
 package a2a_test
 
-// A configured peer's further answer while its task is held: the report
-// the main agent reads names the peer as the user's config does.
+// What a configured agent says and makes while its task goes on, as events of
+// the agent_send call (agentLink.hear).
 
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/openresponses"
@@ -30,12 +32,19 @@ import (
 // is closed.
 type reporting chan string
 
+// whole is an artifact of one text, told when it is whole.
+func whole(at a2a.TaskInfoProvider, text string) *a2a.TaskArtifactUpdateEvent {
+	ev := a2a.NewArtifactEvent(at, a2a.TextPart{Text: text})
+	ev.LastChunk = true
+	return ev
+}
+
 func (r reporting) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q eventqueue.Queue) error {
 	if err := q.Write(ctx, a2a.NewStatusUpdateEvent(reqCtx, a2a.TaskStateWorking, nil)); err != nil {
 		return err
 	}
 	for text, ok := "so far", true; ok; {
-		if err := q.Write(ctx, a2a.NewArtifactEvent(reqCtx, a2a.TextPart{Text: text})); err != nil {
+		if err := q.Write(ctx, whole(reqCtx, text)); err != nil {
 			return err
 		}
 		held := a2a.NewMessageForTask(a2a.MessageRoleAgent, reqCtx, a2a.TextPart{Text: "held"})
@@ -56,9 +65,9 @@ func (r reporting) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q
 
 func (reporting) Cancel(context.Context, *a2asrv.RequestContext, eventqueue.Queue) error { return nil }
 
-// held is a session whose main agent has sent the configured peer
-// "painter", a reporting agent whose card has another name, a message and
-// has its answer so far. finish completes the peer's task.
+// held is a session whose main agent has sent the configured agent
+// "painter", a reporting one whose card has another name, a message and
+// has its answer so far. finish completes the agent's task.
 func held(t *testing.T) (ctx context.Context, sess *agent.Session, model *procScript, r reporting, finish func()) {
 	t.Helper()
 	r = make(reporting, 64)
@@ -66,7 +75,7 @@ func held(t *testing.T) (ctx context.Context, sess *agent.Session, model *procSc
 	up := serve(t, r) // its card's name is "Card Name"
 	t.Cleanup(finish) // before the server closes, which waits for its requests
 
-	model = &procScript{calls: [][2]string{{daxa2a.SendTool, `{"peer":"painter","input":"go"}`}}}
+	model = &procScript{calls: [][2]string{{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}}}
 	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
 	o.Policy.User.Allow = append(o.Policy.User.Allow, "peer(painter)")
 	o.Extensions = []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
@@ -82,31 +91,28 @@ func held(t *testing.T) (ctx context.Context, sess *agent.Session, model *procSc
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
-	if out := outputs(end); len(out) != 1 || !strings.Contains(out[0], "is running as task") {
+	if out := outputs(end); len(out) != 1 || !strings.Contains(out[0], handedBack) {
 		t.Fatalf("outputs %q, want the message sent", out)
 	}
-	heard(t, ctx, sess)
-	if !strings.Contains(model.mainText(), firstSaid("so far")) {
-		t.Fatalf("the answer so far did not come as a report:\n%s", model.mainText())
-	}
+	waitUntil(t, "the answer so far", func() bool { return strings.Contains(model.mainText(), firstSaid("so far")) })
 	return ctx, sess, model, r, finish
 }
 
-// The card of a configured peer names its agent as it likes: the report
-// names the peer by its configured name.
-func TestAConfiguredPeersReportNamesItAsConfigured(t *testing.T) {
-	t.Skip("an agent's messages and early artifacts are not watched yet")
+// The card of a configured agent names it as it likes: the report names it by
+// its configured name, and its task by the id agent_read takes.
+func TestAnAgentsReportNamesItAsConfigured(t *testing.T) {
 	ctx, sess, model, r, finish := held(t)
 	r <- "CHECK-OK"
 	waitUntil(t, "the report to reach the main agent", func() bool { return len(model.reported()) > 0 })
 	got := model.reported()[0]
-	for _, want := range []string{`[Event from the peer "painter", task "`, `", at `, "CHECK-OK"} {
+	task := taskID.FindStringSubmatch(outputs(&agentturn.RunEnd{Items: openresponses.Items(sess.Agent().State().Transcript)})[0])[1]
+	for _, want := range []string{`[Event from the agent "painter", task "`, `", at `, `; its task "` + task + `"]`, firstSaid("CHECK-OK")} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the report lacks %q:\n%s", want, got)
 		}
 	}
 	if strings.Contains(got, "Card Name") {
-		t.Errorf("the report names the peer as its card does:\n%s", got)
+		t.Errorf("the report names the agent as its card does:\n%s", got)
 	}
 	finish()
 	if err := sess.Agent().WaitForTasks(ctx); err != nil {
@@ -114,10 +120,10 @@ func TestAConfiguredPeersReportNamesItAsConfigured(t *testing.T) {
 	}
 }
 
-// A configured peer's call passes on 32 reports, the answer so far among them, the last saying it is
-// that, and the answers after them come with the task's result.
-func TestAConfiguredPeersLaterAnswersComeWithItsResult(t *testing.T) {
-	t.Skip("an agent's messages and early artifacts are not watched yet")
+// A task's call passes on 32 reports, the answer so far among them, the last
+// saying it is that and what shows the rest; the task's result names the
+// artifacts of all.
+func TestAnAgentsLaterAnswersAreNotReported(t *testing.T) {
 	// The answer so far is the call's first.
 	const reports = 31
 	ctx, sess, model, r, finish := held(t)
@@ -133,8 +139,9 @@ func TestAConfiguredPeersLaterAnswersComeWithItsResult(t *testing.T) {
 	if err := sess.Agent().WaitForTasks(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, "the task's result", func() bool { return strings.Contains(model.mainText(), answer(reports+2)) })
-
+	if err := sess.Agent().WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
 	got := model.reported()
 	if len(got) != reports {
 		t.Fatalf("%d reports, want %d", len(got), reports)
@@ -143,11 +150,163 @@ func TestAConfiguredPeersLaterAnswersComeWithItsResult(t *testing.T) {
 		if !strings.Contains(text, answer(i+1)) {
 			t.Errorf("report %d is not %s:\n%s", i+1, answer(i+1), text)
 		}
-		if last := strings.Contains(text, "this call's last report"); last != (i == reports-1) {
+		if last := strings.Contains(text, "the last you are told until you send to the task again: agent_read shows what it makes after this"); last != (i == reports-1) {
 			t.Errorf("report %d says it is the last: %v", i+1, last)
 		}
 	}
-	if text := model.mainText(); !strings.Contains(text, answer(reports+1)) {
-		t.Errorf("%s is lost", answer(reports+1))
+	late := outputs(&agentturn.RunEnd{Items: came(sess.Agent().State().Transcript, 0)})
+	if n := strings.Count(late[0], "as an a2a.artifact event; read shows it."); n != reports+3 {
+		t.Errorf("the result names %d artifacts, want %d:\n%s", n, reports+3, late[0])
 	}
+}
+
+// abrupt is an agent that, for each message, makes an artifact once release
+// gives it a text, and ends in the same instant.
+type abrupt chan string
+
+func (r abrupt) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q eventqueue.Queue) error {
+	if err := q.Write(ctx, a2a.NewStatusUpdateEvent(reqCtx, a2a.TaskStateWorking, nil)); err != nil {
+		return err
+	}
+	select {
+	case text := <-r:
+		done := a2a.NewStatusUpdateEvent(reqCtx, a2a.TaskStateCompleted, nil)
+		done.Final = true
+		if err := q.Write(ctx, whole(reqCtx, text)); err != nil {
+			return err
+		}
+		return q.Write(ctx, done)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (abrupt) Cancel(context.Context, *a2asrv.RequestContext, eventqueue.Queue) error { return nil }
+
+// What an agent makes as its task ends reaches the model whichever of the two
+// the loop learns first: as an event beside the result, which only names it.
+func TestWhatAnAgentMakesAsItEndsIsNotLost(t *testing.T) {
+	const times = 8
+	r := make(abrupt)
+	up := serve(t, r)
+	send := [2]string{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}
+	model := &chaining{}
+	s := agentsSession{model: turnEnding{Streamer: model}, remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter")}.open(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	for n := range times {
+		model.calls = append(model.calls, send)
+		if _, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+			t.Fatal(err)
+		}
+		text := fmt.Sprintf("LAST-%d.", n)
+		// At different moments of the poll loop's second.
+		time.Sleep(time.Duration(n) * 130 * time.Millisecond)
+		r <- text
+		if err := s.Agent().WaitForTasks(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Agent().WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		told, named := false, 0
+		for _, it := range s.Agent().State().Transcript {
+			if ev, ok := agenttool.EventOf(it); ok && strings.Contains(string(ev.Data), text) {
+				told = true
+			}
+			if o, ok := it.(*openresponses.FunctionCallOutput); ok && strings.Contains(o.Output.Text, "its text came earlier, as an a2a.artifact event") {
+				named++
+			}
+		}
+		// The first result may hold the text too: a2a-mcp leaves it out once
+		// the loop has fetched any.
+		if !told || named < n {
+			t.Fatalf("time %d: told %v, and %d results name an artifact without its text", n, told, named)
+		}
+	}
+}
+
+// A created peer's agent tells the peer and not the main conversation, and the
+// peer's own task ends with its answer once the agent's has.
+func TestAnAgentTellsTheLoopThatSentToIt(t *testing.T) {
+	r := make(reporting, 4)
+	up := serve(t, r)
+	finish := sync.OnceFunc(func() { close(r) })
+	t.Cleanup(finish)
+	model := &onceScript{calls: map[string][][2]string{
+		"main": {
+			{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["agent_send"]}`},
+			{daxa2a.SendTool, sendTo("ay", "go")},
+		},
+		"A": {{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}},
+	}}
+	// told says whether the peer, or the main conversation, was sent an event
+	// of the agent's with text in it.
+	told := func(peer bool, text string) bool {
+		model.mu.Lock()
+		defer model.mu.Unlock()
+		return slices.ContainsFunc(model.sent, func(sent string) bool {
+			return strings.Contains(sent, `,"You are ROLE-A.`) == peer && strings.Contains(sent, `[Event from the agent \"painter\"`) && strings.Contains(sent, text)
+		})
+	}
+	s := agentsSession{model: model, remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter")}.open(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	if _, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the peer to be told", func() bool { return told(true, "so far") })
+	r <- "PAINTED"
+	eventually(t, "the peer to be told again", func() bool { return told(true, "PAINTED") })
+	finish()
+	if err := s.Agent().WaitForTasks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if told(false, "") {
+		t.Error("the main conversation was told of the peer's agent")
+	}
+	if late := outputs(&agentturn.RunEnd{Items: came(s.Agent().State().Transcript, 0)}); len(late) != 2 || late[1] != "done" {
+		t.Errorf("the peer's answer = %q", late)
+	}
+}
+
+// What a task found again makes goes to the call it is resumed under.
+func TestAResumedAgentsTaskReports(t *testing.T) {
+	r := make(reporting, 4)
+	up := serve(t, r)
+	finish := sync.OnceFunc(func() { close(r) })
+	t.Cleanup(finish)
+	a := agentsSession{
+		model:   turnEnding{Streamer: &chaining{calls: [][2]string{{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}}}},
+		remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter"),
+		store: agentsession.NewMemoryStore(), dir: t.TempDir(), udir: t.TempDir(),
+	}
+	first := a.open(t)
+	if _, err := agent.Drive(t.Context(), first, agent.Rules{}, openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	id := first.ID()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := agent.Resume(t.Context(), a.options(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { again.Close() })
+	// It is told of what is made once the agent's stream is taken up again:
+	// until then the result has it.
+	n := 0
+	eventually(t, "a report", func() bool {
+		if n++; n%50 == 1 {
+			select {
+			case r <- fmt.Sprintf("PAINTED-%d", n):
+			default:
+			}
+		}
+		return slices.ContainsFunc(again.Agent().State().Transcript, func(it openresponses.Item) bool {
+			ev, ok := agenttool.EventOf(it)
+			return ok && strings.Contains(string(ev.Data), "PAINTED-")
+		})
+	})
 }

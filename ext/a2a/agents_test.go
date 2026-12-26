@@ -180,9 +180,15 @@ func (s *served) sent() int { return s.count("message/stream") + s.count("messag
 
 func frontAgent(t *testing.T, model openresponses.Streamer) *served {
 	t.Helper()
-	cfg := agentturn.Config{Name: "painter", Description: "Paints things.", Model: model, ModelName: "scripted"}
+	s, _ := serveFront(t, agentturn.Config{Model: model})
+	return s
+}
+
+func serveFront(t *testing.T, cfg agentturn.Config, opts ...fronta2a.Option) (*served, *fronta2a.Executor) {
+	t.Helper()
+	cfg.Name, cfg.Description, cfg.ModelName = "painter", "Paints things.", "scripted"
 	// A message to a working task is taken, as dax serve takes one.
-	exec := fronta2a.New(cfg, fronta2a.WithDeliverWhileBusy())
+	exec := fronta2a.New(cfg, append(opts, fronta2a.WithDeliverWhileBusy())...)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -208,7 +214,7 @@ func frontAgent(t *testing.T, model openresponses.Streamer) *served {
 		rpc.ServeHTTP(w, req)
 		return true
 	}})
-	return s
+	return s, exec
 }
 
 type agentsSession struct {

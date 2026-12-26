@@ -209,44 +209,6 @@ func (echoing) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q eve
 
 func (echoing) Cancel(context.Context, *a2asrv.RequestContext, eventqueue.Queue) error { return nil }
 
-// stalling works until it is cancelled or released, and takes as long
-// over the cancel as the test lets it: it answers a cancel only once
-// released.
-type stalling struct {
-	started   chan a2a.TaskID
-	cancelled chan a2a.TaskID
-	release   chan struct{}
-}
-
-// newStalling is a stalling agent served; it is released before the
-// server closes.
-func newStalling(t *testing.T) (*stalling, *remote) {
-	s := &stalling{started: make(chan a2a.TaskID, 4), cancelled: make(chan a2a.TaskID, 4), release: make(chan struct{})}
-	r := serve(t, s)
-	t.Cleanup(func() { close(s.release) })
-	return s, r
-}
-
-func (s *stalling) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q eventqueue.Queue) error {
-	if err := q.Write(ctx, a2a.NewStatusUpdateEvent(reqCtx, a2a.TaskStateWorking, nil)); err != nil {
-		return err
-	}
-	s.started <- reqCtx.TaskID
-	select {
-	case <-s.release:
-	case <-time.After(10 * time.Second):
-	}
-	return nil
-}
-
-func (s *stalling) Cancel(ctx context.Context, reqCtx *a2asrv.RequestContext, q eventqueue.Queue) error {
-	s.cancelled <- reqCtx.TaskID
-	<-s.release
-	ev := a2a.NewStatusUpdateEvent(reqCtx, a2a.TaskStateCanceled, nil)
-	ev.Final = true
-	return q.Write(ctx, ev)
-}
-
 // asking asks which colour on a task's first message, and paints with
 // the answer when it comes on the same task.
 type asking struct{ cancelled chan a2a.TaskID }

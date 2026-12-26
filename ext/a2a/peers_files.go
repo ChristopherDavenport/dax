@@ -36,8 +36,9 @@ const readTool = "read"
 // filesField is peer_send's argument.
 const filesField = "files"
 
-// peerFilesCall is the call each file to a configured peer is decided as,
-// beside PeerCall. Its subject is "<peer>:<path>": a rule names one file,
+// peerFilesCall is the call each file to a configured agent is decided as,
+// beside PeerCall; none is sent yet (agent_send takes no files), and the
+// rules of the user's config that name it hold. Its subject is "<peer>:<path>": a rule names one file,
 // peer_files(staging:docs/x.md), or every file, peer_files(staging:*).
 const peerFilesCall = "peer_files"
 
@@ -162,21 +163,9 @@ func (c *peerSet) readFiles(ctx context.Context, named toolList) ([]a2atool.File
 	return out, nil
 }
 
-// fileCalls are what a message's files claim: each path as read claims it, and
-// for a configured peer (p, with a claim) a peerFilesCall of each. says is what
-// a question about the message to that peer says, the files named.
-func (c *peerSet) fileCalls(ctx context.Context, p *peer, named toolList) (calls []agenttool.FactCall, says string, err error) {
+// fileCalls are what a message's files claim: each path as read claims it.
+func (c *peerSet) fileCalls(ctx context.Context, named toolList) (calls []agenttool.FactCall, err error) {
 	_, paths, err := c.senderFiles(ctx, named)
-	if err != nil {
-		return nil, "", err
-	}
-	if p != nil && p.claim != "" {
-		names := make([]string, len(paths))
-		for i, f := range paths {
-			names[i] = f.name
-		}
-		says = p.claim + " with the files " + quotedNames(names)
-	}
 	for _, f := range paths {
 		for _, r := range f.reads {
 			if r.Tool == "" {
@@ -184,14 +173,6 @@ func (c *peerSet) fileCalls(ctx context.Context, p *peer, named toolList) (calls
 			}
 			calls = append(calls, r)
 		}
-		if says == "" {
-			continue
-		}
-		args, err := json.Marshal(map[string]string{nameField: p.name + ":" + f.name})
-		if err != nil {
-			return nil, "", err
-		}
-		calls = append(calls, agenttool.FactCall{Tool: peerFilesCall, Args: args, Text: says})
 	}
-	return calls, says, nil
+	return calls, err
 }

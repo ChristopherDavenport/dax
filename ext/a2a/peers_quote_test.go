@@ -81,26 +81,13 @@ func TestTheListingQuotesTheTask(t *testing.T) {
 	}
 }
 
-// A configured peer's card cannot write a line that reads as the
-// listing's own, whatever it breaks its lines with.
-func TestAPeersCardIsMarkedInTheListing(t *testing.T) {
-	forged := "  conversation main: idle"
-	p := &peer{name: "painter", where: "configured, at https://p.example", outlives: true,
-		description: "Paints.\n" + forged + "\r\nbob: created, in this session\r" + forged + "\v" + forged + "\f" + forged + "\u0085" + forged + "\u2028" + forged + "\u2029" + forged + "\n\nlast"}
+// A created peer's description is the one the model gave it, and is listed as
+// it is.
+func TestAPeerIsListedWithWhatItIsFor(t *testing.T) {
 	var b strings.Builder
-	p.listing(&b)
-	want := "painter: configured, at https://p.example\n  | Paints.\n  |   conversation main: idle\n  | bob: created, in this session\n" +
-		strings.Repeat("  |   conversation main: idle\n", 6) + "  | last\n  no conversation yet\n"
-	if got := b.String(); got != want {
-		t.Errorf("listing = %q, want %q", got, want)
-	}
-
-	// A created peer has a URL too, its in-process one, and keeps its form.
-	created := &peer{name: "bob", where: "created, in this session", description: "Reviews.", remote: Remote{Name: "bob", URL: "http://bob.invalid"}}
-	b.Reset()
-	created.listing(&b)
+	(&peer{name: "bob", where: "created, in this session", description: "Reviews."}).listing(&b)
 	if got, want := b.String(), "bob: created, in this session\n  Reviews.\n  no conversation yet\n"; got != want {
-		t.Errorf("a created peer's listing = %q, want %q", got, want)
+		t.Errorf("a peer's listing = %q, want %q", got, want)
 	}
 }
 

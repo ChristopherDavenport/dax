@@ -99,14 +99,14 @@ func TestAToolsQuestionInAPeersRunIsNotPassedUp(t *testing.T) {
 }
 
 // A permission a peer, or a peer's peer, asks with nobody there to answer,
-// as when the person leaves right after sending, waits: whoever attaches is
-// asked, and the call runs. task_cancel and the session's close end the task
+// however many levels down, as when the person leaves right after sending,
+// waits: whoever attaches is asked, and the call runs. task_cancel and the session's close end the task
 // promptly instead, and the call is not run.
 func TestATaskWaitingOnAnUnansweredPermissionEnds(t *testing.T) {
 	touch := [2]string{"bash", `{"command":"touch x"}`}
-	for _, nested := range []bool{false, true} {
+	for levels := range 3 {
 		for _, how := range []string{"attach", "task_cancel", "close"} {
-			t.Run(fmt.Sprintf("nested %v, %s", nested, how), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%d levels nested, %s", levels, how), func(t *testing.T) {
 				calls := map[string][][2]string{
 					"main": {
 						{"peer_create", `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","bash"]}`},
@@ -114,15 +114,18 @@ func TestATaskWaitingOnAnUnansweredPermissionEnds(t *testing.T) {
 					},
 					"A": {touch},
 				}
-				if nested {
-					calls["A"] = [][2]string{
-						{"peer_create", `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["bash"]}`},
-						{"peer_send", sendTo("bee", "go")},
+				for i := range levels {
+					next := string(rune('B' + i))
+					calls[string(rune('A'+i))] = [][2]string{
+						{"peer_create", `{"name":"p-` + strings.ToLower(next) + `","description":"d","instructions":"You are ROLE-` + next + `.","tools":["peer_create","peer_send","bash"]}`},
+						{"peer_send", sendTo("p-"+strings.ToLower(next), "go")},
 					}
-					calls["B"] = [][2]string{touch}
+					calls[next] = [][2]string{touch}
 				}
 				dir := t.TempDir()
 				o := peerOptions(&nestScript{calls: calls}, agentsession.NewMemoryStore(), dir, t.TempDir())
+				depth := 3
+				o.MaxSubagentDepth = &depth
 				o.Extensions = append(o.Extensions, tasks.New())
 				sess, err := agent.New(t.Context(), o)
 				if err != nil {

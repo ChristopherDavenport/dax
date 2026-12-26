@@ -160,9 +160,6 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	case p == nil:
 		c.mu.Unlock()
 		return agenttool.Result{}, fmt.Errorf("no peer named %q: %s lists them", a.Name, ListTool)
-	case p.outlives || p.choose == nil:
-		c.mu.Unlock()
-		return agenttool.Result{}, fmt.Errorf("the peer %s is one the user configured: only a peer you created can be closed", a.Name)
 	}
 	// The busy check and the peer's leaving the set are one step: no send can reach
 	// the peer after the check, and one that took its turn before it is seen as busy.

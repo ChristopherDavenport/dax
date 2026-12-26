@@ -105,14 +105,14 @@ func TestTheProgramsExtensionsFollowDaxsLessThoseLeftOut(t *testing.T) {
 	}
 }
 
-// dax-a2a is always one of dax's: it offers the peer tools with or
-// without a peer in the settings, never a tool per peer, and can be left
-// out like the others.
+// dax-a2a is always one of dax's: it owns the peer and the agent tools
+// with or without an agent in the settings, never a tool per agent, and can
+// be left out like the others.
 func TestDaxA2AIsADefault(t *testing.T) {
 	var p program
 	// task_model is the removed task tool's claim, owned so that a rule
 	// naming it still builds.
-	owns := []string{a2a.CreateTool, a2a.SendTool, a2a.ListTool, a2a.CloseTool, a2a.PeerCall, "peer_files", a2a.ModelCall, "task_model"}
+	owns := []string{a2a.CreateTool, a2a.SendTool, a2a.ListTool, a2a.AgentsTool, a2a.AgentSendTool, a2a.AgentReadTool, a2a.AgentCancelTool, a2a.CloseTool, a2a.PeerCall, "peer_files", a2a.ModelCall, "task_model"}
 	exts, err := p.selected(choice{})
 	if err != nil {
 		t.Fatal(err)
