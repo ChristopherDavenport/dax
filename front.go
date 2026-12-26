@@ -959,6 +959,10 @@ func questionTextOffer(q agentturn.Question, o agent.GrantOffer) string {
 		o.Saved = false
 		return questionOffer(&openresponses.FunctionCall{CallID: c.CallID, Name: c.Name, Arguments: string(c.Args)}, msg, o)
 	}
+	if u := q.Elicitation.URL; u != "" {
+		// A page to open: the whole address, on a line of its own.
+		return "? " + view.Clean(q.Elicitation.Message) + "\n  " + view.Clean(u) + "\n  [y: I will open it / n / Enter to dismiss] "
+	}
 	if extension.IsTextQuestion(q.Elicitation) {
 		return "? " + view.Clean(q.Elicitation.Message) + " [your answer, or n] "
 	}
@@ -990,6 +994,18 @@ func answerLine(line string) (allow, stop bool, note string) {
 // not an explicit no is the answer: "blue" answers "blue", and a bare y
 // or yes "yes".
 func replyOf(q agenttool.Elicitation, line string) agenttool.Answer {
+	if q.URL != "" {
+		// Only a yes or a no is a choice: any other line dismisses it.
+		word, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		ans := agenttool.Answer{Action: agenttool.ActionCancel, Note: strings.TrimSpace(rest)}
+		switch strings.TrimRight(strings.ToLower(word), ",:;.") {
+		case "y", "yes":
+			ans.Action = agenttool.ActionAccept
+		case "n", "no":
+			ans.Action = agenttool.ActionDecline
+		}
+		return ans
+	}
 	if extension.IsTextQuestion(q) {
 		line = strings.TrimSpace(line)
 		word, rest, _ := strings.Cut(line, " ")

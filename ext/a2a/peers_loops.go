@@ -37,6 +37,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/askedby"
 	"github.com/ChristopherDavenport/dax/internal/heldtask"
 )
 
@@ -652,12 +653,15 @@ func (h *hub) originCtx(owner string) context.Context {
 // the peer's puts up (a peer's own peer_send, relaying what a peer of its
 // asks to run) goes to the elicitor of the call that sent the message the
 // run answers, and so up through each level to the person, the call kept
-// (agentturn.AskedCall), which names the peer that asks. Anything else is
-// a question for information, which only the model it is addressed to
-// answers, as its conversation: it is cancelled by policy.
+// (agentturn.AskedCall), which names the peer that asks. A page a server
+// asks to be opened (a URL question) goes up the same way, with no call to
+// allow and saying who asks (askedby). Anything else is a question for
+// information, which only the model it is addressed to answers, as its
+// conversation: it is cancelled by policy.
 func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.Answer, error) {
 	asked, ok := agentturn.AskedCallFrom(ctx)
-	if !ok {
+	page := q.URL != ""
+	if !ok && !page {
 		h.env.Log("[the peer %s: a tool asks you a question; dax does not put a tool's question to you: %s]", view.CleanLine(extension.OwnerFrom(ctx)), clip(view.CleanLine(q.Message), maxToolQuestion))
 		cancel := func(context.Context, agenttool.Elicitation) (agenttool.Answer, error) {
 			return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}, nil
@@ -675,12 +679,21 @@ func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.An
 	if !ok {
 		return agenttool.Answer{Action: agenttool.ActionCancel}, errors.New("nobody can be asked: the call that sent the message has no one to put a question to")
 	}
-	if _, task := agentturn.TaskQuestionFrom(ctx); task {
+	if _, task := agentturn.TaskQuestionFrom(ctx); task || page && heldtask.Is(ctx) {
 		// The caller's elicitor is not told the question is a held
 		// task's, which may wait for somebody to answer.
 		origin = heldtask.With(origin)
 	}
-	octx, cancel := context.WithCancel(agentturn.ContextWithAskedCall(origin, asked))
+	if page {
+		from := askedby.From(ctx)
+		if from.Peer == "" {
+			from.Peer = extension.AgentNameFrom(ctx)
+		}
+		origin = askedby.With(origin, from)
+	} else {
+		origin = agentturn.ContextWithAskedCall(origin, asked)
+	}
+	octx, cancel := context.WithCancel(origin)
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()

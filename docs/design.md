@@ -1040,16 +1040,22 @@ peer's tools at `peer_close` and at the session's close, which cancels
 what waits. An MCP server's question is the same, a result of the call
 (`mcpclient.WithQuestionsAsResults`) answered by the model's next one,
 and `agent/mcpelicit.go` declines one that asks for a credential, in its
-form's fields or in its message. The
-elicitor is for permission: a call the peer escalated (front/a2a's
+form's fields or in its message. A URL question is the exception
+(`mcpclient.WithURLQuestions`, `agent/urlquestion.go`): a page to open is
+the person's, asked through the elicitor, mid-call or as a task's question,
+and no model reads it. Only a server the person set up may ask for one, not
+the executor or a made workspace, where the model's commands run. A created peer's goes up its creators' elicitors
+saying who asks (`internal/askedby`), with no call to allow, so no grant is
+offered with it. The
+elicitor is otherwise for permission: a call the peer escalated (front/a2a's
 `WithEscalation`, which every created peer has) is asked of the person,
 through the call's elicitor while the call runs (`WithAskCaller`) and as
 the held task's question once it has returned (`WithTaskPermissions`,
 `agentturn.Config.AskTaskQuestions`), where with nobody to answer it
 waits for a view, except under `-p`; a call still running is not run, the
 peer's call ends naming what waits. A created
-peer's own elicitor passes up a permission alone and cancels anything
-else by policy. The card must
+peer's own elicitor passes up a permission or a page to open and cancels
+anything else by policy. The card must
 name its endpoint at the configured origin, no redirect to another
 origin is followed, and the peers' token variables are the extension's
 `Secrets`, which the session takes out of every child environment.

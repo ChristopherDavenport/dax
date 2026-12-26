@@ -3118,6 +3118,10 @@ func (s *Session) mcpOptions(name string, dial mcpDial) []mcpclient.Option {
 		mcpclient.WithReconnect(dial),
 		mcpclient.WithReconnected(s.mcpRestarted(name)),
 		mcpclient.WithEnded(s.mcpEnded(name)),
+		// A server's question for a page to open is the person's. Only a
+		// server they set up, which is what is connected here, is offered
+		// it, and asked for one (urlquestion.go).
+		mcpclient.WithURLQuestions(),
 	}, s.mcpCallOptions(name)...)
 }
 

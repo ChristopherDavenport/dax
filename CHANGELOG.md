@@ -5,6 +5,11 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: an MCP server can ask you to open a page (URL mode elicitation: a sign-in, a payment), in the middle of a call or from a task. Only a server you set up may: not the workspace's own tools, where the model's commands run, nor a made workspace's. You are shown the server, the host, its message and the whole address, and dax opens nothing: yes means you will, no declines. The model is shown neither the address nor the message. Before, such a question from a configured server was cancelled. An address that is not what it looks like is refused: a user part, a space or hidden character, a host over 80 bytes, punycode, not a host name or a number read as another address, or over 4096 bytes. It is cancelled under `-p`, over ACP and for a caller of `dax serve --a2a`.
+- Dependencies: agenttool, mcpclient and mcpserver v0.0.49 (from v0.0.48): a client can take a server's URL questions while its forms stay the model's.
+
 ## v0.0.111 - 2026-12-26
 
 - Changed: `peer_send` always returns once the peer has the message, and what the peer says comes back by itself: its answer as the call's late result, and what it says before that as it says it. Its argument `background` is gone; a model that still sends it is not refused. A message into work that is going on is delivered there, as before.

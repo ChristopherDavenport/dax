@@ -9,7 +9,9 @@ package agent
 // policy and recorded. No person and no elicitor is asked. What this file
 // adds is what no model may be asked to give: a credential. A question
 // that asks for one, in its form's fields or in the words of its
-// message, dax declines, so the model is never asked it.
+// message, dax declines, so the model is never asked it. A server takes a
+// credential on a page of its own, which it asks the person to open: a URL
+// question, the one kind that is not the model's (urlquestion.go).
 
 import (
 	"context"
@@ -30,7 +32,7 @@ func (s *Session) refuseCredential(name string) func(context.Context, agenttool.
 		if !looksLikeCredential(q.Schema) && !asksForCredential(q.Message) {
 			return false
 		}
-		s.opts.log("[the MCP server %s asks for what looks like a credential; refused]", view.CleanLine(name))
+		s.opts.log("[the MCP server %s asks for what looks like a credential; refused: dax takes one in no form, only on a page the server asks you to open (a URL question)]", view.CleanLine(name))
 		return true
 	}
 }

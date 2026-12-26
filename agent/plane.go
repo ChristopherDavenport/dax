@@ -26,6 +26,7 @@ import (
 	wstools "github.com/ChristopherDavenport/workspace-mcp/tools"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
+	"github.com/ChristopherDavenport/dax/internal/askedby"
 	"github.com/ChristopherDavenport/dax/internal/heldtask"
 )
 
@@ -462,13 +463,16 @@ func (s *Session) askedWords(call agentturn.AskedCall, message string) (string, 
 	return message, false
 }
 
-// elicit is the session's ToolElicitor, which is for permission alone: a
-// call the policy asks about (agentturn.Ask puts it, the call on the
-// context) goes to the fronts answering as a question event. Any other
-// ask is a tool's request for information, which only the model it works
-// for answers, as the tool's result: it is cancelled by policy, unshown,
-// with a line to the person.
+// elicit is the session's ToolElicitor, which is for permission and for a
+// page to open: a call the policy asks about (agentturn.Ask puts it, the call
+// on the context) goes to the fronts answering as a question event, and so
+// does a URL question (askPage). Any other ask is a tool's request for
+// information, which only the model it works for answers, as the tool's
+// result: it is cancelled by policy, unshown, with a line to the person.
 func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttool.Answer, error) {
+	if q.URL != "" {
+		return s.askPage(ctx, q)
+	}
 	nobody := agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}
 	call, asked := agentturn.AskedCallFrom(ctx)
 	if !asked {
@@ -491,21 +495,10 @@ func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttoo
 	_, task := agentturn.TaskQuestionFrom(ctx)
 	_, caller := callerOf(ctx)
 	waits := (task || heldtask.Is(ctx)) && !s.opts.OneShot && !caller
-	var ans agenttool.Answer
-	var err error
-	for {
-		arrived := s.arrival()
-		ans, err = s.ask(ctx, q)
-		if !waits || !errors.Is(err, errNoOne) {
-			break
-		}
-		select {
-		case <-arrived:
-		case <-ctx.Done():
-			return agenttool.Answer{}, ctx.Err()
-		}
-	}
+	ans, gone, err := s.askWaiting(ctx, q, waits)
 	switch {
+	case gone != nil:
+		return agenttool.Answer{}, gone
 	case err != nil:
 		// Nobody answered: a rule's cancel, not the person's, which the
 		// record would otherwise name as theirs.
@@ -515,6 +508,23 @@ func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttoo
 		ans.Content = json.RawMessage(`{}`)
 	}
 	return ans, nil
+}
+
+// askWaiting is ask, waiting, when waits, until somebody can be asked. gone
+// is ctx's error when it ended during that wait; err is ask's.
+func (s *Session) askWaiting(ctx context.Context, q agenttool.Elicitation, waits bool) (ans agenttool.Answer, gone, err error) {
+	for {
+		arrived := s.arrival()
+		ans, err = s.ask(ctx, q)
+		if !waits || !errors.Is(err, errNoOne) {
+			return ans, nil, err
+		}
+		select {
+		case <-arrived:
+		case <-ctx.Done():
+			return agenttool.Answer{}, ctx.Err(), nil
+		}
+	}
 }
 
 // maxToolQuestion bounds a tool's unasked question in the line about it,
@@ -529,15 +539,10 @@ func clipRunes(text string, n int) string {
 	return text
 }
 
-// askingTool names the tool whose call ctx is, as the transcript has it.
+// askingTool names the tool whose call ctx is (askedby.From).
 func askingTool(ctx context.Context) string {
-	call, ok := agenttool.CallFrom(ctx)
-	if t, found := agentturn.TranscriptFromContext(ctx); ok && found {
-		for _, it := range t {
-			if fc, ok := it.(*openresponses.FunctionCall); ok && fc.CallID == call.ID {
-				return "the tool " + view.CleanLine(fc.Name)
-			}
-		}
+	if name := askedby.From(ctx).Tool; name != "" {
+		return "the tool " + view.CleanLine(name)
 	}
 	return "a tool"
 }
