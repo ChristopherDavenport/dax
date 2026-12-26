@@ -30,7 +30,7 @@ func TestACreatedPeersInstructionsAreItsOwnPrompt(t *testing.T) {
 	sess := newSession(t, script, agentsession.NewMemoryStore())
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
