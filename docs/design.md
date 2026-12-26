@@ -205,7 +205,7 @@ Where dax does not keep to this yet, and what each needs:
    happened to match its first word.
 9. **Background work reports to the session that started it, framed as
    data.** What the model starts and goes on without (a `background`
-   process, or a `peer_send` with `background: true`) hands its
+   process, or a message to a peer) hands its
    result back as the agent's own input. Run as a task (agenttool RFC
    0002), its end is its call's late result and starts a run when the
    session is idle; handed over through `Env.Deliver`, it starts none
@@ -1034,7 +1034,7 @@ the answer (front/a2a, an hour at most); the session's close and `dax
 serve`'s end call `Executor.Close` before the record closes.
 
 A remote agent's question is the model's: `tools/a2a` returns it as the
-`peer_send` call's result, fenced as the agent's words, keeps the task
+`peer_send` call's result, a late one once the task was handed back, fenced as the agent's words, keeps the task
 waiting and sends the conversation's next message on it; dax closes a
 peer's tools at `peer_close` and at the session's close, which cancels
 what waits. An MCP server's question is the same, a result of the call
@@ -1384,18 +1384,25 @@ Work that goes on runs as a task, whose end is its call's late result:
 - the `background` tool's process still running after its first second
   is a task of its call's, and every agent of a session takes tasks. A
   process's end is delivered no other way.
-- a `peer_send` called with `background: true`: the call
-  runs as a task of the main agent's (agenttool's `RunAsTaskFunc`,
-  `ext/a2a/peers_background.go`), and its
-  end is the call's late result, trigger `callee`
+- every message `peer_send` sends: `tools/a2a` hands the call back as soon
+  as the peer names its task (`WithHandBack`), and the task is the
+  sender's, by the peer's own task id. Its end is the call's late result
+  (`WithTaskResult`, `ext/a2a/peers_background.go`), trigger `callee`
   (`agentturn.CalleeTrigger`, ref the call). At most `max_subagents`
-  messages (default 8, `Env.MaxSubagents`) run at once for each
-  conversation that sends them, four times that in the session, and 16
-  over all A2A callers; `tasks`, `task_output`
-  and `task_cancel` list, read and stop them. A user's abort of the
-  run cancels them and the session's close ends them before the record
-  closes (`Env.OnClose`). A call the policy asks about is put through
-  the call's elicitor, and with nobody to answer the end names the call.
+  messages (default 8, `Env.MaxSubagents`) are worked on at once for each
+  conversation that sends them, and four times that over the person's
+  conversations and over all A2A callers'. A message takes its place
+  before it is sent, so that several sent at once cannot all find room.
+  `tasks` and `task_cancel` list and stop them. A user's abort of the run
+  cancels them, and the session's close ends a created peer's before the
+  record closes (`Env.OnClose`). A call the policy asks about is put
+  through the session's elicitor: it waits for somebody to answer, except
+  under `-p` and for an A2A caller, where the end names the call.
+- what an agent says to whoever sent it its message, `peer_send` to
+  `sender`, is no task: front/a2a's `Tell` puts it on the working task as
+  a status message, and the sender's `tools/a2a` emits it as an event of
+  the call that sent the message (`MessageEvent`). Every created peer has
+  `peer_send` for this, and one not given it reaches `sender` alone.
 
 `task_output` reads what a running task prints from whoever runs it: the
 session's own tasks, and over MCP a box's, an ssh remote's and a server's.
@@ -1463,9 +1470,9 @@ peer still winding down, is cancelled and not listed. A detach can hold
 the caller's final status up to five seconds.
 
 `task_cancel` gives the reason `by the model`, which a task dax runs
-itself records (a background `peer_send`). A workspace tool's task is
-cancelled over MCP, whose `tasks/cancel` carries no reason, so its owner is
-not told who cancelled it. A task taken up again on a resume is on the
+itself records. A workspace tool's task is cancelled over MCP and a
+peer's over A2A, whose `tasks/cancel` carry no reason, so the owner is not
+told who cancelled it. A task taken up again on a resume is on the
 list, so `tasks` lists it: one is found where the server outlives the
 session, an executor's or a box's, and never in a local session, whose
 server ends with it.

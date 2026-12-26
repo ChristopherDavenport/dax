@@ -6,8 +6,8 @@ import (
 )
 
 // taskWords is what a task of peer_send's is doing
-// (extension.Extension.TaskWords): the conversation it carries a message
-// to, or whose held task it mirrors, as <peer>/<conversation>.
+// (extension.Extension.TaskWords): the conversation whose message it is
+// working on, as <peer>/<conversation>.
 //
 // The main agent's background note lists it as any task of its own. What
 // a created peer itself started is a task of that peer's agent, and is in

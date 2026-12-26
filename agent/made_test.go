@@ -450,12 +450,13 @@ func TestAGrantIsTheConversationsWhoeverAsked(t *testing.T) {
 func TestAPeersCreateGrantsTheConversation(t *testing.T) {
 	f := &fakeWorkspace{}
 	parent := scripted{calls: append(askPeer("make it", map[string]any{"tools": []string{"make_ws"}}), [2]string{"mcp__w__bash", `{}`})}
-	o := options(t, &taskModels{parent: parent, child: scripted{calls: [][2]string{{"make_ws", `{}`}}}})
+	// The main agent calls the made tool once its peer has answered.
+	o := options(t, waiting{&taskModels{parent: parent, child: scripted{calls: [][2]string{{"make_ws", `{}`}}}}})
 	o.Policy = confirmPolicy(t)
 	o.Extensions = append(o.Extensions, madeMaker(func() extension.NewWorkspace { return f.spec(t, "w", "p1") }))
 	s := newSession(t, withAgents(o, ""))
 	var asked []string
-	if _, err := Drive(t.Context(), s, Rules{
+	if _, err := drivePeers(t.Context(), s, Rules{
 		Permit: func(call *openresponses.FunctionCall, _ string) PermitAnswer {
 			asked = append(asked, call.Name)
 			return PermitAnswer{Allow: true}
@@ -735,7 +736,7 @@ func TestAPeerIsGivenAToolAddedMidSession(t *testing.T) {
 			c.add(t, s)
 			model.calls = askPeer("ping", map[string]any{"tools": []string{c.tool}})[:1]
 			prompt("make a peer")
-			if got := itemsOutputsOf(s); len(got) != 1 || !strings.Contains(got[0], "with the tools "+c.tool+",") {
+			if got := itemsOutputsOf(s); len(got) != 1 || !strings.Contains(got[0], "with the tools "+c.tool+".") {
 				t.Errorf("peer_create answered %q", got)
 			}
 		})

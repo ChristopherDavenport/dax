@@ -204,24 +204,20 @@ func startCommand(command string) string {
 	return string(args)
 }
 
-// drive runs the main agent on text, and returns its calls' outputs.
+// drive runs the main agent on text, waits until each message it sent has been
+// heard from, and returns what its calls came to.
 func drive(t *testing.T, sess *agent.Session, text string) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText(text))
+	defer replying(t.Context(), sess, accepting(t).Reply)()
+	from := len(sess.Agent().State().Transcript)
+	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText(text))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run of %q: %+v, %v", text, end, err)
 	}
-	var out []string
-	for _, it := range end.Items {
-		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-			if _, late := agentsession.LateOf(o); !late {
-				out = append(out, o.Output.Text)
-			}
-		}
-	}
-	return out
+	heard(t, ctx, sess)
+	return outputs(&agentturn.RunEnd{Items: came(sess.Agent().State().Transcript, from)})
 }
 
 // mainCall has the main agent make one call, and returns its output.

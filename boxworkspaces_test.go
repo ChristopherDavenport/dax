@@ -75,7 +75,15 @@ func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, 
 		m.sent = sent
 	}
 	step, task := 0, ""
-	for _, it := range req.Input {
+	input := req.Input
+	if child {
+		input = answeredInput(req)
+		// A peer that sent a message waits for its answer.
+		if unanswered(input) {
+			return openresponses.NewEmitter(sink, openresponses.NewResponse(req)).Complete()
+		}
+	}
+	for _, it := range input {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			if c, ok := m.calls[v.Text()]; ok && !child && v.Role == openresponses.RoleUser {
@@ -122,7 +130,7 @@ func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, 
 
 // startedTask finds the id of a task a call started, which $TASK in a later call of the
 // script names.
-var startedTask = regexp.MustCompile(`running as task ([0-9a-f]{32})`)
+var startedTask = regexp.MustCompile(`running as task ([0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`)
 
 // spacesRig is a session with dax-workspaces over a box server on the fake maker.
 type spacesRig struct {
@@ -199,17 +207,31 @@ func (r *spacesRig) run(t *testing.T, calls ...[2]string) []string {
 	r.model.calls[prompt] = calls
 	r.model.mu.Unlock()
 	before := len(r.outputs())
-	end, err := agent.Drive(ctx, r.s, agent.Rules{
-		Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
-			r.asked, r.why = append(r.asked, c.Name), append(r.why, reason)
-			return agent.PermitAnswer{Allow: !slices.Contains(r.deny, c.Name)}
-		},
-		Reply: func(q agentturn.Question) agenttool.Answer {
-			// A peer's call the policy asks about comes as a question.
+	// A peer's call the policy asks about comes as a question, also after its
+	// message's call has returned: the rig is there to answer all along.
+	var asked sync.Mutex
+	defer r.s.Answering()()
+	defer r.s.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		q, ok := ev.(*agentturn.Question)
+		if !ok {
+			return nil
+		}
+		go func(q agentturn.Question) {
+			asked.Lock()
 			if q.Call != nil {
 				r.asked, r.why = append(r.asked, q.Call.Name), append(r.why, q.Elicitation.Message)
 			}
-			return agenttool.Answer{Action: agenttool.ActionAccept}
+			asked.Unlock()
+			_ = r.s.Reply(ctx, q.ID, agenttool.Answer{Action: agenttool.ActionAccept})
+		}(*q)
+		return nil
+	})()
+	end, err := agent.Drive(ctx, r.s, agent.Rules{
+		Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
+			asked.Lock()
+			defer asked.Unlock()
+			r.asked, r.why = append(r.asked, c.Name), append(r.why, reason)
+			return agent.PermitAnswer{Allow: !slices.Contains(r.deny, c.Name)}
 		},
 	}, openresponses.UserText(prompt))
 	if err != nil {
@@ -224,9 +246,18 @@ func (r *spacesRig) run(t *testing.T, calls ...[2]string) []string {
 // outputs are what the person's calls answered, a task's end after its call among them.
 func (r *spacesRig) outputs() []string {
 	var out []string
-	for _, it := range r.s.Agent().State().Transcript {
+	transcript := r.s.Agent().State().Transcript
+	answers := sendAnswers(transcript)
+	for _, it := range transcript {
 		switch v := it.(type) {
 		case *openresponses.FunctionCallOutput:
+			// A send's answer stands where its call's output was.
+			if answer, ok := answers[v.CallID]; ok {
+				if _, late := openresponses.ItemLate(v); !late {
+					out = append(out, answer)
+				}
+				continue
+			}
 			out = append(out, v.Output.Text)
 		case *openresponses.Message:
 			if v.Role != openresponses.RoleAssistant && !strings.HasPrefix(v.Text(), "step ") {
@@ -532,7 +563,7 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 		}
 	}
 	out := r.run(t, create(`"workspace":"w","tools":["ls"]`),
-		[2]string{"peer_send", `{"peer":"p","input":"go","background":true}`},
+		[2]string{"peer_send", `{"peer":"p","input":"go"}`},
 		[2]string{"workspace_close", `{"name":"w"}`})
 	if got := strings.Join(out, "\n"); !strings.Contains(got, "w is not closed: working in it: p") {
 		t.Errorf("a close while the peer works: %q", got)
@@ -615,7 +646,7 @@ func TestARecordedPeerDoesNotTakeALaterWorkspacesTool(t *testing.T) {
 	for _, when := range []string{"resumed", "resumed again"} {
 		r.resume(t)
 		r.create(t, `{"name":"w"}`)
-		out := r.run(t, sendTo("p", false), sendTo("q", false), [2]string{"peers", `{"name":"q"}`})
+		out := r.run(t, sendTo("p"), sendTo("q"), [2]string{"peers", `{"name":"q"}`})
 		says(t, when+": the send to the peer with a tool left", out[0], "done")
 		says(t, when+": it is told", p.told, "You no longer have mcp__w__bash")
 		if !slices.Contains(p.offered, "read") || slices.ContainsFunc(p.offered, func(n string) bool { return n == "mcp__w__bash" || n == "bash" }) {

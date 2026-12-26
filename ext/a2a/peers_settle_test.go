@@ -31,7 +31,9 @@ func TestANestedPeersCallsAreSettledInItsOwnSessionAfterAnInterrupt(t *testing.T
 	})
 	w := new(daxa2a.Watch)
 	store := agentsession.NewMemoryStore()
-	sess, err := agent.New(t.Context(), loopOptions(model, store, t.TempDir(), t.TempDir(), 3, w))
+	o := loopOptions(model, store, t.TempDir(), t.TempDir(), 3, w)
+	o.Streamer = heldOpen{model} // the run that sent is still going
+	sess, err := agent.New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
 	}

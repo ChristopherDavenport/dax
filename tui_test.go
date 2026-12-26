@@ -921,6 +921,7 @@ func TestASubagentsAskIsAnsweredOnTheScreen(t *testing.T) {
 	r.type_("y")
 	r.waitFile("FROM_TASK", true)
 	r.waitOutput("all done")
+	waitAnswered(t, r.sess)
 	r.quit()
 }
 
@@ -936,6 +937,7 @@ func TestRefusingASubagentsAskOnTheScreenTellsItWhy(t *testing.T) {
 	r.waitOutput("Reason for refusing")
 	r.type_("wrong file\r")
 	r.waitOutput("all done")
+	waitAnswered(t, r.sess)
 	if _, err := os.Stat(filepath.Join(r.dir, "REFUSED")); err == nil {
 		t.Error("a refused call ran")
 	}
@@ -973,6 +975,7 @@ func TestAllowingASubagentsAskWithANoteTellsIt(t *testing.T) {
 	r.type_("keep it short\r")
 	r.waitFile("NOTED", true)
 	r.waitOutput("all done")
+	waitAnswered(t, r.sess)
 	// The note reaches a peer as what its caller said, not as the
 	// person's own message, which a task read.
 	if saw := m.sawInChild(); !strings.Contains(saw, "The caller session said: keep it short") {

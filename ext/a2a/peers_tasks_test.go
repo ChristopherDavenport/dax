@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +28,7 @@ import (
 )
 
 // heldTask finds, in a peer_send output, the task the call handed back.
-var heldTask = regexp.MustCompile(`its task "([^"\\]+)" waits`)
+var heldTask = regexp.MustCompile(`is running as task ([A-Za-z0-9_:-]+)\.`)
 
 // heldScript is the model of both sides. The main agent makes calls, one
 // a request, in order, and answers anything else with "caller saw: " and
@@ -101,7 +102,7 @@ func (s *heldScript) CreateStream(_ context.Context, req openresponses.Request, 
 	}
 	made, last, task := 0, "", ""
 	var users, outs, lines []string
-	for _, it := range sentInput(req) {
+	for _, it := range presented(req) {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			lines = append(lines, fmt.Sprintf("%s: %s", v.Role, v.Text()))
@@ -112,7 +113,7 @@ func (s *heldScript) CreateStream(_ context.Context, req openresponses.Request, 
 			lines = append(lines, fmt.Sprintf("output: %s", v.Output.Text))
 		}
 	}
-	for _, it := range sentInput(req) {
+	for _, it := range presented(req) {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			if v.Role == openresponses.RoleUser {
@@ -191,9 +192,19 @@ func heldSession(t *testing.T, model *heldScript, store agentsession.Store) *age
 // process starting again makes them.
 func heldOptions(model *heldScript, store agentsession.Store, dir, userDir string) agent.Options {
 	o := peerOptions(model, store, dir, userDir)
+	o.Streamer = model // its calls go on while a message is worked on
 	o.Policy.User.Allow = append(o.Policy.User.Allow, "background", "bash", "task_cancel")
 	o.Extensions = append(o.Extensions, tasks.New())
 	return o
+}
+
+// mainRead says a request of the main agent's held every one of words.
+func (s *heldScript) mainRead(words ...string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.mainReqs, func(r string) bool {
+		return !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(r, w) })
+	})
 }
 
 // accepting answers every question put to the person with yes, and logs
@@ -245,8 +256,12 @@ func TestACreatedPeersBackgroundWorkIsHeldAndMirrored(t *testing.T) {
 		t.Logf("output %d: %q", i, o)
 	}
 	t.Logf("the peer's tools: %v", model.tools)
-	if len(out) != 2 || !strings.Contains(out[1], "ending my turn") || !strings.Contains(out[1], "is still working") {
-		t.Fatalf("peer_send's output = %q, want the peer's answer so far and that it is still working", out)
+	if len(out) != 2 || !strings.Contains(out[1], "is running as task") {
+		t.Fatalf("peer_send's output = %q, want the message sent", out)
+	}
+	heard(t, ctx, sess)
+	if !model.mainRead("[Event from the peer \"builder\"", "ending my turn") {
+		t.Errorf("the peer's answer so far did not come as a report")
 	}
 	held := sess.Agent().Tasks()
 	for callID, task := range held {
@@ -334,6 +349,7 @@ func TestACreatedPeersHeldTaskIsCancelled(t *testing.T) {
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
+	heard(t, ctx, sess)
 	if n := len(sess.Agent().Tasks()); n != 1 {
 		t.Fatalf("the main agent holds %d tasks, want the call's; outputs %q", n, outputs(end))
 	}
@@ -356,7 +372,7 @@ func TestACreatedPeersHeldTaskIsCancelled(t *testing.T) {
 	}
 	runsOnAsThePeers(t, sess, "builder", 1, func() bool { return running(command) }, func() bool { return !running(command) })
 	model.add(daxa2a.SendTool, `{"peer":"builder","input":"again"}`)
-	end, err = agent.Drive(ctx, sess, accepting(t), openresponses.UserText("again"))
+	end, err = driven(t, ctx, sess, accepting(t), openresponses.UserText("again"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the next run: %+v, %v", end, err)
 	}
@@ -402,6 +418,7 @@ func TestAMessageToAWorkingPeerIsDeliveredIntoItsTask(t *testing.T) {
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
+	heard(t, ctx, sess)
 	if n := len(sess.Agent().Tasks()); n != 1 {
 		t.Fatalf("the main agent holds %d tasks, want the call's; outputs %q", n, outputs(end))
 	}

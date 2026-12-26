@@ -67,8 +67,12 @@ func (s *handOrders) CreateStream(ctx context.Context, req openresponses.Request
 			return ctx.Err()
 		}
 	}
+	input, err := sentInput(req)
+	if err != nil {
+		return err
+	}
 	answered, last := false, ""
-	for _, it := range req.Input {
+	for _, it := range input {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			if v.Role == openresponses.RoleUser {
@@ -79,6 +83,10 @@ func (s *handOrders) CreateStream(ctx context.Context, req openresponses.Request
 		}
 	}
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	// The message is being worked on: the answer wakes the peer.
+	if answered && strings.HasPrefix(last, sentTo) {
+		return em.Complete()
+	}
 	if !answered {
 		name, args := "mcp__w__bash", `{}`
 		if marker == "HOLDER-MARKER" {
@@ -162,8 +170,21 @@ func newHandSession(t *testing.T, model *handOrders) *handSession {
 	return h
 }
 
-// order has the main agent make one call, and returns what it answered.
+// order has the main agent make one call, and returns what it answered: a
+// message's answer, once it has come.
 func (h *handSession) order(o string) string {
+	h.t.Helper()
+	return h.ordered(o, true)
+}
+
+// send has the main agent make one call, and returns what the call itself
+// returned, without waiting for a message's answer.
+func (h *handSession) send(o string) string {
+	h.t.Helper()
+	return h.ordered(o, false)
+}
+
+func (h *handSession) ordered(o string, wait bool) string {
 	h.t.Helper()
 	ctx, cancel := context.WithTimeout(h.t.Context(), 30*time.Second)
 	defer cancel()
@@ -172,13 +193,10 @@ func (h *handSession) order(o string) string {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	var out []string
-	for _, it := range end.Items {
-		if v, ok := it.(*openresponses.FunctionCallOutput); ok {
-			out = append(out, v.Output.Text)
-		}
+	if wait {
+		answered(h.t, ctx, h.s, allow)
 	}
-	return strings.Join(out, "\n")
+	return strings.Join(outputs(h.s.State().Transcript, end.Items), "\n")
 }
 
 func (h *handSession) want(o, part string) {
@@ -220,13 +238,18 @@ func TestClosingAWorkspaceAnInstanceWorksIn(t *testing.T) {
 	model := &handOrders{gate: make(chan struct{}), entered: make(chan struct{})}
 	h := newHandSession(t, model)
 	defer close(model.gate)
-	h.order(`peer_send {"peer":"holder","input":"go","background":true}`)
+	if got := h.send(`peer_send {"peer":"holder","input":"go"}`); !strings.HasPrefix(got, sentTo+"holder, ") {
+		t.Fatalf("the send answered %q", got)
+	}
 	select {
 	case <-model.entered:
 	case <-time.After(20 * time.Second):
 		t.Fatal("the instance never ran")
 	}
-	h.want(`workspace_close {"name":"w"}`, "w is not closed: working in it: a peer of a peer")
+	// The message is unanswered while the gate holds, so nothing waits for it.
+	if got := h.send(`workspace_close {"name":"w"}`); !strings.Contains(got, "w is not closed: working in it: a peer of a peer") {
+		t.Fatalf("closing the workspace answered %q", got)
+	}
 }
 
 // A peer given to another that cannot be built is tried again at the next

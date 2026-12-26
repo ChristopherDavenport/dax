@@ -126,7 +126,7 @@ func TestACreateAndItsSendInOneResponse(t *testing.T) {
 	sess := newSession(t, model, agentsession.NewMemoryStore())
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
@@ -148,7 +148,7 @@ func TestTwoCreateAndSendPairsRunAtOnce(t *testing.T) {
 	sess := newSession(t, model, agentsession.NewMemoryStore())
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
@@ -174,7 +174,7 @@ func TestASendBeforeItsCreateFails(t *testing.T) {
 	sess := newSession(t, model, agentsession.NewMemoryStore())
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
@@ -203,7 +203,7 @@ func TestACreateTheUserIsAskedAboutAndItsSend(t *testing.T) {
 			defer cancel()
 			var mu sync.Mutex
 			var asked []string
-			end, err := agent.Drive(ctx, sess, agent.Rules{Permit: func(_ *openresponses.FunctionCall, reason string) agent.PermitAnswer {
+			end, err := driven(t, ctx, sess, agent.Rules{Permit: func(_ *openresponses.FunctionCall, reason string) agent.PermitAnswer {
 				mu.Lock()
 				asked = append(asked, reason)
 				mu.Unlock()
@@ -219,12 +219,7 @@ func TestACreateTheUserIsAskedAboutAndItsSend(t *testing.T) {
 			}
 			// A refusal may end the run, so the outputs are the whole
 			// transcript's.
-			var out []string
-			for _, it := range sess.Agent().State().Transcript {
-				if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-					out = append(out, o.Output.Text)
-				}
-			}
+			out := transcriptOutputs(sess)
 			t.Logf("end: %+v; outputs %q", end.Reason, out)
 			if len(out) != 2 {
 				t.Fatalf("outputs %q", out)
@@ -252,7 +247,7 @@ func TestASessionMayCreate256Peers(t *testing.T) {
 	sess := newSession(t, &batchScript{calls: calls}, agentsession.NewMemoryStore())
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}

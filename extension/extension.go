@@ -769,10 +769,9 @@ type Env interface {
 	// children can start children counts the levels and refuses a call
 	// past it.
 	SubagentDepth() int
-	// MaxSubagents is how many sub-agents one conversation may have
-	// working in the background at once, the user's max_subagents: 1 or
-	// more. An extension that runs children in the background refuses one
-	// past it.
+	// MaxSubagents is how many messages to peers one conversation may have
+	// being worked on at once, the user's max_subagents: 1 or more. An
+	// extension that runs children of its own refuses one past it.
 	MaxSubagents() int
 	// EventTypes are the types of the MCP Events that wake the session, as
 	// "server/type", sorted: what the events blocks of the user's

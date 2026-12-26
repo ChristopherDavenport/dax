@@ -58,7 +58,7 @@ func TestASteerQuotesTheTaskAndItsState(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &peer{name: "builder", client: client}
-	res, err := p.steer(context.Background(), "main", newFlight(a2atool.TaskInfo{TaskID: "t", ContextID: "c"}, nil), "go")
+	res, err := p.steer(context.Background(), "main", &flight{info: a2atool.TaskInfo{TaskID: "t", ContextID: "c"}}, "go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,10 +72,10 @@ func TestASteerQuotesTheTaskAndItsState(t *testing.T) {
 func TestTheListingQuotesTheTask(t *testing.T) {
 	since := time.Date(2026, 12, 22, 9, 8, 7, 0, time.Local)
 	p := &peer{name: "builder", where: "created", since: map[string]time.Time{"main": since},
-		flights: map[string]*flight{"main": newFlight(a2atool.TaskInfo{}, namedTask{id: hostile})}}
+		flights: map[string]*flight{"main": {task: namedTask{id: hostile}}}}
 	var b strings.Builder
 	p.listing(&b)
-	want := "builder: created\n  conversation main: working since 09:08:07 on its task \"\", in the background; a message is delivered into it\n"
+	want := "builder: created\n  conversation main: working since 09:08:07 on its task \"\"; a message is delivered into it\n"
 	if got := bare(b.String()); got != want {
 		t.Errorf("outside its quotes = %q\nof %q", got, b.String())
 	}
@@ -108,10 +108,10 @@ func TestAPeersCardIsMarkedInTheListing(t *testing.T) {
 func TestTheListingCutsALongTaskID(t *testing.T) {
 	long := strings.Repeat("a", 1000)
 	p := &peer{name: "builder", where: "created", since: map[string]time.Time{"main": {}},
-		flights: map[string]*flight{"main": newFlight(a2atool.TaskInfo{}, namedTask{id: long})}}
+		flights: map[string]*flight{"main": {task: namedTask{id: long}}}}
 	var b strings.Builder
 	p.listing(&b)
-	if got := b.String(); !strings.Contains(got, "on its task \""+long[:256]+"\", in the background") {
+	if got := b.String(); !strings.Contains(got, "on its task \""+long[:256]+"\"; a message") {
 		t.Errorf("listing = %q", got)
 	}
 }
@@ -142,8 +142,8 @@ func TestTheCloseNoticeQuotesAndCutsTheTaskAndCallIDs(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			var got extension.Delivery
 			h := &hub{env: delivering{got: &got}}
-			h.tellClosed(&mirror{peer: c.peer, label: c.label, call: c.call, task: namedTask{id: c.task}, owned: true})
-			want := fmt.Sprintf(`The background message of the conversation %s of the peer %s (call "", task "") ended when the session closed, and its answer was not delivered. %s.`, c.label, c.peer, kept)
+			h.tellClosed(&mirror{peer: c.peer, label: c.label, call: c.call, task: namedTask{id: c.task}})
+			want := fmt.Sprintf(`The task of the conversation %s of the peer %s (call "", task "") ended when the session closed, and its answer was not delivered. %s.`, c.label, c.peer, kept)
 			if bare(got.Header) != want {
 				t.Errorf("outside its quotes = %q\nof %q", bare(got.Header), got.Header)
 			}

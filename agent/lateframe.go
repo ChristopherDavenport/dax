@@ -143,7 +143,7 @@ func withError(isErr bool) string {
 }
 
 // lateSentence says what ran, how it ended and after how long, and for
-// work that stopped on a call nobody could approve, how to have it asked.
+// work that stopped on a call nobody could approve, that.
 func lateSentence(d extension.LateDetails) string {
 	what := "It"
 	switch {
@@ -162,9 +162,6 @@ func lateSentence(d extension.LateDetails) string {
 	s := fmt.Sprintf("%s %s after %s", what, verb, (time.Duration(d.DurationMS) * time.Millisecond).Round(time.Second))
 	if d.Outcome == extension.LateNeedsApproval {
 		s += ": it needs approval for a call, and nobody answered"
-		if d.ForegroundHint != "" {
-			s += "; " + d.ForegroundHint + ", or allow the call"
-		}
 	}
 	return s + "."
 }

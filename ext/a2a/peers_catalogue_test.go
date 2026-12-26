@@ -88,7 +88,7 @@ func catalogueRun(t *testing.T, model openresponses.Streamer, sub agents.Options
 	t.Cleanup(func() { sess.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
@@ -178,7 +178,7 @@ func TestAPeerRecordedOnARoleIsBuiltAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if end, err := agent.Drive(ctx, first, agent.Rules{}, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
+	if end, err := driven(t, ctx, first, agent.Rules{}, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
 		first.Close()
 		t.Fatalf("the first session's run: %+v, %v", end, err)
 	}
@@ -198,7 +198,7 @@ func TestAPeerRecordedOnARoleIsBuiltAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resumed.Close() })
-	end, err := agent.Drive(ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
+	end, err := driven(t, ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the resumed session's run: %+v, %v", end, err)
 	}

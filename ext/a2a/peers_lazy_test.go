@@ -30,7 +30,7 @@ func TestAResumedSessionBuildsOnlyThePeersSentTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if end, err := agent.Drive(ctx, first, agent.Rules{}, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
+	if end, err := driven(t, ctx, first, agent.Rules{}, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
 		first.Close()
 		t.Fatalf("the first session's run: %+v, %v", end, err)
 	}
@@ -63,7 +63,7 @@ func TestAResumedSessionBuildsOnlyThePeersSentTo(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resumed.Close() })
-	end, err := agent.Drive(ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
+	end, err := driven(t, ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the resumed session's run: %+v, %v", end, err)
 	}

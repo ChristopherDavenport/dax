@@ -55,7 +55,7 @@ func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 	if len(model.looking) == 0 || len(model.working) == 0 {
 		t.Fatalf("the investigation asked %d times, the other peer %d", len(model.looking), len(model.working))
 	}
-	if got := requestTools(model.looking[0]); got != "read,glob,grep,ls,bash,memory_search,tasks,task_output,task_cancel" {
+	if got := requestTools(model.looking[0]); got != "read,glob,grep,ls,bash,memory_search,tasks,task_output,task_cancel,peer_send" {
 		t.Errorf("the investigation's tools %s", got)
 	}
 	for name, req := range map[string]string{"the investigation": model.looking[0].Instructions, "the other peer": model.working[0].Instructions} {

@@ -33,6 +33,8 @@ type askingScript struct {
 	mu       sync.Mutex
 	limit    int
 	peerRead []string
+	// mainRead is the last request the main agent was sent, as it was sent.
+	mainRead string
 }
 
 func (s *askingScript) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
@@ -76,6 +78,10 @@ func (s *askingScript) CreateStream(_ context.Context, req openresponses.Request
 	limit := s.limit
 	s.mu.Unlock()
 	if !strings.Contains(fmt.Sprint(req.Instructions), peerMarker) {
+		sent, _ := json.Marshal(presented(req))
+		s.mu.Lock()
+		s.mainRead = string(sent)
+		s.mu.Unlock()
 		if outputs < limit && outputs < len(s.calls) {
 			return call(s.calls[outputs][0], s.calls[outputs][1])
 		}
@@ -91,7 +97,7 @@ func (s *askingScript) CreateStream(_ context.Context, req openresponses.Request
 	return say("peer read: " + last)
 }
 
-// A peer's call that nobody could approve ends the send naming the
+// A peer's call that nobody could approve ends the message's task naming the
 // call, nothing refused in the person's place, and the conversation
 // stays answerable: the next message, sent where a person answers, runs
 // and the peer can make the call again.
@@ -102,7 +108,14 @@ func TestAPeersCallNobodyCouldApproveStaysAnswerable(t *testing.T) {
 		{daxa2a.SendTool, `{"peer":"reviewer","input":"try again"}`},
 	}}
 	dir := t.TempDir()
-	sess := newSessionIn(t, model, agentsession.NewMemoryStore(), dir)
+	// Under -p a task's question has nobody to wait for.
+	o := peerOptions(model, agentsession.NewMemoryStore(), dir, t.TempDir())
+	o.OneShot = true
+	sess, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	permit := func(call *openresponses.FunctionCall, reason string) agent.PermitAnswer {
@@ -110,7 +123,7 @@ func TestAPeersCallNobodyCouldApproveStaysAnswerable(t *testing.T) {
 		return agent.PermitAnswer{}
 	}
 	// Nobody answers questions: no Reply.
-	end, err := agent.Drive(ctx, sess, agent.Rules{Permit: permit}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{Permit: permit}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the first run: %+v, %v", end, err)
 	}
@@ -118,8 +131,14 @@ func TestAPeersCallNobodyCouldApproveStaysAnswerable(t *testing.T) {
 	for i, o := range out {
 		t.Logf("first run, output %d: %q", i, o)
 	}
-	if len(out) != 2 || !strings.Contains(out[1], "needs input before it can finish: 1 pending tool call(s): bash(") {
-		t.Errorf("the first send read %q, want an error naming the pending bash call", out)
+	if len(out) != 2 || out[1] != `[waiting on: bash {"command":"touch x"}]` {
+		t.Errorf("the first send came to %q, want it to name the pending bash call alone", out)
+	}
+	model.mu.Lock()
+	read := model.mainRead
+	model.mu.Unlock()
+	if !strings.Contains(read, "it needs approval for a call, and nobody answered") {
+		t.Errorf("the main agent's model was not told that nobody answered: %s", read)
 	}
 	if strings.Contains(strings.Join(out, "\n"), "did not answer whether") {
 		t.Errorf("the call was refused in the person's place: %q", out)
@@ -133,7 +152,7 @@ func TestAPeersCallNobodyCouldApproveStaysAnswerable(t *testing.T) {
 	model.limit = 3
 	model.mu.Unlock()
 	asked := 0
-	end, err = agent.Drive(ctx, sess, agent.Rules{Permit: permit, Reply: func(q agentturn.Question) agenttool.Answer {
+	end, err = driven(t, ctx, sess, agent.Rules{Permit: permit, Reply: func(q agentturn.Question) agenttool.Answer {
 		asked++
 		t.Logf("question: %q", q.Elicitation.Message)
 		return agenttool.Answer{Action: agenttool.ActionAccept}

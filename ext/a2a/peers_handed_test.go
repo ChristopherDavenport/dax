@@ -130,6 +130,16 @@ func (s *handScript) then(role string, calls ...[2]string) {
 	s.calls[role] = calls
 }
 
+// await waits for ok, what what says.
+func await(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%s never came", what)
+		}
+	}
+}
+
 // lacks and has report the parts of want that text holds or does not.
 func has(t *testing.T, what, text string, want ...string) {
 	t.Helper()
@@ -270,14 +280,14 @@ func TestAnInstanceHasTheOriginalsGrantAndTheHolderCannotChangeIt(t *testing.T) 
 			createCall(given("sub", "X", []string{"rev"}, "read")),
 			sendCall("rev", "run it"),
 		},
-		"R": {{"bash", `{"command":"touch made"}`}},
+		"R": {{"bash", `{"command":"touch made"}`}, sendCall("worker", "up")},
 	}).all("W", "R")
 	sess := newSession(t, model, agentsession.NewMemoryStore())
 	var mu sync.Mutex
 	var asked []string
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{Reply: func(q agentturn.Question) agenttool.Answer {
+	end, err := driven(t, ctx, sess, agent.Rules{Reply: func(q agentturn.Question) agenttool.Answer {
 		mu.Lock()
 		defer mu.Unlock()
 		if q.Call != nil {
@@ -296,7 +306,9 @@ func TestAnInstanceHasTheOriginalsGrantAndTheHolderCannotChangeIt(t *testing.T) 
 		"the name rev is a peer you were given",
 		"the peer rev was given to you and is not yours to close: it ends when you do",
 		"you were given rev, and hand on only a peer you created",
-		"not here")
+		"not here",
+		// The instance was not given peer_send: it reaches its sender alone.
+		"you may send to the peer sender alone")
 	mu.Lock()
 	defer mu.Unlock()
 	if len(asked) != 1 || !strings.HasPrefix(asked[0], "bash: ") || !strings.Contains(asked[0], "rev") {
@@ -304,7 +316,7 @@ func TestAnInstanceHasTheOriginalsGrantAndTheHolderCannotChangeIt(t *testing.T) 
 	}
 	_, worker := model.offered("W")
 	_, instance := model.offered("R")
-	if slices.Contains(worker, "bash") || !slices.Contains(instance, "bash") || slices.Contains(instance, "read") || slices.Contains(instance, daxa2a.SendTool) {
+	if slices.Contains(worker, "bash") || !slices.Contains(instance, "bash") || slices.Contains(instance, "read") || slices.Contains(instance, daxa2a.ListTool) {
 		t.Errorf("the worker holds %v, the instance %v", worker, instance)
 	}
 }
@@ -438,9 +450,10 @@ func TestARecordGivesAnInstanceNoMoreThanAHandOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := driveMain(t, one, "go"); len(out) != 2 || !strings.Contains(out[1], "Created the peer worker") {
-		t.Fatalf("the first session's outputs: %q", out)
-	}
+	// ay watches, so the message's task stays open: what it said so far comes
+	// as a report.
+	startMain(t, one, "go")
+	await(t, "ay's report", func() bool { return first.read("main", "Created the peer worker") })
 	id := one.ID()
 	if err := one.Close(); err != nil {
 		t.Fatal(err)
@@ -450,9 +463,16 @@ func TestARecordGivesAnInstanceNoMoreThanAHandOn(t *testing.T) {
 		"main": {sendCall("ay", "again")},
 		"A":    {sendCall("worker", "go")},
 		"W":    {sendCall("rev", "ask"), listCall("rev")},
-	}, "R")
+		"R":    {sendCall("worker", "up")},
+	})
 	var mu sync.Mutex
-	var listed string
+	var listed, refused string
+	second.answers["R"] = func(outs []string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		refused = outs[len(outs)-1]
+		return "done"
+	}
 	second.answers["W"] = func(outs []string) string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -464,18 +484,25 @@ func TestARecordGivesAnInstanceNoMoreThanAHandOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { two.Close() })
-	driveMain(t, two, "go on")
+	startMain(t, two, "go on")
+	await(t, "the worker's answer", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return listed != ""
+	})
 	_, instance := second.offered("R")
 	if !slices.Contains(instance, "read") {
 		t.Errorf("the instance holds %v, want read", instance)
 	}
-	for _, not := range []string{"bash", "grep", daxa2a.SendTool, daxa2a.ListTool} {
+	for _, not := range []string{"bash", "grep", daxa2a.ListTool} {
 		if slices.Contains(instance, not) {
 			t.Errorf("the instance holds %s: %v", not, instance)
 		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	// Its peer_send is every peer's: it reaches its sender alone.
+	has(t, "the instance's send", refused, "you may send to the peer sender alone")
 	has(t, "the holder's list", listed, "rev: yours, given to you")
 	lacks(t, "the holder's list", listed, "woken by", "deeper")
 }
@@ -493,7 +520,7 @@ func TestTheQuestionAboutACreateNamesThePeersHandedOn(t *testing.T) {
 	var asked []string
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{Permit: func(_ *openresponses.FunctionCall, reason string) agent.PermitAnswer {
+	end, err := driven(t, ctx, sess, agent.Rules{Permit: func(_ *openresponses.FunctionCall, reason string) agent.PermitAnswer {
 		asked = append(asked, reason)
 		return agent.PermitAnswer{Allow: true}
 	}}, openresponses.UserText("go"))
@@ -670,6 +697,11 @@ func TestAnOutsideCallersPeersAreHandedOnWithinItsOwn(t *testing.T) {
 	sess := teamSession(t, model)
 	drive(t, sess, "go")
 	callerRuns(t, sess, "ALICE work")
+	await(t, "the worker's answer", func() bool {
+		out := model.outputsOf("ALICE")
+		return len(out) == 4 && !strings.Contains(out[3], "is running as task") && len(model.outputsOf("BBB")) == 2 &&
+			!strings.Contains(model.outputsOf("BBB")[0], "is running as task")
+	})
 	out := model.outputsOf("ALICE")
 	if len(out) != 4 {
 		t.Fatalf("the caller's outputs %q", out)

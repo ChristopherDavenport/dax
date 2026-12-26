@@ -218,7 +218,7 @@ type Config struct {
 	// only lower than the user's.
 	MaxSubagentDepth *int `json:"max_subagent_depth,omitempty"`
 	// MaxSubagents is how many messages to peers one conversation may
-	// have running in the background at once: nil, the default, is 8
+	// have being worked on at once: nil, the default, is 8
 	// (DefaultMaxSubagents). A project's file may set it only lower than
 	// the user's.
 	MaxSubagents *int `json:"max_subagents,omitempty"`
@@ -1174,7 +1174,7 @@ const (
 const DefaultSubagentDepth = 3
 
 // DefaultMaxSubagents is how many messages to peers one conversation may
-// have running in the background when max_subagents is not set.
+// have being worked on at once when max_subagents is not set.
 const DefaultMaxSubagents = 8
 
 func CheckMCPName(name string) error {
@@ -2603,7 +2603,7 @@ type Settings struct {
 	// lower, or DefaultSubagentDepth; 0 for none.
 	MaxSubagentDepth int
 	// MaxSubagents is how many messages to peers one conversation may
-	// have running in the background: the user's, the project's where
+	// have being worked on at once: the user's, the project's where
 	// lower, or DefaultMaxSubagents.
 	MaxSubagents int
 	// BashMaxOutput and ToolMaxOutput are the caps on what a bash call's

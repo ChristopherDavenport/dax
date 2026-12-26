@@ -55,7 +55,7 @@ func TestAPeerMadeUnderAClosedNamesIsNotTheClosedOnes(t *testing.T) {
 	sess := newSession(t, model, agentsession.NewMemoryStore())
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
@@ -105,7 +105,7 @@ func TestAResumedSessionKeepsASecondPeersOwnConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	end, err := agent.Drive(ctx, s1, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, s1, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		s1.Close()
 		t.Fatalf("the first run: %+v, %v", end, err)
@@ -125,7 +125,7 @@ func TestAResumedSessionKeepsASecondPeersOwnConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resumed.Close() })
-	end, err = agent.Drive(ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
+	end, err = driven(t, ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the resumed run: %+v, %v", end, err)
 	}
@@ -184,42 +184,28 @@ func (h *hanging) CreateStream(ctx context.Context, req openresponses.Request, s
 		case <-time.After(20 * time.Second):
 			return fmt.Errorf("the peer's run was not cut")
 		}
-	case !isPeer && outs == 1:
-		em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
-		// A message to another conversation than the close's resource names (closeResource),
-		// so the two run at once.
-		// The send to the other conversation and the close run at once; a message to the
-		// close's own conversation goes before the close (closeResource) and takes the time
-		// that the other send needs to reach the peer's model.
-		for _, c := range [][2]string{
-			{daxa2a.SendTool, `{"peer":"reviewer","input":"HANG","conversation":"other"}`},
-			send("settle"),
-			{daxa2a.CloseTool, `{"name":"reviewer","drop_work":true}`},
-		} {
-			fc, err := em.FunctionCall("", c[0])
-			if err != nil {
-				return err
-			}
-			if err := fc.Arguments(c[1]); err != nil {
-				return err
-			}
-			if err := fc.Close(); err != nil {
-				return err
-			}
+	case !isPeer && outs == 2:
+		// The close comes once the peer is at work on the message.
+		select {
+		case <-h.started:
+		case <-time.After(20 * time.Second):
+			return fmt.Errorf("the message never reached the peer")
 		}
-		return em.Complete()
 	}
 	return h.peerScript.CreateStream(ctx, req, sink)
 }
 
-// A peer_close with drop_work while a synchronous peer_send to the peer is in flight cuts
-// the send, which reads that the peer was closed, and closes the peer.
-func TestPeerCloseWithDropWorkCutsASendInFlight(t *testing.T) {
-	// The script's calls at 1 and 2 are made by hanging, in one response.
+// A peer_close with drop_work while a message to the peer is being worked on
+// cancels its task and cuts the peer's run, and closes the peer.
+func TestPeerCloseWithDropWorkCutsAMessageBeingWorkedOn(t *testing.T) {
 	model := &hanging{started: make(chan struct{}), cut: make(chan struct{}), peerScript: &peerScript{calls: [][2]string{
-		reviewerCreate(), {}, {}, {}, {daxa2a.ListTool, `{}`},
+		reviewerCreate(),
+		{daxa2a.SendTool, `{"peer":"reviewer","input":"HANG"}`},
+		{daxa2a.CloseTool, `{"name":"reviewer","drop_work":true}`},
+		{daxa2a.ListTool, `{}`},
 	}}}
 	opts := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+	opts.Streamer = model // it goes on without the answer
 	// Dropping work asks the person by default; the test lets it through unasked.
 	opts.Policy.User.Allow = append(opts.Policy.User.Allow, daxa2a.CloseTool+"(peer:drop:*)")
 	sess, err := agent.New(t.Context(), opts)
@@ -229,7 +215,7 @@ func TestPeerCloseWithDropWorkCutsASendInFlight(t *testing.T) {
 	t.Cleanup(func() { sess.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
@@ -239,19 +225,21 @@ func TestPeerCloseWithDropWorkCutsASendInFlight(t *testing.T) {
 	}
 	select {
 	case <-model.cut:
-	default:
+	case <-time.After(5 * time.Second):
 		t.Errorf("the peer's run was never cut")
 	}
-	if len(out) != 5 {
-		t.Fatalf("%d outputs, want 5", len(out))
+	if len(out) != 4 {
+		t.Fatalf("%d outputs, want 4", len(out))
 	}
-	if !strings.Contains(strings.ToLower(out[1]), "closed") {
-		t.Errorf("the cut send read %q, want it to say the peer was closed", out[1])
+	// The message's late result is its task's cancellation, with no words of
+	// the peer's.
+	if out[1] != "" {
+		t.Errorf("the cancelled message came to %q, want nothing", out[1])
 	}
-	if !strings.Contains(out[3], "Closed the peer reviewer") {
-		t.Errorf("the close: %q", out[3])
+	if !strings.Contains(out[2], "Closed the peer reviewer") || !strings.Contains(out[2], "Its running work was cancelled") {
+		t.Errorf("the close: %q", out[2])
 	}
-	if strings.Contains(out[4], "reviewer") {
-		t.Errorf("the peer is still listed: %q", out[4])
+	if strings.Contains(out[3], "reviewer") {
+		t.Errorf("the peer is still listed: %q", out[3])
 	}
 }

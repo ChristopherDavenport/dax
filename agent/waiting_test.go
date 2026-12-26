@@ -132,21 +132,28 @@ func TestAWithdrawnHeldPermissionStopsWaiting(t *testing.T) {
 	}
 }
 
-// An A2A caller's question waits for a view, which a front answering is
-// not, and when the last view goes while it is shown it waits for the
-// next.
-func TestAnA2ACallersHeldPermissionWaitsForAView(t *testing.T) {
+// An A2A caller's question is not waited for: with no view it is cancelled by
+// policy at once, a front answering not being one, and when the last view goes
+// while it is shown, it is closed and cancelled, and no later view is asked it.
+func TestAnA2ACallersHeldPermissionIsNotWaitedFor(t *testing.T) {
 	s, asked, closed := waitingSession(t)
 	// As dax serve holds it, for as long as the session is served.
 	defer s.Answering()()
-	got := elicitHeld(context.WithValue(t.Context(), peerKey{}, "caller (session x)"), s)
-	stillWaits(t, got, asked, "with no view")
+	caller := context.WithValue(t.Context(), peerKey{}, "caller (session x)")
+	refused := func(got chan answered, when string) {
+		t.Helper()
+		if a := ended(t, got); a.err != nil || a.ans.Action != agenttool.ActionCancel || a.ans.By != agenttool.ByPolicy {
+			t.Errorf("%s: answer %+v, %v, want a cancel by policy", when, a.ans, a.err)
+		}
+	}
+	refused(elicitHeld(caller, s), "with no view")
 	// A front answering is not a view: nothing changes for it.
 	defer s.Answering()()
-	stillWaits(t, got, asked, "with another front answering")
+	refused(elicitHeld(caller, s), "with another front answering")
 
 	leave := s.SubscribeView(follow(asked, closed))
-	first := shown(t, asked, "when a view attaches")
+	got := elicitHeld(caller, s)
+	first := shown(t, asked, "with a view attached")
 	if !strings.Contains(first.Elicitation.Message, "caller (session x)") {
 		t.Errorf("the question %q does not name the caller", first.Elicitation.Message)
 	}
@@ -163,18 +170,21 @@ func TestAnA2ACallersHeldPermissionWaitsForAView(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the question was not closed once the view had gone")
 	}
-	stillWaits(t, got, asked, "once the view has gone")
+	refused(got, "once the view has gone")
 
 	next := make(chan agentturn.Question, 16)
 	defer s.SubscribeView(follow(next, make(chan string, 16)))()
-	q := shown(t, next, "when the next view attaches")
+	select {
+	case q := <-next:
+		t.Fatalf("the next view was asked the ended question %q", q.Elicitation.Message)
+	case <-time.After(200 * time.Millisecond):
+	}
+	got = elicitHeld(caller, s)
+	q := shown(t, next, "with the next view attached")
 	if err := s.Reply(t.Context(), q.ID, agenttool.Answer{Action: agenttool.ActionAccept}); err != nil {
 		t.Fatal(err)
 	}
 	if a := ended(t, got); a.err != nil || a.ans.Action != agenttool.ActionAccept {
 		t.Errorf("answer %+v, %v", a.ans, a.err)
-	}
-	if n := len(next); n != 0 {
-		t.Errorf("the next view was asked %d more times", n)
 	}
 }

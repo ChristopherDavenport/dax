@@ -257,18 +257,20 @@ func TestADeferredServersToolIsGivenToASubagentUnloaded(t *testing.T) {
 			sent = append(sent, f.Name)
 		}
 	}
-	// Its own task tools come with being a peer.
-	if !slices.Equal(sent, []string{"read", "mcp__held__where", "tasks", "task_output", "task_cancel"}) {
-		t.Errorf("the peer was sent %v, want read, the held tool and its task tools", sent)
+	// Its own task tools and peer_send come with being a peer.
+	if !slices.Equal(sent, []string{"read", "mcp__held__where", "tasks", "task_output", "task_cancel", "peer_send"}) {
+		t.Errorf("the peer was sent %v, want read, the held tool and its own tools", sent)
 	}
 	if !slices.Equal(asked, []string{"mcp__held__where"}) {
 		t.Errorf("asked about %v, want the peer's call of the held tool", asked)
 	}
 	parent.mu.Lock()
 	defer parent.mu.Unlock()
-	// Three requests: one for each of the two calls, and the answer (a
-	// task was one call, and two requests).
-	if len(parent.tools) != 3 || !slices.Equal(parent.tools[0], parent.tools[1]) || !slices.Equal(parent.tools[0], parent.tools[2]) {
+	// A request for each of the two calls and one that says the message is
+	// being worked on; its answer wakes the agent for a fourth, or is in by
+	// the third.
+	changed := slices.ContainsFunc(parent.tools, func(tools []string) bool { return !slices.Equal(tools, parent.tools[0]) })
+	if n := len(parent.tools); n < 3 || n > 4 || changed {
 		t.Errorf("the main agent's tools changed across the calls: %v", parent.tools)
 	}
 	if slices.Contains(parent.tools[1], "mcp__held__where") || len(s.Info().Loaded) != 0 {

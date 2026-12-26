@@ -212,16 +212,21 @@ func (r *madeRig) commits(t *testing.T) string {
 	return r.output("git", append(r.git, "log", "--all", "--format=%s")...)
 }
 
-// committer is a peer in the workspace name that writes a file and commits it as subject.
+// committer is a peer in the workspace name that writes a file and commits it as subject,
+// and then answers finished(name).
 func committer(name, subject string) *gatedModel {
-	return &gatedModel{pauseTool: "mcp__" + name + "__bash", calls: []gatedCall{
+	return &gatedModel{pauseTool: "mcp__" + name + "__bash", last: finished(name), calls: []gatedCall{
 		{"", "mcp__" + name + "__write", `{"path":"` + subject + `.txt","content":"from the peer\n"}`},
 		{"", "mcp__" + name + "__bash", `{"command":"git add -A && git -c user.name=t -c user.email=t@t commit -q -m ` + subject + `"}`},
 	}}
 }
 
+// finished is what the committer in the workspace name answers once its calls are made.
+func finished(name string) string { return "FINISHED-" + name }
+
 // given is the calls that hand the made workspace name to a peer of that name and have
-// it work, once made.
+// it work, once made. The message's call returns at once, so what follows waits for the
+// peer's answer.
 func given(name string) []gatedCall {
 	return []gatedCall{
 		{"Workspace " + name + " is made", "peer_create", `{"name":"in-` + name + `","description":"commits a file","workspace":"` + name + `"}`},
@@ -238,10 +243,10 @@ func TestWorkspaceFromTheDirectoryDocker(t *testing.T) {
 	before := dockerHeld(r.output)
 	calls := []gatedCall{{"", "workspace_create", `{"name":"w"}`}}
 	calls = append(calls, given("w")...)
-	calls = append(calls, gatedCall{"", "workspace_close", `{"name":"w"}`},
+	calls = append(calls, gatedCall{finished("w"), "workspace_close", `{"name":"w"}`},
 		gatedCall{"Workspace w is closed", "workspace_create", `{"name":"d"}`})
 	calls = append(calls, given("d")...)
-	calls = append(calls, gatedCall{"", "workspace_close", `{"name":"d","drop_work":true}`},
+	calls = append(calls, gatedCall{finished("d"), "workspace_close", `{"name":"d","drop_work":true}`},
 		gatedCall{"its work is dropped", "peer_create", `{"name":"maker","description":"works apart","instructions":"MARK-maker.","tools":["workspace_create"]}`},
 		gatedCall{"", "peer_send", `{"peer":"maker","input":"make a workspace and write in it"}`},
 		gatedCall{"MAKER-FINISHED", "bash", `{"command":"sleep 2"}`},
@@ -280,7 +285,7 @@ func TestWorkspaceDerivedInABoxDocker(t *testing.T) {
 	before := dockerHeld(r.output)
 	calls := []gatedCall{{"", "workspaces", `{}`}, {"", "workspace_create", `{"name":"w","from":"$BOX"}`}}
 	calls = append(calls, given("w")...)
-	calls = append(calls, gatedCall{"", "workspace_close", `{"name":"w"}`},
+	calls = append(calls, gatedCall{finished("w"), "workspace_close", `{"name":"w"}`},
 		gatedCall{"Workspace w is closed", "bash", `{"command":"ref=$(git for-each-ref --format='%(refname)' refs/heads/brought | head -1); echo REF=$ref; git log -1 --format=%s $ref; git merge --no-edit $ref"}`})
 	parent := &gatedModel{calls: calls}
 	out := r.run(t, &madeDuo{parent: parent, in: map[string]*gatedModel{"w": committer("w", "peer-work")}}, "--box")
@@ -314,7 +319,8 @@ func TestWorkspaceCheckDocker(t *testing.T) {
 	}}
 	calls := []gatedCall{{"", "workspaces", `{}`}, {"", "workspace_create", `{"name":"w","from":"$BOX"}`}}
 	calls = append(calls, given("w")...)
-	calls = append(calls, gatedCall{"", "check", `{"name":"go-test"}`},
+	// The peer answers "did it" once its check has its state.
+	calls = append(calls, gatedCall{"did it", "check", `{"name":"go-test"}`},
 		gatedCall{`"state":"passed"`, "workspace_close", `{"name":"w","drop_work":true}`},
 		gatedCall{wait: "its work is dropped"})
 	parent := &gatedModel{calls: calls}

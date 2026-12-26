@@ -191,6 +191,34 @@ func (e *deployServer) waitFresh(t *testing.T, n int32) {
 	eventually(t, fmt.Sprintf("%d watches polling", n), func() bool { return e.fresh.Load() >= n })
 }
 
+// returned is what the transcript's last call itself returned, whatever came
+// of it later.
+func returned(sess *agent.Session) string {
+	out := ""
+	for _, it := range sess.State().Transcript {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			if _, late := openresponses.ItemLate(o); !late {
+				out = o.Output.Text
+			}
+		}
+	}
+	return out
+}
+
+// stillWorking is how many of the session's tasks have not ended: a watching
+// peer's message is one for as long as it watches.
+func stillWorking(sess *agent.Session) int {
+	n := 0
+	for _, task := range sess.Agent().Tasks() {
+		select {
+		case <-task.Done():
+		default:
+			n++
+		}
+	}
+	return n
+}
+
 // holds says the main conversation holds text.
 func holds(sess *agent.Session, text string) bool {
 	return slices.ContainsFunc(sess.State().Transcript, func(it openresponses.Item) bool {
@@ -258,8 +286,8 @@ func TestAWatchingPeerIsWokenByAnEvent(t *testing.T) {
 	model.add("main", daxa2a.SendTool, `{"peer":"w","input":"watch"}`)
 	sess := watchSession(t, model, es)
 	out := drive(t, sess, "go")
-	if len(out) != 2 || !strings.Contains(out[0], "It will watch ci/deploy") || !strings.Contains(out[1], "is watching for events; what it answers to one arrives as it comes") {
-		t.Fatalf("outputs = %q, want the peer watching and its task handed back", out)
+	if len(out) != 2 || !strings.Contains(out[0], "It will watch ci/deploy") || !strings.HasPrefix(out[1], "The message to the peer w, conversation main is running as task ") || stillWorking(sess) != 1 {
+		t.Fatalf("outputs = %q with %d tasks working, want the peer watching and its task open", out, stillWorking(sess))
 	}
 	es.waitFresh(t, 2)
 	es.emit(t, "dep-1")
@@ -366,16 +394,17 @@ func TestAWatcherMadeAgainIsNotGivenTheLimitAgain(t *testing.T) {
 		t.Helper()
 		call(daxa2a.CloseTool, `{"name":"w","drop_work":true}`)
 		call(daxa2a.CreateTool, createPeer("w", "AAA-MARKER", watchingW))
-		return call(daxa2a.SendTool, `{"peer":"w","input":"watch"}`)
+		call(daxa2a.SendTool, `{"peer":"w","input":"watch"}`)
+		return returned(sess)
 	}
-	if got := again(); !strings.Contains(got, "is watching for events") {
-		t.Fatalf("below the limit the peer made again answered %q", got)
+	if got := again(); strings.Contains(got, "is not watching") || stillWorking(sess) != 1 {
+		t.Fatalf("below the limit the peer made again answered %q with %d tasks working, want it watching", got, stillWorking(sess))
 	}
 	es.waitFresh(t, 3)
 	es.emit(t, "dep-2")
 	settled(t, sess, "woke dep-2", "no longer watches ci deploy: "+spentWords)
-	if got := again(); !strings.Contains(got, "[w is not watching: "+spentWords) || strings.Contains(got, "is watching for events") {
-		t.Errorf("at the limit the peer made again answered %q", got)
+	if got := again(); !strings.Contains(got, "[w is not watching: "+spentWords) || stillWorking(sess) != 0 {
+		t.Errorf("at the limit the peer made again answered %q with %d tasks working", got, stillWorking(sess))
 	}
 	es.emit(t, "dep-3")
 	settled(t, sess, "dep-3")
@@ -416,7 +445,8 @@ func TestTheLimitIsOverAllWatchersUntilThePersonWrites(t *testing.T) {
 	settled(t, sess, "no longer watches ci deploy: "+spentWords)
 	send := func() string {
 		t.Helper()
-		return mainCall(t, sess, &model.teamScript, daxa2a.SendTool, `{"peer":"one","input":"more"}`)
+		mainCall(t, sess, &model.teamScript, daxa2a.SendTool, `{"peer":"one","input":"more"}`)
+		return returned(sess)
 	}
 	if got := send(); !strings.Contains(got, "is not watching: "+spentWords) {
 		t.Errorf("a script's message answered %q", got)
@@ -435,9 +465,11 @@ func TestTheLimitIsOverAllWatchersUntilThePersonWrites(t *testing.T) {
 	if got := w.Runs(); got != 0 {
 		t.Errorf("the count is %d after the person wrote", got)
 	}
-	if got := send(); !strings.Contains(got, "is watching for events") || strings.Contains(got, "is not watching") {
-		t.Errorf("after the person wrote, the message answered %q", got)
+	if got := send(); strings.Contains(got, "is not watching") || stillWorking(sess) != 1 {
+		t.Fatalf("after the person wrote, the message answered %q with %d tasks working, want it watching", got, stillWorking(sess))
 	}
+	es.emit(t, "dep-3")
+	settled(t, sess, "woke dep-3")
 }
 
 // TestEventTypesAPeerIsGiven: a loop gives a peer only the event types it
@@ -616,9 +648,27 @@ func TestAResumedSessionsWatchingPeer(t *testing.T) {
 			if got := peersNow(t, resumed, model); strings.Contains(got, "woken by ci/deploy") {
 				t.Errorf("peers, before the peer is built = %q", got)
 			}
-			sent := mainCall(t, resumed, &model.teamScript, daxa2a.SendTool, `{"peer":"w","input":"go"}`)
-			if watching := strings.Contains(sent, "is watching for events"); watching != taken {
-				t.Errorf("the message answered %q", sent)
+			mainCall(t, resumed, &model.teamScript, daxa2a.SendTool, `{"peer":"w","input":"go"}`)
+			// Watching, the message's task stays open and an event wakes
+			// the peer.
+			if n, want := stillWorking(resumed), map[bool]int{true: 1, false: 0}[taken]; n != want {
+				t.Fatalf("%d tasks working, want %d: the message answered %q", n, want, returned(resumed))
+			}
+			if taken {
+				// A watch with no cursor starts at what comes after its
+				// first poll, and the resumed session's own may have one, so
+				// the polls do not say when the peer's is up: events are
+				// sent until one wakes it.
+				n := 0
+				eventually(t, "the peer woken by an event", func() bool {
+					if holds(resumed, "woke dep-") {
+						return true
+					}
+					n++
+					es.emit(t, fmt.Sprintf("dep-%d", n))
+					time.Sleep(200 * time.Millisecond)
+					return false
+				})
 			}
 		})
 	}
@@ -651,11 +701,12 @@ func TestAWatchThatCannotBeSetUp(t *testing.T) {
 	es.waitFresh(t, 1)
 	const why = "jira/issue: the server jira is not connected"
 	out := drive(t, sess, "go")
-	if len(out) != 4 || !strings.Contains(out[1], "is watching for events") || !strings.Contains(out[1], "[both is not watching "+why+"]") {
-		t.Fatalf("outputs = %q, want the peer watching what it can", out)
+	if len(out) != 4 || !strings.HasPrefix(out[1], "The message to the peer both, ") || !strings.Contains(out[1], "[both is not watching "+why+"]") || stillWorking(sess) != 1 {
+		t.Fatalf("outputs = %q with %d tasks working, want the peer watching what it can", out, stillWorking(sess))
 	}
-	if !strings.HasPrefix(out[3], "ok") || !strings.Contains(out[3], "[neither is not watching "+why+"; mute/thing: the server mute offers no events]") {
-		t.Errorf("a peer that can watch nothing answered %q", out[3])
+	const none = "[neither is not watching " + why + "; mute/thing: the server mute offers no events]"
+	if own := returned(sess); out[3] != "ok" || !strings.Contains(own, none) {
+		t.Errorf("a peer that can watch nothing answered %q, its call %q", out[3], own)
 	}
 	es.waitFresh(t, 2)
 	es.emit(t, "dep-1")

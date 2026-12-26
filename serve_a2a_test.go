@@ -774,6 +774,59 @@ func TestASubagentsQuestionInAnA2AConversationNeedsAView(t *testing.T) {
 	}
 }
 
+// A caller's sub-agent's question waiting on a view ends refused once the
+// last view has been gone for the grace: the call does not run, and the
+// message to the sub-agent ends naming it.
+func TestASubagentsQuestionIsRefusedOnceTheViewsAreGone(t *testing.T) {
+	for _, escalate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("escalate %v", escalate), func(t *testing.T) {
+			m := &lastRead{Streamer: &steps{
+				parent: askPeer("write the file"),
+				child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
+			}}
+			rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
+				o.Streamer, o.ViewGrace = m, 200*time.Millisecond
+			}, nil, false)
+			s := serveA2A(t, rig, escalate, t.TempDir())
+			v := &answeringView{}
+			v.attach(t, s.rig.sess, "")
+			done := make(chan *a2a.Task, 1)
+			go func() {
+				task, _ := send(t, s.client(aliceToken), say("c1", "go"))
+				done <- task
+			}()
+			v.waitAsked(t)
+			select {
+			case task := <-done:
+				t.Fatalf("the task ended while its question was shown: %+v", task)
+			default:
+			}
+			v.detach()
+			var task *a2a.Task
+			select {
+			case task = <-done:
+			case <-time.After(15 * time.Second):
+				t.Fatal("the question still waits with no view attached")
+			}
+			if task == nil || task.Status.State != a2a.TaskStateCompleted {
+				t.Fatalf("task %+v, want completed with the call refused", task)
+			}
+			if _, err := os.Stat(filepath.Join(s.rig.dir, "NOTED")); err == nil {
+				t.Error("the call ran")
+			}
+			if asked := v.questions(); len(asked) != 1 || !strings.Contains(asked[0], "the worker sub-agent asks") {
+				t.Errorf("the view was asked %q", asked)
+			}
+			if out := callerOutputs(s, "c1"); len(out) != 2 || !strings.Contains(out[1], "[waiting on: write ") {
+				t.Errorf("the conversation's calls answered %q, want the message ended naming the call", out)
+			}
+			if got := m.text(); !strings.Contains(got, "it needs approval for a call, and nobody answered") {
+				t.Errorf("the caller's model read %q, want the message stopped, needing an approval nobody gave", got)
+			}
+		})
+	}
+}
+
 // A view that reconnects within the grace is shown the question still
 // waiting, and its answer decides the call; and a reply that comes
 // first stands though the last view then detaches.
@@ -1376,18 +1429,12 @@ func TestADaxCallsAServedDax(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, caller, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driveAnswered(t, ctx, caller, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the caller's run: %v, %v", end, err)
 	}
-	var out string
-	for _, it := range caller.Agent().State().Transcript {
-		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-			out = o.Output.Text
-		}
-	}
-	if !strings.Contains(out, "all done") {
-		t.Errorf("the call's output = %q, want the served agent's reply", out)
+	if out := sendOutput(t, caller); !strings.Contains(out, "all done") {
+		t.Errorf("the call's answer = %q, want the served agent's reply", out)
 	}
 	// The caller's record names the served dax as the call's peer, at
 	// the endpoint the call reached, and as what answered it.
@@ -1462,7 +1509,7 @@ func TestADaxAnswersAServedDaxsEscalatedCall(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			if _, err := agent.Drive(ctx, caller, agent.Rules{Reply: reply}, openresponses.UserText("go")); err != nil {
+			if _, err := driveAnswered(t, ctx, caller, agent.Rules{Reply: reply}, openresponses.UserText("go")); err != nil {
 				t.Fatal(err)
 			}
 			if len(asked) != 1 || !strings.HasPrefix(asked[0], "bash: ") {
@@ -1519,8 +1566,9 @@ func TestAnEscalatedCallNobodyAnswersEndsTheCallNamingIt(t *testing.T) {
 		f.a2a, f.a2aEscalate, f.a2aDir = true, true, t.TempDir()
 	})
 	t.Setenv("BUILDER_TOKEN", s.a2aToken())
+	m := &lastRead{Streamer: &steps{parent: [][2]string{{daxa2a.SendTool, `{"peer":"builder","input":"make it"}`}}}}
 	caller, err := agent.New(t.Context(), agent.Options{
-		Model: "scripted", Streamer: &steps{parent: [][2]string{{daxa2a.SendTool, `{"peer":"builder","input":"make it"}`}}}, Dir: t.TempDir(), UserDir: t.TempDir(),
+		Model: "scripted", Streamer: m, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
@@ -1538,21 +1586,17 @@ func TestAnEscalatedCallNobodyAnswersEndsTheCallNamingIt(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, caller, agent.Rules{Reply: reply}, openresponses.UserText("go"))
-	if err != nil {
+	if _, err := driveAnswered(t, ctx, caller, agent.Rules{Reply: reply}, openresponses.UserText("go")); err != nil {
 		t.Fatal(err)
 	}
 	if len(asked) != 1 {
 		t.Errorf("the caller's person was asked %d times, want once:\n%s", len(asked), strings.Join(asked, "\n"))
 	}
-	var out string
-	for _, it := range end.Items {
-		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-			out = o.Output.Text
-		}
+	if out := sendOutput(t, caller); !strings.Contains(out, "[waiting on: bash ") || !strings.Contains(out, "touch PEER") {
+		t.Errorf("the caller's call answered %q, want it to end naming the call the remote waits on", out)
 	}
-	if !strings.Contains(out, "needs input before it can finish") || !strings.Contains(out, "bash(") {
-		t.Errorf("the caller's call read %q, want it to end naming the call the remote waits on", out)
+	if got := m.text(); !strings.Contains(got, "it needs approval for a call, and nobody answered") || !strings.Contains(got, "[waiting on: bash ") {
+		t.Errorf("the caller's model read %q, want the message stopped, needing an approval nobody gave", got)
 	}
 	if _, err := os.Stat(filepath.Join(s.rig.dir, "PEER")); err == nil {
 		t.Error("the call nobody answered ran")
@@ -1746,10 +1790,10 @@ func (callsBuilder) CreateStream(_ context.Context, req openresponses.Request, s
 
 // The two sides of a call mirror each other. A served dax whose model
 // starts a background command and ends its turn keeps its A2A task
-// working; the calling dax's call returns with the served agent's
-// answer so far and holds a task of its own for the rest, so the
-// caller's model ends its turn too, and the served agent's last answer
-// reaches it as the call's late result, in a run of its own.
+// working; the calling dax's call returns at once with a task of its own,
+// so the caller's model ends its turn too, the served agent's answer so
+// far reaches it as an event, and its last answer as the call's late
+// result, each in a run of its own.
 func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 	served := &backgroundThenEnd{command: "sleep 4; echo DONE-P"}
 	s := startServeFront(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = served },
@@ -1782,8 +1826,8 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 			out = o.Output.Text
 		}
 	}
-	if !strings.Contains(out, "ending my turn") || !strings.Contains(out, "is still working") {
-		t.Fatalf("the call's output = %q, want the served agent's answer so far and that it is still working", out)
+	if !strings.HasPrefix(out, sentToPeer+"builder, conversation main is running as task ") {
+		t.Fatalf("the call's output = %q, want the message handed to a task", out)
 	}
 	if n := len(caller.Agent().Tasks()); n != 1 {
 		t.Fatalf("the caller holds %d tasks, want the call's", n)
@@ -1791,11 +1835,20 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 	if err := caller.Agent().WaitForTasks(ctx); err != nil {
 		t.Fatal(err)
 	}
-	last := ""
+	if err := caller.Agent().WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	last, soFar := "", ""
 	for _, it := range caller.Agent().State().Transcript {
 		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleAssistant {
 			last = m.Text()
 		}
+		if ev, ok := agenttool.EventOf(it); ok {
+			soFar += string(ev.Data)
+		}
+	}
+	if !strings.Contains(soFar, "ending my turn") {
+		t.Errorf("the events = %q, want the served agent's answer so far", soFar)
 	}
 	if !strings.HasPrefix(last, "caller saw: ") || !strings.Contains(last, "late result") || !strings.Contains(last, "it said DONE-P") {
 		t.Errorf("the caller's last answer = %q, want it to have read the served agent's last answer as the call's late result", last)

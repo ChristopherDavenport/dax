@@ -135,7 +135,20 @@ func TestClosingAWorkspaceAWatchingPeerIsIn(t *testing.T) {
 	}
 	order(`workspace_create {"name":"w"}`, "Workspace w is made")
 	order(`peer_create {"name":"p","description":"watches","instructions":"PEER-MARKER","workspace":"w","events":["ci/deploy"]}`, "Created the peer p")
-	order(`peer_send {"peer":"p","input":"watch"}`, "is watching for events")
+	// The peer answers, which arrives as an event, and its task stays open:
+	// it is watching.
+	order(`peer_send {"peer":"p","input":"watch"}`, `"name":"agent.artifact"`)
+	open := s.Agent().Tasks()
+	if len(open) != 1 {
+		t.Fatalf("%d tasks open once the peer answered, want the watching one", len(open))
+	}
+	for _, task := range open {
+		select {
+		case <-task.Done():
+			t.Fatal("the peer's task ended, want it watching")
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 	order(`workspace_close {"name":"w"}`, "w is not closed: working in it: p; wait for that work, or cancel its task")
 	order(`tasks {}`, "] peer_send (call ")
 	b, _ := json.Marshal(s.State().Transcript)

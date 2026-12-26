@@ -82,11 +82,13 @@ func TestACreatedPeerHasItsOwnTaskTools(t *testing.T) {
 			for i, o := range outputs(end) {
 				t.Logf("main, first run, output %d: %q", i, o)
 			}
+			heard(t, ctx, sess)
 			model.mu.Lock()
 			offered := slices.Clone(model.tools)
 			model.mu.Unlock()
 			t.Logf("the peer's first request offers: %v", offered)
-			want := append(slices.Clone(tc.granted), taskTools...)
+			// The task tools and peer_send come with being a peer.
+			want := append(append(slices.Clone(tc.granted), taskTools...), daxa2a.SendTool)
 			got := slices.Clone(offered)
 			slices.Sort(want)
 			slices.Sort(got)

@@ -274,7 +274,7 @@ func (p *peer) listing(b *strings.Builder) {
 		switch f := p.flights[l]; {
 		case f != nil:
 			// The task's ID may be a remote agent's text: cut and quoted.
-			fmt.Fprintf(b, "  conversation %s: working since %s on its task %q, in the background; a message is delivered into it\n", l, since.Format("15:04:05"), foreign.Cut(f.task.ID(), foreign.IDBytes))
+			fmt.Fprintf(b, "  conversation %s: working since %s on its task %q; a message is delivered into it\n", l, since.Format("15:04:05"), foreign.Cut(f.task.ID(), foreign.IDBytes))
 		case busy:
 			fmt.Fprintf(b, "  conversation %s: answering a message since %s\n", l, since.Format("15:04:05"))
 		default:

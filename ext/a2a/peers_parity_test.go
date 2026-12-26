@@ -2,7 +2,7 @@ package a2a_test
 
 // A created peer's parity with a sub-agent: its calls count toward the
 // session's limits, a failed model request is retried, and an abort of
-// a message being waited for stops the peer's run.
+// the run that sent it a message stops the peer's run.
 
 import (
 	"context"
@@ -29,6 +29,9 @@ import (
 type parityScript struct {
 	peer func(ctx context.Context, n int, em *openresponses.Emitter, resp *openresponses.Response) error
 
+	// hold has the main agent's turn go on after its calls until it is cut.
+	hold bool
+
 	peerCalls atomic.Int64
 }
 
@@ -47,6 +50,10 @@ func (s *parityScript) CreateStream(ctx context.Context, req openresponses.Reque
 	}
 	calls := [][2]string{creating(), {daxa2a.SendTool, `{"peer":"builder","input":"work"}`}}
 	if outs >= len(calls) {
+		if s.hold {
+			<-ctx.Done()
+			return ctx.Err()
+		}
 		return say(em, "done")
 	}
 	c, err := em.FunctionCall("", calls[outs][0])
@@ -108,23 +115,18 @@ func TestACreatedPeersCallsCountTowardTheSessionsLimit(t *testing.T) {
 			sess := paritySession(t, model, tc.set)
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
-			end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+			end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			var got []string
-			for _, it := range sess.Agent().State().Transcript {
-				if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-					got = append(got, o.Output.Text)
-				}
-			}
+			got := transcriptOutputs(sess)
 			n := model.peerCalls.Load()
 			t.Logf("the run ended %s (%s): %v; the peer made %d requests; outputs %.300q", end.Reason, end.Cause, end.Err, n, got)
 			if n < 3 || n > 6 {
 				t.Errorf("the peer made %d model requests, want about five of the limit's 4500 tokens at 1000 each", n)
 			}
-			if end.Reason != agentturn.ReasonStopped || end.Cause != agentturn.StopGuard {
-				t.Errorf("the run ended %s (%s), want it stopped by the limit's guard", end.Reason, end.Cause)
+			if len(got) != 2 || !strings.Contains(got[1], "guard refused") {
+				t.Errorf("the message came to %q, want the peer stopped by the limit's guard", got)
 			}
 		})
 	}
@@ -153,7 +155,7 @@ func TestACreatedPeersFailedModelRequestIsRetried(t *testing.T) {
 			sess := paritySession(t, model, nil)
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
-			end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+			end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 			if err != nil || end.Reason != agentturn.ReasonDone {
 				t.Fatalf("the run: %+v, %v", end, err)
 			}
@@ -169,14 +171,13 @@ func TestACreatedPeersFailedModelRequestIsRetried(t *testing.T) {
 	}
 }
 
-// An abort while the main agent waits for a created peer's answer stops
-// the peer's run: its model request is cancelled, and the main agent's
-// run ends.
-func TestAnAbortOfAWaitedForMessageStopsThePeersRun(t *testing.T) {
+// An abort of the run that sent a created peer a message stops the peer's
+// run: its model request is cancelled, and the main agent's run ends.
+func TestAnAbortStopsThePeersRun(t *testing.T) {
 	var mu sync.Mutex
 	started := make(chan struct{})
 	cancelled := make(chan error, 1)
-	model := &parityScript{peer: func(ctx context.Context, n int, em *openresponses.Emitter, _ *openresponses.Response) error {
+	model := &parityScript{hold: true, peer: func(ctx context.Context, n int, em *openresponses.Emitter, _ *openresponses.Response) error {
 		mu.Lock()
 		first := n == 1
 		mu.Unlock()
@@ -193,7 +194,7 @@ func TestAnAbortOfAWaitedForMessageStopsThePeersRun(t *testing.T) {
 			return say(em, "too late")
 		}
 	}}
-	sess := paritySession(t, model, nil)
+	sess := paritySession(t, model, func(o *agent.Options) { o.Streamer = model }) // it holds its run open itself
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	type result struct {
@@ -202,7 +203,7 @@ func TestAnAbortOfAWaitedForMessageStopsThePeersRun(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+		end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 		done <- result{end, err}
 	}()
 	select {

@@ -203,6 +203,7 @@ func TestASubagentsQuestionIsAnsweredWithANoteFromAnAttachedView(t *testing.T) {
 	r.type_("keep it short\r")
 	r.waitFile("NOTED", true)
 	r.waitOutput("all done")
+	waitAnswered(t, s.rig.sess)
 	// The note reaches a peer as what its caller said, not as the
 	// person's own message, which a task read.
 	if saw := m.sawInChild(); !strings.Contains(saw, "The caller session said: keep it short") {

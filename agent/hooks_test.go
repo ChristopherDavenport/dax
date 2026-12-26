@@ -202,7 +202,7 @@ echo >> '`+seen+`'
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := Drive(ctx, s, Rules{}, openresponses.UserText("go")); err != nil {
+	if _, err := drivePeers(ctx, s, Rules{}, openresponses.UserText("go")); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(seen)

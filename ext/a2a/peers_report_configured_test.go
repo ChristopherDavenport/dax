@@ -82,11 +82,12 @@ func held(t *testing.T) (ctx context.Context, sess *agent.Session, model *procSc
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
-	if out := outputs(end); len(out) != 1 || !strings.Contains(out[0], "so far") || !strings.Contains(out[0], "is still working") {
-		t.Fatalf("outputs %q, want the peer's answer so far and that it is still working", out)
+	if out := outputs(end); len(out) != 1 || !strings.Contains(out[0], "is running as task") {
+		t.Fatalf("outputs %q, want the message sent", out)
 	}
-	if err := sess.Agent().WaitForIdle(ctx); err != nil {
-		t.Fatal(err)
+	heard(t, ctx, sess)
+	if !strings.Contains(model.mainText(), firstSaid("so far")) {
+		t.Fatalf("the answer so far did not come as a report:\n%s", model.mainText())
 	}
 	return ctx, sess, model, r, finish
 }
@@ -112,10 +113,11 @@ func TestAConfiguredPeersReportNamesItAsConfigured(t *testing.T) {
 	}
 }
 
-// A configured peer's call passes on 32 reports, the last saying it is
+// A configured peer's call passes on 32 reports, the answer so far among them, the last saying it is
 // that, and the answers after them come with the task's result.
 func TestAConfiguredPeersLaterAnswersComeWithItsResult(t *testing.T) {
-	const reports = 32
+	// The answer so far is the call's first.
+	const reports = 31
 	ctx, sess, model, r, finish := held(t)
 	answer := func(n int) string { return fmt.Sprintf("answer-%02d.", n) }
 	for n := 1; n <= reports; n++ {

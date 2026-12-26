@@ -86,7 +86,7 @@ func TestOneMessageToACreatedPeerAnswersManyOfItsCalls(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	asked := 0
-	end, err := agent.Drive(ctx, sess, agent.Rules{
+	end, err := driven(t, ctx, sess, agent.Rules{
 		Permit: func(*openresponses.FunctionCall, string) agent.PermitAnswer { return agent.PermitAnswer{} },
 		Reply: func(agentturn.Question) agenttool.Answer {
 			asked++

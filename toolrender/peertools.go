@@ -113,10 +113,9 @@ func toolList(ts []any) string {
 }
 
 // sendRenderer draws a peer_send call: the peer and the first line of
-// the message, with the conversation when it is not the peer's main one
-// and background when the call set it; below, the start of the answer,
-// a question the peer asked, or what became of the message: delivered
-// into the work, or running as a task.
+// the message, with the conversation when it is not the peer's main one;
+// below, what became of the message, running as a task or delivered into
+// the work, or the start of the answer or question where the call has it.
 type sendRenderer struct{}
 
 func (sendRenderer) Head(c view.Call) (toolview.Line, bool) {
@@ -136,6 +135,7 @@ func (sendRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if conv := strings.TrimSpace(a.str("conversation")); conv != "" && conv != mainConversation {
 		how = append(how, "conversation "+clipTo(conv, modelRunes))
 	}
+	// Of a record from before every message ran as a task.
 	if a.flag(backgroundArg) {
 		how = append(how, "background")
 	}
@@ -156,9 +156,7 @@ func (sendRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		if strings.HasPrefix(c.Output, deliveredPrefix) {
 			return []toolview.Line{dim("delivered into its working task")}, true
 		}
-		// A background message, or one whose answer the peer handed back
-		// as a task it holds: the id is how the model and the person
-		// find it again.
+		// The id is how the model and the person find the task again.
 		if m := backgroundID.FindStringSubmatch(c.Output); m != nil {
 			return []toolview.Line{{toolview.S(toolview.Dim, "↗ running as task "), toolview.S(toolview.Emphasis, m[1])}}, true
 		}

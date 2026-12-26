@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -102,19 +103,33 @@ func TestLimitsStopAThrashingRun(t *testing.T) {
 func TestASubagentsCallsCountTowardTheLimit(t *testing.T) {
 	ctx := context.Background()
 	m := &thrashing{perCall: 1000, peer: true}
-	o := withAgents(options(t, m), "")
+	// The main agent ends its turn once the message is sent, so that the
+	// peer alone spends until its answer is in.
+	o := withAgents(options(t, waiting{m}), "")
 	o.MaxTokens = 4500
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	end, err := promptOn(ctx, s, "go", nil)
-	if err != nil {
+	var mu sync.Mutex
+	var last agentturn.RunEnd
+	defer s.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		if e, ok := ev.(*agentturn.RunEnd); ok {
+			mu.Lock()
+			last = *e
+			mu.Unlock()
+		}
+		return nil
+	})()
+	if _, err := promptOn(ctx, s, "go", nil); err != nil {
 		t.Fatal(err)
 	}
-	if end.Reason != agentturn.ReasonStopped || end.Cause != agentturn.StopGuard {
-		t.Fatalf("ended %s (%s): %v, want stopped by the guard", end.Reason, end.Cause, end.Err)
+	mu.Lock()
+	defer mu.Unlock()
+	// The run the answer woke, or the first if the peer was that quick.
+	if last.Reason != agentturn.ReasonStopped || last.Cause != agentturn.StopGuard {
+		t.Fatalf("ended %s (%s): %v, want stopped by the guard", last.Reason, last.Cause, last.Err)
 	}
 	// The main agent's two calls, peer_create and peer_send (a task was
 	// one), then the peer's three reach 5000: its fourth is refused, and

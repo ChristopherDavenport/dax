@@ -25,8 +25,8 @@ func TestFrameLateResult(t *testing.T) {
 	}{
 		{"a sub-agent that finished", &extension.LateDetails{Kind: extension.LateSubAgent, Name: "fork", Outcome: extension.LateFinished, DurationMS: 90_000},
 			[]string{`task "t1": completed.`, "It was the fork sub-agent, and it finished after 1m30s."}, nil},
-		{"work that needs approval", &extension.LateDetails{Kind: extension.LateSubAgent, Name: "task", Outcome: extension.LateNeedsApproval, DurationMS: 4000, ForegroundHint: "run the task in the foreground"},
-			[]string{`task "t1": stopped.`, "needs approval for a call, and nobody answered; run the task in the foreground, or allow the call"}, nil},
+		{"work that needs approval", &extension.LateDetails{Kind: extension.LateSubAgent, Name: "task", Outcome: extension.LateNeedsApproval, DurationMS: 4000},
+			[]string{`task "t1": stopped.`, "needs approval for a call, and nobody answered."}, nil},
 		{"a peer message", &extension.LateDetails{Kind: extension.LatePeerMessage, Peer: "builder", Conversation: "c1", Outcome: extension.LateFinished, DurationMS: 2000, Note: "The peer kept nothing of the message."},
 			[]string{"a message to the peer builder, conversation c1", "The peer kept nothing of the message."}, nil},
 		{"no details", nil, []string{`task "t1": completed.]`}, []string{"It was", "after"}},
@@ -134,7 +134,7 @@ var quotedValue = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 // the header's one line, which keeps the status and its closing bracket.
 func TestFrameLateResultQuotesWhatOthersChoose(t *testing.T) {
 	long := func(s string) string { return strings.Repeat(s, 500) }
-	details := &extension.LateDetails{Kind: extension.LatePeerMessage, Peer: strings.Repeat("p", 64), Conversation: strings.Repeat("c", 32), Outcome: extension.LateNeedsApproval, DurationMS: 2000, ForegroundHint: "send the message without background", Note: "The peer kept nothing of the message."}
+	details := &extension.LateDetails{Kind: extension.LatePeerMessage, Peer: strings.Repeat("p", 64), Conversation: strings.Repeat("c", 32), Outcome: extension.LateNeedsApproval, DurationMS: 2000, Note: "The peer kept nothing of the message."}
 	for _, tc := range []struct{ name, value string }{
 		{"hostile", hostileID},
 		{"long", long("a")},
@@ -160,7 +160,7 @@ func TestFrameLateResultQuotesWhatOthersChoose(t *testing.T) {
 				}
 				bare := quotedValue.ReplaceAllString(lines[0], `""`)
 				if d != nil {
-					want = `[The late result of your call "" (""), task "": stopped. It was a message to the peer ` + d.Peer + ", conversation " + d.Conversation + ", and it stopped after 2s: it needs approval for a call, and nobody answered; send the message without background, or allow the call. " + d.Note + "]"
+					want = `[The late result of your call "" (""), task "": stopped. It was a message to the peer ` + d.Peer + ", conversation " + d.Conversation + ", and it stopped after 2s: it needs approval for a call, and nobody answered. " + d.Note + "]"
 				}
 				if bare != want {
 					t.Errorf("header outside its quotes = %q, want %q\n%s", bare, want, lines[0])

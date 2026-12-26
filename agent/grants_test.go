@@ -232,7 +232,7 @@ func TestASessionGrantReachesTheSubagents(t *testing.T) {
 			}
 			defer s.Close()
 			var asked, offered []string
-			if _, err := Drive(ctx, s, grantPermit(s, GrantSession, &asked, &offered), openresponses.UserText("go")); err != nil {
+			if _, err := drivePeers(ctx, s, grantPermit(s, GrantSession, &asked, &offered), openresponses.UserText("go")); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := s.SetMode(ctx, mode); err != nil {
@@ -243,7 +243,7 @@ func TestASessionGrantReachesTheSubagents(t *testing.T) {
 			}
 			asked = nil
 			rules := rulesOf(func(c *openresponses.FunctionCall, _ string) bool { asked = append(asked, c.Arguments); return false })
-			if _, err := Drive(ctx, s, rules, openresponses.UserText("look")); err != nil {
+			if _, err := drivePeers(ctx, s, rules, openresponses.UserText("look")); err != nil {
 				t.Fatal(err)
 			}
 			want := 1

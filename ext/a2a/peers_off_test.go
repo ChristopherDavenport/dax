@@ -49,7 +49,7 @@ func TestACreatedPeerIsNotRunWithSubagentsOff(t *testing.T) {
 			defer cancel()
 			drive := func(s *agent.Session) []string {
 				t.Helper()
-				end, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go"))
+				end, err := driven(t, ctx, s, agent.Rules{}, openresponses.UserText("go"))
 				if err != nil || end.Reason != agentturn.ReasonDone {
 					t.Fatalf("the run: %+v, %v", end, err)
 				}

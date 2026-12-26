@@ -22,8 +22,10 @@ import (
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
+	"github.com/a2aproject/a2a-go/a2aclient"
 	"github.com/a2aproject/a2a-go/a2asrv"
 
 	"github.com/ChristopherDavenport/dax/agent"
@@ -179,12 +181,23 @@ func TestAnA2ACallersPeerIsNotOfferedThePersonsToolsAndIsNotGivenThePeerTools(t 
 				t.Errorf("a request of a caller or its peer offers %s: %v", name, names)
 			}
 		}
-		if isPeer && (slices.Contains(names, "peer_send") || slices.Contains(names, "peers")) {
-			t.Errorf("a caller's peer was given the peer tools: %v", names)
+		// It has peer_send, which every peer has, for its sender alone
+		// (checked below), and no other peer tool.
+		if isPeer && (!slices.Contains(names, "peer_send") || slices.Contains(names, "peers") || slices.Contains(names, "peer_close")) {
+			t.Errorf("a caller's peer was offered %v, want peer_send and no other peer tool", names)
 		}
 	}
 	if !peer {
 		t.Error("no request of the caller's peer was seen")
+	}
+	// Its peer_send reaches its sender and no peer.
+	m1 := &steps{parent: viaPeer(), child: [][2]string{{"peer_send", `{"peer":"scout","input":"x"}`}}}
+	rig1 := startRig(t, m1, peerRules, nil, nil, false)
+	if _, err := send(t, serveA2A(t, rig1, false, t.TempDir()).client(aliceToken), say("c1", "look around")); err != nil {
+		t.Fatal(err)
+	}
+	if got := m1.sawInChild(); !strings.Contains(got, "you may send to the peer sender alone") {
+		t.Errorf("a caller's peer sending to a peer was told %q, want it refused", got)
 	}
 	// Nor may a caller give them: its peer has the default tools or fewer.
 	m2 := &steps{parent: [][2]string{{"peer_create", `{"name":"deep","description":"d","tools":["peer_create","peer_send"]}`}}}
@@ -381,15 +394,28 @@ func (m byMessage) CreateStream(ctx context.Context, req openresponses.Request, 
 	return em.Complete()
 }
 
-// callerOutputs are the call outputs the record of the conversation
-// contextID holds, in order.
+// callerOutputs are what the calls the record of the conversation contextID
+// holds were answered, in order: a message's answer where its call's output
+// was.
 func callerOutputs(s *a2aServed, contextID string) []string {
 	s.t.Helper()
 	sess := s.session(contextID)
-	var out []string
+	var held agentturn.Transcript
 	for _, e := range sess.Path(sess.Leaf()) {
 		if it, ok := e.(*agentsession.ItemEntry); ok {
-			if o, ok := it.Item.(*openresponses.FunctionCallOutput); ok {
+			held = append(held, it.Item)
+		}
+	}
+	answers := sendAnswers(held)
+	var out []string
+	for _, it := range held {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			answer, sent := answers[o.CallID]
+			switch _, late := openresponses.ItemLate(o); {
+			case sent && late:
+			case sent:
+				out = append(out, answer)
+			default:
 				out = append(out, o.Output.Text)
 			}
 		}
@@ -463,6 +489,49 @@ func TestAnA2ACallersPeerCreatedInALaterTaskIsFoundAfterARestart(t *testing.T) {
 	say1(s, "c1", "back")
 	if out := callerOutputs(s, "c1"); len(out) != 4 || !strings.Contains(out[3], "seen 1 user messages") {
 		t.Errorf("after the restart: %q, want scout found", out)
+	}
+}
+
+// The sender of a caller's conversation is the caller: a message to the
+// peer sender reaches it as a message of its task, while the task works.
+func TestAnA2ACallersConversationTellsItsCaller(t *testing.T) {
+	rig := startRig(t, &steps{}, peerRules, func(o *agent.Options) {
+		o.Streamer = byMessage{calls: map[string][][2]string{"tell": {{"peer_send", `{"peer":"sender","input":"halfway"}`}}}}
+	}, nil, false)
+	s := serveA2A(t, rig, false, t.TempDir())
+	card := &a2a.AgentCard{URL: s.url + a2aPath, PreferredTransport: a2a.TransportProtocolJSONRPC, ProtocolVersion: string(a2a.Version),
+		Capabilities: a2a.AgentCapabilities{Streaming: true}}
+	c, err := a2aclient.NewFromCard(t.Context(), card,
+		a2aclient.WithJSONRPCTransport(http.DefaultClient), a2aclient.WithInterceptors(bearer{token: aliceToken}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	var told []string
+	var last a2a.TaskState
+	for ev, err := range c.SendStreamingMessage(ctx, &a2a.MessageSendParams{Message: say("c1", "tell")}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, ok := ev.(*a2a.TaskStatusUpdateEvent)
+		if !ok {
+			continue
+		}
+		last = u.Status.State
+		if m := u.Status.Message; m != nil && m.Metadata[fronta2a.MetaMessage] == true {
+			for _, p := range m.Parts {
+				if tp, ok := p.(a2a.TextPart); ok {
+					told = append(told, string(u.Status.State)+" "+tp.Text)
+				}
+			}
+		}
+	}
+	if want := []string{string(a2a.TaskStateWorking) + " halfway"}; !slices.Equal(told, want) || last != a2a.TaskStateCompleted {
+		t.Errorf("the caller was told %q and the task ended %s, want %q and completed", told, last, want)
+	}
+	if out := callerOutputs(s, "c1"); len(out) != 1 || !strings.HasPrefix(out[0], "Sent to whoever sent you your message.") {
+		t.Errorf("the call: %q", out)
 	}
 }
 
