@@ -1253,7 +1253,7 @@ With `language_servers` (or `--language-servers go`, `--language-servers all`)
 the model gets `definition`, `references`, `hover`, `symbols`, `rename` and
 `diagnostics` over a language server of the project (gopls for Go,
 rust-analyzer for Rust, `typescript-language-server` for TypeScript and
-JavaScript, and pyright for Python, not yet tested for real), and `language_server`, which lists, starts, stops
+JavaScript, and pyright for Python, which reads the packages of the project's `.venv`), and `language_server`, which lists, starts, stops
 and rescans the servers. They are tools and nothing more: no diagnostics are
 pushed to the model and nothing is attached to a write's result. `rename`
 returns the edits and applies none; the model applies them with `edit`.
@@ -1694,9 +1694,12 @@ the project's ecosystem from its marker files (a `go.mod`, a `Cargo.toml`, a
 module (`go-test-<dir>` for a module in a directory, one pair for each module),
 `rust-test` for a Rust project, and `typescript-test` for a Node one with a
 lockfile of npm's or pnpm's (vitest, jest or `node --test`, or its `test` script
-as it is, whose pass is then not definitive). The entry for Python is not yet
-tested against a real project. A project that is found and gets no check, such as
-a Node one with no lockfile or no test script, is named in the place statement
+as it is, whose pass is then not definitive). A uv project with pytest in its
+`uv.lock` gets `python-test`: in a box its packages are installed first, offline,
+from this machine's uv cache or a `fetch`; in a session on this machine nothing
+is, so run `uv sync` yourself. No pass of it is definitive yet, since no list of
+the tests that must run is made. A project that is found and gets no check, such as
+a Node one with no lockfile or no test script, or a pip or poetry one, is named in the place statement
 with the reason. The model runs one by name with `check`, `check_status` lists
 them, and a failed one names the failing tests (`tests` in the result: counts, and
 each failure's package, test and the end of its output). The model names a check
