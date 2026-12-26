@@ -184,6 +184,15 @@ func (m *instructionsSeen) seen() []string {
 	return out
 }
 
+// holdsAPeers fails unless a peer made one of the requests whose
+// instructions are given: without one, a check of them says nothing of peers.
+func holdsAPeers(t *testing.T, instructions []string) {
+	t.Helper()
+	if !slices.ContainsFunc(instructions, func(in string) bool { return strings.Contains(in, "You are a sub-agent of dax") }) {
+		t.Fatalf("none of the %d requests was a peer's", len(instructions))
+	}
+}
+
 // A caller's requests, its own and its peers', carry no memory
 // block: the person's memory, their user scope across every project
 // included, is shown to the person's own requests alone, and the
@@ -194,7 +203,7 @@ func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
 		withThePersonsOwn(t)(o)
 		o.Streamer = m
 	}, nil, false)
-	if _, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
+	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
 		t.Fatal(err)
 	}
 	if mine := strings.Join(m.seen(), "\n"); !strings.Contains(mine, "zebra") {
@@ -205,9 +214,7 @@ func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	theirs := m.seen()
-	if len(theirs) < 4 {
-		t.Fatalf("the caller's run made %d requests, want its own and its peer's", len(theirs))
-	}
+	holdsAPeers(t, theirs)
 	for _, in := range theirs {
 		if strings.Contains(in, "zebra") || strings.Contains(in, "launch-code") {
 			t.Errorf("a caller's request carries the person's memory:\n%s", in)
@@ -221,7 +228,7 @@ func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
 		t.Error("the caller's conversation records the person's memory")
 	}
 	// The person's next request still carries it.
-	if _, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("again")); err != nil {
+	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("again")); err != nil {
 		t.Fatal(err)
 	}
 	if mine := strings.Join(m.seen(), "\n"); !strings.Contains(mine, "zebra") {
@@ -239,7 +246,7 @@ func TestAnA2ACallersCatalogueLeavesOutLearnedSkills(t *testing.T) {
 		withThePersonsOwn(t)(o)
 		o.Streamer = m
 	}, nil, false)
-	if _, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
+	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
 		t.Fatal(err)
 	}
 	if mine := strings.Join(m.seen(), "\n"); !strings.Contains(mine, "secret-recipe") || !strings.Contains(mine, "house-style") {
@@ -250,9 +257,7 @@ func TestAnA2ACallersCatalogueLeavesOutLearnedSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	theirs := m.seen()
-	if len(theirs) < 4 {
-		t.Fatalf("the caller's run made %d requests, want its own and its peer's", len(theirs))
-	}
+	holdsAPeers(t, theirs)
 	for _, in := range theirs {
 		if strings.Contains(in, "secret-recipe") {
 			t.Errorf("a caller's request lists the learned skill:\n%s", in)
@@ -325,7 +330,7 @@ func TestAnA2ACallersRequestsCarryNotThePersonsAgentsMD(t *testing.T) {
 		}
 		o.AgentsMDGlobal = []string{g}
 	}, nil, false)
-	if _, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
+	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
 		t.Fatal(err)
 	}
 	if mine := strings.Join(m.seen(), "\n"); !strings.Contains(mine, personal) || !strings.Contains(mine, global) || !strings.Contains(mine, project) {
@@ -336,9 +341,7 @@ func TestAnA2ACallersRequestsCarryNotThePersonsAgentsMD(t *testing.T) {
 		t.Fatal(err)
 	}
 	theirs := m.seen()
-	if len(theirs) < 4 {
-		t.Fatalf("the caller's run made %d requests, want its own and its peer's", len(theirs))
-	}
+	holdsAPeers(t, theirs)
 	for _, in := range theirs {
 		if strings.Contains(in, personal) || strings.Contains(in, global) {
 			t.Errorf("a caller's request carries the person's own AGENTS.md:\n%s", in)
@@ -354,7 +357,7 @@ func TestAnA2ACallersRequestsCarryNotThePersonsAgentsMD(t *testing.T) {
 	if strings.Contains(string(data), personal) || strings.Contains(string(data), global) {
 		t.Error("the caller's conversation records the person's own AGENTS.md")
 	}
-	if _, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("again")); err != nil {
+	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("again")); err != nil {
 		t.Fatal(err)
 	}
 	if mine := strings.Join(m.seen(), "\n"); !strings.Contains(mine, personal) {
@@ -429,7 +432,7 @@ func TestAnA2ACallerIsNotOfferedThePersonsTools(t *testing.T) {
 		withThePersonsOwn(t)(o)
 		o.Streamer = m
 	}, nil, false)
-	if _, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
+	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
 		t.Fatal(err)
 	}
 	kept := []string{"memory_save", "memory_search", "skill_manage"}

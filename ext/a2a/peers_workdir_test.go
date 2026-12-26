@@ -35,7 +35,7 @@ func TestAPeersWorkdirIsFoundAgainOnAResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	end, err := agent.Drive(ctx, first, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, first, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		first.Close()
 		t.Fatalf("the first session's run: %+v, %v", end, err)
@@ -51,7 +51,7 @@ func TestAPeersWorkdirIsFoundAgainOnAResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resumed.Close() })
-	if end, err = agent.Drive(ctx, resumed, agent.Rules{}, openresponses.UserText("go on")); err != nil || end.Reason != agentturn.ReasonDone {
+	if end, err = driven(t, ctx, resumed, agent.Rules{}, openresponses.UserText("go on")); err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the resumed session's run: %+v, %v", end, err)
 	}
 	model.mu.Lock()

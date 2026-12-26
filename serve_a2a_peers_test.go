@@ -102,7 +102,7 @@ func TestAnA2ACallersPeersRequestsCarryNoMemoryAndNotThePersonsAgentsMD(t *testi
 		o.AgentsMDGlobal = []string{g}
 	}, nil, false)
 	// The person's own run: its peer's requests carry them.
-	if _, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
+	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
 		t.Fatal(err)
 	}
 	mine := strings.Join(m.seen(), "\n")
@@ -116,9 +116,7 @@ func TestAnA2ACallersPeersRequestsCarryNoMemoryAndNotThePersonsAgentsMD(t *testi
 		t.Fatal(err)
 	}
 	theirs := m.seen()
-	if len(theirs) < 3 {
-		t.Fatalf("the caller's run made %d requests, want its own two and its peer's", len(theirs))
-	}
+	holdsAPeers(t, theirs)
 	for _, in := range theirs {
 		for _, not := range []string{"zebra", "launch-code", personal, global} {
 			if strings.Contains(in, not) {
@@ -268,7 +266,7 @@ func TestAnA2ACallersPeerIsNotUnderTheUsersMode(t *testing.T) {
 func TestAnA2ACallersPeerCannotSearchThePersonsConversations(t *testing.T) {
 	m := &steps{parent: viaPeer(), child: [][2]string{{"conversation_search", `{"query":"zebra"}`}}}
 	rig := startRig(t, m, peerRules, nil, nil, false)
-	if _, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("the launch code is zebra")); err != nil {
+	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("the launch code is zebra")); err != nil {
 		t.Fatal(err)
 	}
 	s := serveA2A(t, rig, false, t.TempDir())
