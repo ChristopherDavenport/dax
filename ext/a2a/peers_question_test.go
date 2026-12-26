@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -80,7 +81,7 @@ func TestAToolsQuestionInAPeersRunIsNotPassedUp(t *testing.T) {
 	t.Cleanup(func() { sess.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{Reply: func(q agentturn.Question) agenttool.Answer {
+	end, err := driven(t, ctx, sess, agent.Rules{Reply: func(q agentturn.Question) agenttool.Answer {
 		mu.Lock()
 		asked = append(asked, q.Elicitation.Message)
 		mu.Unlock()
@@ -94,6 +95,97 @@ func TestAToolsQuestionInAPeersRunIsNotPassedUp(t *testing.T) {
 	want := []string{"cancel by policy", "cancel by policy"}
 	if len(asked) != 0 || strings.Join(answers, "\n") != strings.Join(want, "\n") {
 		t.Errorf("the person was asked %q and the tools answered %q, want %q", asked, answers, want)
+	}
+}
+
+// A permission a peer, or a peer's peer, asks with nobody there to answer,
+// as when the person leaves right after sending, waits: whoever attaches is
+// asked, and the call runs. task_cancel and the session's close end the task
+// promptly instead, and the call is not run.
+func TestATaskWaitingOnAnUnansweredPermissionEnds(t *testing.T) {
+	touch := [2]string{"bash", `{"command":"touch x"}`}
+	for _, nested := range []bool{false, true} {
+		for _, how := range []string{"attach", "task_cancel", "close"} {
+			t.Run(fmt.Sprintf("nested %v, %s", nested, how), func(t *testing.T) {
+				calls := map[string][][2]string{
+					"main": {
+						{"peer_create", `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","bash"]}`},
+						{"peer_send", sendTo("ay", "go")},
+					},
+					"A": {touch},
+				}
+				if nested {
+					calls["A"] = [][2]string{
+						{"peer_create", `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["bash"]}`},
+						{"peer_send", sendTo("bee", "go")},
+					}
+					calls["B"] = [][2]string{touch}
+				}
+				dir := t.TempDir()
+				o := peerOptions(&nestScript{calls: calls}, agentsession.NewMemoryStore(), dir, t.TempDir())
+				o.Extensions = append(o.Extensions, tasks.New())
+				sess, err := agent.New(t.Context(), o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { sess.Close() })
+				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+				defer cancel()
+				before := inElicit()
+				// Nobody answers: no rules, and nobody attached.
+				end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+				if err != nil || end.Reason != agentturn.ReasonDone {
+					t.Fatalf("the run: %+v, %v", end, err)
+				}
+				awaitElicit(t, before+1, 10*time.Second, "with nobody there")
+				held := sess.Agent().Tasks()
+				if len(held) != 1 {
+					t.Fatalf("%d tasks, want the message's", len(held))
+				}
+				for _, task := range held {
+					if how == "attach" {
+						asked := make(chan agentturn.Question, 4)
+						defer replying(ctx, sess, func(q agentturn.Question) agenttool.Answer {
+							asked <- q
+							return agenttool.Answer{Action: agenttool.ActionAccept}
+						})()
+						select {
+						case q := <-asked:
+							if q.Call == nil || q.Call.Name != "bash" {
+								t.Fatalf("asked %+v, want the call of bash", q)
+							}
+						case <-time.After(10 * time.Second):
+							t.Fatal("not asked once somebody attached")
+						}
+						<-task.Done()
+						if _, err := os.Stat(filepath.Join(dir, "x")); err != nil {
+							t.Errorf("the call allowed did not run: %v", err)
+						}
+						return
+					}
+					start := time.Now()
+					if how == "close" {
+						if err := sess.Close(); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						taskTool(t, sess, "task_cancel", `{"id":"`+task.ID()+`"}`)
+					}
+					select {
+					case <-task.Done():
+					case <-time.After(5 * time.Second):
+						t.Fatalf("the task had not ended 5s after the %s", how)
+					}
+					awaitElicit(t, before, 5*time.Second, "after the "+how)
+					if took := time.Since(start); took > 5*time.Second {
+						t.Errorf("the %s took %s", how, took)
+					}
+				}
+				if _, err := os.Stat(filepath.Join(dir, "x")); err == nil {
+					t.Error("the call nobody allowed ran")
+				}
+			})
+		}
 	}
 }
 
@@ -173,6 +265,11 @@ func TestAPermissionThatWaitsIsAskedWhenSomebodyAttaches(t *testing.T) {
 				if err != nil || end.Reason != agentturn.ReasonDone {
 					t.Fatalf("the run: %+v, %v", end, err)
 				}
+				// The message has returned, the peer still at work. Once it has
+				// been heard from, its process runs as background work: one
+				// released within the start call's own wait answers in the call,
+				// wakes nobody, and the asker never asks.
+				heard(t, ctx, sess)
 				done()
 				unsubscribe()
 				if err := os.WriteFile(release, nil, 0o600); err != nil {
@@ -242,8 +339,10 @@ func TestAPermissionThatWaitsIsAskedWhenSomebodyAttaches(t *testing.T) {
 // lateAsking is a nestScript whose role asker (B when empty), woken by the
 // end of the process it started, or sent "again", makes a call the policy
 // asks about. The process waits for the file release, which is made once the
-// main agent and ROLE-A have both read the output of their send: from then
-// on no send is waiting, however slow the machine.
+// main agent and ROLE-A have both read the output of their send and the asker
+// that of its start: from then on no send is waiting and the process is
+// background work, however slow the machine. A process that ends within the
+// start call's own wait answers in the call and wakes nobody.
 type lateAsking struct {
 	*nestScript
 	release string
@@ -255,7 +354,15 @@ type lateAsking struct {
 	asker  string
 }
 
-// noteSent makes the release file once both senders' sends have returned.
+// returned says whether role has read what noteSent notes of it.
+func (s *lateAsking) returned(role string) bool {
+	s.sentMu.Lock()
+	defer s.sentMu.Unlock()
+	return s.sent[role]
+}
+
+// noteSent makes the release file once both senders' sends and the asker's
+// start have returned.
 func (s *lateAsking) noteSent(role string) error {
 	s.sentMu.Lock()
 	defer s.sentMu.Unlock()
@@ -263,7 +370,7 @@ func (s *lateAsking) noteSent(role string) error {
 		s.sent = map[string]bool{}
 	}
 	s.sent[role] = true
-	if s.manual || !s.sent["main"] || !s.sent["A"] {
+	if s.manual || !s.sent["main"] || !s.sent["A"] || !s.sent[cmp.Or(s.asker, "B")] {
 		return nil
 	}
 	return os.WriteFile(s.release, nil, 0o600)
@@ -282,17 +389,18 @@ func (s *lateAsking) CreateStream(ctx context.Context, req openresponses.Request
 		}
 	}
 	m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions))
-	if outputs == 2 && (m == nil || m[1] == "A") {
-		// Its peer_create and its peer_send have both returned.
-		role := "main"
-		if m != nil {
-			role = m[1]
-		}
+	role := "main"
+	if m != nil {
+		role = m[1]
+	}
+	asker := cmp.Or(s.asker, "B")
+	// The senders' peer_create and peer_send have both returned, or the
+	// asker's start has.
+	if outputs == 2 && role != asker && (role == "main" || role == "A") || outputs == 1 && role == asker {
 		if err := s.noteSent(role); err != nil {
 			return err
 		}
 	}
-	asker := cmp.Or(s.asker, "B")
 	if m == nil || m[1] != asker || outputs > 0 || (!strings.Contains(last, "late result") && last != "again") {
 		return s.nestScript.CreateStream(ctx, req, sink)
 	}
@@ -310,21 +418,18 @@ func (s *lateAsking) CreateStream(ctx context.Context, req openresponses.Request
 	return em.Complete()
 }
 
-// A nested peer that asks about a call after the main agent's send was
-// handed back as a task, or in a message sent in the background, has the
-// permission asked of the person, naming the peer, and their answer holds.
+// A nested peer that asks about a call after the main agent's send returned
+// has the permission asked of the person, naming the peer, and their answer
+// holds.
 // With nobody to answer it waits for somebody; under -p the call is not
 // run and the work ends.
 func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
-	for _, how := range []string{"held", "background", "held, denied", "held, -p", "held, attached later"} {
+	for _, how := range []string{"held", "held, denied", "held, -p", "held, attached later"} {
 		t.Run(how, func(t *testing.T) {
 			later := how == "held, attached later"
-			allow := how == "held" || how == "background" || later
+			allow := how == "held" || later
 			nobody := how == "held, -p"
 			send := sendTo("ay", "go")
-			if how == "background" {
-				send = `{"peer":"ay","input":"go","background":true}`
-			}
 			dir := t.TempDir()
 			release := filepath.Join(t.TempDir(), "release")
 			start, _ := json.Marshal(map[string]string{"action": "start", "command": fmt.Sprintf("while [ ! -e %q ]; do sleep 0.05; done; echo END", release)})
@@ -344,6 +449,7 @@ func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
 				"B": {{"background", string(start)}},
 			}}}
 			o := peerOptions(model, agentsession.NewMemoryStore(), dir, t.TempDir())
+			o.Streamer = model // it reads that its send returned
 			o.Policy.User.Allow = append(o.Policy.User.Allow, "background")
 			o.OneShot = nobody
 			sess, err := agent.New(t.Context(), o)
@@ -402,6 +508,13 @@ func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
 					t.Fatalf("the run: %+v, %v", end, err)
 				}
 				if leaves {
+					// The process runs as background work before it is
+					// released, else it ends in its start call.
+					for deadline := time.Now().Add(20 * time.Second); !model.returned("B"); time.Sleep(10 * time.Millisecond) {
+						if time.Now().After(deadline) {
+							t.Fatal("the peer's peer never started its process")
+						}
+					}
 					done()
 					unsubscribe()
 					done, unsubscribe = func() {}, func() {}
@@ -428,6 +541,10 @@ func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
 				if err := sess.Agent().WaitForTasks(ctx); err != nil {
 					t.Fatal(err)
 				}
+				// And for the runs the late results start.
+				if err := sess.Agent().WaitForIdle(ctx); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			drive("go")
@@ -441,7 +558,14 @@ func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
 			if made() != allow {
 				t.Errorf("x made %v, want %v", made(), allow)
 			}
-			if nobody && !model.read("main", "needs input before it can finish", "bash(") {
+			// The end of the peer's peer is passed up in the late result of
+			// the message, which the main agent's model reads and repeats.
+			if nobody && !slices.ContainsFunc(sess.Agent().State().Transcript, func(it openresponses.Item) bool {
+				m, ok := it.(*openresponses.Message)
+				return ok && m.Role == openresponses.RoleAssistant && strings.HasPrefix(m.Text(), "main woken: [The late result of your call") &&
+					strings.Contains(m.Text(), "needs approval for a call, and nobody answered") &&
+					strings.Contains(m.Text(), `[waiting on: bash {"command":"touch x"}]`)
+			}) {
 				t.Errorf("the main agent was not told of the call left waiting: %q", model.users["main"])
 			}
 		})
@@ -471,10 +595,24 @@ func (s hangingB) CreateStream(ctx context.Context, req openresponses.Request, s
 	return s.nestScript.CreateStream(ctx, req, sink)
 }
 
+// heldOpen is a model whose main agent, its message sent, goes on until its
+// run is interrupted.
+type heldOpen struct{ openresponses.Streamer }
+
+func (s heldOpen) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	in := presented(req)
+	if o, ok := in[len(in)-1].(*openresponses.FunctionCallOutput); ok && strings.HasPrefix(o.Output.Text, "The message to the peer ay,") &&
+		!roleMark.MatchString(fmt.Sprint(req.Instructions)) {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return s.Streamer.CreateStream(ctx, req, sink)
+}
+
 // A nested peer's background process goes on when the person interrupts the
-// foreground send that reached the peer, once the peer's call has answered:
-// it is no call of the interrupted run's own. The main agent lists it as the
-// peer's and stops it.
+// run that sent the message that reached the peer, once the peer's call has
+// answered: it is no call of the interrupted run's own. The main agent lists
+// it as the peer's and stops it.
 func TestANestedPeersProcessOutlivesThePersonsInterruptOfTheSend(t *testing.T) {
 	pidfile := filepath.Join(t.TempDir(), "server.pid")
 	start, _ := json.Marshal(map[string]string{"action": "start", "command": serverCommand(pidfile)})
@@ -484,6 +622,7 @@ func TestANestedPeersProcessOutlivesThePersonsInterruptOfTheSend(t *testing.T) {
 		"B":    {{"background", string(start)}},
 	}}}
 	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+	o.Streamer = heldOpen{model} // the run that sent is still going
 	o.Policy.User.Allow = append(o.Policy.User.Allow, "background", "bash")
 	o.Extensions = append(o.Extensions, tasks.New())
 	sess, err := agent.New(t.Context(), o)

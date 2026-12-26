@@ -65,7 +65,7 @@ func (s *procScript) CreateStream(_ context.Context, req openresponses.Request, 
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
 	made, wakes, last, task := 0, 0, "", ""
 	var users, lines []string
-	for _, it := range sentInput(req) {
+	for _, it := range presented(req) {
 		switch v := it.(type) {
 		case *openresponses.Message:
 			lines = append(lines, string(v.Role)+": "+v.Text())
@@ -138,20 +138,24 @@ func (s *procScript) CreateStream(_ context.Context, req openresponses.Request, 
 }
 
 // reported is the main agent's messages that carry a report of the
-// peer's, as its last request held them.
+// peer's, as its last request held them, but for the first, what the peer had
+// said when it ended the turn that left its work running.
 func (s *procScript) reported() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []string
 	if len(s.mainUsers) > 0 {
 		for _, u := range s.mainUsers[len(s.mainUsers)-1] {
-			if strings.Contains(u, `[Event from the peer "`) {
+			if strings.Contains(u, `[Event from the peer "`) && !strings.Contains(u, firstSaid("started")) && !strings.Contains(u, firstSaid("so far")) {
 				out = append(out, u)
 			}
 		}
 	}
 	return out
 }
+
+// firstSaid is a report of text alone, as its frame holds it.
+func firstSaid(text string) string { return "<<<event-data\n" + text + "\nevent-data>>>" }
 
 // maxWakes is the most processes' ends the peer has read in a request.
 func (s *procScript) maxWakes() int {
@@ -317,14 +321,16 @@ func startPeerWork(t *testing.T, sess *agent.Session) context.Context {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
-	end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("go"))
+	// What the peer asks is asked through its task, after the run.
+	t.Cleanup(replying(ctx, sess, accepting(t).Reply))
+	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
-	out := outputs(end)
-	if len(out) != 2 || !strings.HasPrefix(out[1], "started") || !strings.Contains(out[1], "is still working") {
-		t.Fatalf("outputs %q, want the peer's answer so far and that it is still working", out)
+	if out := outputs(end); len(out) != 2 || !strings.Contains(out[1], "is running as task") {
+		t.Fatalf("outputs %q, want the message sent", out)
 	}
+	heard(t, ctx, sess)
 	return ctx
 }
 
@@ -625,16 +631,11 @@ func TestAParkedPeersServerDiesWithTheSession(t *testing.T) {
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	drove := make(chan struct{})
-	go func() {
-		defer close(drove)
-		_, _ = agent.Drive(ctx, sess, rules, openresponses.UserText("go"))
-	}()
-	// The run is let go of before the test ends, whatever it found.
-	defer func() {
-		close(answer)
-		<-drove
-	}()
+	defer replying(ctx, sess, rules.Reply)()
+	defer close(answer)
+	if _, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-asked:
 	case <-ctx.Done():

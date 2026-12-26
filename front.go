@@ -293,8 +293,14 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 			return "", false
 		}
 	}
+	// One question at a time has the terminal, shown to answered: a line
+	// answers what it was typed under, and a peer may ask beside a call of
+	// the run's own.
+	var asking sync.Mutex
 	rules := agent.Rules{
 		Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
+			asking.Lock()
+			defer asking.Unlock()
 			offer := offerOf(ctx, ctl, c.CallID)
 			fmt.Print(questionOffer(c, reason, offer))
 			line, ok := readLine()
@@ -311,6 +317,8 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 			return agent.PermitAnswer{Allow: allow, Note: note, Stop: stop}
 		},
 		Reply: func(q agentturn.Question) agenttool.Answer {
+			asking.Lock()
+			defer asking.Unlock()
 			fmt.Print(questionText(q))
 			line, ok := readLine()
 			if !ok {
@@ -341,6 +349,10 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 			fmt.Fprintf(stderr, "dax: %s\n", view.Clean(serr.Error()))
 		}
 	}
+	// A message's task asks after the run that sent it too, so the questions
+	// are answered until the last task ended.
+	defer agent.AnswerQuestions(ctx, t, rules)()
+	rules.Reply = nil
 	end, err := agent.Drive(ctx, t, rules, openresponses.UserText(f.info.Prompt))
 	if err == nil {
 		// The run's tasks are its work: -p stays open until they end,

@@ -5,7 +5,9 @@ package a2a
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -59,9 +61,9 @@ func inLoop(t *testing.T, h *hub, ctx context.Context) *peerSet {
 	return c
 }
 
-// running is a background message of the loop key.
+// running is the task of a message of the loop key.
 func running(h *hub, key string) *mirror {
-	m := &mirror{loop: key, owned: true}
+	m := &mirror{loop: key}
 	h.endMu.Lock()
 	defer h.endMu.Unlock()
 	if h.mirrors == nil {
@@ -79,14 +81,13 @@ type mostEnv struct {
 
 func (e mostEnv) MaxSubagents() int { return e.most }
 
-// The person's loops have four times max_subagents background messages
-// between them, and the callers' have 16 of their own: neither uses up
-// the other's.
-func TestACallersBackgroundMessagesAreNotThePersons(t *testing.T) {
-	const person, callers = "in this session, the most", "for this session's callers, the most"
-	const one = "the most there may be (max_subagents)"
+// A loop has max_subagents messages being worked on, and a class of loops, the
+// person's or the A2A callers', four times that: neither class uses up the
+// other's.
+func TestACallersMessagesAreNotThePersons(t *testing.T) {
+	const full = " messages to peers are being worked on, the most there may be (max_subagents)"
 	people := []string{"", "peer_a_main", "peer_b_main", "peer_c_main"}
-	two := []string{"caller:a", "caller:b"}
+	callers := []string{"caller:a", "caller:b", "caller:c", "caller:d"}
 	for _, tc := range []struct {
 		name string
 		most int
@@ -95,15 +96,14 @@ func TestACallersBackgroundMessagesAreNotThePersons(t *testing.T) {
 		ask  string
 		want string
 	}{
-		{"callers full, the person asks", 8, two, 8, "", ""},
+		{"callers full, the person asks", 8, callers, 8, "", ""},
 		{"the person full, a caller asks", 8, people, 8, "caller:e", ""},
-		{"callers full, a caller asks", 8, two, 8, "caller:e", callers},
-		{"the person full, a peer asks", 8, people, 8, "peer_d_main", person},
+		{"callers full, a caller asks", 8, callers, 8, "caller:e", "32" + full},
+		{"the person full, a peer asks", 8, people, 8, "peer_d_main", "32" + full},
 		{"one short of one conversation's", 8, []string{""}, 7, "", ""},
-		{"one conversation's", 8, []string{""}, 8, "", one},
-		{"a set value, the person's total", 2, people, 2, "peer_d_main", "8 messages to peers are running in the background in this session"},
-		{"a large one, the callers' total short", 100, []string{"caller:a"}, 15, "caller:e", ""},
-		{"a large one, the callers' total", 100, []string{"caller:a"}, 16, "caller:e", "16 messages to peers are running in the background for this session's callers"},
+		{"one conversation's", 8, []string{""}, 8, "", "8" + full},
+		{"a set value, the total", 2, people, 2, "peer_d_main", "8" + full},
+		{"a very large one", math.MaxInt, []string{"caller:a"}, 16, "caller:e", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHub(mostEnv{most: tc.most}, agents.Options{})
@@ -120,6 +120,33 @@ func TestACallersBackgroundMessagesAreNotThePersons(t *testing.T) {
 				t.Errorf("room = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A message counts from before it is sent, until it comes to no task or its
+// task takes over its place.
+func TestAMessageBeingSentHasItsPlace(t *testing.T) {
+	h := newHub(mostEnv{most: 2}, agents.Options{})
+	c := h.main()
+	p := &peer{c: c, name: "builder"}
+	take := func() error { return c.room() }
+	if err := errors.Join(take(), take()); err != nil {
+		t.Fatal(err)
+	}
+	if take() == nil {
+		t.Fatal("a third message found room")
+	}
+	c.unsent() // one of them came to no task
+	if err := take(); err != nil {
+		t.Fatalf("after one gave its place up: %v", err)
+	}
+	m := c.mirror(t.Context(), p, "main", nil, true) // one has its task
+	if take() == nil {
+		t.Fatal("the task and the message being sent leave no room")
+	}
+	c.forget(m)
+	if err := take(); err != nil {
+		t.Fatalf("after the task ended: %v", err)
 	}
 }
 
@@ -167,7 +194,7 @@ func TestCallersLoopsAreBounded(t *testing.T) {
 	t.Run("what is in motion stays", func(t *testing.T) {
 		h := full(t)
 		// The first has a call going, the second a run, the third a
-		// background message; the fourth is idle.
+		// message's task; the fourth is idle.
 		_, done, err := h.of(callerCtx(t, name(0)))
 		if err != nil {
 			t.Fatal(err)

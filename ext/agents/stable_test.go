@@ -17,7 +17,7 @@ import (
 // stableModel is a model that does what a real adapter does with a late
 // output: it presents the request (openresponses.Present) and reports the
 // presentations it made on its response, so the harness records them and
-// hands them back. Its parent sends a peer a message in the background on
+// hands them back. Its parent sends a peer a message on
 // "go" and answers anything else; the peer waits for gate and answers
 // lateAnswer.
 type stableModel struct {
@@ -68,7 +68,7 @@ func (m *stableModel) CreateStream(ctx context.Context, req openresponses.Reques
 				outputs++
 			}
 		}
-		if calls := inBackground("find the flag"); lastUser == "go" && outputs < len(calls) {
+		if calls := sideCalls("find the flag"); lastUser == "go" && outputs < len(calls) {
 			call = calls[outputs]
 		}
 	}
@@ -117,7 +117,7 @@ func TestALateOutputIsSentTheSameBytesEveryTime(t *testing.T) {
 	}
 	defer s.Close()
 	ctx := context.Background()
-	if end, err := prompt(ctx, s, "go", nil); err != nil || end.Reason != agentturn.ReasonDone {
+	if end, err := run(ctx, s, "go"); err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("go: %v, %v", end, err)
 	}
 	close(m.gate)
@@ -143,7 +143,7 @@ func TestALateOutputIsSentTheSameBytesEveryTime(t *testing.T) {
 
 	// (a) the parent's next request.
 	n := len(m.late())
-	if end, err := prompt(ctx, s, "again", nil); err != nil || end.Reason != agentturn.ReasonDone {
+	if end, err := run(ctx, s, "again"); err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("again: %v, %v", end, err)
 	}
 	same("the next request", n)
@@ -159,7 +159,7 @@ func TestALateOutputIsSentTheSameBytesEveryTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if end, err := prompt(ctx, r, "third", nil); err != nil || end.Reason != agentturn.ReasonDone {
+	if end, err := run(ctx, r, "third"); err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("third: %v, %v", end, err)
 	}
 	same("the resumed request", n)

@@ -49,6 +49,7 @@ func TestTheMainAgentIsNotToldAPeersProcessIsItsOwn(t *testing.T) {
 	if end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
+	heard(t, ctx, sess)
 	if n := len(sess.Agent().Tasks()); n != 1 {
 		t.Fatalf("the main agent holds %d tasks, want the call's", n)
 	}

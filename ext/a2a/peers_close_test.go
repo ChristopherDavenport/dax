@@ -106,7 +106,7 @@ func TestPeerCloseEndsAPeerAndFreesItsName(t *testing.T) {
 	t.Cleanup(func() { sess.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
@@ -155,7 +155,7 @@ func TestAResumedSessionDoesNotReviveAClosedPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	end, err := agent.Drive(ctx, first, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, first, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		first.Close()
 		t.Fatalf("the first run: %+v, %v", end, err)
@@ -179,7 +179,7 @@ func TestAResumedSessionDoesNotReviveAClosedPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resumed.Close() })
-	end, err = agent.Drive(ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
+	end, err = driven(t, ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the resumed run: %+v, %v", end, err)
 	}
@@ -214,11 +214,18 @@ func TestPeerCloseRefusesAWorkingPeerUnlessDropWork(t *testing.T) {
 		{daxa2a.CloseTool, `{"name":"builder","drop_work":true}`},
 		creating(),
 	}
-	sess := heldSession(t, model, agentsession.NewMemoryStore())
+	o := heldOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+	// The close comes once the peer has ended its turn, which its report says.
+	o.Streamer = waiting{Streamer: model}
+	sess, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	q := &questions{}
-	end, err := agent.Drive(ctx, sess, q.rules(), openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, q.rules(), openresponses.UserText("go"))
 	t.Logf("asked %q", q.got())
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
@@ -227,7 +234,6 @@ func TestPeerCloseRefusesAWorkingPeerUnlessDropWork(t *testing.T) {
 	for i, o := range out {
 		t.Logf("output %d: %q", i, o)
 	}
-	// The cancelled peer's task ends with an output of its own, between the close and the create.
 	if len(out) < 5 {
 		t.Fatalf("%d outputs, want at least 5", len(out))
 	}
@@ -243,16 +249,10 @@ func TestPeerCloseRefusesAWorkingPeerUnlessDropWork(t *testing.T) {
 	runsOnAsThePeers(t, sess, "builder", 1, func() bool { return running(command) }, func() bool { return !running(command) })
 }
 
-// transcriptOutputs are the texts of every function call output in the session's
-// transcript, which a run that was asked a question reports only from the answer on.
+// transcriptOutputs are what every call in the session's transcript came to
+// (came), which a run that was asked a question reports only from the answer on.
 func transcriptOutputs(sess *agent.Session) []string {
-	var out []string
-	for _, it := range sess.Agent().State().Transcript {
-		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-			out = append(out, o.Output.Text)
-		}
-	}
-	return out
+	return outputs(&agentturn.RunEnd{Items: came(sess.Agent().State().Transcript, 0)})
 }
 
 // questions counts what the person is asked, and answers yes.
@@ -289,7 +289,7 @@ func TestPeerCloseAsksOnlyForDropWork(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	q := &questions{}
-	end, err := agent.Drive(ctx, sess, q.rules(), openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, q.rules(), openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
@@ -304,14 +304,14 @@ func TestPeerCloseAsksOnlyForDropWork(t *testing.T) {
 	}
 }
 
-// A background message to a peer that is closed while it works ends with one note that
-// its answer was discarded, not with the peer's late result.
+// A message to a peer that is closed while it works ends cancelled, with nothing of the
+// peer's answer, and the close says its work was cancelled.
 func TestALateResultOfAClosedPeerIsDiscarded(t *testing.T) {
 	const command = "sleep 31.6619"
 	model := &heldScript{command: command}
 	model.calls = [][2]string{
 		creating(),
-		{daxa2a.SendTool, `{"peer":"builder","input":"go","background":true}`},
+		{daxa2a.SendTool, `{"peer":"builder","input":"go"}`},
 		{daxa2a.CloseTool, `{"name":"builder","drop_work":true}`},
 	}
 	sess := heldSession(t, model, agentsession.NewMemoryStore())
@@ -359,7 +359,7 @@ func TestABranchBeforeAClosedPeerHasThePeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	end, err := agent.Drive(ctx, first, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, first, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		first.Close()
 		t.Fatalf("the first run: %+v, %v", end, err)
@@ -407,7 +407,7 @@ func TestABranchBeforeAClosedPeerHasThePeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resumed.Close() })
-	end, err = agent.Drive(ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
+	end, err = driven(t, ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the branch's run: %+v, %v", end, err)
 	}
@@ -440,7 +440,7 @@ func TestAPeerCannotCloseItselfOrItsParentsOtherPeers(t *testing.T) {
 	sess := newSessionFor(t, model)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}

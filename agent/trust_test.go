@@ -10,6 +10,7 @@ import (
 
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsmd"
+	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/skills"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
@@ -307,15 +308,24 @@ func (m *twoModels) CreateStream(ctx context.Context, req openresponses.Request,
 	return m.parent.CreateStream(ctx, req, sink)
 }
 
-// outputs are the function-call outputs in a transcript, in order.
+// outputs are the function-call outputs in a transcript, in order, a
+// peer_send's its message's answer where that has come.
 func outputs(s *Session) []string {
 	var out []string
+	sends, at := map[string]bool{}, map[string]int{}
 	for _, it := range s.ag.State().Transcript {
+		if c, ok := it.(*openresponses.FunctionCall); ok {
+			sends[c.CallID] = c.Name == daxa2a.SendTool
+		}
 		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
 			// A late output is a call's second output, not an answer to a call.
 			if _, late := agentsession.LateOf(o); late {
+				if i, ok := at[o.CallID]; ok && sends[o.CallID] {
+					out[i] = o.Output.Text
+				}
 				continue
 			}
+			at[o.CallID] = len(out)
 			out = append(out, o.Output.Text)
 		}
 	}

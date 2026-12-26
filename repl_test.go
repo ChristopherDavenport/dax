@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,7 +95,7 @@ func TestARefusalGoesOnOrStops(t *testing.T) {
 		t.Run(tc.line[:1], func(t *testing.T) {
 			ctx := context.Background()
 			m := &steps{parent: [][2]string{{"bash", `{"command":"touch REFUSED"}`}}}
-			sess, dir := printSession(t, ctx, m)
+			sess, dir := printSession(t, ctx, m, asPrint)
 			f := &printFront{info: frontInfo{Name: "dax", Prompt: "go"}, in: bufio.NewScanner(strings.NewReader(tc.line))}
 			err := f.run(ctx, sess, sess)
 			var ended *runEnded
@@ -220,13 +222,19 @@ func TestTheREPLAnswersAQuestionWithANote(t *testing.T) {
 	}
 	waitIn(t, out, "? allow write")
 	pw.Write([]byte("y keep it short\n"))
-	select {
-	case end := <-ended:
-		if end.Reason != agentturn.ReasonDone {
-			t.Fatalf("the run ended %s", end.Reason)
+	// The run that sent the message ends at once: the peer's answer comes
+	// later, and starts a run of its own.
+	deadline := time.After(15 * time.Second)
+	for answered := false; !answered; {
+		select {
+		case end := <-ended:
+			if end.Reason != agentturn.ReasonDone {
+				t.Fatalf("the run ended %s", end.Reason)
+			}
+			answered = len(sendAnswers(sess.State().Transcript)) > 0
+		case <-deadline:
+			t.Fatal("the message was not answered")
 		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("the run did not end")
 	}
 	pw.Close()
 	if err := <-done; err != nil {
@@ -266,9 +274,13 @@ func TestTheREPLShowsWhatAQuestionIsAbout(t *testing.T) {
 	}
 }
 
+// asPrint makes a session as -p makes its own: a peer's permission waits for
+// nobody.
+func asPrint(o *agent.Options) { o.OneShot = true }
+
 // printSession is a recorded session with dax-coding and created peers
 // under the shipped policy, on m, for -p's tests.
-func printSession(t *testing.T, ctx context.Context, m *steps) (*agent.Session, string) {
+func printSession(t *testing.T, ctx context.Context, m *steps, edit ...func(*agent.Options)) (*agent.Session, string) {
 	t.Helper()
 	base := t.TempDir()
 	o := agent.Options{
@@ -276,6 +288,9 @@ func printSession(t *testing.T, ctx context.Context, m *steps) (*agent.Session, 
 		UserDir:    filepath.Join(base, "user"),
 		Extensions: []extension.Extension{coding.New(0), peerTools()},
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
+	}
+	for _, e := range edit {
+		e(&o)
 	}
 	if err := os.MkdirAll(o.Dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -297,7 +312,7 @@ func TestPrintAtTheEndOfItsInputAnswersForNobody(t *testing.T) {
 		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"NEVER","content":"x"}`}},
 	}
-	sess, dir := printSession(t, ctx, m)
+	sess, dir := printSession(t, ctx, m, asPrint)
 	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go"}, in: bufio.NewScanner(strings.NewReader(""))}
 	if err := f.run(ctx, sess, sess); err != nil {
 		t.Fatal(err)
@@ -317,16 +332,151 @@ func TestPrintAtTheEndOfItsInputAnswersForNobody(t *testing.T) {
 	}
 }
 
+// ordered is a model that sets when a peer asks: the peer's requests wait for
+// peer, and the main agent's, its message sent, for main. A nil channel is
+// waited on until the request is cut.
+type ordered struct {
+	*steps
+	peer, main chan struct{}
+}
+
+func (m ordered) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	gate := m.peer
+	if !strings.Contains(req.Instructions, "You are a sub-agent of dax") {
+		gate = m.main
+		o, ok := req.Input[len(req.Input)-1].(*openresponses.FunctionCallOutput)
+		if !ok || !strings.HasPrefix(o.Output.Text, "The message to the peer") {
+			gate = opened
+		}
+	}
+	select {
+	case <-gate:
+		return m.steps.CreateStream(ctx, req, sink)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+var opened = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+// -p asks about a peer's call after the run that sent the message ended too,
+// and what the person types answers it; with --timeout over, it ends.
+func TestPrintAsksAfterItsRunEnded(t *testing.T) {
+	for _, answers := range []bool{true, false} {
+		t.Run(fmt.Sprintf("answered %v", answers), func(t *testing.T) {
+			ctx := context.Background()
+			m := ordered{main: opened, peer: make(chan struct{}), steps: &steps{
+				parent: askPeer("write the file"),
+				child:  [][2]string{{"write", `{"path":"ASKED","content":"x"}`}},
+			}}
+			sess, dir := printSession(t, ctx, m.steps, asPrint, func(o *agent.Options) { o.Streamer = m })
+			var ended sync.Once
+			var late atomic.Bool
+			pr, pw := io.Pipe()
+			defer pw.Close()
+			defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+				switch ev.(type) {
+				case *agentturn.RunEnd:
+					// The run is over, and Drive has returned, before the peer goes on.
+					ended.Do(func() {
+						go func() {
+							for sess.State().Running {
+								time.Sleep(time.Millisecond)
+							}
+							time.Sleep(50 * time.Millisecond)
+							close(m.peer)
+						}()
+					})
+				case *agentturn.Question:
+					late.Store(!sess.State().Running)
+					if answers {
+						go io.WriteString(pw, "y\n")
+					}
+				}
+				return nil
+			})()
+			f := &printFront{info: frontInfo{Name: "dax", Prompt: "go"}, in: bufio.NewScanner(pr)}
+			if !answers {
+				f.info.Timeout = 3 * time.Second
+			}
+			done := make(chan error, 1)
+			go func() { done <- f.run(ctx, sess, sess) }()
+			select {
+			case <-done:
+			case <-time.After(15 * time.Second):
+				t.Fatal("-p did not end")
+			}
+			if !late.Load() {
+				t.Error("the question was not asked after the run")
+			}
+			if _, err := os.Stat(filepath.Join(dir, "ASKED")); (err == nil) != answers {
+				t.Errorf("the call ran: %v, want %v", err == nil, answers)
+			}
+		})
+	}
+}
+
+// A line answers what it was typed under: while -p asks about a call of the
+// run's own, a peer's question waits its turn.
+func TestPrintAsksOneQuestionAtATime(t *testing.T) {
+	ctx := context.Background()
+	m := ordered{main: opened, peer: make(chan struct{}), steps: &steps{
+		parent: append(askPeer("write the file"), [2]string{"write", `{"path":"MAIN","content":"x"}`}),
+		child:  [][2]string{{"write", `{"path":"PEER","content":"x"}`}},
+	}}
+	sess, dir := printSession(t, ctx, m.steps, asPrint, func(o *agent.Options) { o.Streamer = m })
+	asked := make(chan struct{})
+	var once sync.Once
+	defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		switch ev := ev.(type) {
+		case *agentturn.RunEnd:
+			if ev.Reason == agentturn.ReasonInputRequired {
+				once.Do(func() { time.AfterFunc(100*time.Millisecond, func() { close(m.peer) }) })
+			}
+		case *agentturn.Question:
+			close(asked)
+		}
+		return nil
+	})()
+	pr, pw := io.Pipe()
+	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go"}, in: bufio.NewScanner(pr)}
+	done := make(chan error, 1)
+	go func() { done <- f.run(ctx, sess, sess) }()
+	select {
+	case <-asked:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the peer's question was not asked beside the run's own")
+	}
+	time.Sleep(100 * time.Millisecond)
+	// The first line is the run's own call's, the end of the input the peer's.
+	if _, err := io.WriteString(pw, "y\n"); err != nil {
+		t.Fatal(err)
+	}
+	pw.Close()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("-p did not end")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "MAIN")); err != nil {
+		t.Errorf("the call the line answered did not run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "PEER")); err == nil {
+		t.Error("the peer's call ran on a line typed for another")
+	}
+}
+
 // An interrupt stops a -p run while a question waits on a line: the
 // rules wait off the question's delivery, so the abort is not held
 // behind them.
 func TestPrintStopsWhileAQuestionWaitsOnALine(t *testing.T) {
 	ctx := context.Background()
-	m := &steps{
+	// The run that sent the message is still going when the peer asks.
+	m := ordered{peer: opened, steps: &steps{
 		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"NEVER","content":"x"}`}},
-	}
-	sess, dir := printSession(t, ctx, m)
+	}}
+	sess, dir := printSession(t, ctx, m.steps, asPrint, func(o *agent.Options) { o.Streamer = m })
 	pr, pw := io.Pipe()
 	defer pw.Close()
 	defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {

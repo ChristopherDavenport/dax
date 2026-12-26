@@ -18,10 +18,10 @@ require (
 	github.com/ChristopherDavenport/agenttool v0.0.48
 	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.48
 	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.48
-	github.com/ChristopherDavenport/agentturn v0.0.63
-	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.63
-	github.com/ChristopherDavenport/agentturn/session v0.0.63
-	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.63
+	github.com/ChristopherDavenport/agentturn v0.0.64
+	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.64
+	github.com/ChristopherDavenport/agentturn/session v0.0.64
+	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.64
 	github.com/ChristopherDavenport/agentworkspace v0.0.32
 	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.32
 	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.32

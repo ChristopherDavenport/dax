@@ -1,27 +1,19 @@
 package a2a
 
-// A message sent in the background, and what the record keeps of a
-// conversation's task so a resumed session can say whose it was.
+// A message to a peer, after it was sent. The call returns once the peer has
+// it (tools/a2a's WithHandBack), with the peer's A2A task as a task of the
+// main agent's. What the peer says from then on arrives by itself: its
+// messages and further answers as events, its end as the call's late result,
+// in the words every background call of dax's ends in (agents.LateResult).
+// The conversation's turn is held while the task works and the conversation
+// has a flight, so a message sent meanwhile is delivered into the task
+// (steer). The task is listed among the main agent's work in motion and by
+// peers; task_cancel ends it, which cancels the peer's task. An agent that
+// answers with no task, and a conversation that keeps none, answer in the
+// call.
 //
-// With peer_send's background argument the call returns at once with a
-// task of the main agent's (agenttool.RunAsTaskFunc), and the peer's
-// answer is the call's late result, in the words every background call
-// of dax's ends in (agents.LateResult). The conversation's turn is held
-// for the whole run and the conversation has a flight from the start,
-// so a message sent to it meanwhile is delivered into the peer's task
-// (steer) as into a held one; the task is listed among the main
-// agent's work in motion and by peers, and task_cancel ends it, which
-// cancels the peer's task. In the task there is no run to hand a held
-// task back to, so the call follows the peer's task to its end,
-// whatever the peer left running.
-//
-// The call asks through its elicitor, which the task keeps (agenttool
-// RFC 0002, Questions), so a call the peer escalates is put to a front
-// that is still attached, and with none the message ends naming the call
-// (tools/a2a's InputRequiredError, framed by agents.LateResult).
-//
-// The cap is this tool's own (max_subagents messages at once), and a
-// conversation takes one at a time by its turn.
+// The record keeps whose a conversation's task is (PeerTask), so a resumed
+// session asks that peer for it.
 
 import (
 	"context"
@@ -30,7 +22,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
@@ -38,235 +29,124 @@ import (
 	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 	"github.com/a2aproject/a2a-go/a2a"
 
+	"github.com/ChristopherDavenport/dax/internal/foreign"
+
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
-// The person's loops (the main conversation and the peers below it) run
-// together at most personShare times what one conversation may, and every
-// A2A caller's loops together at most maxBackgroundCallers: a caller does
-// not use up the person's share.
-const (
-	personShare          = 4
-	maxBackgroundCallers = 16
-)
-
-// steerWait is how long a message to a working conversation waits for
-// the peer to name the task it is working on, which a background
-// message learns only once the peer answers its first request.
-const steerWait = 5 * time.Second
+// The loops of one class, the person's (the main conversation and the peers
+// below it) or the A2A callers', have together at most classShare times what
+// one loop may, so a caller does not use up the person's share.
+const classShare = 4
 
 // kept ends every text that says a conversation's task was lost.
 const kept = "The conversation itself is kept: send to it again with " + SendTool + " to go on"
 
-// flight is a conversation's task in flight after its call returned:
-// the A2A task, which a later message is delivered into, and the main
-// agent's task that mirrors it (a held task the call handed back) or
-// runs it (a background message).
+// flight is a conversation's task in flight after its call returned: the
+// main agent's task, and the peer's, which a later message is delivered into.
 type flight struct {
 	task agenttool.Task
-
-	mu   sync.Mutex
 	info a2atool.TaskInfo
-	// known is closed once info names the A2A task.
-	known chan struct{}
 }
 
-// newFlight is a flight of the A2A task info names, if it names one
-// yet, under the main agent's task t.
-func newFlight(info a2atool.TaskInfo, t agenttool.Task) *flight {
-	f := &flight{task: t, info: info, known: make(chan struct{})}
-	if info.TaskID != "" {
-		close(f.known)
-	}
-	return f
-}
+// endingWait is how long a message the peer refused waits for the task it
+// was for to end.
+const endingWait = 2 * time.Second
 
-// name gives the flight its A2A task, once.
-func (f *flight) name(info a2atool.TaskInfo) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.info.TaskID != "" || info.TaskID == "" {
-		return
+// refused reports whether err, of a message for the flight's task, is the
+// peer's refusal because the task was ending, which it knows before its
+// caller does. A task cancelled meanwhile ended too: the message starts the
+// next. No answer at all is no refusal: the peer may have the message.
+func (f *flight) refused(ctx context.Context, err error) bool {
+	if said := (*a2a.Error)(nil); !errors.As(err, &said) {
+		return false
 	}
-	f.info = info
-	close(f.known)
-}
-
-// named is the flight's A2A task, waited for up to steerWait, ctx's end
-// or the task's; ok is false when the peer has named none.
-func (f *flight) named(ctx context.Context) (a2atool.TaskInfo, bool) {
-	wait := time.NewTimer(steerWait)
-	defer wait.Stop()
-	var done <-chan struct{}
-	if f.task != nil {
-		done = f.task.Done()
-	}
+	ctx, cancel := context.WithTimeout(ctx, endingWait)
+	defer cancel()
 	select {
-	case <-f.known:
+	case <-f.task.Done():
+		return true
 	case <-ctx.Done():
-	case <-done:
-	case <-wait.C:
+		return false
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.info, f.info.TaskID != ""
 }
 
-// observing is ctx with a recorder that reads the callee record
-// tools/a2a writes as soon as the peer names its task, and passes every
-// record on: how a background message's flight learns the task a later
-// message is delivered into.
-func observing(ctx context.Context, f *flight) context.Context {
-	next, ok := agenttool.RecorderFrom(ctx)
-	return agenttool.ContextWithRecorder(ctx, func(rctx context.Context, r *agenttool.Record) error {
-		if r != nil && r.NS == a2atool.CalleeNS {
-			var k a2atool.Callee
-			if json.Unmarshal(r.Data, &k) == nil && k.Task != "" {
-				f.name(a2atool.TaskInfo{TaskID: a2a.TaskID(k.Task), ContextID: k.Context})
-			}
-		}
-		if ok {
-			return next(rctx, r)
-		}
-		return nil
-	})
-}
-
-// room refuses a background message past max_subagents in the loop, or
-// past the total of the person's loops or the callers'.
+// room takes a place for a message of the loop before it is sent, so that
+// messages sent at once cannot all find room. The loop's messages being
+// worked on, those being sent and those with a task, are at most
+// max_subagents, and its class's at most classShare times that. The place is
+// given up by unsent, or kept by the task's mirror.
 func (c *peerSet) room() error {
 	caller := strings.HasPrefix(c.key, callerPrefix)
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
 	n, all := 0, 0
-	for _, m := range c.mirrored() {
-		if m.owned && strings.HasPrefix(m.loop, callerPrefix) == caller {
-			all++
-			if m.loop == c.key {
-				n++
-			}
+	count := func(loop string, k int) {
+		if strings.HasPrefix(loop, callerPrefix) != caller {
+			return
 		}
+		all += k
+		if loop == c.key {
+			n += k
+		}
+	}
+	for loop, k := range c.sending {
+		count(loop, k)
+	}
+	for m := range c.mirrors {
+		count(m.loop, 1)
 	}
 	most := c.env.MaxSubagents()
-	if n >= most {
-		return fmt.Errorf("%d messages to peers are running in the background, the most there may be (max_subagents); wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
-	}
-	if caller && all >= maxBackgroundCallers {
-		return fmt.Errorf("%d messages to peers are running in the background for this session's callers, the most there may be; wait for one's answer", all)
-	}
 	// Divided, so a very large max_subagents does not overflow.
-	if !caller && all/personShare >= most {
-		return fmt.Errorf("%d messages to peers are running in the background in this session, the most there may be; wait for one's answer", all)
+	if n < most && all/classShare < most {
+		if c.sending == nil {
+			c.sending = map[string]int{}
+		}
+		c.sending[c.key]++
+		return nil
 	}
-	return nil
+	if n < most {
+		n = all
+	}
+	return fmt.Errorf("%d messages to peers are being worked on, the most there may be (max_subagents); wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
 }
 
-// background runs the message call carries to the conversation label of
-// p as a task of the main agent's. The caller holds the conversation's
-// turn, which done gives back when the task has ended, or at once when
-// no task is started.
-func (c *peerSet) background(ctx context.Context, call agenttool.Call, p *peer, label string, done func()) (agenttool.Result, error) {
-	if _, ok := agenttool.TasksFrom(ctx); !ok {
-		done()
-		return agenttool.Result{}, errors.New("this conversation keeps no background work: send the message without background")
+// handedText words what the call says of a message the peer has, whose task
+// is the main agent's now, in place of the note the library ends the output
+// with. Text before that note is kept: what the agent already gave, or that a
+// question had stopped waiting.
+func handedText(res *agenttool.Result, peer, label string) {
+	said := res.Output.Text
+	res.Output.Text = taskguide.Started(fmt.Sprintf("The message to the peer %s, conversation %s", peer, label), foreign.ID(res.Task.ID())) +
+		" A message you send to this conversation meanwhile is delivered into the work."
+	if note := strings.LastIndex(said, "\n["); note > 0 {
+		res.Output.Text += "\n\n" + strings.TrimSpace(said[:note])
 	}
-	if err := c.room(); err != nil {
-		done()
-		return agenttool.Result{}, err
-	}
-	started := time.Now()
-	f := newFlight(a2atool.TaskInfo{}, nil)
-	ready := make(chan struct{})
-	var m *mirror
-	what := fmt.Sprintf("message to the peer %s, conversation %s", p.name, label)
-	res, err := agenttool.RunAsTaskFunc(ctx, func(tctx context.Context) (agenttool.Result, error) {
-		<-ready
-		defer func() {
-			p.land(label)
-			// A task cut by the session's close is kept for the close to
-			// tell the resumed session of (peers_end.go).
-			c.forget(m, tctx.Err() != nil)
-			done()
-		}()
-		// What a resumed session reads of a task the process did not see
-		// end (resume).
-		if ref, rerr := json.Marshal(PeerTask{Peer: p.name, Conversation: label, Background: true}); rerr == nil {
-			_ = agenttool.SetTaskRef(tctx, ref)
+}
+
+// sentKey is on the context of a message's call: when it was sent.
+type sentKey struct{}
+
+// endOf words how the task of a message to the conversation label ended
+// (a2atool.WithTaskResult), which is the call's late result. A cancelled task
+// is not given to it.
+func (p *peer) endOf(label string) a2atool.Option {
+	return a2atool.WithTaskResult(func(ctx context.Context, _ a2a.TaskID, res agenttool.Result, err error) (agenttool.Result, error) {
+		d := extension.LateDetails{Kind: extension.LatePeerMessage, Name: p.name, Peer: p.name, Conversation: label}
+		if err == nil {
+			d.Note = p.unwatched(label)
 		}
-		// No task is handed back inside a task: the call follows the
-		// peer's task to its end. The call's elicitor is on tctx.
-		rctx := observing(agenttool.ContextWithTasks(tctx, nil), f)
-		res, err := p.conversation(label).Execute(rctx, call)
-		var note string
-		if !p.learn(tctx, label, res, err) && err == nil {
-			note = fmt.Sprintf("%s answered without naming a conversation, so it keeps nothing of this message: the next message to its conversation %s starts anew.", p.name, label)
-		}
-		if why := p.unwatched(label); why != "" && err == nil {
-			note = strings.TrimSpace(note + " " + why)
-		}
-		if tctx.Err() != nil {
-			// Cancelled: tools/a2a stops a subsession's task as it gives
-			// the call up and leaves a relation peer's, which task_cancel
-			// asked to stop too.
-			p.stopTask(tctx, f)
-		}
-		if tctx.Err() != nil && f.task != nil {
-			// A background message cancelled ends the conversation's loop:
-			// what the peer created ends with it.
-			go func(t agenttool.Task) {
-				<-t.Done()
-				p.landed(label, t)
-			}(f.task)
-		}
-		if p.closing.Load() {
-			// peer_close ended the peer: what it answered, or what the cut left of it, is
-			// not the peer's late result, and nothing of it is recorded as that.
-			return text(fmt.Sprintf("[The background message to the peer %s, conversation %s, ended after %s closed the peer: its answer was discarded.]", p.name, label, CloseTool)), nil
-		}
-		err = c.withLeft(tctx, p.name, err)
-		return agents.LateResult(extension.LateDetails{
-			Kind:           extension.LatePeerMessage,
-			Name:           p.name,
-			Peer:           p.name,
-			Conversation:   label,
-			ForegroundHint: "send the message without background",
-			Note:           note,
-		}, started, res, err), nil
-	}, func(t agenttool.Task) agenttool.Result {
-		f.task = t
-		p.fly(label, f)
-		m = c.mirror(ctx, p, label, t, true)
-		close(ready)
-		return text(taskguide.Started("The "+what, t.ID()) +
-			" A message you send to this conversation meanwhile is delivered into the work.")
+		sent, _ := ctx.Value(sentKey{}).(time.Time)
+		return agents.LateResult(d, sent, res, p.c.withLeft(ctx, p.name, err)), nil
 	})
-	if err != nil {
-		done()
-		return agenttool.Result{}, err
-	}
-	return res, nil
-}
-
-// stopTask sends tasks/cancel for the flight's A2A task of a peer whose
-// tasks outlive the session, if the peer named one.
-func (p *peer) stopTask(ctx context.Context, f *flight) {
-	f.mu.Lock()
-	id := f.info.TaskID
-	f.mu.Unlock()
-	if id == "" || !p.outlives {
-		return
-	}
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	if _, err := p.client.CancelTask(cctx, &a2a.TaskIDParams{ID: id}); err != nil {
-		p.c.env.Log("peer %s: cancelling its task %s: %v", p.name, id, err)
-	}
 }
 
 // TaskNS is the namespace of the custom entry that says which
 // conversation a task handed back by a peer_send call belongs to: a
-// PeerTask. A background message's task carries the same as its started
-// record's Ref.
+// PeerTask. A record of before v0.0.110 may carry the same as the task's
+// started record's Ref.
 const TaskNS = PeerNS + ".task"
 
 // PeerTask is what the record keeps of a conversation's task: the peer
@@ -279,8 +159,9 @@ type PeerTask struct {
 	Task         string `json:"task,omitempty"`
 	Peer         string `json:"peer"`
 	Conversation string `json:"conversation"`
-	// Background says the task ran a background message in this
-	// process, and ended with it.
+	// Background is on records of before v0.0.110 alone: the task ran a
+	// message sent with peer_send's background argument, in that process,
+	// and ended with it.
 	Background bool `json:"background,omitempty"`
 }
 
@@ -327,11 +208,11 @@ func (c *peerSet) taskOf(ctx context.Context, started agenttool.Background) (k P
 // resume is peer_send's agenttool.TaskResumer: a task a call started
 // before the process ended, by what the record says of it (taskOf).
 //
-// A configured peer's held task is asked for at that peer alone, by its
+// A configured peer's task is asked for at that peer alone, by its
 // ID, and found, is a flight of its conversation again: the turn is
 // held and a message sent meanwhile is delivered into it. A created
-// peer's task cannot outlive the process, and a background message's
-// ran in it: each ends as lost, with a reason the model reads that
+// peer's task cannot outlive the process, nor did an old background
+// message's: each ends as lost, with a reason the model reads that
 // names the peer and the conversation, says the session restarted and
 // that the conversation is kept. A task the record says nothing of, one
 // recorded before dax wrote PeerTask, is asked for at every configured
@@ -367,7 +248,8 @@ func (c *peerSet) resume(ctx context.Context, started agenttool.Background) (age
 	case !p.outlives:
 		return nil, fmt.Errorf("%w: the task of %s ended when the session restarted: a created peer's work does not outlive the session, and its answer was not delivered. %s", agenttool.ErrTaskLost, whose, kept)
 	}
-	t, err := agenttool.ResumeTaskOf(ctx, p.conversation(k.Conversation), started)
+	// Its late result says how long it was since the message was sent.
+	t, err := agenttool.ResumeTaskOf(context.WithValue(ctx, sentKey{}, started.At), p.conversation(k.Conversation), started)
 	if err != nil {
 		if !errors.Is(err, agenttool.ErrTaskLost) {
 			err = fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
@@ -384,12 +266,13 @@ func (c *peerSet) resume(ctx context.Context, started agenttool.Background) (age
 	p.mu.Lock()
 	info := a2atool.TaskInfo{TaskID: a2a.TaskID(started.ID), ContextID: p.contexts[k.Conversation]}
 	p.mu.Unlock()
-	p.fly(k.Conversation, newFlight(info, t))
+	p.fly(k.Conversation, &flight{task: t, info: info})
+	// Found, it takes its place with no room asked.
 	m := c.mirror(ctx, p, k.Conversation, t, false)
 	go func() {
 		<-t.Done()
 		p.land(k.Conversation)
-		c.forget(m, false)
+		c.forget(m)
 		done()
 	}()
 	return t, nil

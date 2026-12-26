@@ -52,9 +52,9 @@ const Name = "dax-tasks"
 
 // CancelReason is the reason task_cancel cancels a task with
 // (agenttool.ContextWithCancelReason). Only a task dax itself runs takes
-// it, a background peer_send's say, whose ended record then says
-// "cancelled: by the model". A workspace tool's task is cancelled over MCP,
-// which carries no reason.
+// it, whose ended record then says "cancelled: by the model". A workspace
+// tool's task is cancelled over MCP, and a message to a peer over A2A,
+// neither of which carries a reason.
 const CancelReason = "by the model"
 
 const (

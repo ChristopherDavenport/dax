@@ -40,9 +40,6 @@ type LateDetails struct {
 	// Outcome is LateFinished, LateFailed or LateNeedsApproval.
 	Outcome    string `json:"outcome"`
 	DurationMS int64  `json:"duration_ms"`
-	// ForegroundHint says how to have a call that needed approval asked
-	// ("send the message without background"); set with LateNeedsApproval.
-	ForegroundHint string `json:"foreground_hint,omitempty"`
 	// Note is a sentence of the job's own for the model, such as that a
 	// peer kept nothing of the message.
 	Note string `json:"note,omitempty"`

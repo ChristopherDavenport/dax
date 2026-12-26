@@ -71,6 +71,12 @@ func TestAControllerHoldingOnlyTheControlDrivesASession(t *testing.T) {
 			}
 			end, err = turn.Resume(ctx, answers...)
 		}
+		// The message to the peer returned with the peer still at work: the
+		// controller stays, answering, until its answer is in and the run
+		// that started is over.
+		for st := turn.State(); err == nil && (st.Running || messagesOut(st.Transcript)) && ctx.Err() == nil; st = turn.State() {
+			time.Sleep(10 * time.Millisecond)
+		}
 		done <- result{end, err}
 	}()
 	var r result

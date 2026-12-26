@@ -33,10 +33,12 @@ type loopScript struct {
 
 	toolsMu sync.Mutex
 	offered map[string][]string
+	// read is, by role, the last call output the role's requests held.
+	read map[string]string
 }
 
 func loopScripted(calls map[string][][2]string) *loopScript {
-	return &loopScript{nestScript: &nestScript{calls: calls}, offered: map[string][]string{}}
+	return &loopScript{nestScript: &nestScript{calls: calls}, offered: map[string][]string{}, read: map[string]string{}}
 }
 
 func (s *loopScript) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
@@ -44,9 +46,15 @@ func (s *loopScript) CreateStream(ctx context.Context, req openresponses.Request
 	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil {
 		role = m[1]
 	}
+	out := ""
 	for _, it := range sentInput(req) {
-		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
-			last = m.Text()
+		switch it := it.(type) {
+		case *openresponses.Message:
+			if it.Role == openresponses.RoleUser {
+				last = it.Text()
+			}
+		case *openresponses.FunctionCallOutput:
+			out = it.Output.Text
 		}
 	}
 	var names []string
@@ -55,6 +63,9 @@ func (s *loopScript) CreateStream(ctx context.Context, req openresponses.Request
 	}
 	s.toolsMu.Lock()
 	s.offered[role] = names
+	if out != "" {
+		s.read[role] = out
+	}
 	s.toolsMu.Unlock()
 	if role == "A" && last == "hang" {
 		<-ctx.Done()
@@ -67,6 +78,13 @@ func (s *loopScript) toolsOf(role string) []string {
 	s.toolsMu.Lock()
 	defer s.toolsMu.Unlock()
 	return s.offered[role]
+}
+
+// readBy is the last call output role read.
+func (s *loopScript) readBy(role string) string {
+	s.toolsMu.Lock()
+	defer s.toolsMu.Unlock()
+	return s.read[role]
 }
 
 // script replaces the calls of each role given.
@@ -96,7 +114,7 @@ func createReading(name, role string) string {
 
 // readers are the calls of a session in which ay, holding read and the
 // peer tools, creates bee with the default tools and cee with read, and
-// sends each a message.
+// sends each a message; each of the two then tries to send to the other.
 func readers() map[string][][2]string {
 	return map[string][][2]string{
 		"main": {{daxa2a.CreateTool, createReading("ay", "A")}, {daxa2a.SendTool, sendTo("ay", "go")}},
@@ -106,6 +124,8 @@ func readers() map[string][][2]string {
 			{daxa2a.SendTool, sendTo("bee", "go")},
 			{daxa2a.SendTool, sendTo("cee", "go")},
 		},
+		"B": {{daxa2a.SendTool, sendTo("cee", "over")}},
+		"C": {{daxa2a.SendTool, sendTo("bee", "over")}},
 	}
 }
 
@@ -114,11 +134,14 @@ func again() map[string][][2]string {
 	return map[string][][2]string{
 		"main": {{daxa2a.SendTool, sendTo("ay", "again")}},
 		"A":    {{daxa2a.SendTool, sendTo("bee", "again")}, {daxa2a.SendTool, sendTo("cee", "again")}},
+		"B":    {{daxa2a.SendTool, sendTo("cee", "over")}},
+		"C":    {{daxa2a.SendTool, sendTo("bee", "over")}},
 	}
 }
 
-// onlyReads checks what bee and cee were offered: read, and nothing that
-// writes, runs or talks to peers, as before.
+// onlyReads checks what bee and cee were offered: read, nothing that writes,
+// runs or creates peers, as before, and a peer_send that reaches their sender
+// alone.
 func onlyReads(t *testing.T, s *loopScript, before map[string][]string) {
 	t.Helper()
 	for _, role := range []string{"B", "C"} {
@@ -126,7 +149,10 @@ func onlyReads(t *testing.T, s *loopScript, before map[string][]string) {
 		if !slices.Contains(got, "read") {
 			t.Errorf("%s is offered %v, want read", role, got)
 		}
-		for _, name := range []string{"write", "edit", "bash", daxa2a.CreateTool, daxa2a.SendTool} {
+		if told := s.readBy(role); !strings.Contains(told, "you may send to the peer sender alone") {
+			t.Errorf("%s sending to a peer was told %q, want it refused", role, told)
+		}
+		for _, name := range []string{"write", "edit", "bash", daxa2a.CreateTool, daxa2a.ListTool} {
 			if slices.Contains(got, name) {
 				t.Errorf("%s is offered %s, which its creator does not hand it: %v", role, name, got)
 			}
@@ -183,13 +209,13 @@ func TestANestedPeerBuiltAgainAfterACancelIsGivenWhatItsCreatorHolds(t *testing.
 	onlyReads(t, model, before)
 }
 
-// cancelTaskOf sends the peer name a message in the background that it
+// cancelTaskOf sends the peer name a message that it
 // does not answer, cancels its task, and waits for the loop of the
 // conversation to have ended.
 func cancelTaskOf(t *testing.T, sess *agent.Session, model *loopScript, w *daxa2a.Watch, name string) {
 	t.Helper()
-	model.script(map[string][][2]string{"main": {{daxa2a.SendTool, fmt.Sprintf(`{"peer":%q,"input":"hang","background":true}`, name)}}})
-	out := driveMain(t, sess, "start it")
+	model.script(map[string][][2]string{"main": {{daxa2a.SendTool, fmt.Sprintf(`{"peer":%q,"input":"hang"}`, name)}}})
+	out := startMain(t, sess, "start it")
 	m := startedTask.FindStringSubmatch(strings.Join(out, "\n"))
 	if m == nil {
 		t.Fatalf("no task started: %q", out)
@@ -312,16 +338,16 @@ func TestACallsContextIsKeptOnlyWhileItsConversationMayRun(t *testing.T) {
 	driveMain(t, sess, "go")
 	atRest("after the messages were answered")
 
-	model.script(map[string][][2]string{"main": {{daxa2a.SendTool, `{"peer":"ay","input":"hang","background":true}`}}})
-	out := driveMain(t, sess, "start it")
+	model.script(map[string][][2]string{"main": {{daxa2a.SendTool, `{"peer":"ay","input":"hang"}`}}})
+	out := startMain(t, sess, "start it")
 	m := startedTask.FindStringSubmatch(strings.Join(out, "\n"))
 	if m == nil {
 		t.Fatalf("no task started: %q", out)
 	}
 	if n := w.Origins(); n != 1 {
-		t.Errorf("%d calls' contexts are kept while a background message runs, want one", n)
+		t.Errorf("%d calls' contexts are kept while a message runs, want one", n)
 	}
 	model.script(map[string][][2]string{"main": {{"task_cancel", `{"id":"` + m[1] + `"}`}}})
 	driveMain(t, sess, "cancel it")
-	atRest("after the background message was cancelled")
+	atRest("after the message was cancelled")
 }

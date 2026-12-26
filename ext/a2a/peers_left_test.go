@@ -36,32 +36,22 @@ func (m afterOutput) CreateStream(ctx context.Context, req openresponses.Request
 
 const leftNote = "A command it left running goes on until it is stopped or the session ends"
 
-// TestAFailedMessageNamesTheCommandsLeftRunning, in the call and in the
-// background.
+// TestAFailedMessageNamesTheCommandsLeftRunning.
 func TestAFailedMessageNamesTheCommandsLeftRunning(t *testing.T) {
-	for _, tc := range []struct {
-		name, more, command string
-	}{
-		{"in the call", "", "sleep 43.1111"},
-		{"in the background", `,"background":true`, "sleep 43.2222"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			model := &teamScript{}
-			model.add("main", daxa2a.CreateTool, createPeer("helper", "AAA-MARKER", `,"tools":["background"]`))
-			model.add("main", daxa2a.SendTool, `{"peer":"helper","input":"go"`+tc.more+`}`)
-			model.add("AAA", "background", startCommand(tc.command))
-			sess := teamSession(t, model, func(o *agent.Options) {
-				o.Streamer = afterOutput{model, func(context.Context) error { return errors.New("the model is down") }}
-			})
-			drive(t, sess, "go")
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			if err := sess.Agent().WaitForTasks(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if !holds(sess, "the model is down") || !holds(sess, leftNote) {
-				t.Errorf("the message's end does not name the command: %v", model.outputsOf("main"))
-			}
-		})
+	model := &teamScript{}
+	model.add("main", daxa2a.CreateTool, createPeer("helper", "AAA-MARKER", `,"tools":["background"]`))
+	model.add("main", daxa2a.SendTool, `{"peer":"helper","input":"go"}`)
+	model.add("AAA", "background", startCommand("sleep 43.1111"))
+	sess := teamSession(t, model, func(o *agent.Options) {
+		o.Streamer = afterOutput{model, func(context.Context) error { return errors.New("the model is down") }}
+	})
+	drive(t, sess, "go")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := sess.Agent().WaitForTasks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !holds(sess, "the model is down") || !holds(sess, leftNote) {
+		t.Errorf("the message's end does not name the command: %v", model.outputsOf("main"))
 	}
 }

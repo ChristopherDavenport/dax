@@ -83,7 +83,7 @@ func TestAConfiguredPeerKeepsItsConversation(t *testing.T) {
 	dir, userDir := t.TempDir(), t.TempDir()
 	options := func(model openresponses.Streamer) agent.Options {
 		return agent.Options{
-			Model: "scripted", Streamer: model, Dir: dir, UserDir: userDir, Store: store,
+			Model: "scripted", Streamer: waiting{Streamer: model}, Dir: dir, UserDir: userDir, Store: store,
 			Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}},
 			Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})},
 		}
@@ -97,7 +97,7 @@ func TestAConfiguredPeerKeepsItsConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	end, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestAConfiguredPeerKeepsItsConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resumed.Close() })
-	end, err = agent.Drive(t.Context(), resumed, agent.Rules{}, openresponses.UserText("again"))
+	end, err = driven(t, t.Context(), resumed, agent.Rules{}, openresponses.UserText("again"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestConfiguredAndCreatedPeersAreListedAndAddressedAlike(t *testing.T) {
 		{daxa2a.SendTool, `{"peer":"nobody","input":"hello"}`},
 	}}
 	s, err := agent.New(t.Context(), agent.Options{
-		Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
+		Model: "scripted", Streamer: waiting{Streamer: model}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
 			Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})},
@@ -164,7 +164,7 @@ func TestConfiguredAndCreatedPeersAreListedAndAddressedAlike(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	end, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestAMessageToAConfiguredPeerAsks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			before := up.requests()
 			s, err := agent.New(t.Context(), agent.Options{
-				Model: "scripted", Streamer: &peerScript{calls: tc.calls}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
+				Model: "scripted", Streamer: waiting{Streamer: &peerScript{calls: tc.calls}}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
 				Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: tc.user}, Project: policy.Rules{Allow: tc.project}},
 				Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: remotes, CardTimeout: 2 * time.Second})},
 			})
@@ -241,7 +241,7 @@ func TestAMessageToAConfiguredPeerAsks(t *testing.T) {
 			t.Cleanup(func() { s.Close() })
 			carded := up.requests()
 			var reasons []string
-			end, err := agent.Drive(t.Context(), s, agent.Rules{Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
+			end, err := driven(t, t.Context(), s, agent.Rules{Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
 				t.Logf("asked about %s %s: %s", c.Name, c.Arguments, reason)
 				reasons = append(reasons, c.Name+": "+reason)
 				return agent.PermitAnswer{}

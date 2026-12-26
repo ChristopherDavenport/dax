@@ -6,6 +6,7 @@ package a2a_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -186,7 +187,7 @@ func newSessionIn(t *testing.T, model openresponses.Streamer, store agentsession
 // are made anew each call, as a process starting again makes them.
 func peerOptions(model openresponses.Streamer, store agentsession.Store, dir, userDir string) agent.Options {
 	return agent.Options{
-		Model: "scripted", Streamer: model, Dir: dir, UserDir: userDir,
+		Model: "scripted", Streamer: waiting{Streamer: model}, Dir: dir, UserDir: userDir,
 		Store:      store,
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{daxa2a.CreateTool, daxa2a.SendTool}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub})},
@@ -204,6 +205,141 @@ func outputs(end *agentturn.RunEnd) []string {
 	return out
 }
 
+// driven is agent.Drive, waiting then for the tasks the messages to peers
+// started and for the runs their late results start, with r's answers to what
+// is asked meanwhile. The end's items are all that came of it, each call's
+// output its late result where it has one (came).
+func driven(t *testing.T, ctx context.Context, sess *agent.Session, r agent.Rules, items ...openresponses.Item) (*agentturn.RunEnd, error) {
+	t.Helper()
+	if r.Reply != nil {
+		defer replying(ctx, sess, r.Reply)()
+		r.Reply = nil
+	}
+	from := len(sess.Agent().State().Transcript)
+	end, err := agent.Drive(ctx, sess, r, items...)
+	for err == nil && end.Reason == agentturn.ReasonDone {
+		if err = sess.Agent().WaitForIdle(ctx); err != nil {
+			break
+		}
+		if len(sess.Agent().State().Pending) > 0 {
+			// A run the agent started itself stopped on a call to approve.
+			end, err = agent.Drive(ctx, sess, r)
+			continue
+		}
+		short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		werr := sess.Agent().WaitForTasks(short)
+		cancel()
+		if err = ctx.Err(); err != nil || werr != nil {
+			continue
+		}
+		if err = sess.Agent().WaitForIdle(ctx); err == nil && len(sess.Agent().State().Pending) == 0 {
+			break
+		}
+	}
+	if end == nil {
+		return end, err
+	}
+	out := *end
+	out.Items = came(sess.Agent().State().Transcript, from)
+	return &out, err
+}
+
+// replying answers what is asked with reply until stop is called, also
+// between runs, where a task's question comes.
+func replying(ctx context.Context, sess *agent.Session, reply func(agentturn.Question) agenttool.Answer) (stop func()) {
+	done := sess.Answering()
+	unsubscribe := sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		if q, ok := ev.(*agentturn.Question); ok {
+			q := *q
+			go func() { sess.Reply(ctx, q.ID, reply(q)) }()
+		}
+		return nil
+	})
+	return func() {
+		unsubscribe()
+		done()
+	}
+}
+
+// heard waits until the session is idle and each message a call of its
+// handed to a task has been heard from, by its late result or by a report. It
+// is for a peer whose task stays open, which driven waits for without end.
+func heard(t *testing.T, ctx context.Context, sess *agent.Session) {
+	t.Helper()
+	for {
+		if err := sess.Agent().WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		held := sess.Agent().State().Transcript
+		if allHeard(held) {
+			time.Sleep(50 * time.Millisecond)
+			if len(sess.Agent().State().Transcript) == len(held) && !sess.Agent().State().Running {
+				return
+			}
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			b, _ := json.Marshal(held)
+			t.Fatalf("a message was never heard from: %s", b)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func allHeard(transcript agentturn.Transcript) bool {
+	late, reported := map[string]bool{}, map[string]bool{}
+	for _, it := range transcript {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			if _, is := openresponses.ItemLate(o); is {
+				late[o.CallID] = true
+			}
+		}
+		if ev, ok := agenttool.EventOf(it); ok {
+			task, _, _ := strings.Cut(ev.ID, "/")
+			reported[task] = true
+		}
+	}
+	for _, it := range transcript {
+		o, ok := it.(*openresponses.FunctionCallOutput)
+		if !ok || !strings.HasPrefix(o.Output.Text, "The message to the peer ") {
+			continue
+		}
+		if m := startedTask.FindStringSubmatch(o.Output.Text); m != nil && !late[o.CallID] && !reported[m[1]] {
+			return false
+		}
+	}
+	return true
+}
+
+// came is the transcript held from items on, each call's output its late
+// result where it has one, the late items themselves left out.
+func came(transcript agentturn.Transcript, from int) openresponses.Items {
+	late := map[string]*openresponses.FunctionCallOutput{}
+	for _, it := range transcript {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			if _, is := openresponses.ItemLate(o); is {
+				late[o.CallID] = o
+			}
+		}
+	}
+	var out openresponses.Items
+	for _, it := range transcript[from:] {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			if _, is := openresponses.ItemLate(o); is {
+				continue
+			}
+			if l, ok := late[o.CallID]; ok {
+				answered := *o
+				answered.Output = l.Output
+				it = &answered
+			}
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
 // A peer's conversation keeps what was said in it: a second message of
 // one conversation is seen after the first and its answer, and a
 // message of another conversation sees neither.
@@ -211,7 +347,7 @@ func TestAPeerKeepsItsConversation(t *testing.T) {
 	sess := newSession(t, conversing(), agentsession.NewMemoryStore())
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
@@ -314,7 +450,7 @@ func TestAPeersConversationsAreSubsessions(t *testing.T) {
 	sess := newSession(t, conversing(), store)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
+	if end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
 	mainID := sess.ID()
@@ -404,7 +540,7 @@ func TestAPeersAskedCallReachesThePerson(t *testing.T) {
 			defer cancel()
 			var mu sync.Mutex
 			var asked []agentturn.Question
-			end, err := agent.Drive(ctx, sess, agent.Rules{
+			end, err := driven(t, ctx, sess, agent.Rules{
 				Permit: func(call *openresponses.FunctionCall, reason string) agent.PermitAnswer {
 					t.Logf("permit asked of the main agent's own call %s: %q", call.Name, reason)
 					return agent.PermitAnswer{}
@@ -443,8 +579,8 @@ func TestAPeersAskedCallReachesThePerson(t *testing.T) {
 			model.mu.Unlock()
 			t.Logf("the tools each of the peer's requests offered: %v", tools)
 			// Gap two: the task tools come with being a peer, beside its grant.
-			if len(tools) == 0 || !slices.Equal(tools[0], []string{"bash", "tasks", "task_output", "task_cancel"}) {
-				t.Errorf("the peer's request offered %v, want bash and the peer's own task tools", tools)
+			if len(tools) == 0 || !slices.Equal(tools[0], []string{"bash", "tasks", "task_output", "task_cancel", "peer_send"}) {
+				t.Errorf("the peer's request offered %v, want bash and the peer's own tools", tools)
 			}
 			if len(asked) != 1 {
 				t.Errorf("the person was asked %d questions, want 1", len(asked))

@@ -174,7 +174,9 @@ func serveWith(t *testing.T, exec a2asrv.AgentExecutor, o serveOpts) *remote {
 	} else {
 		r.Server = httptest.NewServer(h)
 	}
-	t.Cleanup(r.Close)
+	// A message's task may still be followed when the test ends: its stream
+	// is dropped, which Close would else wait for.
+	t.Cleanup(func() { r.CloseClientConnections(); r.Close() })
 	return r
 }
 
@@ -346,7 +348,7 @@ func open(t *testing.T, remotes []daxa2a.Remote, allow []string, input string, e
 		model.calls = [][2]string{{daxa2a.ListTool, `{}`}}
 	}
 	o := agent.Options{
-		Model: "scripted", Streamer: model,
+		Model: "scripted", Streamer: waiting{Streamer: model},
 		Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:      agentsession.NewMemoryStore(),
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: allow}},
@@ -365,7 +367,7 @@ func open(t *testing.T, remotes []daxa2a.Remote, allow []string, input string, e
 // lists them: the model of a session opened with no input calls peers.
 func offered(t *testing.T, s *agent.Session) []string {
 	t.Helper()
-	if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("list")); err != nil {
+	if _, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("list")); err != nil {
 		t.Fatal(err)
 	}
 	var names []string
@@ -473,7 +475,7 @@ func TestWhyAPeerIsNotOfferedInAModelsWords(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			end, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go"))
+			end, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("go"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -538,7 +540,7 @@ func TestACallToARemoteIsOpenWorld(t *testing.T) {
 		return func(_ context.Context, r extension.Run) { got <- r }, nil
 	}}
 	s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL}}, []string{"peer(painter)"}, "paint the fence", watcher)
-	if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+	if _, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -562,7 +564,7 @@ func TestACallAsksThenCompletes(t *testing.T) {
 	t.Run("asks by default", func(t *testing.T) {
 		s, _ := open(t, remotes, nil, "paint the fence")
 		var asked []string
-		end, err := agent.Drive(t.Context(), s, agent.Rules{Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
+		end, err := driven(t, t.Context(), s, agent.Rules{Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
 			asked = append(asked, c.Name)
 			t.Logf("asked about %s %s: %s", c.Name, c.Arguments, reason)
 			return agent.PermitAnswer{}
@@ -577,7 +579,7 @@ func TestACallAsksThenCompletes(t *testing.T) {
 
 	t.Run("allowed, it completes", func(t *testing.T) {
 		s, log := open(t, remotes, []string{"peer(painter)"}, "paint the fence")
-		if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+		if _, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 			t.Fatal(err)
 		}
 		if got := output(t, s); got != "echo: paint the fence" {
@@ -627,7 +629,7 @@ func TestACardNamingAnotherOriginIsNotOffered(t *testing.T) {
 			before := other.requests()
 			card := serveWith(t, echoing{}, tc.o)
 			s, log := open(t, []daxa2a.Remote{{Name: "painter", URL: card.URL, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint")
-			if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+			if _, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 				t.Fatal(err)
 			}
 			if got := output(t, s); !strings.Contains(got, "could not be connected when the session started") {
@@ -675,7 +677,7 @@ func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
 		before := other.requests()
 		up := serveWith(t, echoing{}, serveOpts{route: away("/")})
 		s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint")
-		if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+		if _, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 			t.Fatal(err)
 		}
 		const want = "it redirects to another address, which is not followed"
@@ -716,81 +718,6 @@ func noToken(t *testing.T, s *agent.Session) {
 		if b, _ := json.Marshal(e); strings.Contains(string(b), "s3cret") {
 			t.Errorf("the record carries the token: %s", b)
 		}
-	}
-}
-
-// An abort gives a subsession's task up: the remote agent is sent
-// tasks/cancel, and the run ends without waiting for it to answer. A
-// peer's task is never cancelled.
-func TestAnAbortCancelsASubsessionsTaskOnly(t *testing.T) {
-	for _, rel := range []string{daxa2a.Subsession, daxa2a.Peer} {
-		t.Run(rel, func(t *testing.T) {
-			agentSide, up := newStalling(t)
-			s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, Relation: rel}}, []string{"peer(painter)"}, "paint slowly")
-			done := make(chan *agentturn.RunEnd, 1)
-			// The run ends with the test, so a failure before the abort does
-			// not leave its stream open on the server, whose Close waits on it.
-			runCtx, endRun := context.WithCancel(context.Background())
-			t.Cleanup(endRun)
-			go func() {
-				end, _ := agent.Drive(runCtx, s, agent.Rules{}, openresponses.UserText("go"))
-				done <- end
-			}()
-			var task a2a.TaskID
-			select {
-			case task = <-agentSide.started:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the remote agent never started the task")
-			}
-			// The call knows its task once the record names it.
-			for deadline := time.Now().Add(5 * time.Second); len(callees(t, s)) == 0; time.Sleep(10 * time.Millisecond) {
-				if time.Now().After(deadline) {
-					t.Fatal("the call never recorded its callee")
-				}
-			}
-			if cs := callees(t, s); cs[0].Rel != rel || string(task) != cs[0].Task {
-				t.Errorf("callee %+v, want task %s as a %s", cs[0], task, rel)
-			}
-			s.Abort()
-			select {
-			case end := <-done:
-				if end == nil || end.Reason != agentturn.ReasonAborted {
-					t.Errorf("run ended %+v, want aborted", end)
-				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("the abort waited on the remote agent")
-			}
-			if rel == daxa2a.Peer {
-				select {
-				case id := <-agentSide.cancelled:
-					t.Errorf("a peer's task %s was cancelled", id)
-				case <-time.After(300 * time.Millisecond):
-				}
-				if cs := callees(t, s); len(cs) != 1 || cs[0].Rel != agentsession.RelPeer || cs[0].Cancelled {
-					t.Errorf("callees %+v, want the peer's link with no cancel sent", cs)
-				}
-				return
-			}
-			select {
-			case id := <-agentSide.cancelled:
-				if id != task {
-					t.Errorf("cancelled %s, want the call's task %s", id, task)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("the remote agent saw no tasks/cancel")
-			}
-			// The cancel is on the record as sent to the subsession's
-			// link, which did not answer the call.
-			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-				cs := callees(t, s)
-				if len(cs) == 1 && cs[0].Rel == agentsession.RelSubsession && cs[0].Cancelled && !cs[0].Answered {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("callees %+v, want the subsession's link with its cancel sent", cs)
-				}
-			}
-		})
 	}
 }
 
@@ -864,7 +791,7 @@ func TestTheRemotesQuestionIsTheCallsResult(t *testing.T) {
 	agentSide := asking{cancelled: make(chan a2a.TaskID, 4)}
 	up := serve(t, contexts{asking: agentSide, mu: &mu, seen: &seen})
 	s, err := agent.New(t.Context(), agent.Options{
-		Model: "scripted", Streamer: relaying{}, Dir: t.TempDir(), UserDir: t.TempDir(),
+		Model: "scripted", Streamer: waiting{Streamer: relaying{}}, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}},
 		Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: 2 * time.Second,
@@ -881,7 +808,7 @@ func TestTheRemotesQuestionIsTheCallsResult(t *testing.T) {
 	}}
 	var got []string
 	for _, in := range []string{"paint the fence", "blue", "now the gate"} {
-		end, err := agent.Drive(t.Context(), s, rules, openresponses.UserText(in))
+		end, err := driven(t, t.Context(), s, rules, openresponses.UserText(in))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -912,7 +839,7 @@ func TestASessionsCloseCancelsATaskLeftWaiting(t *testing.T) {
 			agentSide := asking{cancelled: make(chan a2a.TaskID, 4)}
 			up := serve(t, agentSide)
 			s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, Relation: rel, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint")
-			if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+			if _, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -969,7 +896,7 @@ func TestAPeerIsNamedOnce(t *testing.T) {
 	up := serve(t, echoing{})
 	t.Run("like another tool", func(t *testing.T) {
 		s, _ := open(t, []daxa2a.Remote{{Name: "read", URL: up.URL}}, []string{"peer(read)"}, "paint", coding.New(0))
-		if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+		if _, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 			t.Fatal(err)
 		}
 		if got := output(t, s); got != "echo: paint" {

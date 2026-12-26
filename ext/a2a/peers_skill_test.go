@@ -93,7 +93,7 @@ func TestASkillAPeerReadsGrantsItsConversationAlone(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{
+	end, err := driven(t, ctx, sess, agent.Rules{
 		Permit: func(c *openresponses.FunctionCall, _ string) agent.PermitAnswer {
 			mu.Lock()
 			defer mu.Unlock()
@@ -112,12 +112,7 @@ func TestASkillAPeerReadsGrantsItsConversationAlone(t *testing.T) {
 	}
 	// The main agent's asked call ends a run, so end holds only what
 	// followed it: the outputs are the transcript's.
-	var out []string
-	for _, it := range sess.Agent().State().Transcript {
-		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-			out = append(out, o.Output.Text)
-		}
-	}
+	out := transcriptOutputs(sess)
 	mu.Lock()
 	defer mu.Unlock()
 	t.Logf("outputs: %q; permitted %q; questions %q; notes %q", out, permitted, questions, notes)

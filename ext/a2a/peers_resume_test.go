@@ -1,8 +1,7 @@
 package a2a_test
 
 // A created peer after the session
-// is closed and resumed, and two messages to one conversation in one
-// response.
+// is closed and resumed.
 
 import (
 	"context"
@@ -42,7 +41,7 @@ func TestACreatedPeerSurvivesAResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	end, err := agent.Drive(ctx, first, agent.Rules{}, openresponses.UserText("go"))
+	end, err := driven(t, ctx, first, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		first.Close()
 		t.Fatalf("the first session's run: %+v, %v", end, err)
@@ -65,7 +64,7 @@ func TestACreatedPeerSurvivesAResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resumed.Close() })
-	end, err = agent.Drive(ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
+	end, err = driven(t, ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the resumed session's run: %+v, %v", end, err)
 	}
@@ -87,8 +86,8 @@ func TestACreatedPeerSurvivesAResume(t *testing.T) {
 	model.mu.Unlock()
 	t.Logf("the resumed peer's requests offered the tools %v", tools)
 	// Gap two: the task tools come with being a peer, beside its grant.
-	if len(tools) != 1 || !slices.Equal(tools[0], []string{"read", "tasks", "task_output", "task_cancel"}) {
-		t.Errorf("the resumed peer's requests offered %v, want one request with read and the peer's own task tools", tools)
+	if len(tools) != 1 || !slices.Equal(tools[0], []string{"read", "tasks", "task_output", "task_cancel", "peer_send"}) {
+		t.Errorf("the resumed peer's requests offered %v, want one request with read and the peer's own tools", tools)
 	}
 	if len(instr) != 1 || !strings.Contains(instr[0], "You are the "+peerMarker+" reviewer.") {
 		t.Errorf("the resumed peer's instructions = %q, want the ones it was created with", instr)
@@ -169,7 +168,7 @@ func TestAnEarlierClonePeerIsRefusedAndClosed(t *testing.T) {
 	defer cancel()
 	drive := func(s *agent.Session, text string) []string {
 		t.Helper()
-		end, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText(text))
+		end, err := driven(t, ctx, s, agent.Rules{}, openresponses.UserText(text))
 		if err != nil || end.Reason != agentturn.ReasonDone {
 			t.Fatalf("the run: %+v, %v", end, err)
 		}
@@ -220,46 +219,6 @@ func TestAnEarlierClonePeerIsRefusedAndClosed(t *testing.T) {
 	}
 }
 
-// Two messages to one conversation of a peer in one response are both
-// delivered, one after the other: the second waits for the first's
-// task to end and is not refused as busy.
-func TestTwoSendsToOneConversationRunInOrder(t *testing.T) {
-	model := &peerScript{together: 1, calls: [][2]string{
-		{daxa2a.CreateTool, `{"name":"reviewer","description":"reviews","instructions":"You are the ` + peerMarker + ` reviewer."}`},
-		{daxa2a.SendTool, `{"peer":"reviewer","input":"one"}`},
-		{daxa2a.SendTool, `{"peer":"reviewer","input":"two"}`},
-	}}
-	sess := newSession(t, model, agentsession.NewMemoryStore())
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
-	if err != nil || end.Reason != agentturn.ReasonDone {
-		t.Fatalf("the run: %+v, %v", end, err)
-	}
-	out := outputs(end)
-	for i, o := range out {
-		t.Logf("output %d: %q", i, o)
-	}
-	if len(out) != 3 {
-		t.Fatalf("the run has %d call outputs, want 3", len(out))
-	}
-	sends := out[1:]
-	first := slices.IndexFunc(sends, func(o string) bool { return strings.Contains(o, "peer saw 1 user messages") })
-	second := slices.IndexFunc(sends, func(o string) bool { return strings.Contains(o, "peer saw 2 user messages") })
-	if first < 0 || second < 0 {
-		t.Fatalf("the two answers = %q, want one that saw one message and one that saw both", sends)
-	}
-	t.Logf("the message answered first was call %d of the response, the one answered second call %d", first+1, second+1)
-	// The response's order holds: its first call is answered first
-	// (agenttool's CallResource chains the two by their conversation).
-	if first != 0 || second != 1 || !strings.Contains(sends[1], "[one | two]") {
-		t.Errorf("the answers = %q, want the response's first message delivered first", sends)
-	}
-	if !strings.Contains(sends[second], "items: [user assistant user]") {
-		t.Errorf("the second answer = %q, want it to have seen the first message and its answer", sends[second])
-	}
-}
-
 // A peer's conversation cut in a tool call goes on when it is read from the record, also
 // where the peer no longer has that tool: a resume with a changed tool set.
 func TestACutCallOnTheRecordDoesNotStopTheConversation(t *testing.T) {
@@ -286,9 +245,10 @@ func TestACutCallOnTheRecordDoesNotStopTheConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	model.add("main", daxa2a.CreateTool, createPeer("reader", "AAA-MARKER", ""))
-	model.add("main", daxa2a.SendTool, `{"peer":"reader","input":"wait","background":true}`)
+	model.add("main", daxa2a.SendTool, `{"peer":"reader","input":"wait"}`)
 	model.add("AAA", "hold", `{}`)
-	out := drive(t, first, "go")
+	// The peer hangs in its call, so the message is not waited for.
+	out := startMain(t, first, "go")
 	_, task, ok := strings.Cut(out[len(out)-1], "running as task ")
 	if !ok || len(task) < 32 {
 		t.Fatalf("the send answered %q", out)

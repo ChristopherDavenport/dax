@@ -16,14 +16,14 @@ import (
 // task returns it: the answer itself in the output, whole (the frame the
 // model reads is the session's, which cuts it once), and the facts the
 // model is told beside it as the result's [extension.LateDetails]: d is
-// what the job knows (Kind, Name, Peer, Conversation, ForegroundHint,
-// Note), and LateResult adds the outcome and how long it took since
-// started. A job that ended in an error returns the error's text as its
+// what the job knows (Kind, Name, Peer, Conversation, Note), and LateResult
+// adds the outcome and how long it took since started. A job that ended in an error returns the error's text as its
 // output; one that stopped on a call nobody could approve returns
 // "[waiting on: ...]" naming the call. The task is completed in each
 // case, as agenttool.RunAsTask makes a work error: Outcome says how the
-// work ended. It is exported so that a tool with a background argument,
-// dax-a2a's peer_send, ends in this shape, and a program's own may.
+// work ended. It is exported so that work of another tool's that runs as
+// a task, a message of dax-a2a's peer_send say, ends in this shape, and a
+// program's own may.
 func LateResult(d extension.LateDetails, started time.Time, res agenttool.Result, err error) agenttool.Result {
 	d.DurationMS = time.Since(started).Milliseconds()
 	// Whatever engine ran the child, a child agent or a peer: the error

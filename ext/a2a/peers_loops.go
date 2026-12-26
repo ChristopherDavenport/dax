@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentkit"
@@ -120,8 +121,7 @@ type hub struct {
 	// created peer's conversation, by the owner its runs carry
 	// (startedBy): where a question a peer's own call asks is put.
 	// originHolds counts, for each, what may still use it: the calls
-	// sending to the conversation, its mirrored task or background
-	// message, and its runs; originWaits are the conversations whose last
+	// sending to the conversation, its task, and its runs; originWaits are the conversations whose last
 	// run left calls pending, which a cancel of the task settles on a run
 	// of its own. An entry nothing holds and that waits on nothing is
 	// deleted.
@@ -408,8 +408,8 @@ func (c *peerSet) ownerOf(contextID string) string {
 // so what it created ends, all the way down. A loop's set is dropped, and
 // built again from the conversation's record when it is next called; the
 // runs of its peers are cut, which ends their processes, and the tasks
-// they hold are cancelled.
-func (h *hub) endLoop(key string) {
+// they hold are cancelled. It waits for those until ctx ends.
+func (h *hub) endLoop(ctx context.Context, key string) {
 	if key == "" {
 		return
 	}
@@ -422,6 +422,9 @@ func (h *hub) endLoop(key string) {
 		}
 	}
 	h.setsMu.Unlock()
+	// The tasks first: a cancel settles the calls a task left waiting on a
+	// run of its peer's own, which an ended loop refuses.
+	h.cancelUnder(ctx, key)
 	for _, c := range ended {
 		c.loopEnd()
 	}
@@ -432,13 +435,32 @@ func (h *hub) endLoop(key string) {
 		}
 		cancel()
 	}
+	// One whose message was being sent as the first were cancelled.
+	h.cancelUnder(ctx, key)
+}
+
+// cancelUnder cancels the tasks of the loops under key, and returns once
+// the calls they left waiting are settled, ctx ended, or the session closes,
+// which refuses the run that settles them.
+func (h *hub) cancelUnder(ctx context.Context, key string) {
+	var owners []string
 	for _, m := range h.mirrored() {
 		if m.loop == key || strings.HasPrefix(m.loop, key+"/") {
-			ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 			_ = m.task.Cancel(ctx)
-			cancel()
+			owners = append(owners, m.owner)
 		}
 	}
+	for ctx.Err() == nil && h.ended() == nil && h.waiting(owners) {
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// waiting says whether a conversation of owners has calls its last run left
+// pending.
+func (h *hub) waiting(owners []string) bool {
+	h.originMu.Lock()
+	defer h.originMu.Unlock()
+	return slices.ContainsFunc(owners, func(o string) bool { return h.originWaits[o] })
 }
 
 // landed runs when the conversation label of p's task, t, ended: a task
@@ -451,7 +473,7 @@ func (p *peer) landed(label string, t agenttool.Task) {
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
 	if st, err := t.State(ctx); err == nil && st.Status == agenttool.TaskCancelled {
-		p.c.endLoop(p.c.ownerOf(p.choose(label)))
+		p.c.endLoop(ctx, p.c.ownerOf(p.choose(label)))
 	}
 }
 
@@ -507,8 +529,8 @@ func (h *hub) resumeCall(ctx context.Context, started agenttool.Background) (age
 // conversation label, without its cancellation, for the run the message
 // starts (originOf) and for the questions the peer's calls put up
 // (asking). rest gives up the send's hold on it, once the message is
-// answered and no mirror or background message of the conversation is
-// left (originHolds, originWaits).
+// answered and no task of the conversation is left (originHolds,
+// originWaits).
 func (p *peer) startedBy(ctx context.Context, label string) (rest func()) {
 	if p.choose == nil || p.outlives {
 		return func() {}

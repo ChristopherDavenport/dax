@@ -70,15 +70,17 @@ func TestACallTakesSoManyReports(t *testing.T) {
 	if !ok {
 		t.Fatal("no inbox")
 	}
-	report := agenttool.EventOccurrence{ID: "r", Name: a2atool.ReportEvent}
+	// Reports and messages are counted together.
+	report := agenttool.EventOccurrence{ID: "r", Name: a2atool.ArtifactEvent}
+	message := agenttool.EventOccurrence{ID: "m", Name: a2atool.MessageEvent}
 	for i := range maxReports {
-		if err := got.Emit(ctx, report); err != nil {
-			t.Fatalf("report %d: %v", i+1, err)
+		if err := got.Emit(ctx, []agenttool.EventOccurrence{report, message}[i%2]); err != nil {
+			t.Fatalf("event %d: %v", i+1, err)
 		}
 	}
-	for range 2 {
-		if err := got.Emit(ctx, report); err == nil {
-			t.Errorf("a report past %d was taken", maxReports)
+	for _, ev := range []agenttool.EventOccurrence{report, message} {
+		if err := got.Emit(ctx, ev); err == nil {
+			t.Errorf("a %s past %d was taken", ev.Name, maxReports)
 		}
 	}
 	if err := got.Emit(ctx, agenttool.EventOccurrence{ID: "o", Name: "other"}); err != nil {
@@ -120,7 +122,7 @@ func TestOnlyAConfiguredPeersCallsHaveTheirReportsCapped(t *testing.T) {
 				return agenttool.Result{}, nil
 			}
 			for range reports {
-				_ = sink.Emit(ctx, agenttool.EventOccurrence{ID: "r", Name: a2atool.ReportEvent})
+				_ = sink.Emit(ctx, agenttool.EventOccurrence{ID: "r", Name: a2atool.ArtifactEvent})
 			}
 			return agenttool.Result{}, nil
 		})

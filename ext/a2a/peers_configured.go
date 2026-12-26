@@ -208,6 +208,9 @@ func peerArg(args json.RawMessage) (string, error) {
 // it acts under this session's policy, and each call it makes is decided
 // there.
 //
+// A message to sender claims nothing, and nor does one a loop that reaches
+// sender alone cannot send: nobody is asked before the tool refuses it.
+//
 // A name no peer has claims no PeerCall, and arguments that cannot be read
 // claim nothing, and the tool refuses the call: the claim and the tool
 // read the name the same way (peerArg) from the same table, which the
@@ -217,6 +220,9 @@ func (c *peerSet) facts(ctx context.Context, args json.RawMessage) (agenttool.Fa
 	name, err := peerArg(args)
 	if err != nil {
 		return agenttool.Facts{}, err
+	}
+	if name == SenderPeer || c.senderOnly() {
+		return agenttool.Facts{}, nil
 	}
 	c.mu.Lock()
 	p := c.peers[name]

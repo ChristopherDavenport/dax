@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ChristopherDavenport/agentmemory"
 	"github.com/ChristopherDavenport/agentpolicy"
@@ -406,18 +407,37 @@ func TestACallersCreatedPeerInACloneBoxIsNotAllowed(t *testing.T) {
 			if _, err := a.Prompt(rctx, openresponses.UserText("go")); err != nil {
 				t.Fatal(err)
 			}
+			// The message returns at once: its answer is the call's late
+			// result.
+			wctx, stop := context.WithTimeout(ctx, time.Minute)
+			defer stop()
+			if err := a.WaitForTasks(wctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.WaitForIdle(wctx); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := os.Stat(filepath.Join(dir, "x")); err == nil {
 				t.Error("the caller's peer ran its command unasked")
 			}
+			// What each call came to, its late result where it has one.
+			at := map[string]int{}
 			for _, it := range a.State().Transcript {
-				if out, ok := it.(*openresponses.FunctionCallOutput); ok {
-					said[boxed] = append(said[boxed], out.Output.Text)
+				out, ok := it.(*openresponses.FunctionCallOutput)
+				if !ok {
+					continue
 				}
+				if _, late := openresponses.ItemLate(out); late {
+					said[boxed][at[out.CallID]] = out.Output.Text
+					continue
+				}
+				at[out.CallID] = len(said[boxed])
+				said[boxed] = append(said[boxed], out.Output.Text)
 			}
 		})
 	}
 	// The peer made the call and stopped at it, as the caller reads.
-	const held = `needs input before it can finish: 1 pending tool call(s): bash({"command":"touch x"})`
+	const held = `[waiting on: bash {"command":"touch x"}]`
 	if len(said[false]) != 2 || !strings.Contains(said[false][1], held) || !slices.Equal(said[true], said[false]) {
 		t.Errorf("the caller read %q in a clone box, %q with none", said[true], said[false])
 	}

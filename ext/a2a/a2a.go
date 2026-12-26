@@ -12,13 +12,14 @@
 // environment and the session's questions, and never in an executor,
 // which reads no config.
 //
-// A configured peer's relation decides what an abandoned call does. A
-// subsession's task (the default) is the call's own work: when the call
-// is given up, an abort say, tools/a2a sends tasks/cancel and returns
-// without waiting. A peer's task outlives the call and is never
-// cancelled. A peer's question during a call is put to whoever answers
-// the session's questions, as a tool's own question is; with nobody to
-// answer, the call ends with the question for the model.
+// A message is a task: the call returns once the peer has it, and the task
+// is cancelled, the peer's too, by task_cancel or by an abort of the run that
+// sent it. A configured peer's relation matters only to a call given up while
+// it waits for the peer itself, as where no tasks are kept: a subsession's
+// task (the default) is sent tasks/cancel, and a peer's is left alone. A
+// peer's question about a
+// permission is put to whoever answers the session's questions; its other
+// questions are the task's result, and the next message answers them.
 //
 // The shipped rules allow the three tools and ask about a message to a
 // configured peer (PeerCall), which the user's config allows by the
@@ -142,6 +143,8 @@ func (r Remote) Check() error {
 		return fmt.Errorf("peer name %q: want a letter, then letters, digits, - and _, at most 64", r.Name)
 	case strings.HasPrefix(strings.ToLower(r.Name), "mcp__"):
 		return fmt.Errorf("peer name %q: mcp__ names an MCP server's tools", r.Name)
+	case r.Name == SenderPeer:
+		return fmt.Errorf("peer name %q: it means whoever sent an agent its message; choose another name", r.Name)
 	}
 	if err := checkURL(r.URL); err != nil {
 		return fmt.Errorf("peer %s: url: %w", r.Name, err)
@@ -204,9 +207,6 @@ const (
 		"Several such pairs in one response run side by side; give them separate files.\n" +
 		"- Send more work on the same subject to the peer that has the context: the next revision to a reviewer, a correction to the worker that made the change. " +
 		"For unrelated work create another; an idle peer costs nothing.\n" +
-		"- background: true on " + SendTool + " returns at once and delivers the answer later, as the call's late result, which wakes you; use it for work that is not on the path of your next step. " +
-		"When all that is left is its answer, end your turn: that is how you wait. " + taskguide.ListTool + " lists what runs and " + taskguide.CancelTool + " stops one. " +
-		"A background peer asks the user as a foreground one does; if nobody answers, a call the policy asks about stops it.\n" +
 		"- " + CloseTool + " ends a peer you are done with and frees its name; it refuses a peer still working.\n" +
 		"- Work directly when you know the file or symbol, when the change is small, or when you need to see the code to decide.\n" +
 		"- Do not repeat a search you delegated. Before you build on a peer's report, read the lines it depends on.\n" +
@@ -217,8 +217,9 @@ const (
 	// alone.
 	configuredGuide = "Peers are agents you hold a conversation with.\n" + conversationGuide
 	// conversationGuide is how a conversation is carried on.
-	conversationGuide = "- A message to a conversation that is still working is delivered into that work.\n" +
-		"- A peer whose work goes on after it answered reports as it goes: each further answer arrives by itself, so do not ask for it.\n" +
+	conversationGuide = "- " + SendTool + " returns once the peer has the message. What the peer says while it works, and its answer or why it stopped, arrive by themselves and wake you, so do not look for them with " + taskguide.ListTool + " or a message. " +
+		"Go on with what does not need it; when only answers are left, end your turn, with no word that you are waiting. " + taskguide.ListTool + " lists what runs and " + taskguide.CancelTool + " stops one.\n" +
+		"- A message to a conversation that is still working is delivered into that work.\n" +
 		"- When a peer asks you a question, your next message to it is the answer.\n" +
 		"- Name the conversation when you keep several with one peer; left out, it is " + DefaultConversation + "."
 )
@@ -242,10 +243,17 @@ func (o Options) creates() bool {
 	return !o.NoCreate && o.Subagent.HasDefault()
 }
 
-// frameReport words a held peer's further answer (a2atool.ReportEvent)
-// to a message peer_send sent, as the offer the loop builds from the
-// event item at every request: the header names the peer, beside which
-// the session names the task, and the text is the answer itself, not the
+// reportEvent is the name a peer's further answers had before tools/a2a
+// named each kind (a2atool.ArtifactEvent, MessageEvent): sessions of then
+// hold it.
+const reportEvent = "agent.report"
+
+// frameReport words what a peer says of a message peer_send sent while its
+// task works, a further answer (a2atool.ArtifactEvent) or a message
+// (a2atool.MessageEvent), as the offer the loop builds from the event item
+// at every request: the header names the peer, beside which the session
+// names the task, says of a message that it is one, and the text is the
+// peer's itself, not the
 // JSON that carries it. The report's files and data follow the text, a
 // line each (reportFiles). The header says when it is the last report,
 // and, for a report whose text the peer's event was too large for, how
@@ -253,7 +261,7 @@ func (o Options) creates() bool {
 // text outside the untrusted markers, so it is cut and quoted. Data that
 // is not that object is left to the session's frame.
 func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEvent, bool) {
-	if tool != SendTool || ev.Name != a2atool.ReportEvent {
+	if tool != SendTool || ev.Name != a2atool.ArtifactEvent && ev.Name != a2atool.MessageEvent && ev.Name != reportEvent {
 		return extension.FramedEvent{}, false
 	}
 	var d struct {
@@ -278,6 +286,9 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 		lines = append([]string{d.Text}, lines...)
 	}
 	var about []string
+	if ev.Name == a2atool.MessageEvent {
+		about = append(about, "a message it sent while it goes on working")
+	}
 	if d.Last {
 		about = append(about, lastReport)
 	}
@@ -604,16 +615,17 @@ func (contextDefault) Before(ctx context.Context, req *a2aclient.Request) (conte
 	return ctx, nil
 }
 
-// lastReport is what the last report a call may emit says of those after
+// lastReport is what the last event a call may emit says of those after
 // it (reportCap).
 const lastReport = "this call's last report: later answers come only with the task's result, and cancelling the task loses them"
 
-// maxReports is the most reports (a2atool.ReportEvent) one call of a
-// configured peer's tool may emit. Each report may start a run of an
-// idle agent, and a remote server that keeps writing held statuses could
-// otherwise do so for ever. tools/a2a keeps the text of a refused report
-// for the task's final result (its reportHeld), which a task that is
-// cancelled, or never ends, does not give: the last report says so.
+// maxReports is the most reports and messages (a2atool.ArtifactEvent and
+// MessageEvent together) one call of a configured peer's tool may emit. Each
+// may start a run of an idle agent, and a remote server that keeps writing
+// held statuses could otherwise do so for ever. tools/a2a keeps the text of
+// a refused report for the task's final result (its reportHeld), which a
+// task that is cancelled, or never ends, does not give: the last one says
+// so. A refused message is not delivered.
 const maxReports = 32
 
 // capReports is ctx with its inbox, when it has one, taking at most
@@ -636,8 +648,8 @@ func capSink(sink agenttool.EventSink) agenttool.EventSink {
 	return c
 }
 
-// reportCap passes the first maxReports reports to its sink and refuses
-// each later one; the last it passes is marked as that (marked), for
+// reportCap passes the first maxReports reports and messages to its sink and
+// refuses each later one; the last it passes is marked as that (marked), for
 // frameReport. Other events and Gap pass through. It is safe for
 // concurrent use when its sink is.
 type reportCap struct {
@@ -647,7 +659,7 @@ type reportCap struct {
 
 // Emit implements agenttool.EventSink.
 func (c *reportCap) Emit(ctx context.Context, ev agenttool.EventOccurrence) error {
-	if ev.Name == a2atool.ReportEvent {
+	if ev.Name == a2atool.ArtifactEvent || ev.Name == a2atool.MessageEvent {
 		switch n := c.reports.Add(1); {
 		case n > maxReports:
 			return fmt.Errorf("more than %d reports of one call", maxReports)

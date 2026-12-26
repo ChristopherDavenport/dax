@@ -162,7 +162,7 @@ type Options struct {
 	// config.DefaultSubagentDepth (3), and 0 is none.
 	MaxSubagentDepth *int
 	// MaxSubagents is how many messages to peers one conversation may
-	// have running in the background; 0 is the default,
+	// have being worked on at once; 0 is the default,
 	// config.DefaultMaxSubagents (8).
 	MaxSubagents int
 	// MaxTokens and MaxCost stop a run, stopped with cause guard,

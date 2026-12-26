@@ -343,7 +343,7 @@ func (p *peer) cutRuns() {
 // it cancelled them.
 var closeStopWait = 5 * time.Second
 
-// cancelWork cancels the tasks of the main agent's that mirror or run the peer's work
+// cancelWork cancels the tasks of the main agent's that mirror the peer's work
 // and cuts its runs, and waits for them to end, at most closeStopWait: false says they
 // had not (or ctx ended).
 func (c *peerSet) cancelWork(ctx context.Context, p *peer) bool {
@@ -361,9 +361,7 @@ func (c *peerSet) cancelWork(ctx context.Context, p *peer) bool {
 	}
 	p.mu.Unlock()
 	for _, f := range flights {
-		if f.task != nil {
-			_ = f.task.Cancel(wctx)
-		}
+		_ = f.task.Cancel(wctx)
 	}
 	p.cutRuns()
 	for p.atWork() {
@@ -390,9 +388,11 @@ func (c *peerSet) finishClose(ctx context.Context, p *peer) {
 	}
 	p.mu.Unlock()
 	for _, l := range labels {
-		c.endLoop(c.ownerOf(p.choose(l)))
+		c.endLoop(wctx, c.ownerOf(p.choose(l)))
 	}
 	if p.exec != nil {
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
+		defer cancel()
 		if err := p.exec.Close(wctx); err != nil {
 			c.env.Log("peer %s: ending it after it was closed: %v", p.name, err)
 		}

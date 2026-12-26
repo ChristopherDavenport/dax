@@ -373,7 +373,7 @@ func (s *Session) ContinueFrom(ctx context.Context, entryID string) error {
 // Answering says a front answers the questions asked while a call
 // runs, until the returned func is called. With none answering, a
 // permission is not asked: it is cancelled (a held task's waits, except
-// under -p), and a sub-agent's call
+// under -p and an A2A caller's), and a sub-agent's call
 // the policy asks about stays deferred, the call that started it failing
 // input-required, naming the call, for the main agent's model.
 func (s *Session) Answering() (done func()) {
@@ -486,9 +486,11 @@ func (s *Session) elicit(ctx context.Context, q agenttool.Elicitation) (agenttoo
 	// A held task's permission waits for somebody who can answer it,
 	// however long, on the goroutine that asks for its task alone: ctx
 	// ends it when the task withdraws the question, or ends. Under -p
-	// nobody will.
+	// nobody will, and an A2A caller, who cannot see what its task waits
+	// for, is told at once.
 	_, task := agentturn.TaskQuestionFrom(ctx)
-	waits := (task || heldtask.Is(ctx)) && !s.opts.OneShot
+	_, caller := callerOf(ctx)
+	waits := (task || heldtask.Is(ctx)) && !s.opts.OneShot && !caller
 	var ans agenttool.Answer
 	var err error
 	for {
@@ -663,6 +665,43 @@ type PermitAnswer struct {
 	Rule  string
 }
 
+// AnswerQuestions answers every question c asks with r.Reply, naming who
+// did with r.By, until the returned func is called. Drive does so while it
+// runs; a controller whose agent has tasks, which may ask after their run
+// ended, does so for as long as it waits for them, and gives Drive no Reply.
+// A nil Reply answers none.
+func AnswerQuestions(ctx context.Context, c agentturn.Control, r Rules) (stop func()) {
+	if r.Reply == nil {
+		return func() {}
+	}
+	done := func() {}
+	if a, ok := c.(interface{ Answering() func() }); ok {
+		done = a.Answering()
+	}
+	unsubscribe := c.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		if q, ok := ev.(*agentturn.Question); ok {
+			q := *q
+			// The rules may wait on a person: they answer off the
+			// event's delivery, so an abort is not held up behind
+			// them.
+			go func() {
+				ans := r.Reply(q)
+				// A reply goes under ctx, naming who gave it, not the
+				// event's, which names who started the run.
+				rctx := ctx
+				if r.By != nil {
+					if by := r.By(q); by.Kind != "" || by.Ref != "" || by.Source != "" {
+						rctx = agentturn.ContextWithAnswerer(ctx, by)
+					}
+				}
+				c.Reply(rctx, q.ID, ans)
+			}()
+		}
+		return nil
+	})
+	return func() { unsubscribe(); done() }
+}
+
 // Drive is the human or autonomous plane as a controller that answers
 // by rule: it prompts c with items and runs until the agent is idle,
 // answering every permission with r.Permit and every question with
@@ -672,33 +711,7 @@ type PermitAnswer struct {
 // approval are put to r.Permit first, and items go in as a steer of the
 // run that answers them.
 func Drive(ctx context.Context, c agentturn.Control, r Rules, items ...openresponses.Item) (*agentturn.RunEnd, error) {
-	if r.Reply != nil {
-		if a, ok := c.(interface{ Answering() func() }); ok {
-			defer a.Answering()()
-		}
-		defer c.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-			if q, ok := ev.(*agentturn.Question); ok {
-				q := *q
-				// The rules may wait on a person: they answer off the
-				// event's delivery, so an abort is not held up behind
-				// them.
-				go func() {
-					ans := r.Reply(q)
-					// A reply goes under Drive's context, naming who
-					// gave it, not the event's, which names who
-					// started the run.
-					rctx := ctx
-					if r.By != nil {
-						if by := r.By(q); by.Kind != "" || by.Ref != "" || by.Source != "" {
-							rctx = agentturn.ContextWithAnswerer(ctx, by)
-						}
-					}
-					c.Reply(rctx, q.ID, ans)
-				}()
-			}
-			return nil
-		})()
-	}
+	defer AnswerQuestions(ctx, c, r)()
 	permit := func(call *openresponses.FunctionCall, reason string) agentturn.Answer {
 		var pa PermitAnswer
 		if r.Permit != nil {

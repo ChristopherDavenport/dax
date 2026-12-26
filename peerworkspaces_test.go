@@ -42,7 +42,8 @@ func (p *peerModel) answer(req openresponses.Request, sink openresponses.EventSi
 	}
 	made := 0
 	var read []string
-	for _, it := range req.Input {
+	input := answeredInput(req)
+	for _, it := range input {
 		switch v := it.(type) {
 		case *openresponses.FunctionCall:
 			made++
@@ -54,6 +55,10 @@ func (p *peerModel) answer(req openresponses.Request, sink openresponses.EventSi
 	}
 	p.read = strings.Join(read, "\n")
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	// A message is being worked on: its answer wakes the peer.
+	if unanswered(input) {
+		return em.Complete()
+	}
 	if made < len(p.steps) && strings.Contains(p.read, p.steps[made].wait) {
 		call, err := em.FunctionCall("", p.steps[made].name)
 		if err != nil {
@@ -92,8 +97,8 @@ func made(name, more string) [2]string {
 	return [2]string{"peer_create", `{"name":"` + name + `","description":"d","instructions":"MARK-` + name + `."` + more + `}`}
 }
 
-func sendTo(name string, background bool) [2]string {
-	a, _ := json.Marshal(map[string]any{"peer": name, "input": "go", "background": background})
+func sendTo(name string) [2]string {
+	a, _ := json.Marshal(map[string]any{"peer": name, "input": "go"})
 	return [2]string{"peer_send", string(a)}
 }
 
@@ -131,7 +136,7 @@ func TestAPeerMakesAWorkspaceOfItsOwn(t *testing.T) {
 		{"", "workspace_close", `{"name":"wa"}`},
 	}}
 	r.peers(map[string]*peerModel{"MARK-a.": a, "MARK-b.": b})
-	r.run(t, made("a", makerTools), sendTo("a", false))
+	r.run(t, made("a", makerTools), sendTo("a"))
 	if !strings.Contains(strings.Join(a.outs, "\n"), "made-by-a\n[exit 0]") {
 		t.Fatalf("the maker's calls answered %q", a.outs)
 	}
@@ -146,12 +151,11 @@ func TestAPeerMakesAWorkspaceOfItsOwn(t *testing.T) {
 		t.Errorf("asked %v: %q", r.asked, r.why)
 	}
 
-	// A question a peer asks after its send has handed off waits for a front, which
-	// this rig is not: from here nothing asks.
+	// From here nothing asks.
 	if _, err := r.s.SetMode(context.Background(), policy.ModeBypass); err != nil {
 		t.Fatal(err)
 	}
-	r.run(t, made("b", makerTools), sendTo("b", false))
+	r.run(t, made("b", makerTools), sendTo("b"))
 	others := strings.Join(b.outs, "\n")
 	if strings.Contains(others, "- wa") || strings.Count(others, noWA) != 3 {
 		t.Errorf("another maker is answered %q", b.outs)
@@ -190,16 +194,16 @@ func TestAPeerHandsOnItsWorkspace(t *testing.T) {
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", createWA},
 		{"is made", "peer_create", made("i", `,"tools":["mcp__wa__bash"]`)[1]},
-		{"", "peer_send", sendTo("i", false)[1]},
+		{"", "peer_send", sendTo("i")[1]},
 		{"", "peer_create", made("j", `,"workspace":"wa","tools":["workspace_close"]`)[1]},
-		{"", "peer_send", sendTo("j", false)[1]},
+		{"", "peer_send", sendTo("j")[1]},
 		{"", "workspace_close", `{"name":"wa"}`},
 		{"is closed", "peer_create", made("k", `,"tools":["mcp__wa__bash"]`)[1]},
 	}}
 	i := &peerModel{steps: []peerStep{{"", "mcp__wa__bash", `{"command":"echo from-i"}`}}}
 	j := &peerModel{steps: []peerStep{{"", "mcp__wa__bash", `{"command":"echo from-j"}`}, {"", "workspace_close", `{"name":"wa"}`}}}
 	r.peers(map[string]*peerModel{"MARK-a.": a, "MARK-i.": i, "MARK-j.": j})
-	r.run(t, made("a", makerTools), sendTo("a", false))
+	r.run(t, made("a", makerTools), sendTo("a"))
 	says(t, "a peer handed the tool", strings.Join(i.outs, "\n"), "from-i\n[exit 0]")
 	says(t, "a peer handed the workspace", strings.Join(j.outs, "\n"), "from-j\n[exit 0]")
 	says(t, "a peer handed the workspace is told", j.told, "You work in the workspace wa")
@@ -216,7 +220,7 @@ func TestAClosedWorkspacesToolIsNotHandedOn(t *testing.T) {
 	r.create(t, `{"name":"w"}`)
 	p := &peerModel{steps: []peerStep{{"", "peer_create", made("i", `,"tools":["mcp__w__bash"]`)[1]}}}
 	r.peers(map[string]*peerModel{"MARK-p.": p})
-	r.run(t, made("p", `,"tools":["mcp__w__bash","peer_create"]`), [2]string{"workspace_close", `{"name":"w"}`}, sendTo("p", false))
+	r.run(t, made("p", `,"tools":["mcp__w__bash","peer_create"]`), [2]string{"workspace_close", `{"name":"w"}`}, sendTo("p"))
 	says(t, "the hand-on", strings.Join(p.outs, "\n"), "mcp__w__bash is not one of your tools")
 }
 
@@ -229,11 +233,11 @@ func TestClosingAMakerBringsItsWorkBack(t *testing.T) {
 		{"", "workspace_create", `{"name":"wa","from":"box"}`},
 		{"is made", "mcp__wa__bash", `{"command":"echo c > committed.txt && git add committed.txt && git -c user.name=t -c user.email=t@t commit -qm c && echo u > loose.txt && echo written"}`},
 		{"written", "peer_create", made("i", `,"tools":["workspace_create"]`)[1]},
-		{"", "peer_send", sendTo("i", false)[1]},
+		{"", "peer_send", sendTo("i")[1]},
 	}}
 	i := &peerModel{steps: []peerStep{{"", "workspace_create", `{"name":"wi"}`}}}
 	r.peers(map[string]*peerModel{"MARK-a.": a, "MARK-i.": i})
-	r.run(t, made("a", strings.Replace(makerTools, `[`, `["read",`, 1)), sendTo("a", false))
+	r.run(t, made("a", strings.Replace(makerTools, `[`, `["read",`, 1)), sendTo("a"))
 	says(t, "the peer's peer", i.read, "Workspace wi is made")
 
 	fail := true
@@ -245,7 +249,7 @@ func TestClosingAMakerBringsItsWorkBack(t *testing.T) {
 		return nil
 	}
 	drop := [2]string{"peer_close", `{"name":"a","drop_work":true}`}
-	out := r.run(t, drop, sendTo("a", false))
+	out := r.run(t, drop, sendTo("a"))
 	says(t, "a close that fails", out[0], "the peer a stays", "wa is not closed", "boom")
 	says(t, "the peer it left", out[1], "done")
 
@@ -265,11 +269,11 @@ func TestAWorkingMakerIsNotClosed(t *testing.T) {
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", createWA},
 		{"is made", "peer_create", made("i", `,"workspace":"wa"`)[1]},
-		{"", "peer_send", sendTo("i", true)[1]},
+		{"", "peer_send", sendTo("i")[1]},
 	}}
 	i := &peerModel{steps: []peerStep{{"", "mcp__wa__bash", `{"command":"sleep 4; echo slept"}`}}}
 	r.peers(map[string]*peerModel{"MARK-a.": a, "MARK-i.": i})
-	out := r.run(t, made("a", makerTools), sendTo("a", true), [2]string{"bash", `{"command":"sleep 2"}`}, [2]string{"peer_close", `{"name":"a"}`})
+	out := r.run(t, made("a", makerTools), sendTo("a"), [2]string{"bash", `{"command":"sleep 2"}`}, [2]string{"peer_close", `{"name":"a"}`})
 	all := strings.Join(out, "\n")
 	says(t, "a close while its peer works", all, "the peer a is still working")
 	if strings.Contains(all, "is closed") {
@@ -291,7 +295,7 @@ func TestPlanModeRefusesAPeersWorkspace(t *testing.T) {
 		{"", "workspace_close", `{"name":"wa"}`},
 	}}
 	r.peers(map[string]*peerModel{"MARK-a.": a})
-	r.run(t, made("a", makerTools), sendTo("a", false))
+	r.run(t, made("a", makerTools), sendTo("a"))
 	says(t, "before plan", strings.Join(a.outs, "\n"), "before\n[exit 0]")
 	if _, err := r.s.SetMode(context.Background(), policy.ModePlan); err != nil {
 		t.Fatal(err)
@@ -313,16 +317,16 @@ func TestADropCloseWhileAPeerUnderStillWorks(t *testing.T) {
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", createWA},
 		{"is made", "peer_create", made("i", `,"workspace":"wa"`)[1]},
-		{"", "peer_send", sendTo("i", true)[1]},
+		{"", "peer_send", sendTo("i")[1]},
 	}}
 	i := &peerModel{steps: []peerStep{{"", "mcp__wa__bash", `{"command":"sleep 9; echo slept"}`}}}
 	r.peers(map[string]*peerModel{"MARK-a.": a, "MARK-i.": i})
 	drop := [2]string{"peer_close", `{"name":"a","drop_work":true}`}
-	out := r.run(t, made("a", makerTools), sendTo("a", true), [2]string{"bash", `{"command":"sleep 3"}`}, drop)
+	out := r.run(t, made("a", makerTools), sendTo("a"), [2]string{"bash", `{"command":"sleep 3"}`}, drop)
 	all := strings.Join(out, "\n")
 	if !strings.Contains(all, "Closed the peer a.") {
 		says(t, "a close while a peer under it works", all, "the peer a stays: wa is not closed: working in it", "Call peer_close again")
-		says(t, "the peer it left", r.run(t, sendTo("a", false))[0], "done")
+		says(t, "the peer it left", r.run(t, sendTo("a"))[0], "done")
 		all = r.run(t, drop)[0]
 	}
 	says(t, "the close", all, "Closed the peer a.", "Workspace wa is closed")
@@ -339,7 +343,7 @@ func TestACancelledMakersPeerLosesItsWorkspaces(t *testing.T) {
 	p := &peerModel{steps: []peerStep{
 		{"", "workspace_create", `{"name":"w0"}`},
 		{"is made", "peer_create", made("q", `,"tools":["workspace_create","workspaces","mcp__w0__bash"]`)[1]},
-		{"", "peer_send", `{"peer":"q","input":"MAKE","background":true}`},
+		{"", "peer_send", `{"peer":"q","input":"MAKE"}`},
 		// The conversation that was cut in the workspace's call, then a new one.
 		{"again", "peer_send", `{"peer":"q","input":"again"}`},
 		{"", "peer_send", `{"peer":"q","input":"again","conversation":"anew"}`},
@@ -350,7 +354,7 @@ func TestACancelledMakersPeerLosesItsWorkspaces(t *testing.T) {
 		{"is made", "mcp__w__bash", `{"command":"sleep 8"}`},
 	}}
 	r.peers(map[string]*peerModel{"MARK-p.": p, "MARK-q.": q})
-	r.run(t, made("p", makerTools), sendTo("p", true), [2]string{"bash", `{"command":"sleep 3"}`}, [2]string{"task_cancel", `{"id":"$TASK"}`})
+	r.run(t, made("p", makerTools), sendTo("p"), [2]string{"bash", `{"command":"sleep 3"}`}, [2]string{"task_cancel", `{"id":"$TASK"}`})
 	says(t, "before the cancel", q.read, "Workspace w is made")
 	r.run(t, [2]string{"peer_send", `{"peer":"p","input":"again"}`})
 	if answered := p.outs[len(p.outs)-2:]; !slices.Equal(answered, []string{"done", "done"}) {
@@ -386,9 +390,9 @@ func TestAToolOfARemovedServerHoldsNoWorkspace(t *testing.T) {
 	if err := r.s.RemoveMCP(label); err != nil {
 		t.Fatal(err)
 	}
-	r.run(t, made("q", makerTools), sendTo("q", false))
+	r.run(t, made("q", makerTools), sendTo("q"))
 	says(t, "the maker", q.read, "Workspace x is made")
-	r.run(t, sendTo("p", false))
+	r.run(t, sendTo("p"))
 	all := strings.Join(p.outs, "\n")
 	says(t, "the peer of the old server", all, `no workspace "x": workspaces lists`, "mcp__x__where is not one of your tools")
 	if strings.Contains(all, "- x:") || strings.Count(all, `no workspace "x"`) != 2 {

@@ -60,7 +60,7 @@ func TestPeersStaysShortWithManyPeers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if end, err := agent.Drive(ctx, first, agent.Rules{}, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
+	if end, err := driven(t, ctx, first, agent.Rules{}, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
 		first.Close()
 		t.Fatalf("the first session's run: %+v, %v", end, err)
 	}
@@ -86,19 +86,32 @@ func TestPeersStaysShortWithManyPeers(t *testing.T) {
 	model := holding{release: release, peerScript: &peerScript{calls: [][2]string{
 		{daxa2a.SendTool, `{"peer":"p05","input":"a"}`},
 		{daxa2a.SendTool, `{"peer":"p02","input":"b"}`},
-		{daxa2a.SendTool, `{"peer":"slow","input":"c","background":true}`},
+		{daxa2a.SendTool, `{"peer":"slow","input":"c"}`},
 		{daxa2a.ListTool, `{}`},
 		{daxa2a.ListTool, `{"name":"p29"}`},
 		{daxa2a.ListTool, `{"name":"nobody"}`},
 	}}}
-	resumed, err := agent.Resume(t.Context(), opts(model), mainID)
+	o := opts(model)
+	o.Streamer = waiting{Streamer: model, but: "slow"}
+	resumed, err := agent.Resume(t.Context(), o, mainID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resumed.Close() })
 	var once sync.Once
-	t.Cleanup(func() { once.Do(func() { close(release) }) })
-	end, err := agent.Drive(ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
+	free := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(free)
+	// The slow peer answers once the script has looked at the listing.
+	go func() {
+		for ctx.Err() == nil {
+			if strings.Contains(strings.Join(transcriptOutputs(resumed), "\n"), `no peer named "nobody"`) {
+				free()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	end, err := driven(t, ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the resumed session's run: %+v, %v", end, err)
 	}

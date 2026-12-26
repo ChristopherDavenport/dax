@@ -487,6 +487,9 @@ func TestAGrantStartsAnOfferedServer(t *testing.T) {
 	if _, err := s.Prompt(t.Context(), openresponses.UserText("go")); err != nil {
 		t.Fatal(err)
 	}
+	if err := answeredPeers(t.Context(), s, Rules{}); err != nil {
+		t.Fatal(err)
+	}
 	child.mu.Lock()
 	defer child.mu.Unlock()
 	if ws.started() != 1 || len(child.childReqs) != 2 {
@@ -880,6 +883,9 @@ func TestAPeersOwnPeerIsGivenAnOfferedServersTool(t *testing.T) {
 	if _, err := s.Prompt(t.Context(), openresponses.UserText("go")); err != nil {
 		t.Fatal(err)
 	}
+	if err := answeredPeers(t.Context(), s, Rules{}); err != nil {
+		t.Fatal(err)
+	}
 	models.mu.Lock()
 	defer models.mu.Unlock()
 	if len(models.innerReqs) != 2 || ws.started() != 1 {
@@ -924,6 +930,9 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 	if _, err := s.Prompt(t.Context(), openresponses.UserText("go")); err != nil {
 		t.Fatal(err)
 	}
+	if err := answeredPeers(t.Context(), s, Rules{}); err != nil {
+		t.Fatal(err)
+	}
 	id := s.ID()
 	s.Close()
 
@@ -941,6 +950,9 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 	}
 	defer r.Close()
 	if _, err := r.Prompt(t.Context(), openresponses.UserText("again")); err != nil {
+		t.Fatal(err)
+	}
+	if err := answeredPeers(t.Context(), r, Rules{}); err != nil {
 		t.Fatal(err)
 	}
 	if said := strings.Join(outputs(r), "\n"); !strings.Contains(said, "the peer outer could not be built again") {

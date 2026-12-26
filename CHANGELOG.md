@@ -5,6 +5,21 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: `peer_send` always returns once the peer has the message, and what the peer says comes back by itself: its answer as the call's late result, and what it says before that as it says it. Its argument `background` is gone; a model that still sends it is not refused. A message into work that is going on is delivered there, as before.
+- Added: an agent that was sent a message can say something to whoever sent it while it goes on working, with `peer_send` to the peer `sender`. Every created peer has it, also one not given `peer_send`, which reaches `sender` alone, and a conversation served by `dax serve --a2a` reaches its caller the same way. Nobody is asked about such a message, and the work on one message may send 32.
+- Changed: no peer may be named `sender`. A config that names one in `peers` is refused, and one created by an earlier dax can be closed but not sent to.
+- Changed: `max_subagents` counts every message to a peer being worked on, not those sent with `background` alone. The conversations of callers from outside may have four times it between them, where it was 16. `extension.Env.MaxSubagents` means the same.
+- Changed: a created peer's permission waits until somebody can answer it, whatever the main agent is doing by then. `-p` asks about it until the last peer is done, also after its run ended. Under `dax serve --a2a`, a caller's peer that needs one with no view attached is refused at once; before, one asked after the peer had answered waited.
+- Changed: interrupting a run cancels the work on the messages that run sent, that of a configured peer with `"relation": "peer"` too. An earlier run's goes on.
+- Changed: a configured peer's `relation` matters only to a call given up while it still waits for the agent. Once the call has returned, cancelling its task cancels the agent's work for both relations.
+- Changed: a configured peer's work on any message is asked for again after a restart, where that on a message sent with `background` was lost.
+- Fixed: `-p` could hang on a peer's question, or never show it, and two questions at once could race for one typed line.
+- Fixed: an interrupt, a cancel or a close could leave a call of a peer's own peer waiting for ever on the record.
+- Changed: the public API: `agent.AnswerQuestions` is new, for a program that answers questions beyond one `Drive`; `a2a.SenderPeer` is new; and `extension.LateDetails` loses `ForegroundHint`.
+- Dependencies: agentturn v0.0.64 (from v0.0.63: a call to an A2A agent can hand its task back at once, word how the task ended, and an agent can tell its caller something while it works).
+
 ## v0.0.110 - 2026-12-26
 
 - Changed: a uv project with pytest in its `uv.lock` gets the check `python-test`, run in the project's `.venv` and judged test by test, where any Python project got a run of whatever `python` was on `PATH`, judged by its exit status. In a box its packages are installed first, offline; in a session on this machine nothing is, so run `uv sync` yourself. Other Python projects get no check, and the place statement says why. No pass is definitive yet: no list of the tests that must run is made. A persistent box made before this version keeps the check it recorded.

@@ -173,7 +173,7 @@ func filesSession(t *testing.T, model openresponses.Streamer, dir string, user p
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		end, err := agent.Drive(ctx, s, agent.Rules{Permit: func(_ *openresponses.FunctionCall, reason string) agent.PermitAnswer {
+		end, err := driven(t, ctx, s, agent.Rules{Permit: func(_ *openresponses.FunctionCall, reason string) agent.PermitAnswer {
 			*asked = append(*asked, reason)
 			for _, do := range yes {
 				do()
@@ -215,13 +215,12 @@ func TestAFileReachesACreatedPeer(t *testing.T) {
 	}
 }
 
-// A message in the background carries its files, and so does one into the
-// working task.
+// A message carries its files, and so does one into the working task.
 func TestFilesGoIntoAWorkingTask(t *testing.T) {
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("package a\n"), "b.go": []byte("package b\n")})
 	s := &fileScript{release: make(chan struct{}), after: 3, calls: map[string][][2]string{"main": {
 		made("r", "R", ""),
-		{daxa2a.SendTool, `{"peer":"r","input":"one","files":["a.go"],"background":true}`},
+		{daxa2a.SendTool, `{"peer":"r","input":"one","files":["a.go"]}`},
 		sendFiles("r", "two", "b.go"),
 	}}}
 	drive, _ := filesSession(t, s, dir, policy.Rules{})
@@ -380,6 +379,7 @@ func TestAnOutsideCallerSendsFiles(t *testing.T) {
 		sendFiles("r", "more", "secret.txt"),
 	}}}
 	o := peerOptions(s, agentsession.NewMemoryStore(), dir, t.TempDir())
+	o.Streamer = s // the caller goes on while its message is worked on
 	o.Policy.User.Deny = []string{"read(secret.txt)"}
 	sess, err := agent.New(t.Context(), o)
 	if err != nil {
@@ -388,6 +388,9 @@ func TestAnOutsideCallerSendsFiles(t *testing.T) {
 	t.Cleanup(func() { sess.Close() })
 	callerRuns(t, sess, "go")
 	got, _ := s.read("R")
+	for end := time.Now().Add(10 * time.Second); len(got) < 2 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		got, _ = s.read("R")
+	}
 	_, outs := s.read("main")
 	if want := []string{"see", goFile}; !slices.Equal(got, want) || len(outs) != 3 || !strings.Contains(outs[2], "read(secret.txt)") {
 		t.Errorf("the peer read %q, want %q; the caller's calls %q", got, want, outs)

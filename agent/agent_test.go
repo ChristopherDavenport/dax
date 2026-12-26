@@ -60,6 +60,7 @@ func (m *scripted) CreateStream(_ context.Context, req openresponses.Request, si
 			switch {
 			case v.Role == openresponses.RoleAssistant:
 				afterOutput = false
+			case v.Role == openresponses.RoleUser && noPrompt(v.Text()):
 			case v.Role == openresponses.RoleUser && !afterOutput:
 				step = 0
 			}
@@ -1020,19 +1021,54 @@ func (m *delegating) CreateStream(ctx context.Context, req openresponses.Request
 	return m.scripted.CreateStream(ctx, req, sink)
 }
 
+// between holds the main agent, its message sent, until the peer has made
+// its call, and the peer's answer until the main agent has read the output
+// of its echo: the peer's run lies between the skill's read and that call,
+// with no answer in yet.
+type between struct {
+	openresponses.Streamer
+	peerRan, parentRan chan struct{}
+	peer, parent       sync.Once
+}
+
+func (m *between) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	in := sentInput(req)
+	if o, ok := in[len(in)-1].(*openresponses.FunctionCallOutput); ok {
+		var wait chan struct{}
+		switch {
+		case strings.Contains(req.Instructions, "You are a sub-agent of dax"):
+			m.peer.Do(func() { close(m.peerRan) })
+			wait = m.parentRan
+		case strings.HasPrefix(o.Output.Text, "The message to the peer "):
+			wait = m.peerRan
+		case strings.HasPrefix(o.Output.Text, "hello\n"):
+			m.parent.Do(func() { close(m.parentRan) })
+		}
+		if wait != nil {
+			select {
+			case <-wait:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	return m.Streamer.CreateStream(ctx, req, sink)
+}
+
 // agentkit v0.0.4 revokes every skill grant at the first call it
 // decides in another conversation. The peer records into a
 // session of its own, but its calls are decided by its own hook, not
 // the kit's engine, so a child run between a skill read and the call
 // the skill allows leaves the grant standing. And the child inherits
 // it: a call of its own the skill's tools cover runs unasked, as the
-// main agent's does.
+// main agent's does. The peer's answer is new input, which ends the
+// grant, as any background result does.
 func TestAChildInheritsAndLeavesTheParentsSkillGrant(t *testing.T) {
 	var approve func(*openresponses.FunctionCall, string) bool
 	ctx := context.Background()
 	calls := append([][2]string{{"skill", `{"name":"greet"}`}}, askPeer("what is here?")...)
 	model := &delegating{scripted{calls: append(calls, [2]string{"bash", `{"command":"echo hello"}`})}}
-	o := options(t, model)
+	o := options(t, &between{Streamer: model, peerRan: make(chan struct{}), parentRan: make(chan struct{})})
 	o = withAgents(trustSkills(o), "")
 	o.Policy = confirmPolicy(t)
 	var asked []string
@@ -1074,8 +1110,9 @@ func TestAChildInheritsAndLeavesTheParentsSkillGrant(t *testing.T) {
 		t.Fatal("the child's call did not run")
 	}
 	data := string(projected(t, o, s))
-	if strings.Contains(data, "revoked") || !strings.Contains(data, `"type":"link"`) {
-		t.Errorf("want the child linked and no grant revoked; notes %q", notes)
+	before, _, answered := strings.Cut(data, `"openresponses-experimental.late"`)
+	if !answered || strings.Contains(before, "revoked") || !strings.Contains(before, `"type":"link"`) {
+		t.Errorf("want the child linked and no grant revoked before its answer (answered %v); notes %q", answered, notes)
 	}
 }
 

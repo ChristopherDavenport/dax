@@ -1,8 +1,8 @@
 package a2a_test
 
-// dax-a2a's words for a held peer's further answer
-// (extension.Extension.FrameEvent): what it words and what it leaves to
-// the session's frame.
+// dax-a2a's words for what a peer says while its task works, a further answer
+// or a message (extension.Extension.FrameEvent): what it words and what it
+// leaves to the session's frame.
 
 import (
 	"encoding/json"
@@ -25,7 +25,7 @@ func TestAReportsHeaderWordsLeaveOutItsTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, ok := daxa2a.New(daxa2a.Options{}).FrameEvent(daxa2a.SendTool, agenttool.EventOccurrence{Name: a2atool.ReportEvent, Data: data})
+	got, ok := daxa2a.New(daxa2a.Options{}).FrameEvent(daxa2a.SendTool, agenttool.EventOccurrence{Name: a2atool.ArtifactEvent, Data: data})
 	if !ok || got.About != "" || len(got.From) > 256 || strings.Contains(got.From+got.About, "TASK") {
 		t.Errorf("worded = %v: From %q, About %q", ok, got.From, got.About)
 	}
@@ -52,7 +52,7 @@ func TestAReportsFilesAndData(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			data := `{"agent":"builder","task":"t-1","text":` + strconv.Quote(c.text) + `,"artifacts":` + c.artifacts + `}`
-			got, ok := ext.FrameEvent(daxa2a.SendTool, agenttool.EventOccurrence{Name: a2atool.ReportEvent, Data: json.RawMessage(data)})
+			got, ok := ext.FrameEvent(daxa2a.SendTool, agenttool.EventOccurrence{Name: a2atool.ArtifactEvent, Data: json.RawMessage(data)})
 			if !ok || got.Text != c.want {
 				t.Errorf("Text = %q (%v), want %q", got.Text, ok, c.want)
 			}
@@ -70,17 +70,19 @@ func TestOnlyAPeerSendReportIsWorded(t *testing.T) {
 		name, tool, event, data string
 		ok                      bool
 	}{
-		{"a report", daxa2a.SendTool, a2atool.ReportEvent, data, true},
-		{"the last report", daxa2a.SendTool, a2atool.ReportEvent, `{"agent":"builder","last":true,"task":"t-1","text":"one\ntwo"}`, true},
-		{"another tool's", daxa2a.ListTool, a2atool.ReportEvent, data, false},
+		{"a report", daxa2a.SendTool, a2atool.ArtifactEvent, data, true},
+		{"a report of a session before the events had kinds", daxa2a.SendTool, "agent.report", data, true},
+		{"a message", daxa2a.SendTool, a2atool.MessageEvent, data, true},
+		{"the last report", daxa2a.SendTool, a2atool.ArtifactEvent, `{"agent":"builder","last":true,"task":"t-1","text":"one\ntwo"}`, true},
+		{"another tool's", daxa2a.ListTool, a2atool.ArtifactEvent, data, false},
 		{"another event", daxa2a.SendTool, "other", data, false},
-		{"not JSON", daxa2a.SendTool, a2atool.ReportEvent, "one two", false},
-		{"not an object", daxa2a.SendTool, a2atool.ReportEvent, `"one two"`, false},
-		{"text that is no string", daxa2a.SendTool, a2atool.ReportEvent, `{"agent":"builder","task":"t-1","text":2}`, false},
-		{"no text", daxa2a.SendTool, a2atool.ReportEvent, `{"agent":"builder","task":"t-1"}`, false},
-		{"no text, no file or data", daxa2a.SendTool, a2atool.ReportEvent, `{"agent":"builder","task":"t-1","artifacts":[{"parts":[{"kind":"text","bytes":1}]}]}`, false},
-		{"no task", daxa2a.SendTool, a2atool.ReportEvent, `{"agent":"builder","text":"x"}`, false},
-		{"no data", daxa2a.SendTool, a2atool.ReportEvent, "", false},
+		{"not JSON", daxa2a.SendTool, a2atool.ArtifactEvent, "one two", false},
+		{"not an object", daxa2a.SendTool, a2atool.ArtifactEvent, `"one two"`, false},
+		{"text that is no string", daxa2a.SendTool, a2atool.ArtifactEvent, `{"agent":"builder","task":"t-1","text":2}`, false},
+		{"no text", daxa2a.SendTool, a2atool.ArtifactEvent, `{"agent":"builder","task":"t-1"}`, false},
+		{"no text, no file or data", daxa2a.SendTool, a2atool.ArtifactEvent, `{"agent":"builder","task":"t-1","artifacts":[{"parts":[{"kind":"text","bytes":1}]}]}`, false},
+		{"no task", daxa2a.SendTool, a2atool.ArtifactEvent, `{"agent":"builder","text":"x"}`, false},
+		{"no data", daxa2a.SendTool, a2atool.ArtifactEvent, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := ext.FrameEvent(c.tool, agenttool.EventOccurrence{Name: c.event, Data: json.RawMessage(c.data)})
@@ -91,8 +93,11 @@ func TestOnlyAPeerSendReportIsWorded(t *testing.T) {
 				return
 			}
 			var about string
-			if c.name == "the last report" {
+			switch c.name {
+			case "the last report":
 				about = "this call's last report: later answers come only with the task's result, and cancelling the task loses them"
+			case "a message":
+				about = "a message it sent while it goes on working"
 			}
 			if got.Text != "one\ntwo" || got.About != about || got.From != `the peer "builder"` {
 				t.Errorf("framed = %+v", got)
