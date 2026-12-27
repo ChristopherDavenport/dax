@@ -743,28 +743,18 @@ func (c *peerSet) configOf(ctx context.Context, d Definition) (agentturn.Config,
 	} else {
 		held = c.holding(ctx)
 	}
+	var reach []string
+	if len(d.Handed) > 0 {
+		reach = agentTools()
+	}
 	cfg, err := c.sub.PeerConfig(held, c.env, agents.PeerSpec{
-		Name: d.Name, Description: d.Description, Instructions: d.Instructions, Model: d.Model, Tools: d.Tools, Workdir: d.Workdir, Workspace: d.Workspace,
+		Name: d.Name, Description: d.Description, Instructions: d.Instructions, Model: d.Model, Tools: d.Tools, Beside: reach, Workdir: d.Workdir, Workspace: d.Workspace,
 	})
 	if err != nil {
 		return cfg, err
 	}
 	// Every peer is told of sender.
-	cfg.Instructions += senderNote
-	if len(d.Handed) == 0 {
-		return cfg, nil
-	}
-	for _, n := range agentTools() {
-		if slices.Contains(toolNames(cfg.Tools), n) {
-			continue
-		}
-		t, ok := c.env.Tool(n)
-		if !ok {
-			return cfg, fmt.Errorf("peers: the session has no %s for the new peer to reach them with", n)
-		}
-		cfg.Tools = append(slices.Clip(cfg.Tools), t)
-	}
-	cfg.Instructions += handedNote(d.Handed)
+	cfg.Instructions += senderNote + handedNote(d.Handed)
 	return cfg, nil
 }
 

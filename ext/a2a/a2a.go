@@ -304,6 +304,8 @@ func New(o Options) extension.Extension {
 	e.Matchers = extension.FixedMatchers(matchers())
 	// Declared here since dax-a2a is in every session, with agents off too.
 	e.Retired = retired
+	// A rule on a tool that has another name now, a deny above all, keeps its force.
+	e.Aliases = map[string][]string{retiredSend: {AgentSendTool}, retiredList: {AgentsTool}}
 	// A user's allow of a peer by name, or of a created peer's model by
 	// id, is how the ask is lifted.
 	e.Lifts = []string{PeerCall, peerFilesCall, ModelCall}

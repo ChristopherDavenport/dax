@@ -32,11 +32,13 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	for _, e := range there {
-		if err := c.join(e); err != nil {
-			return agenttool.Result{}, err
+	there = slices.DeleteFunc(there, func(e *entry) bool {
+		err := c.join(e)
+		if err != nil {
+			more = append(more, e.name+": "+err.Error())
 		}
-	}
+		return err != nil
+	})
 	res, err := t.Execute(ctx, call)
 	if err != nil {
 		return res, err

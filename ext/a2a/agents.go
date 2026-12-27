@@ -366,7 +366,7 @@ func (h *hub) agentFacts(says string, files func(json.RawMessage) (toolList, err
 			return agenttool.Facts{}, err
 		}
 		e, ok := c.configured(name)
-		if name == SenderPeer || !ok && c.senderOnly() || ok && e.err != nil {
+		if name == SenderPeer || c.senderOnly() || ok && e.err != nil {
 			return agenttool.Facts{}, nil
 		}
 		at := ""

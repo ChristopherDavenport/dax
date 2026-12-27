@@ -35,6 +35,10 @@ type PeerSpec struct {
 	// Tools are the names of the tools the peer is given, any of the
 	// creator's; none is the default set.
 	Tools []string
+	// Beside are the names of tools of the session's the peer has beside
+	// those, whether its creator holds them or not. They work from Workdir
+	// as the others do.
+	Beside []string
 	// Workspace is a made workspace for the peer to work in
 	// (extension.Workspaces): it is given that workspace's tools and no default
 	// one, Tools beside them.
@@ -100,6 +104,16 @@ func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 		names[i] = t.Name()
 	}
 	cfg.Instructions = env.WithWorkspaces(cfg.Instructions, names)
+	for _, n := range p.Beside {
+		if slices.Contains(names, n) {
+			continue
+		}
+		t, ok := env.Tool(n)
+		if !ok {
+			return cfg, fmt.Errorf("the session has no %s to give the peer", n)
+		}
+		cfg.Tools = append(slices.Clip(cfg.Tools), t)
+	}
 	dir := p.Workdir
 	if dir == "." {
 		dir = ""

@@ -272,34 +272,29 @@ func staleRules(env extension.Env, names []string) {
 			if r.Layer == "saved" {
 				instead = `it was saved by "yes, always": you are asked again before a peer runs that model`
 			}
-		case i < 0 || retired[i] == retiredExplore:
-			continue
+		case i < 0 || slices.Contains([]string{retiredExplore, retiredSend, retiredList}, retired[i]):
+			continue // the last two are aliases (New)
 		default:
-			gone, instead = "the "+retired[i]+" tool, which has been removed", CreateTool
-			switch retired[i] {
-			case retiredTask:
+			gone = "the " + retired[i] + " tool, which has been removed"
+			if retired[i] == retiredTask {
 				gone = "the task tool, removed in v0.0.80"
-			case retiredSend, retiredList:
-				now := []string{retired[i]}
-				renamed(now)
-				gone, instead = "the "+retired[i]+" tool, which "+now[0]+" has replaced", now[0]
 			}
-			instead = insteadOf(r.Effect, r.Layer == "saved", instead)
+			instead = insteadOf(r.Effect, r.Layer == "saved")
 		}
 		env.Log("[%s rule %q (%s) names %s, so it matches nothing: %s]", r.Effect, r.Text, where, gone, instead)
 	}
 }
 
-// insteadOf is what a rule of effect that names a removed tool is told, whose work
-// the tool now does.
-func insteadOf(effect string, saved bool, now string) string {
+// insteadOf is what a rule of effect that names a removed sub-agent tool is told: a
+// created peer does such work now.
+func insteadOf(effect string, saved bool) string {
 	switch {
 	case saved:
 		return `it was saved by "yes, always": nothing replaces it, since the peer tools are allowed`
 	case effect == "allow":
 		return "nothing is needed in its place, since the peer tools are allowed"
 	}
-	return "write " + now + " instead"
+	return "write " + CreateTool + " instead"
 }
 
 // namesTool reports whether the rule text names the tool name, bare or

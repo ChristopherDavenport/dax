@@ -107,23 +107,43 @@ func TestAnOlderRecordsPeerIsReached(t *testing.T) {
 	}
 }
 
-// A rule that names a tool of before is told of its new name.
-func TestARuleNamingAToolThatIsReplaced(t *testing.T) {
-	log := &logged{}
-	o := peerOptions(&told{}, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
-	o.Log = log.log
-	o.Policy.User = policy.Rules{Deny: []string{"peer_send"}, Allow: []string{"peers"}}
-	s, err := agent.New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	for _, want := range []string{
-		"names the peer_send tool, which agent_send has replaced, so it matches nothing: write agent_send instead",
-		"names the peers tool, which agents has replaced, so it matches nothing: nothing is needed in its place",
+// A rule on a tool of before decides the one that has its work now, and no note
+// says that it matches nothing.
+func TestARuleOnAToolThatHasAnotherName(t *testing.T) {
+	const denied, asked = "Error: denied by", "the user denied this call"
+	for _, tc := range []struct {
+		name          string
+		user, project policy.Rules
+		sent, listed  string
+	}{
+		{name: "none", sent: "A heard", listed: "bee: idle"},
+		{name: "the user's deny", user: policy.Rules{Deny: []string{"peer_send", "peers"}}, sent: denied, listed: denied},
+		{name: "the project's deny", project: policy.Rules{Deny: []string{"peer_send", "peers"}}, sent: denied, listed: denied},
+		{name: "the user's ask", user: policy.Rules{Ask: []string{"peer_send", "peers"}}, sent: asked, listed: asked},
+		{name: "the user's allow", user: policy.Rules{Allow: []string{"peer_send", "peers"}}, sent: "A heard", listed: "bee: idle"},
 	} {
-		if !strings.Contains(log.String(), want) {
-			t.Errorf("the notes lack %q: %s", want, log)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			log := &logged{}
+			o := peerOptions(&told{}, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+			o.Log = log.log
+			tc.user.Allow = append(tc.user.Allow, daxa2a.CreateTool)
+			o.Policy.User, o.Policy.Project = tc.user, tc.project
+			s, err := agent.New(t.Context(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.Close() })
+			beginMain(t, s, daxa2a.CreateTool, makes("bee", "A", `,"tools":["read"]`))
+			if _, out := tellMain(t, s, daxa2a.AgentSendTool, agentCall("bee", "hi", "")); !strings.Contains(out, tc.sent) {
+				t.Errorf("%s = %q, want %q", daxa2a.AgentSendTool, out, tc.sent)
+			}
+			if out := beginMain(t, s, daxa2a.AgentsTool, `{}`); !strings.Contains(out, tc.listed) {
+				t.Errorf("%s = %q, want %q", daxa2a.AgentsTool, out, tc.listed)
+			}
+			if strings.Contains(log.String(), "matches nothing") {
+				t.Errorf("the notes = %s", log)
+			}
+		})
 	}
 }
