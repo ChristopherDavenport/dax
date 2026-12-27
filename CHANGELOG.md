@@ -8,7 +8,7 @@ versions may break flags and the config file.
 ## Unreleased
 
 - Added: `shadow` in your config has two models judge the agent's calls beside the policy, and changes nothing: no verdict reaches the agent, the policy or the session's record. It is to see how good a judge would be. It is off without the block, which names both models and a token cap. The judges are sent what you type, the `AGENTS.md` files and the calls, and what they said is kept beside the session store, in `~/.dax/sessions-shadow`. Writes and edits are not judged. The judges spend your account's limits; `/session` and a line at the end say what they took.
-- Added: `dax sessions gc sweep` also removes what the shadow judges were sent of sessions that are gone, and `gc` packs or sweeps their store.
+- Added: `dax sessions gc sweep` also removes what the shadow judges were sent of sessions that are gone, and says so for each session, with what it kept and why; `--dry-run` only says it. `gc` packs or sweeps their store too.
 - Added: `dax sessions shadow [id]` shows each judged call of a session, which judge said what and why, with the counts, the tokens and why the judging stopped; without an id, the sessions that were judged.
 - Changed: the public API: `extension.PolicyHooks` gains `Observe`, told of every verdict of the policy's; `extension.Env` gains `UnmeteredModel`, the session's model past its token and cost limits, whose use `agent.Info.Beside` counts by name (`agent.Spend`); `ext/shadow` is new.
 - Dependencies: agentmonitor is new: the judges, and the record of what they said.

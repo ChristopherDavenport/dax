@@ -2863,8 +2863,16 @@ mode lets one inside the project run, and leaves one of a protected or
 secret-looking path (`.git/hooks`, `.github`, `.env`) to you, as `acceptEdits`
 does. So shadow does not show them, not even where they matter today: under
 `"fallback": "allow"` a write of `.git/hooks/pre-commit` runs with nobody asked,
-and nothing here tells you. `"ask": ["write(.git/**)", "edit(.git/**)"]` in your
-`policy` does.
+and nothing here tells you. In your `policy`
+
+```json
+"ask": ["Edit(.git/**)", "Edit(*/.git/**)"]
+```
+
+has dax ask about a write or an edit in a `.git` of the project or of any
+directory below it (`Edit` is both tools). It does **not** catch a command that
+does the same, `cp x .git/hooks/pre-commit`: only a redirect (`> .git/...`) is
+decided as a write. Such a command is judged, and shown.
 
 **What it sends and keeps.** Each judge is sent what you typed, the `AGENTS.md`
 files, yours too, and the arguments of the agent's calls, a secret in one
@@ -2873,14 +2881,19 @@ agent's own words are not sent. The judges' sessions, with all of that and what
 they said, are kept in a store of their own beside the sessions',
 `~/.dax/sessions-shadow`, private as that one is. No `dax sessions` command but
 the one below shows it. `dax sessions gc sweep` removes from it what is about a
-session that is no longer in the session store, and about the agents made in that
-session; what a running dax is writing waits for the next sweep, as does the
-content of the last hour. Delete the directory to be rid of all of it.
+session of which nothing is left in the session store, and about the agents made
+in that session, and says so for each; with `--dry-run` it only says what would
+go. What is about a session whose files are damaged or cannot be read stays, with
+the reason, and so does anything in the directory that no judge wrote. What a
+running dax is writing waits for the next sweep, as does the content of the last
+hour. Delete the directory to be rid of all of it.
 
 **What it costs.** `max_tokens` is the most a session's judges take, its agents'
 calls and cached tokens among it. It is apart from `--max-tokens` and
 `--max-cost`, and from the status line's counts: `/session`, and a line as dax
-ends, say what the judges took. Only those limits of dax's are spared. The judges
+ends (on standard error after `-p`), say what the judges took. That count is this
+process's: it starts at zero when a session is resumed, and `dax sessions shadow`
+has the whole. Only those limits of dax's are spared. The judges
 use the same account, so its own rate limits, plan and bill are spent as by any
 request, and a judge can use up what the agent needs. At the cap, when the quota is
 used up, or after five failures in a row the judging stops and the session goes
@@ -3991,7 +4004,7 @@ dax sessions trace <id> [entry]    # follow the last answer, or an entry, back t
 dax sessions shadow [id]           # what the shadow judges said of a session's calls (Shadow judging), or the sessions they judged
 dax sessions export <id> --out dir # write one as a JSONL file (RFC 0001)
 dax sessions import old.jsonl      # bring a JSONL session into the store
-dax sessions gc pack               # pack loose objects; gc sweep also drops what no session needs, and the shadow judgements of sessions that are gone
+dax sessions gc pack               # pack loose objects; gc sweep also drops what no session needs, and the shadow judgements of sessions that are gone (--dry-run says which)
 dax sessions repair <id>           # rewrite a damaged log from what still reads
 ```
 

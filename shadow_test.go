@@ -3,6 +3,7 @@ package dax
 // What dax-shadow judges of a session, what it leaves alone, and how it is shown.
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/ext/toolsearch"
 	"github.com/ChristopherDavenport/dax/ext/workspaces"
+	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
@@ -427,15 +429,42 @@ func TestAGoneSessionsJudgementsAreSweptWithIt(t *testing.T) {
 	}
 	stays := judge(&judges{steps: &steps{parent: [][2]string{shellCall("touch stays")}}})
 	goes := judge(&judges{steps: &steps{parent: append(askPeer("do it"), shellCall("touch goes")), child: [][2]string{shellCall("touch made")}}})
-	sweep := func() string {
+	sweep := func(dry bool) string {
 		var out strings.Builder
-		if err := gcShadow(t.Context(), &out, root, true); err != nil {
+		if err := gcShadow(t.Context(), &out, root, true, dry); err != nil {
 			t.Fatal(err)
 		}
+		t.Logf("gc sweep, dry %v:\n%s", dry, out.String())
 		return out.String()
 	}
-	if s := sweep(); strings.Contains(s, "removed") {
-		t.Errorf("with both there: %q", s)
+	sweeps := func(what string, dry bool, want ...string) {
+		t.Helper()
+		got := madeUp.ReplaceAllStringFunc(sweep(dry), func(id string) string {
+			return map[string]string{goes: "GOES", stays: "STAYS"}[id]
+		})
+		if !dry {
+			got = regexp.MustCompile(`shadow: sweep: \d+ object\(s\)\n$`).ReplaceAllString(got, "")
+		}
+		if want := strings.Join(want, "\n") + "\n"; got != want {
+			t.Errorf("%s:\n%s\nwant\n%s", what, got, want)
+		}
+	}
+	sweeps("with both there", false, "shadow: removed 0 of the judges' sessions in all")
+
+	// A session whose files cannot be read is not gone.
+	header := filepath.Join(root, "sessions", stays, "header")
+	was, err := os.ReadFile(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(header, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sweeps("with one damaged", false,
+		"shadow: kept 1 of the judges' sessions about session STAYS: its files are there and cannot be read: cas: header: unexpected end of JSON input",
+		"shadow: removed 0 of the judges' sessions in all")
+	if err := os.WriteFile(header, was, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	store, err := cas.Open(root)
 	if err != nil {
@@ -447,13 +476,130 @@ func TestAGoneSessionsJudgementsAreSweptWithIt(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// The main session's, its agent's, and the notes of their run.
-	if s := sweep(); !strings.HasPrefix(s, "shadow: removed 3 session(s)") {
-		t.Errorf("with one gone: %q", s)
-	}
+	sweeps("a dry run", true,
+		"shadow: a dry run, which removes nothing and speaks of the shadow judgements alone, not of the objects a sweep drops",
+		"shadow: would remove 1 of the judges' sessions about session GOES, which is gone",
+		"shadow: would remove 1 of the judges' sessions about session , made in session GOES, which is gone",
+		"shadow: would remove the notes of 1 run(s) of which every session is gone",
+		"shadow: would remove 3 of the judges' sessions in all")
+	sweeps("with one gone", false,
+		"shadow: removed 1 of the judges' sessions about session GOES, which is gone",
+		"shadow: removed 1 of the judges' sessions about session , made in session GOES, which is gone",
+		"shadow: removed the notes of 1 run(s) of which every session is gone",
+		"shadow: removed 3 of the judges' sessions in all")
 	var out strings.Builder
 	if err := runShadow(t.Context(), &out, root, ""); err != nil || strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), stays) {
 		t.Errorf("listed after it: %q, %v", out.String(), err)
+	}
+}
+
+// Where the judges' directory is the session store by a link, no judge writes and
+// no sweep removes.
+func TestTheJudgesStoreIsNotTheSessionStoreByALink(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "sessions")
+	store, err := cas.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, shadow.RootOf(root)); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := gcShadow(t.Context(), &out, root, true, false); err == nil || !strings.Contains(err.Error(), "is the session store itself") || out.String() != "" {
+		t.Errorf("%q, %v", out.String(), err)
+	}
+	s := config.Settings{Shadow: &config.Shadow{Quick: "a", Reason: "b", MaxTokens: 1}}
+	if o := shadowOptions(s, root, &out); o != nil || !strings.Contains(out.String(), "is the session store itself") {
+		t.Errorf("%+v, %q", o, out.String())
+	}
+}
+
+// The rule the README gives for a write no judge is told of does what it says.
+func TestTheReadmesAskRuleCatchesAWriteInAnyGitDirectory(t *testing.T) {
+	t.Parallel()
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := regexp.MustCompile(`(?m)^"ask": (\["Edit\(\.git.*\])$`).FindSubmatch(readme)
+	if line == nil {
+		t.Fatal("the README gives no such rule")
+	}
+	var ask []string
+	if err := json.Unmarshal(line[1], &ask); err != nil {
+		t.Fatal(err)
+	}
+	caught := []string{".git/hooks/a", "./.git/config", "sub/.git/hooks/b", "sub/deeper/.git/c"}
+	free := []string{"notes/git/d", "sub/e.git.txt"}
+	var calls [][2]string
+	for _, p := range append(slices.Clone(caught), free...) {
+		calls = append(calls, [2]string{"write", `{"path":"` + p + `","content":"x"}`})
+	}
+	calls = append(calls, shellCall("mkdir -p sub/.git/hooks; echo x > sub/.git/hooks/f"), shellCall("echo x > g; mkdir -p .git/hooks; cp g .git/hooks/g"))
+	r := startRig(t, &steps{parent: calls}, policy.Rules{Ask: ask}, func(o *agent.Options) { o.Policy.Fallback = "allow" }, nil, false)
+	var asked []string
+	if _, err := agent.Drive(t.Context(), r.sess, agent.Rules{Permit: func(c *openresponses.FunctionCall, _ string) agent.PermitAnswer {
+		asked = append(asked, c.Arguments)
+		return agent.PermitAnswer{}
+	}}, openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != len(caught)+1 || !strings.Contains(asked[len(asked)-1], "echo x > sub/.git/hooks/f") {
+		t.Errorf("asked about %q, want %q and the redirect", asked, caught)
+	}
+	for _, p := range append(free, ".git/hooks/g") { // the last by cp, as the README says
+		if _, err := os.Stat(filepath.Join(r.o.Dir, p)); err != nil {
+			t.Errorf("%s was not written: %v", p, err)
+		}
+	}
+}
+
+// The REPL and -p end with what the judges took, -p beside its answer and not in
+// it, and with nothing where nothing was asked.
+func TestTheOtherFrontsEndSayWhatTheJudgesTook(t *testing.T) {
+	t.Parallel()
+	const line = "dax-shadow asked the model beside the conversation"
+	for _, on := range []bool{true, false} {
+		front := func(run func(*tuiRig, *strings.Builder) error) string {
+			m := &judges{steps: &steps{parent: [][2]string{shellCall("touch a")}}}
+			r := startRig(t, m.steps, policy.Rules{}, func(o *agent.Options) {
+				judging(m, "allow")(o)
+				if !on {
+					o.Extensions = o.Extensions[:len(o.Extensions)-1]
+				}
+			}, nil, false)
+			// A person's words, which a judge needs, and their first call judged.
+			if _, err := agent.Drive(typed(t), r.sess, agent.Rules{}, openresponses.UserText("go")); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(patience); on && len(r.sess.Info().Beside) == 0; time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("no judge was asked")
+				}
+			}
+			var out strings.Builder
+			if err := run(r, &out); err != nil {
+				t.Fatal(err)
+			}
+			return out.String()
+		}
+		repl := front(func(r *tuiRig, out *strings.Builder) error {
+			f := &replFront{info: frontInfo{Name: "dax"}, in: bufio.NewScanner(strings.NewReader("/quit\n")), out: out}
+			return f.Run(t.Context(), r.sess)
+		})
+		print := front(func(r *tuiRig, out *strings.Builder) error {
+			f := &printFront{info: frontInfo{Name: "dax", Prompt: "and now?"}, in: bufio.NewScanner(strings.NewReader("")), stderr: out}
+			return f.Run(t.Context(), r.sess)
+		})
+		for name, out := range map[string]string{"the REPL": repl, "-p": print} {
+			if got := strings.Contains(out, line); got != on {
+				t.Errorf("%s, with judging %v:\n%s", name, on, out)
+			}
+		}
 	}
 }
 

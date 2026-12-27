@@ -258,6 +258,12 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 	if stderr == nil {
 		stderr = os.Stderr
 	}
+	// On standard error, so standard output stays the answer.
+	defer func() {
+		if l := strings.TrimSpace(besideLines(ctl.Info())); l != "" {
+			fmt.Fprintln(stderr, l)
+		}
+	}()
 	if info.Recorded {
 		// On standard error, so standard output stays the run's, and
 		// before the run, so a run killed at its deadline still said
@@ -467,6 +473,13 @@ func (f *replFront) Run(ctx context.Context, sess *agent.Session) error {
 		answering()
 		var to *movedTo
 		if !errors.As(err, &to) {
+			if l := strings.TrimSpace(besideLines(sess.Info())); l != "" {
+				w := f.out
+				if w == nil {
+					w = os.Stdout
+				}
+				fmt.Fprintln(w, l)
+			}
 			return err
 		}
 		f.info.moved(sess, to.sess)

@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -40,6 +41,10 @@ func shadowOptions(s config.Settings, sessions string, warn io.Writer) *shadow.O
 		return nil
 	case s.Shadow.Quick == "":
 		fmt.Fprintf(warn, "shadow: off, since its models are another provider's than %s\n", s.Provider)
+		return nil
+	}
+	if err := errOneStore(sessions, shadow.RootOf(sessions)); err != nil {
+		fmt.Fprintln(warn, view.Clean(err.Error())+": off")
 		return nil
 	}
 	return &shadow.Options{Root: shadow.RootOf(sessions), Quick: s.Shadow.Quick, Reason: s.Shadow.Reason, MaxTokens: s.Shadow.MaxTokens}
@@ -81,26 +86,38 @@ func runShadow(ctx context.Context, w io.Writer, root, id string) error {
 	return errors.Join(j.show(ctx, w, id), unread)
 }
 
+// errOneStore is why the judges' store is not touched where it is the session
+// store itself, by a link.
+func errOneStore(root, judges string) error {
+	a, err := os.Stat(root)
+	if err != nil {
+		return nil
+	}
+	b, err := os.Stat(judges)
+	if err != nil || !os.SameFile(a, b) {
+		return nil
+	}
+	return fmt.Errorf("shadow: %s is the session store itself, by a link: the judges need a store of their own", view.CleanLine(judges))
+}
+
 // gcShadow is dax sessions gc over the judges' store of the session store at
 // root, when there is one. A sweep first removes what the judges were sent of
-// sessions that are gone.
-func gcShadow(ctx context.Context, w io.Writer, root string, sweep bool) error {
+// sessions that are gone, and says of each what went; dry, that is all it does,
+// and it says what would go.
+func gcShadow(ctx context.Context, w io.Writer, root string, sweep, dry bool) error {
 	judges := shadow.RootOf(root)
 	if _, err := os.Stat(judges); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	if err := errOneStore(root, judges); err != nil {
+		return err
+	}
 	mode := "pack"
 	if sweep {
 		mode = "sweep"
-		removed, held, err := pruneShadow(ctx, root, judges)
-		if removed+held > 0 {
-			fmt.Fprintf(w, "shadow: removed %d session(s) of the judges' about sessions that are gone", removed)
-			if held > 0 {
-				fmt.Fprintf(w, "; %d more are in use by a running dax, for the next sweep", held)
-			}
-			fmt.Fprintln(w)
-		}
-		if err != nil {
+		rep, err := pruneShadow(ctx, root, judges, dry)
+		writePruned(w, rep, dry)
+		if err != nil || dry {
 			return err
 		}
 	}
@@ -111,18 +128,85 @@ func gcShadow(ctx context.Context, w io.Writer, root string, sweep bool) error {
 	return err
 }
 
-func pruneShadow(ctx context.Context, root, judges string) (removed, held int, err error) {
+func pruneShadow(ctx context.Context, root, judges string, dry bool) (rep monitor.PruneReport, err error) {
 	sessions, err := cas.Open(root, cas.WithReadOnly())
 	if err != nil {
-		return 0, 0, err
+		return rep, err
 	}
 	defer sessions.Close()
-	store, err := cas.Open(judges)
+	var opts []cas.Option
+	if dry {
+		opts = append(opts, cas.WithReadOnly())
+	}
+	store, err := cas.Open(judges, opts...)
 	if err != nil {
-		return 0, 0, err
+		return rep, err
 	}
 	defer store.Close()
-	return monitor.Prune(ctx, store, sessions)
+	return monitor.Prune(ctx, store, monitor.PruneOptions{Sessions: sessions, Dry: dry, Gone: func(ctx context.Context, id string) (bool, error) {
+		return sessionGone(ctx, root, sessions, id)
+	}})
+}
+
+// sessionGone says that nothing of session id is in the store at root. The
+// store's word alone does not say so: it calls a session not found, or leaves it
+// out of a listing, whose files are damaged or may not be read. So there must be
+// nothing of its name where the store keeps sessions, which must itself be there.
+func sessionGone(ctx context.Context, root string, store *cas.Store, id string) (bool, error) {
+	dir := filepath.Join(root, "sessions")
+	if _, err := os.ReadDir(dir); err != nil {
+		return false, err
+	}
+	switch _, err := os.Lstat(filepath.Join(dir, id)); {
+	case err == nil:
+		_, err := store.Read(ctx, id)
+		switch {
+		case err == nil:
+			return false, nil
+		case errors.Is(err, agentsession.ErrNoSession):
+			return false, errors.New("its files are there and cannot be read")
+		}
+		return false, fmt.Errorf("its files are there and cannot be read: %w", err)
+	case !errors.Is(err, fs.ErrNotExist):
+		return false, err
+	}
+	if _, err := store.Read(ctx, id); !errors.Is(err, agentsession.ErrNoSession) {
+		return false, err
+	}
+	return true, nil
+}
+
+// writePruned prints what a sweep did of the judges' store, or dry would do.
+func writePruned(w io.Writer, rep monitor.PruneReport, dry bool) {
+	did := "removed"
+	if dry {
+		did = "would remove"
+		fmt.Fprintln(w, "shadow: a dry run, which removes nothing and speaks of the shadow judgements alone, not of the objects a sweep drops")
+	}
+	total := rep.Runs
+	for _, r := range rep.Removed {
+		why := "which is gone"
+		if r.Gone != r.Session {
+			why = "made in session " + view.CleanLine(r.Gone) + ", which is gone"
+		}
+		fmt.Fprintf(w, "shadow: %s %d of the judges' sessions about session %s, %s\n", did, r.Judges, view.CleanLine(r.Session), why)
+		total += r.Judges
+	}
+	if rep.Runs > 0 {
+		fmt.Fprintf(w, "shadow: %s the notes of %d run(s) of which every session is gone\n", did, rep.Runs)
+	}
+	for _, k := range rep.Kept {
+		of := "about session " + view.CleanLine(k.Session)
+		if k.Session == "" {
+			of = "with a run's notes"
+		}
+		why := view.CleanLine(k.Why.Error())
+		if errors.Is(k.Why, agentsession.ErrSessionLocked) {
+			why = "a running dax is using them; the next sweep takes them"
+		}
+		fmt.Fprintf(w, "shadow: kept %d of the judges' sessions %s: %s\n", k.Judges, of, why)
+	}
+	fmt.Fprintf(w, "shadow: %s %d of the judges' sessions in all\n", did, total)
 }
 
 // list prints a line a session that was judged, the latest first.

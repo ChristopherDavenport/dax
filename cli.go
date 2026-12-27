@@ -295,20 +295,28 @@ func newSessionsCmd(p program) *cobra.Command {
 		},
 	}
 
+	var dry bool
 	gc := &cobra.Command{
 		Use:       "gc pack|sweep",
 		Short:     "pack the store's loose objects (pack), or repack and drop what no session needs (sweep)",
 		ValidArgs: []string{"pack", "sweep"},
 		Args:      cobra.MatchAll(oneArg("pack or sweep"), cobra.OnlyValidArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if dry {
+				if args[0] != "sweep" {
+					return errors.New("--dry-run goes with gc sweep: a pack removes nothing")
+				}
+				return gcShadow(cmd.Context(), cmd.OutOrStdout(), root, true, true)
+			}
 			n, err := agent.GC(cmd.Context(), root, args[0] == "sweep", time.Hour)
 			if err == nil {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s: %d object(s)\n", args[0], n)
-				err = gcShadow(cmd.Context(), cmd.OutOrStdout(), root, args[0] == "sweep")
+				err = gcShadow(cmd.Context(), cmd.OutOrStdout(), root, args[0] == "sweep", false)
 			}
 			return err
 		},
 	}
+	gc.Flags().BoolVar(&dry, "dry-run", false, "with sweep: say which shadow judgements of sessions that are gone it would remove, and do nothing; it says nothing of the objects a sweep drops")
 	cmd.AddCommand(list, verify, trace, shadowCmd, export, importCmd, repair, gc)
 	return cmd
 }
