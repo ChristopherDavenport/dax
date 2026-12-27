@@ -717,7 +717,7 @@ func TestAnAgentsTaskOutlivesTheSessionAndIsFoundAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := outputs(end); len(got) != 1 || !strings.Contains(got[0], "Sent. The answer comes with the task already running.") {
+	if got := returnedIn(end); len(got) != 1 || !strings.Contains(got[0], "Sent. The answer comes with the task already running.") {
 		t.Fatalf("a message to the task found again = %q", got)
 	}
 	close(release)

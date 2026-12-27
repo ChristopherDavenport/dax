@@ -131,7 +131,7 @@ func startPeerWork(t *testing.T, sess *agent.Session, model *procScript) (ctx co
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
-	if out := outputs(end); len(out) != 2 || !strings.Contains(out[1], handedBack) {
+	if out := returnedIn(end); len(out) != 2 || !strings.Contains(out[1], handedBack) {
 		t.Fatalf("outputs %q, want the message sent", out)
 	} else {
 		sent = out[1]
@@ -292,7 +292,7 @@ func TestACheckBesideAServerIsReportedAndThePeerStillAnswers(t *testing.T) {
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the second run: %+v, %v", end, err)
 	}
-	if out := outputs(end); len(out) != 1 || !strings.Contains(out[0], "The answer comes with the task already running.") {
+	if out := returnedIn(end); len(out) != 1 || !strings.Contains(out[0], "The answer comes with the task already running.") {
 		t.Errorf("the message to the held task = %q", out)
 	}
 	one(t, sess.Agent().Tasks())

@@ -263,7 +263,7 @@ func TestACreateAndAnAgentSendInOneResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := outputs(end)
+	out := returnedIn(end)
 	// The close finds the agent at work, or done if it was that quick.
 	if len(out) != 3 || !strings.Contains(out[0], "Created the agent scout") || !strings.Contains(out[1], `agent "scout"; task `) ||
 		!strings.Contains(out[2], "still working") && !strings.Contains(out[2], "Closed the agent") {

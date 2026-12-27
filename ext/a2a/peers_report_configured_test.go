@@ -93,7 +93,7 @@ func held(t *testing.T) (ctx context.Context, sess *agent.Session, model *procSc
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
-	if out := outputs(end); len(out) != 1 || !strings.Contains(out[0], handedBack) {
+	if out := returnedIn(end); len(out) != 1 || !strings.Contains(out[0], handedBack) {
 		t.Fatalf("outputs %q, want the message sent", out)
 	}
 	waitUntil(t, "the answer so far", func() bool { return strings.Contains(model.mainText(), firstSaid("so far")) })
