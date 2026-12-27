@@ -232,6 +232,7 @@ func TestTheWorkspacesSection(t *testing.T) {
 
 // A workspace's name is the machine's own, held to an alphabet, and no two
 // are alike.
+// Serial: it sets hostname.
 func TestTheWorkspacesNames(t *testing.T) {
 	was := hostname
 	t.Cleanup(func() { hostname = was })

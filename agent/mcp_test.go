@@ -53,7 +53,9 @@ func testExecutorArgv(dir string, more ...string) []string {
 func TestMain(m *testing.M) {
 	// A program built with -race sleeps a second as it exits. The children
 	// these tests start are this program, and the sleeps were a quarter of the
-	// package's time. A race is still reported when it happens.
+	// package's time. A race a child hits while it runs is still printed; one
+	// its goroutines would reach in that second is not. This process read
+	// GORACE as it started, and sleeps.
 	os.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	if len(os.Args) == 3 && os.Args[1] == restartableServer {
 		os.Exit(serveRestartable(os.Args[2]))
@@ -64,7 +66,10 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == "workspace-mcp" {
 		os.Exit(serveWorkspaceMCP(os.Args[2:]))
 	}
-	if len(os.Args) > 2 && os.Args[1] == testExecutorArg {
+	if len(os.Args) > 1 && os.Args[1] == testExecutorArg {
+		if len(os.Args) < 3 {
+			os.Exit(2) // and not run the tests
+		}
 		if err := serveExecutor(os.Args[2]); err != nil {
 			os.Exit(1)
 		}

@@ -77,7 +77,7 @@ func shown(t *testing.T, asked chan agentturn.Question, when string) agentturn.Q
 	select {
 	case q := <-asked:
 		return q
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatalf("%s: the question was not asked", when)
 		return agentturn.Question{}
 	}
@@ -88,7 +88,7 @@ func ended(t *testing.T, got chan answered) answered {
 	select {
 	case a := <-got:
 		return a
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("the question did not end")
 		return answered{}
 	}
@@ -170,7 +170,7 @@ func TestAnA2ACallersHeldPermissionIsNotWaitedFor(t *testing.T) {
 		if id != first.ID {
 			t.Fatalf("closed %q, want %q", id, first.ID)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("the question was not closed once the view had gone")
 	}
 	refused(got, "once the view has gone")

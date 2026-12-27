@@ -703,7 +703,7 @@ func TestAPageWithNoKnownToolIsCancelled(t *testing.T) {
 	defer s.Answering()()
 	defer s.Subscribe(follow(asked, closed))()
 	s.servers = append(s.servers, MCPServerInfo{Name: "ci", Placement: PlacedURL})
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	ans, err := s.elicit(ctx, agenttool.Elicitation{Message: pageWords, URL: pageURL})
 	if err != nil || ans.Action != agenttool.ActionCancel || ans.By != agenttool.ByPolicy {

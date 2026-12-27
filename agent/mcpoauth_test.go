@@ -501,8 +501,8 @@ func TestTheClientSecretFromTheEnvironmentIsNotKept(t *testing.T) {
 // The redirect's port is bound when the handler is made and held until
 // the session has opened, so no other process takes it between the
 // registration that names it and the consent (review low 7).
+// Serial: a test beside it could take the port this one lets go.
 func TestTheCallbackPortIsHeldFromTheStart(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	s := &Session{opts: o}

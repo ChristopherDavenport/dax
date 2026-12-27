@@ -516,6 +516,7 @@ func TestAnEventsBlockTheSessionCannotServeIsRefused(t *testing.T) {
 }
 
 // No watch of a subscription outlives its server or its session.
+// Serial: it looks at every goroutine of the process.
 func TestEventGoroutinesEndWithTheServerAndTheSession(t *testing.T) {
 	hubRunning := func() bool {
 		buf := make([]byte, 1<<20)

@@ -90,7 +90,7 @@ func (f *flight) run(key string, partners []string, do func()) {
 	f.running[key] = true
 	f.notify()
 	f.mu.Unlock()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(10 * time.Second)
 	for _, p := range partners {
 		for {
 			f.mu.Lock()

@@ -312,8 +312,9 @@ func TestTheCloseEndsOnlyTheTasksTheRecordHasOpen(t *testing.T) {
 
 // The write lock of the tools served and of what still writes in this
 // process is one: an edit waits for an update the process holds.
+// Serial: the edit has half a second to come wrongly past the lock, which
+// under load it might not reach.
 func TestAServedEditTakesTheSessionsWriteLock(t *testing.T) {
-	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	o := options(t, &scripted{calls: [][2]string{{"edit", `{"path":"a.txt","old_string":"one","new_string":"two"}`}}})
@@ -386,6 +387,7 @@ func noneLeft(t *testing.T, before map[string]string) {
 // Closing a session with a background command running ends the command and
 // its children, leaves no goroutine of the connection's or the server's,
 // and records the task as ended. The executor may be closed again.
+// Serial: it looks at every goroutine of the process.
 func TestClosingASessionEndsItsBackgroundCommand(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -480,6 +482,7 @@ func TestAToolsOwnTaskIsTheServersToTheSession(t *testing.T) {
 
 // A session that cannot open leaves nothing running, and closes the tools
 // it built.
+// Serial: it looks at every goroutine of the process.
 func TestASessionThatFailsToOpenLeavesNoServer(t *testing.T) {
 	before := goroutines()
 	var closed atomic.Int32

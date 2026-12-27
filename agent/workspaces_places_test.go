@@ -16,6 +16,7 @@ import (
 
 // What another machine or a program says of a workspace cannot read as dax's
 // own words: an unusual value is quoted and cut.
+// Serial: it sets hostname.
 func TestAWorkspacesPropertiesCannotBeForged(t *testing.T) {
 	was := hostname
 	t.Cleanup(func() { hostname = was })
@@ -184,6 +185,7 @@ func (m *wholeRequests) CreateStream(ctx context.Context, req openresponses.Requ
 
 // With one workspace a created peer and an A2A caller read what they read
 // before there were names, and no request names this machine.
+// Serial: it sets hostname.
 func TestOneWorkspaceTellsNobodyTheMachinesName(t *testing.T) {
 	was := hostname
 	t.Cleanup(func() { hostname = was })

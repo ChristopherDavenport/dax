@@ -269,6 +269,7 @@ func TestEventsResumeAfterAStdioServerIsKilled(t *testing.T) {
 
 // Closing the session ends the server process and the watch: no process
 // and no goroutine of it is left.
+// Serial: it looks at every goroutine of the process.
 func TestEventsOverStdioEndWithTheSession(t *testing.T) {
 	hubRunning := func() bool {
 		buf := make([]byte, 1<<20)
