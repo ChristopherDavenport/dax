@@ -437,8 +437,8 @@ type waiting struct {
 	// ask is the question's elicitation, which says whether it asks
 	// for text.
 	ask agenttool.Elicitation
-	// shown is how many lines had been read when the question was last
-	// shown: only a line read after it answers it.
+	// shown is how many lines had been read once the question was last
+	// shown: only a line read after that answers it.
 	shown uint64
 	// offer is the grant dax offers with a permission, or with a
 	// sub-agent's asked call's question (asked is that question).
@@ -574,8 +574,10 @@ func (f *replFront) run(ctx context.Context, t agentturn.Control, ctl agent.Cont
 	}
 	next := func() {
 		if len(asks) > 0 {
-			asks[0].shown = read.Load()
 			fmt.Fprint(w, asks[0].q)
+			// Counted after it is there to read: a line that comes while it
+			// is written was typed by somebody who had not seen it.
+			asks[0].shown = read.Load()
 		}
 	}
 	start := func(run func() (*agentturn.RunEnd, error)) {

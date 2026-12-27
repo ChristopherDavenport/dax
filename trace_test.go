@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -59,10 +60,7 @@ func TestSessionsTrace(t *testing.T) {
 	holds(raw,
 		"- session ID: answer ID \"all done\"\n",
 		"\n  - late result of agent_send ID written in the agent \"worker\"'s session ID: answer ID \"all done\"\n",
-		// Known: Trace takes the line that the work goes on, which the call
-		// returned, for words of an agent in another system, though what the same
-		// link brought in later was found here. Once it does not, the trail is whole.
-		"\nThe trail stops at 1 of 3 steps.\n")
+		"\nThe trail is whole.\n")
 	child := regexp.MustCompile(`"worker"'s session ([0-9a-f-]+):`).FindStringSubmatch(raw)
 	if child == nil {
 		t.Fatalf("the trace names no session of the agent's:\n%s", raw)
@@ -119,5 +117,28 @@ func TestSessionsTraceSaysWhereItStops(t *testing.T) {
 		if _, err := traced(t, root, id, entry); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("from %q: %v, want an error with %q", entry, err, want)
 		}
+	}
+}
+
+// TestACompactionIsTracedInWords: a summary is a model's too, and the line of the
+// step to what it was made from says so.
+func TestACompactionIsTracedInWords(t *testing.T) {
+	t.Parallel()
+	s := agentsession.New(agentsession.Header{ID: "s"})
+	first, err := s.Append(&agentsession.ItemEntry{Item: openresponses.UserText("go")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fold, err := s.Append(&agentsession.CompactionEntry{Summary: openresponses.UserText("so far"), FirstKept: first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, err := agentsession.Trace(s, fold, nil, traceWords)
+	if err != nil || len(steps) != 2 {
+		t.Fatalf("steps %+v, %v", steps, err)
+	}
+	want := "  - compaction " + shortEntry(fold, 12) + " sums up what came before it in session s: message " + shortEntry(first, 12) + ` "go" (followed elsewhere in this list)`
+	if got := traceLine(steps[1], map[string]*agentsession.Session{"s": s}); got != want {
+		t.Errorf("the line is\n%s, want\n%s", got, want)
 	}
 }

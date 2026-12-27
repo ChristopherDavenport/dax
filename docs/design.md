@@ -138,8 +138,7 @@ Where dax does not keep to this yet, and what each needs:
   so the offering names the set whose tools it runs. `--workspace
   ssh://` takes the same executor path (`agent.SSHWorkspace`): it needs no
   dax installed there. A server over ssh keeps the default read ceiling.
-- Agents: what `agent_read` shows of a configured one names no agent on the
-  record beyond the call's own arguments. Of `dax serve --a2a`: a2a-go's task store is in
+- Agents, of `dax serve --a2a`: a2a-go's task store is in
   memory, so a task waiting for input does not survive a restart, though
   its conversation does, and after one the caller cannot cancel that
   task; front/a2a writes a conversation's transcript, its escalated

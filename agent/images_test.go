@@ -14,12 +14,17 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
+	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn/compact"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/openresponses"
 
+	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
@@ -438,5 +443,130 @@ func TestImagesHeldAreNotSentToATextOnlyModel(t *testing.T) {
 	}
 	if rec := lastRecorded(t, o.Root, id); strings.Contains(rec, `"input_image"`) || strings.Count(rec, "model text does not take images") != 2 {
 		t.Errorf("the record says the text-only model was sent:\n%s", rec)
+	}
+}
+
+// foldSeen is imageSeen, keeping what each fold sent, by a request or to the
+// compaction endpoint.
+type foldSeen struct {
+	imageSeen
+	folds []string
+}
+
+func (m *foldSeen) kept(in openresponses.Items) {
+	data, _ := json.Marshal(in)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.folds = append(m.folds, string(data))
+}
+
+func (m *foldSeen) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	if compact.IsFold(ctx) {
+		m.kept(req.Input)
+	}
+	return m.imageSeen.CreateStream(ctx, req, sink)
+}
+
+type serverFoldSeen struct{ *foldSeen }
+
+func (m serverFoldSeen) Compact(_ context.Context, req openresponses.CompactRequest) (*openresponses.CompactResponse, error) {
+	m.kept(req.Input)
+	return &openresponses.CompactResponse{Output: openresponses.Items{&openresponses.Compaction{EncryptedContent: "folded"}}}, nil
+}
+
+// TestAFoldByATextOnlyModelIsRecordedAsSent: a model that takes no images is
+// asked for a summary with every image said, the person's, read's and another
+// tool's, and the record of the fold says so and verifies.
+func TestAFoldByATextOnlyModelIsRecordedAsSent(t *testing.T) {
+	t.Parallel()
+	for name, server := range map[string]bool{"a local summary": false, "the server's": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			m := &foldSeen{imageSeen: imageSeen{scripted: scripted{calls: [][2]string{{"read", `{"path":"shot.png"}`}, {"plot", `{}`}}}}}
+			o := options(t, m)
+			if server {
+				o.Streamer = serverFoldSeen{m}
+			}
+			o.Compact, o.CompactServer = 20000, server
+			o.TakesImages = func(_ context.Context, model string) bool { return model == "echo" }
+			png := pngBytes(t)
+			if err := os.WriteFile(filepath.Join(o.Dir, "shot.png"), png, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			plot := agenttool.New("plot", "Plot.", func(context.Context, agenttool.NoArgs) (agenttool.Result, error) {
+				return agenttool.Parts(&openresponses.InputImage{ImageURL: tool.ImageURL("image/png", png)}), nil
+			})
+			o.Extensions = append(o.Extensions, extension.Extension{Name: "plots", Owns: []string{"plot"}, Policy: policy.Rules{Allow: []string{"plot"}},
+				Kit: func(extension.Env) ([]agentkit.Option, error) {
+					return []agentkit.Option{agentkit.WithTools(plot)}, nil
+				}})
+			s, err := New(ctx, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			img, err := s.Image(ctx, "shot.png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Drive(ctx, s, Rules{}, openresponses.UserMessage(&openresponses.InputText{Text: "look, and at this"}, img)); err != nil {
+				t.Fatal(err)
+			}
+			if got := m.last(); strings.Count(got, `"input_image"`) != 3 {
+				t.Fatalf("the model that takes images was not sent all three:\n%s", got)
+			}
+			m.scripted.calls = nil
+			if err := s.SetModel("text"); err != nil {
+				t.Fatal(err)
+			}
+			for range 5 {
+				if _, err := promptOn(ctx, s, strings.Repeat("more ", 800), nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.Compact(ctx, ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := promptOn(ctx, s, "and now?", nil); err != nil {
+				t.Fatal(err)
+			}
+			if len(m.folds) != 1 || strings.Contains(m.folds[0], `"input_image"`) || strings.Count(m.folds[0], "model text does not take images") != 3 {
+				t.Fatalf("%d folds; the text-only model was asked to sum up:\n%s", len(m.folds), m.folds)
+			}
+			id := s.ID()
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			st, err := readOnly(o.Root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			sess, err := st.Open(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			folds := 0
+			for _, e := range sess.Entries() {
+				if _, ok := e.(*agentsession.CompactionEntry); !ok {
+					continue
+				}
+				folds++
+				if err := sess.Verify(e.Base().ID); err != nil {
+					t.Errorf("the fold does not verify: %v", err)
+				}
+				c, err := sess.RequestContext(e.Base().ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(c.ReplacedItems) != 3 {
+					t.Errorf("the fold's request replaced %+v, want the three images", c.ReplacedItems)
+				}
+			}
+			if folds != 1 {
+				t.Errorf("%d folds recorded", folds)
+			}
+		})
 	}
 }

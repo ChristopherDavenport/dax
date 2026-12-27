@@ -167,7 +167,10 @@ func (o Options) folding(model openresponses.Streamer, budget int, who string, w
 		if !ok {
 			return nil, false
 		}
-		return append(opts, agentkit.WithCompactor(c, budget, with...)), true
+		asked := compact.WithCompactRequest(func(r *openresponses.CompactRequest) {
+			r.Input = foldInput(o.TakesImages, r.Model, r.Input)
+		})
+		return append(opts, agentkit.WithCompactor(c, budget, append(with, asked)...)), true
 	}
 	// The kit asks the summary under the agent's reasoning, which
 	// under --think is effort low. qwen3.5 then spends most of
@@ -177,10 +180,11 @@ func (o Options) folding(model openresponses.Streamer, budget int, who string, w
 	// took 3.4 times as long. So the summary stays at none.
 	// Fitted to the model the summary is asked of, which may be
 	// one that always reasons.
-	none := compact.WithRequest(func(r *openresponses.Request) {
+	asked := compact.WithRequest(func(r *openresponses.Request) {
+		r.Input = foldInput(o.TakesImages, r.Model, r.Input)
 		r.Reasoning = o.fit(context.Background(), r.Model, openresponses.ReasoningConfig{Effort: openresponses.ReasoningEffortNone})
 	})
-	return append(opts, agentkit.WithCompaction(budget, append([]compact.Option{none}, with...)...)), true
+	return append(opts, agentkit.WithCompaction(budget, append(with, asked)...)), true
 }
 
 // pinCaller gives the A2A caller's conversation ctx runs in, by its

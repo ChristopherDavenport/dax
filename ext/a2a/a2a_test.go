@@ -124,6 +124,15 @@ type remote struct {
 	auth []string
 }
 
+// unanswered is the URL of a server that drops every request. One that is closed
+// gives its port back, which the server of a test beside may take.
+func unanswered(t *testing.T) string {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
 func serve(t *testing.T, exec a2asrv.AgentExecutor) *remote {
 	return serveWith(t, exec, serveOpts{})
 }
@@ -381,11 +390,9 @@ func output(t *testing.T, s *agent.Session) string {
 func TestEachPeerIsOfferedOrSaysWhyNot(t *testing.T) {
 	t.Parallel()
 	up := serve(t, echoing{})
-	down := httptest.NewServer(http.NotFoundHandler())
-	down.Close()
 	s, log := open(t, []daxa2a.Remote{
 		{Name: "painter", URL: up.URL},
-		{Name: "gone", URL: down.URL},
+		{Name: "gone", URL: unanswered(t)},
 		{Name: "keyless", URL: up.URL, TokenEnv: "UNSET_TOKEN"},
 		{Name: "keyed", URL: up.URL, TokenEnv: "PEER_TOKEN"},
 	}, nil, "")
@@ -415,8 +422,6 @@ func TestEachPeerIsOfferedOrSaysWhyNot(t *testing.T) {
 func TestWhyAPeerIsNotOfferedInAModelsWords(t *testing.T) {
 	t.Parallel()
 	up := serve(t, echoing{})
-	down := httptest.NewServer(http.NotFoundHandler())
-	down.Close()
 	elsewhere := serveWith(t, echoing{}, serveOpts{endpoint: func(string) string { return "http://peer.invalid/rpc" }})
 	mute := serveWith(t, echoing{}, serveOpts{endpoint: func(string) string { return "" }})
 	for _, c := range []struct {
@@ -424,7 +429,7 @@ func TestWhyAPeerIsNotOfferedInAModelsWords(t *testing.T) {
 		remote            daxa2a.Remote
 	}{
 		{"no token", "its token is not set", "$UNSET_TOKEN", daxa2a.Remote{Name: "painter", URL: up.URL, TokenEnv: "UNSET_TOKEN"}},
-		{"no card", "it could not be reached, or its description could not be read", "its agent card: ", daxa2a.Remote{Name: "painter", URL: down.URL}},
+		{"no card", "it could not be reached, or its description could not be read", "its agent card: ", daxa2a.Remote{Name: "painter", URL: unanswered(t)}},
 		{"no endpoint", "it could not be reached, or its description could not be read", "the card names no endpoint at", daxa2a.Remote{Name: "painter", URL: mute.URL}},
 		{"another address", "it could not be reached, or its description could not be read", "the card names no endpoint at", daxa2a.Remote{Name: "painter", URL: elsewhere.URL}},
 	} {

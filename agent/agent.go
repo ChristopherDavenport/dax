@@ -1127,9 +1127,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	o.Streamer, o.SubagentStreamer = m.wrap(o.Streamer), m.wrap(o.SubagentStreamer)
 	// A read's and the person's images reach only a model that takes
 	// them, each request judged by the model it names: the session's
-	// requests in its BeforeModelCall, so the record holds what was
-	// sent; a fold's summary and a server's compaction, which no hook
-	// sees, here (images.go).
+	// requests in its BeforeModelCall and a fold's where it is made, so
+	// the record holds what was sent, and any other here (images.go).
 	o.Streamer, o.SubagentStreamer = textOnly(o.TakesImages, o.Streamer), textOnly(o.TakesImages, o.SubagentStreamer)
 	s := &Session{opts: o, base: base, store: store, own: own, ws: ws, ownWS: ownWS, files: tool.NewFiles(ws), ready: make(chan struct{})}
 	s.place = sessionPlace(ctx, o, ws)

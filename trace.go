@@ -37,6 +37,7 @@ var traceEdges = map[string]string{
 	agentsession.TraceCallee:        "from other work",
 	agentsession.TraceMessage:       "sent from",
 	agentsession.TraceBranchSummary: "made from",
+	agentsession.TraceCompaction:    "sums up what came before it in",
 	agentsession.TraceBase:          "forked from",
 	agentsession.TraceParentSession: "started by",
 	agentsession.TraceClaim:         "said by the agent to be written in",

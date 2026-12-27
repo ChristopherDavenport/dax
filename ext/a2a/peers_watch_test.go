@@ -624,14 +624,12 @@ func TestAResumedSessionsWatchingPeer(t *testing.T) {
 func TestAWatchThatCannotBeSetUp(t *testing.T) {
 	t.Parallel()
 	es := newDeployServer(t)
-	dead := httptest.NewServer(http.NotFoundHandler())
-	dead.Close()
 	o := watchOptions(t, &waking{}, es, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
 	mute := mcp.NewServer(&mcp.Implementation{Name: "mute", Version: "1"}, nil)
 	served := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mute }, nil))
 	t.Cleanup(served.Close)
 	o.MCP = append(o.MCP,
-		agent.MCPServer{Name: "jira", URL: dead.URL, Events: &agent.MCPEvents{Types: []agent.MCPEventType{{Name: "issue"}}}},
+		agent.MCPServer{Name: "jira", URL: unanswered(t), Events: &agent.MCPEvents{Types: []agent.MCPEventType{{Name: "issue"}}}},
 		agent.MCPServer{Name: "mute", URL: served.URL, Events: &agent.MCPEvents{Types: []agent.MCPEventType{{Name: "thing"}}}})
 	sess, err := agent.New(t.Context(), o)
 	if err != nil {
