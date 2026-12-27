@@ -111,7 +111,7 @@ func (s *Session) OpenPeer(ctx context.Context, id string) (*PeerRecord, error) 
 	if !s.recorded {
 		return nil, errors.New("a conversation is recorded in the session's store, and this session keeps none")
 	}
-	opts := []session.Option{session.WithInstructionsParts(s.Kit.PartsFor), s.envOption()}
+	opts := append(s.recorderOptions(), session.WithInstructionsParts(s.Kit.PartsFor))
 	var (
 		rec  *session.Recorder
 		sess *agentsession.Session

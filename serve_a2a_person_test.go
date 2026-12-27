@@ -15,6 +15,7 @@ import (
 	"github.com/ChristopherDavenport/agentmemory/filestore"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
+	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2asrv"
@@ -513,5 +514,32 @@ func TestAnA2ACallerIsNotOfferedThePersonsTools(t *testing.T) {
 		if strings.Contains(string(body), name) {
 			t.Errorf("the agent card names %s:\n%s", name, body)
 		}
+	}
+}
+
+// TestAnA2ACallersConversationIsLinked: the calls of a caller's conversation to
+// an agent are linked as the person's are, and what the caller says of where its
+// own words were written is not kept: it is no agent dax made.
+func TestAnA2ACallersConversationIsLinked(t *testing.T) {
+	t.Parallel()
+	s := startA2A(t, &steps{parent: askPeer("look around")}, peerRules, false)
+	msg := say("c1", callerSays)
+	msg.Metadata = map[string]any{fronta2a.MetaOrigin: map[string]any{"session": s.rig.sess.ID(), "call": "theirs"}}
+	if _, err := send(t, s.client(aliceToken), msg); err != nil {
+		t.Fatal(err)
+	}
+	sess, linked := s.session("c1"), false
+	for _, e := range sess.Entries() {
+		switch e := e.(type) {
+		case *agentsession.LinkEntry:
+			linked = linked || e.CallID != "" && e.URL != ""
+		case *agentsession.RunEntry:
+			if e.Trigger != nil && (e.Trigger.Unknown["session"] != nil || e.Trigger.Unknown["call"] != nil) {
+				t.Errorf("the record holds the caller's word for where it wrote: %+v", e.Trigger)
+			}
+		}
+	}
+	if !linked {
+		t.Error("the call that reached an agent has no link")
 	}
 }

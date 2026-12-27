@@ -196,6 +196,40 @@ func (e *entry) work(ctx context.Context, args *json.RawMessage) (work, error) {
 	return w, nil
 }
 
+// sending notes that the call sends into contextID, until done is called: the
+// call's own context does not cross MCP, so the message is known to be its by
+// where it goes (origin). A loop's calls to one agent run one after another
+// (resourceOf).
+func (e *entry) sending(contextID, call string) (done func()) {
+	if e == nil || e.mine == nil {
+		return func() {}
+	}
+	p := e.mine
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.from[contextID] = call
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		delete(p.from, contextID)
+	}
+}
+
+// origin is what a message to p says of where it was written: the session of the
+// loop and the agent_send call that sends it, not the one that began the work. A
+// decision of approve's is of no call and says nothing. It is a2a-mcp's
+// WithMessageMetadata, given for an agent made here alone.
+func (p *peer) origin(_ context.Context, msg *a2av2.Message) map[string]any {
+	p.mu.Lock()
+	call := p.from[msg.ContextID]
+	p.mu.Unlock()
+	_, sid := p.c.where()
+	if call == "" || sid == "" {
+		return nil
+	}
+	return map[string]any{fronta2a.MetaOrigin: map[string]any{"session": sid, "call": call}}
+}
+
 // begin chooses the context of new work with p, and is args with it. The random
 // part is 64 bits: an id says nothing of another, and a name made again never
 // meets one of before.

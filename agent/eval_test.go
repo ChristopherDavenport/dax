@@ -67,17 +67,19 @@ func TestADaxConfigurationRunsUnderAnEvaluationRunner(t *testing.T) {
 	if h.Harness == nil || h.Harness.Name != "dax" || h.CWD != o.Dir || h.Media != agentsession.MediaSidecar {
 		t.Fatalf("header harness %+v, cwd %q, media %q: want dax's", h.Harness, h.CWD, h.Media)
 	}
-	env, parts := false, false
+	env, parts, linked := false, false, false
 	for _, e := range s.Entries() {
 		switch v := e.(type) {
 		case *agentsession.EnvEntry:
 			env = v.CWD == o.Dir
 		case *agentsession.ConfigEntry:
 			parts = parts || len(v.InstructionsParts) > 0
+		case *agentsession.LinkEntry:
+			linked = linked || v.CallID != "" && v.URL != ""
 		}
 	}
-	if !env || !parts {
-		t.Fatalf("env entry of the workspace %v, instructions as parts %v: want both", env, parts)
+	if !env || !parts || !linked {
+		t.Fatalf("env entry of the workspace %v, instructions as parts %v, the call linked to the agent it reached %v: want all", env, parts, linked)
 	}
 	child, n := "", 0
 	for sum, err := range store.List(ctx, agentsession.ListFilter{}) {

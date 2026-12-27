@@ -3,6 +3,7 @@ package a2a_test
 // The terminal client draws the agent tools from what they really return.
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,18 +89,21 @@ func TestTheAgentToolsAreDrawn(t *testing.T) {
 
 // The client's list of children finds a made agent's by its link on the record: one
 // for a context, after its first message and after a later one, that names the
-// agent.
+// agent. The link of each call to it names no session, and by its context, the
+// child's spawn ID, the client takes it for the child's.
 func TestAMadeAgentsChildIsLinkedForTheClient(t *testing.T) {
 	t.Parallel()
 	s, _, o := watched(t, &told{}, nil)
 	beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", ""))
-	check := func(when, at string) {
+	check := func(when, at string, calls int) {
 		t.Helper()
 		v := view.New()
 		v.Record(agentsession.Change{Kind: agentsession.Snapshot, Session: opened(t, o.Store, s.ID())})
-		ls := v.Model().Links
-		if len(ls) != 1 {
-			t.Fatalf("%s: links %+v, want the child's alone", when, ls)
+		all := v.Model().Links
+		ofCall := func(l view.Link) bool { return l.CallID != "" && l.Session == "" && l.Context == at }
+		ls := slices.DeleteFunc(slices.Clone(all), ofCall)
+		if len(ls) != 1 || len(all) != 1+calls {
+			t.Fatalf("%s: links %+v, want the child's and one for each of %d calls", when, all, calls)
 		}
 		if l := ls[0]; l.Rel != agentsession.RelSubsession || l.SpawnID != at || l.URL != "" || l.Session != agentsession.SpawnedSessionID(s.ID(), at) {
 			t.Errorf("%s: link %+v, want that of the context %s", when, l, at)
@@ -110,9 +114,9 @@ func TestAMadeAgentsChildIsLinkedForTheClient(t *testing.T) {
 	}
 	_, one := tellMain(t, s, daxa2a.AgentSendTool, agentCall("scout", "one", ""))
 	at := contextOf(t, one)
-	check("after the first message", at)
+	check("after the first message", at, 1)
 	if _, two := tellMain(t, s, daxa2a.AgentSendTool, agentCall("scout", "two", `,"context":"`+at+`"`)); !strings.Contains(two, `S heard ["one" "two"]`) {
 		t.Fatalf("the later message = %q", two)
 	}
-	check("after a later one", at)
+	check("after a later one", at, 2)
 }

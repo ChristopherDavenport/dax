@@ -401,6 +401,9 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	if o := p.c.originCtx(owner); o != nil {
 		rctx = p.c.env.CarryCaller(o, rctx)
 	}
+	if note.rec != nil {
+		rctx = fronta2a.ContextWithEntries(rctx, note.rec)
+	}
 	// A watching peer's new task watches, on the run's context, whose
 	// values the runs an event starts have.
 	unwatch := p.startWatching(rctx, contextID, a)

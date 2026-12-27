@@ -296,6 +296,8 @@ type peer struct {
 	contexts []string
 	tasks    map[string]string
 	working  int
+	// from is the agent_send call sending into each context now (sending).
+	from map[string]string
 	// unopened is what the latest task of a conversation could not watch,
 	// and why, and cursors are the conversations' own, so an event between
 	// two tasks of one is read by the next; both by context ID
@@ -768,7 +770,7 @@ func (c *peerSet) configOf(ctx context.Context, d Definition) (agentturn.Config,
 // again and was made anew. The caller holds c.mu.
 func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config) (*peer, error) {
 	p := &peer{c: c, name: d.Name, gen: d.Generation, def: d, level: 1, holder: c.noteOf().holder.Under(),
-		contexts: d.contexts(c.spawned), tasks: map[string]string{}, unopened: map[string]string{}, cursors: map[string]*agentturn.MemoryCursors{}}
+		contexts: d.contexts(c.spawned), tasks: map[string]string{}, from: map[string]string{}, unopened: map[string]string{}, cursors: map[string]*agentturn.MemoryCursors{}}
 	p.stop, p.endRuns = context.WithCancel(context.Background())
 	if nestedKey(c.key) {
 		p.level = c.noteOf().level + 1
@@ -851,6 +853,9 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 		// agentturn.Ask on this side: it may say who decided, so a
 		// person's answer is recorded as a person's.
 		fronta2a.WithChosenBy(func(_ context.Context, principal string) bool { return principal == sessionPrincipal }),
+		// Both sides are recorded in the one store, so each says where its
+		// words are written there (origin, and record's entries).
+		fronta2a.WithOrigins(func(_ context.Context, principal string) bool { return principal == sessionPrincipal }),
 		fronta2a.WithEscalation())
 	// Of one it was given, a peer is not told what it was established with.
 	detail := ""

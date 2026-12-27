@@ -1623,9 +1623,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		kopts = append(kopts, agentkit.WithRecorder(o.Recorder))
 	case store != nil:
 		if resume != "" {
-			kopts = append(kopts, agentkit.WithResumedSession(store, resume, s.envOption()))
+			kopts = append(kopts, agentkit.WithResumedSession(store, resume, s.recorderOptions()...))
 		} else {
-			kopts = append(kopts, agentkit.WithSession(store, s.header(), s.envOption()))
+			kopts = append(kopts, agentkit.WithSession(store, s.header(), s.recorderOptions()...))
 		}
 	}
 
@@ -1750,6 +1750,26 @@ func newHeader(o Options, root string, extra map[string]json.RawMessage) agentse
 		Harness: &agentsession.Harness{Name: o.Name, Version: o.Version},
 		Extra:   extra,
 	}
+}
+
+// recorderOptions are what every recorder the session opens is given, its
+// own and each A2A caller's conversation's (OpenPeer).
+func (s *Session) recorderOptions() []session.Option {
+	return []session.Option{s.envOption(), linkedTools(s.opts.Extensions)}
+}
+
+// linkedTools has a recorder take the word of the tools the extensions own
+// for which agent a call reached, and write it as a link of the call. Those
+// run in this process and are of no server: their names are claimed (build),
+// and what an MCP server or the workspace serves goes by another. An
+// evaluation's recorder has it too (SessionOptionsOf), and it is the one
+// place that says so.
+func linkedTools(exts []extension.Extension) session.Option {
+	var names []string
+	for _, e := range exts {
+		names = append(names, e.Owns...)
+	}
+	return session.WithCalleeTools(names...)
 }
 
 // envOption is the environment entry the recorder asks for once per

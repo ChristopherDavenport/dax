@@ -30,8 +30,9 @@ import (
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 )
 
-// ownWords are the words by which the tests know who wrote what.
-var ownWords = regexp.MustCompile(`\b(?:WORD|ASK)-[A-Za-z0-9]+\b`)
+// ownWords are the words by which the tests know who wrote what. They are
+// looked for in JSON, where a line's first may stand behind the n of its \n.
+var ownWords = regexp.MustCompile(`(?:WORD|ASK)-[A-Za-z0-9]+`)
 
 // traceWords are the words of a record's writer that Trace is given.
 var traceWords = agentsession.TraceWords{Claims: []string{"a2a-mcp:reached"}, Callers: []string{"a2a"}}
@@ -99,21 +100,30 @@ func wordsIn(t *testing.T, it openresponses.Item) (out []string) {
 	return out
 }
 
-// kindOf is how an item came to a session.
-func kindOf(it openresponses.Item) string {
+// kindOf is how an item came to a session over path: an output names its tool.
+func kindOf(path []agentsession.Entry, it openresponses.Item) string {
 	if _, ok := agenttool.EventOf(it); ok {
 		return "event"
 	}
-	if _, ok := it.(*openresponses.FunctionCallOutput); !ok {
+	o, ok := it.(*openresponses.FunctionCallOutput)
+	if !ok {
 		return "message"
 	}
+	of := ""
+	for _, e := range path {
+		if c, ok := e.(*agentsession.ItemEntry); ok {
+			if c, ok := c.Item.(*openresponses.FunctionCall); ok && c.CallID == o.CallID {
+				of = c.Name
+			}
+		}
+	}
 	if _, late := agentsession.LateOf(it); late {
-		return "late output"
+		return "late output of " + of
 	}
 	if _, interim := agentsession.InterimOf(it); interim {
-		return "interim output"
+		return "interim output of " + of
 	}
-	return "output"
+	return "output of " + of
 }
 
 // follow is what came to the sessions of another model's words, each as "who:
@@ -142,17 +152,18 @@ func (tr *trails) follow(t *testing.T) (came, broken []string) {
 				if slices.ContainsFunc(path[:i], func(e agentsession.Entry) bool { return wrote(e, word) }) {
 					continue // the session's own, come back to it
 				}
-				place := fmt.Sprintf("%s: %s: %s", who, kindOf(it.Item), word)
+				place := fmt.Sprintf("%s: %s: %s", who, kindOf(path, it.Item), word)
 				add(&came, "%s", place)
 				here := slices.ContainsFunc(tr.all, func(s *agentsession.Session) bool {
 					return slices.ContainsFunc(s.Entries(), func(e agentsession.Entry) bool { return wrote(e, word) })
 				})
 				if !slices.ContainsFunc(tr.trace(t, s, it.ID), func(st agentsession.TraceStep) bool {
+					if !here {
+						// An event names its call, whose link says where.
+						return st.From == s.ID() && elsewhere(st) && (st.Entry == it.ID || it.Source != nil && it.Source.Ref == st.CallID)
+					}
 					if st.From != s.ID() || st.Entry != it.ID {
 						return false
-					}
-					if !here {
-						return elsewhere(st)
 					}
 					to := slices.IndexFunc(tr.all, func(s *agentsession.Session) bool { return s.ID() == st.Session })
 					if st.Err != nil || to < 0 {
@@ -176,7 +187,7 @@ func (tr *trails) follow(t *testing.T) (came, broken []string) {
 				if e, ok := from.Entry(st.Entry); ok {
 					kind = e.EntryType()
 					if it, ok := e.(*agentsession.ItemEntry); ok {
-						kind = kindOf(it.Item)
+						kind = kindOf(from.Path(it.ID), it.Item)
 					}
 				}
 			}
@@ -233,10 +244,6 @@ func heldAt(t *testing.T, model *roles, role string, ready func(outs []string) b
 	return s, o, free
 }
 
-// untraced marks every case as one whose trail breaks: dax writes no link and
-// names no point yet.
-const untraced = true
-
 func always([]string) bool { return true }
 
 // TestEveryWordIsTracedToItsWriter runs a session with each way another model's
@@ -257,7 +264,7 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 		// run makes the session, and returns it at rest and the store.
 		run func(t *testing.T) (*agent.Session, agentsession.Store)
 		// came is what must have come in, so that the case shows something:
-		// "answer" is an output, late or not.
+		// "answer" is an output of agent_send, late or not.
 		came []string
 		// broken is what is known not to be traced yet.
 		broken []string
@@ -271,7 +278,7 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				rest(t, s)
 				return s, o.Store
 			},
-			came: []string{"scout: message: ASK-1", "main: late output: WORD-S1"},
+			came: []string{"scout: message: ASK-1", "main: late output of agent_send: WORD-S1"},
 		},
 		{
 			name: "an event with a message",
@@ -284,7 +291,7 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				rest(t, s)
 				return s, o.Store
 			},
-			came: []string{"scout: message: ASK-1", "main: event: WORD-aside", "main: late output: WORD-S1"},
+			came: []string{"scout: message: ASK-1", "main: event: WORD-aside", "main: late output of agent_send: WORD-S1"},
 		},
 		{
 			name: "an event with an artifact",
@@ -299,7 +306,7 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				rest(t, s)
 				return s, o.Store
 			},
-			came: []string{"scout: message: ASK-1", "main: event: WORD-S1", "main: late output: WORD-end"},
+			came: []string{"scout: message: ASK-1", "main: event: WORD-S1", "main: late output of agent_send: WORD-end"},
 		},
 		{
 			name: "agent_read of a task",
@@ -309,7 +316,7 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				answered(t, s, agent.Rules{})
 				return s, o.Store
 			},
-			came: []string{"scout: message: ASK-1", "main: output: WORD-S1", "main: answer: WORD-S1"},
+			came: []string{"scout: message: ASK-1", "main: output of agent_read: WORD-S1", "main: answer: WORD-S1"},
 		},
 		{
 			name: "agent_cancel",
@@ -326,6 +333,19 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				return s, o.Store
 			},
 			came: []string{"scout: message: ASK-1", "main: event: WORD-aside"},
+		},
+		{
+			name: "a call of an agent's that the person allows",
+			run: func(t *testing.T) (*agent.Session, agentsession.Store) {
+				m := speaking(map[string][][2]string{"main": {makesWith("scout", "S", "bash"), sendAgent("scout", "ASK-1")}, "S": {{"bash", `{"command":"touch made"}`}}})
+				s, o, _ := rolesSession(t, m)
+				answered(t, s, accepting(t))
+				if !ran(t, o, "made") {
+					t.Error("the call did not run")
+				}
+				return s, o.Store
+			},
+			came: []string{"scout: message: ASK-1", "main: answer: WORD-S1"},
 		},
 		{
 			name: "an agent's agent",
@@ -377,7 +397,7 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				rest(t, s)
 				return s, o.Store
 			},
-			came: []string{"scout: message: ASK-1", "scout: message: ASK-2", "main: late output: WORD-S2"},
+			came: []string{"scout: message: ASK-1", "scout: message: ASK-2", "main: late output of agent_send: WORD-S2"},
 		},
 		{
 			name: "an agent used again after a restart",
@@ -399,7 +419,7 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				run(t, s, agent.Rules{})
 				return s, a.store
 			},
-			came: []string{"main: output: WORD-painter"},
+			came: []string{"main: output of agent_send: WORD-painter"},
 		},
 		{
 			name: "an agent elsewhere, while it works and late",
@@ -416,7 +436,7 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				rest(t, s)
 				return s, a.store
 			},
-			came: []string{"main: event: WORD-half", "main: late output: WORD-whole"},
+			came: []string{"main: event: WORD-half", "main: late output of agent_send: WORD-whole"},
 		},
 		{
 			name: "agent_read of an agent elsewhere",
@@ -425,7 +445,10 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				run(t, s, agent.Rules{})
 				return s, a.store
 			},
-			came: []string{"main: output: WORD-painter"},
+			came: []string{"main: output of agent_send: WORD-painter", "main: output of agent_read: WORD-painter"},
+			// a2a-mcp puts a record beside a read's words only when the agent
+			// gave their origin, so nothing says whose they are.
+			broken: []string{"main: output of agent_read: WORD-painter: nothing names where it was written"},
 		},
 		{
 			name: "an agent elsewhere whose task is found again after a restart",
@@ -449,7 +472,7 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				rest(t, again)
 				return again, a.store
 			},
-			came: []string{"main: late output: WORD-whole"},
+			came: []string{"main: late output of agent_send: WORD-whole"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -459,17 +482,10 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 			came, broken := tr.follow(t)
 			for _, want := range tc.came {
 				if !slices.ContainsFunc(came, func(c string) bool {
-					return c == want || strings.Replace(strings.Replace(c, ": late output: ", ": answer: ", 1), ": output: ", ": answer: ", 1) == want
+					return c == want || strings.Replace(strings.Replace(c, ": late output of agent_send: ", ": answer: ", 1), ": output of agent_send: ", ": answer: ", 1) == want
 				}) {
 					t.Errorf("%q did not come in; what did: %q", want, came)
 				}
-			}
-			if untraced {
-				if len(broken) == 0 {
-					t.Error("every trail holds: take the mark away")
-				}
-				t.Logf("the trail breaks at %q", broken)
-				broken = nil
 			}
 			for _, b := range broken {
 				if !slices.Contains(tc.broken, b) {

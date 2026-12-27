@@ -210,7 +210,11 @@ func (l *agentLink) join(e *entry) error {
 	if l.joined[e.name] == e {
 		return nil
 	}
-	if err := l.set.Add(e.name, e.client, e.card); err != nil {
+	var opts []a2amcp.AgentOption
+	if e.mine != nil {
+		opts = append(opts, a2amcp.WithMessageMetadata(e.mine.origin))
+	}
+	if err := l.set.Add(e.name, e.client, e.card, opts...); err != nil {
 		return err
 	}
 	l.joined[e.name] = e
@@ -488,6 +492,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	if err != nil {
 		return agenttool.Result{}, err
 	}
+	defer e.sending(w.context, call.ID)()
 	going := c.atAgent(w.agent, w.task)
 	if going == nil {
 		if err := c.room(); err != nil {
@@ -750,7 +755,7 @@ func (l *agentLink) hear(c *peerSet) (heard bool) {
 			p.Cursor, more = res.Cursor, res.HasMore
 			heard = heard || len(res.Events) > 0
 			for _, ev := range res.Events {
-				u := unheard{ev: agenttool.EventOccurrence{ID: ev.EventID, Name: ev.Name, Time: ev.Timestamp, Data: ev.Data}, until: time.Now().Add(callWait)}
+				u := unheard{ev: agenttool.EventOccurrence{ID: ev.EventID, Name: ev.Name, Time: ev.Timestamp, Data: ev.Data, Record: ev.Record()}, until: time.Now().Add(callWait)}
 				if json.Unmarshal(ev.Data, &u.d) == nil {
 					l.unheard = append(l.unheard, u)
 				}
