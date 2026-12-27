@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.113 - 2026-12-27
 
 - Changed: every agent is reached by the same four tools: `agents`, `agent_send`, `agent_read` and `agent_cancel`, for the agents your config names in `peers` and for those dax makes. They take the place of `peer_send` and `peers`.
 - Changed: dax calls an agent it makes an agent, no longer a peer. `peer_create` is `agent_create`, whose argument `peers` is `agents`, and `peer_close` is `agent_close`. Your config stays as it is: the key is still `peers`, and `peer(<name>)`, `peer_files(<name>:<path>)` and `peer_model(<model>)` rules hold.
