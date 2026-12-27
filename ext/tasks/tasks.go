@@ -83,7 +83,7 @@ const (
 // endedNote is what task_output says of a task that has ended, in place of
 // output: what a task prints is read while it runs and let go at its end,
 // and its end, however it came, is the call's late result.
-const endedNote = "[this task has ended; its output is no longer read here: its result is the call's late result, which comes by itself if you do not have it yet]"
+const endedNote = "[this task has ended; its output is no longer read here: its result is the call's late result, delivered once, by itself]"
 
 // endedOtherNote is endedNote of another agent's task, whose late result
 // the reader does not get.
@@ -503,7 +503,8 @@ func (r *registry) cancelTool(ctx context.Context, in cancelArgs) (string, error
 // list is what runs, the longest waited for first; the latest of those that ended
 // with nobody to tell the reader, other agents' and its own that the session no
 // longer follows (detachedNote); and how many more of its own ended, whose results
-// come to it by themselves.
+// come by themselves, once each: to the conversation as it is then, which the person
+// may since have continued from an earlier entry, or to another of a made agent's.
 func (r *registry) list(ctx context.Context) string {
 	all := r.view(ctx)
 	if len(all) == 0 {
@@ -557,7 +558,7 @@ func (r *registry) list(ctx context.Context) string {
 		}
 	}
 	if mine > 0 {
-		lines = append(lines, fmt.Sprintf("%d of yours ended. A result you do not have yet comes by itself. %s says how one of the latest ended, given the id of the call that started it.", mine, taskguide.OutputTool))
+		lines = append(lines, fmt.Sprintf("%d of yours ended. The result of each is delivered once, by itself; one you lack may have gone to another branch or conversation of yours. %s says how one of the latest ended, given the id of the call that started it, if you still have it.", mine, taskguide.OutputTool))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -575,7 +576,9 @@ func (r *registry) output(ctx context.Context, e *entry) string {
 	st, err := e.task.State(ctx)
 	head := e.line(r.ids(ctx), st, err)
 	if n, ok := e.task.(extension.NamedTask); ok {
-		head += "  (" + n.Names() + ")"
+		if names := n.Names(); names != "" {
+			head += "  (" + names + ")"
+		}
 	}
 	switch {
 	case err != nil:

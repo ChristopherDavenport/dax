@@ -24,7 +24,7 @@ func TestTheTaskListIsDrawn(t *testing.T) {
 			`  83de1f02    1m  mcp__ci__deploy "{\"env\":\"prod\"}"  (started by the agent bee)` + "\n" +
 			"ended or out of reach, with no result coming to you, the latest first\n" +
 			`  "a b\nc"  "make lint"  failed  "it panicked"` + "\n" +
-			"45 of yours ended. A result you do not have yet comes by itself.",
+			"45 of yours ended. The result of each is delivered once, by itself.",
 			head: "3 running",
 			body: []string{
 				"dax-worker: A small view · 1h05m · it waits for an approval · 4WZNP0AD",
@@ -32,7 +32,7 @@ func TestTheTaskListIsDrawn(t *testing.T) {
 				`mcp__ci__deploy {"env":"prod"} · 1m · (started by the agent bee) · 83de1f02`,
 				"ended or out of reach, with no result coming to you, the latest first",
 				"make lint · failed  it panicked · a b c",
-				"45 of yours ended. A result you do not have yet comes by itself.",
+				"45 of yours ended. The result of each is delivered once, by itself.",
 			}},
 		{name: "an older one", out: "[abc] background (call c1) working for 3s", declined: true},
 	} {

@@ -23,6 +23,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -647,14 +648,20 @@ type heardTask struct {
 	context string
 }
 
-// Names implements extension.NamedTask.
+// Names implements extension.NamedTask. An id that is not of a2a-mcp's form
+// names no task: an empty one given to agent_send would begin other work.
 func (t *heardTask) Names() string {
-	_, task, _ := a2amcp.SplitTaskID(t.ID())
-	names := "for " + AgentSendTool + ", " + AgentReadTool + " and " + AgentCancelTool + ": task " + strconv.Quote(task)
-	if t.context != "" {
-		names += ", context " + strconv.Quote(t.context)
+	var ids []string
+	if _, task, ok := a2amcp.SplitTaskID(t.ID()); ok {
+		ids = append(ids, "task "+strconv.Quote(task))
 	}
-	return names
+	if t.context != "" {
+		ids = append(ids, "context "+strconv.Quote(t.context))
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return "for " + AgentSendTool + ", " + AgentReadTool + " and " + AgentCancelTool + ": " + strings.Join(ids, ", ")
 }
 
 // About implements agenttool.TaskAbout, which a wrapped task's does not show by

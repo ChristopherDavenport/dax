@@ -204,7 +204,7 @@ func TestTaskOutputReadsARunningCommandsOutput(t *testing.T) {
 			if !strings.HasSuffix(m.second, "\ntwo") || strings.HasSuffix(m.second, "one\ntwo") {
 				t.Errorf("the next read is not only what is new: %s", said)
 			}
-			if !strings.HasSuffix(m.after, "which comes by itself if you do not have it yet]") || !strings.Contains(m.after, "this task has ended") {
+			if !strings.HasSuffix(m.after, "delivered once, by itself]") || !strings.Contains(m.after, "this task has ended") {
 				t.Errorf("a read once ended: %s", said)
 			}
 			if late := lateOutput(s); !strings.Contains(late, "exited 0") || !strings.HasSuffix(late, "\none\ntwo") {

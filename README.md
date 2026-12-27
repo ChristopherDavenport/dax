@@ -394,7 +394,7 @@ not read back once it has ended.
 which `task_output` and `task_cancel` take, how long it has run, what it is about
 (the command, or the agent and what it was sent), and where it is: its last line
 of output, the last thing the agent said, that it waits for an approval. Its own
-tasks that ended are a number, their results coming by themselves. The last five
+tasks that ended are a number, each result being delivered once, by itself. The last five
 whose result does not come to it are listed: other agents', and one of its own
 whose connection was lost. `task_output` also gives the ids by
 which `agent_send`, `agent_read` and `agent_cancel` know an agent's task.

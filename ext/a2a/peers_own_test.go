@@ -92,3 +92,28 @@ func TestACreatedPeerHasItsOwnTaskTools(t *testing.T) {
 		})
 	}
 }
+
+// Two conversations of one agent count each other's ended work as the agent's own
+// (madeTools), and the list says that a result may have gone to the other.
+func TestAnAgentsOtherConversationCountsItsEndedWork(t *testing.T) {
+	t.Parallel()
+	model := script(map[string][][2]string{
+		"main": {makesWith("builder", "A", "background"), sendAgent("builder", "go")},
+		"A":    {startIn("sleep 2; echo THE-RESULT")},
+	})
+	s, _, _ := rolesSession(t, model, func(o *agent.Options) { o.Policy.User.Allow = append(o.Policy.User.Allow, "bash") })
+	begun(t, s)
+	waitUntil(t, "the result in the first conversation", func() bool { return model.told("A", "[The late result", "THE-RESULT") })
+	rest(t, s)
+
+	model.then(map[string][][2]string{"main": {sendAgent("builder", "and now")}, "A": {{"tasks", `{}`}}})
+	begun(t, s)
+	rest(t, s)
+	got := model.of("A")
+	if want := "nothing is running\n1 of yours ended. The result of each is delivered once, by itself; one you lack may have gone to another branch or conversation of yours."; !strings.HasPrefix(got.read, want) {
+		t.Errorf("the other conversation's tasks = %q, want %q", got.read, want)
+	}
+	if slices.ContainsFunc(got.users, func(u string) bool { return strings.Contains(u, "THE-RESULT") }) {
+		t.Errorf("the other conversation was sent the result: %q", got.users)
+	}
+}

@@ -87,3 +87,19 @@ func TestTheIDsOfATaskAreQuoted(t *testing.T) {
 		t.Errorf("the task's id is not whole in %q", got)
 	}
 }
+
+// An id that names no A2A task is not given as an empty one, which agent_send
+// would take for no task and begin other work.
+func TestAnIDThatNamesNoTaskIsNotGiven(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ id, context, want string }{
+		{"0a1b2c3d", "", ""},
+		{"scout//OWN", "", ""},
+		{"scout/" + strings.Repeat("a", 257) + "/OWN", "c-1", `for agent_send, agent_read and agent_cancel: context "c-1"`},
+		{"scout/t-1/OWN", "", `for agent_send, agent_read and agent_cancel: task "t-1"`},
+	} {
+		if got := (&heardTask{Task: namedTask{id: c.id}, context: c.context}).Names(); got != c.want {
+			t.Errorf("Names of %.20q in %q is %q, want %q", c.id, c.context, got, c.want)
+		}
+	}
+}

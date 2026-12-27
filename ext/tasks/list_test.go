@@ -67,9 +67,9 @@ func TestTheList(t *testing.T) {
 			`  4WZNP0AD  1h05m  "dax-worker: A small view of what runs"  "it waits for an approval"` + "\n" +
 			`  9QK2M7TX   22m  "links-worker: First land b839717 as you planned and move the rest"  "said 40s ago: \"make check is green\""` + "\n" +
 			`  83de1f02    1m  "make check"` + "\n" +
-			"45 of yours ended. A result you do not have yet comes by itself. task_output says how one of the latest ended, given the id of the call that started it."},
+			"45 of yours ended. The result of each is delivered once, by itself; one you lack may have gone to another branch or conversation of yours. task_output says how one of the latest ended, given the id of the call that started it, if you still have it."},
 		{"only ended ones", []task{{work: over("aaaaaaaa1", "make check", agenttool.TaskFailed, "it panicked")}}, nil, "nothing is running\n" +
-			"1 of yours ended. A result you do not have yet comes by itself. task_output says how one of the latest ended, given the id of the call that started it."},
+			"1 of yours ended. The result of each is delivered once, by itself; one you lack may have gone to another branch or conversation of yours. task_output says how one of the latest ended, given the id of the call that started it, if you still have it."},
 		{"ends that clash", []task{
 			{work: working("one-12345678", "a", ""), ago: 2 * time.Second},
 			{work: working("two-12345678", "b", "")},
@@ -93,7 +93,7 @@ func TestTheList(t *testing.T) {
 		}, nil, "nothing is running\n" +
 			"ended or out of reach, with no result coming to you, the latest first\n" +
 			`  away-001    1m  "deploy"  "no longer watched"` + "\n" +
-			"1 of yours ended. A result you do not have yet comes by itself. task_output says how one of the latest ended, given the id of the call that started it."},
+			"1 of yours ended. The result of each is delivered once, by itself; one you lack may have gone to another branch or conversation of yours. task_output says how one of the latest ended, given the id of the call that started it, if you still have it."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := &registry{env: &sharedEnv{shared: c.other}}
