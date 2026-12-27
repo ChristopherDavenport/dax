@@ -18,6 +18,7 @@ import (
 // Two create and send pairs of one response run alongside each other: the
 // agents answer only when both have a request in.
 func TestTwoCreateAndSendPairsRunAtOnce(t *testing.T) {
+	t.Parallel()
 	var both sync.WaitGroup
 	both.Add(2)
 	model := &roles{hook: func(ctx context.Context, _, _ string, _ []string) error {
@@ -50,6 +51,7 @@ func TestTwoCreateAndSendPairsRunAtOnce(t *testing.T) {
 // A send written before its create is not helped: the agent does not exist when
 // it runs.
 func TestASendBeforeItsCreateFails(t *testing.T) {
+	t.Parallel()
 	sess, _, _ := rolesSession(t, inOneResponse(&roles{}, sendAgent("scout", "look"), made("scout", "S", "")))
 	if out := answered(t, sess, agent.Rules{}); len(out) != 2 || !strings.Contains(out[0], `there is no agent "scout"`) || !strings.Contains(out[1], "Created the peer scout") {
 		t.Errorf("outputs %q, want the send refused and the creation done", out)
@@ -59,6 +61,7 @@ func TestASendBeforeItsCreateFails(t *testing.T) {
 // A create the policy asks about (a model no entry names), followed by its send:
 // approved, the send finds the agent; refused, it says there is no such agent.
 func TestACreateTheUserIsAskedAboutAndItsSend(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		allow bool
@@ -68,6 +71,7 @@ func TestACreateTheUserIsAskedAboutAndItsSend(t *testing.T) {
 		{"refused", false, [2]string{"the user denied this call", `there is no agent "scout"`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			sess, _, _ := rolesSession(t, inOneResponse(&roles{}, made("scout", "S", `,"model":"some-other-model"`), sendAgent("scout", "look")))
 			var mu sync.Mutex
 			var asked []string
@@ -97,6 +101,7 @@ func TestACreateTheUserIsAskedAboutAndItsSend(t *testing.T) {
 
 // A session may create 256 peers, and the 257th is refused, naming the limit.
 func TestASessionMayCreate256Peers(t *testing.T) {
+	t.Parallel()
 	var calls [][2]string
 	for i := range 257 {
 		calls = append(calls, made(fmt.Sprintf("p%d", i), "P", ""))

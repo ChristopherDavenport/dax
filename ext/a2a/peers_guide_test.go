@@ -18,6 +18,7 @@ import (
 // NoCreate, dax's agents setting off, leaves peer_create out, whatever
 // the sub-agent default, and keeps the tools that reach an agent.
 func TestNoCreateLeavesPeerCreateOut(t *testing.T) {
+	t.Parallel()
 	model := &toolsSeen{}
 	sess, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(),
@@ -48,6 +49,7 @@ func TestNoCreateLeavesPeerCreateOut(t *testing.T) {
 // when a peer can be created, the guide to the configured agents when there
 // are any, and nothing with neither.
 func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
+	t.Parallel()
 	const (
 		create     = "let peers do the reading"
 		create2    = "peer_create, then agent_send."
@@ -93,6 +95,7 @@ func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
 // the extension was made with. A sub-agent model the session alone
 // names, as a front's /new after a resume leaves it, offers neither.
 func TestPeerCreateAndItsGuideAreOfferedTogether(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		sub    agents.Options
@@ -104,6 +107,7 @@ func TestPeerCreateAndItsGuideAreOfferedTogether(t *testing.T) {
 		{name: "both", sub: scriptedSub, live: "other", create: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			model := &toolsSeen{}
 			sess, err := agent.New(t.Context(), agent.Options{
 				Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(),

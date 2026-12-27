@@ -78,6 +78,7 @@ func again() map[string][][2]string {
 }
 
 func TestANestedPeerBuiltAgainAfterAResumeIsGivenWhatItsCreatorHolds(t *testing.T) {
+	t.Parallel()
 	model := readers()
 	s, o, _ := rolesSession(t, model)
 	answered(t, s, agent.Rules{})
@@ -88,6 +89,7 @@ func TestANestedPeerBuiltAgainAfterAResumeIsGivenWhatItsCreatorHolds(t *testing.
 }
 
 func TestANestedPeerBuiltAgainAfterACancelIsGivenWhatItsCreatorHolds(t *testing.T) {
+	t.Parallel()
 	model := readers()
 	s, _, w := rolesSession(t, model)
 	out := answered(t, s, agent.Rules{})
@@ -113,6 +115,7 @@ func TestANestedPeerBuiltAgainAfterACancelIsGivenWhatItsCreatorHolds(t *testing.
 // A definition on the record that names a tool its creator does not hold is
 // refused when the agent is built, and its conversations are kept.
 func TestANestedPeersDefinitionNamingWhatItsCreatorDoesNotHoldIsRefused(t *testing.T) {
+	t.Parallel()
 	model := readers()
 	s, o, _ := rolesSession(t, model)
 	out := answered(t, s, agent.Rules{})
@@ -145,6 +148,7 @@ func TestANestedPeersDefinitionNamingWhatItsCreatorDoesNotHoldIsRefused(t *testi
 
 // A level past max_subagent_depth is refused after a resume as before it.
 func TestANestedPeerBuiltAgainIsAtTheLevelItWas(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {makesWith("ay", "A", reachTools...), sendAgent("ay", "go")},
 		"A":    {makesWith("dee", "D", reachTools...), sendAgent("dee", "go")},
@@ -171,6 +175,7 @@ func TestANestedPeerBuiltAgainIsAtTheLevelItWas(t *testing.T) {
 // The context of the call that sent to a conversation is kept while the
 // conversation can still run, and no longer.
 func TestACallsContextIsKeptOnlyWhileItsConversationMayRun(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {makesWith("ay", "A", append(reachTools, "read")...), sendAgent("ay", "go")},
 		"A":    {makesWith("bee", "B", "read"), sendAgent("bee", "go")},

@@ -22,6 +22,7 @@ import (
 // the agent's task_cancel of its own task ends the held task of the message, whose
 // answer reaches the main agent. No call is asked about.
 func TestACreatedPeerHasItsOwnTaskTools(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		grant []string // nil for the default tools
@@ -31,6 +32,7 @@ func TestACreatedPeerHasItsOwnTaskTools(t *testing.T) {
 		{"bash and background", []string{"bash", "background"}, []string{"bash", "background"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			create := made("builder", "A", "")
 			if tc.grant != nil {
 				create = makesWith("builder", "A", tc.grant...)

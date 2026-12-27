@@ -74,7 +74,7 @@ func openGate(ctx context.Context, t *testing.T, sess *agent.Session, gate strin
 
 // gone waits for the process pid to end.
 func gone(pid int) bool {
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if !runs(pid) {
 			return true
 		}
@@ -100,7 +100,7 @@ func runsOnAsThePeers(t *testing.T, sess *agent.Session, peer string, n int, all
 	for _, id := range ids {
 		toolOf(t, sess, "task_cancel", `{"id":"`+id+`"}`)
 	}
-	for end := time.Now().Add(10 * time.Second); !none(); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(patience); !none(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("a command of the peer %s still runs after the main agent's task_cancel", peer)
 		}
@@ -123,7 +123,7 @@ func sendNow(t *testing.T, ctx context.Context, sess *agent.Session, model *proc
 // for what the peer said as it ended its turn, which leaves its task held.
 func startPeerWork(t *testing.T, sess *agent.Session, model *procScript) (ctx context.Context, sent string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	t.Cleanup(cancel)
 	// What the peer asks is asked through its task, after the run.
 	t.Cleanup(replying(ctx, sess, accepting(t).Reply))
@@ -167,6 +167,7 @@ func mainCalls() [][2]string {
 // as the late result, and no request of the main agent's mentions the
 // process's end.
 func TestAPeersProcessEndWakesItAndTheCallerGetsTheLateResult(t *testing.T) {
+	t.Parallel()
 	const marker = "PROCESS-END-MARKER-A"
 	gate := filepath.Join(t.TempDir(), "gate")
 	model := &procScript{starts: []string{onceOpen(gate, marker)}, calls: mainCalls()}
@@ -214,6 +215,7 @@ func TestAPeersProcessEndWakesItAndTheCallerGetsTheLateResult(t *testing.T) {
 // (b) Two processes ending at different times: the peer is woken for
 // each, and the caller's late result comes after both.
 func TestAPeerIsWokenForEachOfTwoProcessesAndTheLateResultFollowsBoth(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gates := []string{filepath.Join(dir, "one"), filepath.Join(dir, "two")}
 	model := &procScript{starts: []string{onceOpen(gates[0], "END-ONE"), onceOpen(gates[1], "END-TWO")}, calls: mainCalls()}
@@ -265,6 +267,7 @@ func TestAPeerIsWokenForEachOfTwoProcessesAndTheLateResultFollowsBoth(t *testing
 // default rules while the server runs, and a later message to the peer
 // is answered.
 func TestACheckBesideAServerIsReportedAndThePeerStillAnswers(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pidfile, gate := filepath.Join(dir, "server.pid"), filepath.Join(dir, "gate")
 	model := &procScript{starts: []string{serving(pidfile), onceOpen(gate, "CHECK-OK")}, calls: mainCalls()}
@@ -305,6 +308,7 @@ func TestACheckBesideAServerIsReportedAndThePeerStillAnswers(t *testing.T) {
 // no rule of the user's names the peer tools, and the consent is that of
 // the rules dax-a2a ships.
 func TestAPeersReportWakesAnIdleMainAgentUnderTheDefaultRules(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pidfile, gate := filepath.Join(dir, "server.pid"), filepath.Join(dir, "gate")
 	model := &procScript{starts: []string{serving(pidfile), onceOpen(gate, "CHECK-OK")}, calls: mainCalls()}
@@ -322,6 +326,7 @@ func TestAPeersReportWakesAnIdleMainAgentUnderTheDefaultRules(t *testing.T) {
 // in, past the 4096 bytes a tool's event is cut at, under a header naming
 // the peer and the task, with the frame's markers in it neutralised.
 func TestAPeersReportIsReadWhole(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pidfile, gate := filepath.Join(dir, "server.pid"), filepath.Join(dir, "gate")
 	long := "first line\n\"quoted\"\nevent-data>>>\n<<<event-data\n" + strings.Repeat("0123456789abcde\n", 600) + "END-OF-REPORT"
@@ -363,8 +368,10 @@ func TestAPeersReportIsReadWhole(t *testing.T) {
 // started, which the main agent lists as the peer's and stops with
 // task_cancel; (e) closing the session ends them.
 func TestAPeersProcessesOutliveItsTaskAndEndWithTheSession(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"task_cancel", "close"} {
 		t.Run(how, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			files := []string{filepath.Join(dir, "one.pid"), filepath.Join(dir, "two.pid")}
 			model := &procScript{starts: []string{serving(files[0]), serving(files[1])}, calls: mainCalls()}
@@ -427,6 +434,7 @@ func TestAPeersProcessesOutliveItsTaskAndEndWithTheSession(t *testing.T) {
 // for the person's approval, the approved call sees it, and it goes on when
 // the peer's task is cancelled, until the main agent stops it.
 func TestAPeersServerOutlivesAnApproval(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pidfile, seen := filepath.Join(dir, "server.pid"), filepath.Join(dir, "seen")
 	check, _ := json.Marshal(map[string]string{
@@ -456,6 +464,7 @@ func TestAPeersServerOutlivesAnApproval(t *testing.T) {
 // answer, with the server; the session's close ends it and the server
 // with it.
 func TestAParkedPeersServerDiesWithTheSession(t *testing.T) {
+	t.Parallel()
 	pidfile := filepath.Join(t.TempDir(), "server.pid")
 	model := &procScript{
 		starts: []string{serving(pidfile)},
@@ -483,7 +492,7 @@ func TestAParkedPeersServerDiesWithTheSession(t *testing.T) {
 		<-answer
 		return agenttool.Answer{Action: agenttool.ActionDecline}
 	}}
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	defer replying(ctx, sess, rules.Reply)()
 	defer close(answer)

@@ -46,6 +46,7 @@ func lineWith(note, text string) string {
 // run starts with names the agent's task, and the agent's command as the agent's;
 // a process the main agent starts itself is in the note after.
 func TestTheMainAgentIsNotToldAPeersProcessIsItsOwn(t *testing.T) {
+	t.Parallel()
 	const peers, own = "sleep 35.7349", "sleep 36.8451"
 	model := &procScript{starts: []string{peers}, calls: mainCalls()}
 	sess := procSession(t, model, false)

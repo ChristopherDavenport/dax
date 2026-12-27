@@ -15,6 +15,7 @@ import (
 // A created peer's working directory is in its definition on the record, and a
 // session resumed from the record builds the peer again working from it.
 func TestAPeersWorkdirIsFoundAgainOnAResume(t *testing.T) {
+	t.Parallel()
 	store := agentsession.NewMemoryStore()
 	dir, userDir := t.TempDir(), t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "sub", "deep"), 0o755); err != nil {

@@ -3,7 +3,6 @@ package a2a_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/openresponses"
@@ -22,6 +21,7 @@ import (
 // peer acts under this session's policy. An agent's name is no created
 // peer's.
 func TestAMessageToAnAgentAsks(t *testing.T) {
+	t.Parallel()
 	up := serve(t, echoing{})
 	remotes := []daxa2a.Remote{{Name: "painter", URL: up.URL}, {Name: "staging", URL: up.URL}}
 	send := func(agent string) [2]string {
@@ -54,7 +54,7 @@ func TestAMessageToAnAgentAsks(t *testing.T) {
 			s, err := agent.New(t.Context(), agent.Options{
 				Model: "scripted", Streamer: turnEnding{Streamer: &peerScript{calls: tc.calls}}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
 				Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: tc.user}, Project: policy.Rules{Allow: tc.project}},
-				Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: remotes, CardTimeout: 2 * time.Second})},
+				Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: remotes, CardTimeout: patience})},
 			})
 			if err != nil {
 				t.Fatal(err)

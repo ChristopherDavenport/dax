@@ -38,6 +38,7 @@ func closeSet(t *testing.T) (*peerSet, *peer) {
 // A send that counts itself under the peer and a close that finds it idle are never both
 // satisfied: whichever comes second is refused.
 func TestASendAndACloseNeverBothSucceed(t *testing.T) {
+	t.Parallel()
 	_, p0 := closeSet(t)
 	for i := range 500 {
 		p := barePeer(p0.c, "w")
@@ -67,6 +68,8 @@ func TestASendAndACloseNeverBothSucceed(t *testing.T) {
 
 // A peer whose runs do not end in the bound is not closed: cancelWork says so and the
 // peer goes back to the set able to run again; one whose run ends is waited for.
+//
+// Serial: it sets closeStopWait.
 func TestCloseWaitsForARunToEndAndPutsAPeerBack(t *testing.T) {
 	c, p := closeSet(t)
 	p.live.Add(1)

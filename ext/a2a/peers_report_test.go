@@ -14,6 +14,7 @@ import (
 // What a report says of itself in the header is bounded, and on one line,
 // whatever its task and name are.
 func TestAReportsHeaderWordsAreBounded(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("\x1b\n", 200)
 	data, err := json.Marshal(map[string]any{"agent": long, "task": "TASK" + long, "text": "x"})
 	if err != nil {
@@ -29,6 +30,7 @@ func TestAReportsHeaderWordsAreBounded(t *testing.T) {
 // dax-a2a; any other, an older dax's report of peer_send too, is left to the
 // session's own frame.
 func TestOnlyTheEventsOfASendAreWorded(t *testing.T) {
+	t.Parallel()
 	ext := daxa2a.New(daxa2a.Options{})
 	if !ext.EventConsent {
 		t.Error("dax-a2a's rules do not consent to its agents' events")

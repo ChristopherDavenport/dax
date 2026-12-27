@@ -36,6 +36,7 @@ func (loopEnv) Caller(ctx context.Context) (string, bool) {
 // A created peer's conversation the hub has no note of is refused by the
 // tools: it is never taken for the main conversation.
 func TestAPeersConversationWithNoNoteIsRefused(t *testing.T) {
+	t.Parallel()
 	h := newHub(loopEnv{}, agents.Options{})
 	h.main()
 	ctx := extension.WithOwner(t.Context(), "peer_nobody_main")
@@ -85,6 +86,7 @@ func (e mostEnv) MaxSubagents() int { return e.most }
 // person's or the A2A callers', four times that: neither class uses up the
 // other's.
 func TestACallersMessagesAreNotThePersons(t *testing.T) {
+	t.Parallel()
 	const full = " messages to peers are being worked on, the most there may be (max_subagents)"
 	people := []string{"", "peer_a_main", "peer_b_main", "peer_c_main"}
 	callers := []string{"caller:a", "caller:b", "caller:c", "caller:d"}
@@ -126,6 +128,7 @@ func TestACallersMessagesAreNotThePersons(t *testing.T) {
 // A message counts from before it is sent, until it comes to no task or its
 // task takes over its place.
 func TestAMessageBeingSentHasItsPlace(t *testing.T) {
+	t.Parallel()
 	h := newHub(mostEnv{most: 2}, agents.Options{})
 	c := h.main()
 	take := func() error { return c.room() }
@@ -154,6 +157,7 @@ func TestAMessageBeingSentHasItsPlace(t *testing.T) {
 // drops the one used least recently with nothing in motion, and with all
 // of them in motion it is refused.
 func TestCallersLoopsAreBounded(t *testing.T) {
+	t.Parallel()
 	const most = 64
 	name := func(i int) string { return fmt.Sprintf("c%d", i) }
 	full := func(t *testing.T) *hub {
@@ -236,6 +240,7 @@ func TestCallersLoopsAreBounded(t *testing.T) {
 // A caller's peer with no call to carry the caller from does not run: it
 // would run as the person's.
 func TestACallersPeerWithNoOriginDoesNotRun(t *testing.T) {
+	t.Parallel()
 	h := newHub(loopEnv{}, agents.Options{})
 	h.main()
 	c := inLoop(t, h, callerCtx(t, "alice"))
@@ -253,6 +258,7 @@ func TestACallersPeerWithNoOriginDoesNotRun(t *testing.T) {
 // A nested peer of the main conversation's tree with no call that sent
 // its message does not run either.
 func TestANestedPeerWithNoOriginDoesNotRun(t *testing.T) {
+	t.Parallel()
 	h := newHub(loopEnv{}, agents.Options{})
 	h.main()
 	h.setsMu.Lock()

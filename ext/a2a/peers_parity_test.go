@@ -53,6 +53,7 @@ func (m spending) CreateStream(ctx context.Context, req openresponses.Request, s
 // stopped by the token limit and by the cost limit, as a sub-agent is (agent's
 // TestASubagentsCallsCountTowardTheLimit).
 func TestACreatedPeersCallsCountTowardTheSessionsLimit(t *testing.T) {
+	t.Parallel()
 	for name, set := range map[string]func(*agent.Options){
 		"tokens": func(o *agent.Options) { o.MaxTokens = 4500 },
 		"cost": func(o *agent.Options) {
@@ -61,6 +62,7 @@ func TestACreatedPeersCallsCountTowardTheSessionsLimit(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			model := spending{script(map[string][][2]string{"main": {made("builder", "B", ""), sendAgent("builder", "work")}}), new(atomic.Int32)}
 			sess, _, _ := rolesSession(t, model, set)
 			begun(t, sess)
@@ -79,6 +81,7 @@ func TestACreatedPeersCallsCountTowardTheSessionsLimit(t *testing.T) {
 // tried again, and the call returns the answer; one that is final is not tried
 // again, and the call reports it.
 func TestACreatedPeersFailedModelRequestIsRetried(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		err      error
@@ -89,6 +92,7 @@ func TestACreatedPeersFailedModelRequestIsRetried(t *testing.T) {
 		{"final", &openresponses.Error{StatusCode: 400, Message: "bad request"}, "bad request", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			model := &roles{calls: map[string][][2]string{"main": {made("builder", "B", ""), sendAgent("builder", "work")}}}
 			failed := false
 			model.hook = func(_ context.Context, role, _ string, _ []string) error {

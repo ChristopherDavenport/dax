@@ -11,6 +11,7 @@ import (
 // the default tools, the looking tools for an investigation, what a peer sees,
 // working at once, and reviewing a report.
 func TestPeerToolsSayWhatSideWorkNeeds(t *testing.T) {
+	t.Parallel()
 	model := &toolsSeen{}
 	catalogueRun(t, model, scriptedSub)
 	model.mu.Lock()

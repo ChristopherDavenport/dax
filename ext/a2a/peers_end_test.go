@@ -15,6 +15,8 @@ import (
 // returns in seconds, the command is stopped, the agent's model gets no request after
 // the close, the message's task is ended on the record, which verifies, and the
 // resumed session is told so.
+//
+// Serial: the close and the resume have five seconds, which load could use up.
 func TestACreatedPeerEndsWithItsSession(t *testing.T) {
 	pidfile := filepath.Join(t.TempDir(), "pid")
 	model := script(map[string][][2]string{

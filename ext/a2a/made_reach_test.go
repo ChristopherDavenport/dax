@@ -5,7 +5,6 @@ package a2a_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 
@@ -20,7 +19,7 @@ import (
 func reaching(url string, store agentsession.Store, dir, userDir string) agent.Options {
 	o := peerOptions(&told{}, store, dir, userDir)
 	o.Policy.User.Allow = append(o.Policy.User.Allow, "peer(painter)", daxa2a.AgentsTool)
-	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: 5 * time.Second,
+	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: patience,
 		Remotes: []daxa2a.Remote{{Name: "painter", URL: url}}})}
 	return o
 }
@@ -28,6 +27,7 @@ func reaching(url string, store agentsession.Store, dir, userDir string) agent.O
 // A made agent reaches a configured one it was handed, also after a resume, and
 // agent_send among its tools brings none.
 func TestWhichConfiguredAgentsAMadeOneReaches(t *testing.T) {
+	t.Parallel()
 	up := serve(t, echoing{})
 	store, dir, userDir := agentsession.NewMemoryStore(), t.TempDir(), t.TempDir()
 	s, err := agent.New(t.Context(), reaching(up.URL, store, dir, userDir))
@@ -73,6 +73,7 @@ func TestWhichConfiguredAgentsAMadeOneReaches(t *testing.T) {
 // A record of a dax with peer_send opens: the peer has the tools by their new
 // names, and its conversation is offered and gone on with.
 func TestAnOlderRecordsPeerIsReached(t *testing.T) {
+	t.Parallel()
 	store, dir, userDir := agentsession.NewMemoryStore(), t.TempDir(), t.TempDir()
 	s, err := agent.New(t.Context(), peerOptions(&told{}, store, dir, userDir))
 	if err != nil {
@@ -110,6 +111,7 @@ func TestAnOlderRecordsPeerIsReached(t *testing.T) {
 // A rule on a tool of before decides the one that has its work now, and no note
 // says that it matches nothing.
 func TestARuleOnAToolThatHasAnotherName(t *testing.T) {
+	t.Parallel()
 	const denied, asked = "Error: denied by", "the user denied this call"
 	for _, tc := range []struct {
 		name          string

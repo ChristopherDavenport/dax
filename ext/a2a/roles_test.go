@@ -15,7 +15,6 @@ import (
 	"sync"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -249,7 +248,7 @@ func allowing(names ...string) func(*agent.Options) {
 // what that woke done: what its calls came to.
 func answered(t *testing.T, s *agent.Session, r agent.Rules) []string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	end, err := driven(t, ctx, s, r, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
@@ -262,19 +261,19 @@ func answered(t *testing.T, s *agent.Session, r agent.Rules) []string {
 // returned.
 func begun(t *testing.T, s *agent.Session) []string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	end, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
-	return outputs(end)
+	return returnedIn(end)
 }
 
 // rest waits for every task of the session's and the runs they wake.
 func rest(t *testing.T, s *agent.Session) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	if err := s.Agent().WaitForTasks(ctx); err != nil {
 		t.Fatal(err)

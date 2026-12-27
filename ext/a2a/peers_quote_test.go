@@ -40,6 +40,7 @@ func (d delivering) Deliver(x extension.Delivery) error { *d.got = x; return nil
 // The header of what the next session is told keeps what it says however long the
 // IDs are.
 func TestTheCloseNoticeQuotesAndCutsTheIDs(t *testing.T) {
+	t.Parallel()
 	// The longest name a created peer may have.
 	longName := "l" + strings.Repeat("a", 31)
 	if !peerName.MatchString(longName) || peerName.MatchString(longName+"a") {

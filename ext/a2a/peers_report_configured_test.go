@@ -81,13 +81,13 @@ func held(t *testing.T) (ctx context.Context, sess *agent.Session, model *procSc
 	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
 	o.Policy.User.Allow = append(o.Policy.User.Allow, "peer(painter)")
 	o.Extensions = []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
-		Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second}), tasks.New()}
+		Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: patience}), tasks.New()}
 	sess, err := agent.New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sess.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	t.Cleanup(cancel)
 	end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
@@ -103,6 +103,7 @@ func held(t *testing.T) (ctx context.Context, sess *agent.Session, model *procSc
 // The card of a configured agent names it as it likes: the report names it by
 // its configured name, and its task by the id agent_read takes.
 func TestAnAgentsReportNamesItAsConfigured(t *testing.T) {
+	t.Parallel()
 	ctx, sess, model, r, finish := held(t)
 	r <- "CHECK-OK"
 	waitUntil(t, "the report to reach the main agent", func() bool { return len(model.reported()) > 0 })
@@ -126,6 +127,7 @@ func TestAnAgentsReportNamesItAsConfigured(t *testing.T) {
 // saying it is that and what shows the rest; the task's result names the
 // artifacts of all.
 func TestAnAgentsLaterAnswersAreNotReported(t *testing.T) {
+	t.Parallel()
 	// The answer so far is the call's first.
 	const reports = 31
 	ctx, sess, model, r, finish := held(t)
@@ -193,13 +195,14 @@ func (abrupt) Cancel(context.Context, *a2asrv.RequestContext, eventqueue.Queue) 
 // learns first: what it made before its last as an event beside the result, which
 // only names it, and its last in the result.
 func TestWhatAnAgentMakesAsItEndsIsNotLost(t *testing.T) {
+	t.Parallel()
 	const times = 8
 	r := make(abrupt)
 	up := serve(t, r)
 	send := [2]string{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}
 	model := &chaining{}
 	s := agentsSession{model: turnEnding{Streamer: model}, remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter")}.open(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	for n := range times {
 		model.calls = append(model.calls, send)
@@ -237,6 +240,7 @@ func TestWhatAnAgentMakesAsItEndsIsNotLost(t *testing.T) {
 // A created peer's agent tells the peer and not the main conversation, and the
 // peer's own task ends with its answer once the agent's has.
 func TestAnAgentTellsTheLoopThatSentToIt(t *testing.T) {
+	t.Parallel()
 	r := make(reporting, 4)
 	up := serve(t, r)
 	finish := sync.OnceFunc(func() { close(r) })
@@ -258,7 +262,7 @@ func TestAnAgentTellsTheLoopThatSentToIt(t *testing.T) {
 		})
 	}
 	s := agentsSession{model: model, remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter")}.open(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	if _, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 		t.Fatal(err)
@@ -280,6 +284,7 @@ func TestAnAgentTellsTheLoopThatSentToIt(t *testing.T) {
 
 // What a task found again makes goes to the call it is resumed under.
 func TestAResumedAgentsTaskReports(t *testing.T) {
+	t.Parallel()
 	r := make(reporting, 4)
 	up := serve(t, r)
 	finish := sync.OnceFunc(func() { close(r) })
@@ -351,6 +356,7 @@ func (m *busyMain) CreateStream(ctx context.Context, req openresponses.Request, 
 // task over at once: the inbox drops some and nobody says so, and the result
 // the model reads names every artifact and what shows it, which it does.
 func TestWhatABusyAgentIsNotToldIsNamedInTheResult(t *testing.T) {
+	t.Parallel()
 	const pieces = 20
 	r := make(reporting, 64)
 	up := serve(t, r)
@@ -358,7 +364,7 @@ func TestWhatABusyAgentIsNotToldIsNamedInTheResult(t *testing.T) {
 	t.Cleanup(finish)
 	model := &busyMain{free: make(chan struct{})}
 	s := agentsSession{model: model, remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter")}.open(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	go func() { _, _ = agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go")) }()
 	eventually(t, "the long request", func() bool { model.mu.Lock(); defer model.mu.Unlock(); return model.saw != "" })

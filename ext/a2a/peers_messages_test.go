@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -65,6 +64,7 @@ func until(role string, release <-chan struct{}) func(context.Context, string, s
 // Ten messages sent at once with room for eight: eight are on their way and
 // two are refused, whichever they are.
 func TestMessagesSentAtOnceCannotAllFindRoom(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	calls := [][2]string{made("slow", "S", "")}
 	for range 10 {
@@ -107,6 +107,7 @@ func one(t *testing.T, held map[string]agenttool.Task) agenttool.Task {
 // An interrupt cancels the messages to made agents of the run it interrupts, and
 // leaves an earlier run's going: the agent's request to its model is cut too.
 func TestAnInterruptCancelsItsRunsMessagesAlone(t *testing.T) {
+	t.Parallel()
 	release, held, cut := make(chan struct{}), make(chan struct{}, 1), make(chan string, 2)
 	free := sync.OnceFunc(func() { close(release) })
 	slow, stays := until("S", release), sync.Once{}
@@ -132,7 +133,7 @@ func TestAnInterruptCancelsItsRunsMessagesAlone(t *testing.T) {
 	early := sess.Agent().Tasks()
 	first := one(t, early)
 	model.then(map[string][][2]string{"main": {sendAgent("slow", "late")}})
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	done := make(chan *agentturn.RunEnd, 1)
 	go func() {
@@ -180,6 +181,7 @@ func TestAnInterruptCancelsItsRunsMessagesAlone(t *testing.T) {
 
 // A message's task cancelled gives up its place.
 func TestAMessagesTaskIsCancelled(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	model := &roles{calls: map[string][][2]string{}, hook: until("S", release)}
 	model.then(map[string][][2]string{"main": {made("slow", "S", ""), sendAgent("slow", "one"), sendAgent("slow", "two")}})
@@ -188,7 +190,7 @@ func TestAMessagesTaskIsCancelled(t *testing.T) {
 	if out := begun(t, sess); len(out) != 3 || !strings.Contains(out[2], "1 messages to peers are being worked on") {
 		t.Fatalf("outputs %q, want the second refused", out)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	held := one(t, sess.Agent().Tasks())
 	model.then(map[string][][2]string{"main": nil})
@@ -211,6 +213,7 @@ func TestAMessagesTaskIsCancelled(t *testing.T) {
 // A call that takes no tasks is told how to read the answer, which is there once
 // the agent has it.
 func TestACallWithNoTasksIsToldHowToReadTheAnswer(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	model := script(map[string][][2]string{"main": {made("builder", "B", "")}})
 	model.hook = until("B", release)
@@ -230,6 +233,7 @@ func TestACallWithNoTasksIsToldHowToReadTheAnswer(t *testing.T) {
 // configured peer on it, opens, and a task of the older route, which names no
 // agent, is lost.
 func TestAnEarlierConfiguredPeersRecordOpens(t *testing.T) {
+	t.Parallel()
 	up := serve(t, echoing{})
 	store, dir, userDir := agentsession.NewMemoryStore(), t.TempDir(), t.TempDir()
 	first, err := agent.New(t.Context(), reaching(up.URL, store, dir, userDir))

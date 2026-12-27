@@ -61,6 +61,7 @@ func watched(t *testing.T, model openresponses.Streamer, edit func(*agent.Option
 // asked under that call and its session is linked once. The refused one gives
 // back its own hold alone.
 func TestARefusedMessageDoesNotTakeOverTheWork(t *testing.T) {
+	t.Parallel()
 	model := &told{hold: make(chan struct{})}
 	s, w, o := watched(t, model, nil)
 	asked, _ := asks(t, s)
@@ -100,6 +101,7 @@ func TestARefusedMessageDoesNotTakeOverTheWork(t *testing.T) {
 
 // A message that names a working task joins its work; the answer comes once.
 func TestAMessageToAMadeAgentsTaskJoinsIt(t *testing.T) {
+	t.Parallel()
 	model := &told{hold: make(chan struct{})}
 	s, w, _ := watched(t, model, nil)
 	beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", ""))
@@ -125,6 +127,7 @@ func TestAMessageToAMadeAgentsTaskJoinsIt(t *testing.T) {
 // A message past the limit gives back what it took, and the context chosen for
 // it is none of the loop's.
 func TestAMessagePastTheLimitLeavesNothing(t *testing.T) {
+	t.Parallel()
 	model := &told{hold: make(chan struct{})}
 	s, w, _ := watched(t, model, func(o *agent.Options) { o.MaxSubagents = 1 })
 	beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", ""))
@@ -153,6 +156,7 @@ func TestAMessagePastTheLimitLeavesNothing(t *testing.T) {
 // and "always" is offered for it as a rule of this session; the answer is
 // recorded in the agent's session as the person's, a refusal with its note.
 func TestAMadeAgentsApproval(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		ans  agenttool.Answer
@@ -164,6 +168,7 @@ func TestAMadeAgentsApproval(t *testing.T) {
 		{"put away", agenttool.Answer{Action: agenttool.ActionCancel}, false, "reject human"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			s, _, o := watched(t, &told{}, nil)
 			asked, _ := asks(t, s)
 			beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", ""))
@@ -214,6 +219,7 @@ func decidedIn(t *testing.T, s *agent.Session, store agentsession.Store, spawn s
 // Under -p a made agent's call is refused at once, by policy and in no person's
 // name.
 func TestAMadeAgentsCallNobodyCanDecide(t *testing.T) {
+	t.Parallel()
 	s, _, o := watched(t, &told{}, func(o *agent.Options) { o.OneShot = true })
 	beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", ""))
 	first, out := tellMain(t, s, daxa2a.AgentSendTool, agentCall("scout", `bash {"command":"touch x"}`, ""))
@@ -228,6 +234,7 @@ func TestAMadeAgentsCallNobodyCanDecide(t *testing.T) {
 // A create, a message to what it makes and a close, written in one response, run
 // in that order.
 func TestACreateAndAnAgentSendInOneResponse(t *testing.T) {
+	t.Parallel()
 	calls := [][2]string{createCall(makes("scout", "S", "")), sendAgent("scout", "one"), closeCall("scout")}
 	all := modelFunc(func(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 		if roleMark.MatchString(req.Instructions) {
@@ -270,6 +277,7 @@ func TestACreateAndAnAgentSendInOneResponse(t *testing.T) {
 // agent_send to sender goes back over the task the agent works on, as an event
 // of its caller's, and to nobody where nobody sent the message.
 func TestAnAgentSendToSender(t *testing.T) {
+	t.Parallel()
 	model := &told{}
 	s, _, _ := watched(t, model, nil)
 	beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", `,"tools":["agent_send"]`))
@@ -294,6 +302,7 @@ func TestAnAgentSendToSender(t *testing.T) {
 
 // A file to a made agent is claimed as read claims it, and asks nothing more.
 func TestAFileToAMadeAgent(t *testing.T) {
+	t.Parallel()
 	s, _, o := watched(t, &told{}, nil)
 	for name, text := range map[string]string{"a.go": "package a\n", ".env": "KEY=1\n"} {
 		if err := os.WriteFile(filepath.Join(o.Dir, name), []byte(text), 0o600); err != nil {
@@ -320,6 +329,7 @@ func TestAFileToAMadeAgent(t *testing.T) {
 // peer_close refuses an agent at work, and with drop_work cancels it; the name is
 // free, and its contexts are none of the next one's.
 func TestClosingAMadeAgentAtWork(t *testing.T) {
+	t.Parallel()
 	model := &told{hold: make(chan struct{})}
 	s, w, _ := watched(t, model, func(o *agent.Options) {
 		o.Policy.User.Allow = append(o.Policy.User.Allow, daxa2a.CloseTool)
@@ -353,6 +363,8 @@ func TestClosingAMadeAgentAtWork(t *testing.T) {
 // The session's close cancels a made agent's work, waits for its end, records it
 // and tells the next session, which goes on in the context and finds no task
 // lost.
+//
+// Serial: the close has three seconds, which load could use up.
 func TestTheSessionsCloseEndsAMadeAgentsWork(t *testing.T) {
 	store, dir, udir := agentsession.NewMemoryStore(), t.TempDir(), t.TempDir()
 	model := &told{hold: make(chan struct{})}
@@ -407,6 +419,7 @@ func TestTheSessionsCloseEndsAMadeAgentsWork(t *testing.T) {
 
 // Two levels of agents answer in well under the second one poll took before.
 func TestTwoLevelsOfAgentsAnswerSoon(t *testing.T) {
+	t.Parallel()
 	s, _, _ := watched(t, &told{}, nil)
 	beginMain(t, s, daxa2a.CreateTool, makes("ay", "A", `,"tools":["read","peer_create","agent_send"]`))
 	_, ay := tellMain(t, s, daxa2a.AgentSendTool, agentCall("ay", daxa2a.CreateTool+" "+makes("bee", "B", `,"tools":["read"]`), ""))
@@ -421,6 +434,7 @@ func TestTwoLevelsOfAgentsAnswerSoon(t *testing.T) {
 // An agent handed on is reached by its holder, one like the original of its own:
 // the creator's conversation with the original is none of it.
 func TestAnAgentHandedOnIsReached(t *testing.T) {
+	t.Parallel()
 	s, _, _ := watched(t, &told{}, nil)
 	beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", ""))
 	_, own := tellMain(t, s, daxa2a.AgentSendTool, agentCall("scout", "the creator's", ""))
@@ -442,6 +456,7 @@ func TestAnAgentHandedOnIsReached(t *testing.T) {
 // agents lists what a loop made: a built one with its model and tools, and after a
 // resume one not built yet, which listing does not build.
 func TestAgentsListsTheMadeOnes(t *testing.T) {
+	t.Parallel()
 	store, dir, udir := agentsession.NewMemoryStore(), t.TempDir(), t.TempDir()
 	s, err := agent.New(t.Context(), peerOptions(&told{}, store, dir, udir))
 	if err != nil {
@@ -473,6 +488,7 @@ func TestAgentsListsTheMadeOnes(t *testing.T) {
 // agent_cancel of a made agent's task ends what the agent had begun at an agent
 // of its own.
 func TestCancellingAMadeAgentEndsWhatItBegan(t *testing.T) {
+	t.Parallel()
 	model := &told{hold: make(chan struct{})}
 	s, w, _ := watched(t, model, func(o *agent.Options) {
 		o.Policy.User.Allow = append(o.Policy.User.Allow, daxa2a.AgentCancelTool)
@@ -487,7 +503,7 @@ func TestCancellingAMadeAgentEndsWhatItBegan(t *testing.T) {
 	if out := beginMain(t, s, daxa2a.AgentCancelTool, `{"agent":"ay","task":"`+taskOf(t, first)+`"}`); !strings.Contains(out, "The agent took the cancel") {
 		t.Errorf("agent_cancel = %q", out)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	if err := s.Agent().WaitForTasks(ctx); err != nil {
 		t.Fatalf("the cancelled work did not end: %v", err)

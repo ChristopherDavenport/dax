@@ -17,6 +17,7 @@ import (
 // to alone: agents lists the others as not built, and one that cannot be built is
 // reported lost at the message, and then in the listing.
 func TestAResumedSessionBuildsOnlyThePeersSentTo(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{})
 	s, o, _ := rolesSession(t, model)
 	answered(t, s, agent.Rules{})
@@ -56,6 +57,7 @@ func TestAResumedSessionBuildsOnlyThePeersSentTo(t *testing.T) {
 // agents says which events wake a made agent, the same whether this process has built
 // it or not.
 func TestAgentsSaysWhichEventsWakeAnAgent(t *testing.T) {
+	t.Parallel()
 	es := newDeployServer(t)
 	store, dir, userDir := agentsession.NewMemoryStore(), t.TempDir(), t.TempDir()
 	opts := func() agent.Options { return watchOptions(t, &waking{}, es, store, dir, userDir) }

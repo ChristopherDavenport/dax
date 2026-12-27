@@ -70,6 +70,7 @@ func pageServer(t *testing.T) (url string, heard chan agenttool.Action) {
 }
 
 func TestAPeersURLQuestionReachesThePerson(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		tool    string
@@ -85,6 +86,7 @@ func TestAPeersURLQuestionReachesThePerson(t *testing.T) {
 		{"-p, from a task", "mcp__ci__deploy", false, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			url, heard := pageServer(t)
 			model := &onceScript{calls: map[string][][2]string{
 				"main": {makesWith("ay", "A", tc.tool), sendAgent("ay", "go")},
@@ -117,7 +119,7 @@ func TestAPeersURLQuestionReachesThePerson(t *testing.T) {
 				asked = append(asked, q)
 				return agenttool.Answer{Action: agenttool.ActionAccept}
 			}}
-			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), patience)
 			defer cancel()
 			if end, err := driven(t, ctx, sess, rules, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
 				t.Fatalf("the run: %+v, %v", end, err)

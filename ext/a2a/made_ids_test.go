@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/openresponses"
@@ -91,7 +90,7 @@ func (m *told) requests(role string) int {
 func tellMain(t *testing.T, s *agent.Session, name, args string) (returned, result string) {
 	t.Helper()
 	returned = beginMain(t, s, name, args)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	if err := s.Agent().WaitForTasks(ctx); err != nil {
 		t.Fatal(err)
@@ -105,13 +104,13 @@ func tellMain(t *testing.T, s *agent.Session, name, args string) (returned, resu
 // beginMain has the main agent make a call, and is what it returned.
 func beginMain(t *testing.T, s *agent.Session, name, args string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	end, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText(name+" "+args))
 	if err != nil {
 		t.Fatal(err)
 	}
-	outs := outputs(end)
+	outs := returnedIn(end)
 	if len(outs) == 0 {
 		t.Fatalf("%s %s: no output", name, args)
 	}
@@ -162,6 +161,7 @@ func taskOf(t *testing.T, out string) string {
 // its generation; a context goes on with the conversation, a resumed session's
 // too.
 func TestAMadeAgentsConversation(t *testing.T) {
+	t.Parallel()
 	store, dir, udir := agentsession.NewMemoryStore(), t.TempDir(), t.TempDir()
 	model := &told{}
 	s, err := agent.New(t.Context(), peerOptions(model, store, dir, udir))
@@ -204,6 +204,7 @@ func TestAMadeAgentsConversation(t *testing.T) {
 // every tool that takes one, before the agent, its store or the record is asked,
 // in the same words whether there is one or not.
 func TestAnIDThatIsNotTheLoopsIsRefused(t *testing.T) {
+	t.Parallel()
 	model := &told{}
 	store := agentsession.NewMemoryStore()
 	o := peerOptions(model, store, t.TempDir(), t.TempDir())

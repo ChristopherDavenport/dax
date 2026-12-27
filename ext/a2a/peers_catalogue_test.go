@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentturn"
@@ -78,7 +77,7 @@ func catalogueRun(t *testing.T, model openresponses.Streamer, sub agents.Options
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sess.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	end, err := driven(t, ctx, sess, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
@@ -92,6 +91,7 @@ func catalogueRun(t *testing.T, model openresponses.Streamer, sub agents.Options
 // With one, peer_create's model argument names the default, and with a
 // catalogue the entries.
 func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		sub    agents.Options
@@ -107,6 +107,7 @@ func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			model := &toolsSeen{}
 			catalogueRun(t, model, tc.sub)
 			model.mu.Lock()
@@ -137,6 +138,7 @@ func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
 // or leaves the model out for the default; a role is refused, naming
 // the entries.
 func TestPeerCreateNamesAnEntryNotARole(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, model, want string
 	}{
@@ -147,6 +149,7 @@ func TestPeerCreateNamesAnEntryNotARole(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			model := &peerScript{calls: [][2]string{
 				{daxa2a.CreateTool, `{"name":"reviewer","description":"reviews","model":` + tc.model + `}`},
 			}}
@@ -161,9 +164,10 @@ func TestPeerCreateNamesAnEntryNotARole(t *testing.T) {
 // A peer created before the catalogue, on a role, is built again on the
 // resume on the model the role resolved to, not refused as a role.
 func TestAPeerRecordedOnARoleIsBuiltAgain(t *testing.T) {
+	t.Parallel()
 	store := agentsession.NewMemoryStore()
 	dir, userDir := t.TempDir(), t.TempDir()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	first, err := agent.New(t.Context(), peerOptions(&peerScript{}, store, dir, userDir))
 	if err != nil {

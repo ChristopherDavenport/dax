@@ -18,6 +18,7 @@ import (
 // work with the context it works in, then the latest made of those it has not
 // built, at most 20 in full, and names the rest.
 func TestAgentsStaysShortWithManyMade(t *testing.T) {
+	t.Parallel()
 	store, dir, userDir := agentsession.NewMemoryStore(), t.TempDir(), t.TempDir()
 	first, err := agent.New(t.Context(), peerOptions(&told{}, store, dir, userDir))
 	if err != nil {

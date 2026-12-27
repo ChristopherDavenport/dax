@@ -12,7 +12,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -28,6 +27,7 @@ import (
 // conversation's: the same command in another peer, and in the main
 // agent, is still asked about.
 func TestASkillAPeerReadsGrantsItsConversationAlone(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {
 			makesWith("ay", "A", "skill", "bash"), sendAgent("ay", "go"),
@@ -79,7 +79,7 @@ func TestASkillAPeerReadsGrantsItsConversationAlone(t *testing.T) {
 	}
 	t.Cleanup(func() { sess.Close() })
 
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	end, err := driven(t, ctx, sess, agent.Rules{
 		Permit: func(c *openresponses.FunctionCall, _ string) agent.PermitAnswer {

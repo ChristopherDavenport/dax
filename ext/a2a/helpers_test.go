@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
-	"runtime"
+	"runtime/pprof"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +27,21 @@ import (
 )
 
 // What the tests of the package share.
+
+// patience is how long a test waits for what it knows will come. It is there
+// to end a test that hangs, and says nothing of how long anything takes.
+const patience = 2 * time.Minute
+
+// The tokens the configured agents of the tests name are the process's, set
+// before any test, so that those tests run beside each other.
+func TestMain(m *testing.M) {
+	for name, value := range map[string]string{"PEER_TOKEN": "s3cret-token", "UNSET_TOKEN": ""} {
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
+	}
+	os.Exit(m.Run())
+}
 
 // accepting answers every question put to the person with yes, and logs
 // it: the tests' rules should leave none.
@@ -109,7 +127,7 @@ func driven(t *testing.T, ctx context.Context, sess *agent.Session, r agent.Rule
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); !ok(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
@@ -119,16 +137,41 @@ func eventually(t *testing.T, what string, ok func() bool) {
 // firstSaid is a report of text alone, as its frame holds it.
 func firstSaid(text string) string { return "<<<event-data\n" + text + "\nevent-data>>>" }
 
-// inElicit is how many goroutines are in a session's elicitor: a question
-// shown to somebody, or waiting for somebody.
-func inElicit() int {
-	buf := make([]byte, 1<<20)
-	for {
-		if n := runtime.Stack(buf, true); n < len(buf) {
-			return strings.Count(string(buf[:n]), "dax/agent.(*Session).elicit(")
-		}
-		buf = make([]byte, 2*len(buf))
+// ownGoroutines labels the test's goroutine, and so every one started from it
+// after, a session's it opens among them, for inElicit to tell them from those
+// of a test beside it.
+func ownGoroutines(t *testing.T) {
+	pprof.SetGoroutineLabels(pprof.WithLabels(t.Context(), pprof.Labels(testLabel, t.Name())))
+}
+
+const testLabel = "test"
+
+// inElicit is how many goroutines of the test's (ownGoroutines) are in a
+// session's elicitor: a question shown to somebody, or waiting for somebody.
+func inElicit(t *testing.T) int {
+	t.Helper()
+	var all strings.Builder
+	if err := pprof.Lookup("goroutine").WriteTo(&all, 1); err != nil {
+		t.Fatal(err)
 	}
+	// A record is of the goroutines with one stack and the same labels: how
+	// many, their labels and their frames, up to an empty line.
+	labels, n := fmt.Sprintf("# labels: {%q:%q}\n", testLabel, t.Name()), 0
+	for record := range strings.SplitSeq(all.String(), "\n\n") {
+		if !strings.Contains(record, labels) || !strings.Contains(record, "dax/agent.(*Session).elicit+") {
+			continue
+		}
+		for line := range strings.SplitSeq(record, "\n") {
+			if many, _, ok := strings.Cut(line, " @ "); ok {
+				k, err := strconv.Atoi(many)
+				if err != nil {
+					t.Fatalf("the goroutine profile has the line %q", line)
+				}
+				n += k
+			}
+		}
+	}
+	return n
 }
 
 func made(name, role string, more string) [2]string {
@@ -210,6 +253,21 @@ func outputs(end *agentturn.RunEnd) []string {
 		}
 	}
 	return out
+}
+
+// returnedIn is outputs without the late results: one of an earlier call may
+// come in the run.
+func returnedIn(end *agentturn.RunEnd) []string {
+	own := *end
+	own.Items = slices.DeleteFunc(slices.Clone(end.Items), func(it openresponses.Item) bool {
+		o, ok := it.(*openresponses.FunctionCallOutput)
+		if !ok {
+			return false
+		}
+		_, late := openresponses.ItemLate(o)
+		return late
+	})
+	return outputs(&own)
 }
 
 // peerMarker is in the instructions the main agent's script gives the
@@ -546,10 +604,10 @@ func spawnIDsOf(t *testing.T, s *agent.Session) []string {
 	return ids
 }
 
-// waitUntil polls cond for up to 30 seconds.
+// waitUntil polls cond for as long as patience.
 func waitUntil(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
+	for end := time.Now().Add(patience); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
 		if cond() {
 			return
 		}

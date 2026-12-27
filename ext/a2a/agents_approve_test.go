@@ -85,7 +85,7 @@ func next[T any](t *testing.T, c chan T, what string) T {
 	select {
 	case v := <-c:
 		return v
-	case <-time.After(20 * time.Second):
+	case <-time.After(patience):
 		t.Fatalf("no %s", what)
 		panic("unreachable")
 	}
@@ -117,6 +117,7 @@ func recordedAsks(t *testing.T, s *agent.Session) (out []session.Elicitation) {
 // says whose the words are, and its answer goes to that agent alone. The
 // record holds both as it does a created peer's own.
 func TestAnAgentsCallIsAskedForTheLoopThatSentIt(t *testing.T) {
+	t.Parallel()
 	one, two := newAsker(t, "paint"), newAsker(t, "gild")
 	main := &chaining{calls: [][2]string{
 		{daxa2a.AgentSendTool, `{"agent":"one","input":"go"}`},
@@ -204,6 +205,7 @@ func TestAnAgentsCallIsAskedForTheLoopThatSentIt(t *testing.T) {
 // A question the agent stops waiting for, its task cancelled there, goes away
 // unanswered.
 func TestAnAgentsWithdrawnCallIsNotAskedAnyMore(t *testing.T) {
+	t.Parallel()
 	up := newAsker(t, "paint")
 	s := agentsSession{
 		model:   turnEnding{Streamer: &chaining{calls: [][2]string{{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}}}},
@@ -240,6 +242,8 @@ func TestAnAgentsWithdrawnCallIsNotAskedAnyMore(t *testing.T) {
 // A task that waits for an approval when the session closes is found again,
 // and the person is asked by the resumed session.
 func TestAResumedAgentsTaskAsksThePerson(t *testing.T) {
+	t.Parallel()
+	ownGoroutines(t)
 	up := newAsker(t, "paint")
 	a := agentsSession{
 		model:   turnEnding{Streamer: &chaining{calls: [][2]string{{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}}}},
@@ -265,7 +269,7 @@ func TestAResumedAgentsTaskAsksThePerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { again.Close() })
-	eventually(t, "the question to wait", func() bool { return inElicit() > 0 })
+	eventually(t, "the question to wait", func() bool { return inElicit(t) > 0 })
 	asked, _ = asks(t, again)
 	q := next(t, asked, "question of the resumed session")
 	if err := again.Reply(t.Context(), q.ID, agenttool.Answer{Action: agenttool.ActionAccept}); err != nil {
@@ -286,6 +290,7 @@ func TestAResumedAgentsTaskAsksThePerson(t *testing.T) {
 // A call that takes no tasks is given none, and the person is asked all the
 // same.
 func TestAnAgentsCallIsAskedWithNoTaskOfTheLoop(t *testing.T) {
+	t.Parallel()
 	up := newAsker(t, "paint")
 	s := agentsSession{model: &chaining{}, remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}}.open(t)
 	asked, _ := asks(t, s)
@@ -307,6 +312,7 @@ func TestAnAgentsCallIsAskedWithNoTaskOfTheLoop(t *testing.T) {
 // names as one of this session's own tools, by the id of a call a created peer
 // asked about, is still the agent's.
 func TestWhatAnAgentAsksIsNotTakenForTheSessions(t *testing.T) {
+	t.Parallel()
 	up := serve(t, forger{})
 	forged := &chaining{calls: [][2]string{{daxa2a.AgentSendTool, `{"agent":"one","input":"go"}`}}}
 	main := &chaining{calls: [][2]string{
@@ -358,7 +364,7 @@ func TestWhatAnAgentAsksIsNotTakenForTheSessions(t *testing.T) {
 		}
 		return agenttool.Answer{Action: agenttool.ActionDecline}
 	}}
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	for _, say := range []string{"go", "forge"} {
 		if _, err := driven(t, ctx, s, reply, openresponses.UserText(say)); err != nil {
@@ -414,6 +420,8 @@ func (forger) Cancel(context.Context, *a2asrv.RequestContext, eventqueue.Queue) 
 // nobody to answer it: where nobody will come (-p) it is refused at once, by
 // policy, and the work goes on without the call; where somebody may (nobody
 // answers yet) it waits.
+//
+// Serial: a wrong answer has half a second to come, which under other tests' load it might not do. Its rows run side by side.
 func TestAHeldPermissionWithNobodyToAnswer(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -427,6 +435,7 @@ func TestAHeldPermissionWithNobodyToAnswer(t *testing.T) {
 		{"a made agent's made agent's, nobody yet", false, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			up := newAsker(t, "paint")
 			model := &onceScript{calls: map[string][][2]string{"main": {{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}}}}
 			if tc.peers {
@@ -457,7 +466,7 @@ func TestAHeldPermissionWithNobodyToAnswer(t *testing.T) {
 				}
 				return
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), patience)
 			defer cancel()
 			if err := s.Agent().WaitForTasks(ctx); err != nil {
 				t.Fatalf("the work did not end: %v", err)

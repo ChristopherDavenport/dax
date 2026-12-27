@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseSpawnID(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, id, peer, conversation string
 		generation                   int

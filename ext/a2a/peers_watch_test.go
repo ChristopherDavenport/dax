@@ -240,6 +240,8 @@ const watchingW = `,"events":["ci/deploy"]`
 // The call returns with the task open, an event's answer reaches the creator as a
 // report, a later message goes into the open task, and task_cancel ends the
 // watching.
+//
+// Serial: a wrong wake has two polls to come (quiet), which under load it might not do.
 func TestAWatchingPeerIsWokenByAnEvent(t *testing.T) {
 	es := newDeployServer(t)
 	sess, _ := countedSession(t, &waking{}, es)
@@ -296,6 +298,8 @@ func (s *pingPong) CreateStream(ctx context.Context, req openresponses.Request, 
 
 // Messages into the watching task and the reports of their answers count as
 // events do, and end at the limit with no person.
+//
+// Serial: a wrong wake has two polls to come (quiet), which under load it might not do.
 func TestACreatorAndItsWatcherWakingEachOtherStopAtTheLimit(t *testing.T) {
 	es := newDeployServer(t)
 	model := &pingPong{}
@@ -318,6 +322,8 @@ func TestACreatorAndItsWatcherWakingEachOtherStopAtTheLimit(t *testing.T) {
 
 // The count is the session's, so closing a watching agent and creating it again
 // goes no further.
+//
+// Serial: a wrong wake has two polls to come (quiet), which under load it might not do.
 func TestAWatcherMadeAgainIsNotGivenTheLimitAgain(t *testing.T) {
 	es := newDeployServer(t)
 	sess, w := countedSession(t, &waking{}, es)
@@ -352,6 +358,7 @@ func TestAWatcherMadeAgainIsNotGivenTheLimitAgain(t *testing.T) {
 // Two agents and two contexts of one count together; a script's prompt and a
 // remote caller's do not set the count back, and the person's does.
 func TestTheLimitIsOverAllWatchersUntilThePersonWrites(t *testing.T) {
+	t.Parallel()
 	es := newDeployServer(t)
 	sess, w := countedSession(t, &waking{}, es)
 	watching(t, sess, "one", "A")
@@ -434,6 +441,7 @@ func asCaller(t *testing.T, sess *agent.Session, calls ...[2]string) []string {
 // A loop gives an agent only the event types it holds: the main one all the
 // session takes, an agent those it was given, and an A2A caller none.
 func TestEventTypesAPeerIsGiven(t *testing.T) {
+	t.Parallel()
 	es := newDeployServer(t)
 	model := &waking{}
 	sess, _ := countedSession(t, model, es)
@@ -481,8 +489,10 @@ func TestEventTypesAPeerIsGiven(t *testing.T) {
 // type, agents lists the types, and a question about a create with them names
 // them; else none of it is there.
 func TestEventsInTheSchema(t *testing.T) {
+	t.Parallel()
 	for _, events := range []bool{true, false} {
 		t.Run(fmt.Sprint(events), func(t *testing.T) {
+			t.Parallel()
 			model := &waking{}
 			o := watchOptions(t, model, newDeployServer(t), agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
 			o.Events = events
@@ -526,6 +536,7 @@ func TestEventsInTheSchema(t *testing.T) {
 // One that watches is working, and once its task is cancelled it is idle and
 // closed.
 func TestClosingAWatchingPeer(t *testing.T) {
+	t.Parallel()
 	es := newDeployServer(t)
 	sess, _ := countedSession(t, &waking{}, es)
 	watching(t, sess, "w", "A")
@@ -542,6 +553,7 @@ func TestClosingAWatchingPeer(t *testing.T) {
 // The context keeps its cursor, so what arrived while no task of it watched is
 // not lost.
 func TestAnEventBetweenTwoTasksIsReadByTheNext(t *testing.T) {
+	t.Parallel()
 	es := newDeployServer(t)
 	sess, _ := countedSession(t, &waking{}, es)
 	first := watching(t, sess, "w", "A")
@@ -558,8 +570,10 @@ func TestAnEventBetweenTwoTasksIsReadByTheNext(t *testing.T) {
 // The definition keeps the events, and a message to the agent watches again. A
 // session that no longer takes the type builds it without.
 func TestAResumedSessionsWatchingPeer(t *testing.T) {
+	t.Parallel()
 	for _, taken := range []bool{true, false} {
 		t.Run(fmt.Sprint(taken), func(t *testing.T) {
+			t.Parallel()
 			es := newDeployServer(t)
 			store, dir, userDir := agentsession.NewMemoryStore(), t.TempDir(), t.TempDir()
 			sess, err := agent.New(t.Context(), watchOptions(t, &waking{}, es, store, dir, userDir))
@@ -608,6 +622,7 @@ func TestAResumedSessionsWatchingPeer(t *testing.T) {
 // could be watched is, and the answer says what could not and why, in dax's
 // words.
 func TestAWatchThatCannotBeSetUp(t *testing.T) {
+	t.Parallel()
 	es := newDeployServer(t)
 	dead := httptest.NewServer(http.NotFoundHandler())
 	dead.Close()
