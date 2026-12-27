@@ -31,24 +31,21 @@ type listRig struct {
 }
 
 // record starts a session and closes it, which leaves its header in
-// the store, and returns its ID. With argv it runs through an executor
-// started by argv over box; the test binary takes no arguments as an
-// executor, so argv's words past the first only make another address
-// to the same box.
-func (r listRig) record(dir string, argv []string, box string) string {
-	return r.recordNamed(dir, argv, box, "")
+// the store, and returns its ID. With argv it runs through the executor
+// argv starts.
+func (r listRig) record(dir string, argv []string) string {
+	return r.recordNamed(dir, argv, "")
 }
 
 // recordNamed is record, and the session is named (/name) first when
 // name is not empty.
-func (r listRig) recordNamed(dir string, argv []string, box, name string) string {
+func (r listRig) recordNamed(dir string, argv []string, name string) string {
 	t := r.t
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	o := agent.Options{Streamer: &echo.Adapter{}, Model: "echo", Dir: dir, Root: r.root, UserDir: t.TempDir()}
 	if argv != nil {
-		t.Setenv(executeRoot, box)
 		ex, err := openCommand(ctx, argv)
 		if err != nil {
 			t.Fatal(err)
@@ -102,21 +99,32 @@ func (r listRig) list(dir, cfg string, flag *string) ([]string, string) {
 // recorded, whichever address reached its other sessions. It dials
 // nothing: an address no session used lists nothing.
 func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
-	h := home(t)
+	t.Parallel()
+	h := t.TempDir()
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
 	here, box, box2 := t.TempDir(), t.TempDir(), t.TempDir()
-	bin := os.Args[0]
-	a, a2, d := []string{bin, "addr-a"}, []string{bin, "addr-a2"}, []string{bin, "addr-d"}
+	// An address is an executor's command, over the directory its link leads
+	// to: two links to one box are two addresses.
+	links := t.TempDir()
+	addr := func(name, to string) []string {
+		link := filepath.Join(links, name)
+		os.Remove(link)
+		must(t, os.Symlink(to, link))
+		return testExecutorArgv(link)
+	}
+	a, a2, c := addr("a", box), addr("a2", box), addr("c", here)
 
-	local := r.record(here, nil, "")
+	local := r.record(here, nil)
 	// Through an executor whose root is this directory's path: not a
 	// session of this machine's directory.
-	sameRoot := r.record(here, []string{bin, "addr-c"}, here)
-	inBox := r.record(here, a, box)
-	otherAddr := r.record(t.TempDir(), a2, box)
-	// addr-d led to box, then to box2: box2 is its project now.
-	dOld := r.record(here, d, box)
-	dNew := r.record(here, d, box2)
+	sameRoot := r.record(here, c)
+	inBox := r.record(here, a)
+	otherAddr := r.record(t.TempDir(), a2)
+	// d led to box, then to box2: box2 is its project now.
+	d := addr("d", box)
+	dOld := r.record(here, d)
+	d = addr("d", box2)
+	dNew := r.record(here, d)
 
 	// Sessions recorded before dax wrote the workspace: one here, which
 	// is listed here as before, and one whose cwd is the box's root,
@@ -185,7 +193,7 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 		{"the config's command as an array", userFile("array.json", map[string]any{"command": a}), nil, boxSessions, "  container box:" + box},
 		{"--executor \"\" clears the config's", userFile("cleared.json", map[string]any{"command": a}), str(""), sorted(local, oldHere, placed), ""},
 		{"the latest session at an address decides", "", str(quoted(d)), []string{dNew}, "  container box:" + box2},
-		{"an executor whose root is this path", "", str(quoted([]string{bin, "addr-c"})), []string{sameRoot}, "  container box:" + here},
+		{"an executor whose root is this path", "", str(quoted(c)), []string{sameRoot}, "  container box:" + here},
 		{"a command no session used", "", str("sh -c 'touch " + mark + "'"), nil, ""},
 		{"a URL no session used", "", str("http://127.0.0.1:1"), nil, ""},
 	} {
@@ -224,10 +232,11 @@ func TestListFindsTheProjectWhereTheToolsActed(t *testing.T) {
 // config. It goes by the directory, whatever the box host config says, one a
 // run would refuse included.
 func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
-	h := home(t)
+	t.Parallel()
+	h := t.TempDir()
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
 	here := t.TempDir()
-	local := r.recordNamed(here, nil, "", "the local one")
+	local := r.recordNamed(here, nil, "the local one")
 	pbName, _, err := projectPlace(here)
 	if err != nil {
 		t.Fatal(err)
@@ -305,7 +314,8 @@ func TestListShowsTheBoxPlaceOfAPlaceMakerBox(t *testing.T) {
 // directory. The place-maker listing of the project lists it, as the
 // project's own, and not a box of another project's name.
 func TestListShowsABoxHostSessionOfTheProject(t *testing.T) {
-	h := home(t)
+	t.Parallel()
+	h := t.TempDir()
 	r := listRig{t: t, root: filepath.Join(t.TempDir(), "sessions")}
 	here := t.TempDir()
 	pbName, _, err := projectPlace(here)

@@ -115,6 +115,7 @@ func recorded(t *testing.T, o Options, id string) []string {
 // changed requests below the recorder, which dax sessions verify cannot see, since
 // it checks the record against itself.
 func TestTheRecordIsWhatWasSent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		calls [][2]string
@@ -225,6 +226,7 @@ func itemsText(items openresponses.Items) string {
 // like any other: on one that always reasons it goes out at its least
 // effort, and the compaction entry's configuration says the same.
 func TestAFoldRecordsTheEffortItSent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := &wire{next: &echo.Adapter{}}
 	o := options(t, nil)
@@ -278,6 +280,7 @@ func TestAFoldRecordsTheEffortItSent(t *testing.T) {
 // /think and /model fit the effort to the model in force, and a model
 // switch keeps what /think set.
 func TestThinkAndModelSwitchesAreFitted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	o.Streamer = modelinfo.Wrap(&scripted{}, efforts{"pro": {"none"}, "always": {"low", "high"}}, nil)
@@ -315,6 +318,7 @@ func TestThinkAndModelSwitchesAreFitted(t *testing.T) {
 // The configured effort is what --think asks for, fitted to each model,
 // and /think on brings it back after /think off.
 func TestTheConfiguredEffortIsAskedAndFitted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	o.Streamer = modelinfo.Wrap(&scripted{}, efforts{"glm": {"low", "high"}, "mid": {"none", "low", "medium"}}, nil)
@@ -392,6 +396,7 @@ func (m *switchable) last() openresponses.Request {
 // sub-agent default and /model does not move. A peer that exists keeps
 // the model and effort it was created with.
 func TestPeersCreatedLaterFollowThinkAndModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &switchable{}
 	o := options(t, nil)

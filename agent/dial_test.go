@@ -32,13 +32,9 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 )
 
-// executorRoot is set in the environment of the test binary run as an
-// executor (TestMain).
-const executorRoot = "DAX_TEST_EXECUTOR_ROOT"
-
 // serveExecutor is `dax execute` over dir with dax-coding, on standard
-// input and output: what the test binary runs as when executorRoot is
-// set.
+// input and output: what the test binary runs as when testExecutorArg asks
+// (TestMain).
 func serveExecutor(dir string) error {
 	ws, err := workspace.NewLocal(dir, tool.DefaultEnv(nil))
 	if err != nil {
@@ -293,6 +289,7 @@ func remoteOptions(t *testing.T, model openresponses.Streamer, ex *Executor) Opt
 // one, name the executor's workspace, and this directory's AGENTS.md is
 // not read, by the main agent or for the peer.
 func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	write(t, filepath.Join(box.dir, "notes.txt"), "remote notes\n")
@@ -406,6 +403,7 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 // question lets its batch go, so the calls after it are read in one
 // batch more.
 func TestAResponsesFactsAreReadInTwoRequests(t *testing.T) {
+	t.Parallel()
 	reads := [][2]string{{"read", `{"path":"a.txt"}`}, {"read", `{"path":"b.txt"}`}, {"read", `{"path":"c.txt"}`}}
 	asking := append([][2]string{{"read", `{"path":".env"}`}}, reads[1:]...)
 	peer := askPeer("read them")
@@ -455,6 +453,7 @@ func TestAResponsesFactsAreReadInTwoRequests(t *testing.T) {
 // A file swapped for a link after the decision and before the call is
 // caught where the file is: the executor checks the stamp and refuses.
 func TestASwapBeforeTheCallIsRefusedByTheExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	write(t, filepath.Join(box.dir, "notes.txt"), "notes\n")
@@ -491,6 +490,7 @@ func TestASwapBeforeTheCallIsRefusedByTheExecutor(t *testing.T) {
 // update can trail the result, and agenttool's batch executor drops an
 // update that comes after its job's result.
 func TestProgressQuestionsAndReplayCrossFromTheExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	ex, _ := box.dial(t)
@@ -555,6 +555,7 @@ func TestProgressQuestionsAndReplayCrossFromTheExecutor(t *testing.T) {
 // blocked, the main agent's and a sub-agent's alike, however the policy
 // would have decided it, and nothing runs.
 func TestAnExecutorThatCannotAnswerBlocks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name  string
@@ -624,6 +625,7 @@ func TestAnExecutorThatCannotAnswerBlocks(t *testing.T) {
 // configured or added, is not refused: it starts in the executor
 // (TestMCPServersRunInTheExecutor).
 func TestASessionWithAnExecutorRefuses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	for _, tc := range []struct {
@@ -688,6 +690,7 @@ func TestASessionWithAnExecutorRefuses(t *testing.T) {
 // runs is refused, and the refusal names both versions: the coding set
 // is workspace-mcp's standard set, at the version dax was built for.
 func TestAnExecutorsSetAtAnotherVersionIsRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ws, err := workspace.NewLocal(t.TempDir(), tool.DefaultEnv(nil))
 	if err != nil {
@@ -735,11 +738,10 @@ func TestAnExecutorsSetAtAnotherVersionIsRefused(t *testing.T) {
 func TestCommandWorkspaceKeepsTheKeyHere(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	t.Setenv(executorRoot, t.TempDir())
 	t.Setenv("DAXMODELVAR", "sk-model")
 	t.Setenv("MY_TOKEN", "tok-leak")
 	t.Setenv("PLAINVAR", "visible")
-	ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{KeyEnv: "DAXMODELVAR", PassEnv: []string{"DAXMODELVAR"}}, testClient)
+	ex, err := openCommand(ctx, testExecutorArgv(t.TempDir()), LaunchOptions{KeyEnv: "DAXMODELVAR", PassEnv: []string{"DAXMODELVAR"}}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,9 +760,7 @@ func TestCommandWorkspaceKeepsTheKeyHere(t *testing.T) {
 		t.Errorf("the executor's command saw %q", got)
 	}
 
-	t.Setenv(executorRoot, "")
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	if ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{}, Client{}); err == nil || !strings.Contains(err.Error(), "not a workspace-mcp server") {
+	if ex, err := openCommand(ctx, testServerArgv(), LaunchOptions{}, Client{}); err == nil || !strings.Contains(err.Error(), "not a workspace-mcp server") {
 		if ex != nil {
 			ex.Close()
 		}
@@ -780,6 +780,7 @@ func TestCommandWorkspaceKeepsTheKeyHere(t *testing.T) {
 // names, credentials included, and PassEnv's; the key's variable never,
 // and naming it in LauncherEnv is refused before anything starts.
 func TestTheLaunchersEnvironment(t *testing.T) {
+	t.Parallel()
 	base := []string{"PATH=/bin", "SSH_AUTH_SOCK=/tmp/agent.sock", "AWS_SESSION_TOKEN=aws", "GITHUB_TOKEN=gh", "MODELKEY=sk", "OPENAI_API_KEY=sk-openai", "PLAIN=p"}
 	for _, tc := range []struct {
 		name string
@@ -844,8 +845,7 @@ func TestTheLauncherGetsItsVariablesAndItsStderrIsAWarning(t *testing.T) {
 	t.Setenv("DAXMODELVAR", "sk-model")
 	script := `printf 'sock=[%s] token=[%s] key=[%s] root=[%s]' "$SSH_AUTH_SOCK" "$MY_TOKEN" "$DAXMODELVAR" "$1" > "$DAX_TEST_LAUNCHER_OUT"
 (read line < "$DAX_TEST_LAUNCHER_FIFO"; printf 'launcher: \033[2K%s\n' "$line" >&2) &
-export DAX_TEST_EXECUTOR_ROOT="$1"
-exec "$0"`
+exec "$0" ` + testExecutorArg + ` "$1"`
 	var before syncBuffer
 	undo := CaptureWarnings(&before)
 	ex, err := openCommand(ctx, []string{"sh", "-c", script, os.Args[0], root}, LaunchOptions{KeyEnv: "DAXMODELVAR", LauncherEnv: []string{"SSH_AUTH_SOCK", "MY_TOKEN"}}, testClient)
@@ -902,6 +902,7 @@ exec "$0"`
 // or in the executor; its Exec and its processes run in the executor, at
 // its root. Its files are the executor's, read-only.
 func TestTheExecutorsViewReadsStartsAndRunsCommands(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	write(t, filepath.Join(box.dir, "AGENTS.md"), "remote\n")

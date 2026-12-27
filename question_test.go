@@ -76,6 +76,7 @@ func askSession(t *testing.T, a asker) *agent.Session {
 // A tool's question is not put to the person, whatever its form and though
 // a line waits to answer it: it is cancelled by policy, and recorded.
 func TestAToolsQuestionIsNotPutToThePerson(t *testing.T) {
+	t.Parallel()
 	for name, q := range map[string]*agenttool.Elicitation{
 		"a question for text": nil,
 		"a form":              {Message: "which one?", Schema: json.RawMessage(`{"type":"object","properties":{"branch":{"type":"string"}}}`)},
@@ -123,6 +124,7 @@ func toolOutput(t *testing.T, sess *agent.Session) string {
 // which it cannot fill, so it answers with a note, which the session
 // takes as the answer.
 func TestTheTerminalClientSeesATextQuestionWithoutItsForm(t *testing.T) {
+	t.Parallel()
 	var src fakeSource
 	var got agentturn.Event
 	textQuestions{&src}.Subscribe(func(_ context.Context, ev agentturn.Event) error { got = ev; return nil })
@@ -155,6 +157,7 @@ func (f *fakeSource) State() agentturn.State { return agentturn.State{} }
 // A permission for a call that answers an MCP server's question says so,
 // with the answers.
 func TestAPermissionToAnswerAServerShowsTheAnswers(t *testing.T) {
+	t.Parallel()
 	got := questionOffer(&openresponses.FunctionCall{Name: "mcp__srv__ask", Arguments: `{"q":1,"mcp_continue":{"request":"r","answers":{"q0":{"action":"accept","content":{"name":"Ada"}}}}}`}, "asked", agent.GrantOffer{})
 	for _, want := range []string{`? allow mcp__srv__ask {"q":1}`, "answers srv's question:", `q0: {"name":"Ada"}`, "(asked) [y/N]"} {
 		if !strings.Contains(got, want) {
@@ -170,6 +173,7 @@ func TestAPermissionToAnswerAServerShowsTheAnswers(t *testing.T) {
 // REPL's permission, cleaned, and clipped in the lines that draw the
 // call.
 func TestAPermissionShowsALongAnswerWhole(t *testing.T) {
+	t.Parallel()
 	name := "mcp__srv__ask"
 	args := `{"mcp_continue":{"request":"r","answers":{"q0\u001b[2J":{"action":"accept","content":{"name":"` + strings.Repeat("x", 400) + "TAIL\u202e" + `"}}}}}`
 	got := questionOffer(&openresponses.FunctionCall{Name: name, Arguments: args}, "asked", agent.GrantOffer{})

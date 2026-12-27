@@ -107,6 +107,7 @@ func (m *tooled) CreateStream(ctx context.Context, req openresponses.Request, si
 // the executor's workspace, and the session closes it once. The
 // extension's own Tools are never built.
 func TestTheSessionRunsTheExtensionsToolsThroughItsExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := &elsewhere{ext: "acme"}
 	call := [2]string{"deploy", `{"target":"staging"}`}
@@ -203,6 +204,7 @@ func TestTheSessionRunsTheExtensionsToolsThroughItsExecutor(t *testing.T) {
 // starts (it used to fail New, naming the set, and close the executor).
 // The executor is closed with the session.
 func TestAToolOfNoExtensionIsOfferedUnderItsPrefix(t *testing.T) {
+	t.Parallel()
 	x := &elsewhere{ext: "nobody"}
 	o := options(t, &scripted{})
 	o.executor = x
@@ -227,6 +229,7 @@ func TestAToolOfNoExtensionIsOfferedUnderItsPrefix(t *testing.T) {
 // capped one, connect's redial warning and the reconnect line) with
 // realistic details.
 func TestExecutorWarningsNameTheFlagOnlyForACeilingCap(t *testing.T) {
+	t.Parallel()
 	const capped = "the session's read limit is 3145728, but the executor (dax box) caps it at 1048576 bytes, the server's read ceiling, so its tools read no more of a file than that; to allow more, raise the server's read ceiling to 3145728 bytes"
 	const changed = "executor: the connection was lost, and the executor that answered is not the one this session started with: the executor changed: its tools read up to 2048 bytes of a file, not 4096 (the server's read ceiling changed); start the session again to resume it"
 	const refused = "executor: the connection was lost, and the executor that answered is not the one this session started with: the executor changed: executor (dax box 0.0.9): not a workspace-mcp server: it gives no capabilities; start the session again to resume it"

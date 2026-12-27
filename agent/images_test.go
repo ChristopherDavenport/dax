@@ -66,6 +66,7 @@ func (m *imageSeen) last() string {
 // by a sidecar: reference; the resumed session's request carries the
 // image again; a model that does not take images is told so instead.
 func TestAReadImageIsKeptAsABlobAndResumed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	data := pngBytes(t)
@@ -161,6 +162,7 @@ func TestAReadImageIsKeptAsABlobAndResumed(t *testing.T) {
 // name, by ~/ or by a link, and unless it is the image its name says,
 // within the size.
 func TestAnAttachedImage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	o.TakesImages = func(context.Context, string) bool { return true }
@@ -209,6 +211,7 @@ func TestAnAttachedImage(t *testing.T) {
 // An image given as bytes (the clipboard's) is attached by its bytes,
 // within the size, and refused for a model that takes no images.
 func TestAnImageGivenAsBytes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	takes := true
@@ -240,6 +243,7 @@ func TestAnImageGivenAsBytes(t *testing.T) {
 // An image read in an executor reaches the session as the image too,
 // through the executor's MCP.
 func TestAnImageReadInAnExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	if err := os.WriteFile(filepath.Join(box.dir, "shot.png"), pngBytes(t), 0o644); err != nil {
@@ -288,6 +292,7 @@ func (m *bySub) CreateStream(ctx context.Context, req openresponses.Request, sin
 // main model that takes images does not let an image reach a sub-agent
 // model that does not.
 func TestASubagentsReadImageIsJudgedByItsOwnModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &bySub{main: scripted{calls: askPeer("what is in shot.png?")}}
 	m.sub.scripted = scripted{calls: [][2]string{{"read", `{"path":"shot.png"}`}}}
@@ -393,6 +398,7 @@ func childSessions(t *testing.T, root, id string) []string {
 // are said in the request, and the record says so too, the images kept
 // as the items' own.
 func TestImagesHeldAreNotSentToATextOnlyModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &imageSeen{scripted: scripted{calls: [][2]string{{"read", `{"path":"shot.png"}`}}}}
 	o := options(t, m)

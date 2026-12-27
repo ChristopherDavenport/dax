@@ -12,6 +12,7 @@ import (
 // side units and it is refused; a role is refused; with a catalogue an
 // entry's name is taken and recorded as the name.
 func TestTheSubagentDefaultIsSetByEntryOrIDAndNeverByRole(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name    string

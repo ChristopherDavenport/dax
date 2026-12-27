@@ -10,6 +10,7 @@ import (
 
 // The key command's standard error goes to dax's warnings, cleaned, each
 // line starting "key command: ", never raw to the terminal.
+// Serial: it takes the process's warnings.
 func TestAKeyCommandsStderrIsLabelledInTheWarnings(t *testing.T) {
 	var held strings.Builder
 	t.Cleanup(agent.CaptureWarnings(&held))

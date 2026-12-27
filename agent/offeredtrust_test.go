@@ -165,6 +165,7 @@ func (l listOffer) ServersDigest() string { return l.digest }
 // A list is known by its declaration's digest when its workspace says one,
 // and otherwise by what it lists; neither is ever the other.
 func TestOfferedHash(t *testing.T) {
+	t.Parallel()
 	a := MCPServer{declared: "a", Description: "one"}
 	b := MCPServer{declared: "b"}
 	hash := func(digest string, l ...MCPServer) string { return offeredHash(listOffer{digest: digest}, l) }
@@ -233,7 +234,7 @@ func TestTrustMCPIsNotCarriedToAChangedList(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { local.Close() })
-			offered, err := workspace.Offer(local, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"}, Command: workspace.Command{Args: []string{os.Args[0]}}}})
+			offered, err := workspace.Offer(local, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"}, Command: workspace.Command{Args: testServerArgv()}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -275,7 +276,6 @@ func TestTrustMCPIsNotCarriedToAChangedList(t *testing.T) {
 // A served workspace's list, trusted once, starts in later sessions; until
 // then none of it does, and the session goes on.
 func TestAServedListIsTrustedOnce(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	o := options(t, &scripted{})
@@ -343,7 +343,6 @@ func TestOnlyTheInProcessPlacesUnitsNeedNoTrust(t *testing.T) {
 // descriptor and the list are the same: what a far side says of itself, any
 // other could say too. Where dax has no address, nothing is kept.
 func TestTrustIsForTheAddressDaxUsed(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	// open is a session under o, and whether it holds p's ping.
@@ -378,7 +377,7 @@ func TestTrustIsForTheAddressDaxUsed(t *testing.T) {
 	})
 	t.Run("an executor", func(t *testing.T) {
 		box := newRemoteBoxOffering(t, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"},
-			Command: workspace.Command{Args: []string{os.Args[0]}, Env: []string{"DAX_TEST_MCP_SERVER=1"}}}})
+			Command: workspace.Command{Args: testServerArgv()}}})
 		o := remoteOptions(t, &scripted{}, nil)
 		for i, step := range []struct {
 			command      string // "" for a transport with no address
@@ -423,7 +422,7 @@ func TestAFarSidesRootIsCleanedInLinesAndErrors(t *testing.T) {
 		{name: "the line that leaves a list out", set: func(o *Options, ws remote.Workspace) { o.Workspace = ws }},
 		{name: "an error that names the list", set: func(o *Options, ws remote.Workspace) {
 			o.Workspace, o.TrustMCP = ws, true
-			o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true}, {Name: "p-ws", Command: os.Args[0], Host: true}}
+			o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true}, {Name: "p-ws", Command: testServer(), Host: true}}
 		}, refused: "cannot be called p-ws"},
 	} {
 		var warned syncBuffer
@@ -541,6 +540,7 @@ func TestATrustFileThatCannotBeReadTrustsNoOfferedList(t *testing.T) {
 // Two entries of one project and workspace in a file each trust their list,
 // and recording one replaces both.
 func TestTwoEntriesOfOneKey(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "dax", "mcp-trust.json")
 	project := workspace.Descriptor{Kind: workspace.KindLocal, Root: "/src/p"}
 	entry := func(hash string) trustedOffered {
@@ -566,6 +566,7 @@ func TestTwoEntriesOfOneKey(t *testing.T) {
 
 // A record that holds a name that is no server's is refused.
 func TestARecordedNameThatIsNoServersIsAnError(t *testing.T) {
+	t.Parallel()
 	// The name and the origin are quoted, since the record holds what it
 	// was given.
 	for raw, want := range map[string]string{

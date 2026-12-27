@@ -18,6 +18,7 @@ import (
 // An extension's set is the one its Set names, and "dax/" and its name
 // with version "1" when it names none.
 func TestSetIDNamesTheSetAnExtensionNamesOrItsOwn(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		ext                 extension.Extension
 		wantID, wantVersion string
@@ -40,6 +41,7 @@ func TestSetIDNamesTheSetAnExtensionNamesOrItsOwn(t *testing.T) {
 // with the task setting the library's environment gives, and over the
 // session's own files; an extension without Tools is no set.
 func TestToolSetsBuildTheirToolsOverTheLibrarysEnv(t *testing.T) {
+	t.Parallel()
 	files := tool.NewFiles(localWorkspace(t, t.TempDir()))
 	var got []extension.ToolEnv
 	record := func(te extension.ToolEnv) []agenttool.Tool {
@@ -96,6 +98,7 @@ func TestToolSetsBuildTheirToolsOverTheLibrarysEnv(t *testing.T) {
 // extensions are built at the read limit its environment names, and that
 // a builder whose extension the session does not have fails.
 func TestServedSetsBuildAtTheSessionsLimit(t *testing.T) {
+	t.Parallel()
 	var limits []int64
 	exts := func(maxRead int64) ([]extension.Extension, error) {
 		limits = append(limits, maxRead)
@@ -129,6 +132,7 @@ func TestServedSetsBuildAtTheSessionsLimit(t *testing.T) {
 // Two extensions of one name fail the sets before any set is built,
 // whether or not both have tools: a set is named for its extension.
 func TestTwoExtensionsOfOneNameFailTheSets(t *testing.T) {
+	t.Parallel()
 	rec := func(extension.ToolEnv) []agenttool.Tool { return nil }
 	for _, tc := range []struct {
 		name string
@@ -156,6 +160,7 @@ func TestTwoExtensionsOfOneNameFailTheSets(t *testing.T) {
 // the box's relay builds the sets over a throwaway one to read their
 // definitions, and the place's offering serves them over its own.
 func TestServedSetsWithNoFilesActOverTheEnvWorkspace(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)

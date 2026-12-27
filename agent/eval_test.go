@@ -35,6 +35,7 @@ func runnerOf(store agentsession.Store, o Options) *agenteval.Runner {
 // header is the one dax writes, the env entry is recorded, a sub-agent's
 // session links to the run's, and Compare reads two such runs (#144).
 func TestADaxConfigurationRunsUnderAnEvaluationRunner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &scripted{calls: askPeer("what is here?")}
 	o := withAgents(options(t, model), "")
@@ -108,6 +109,7 @@ func TestADaxConfigurationRunsUnderAnEvaluationRunner(t *testing.T) {
 // A header that is not the one dax writes is refused at Build, so an
 // evaluation never records a dax run under another's header (#144).
 func TestBuildRefusesAHeaderThatIsNotDaxs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	o.Root = ""
@@ -130,6 +132,7 @@ func TestBuildRefusesAHeaderThatIsNotDaxs(t *testing.T) {
 // mode's dax.mode entry is written into it, and the recorder's binding
 // is dropped (#144, review M4).
 func TestBuildWritesNothingIntoARecorderItRefuses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	o.Root = ""

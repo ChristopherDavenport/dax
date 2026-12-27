@@ -22,6 +22,7 @@ import (
 // user's, and is not held. Each case runs on this machine and on an
 // executor, whose files the claim reads through it.
 func TestAProjectsSkillFilesAreHeldToReadsRules(t *testing.T) {
+	t.Parallel()
 	const leaked = "SECRET_TOKEN=leaked"
 	linkedUp := func(t *testing.T, dir string) {
 		// .dax/skills -> ..: every directory of the workspace is a

@@ -11,6 +11,7 @@ import (
 // the connection that runs its model: the catalogue entry's, by model
 // id, else the session's own provider's.
 func TestCacheLifetimeOfFollowsTheEntrysConnection(t *testing.T) {
+	t.Parallel()
 	s := config.Settings{Provider: "openai", Models: map[string]config.ModelSettings{
 		"haiku": {Connection: config.Connection{Provider: "claude-cli"}, Model: "claude-haiku"},
 		"short": {Connection: config.Connection{Provider: "anthropic", CacheTTL: "5m"}, Model: "claude-short"},
@@ -34,6 +35,7 @@ func TestCacheLifetimeOfFollowsTheEntrysConnection(t *testing.T) {
 // the shortest of the models /model may switch the main conversation
 // to: every catalogue entry's and the start model's.
 func TestInstructionRefreshTakesTheShortestLifetime(t *testing.T) {
+	t.Parallel()
 	cli := config.ModelSettings{Connection: config.Connection{Provider: "claude-cli"}, Model: "opus"}
 	for _, tc := range []struct {
 		name   string
@@ -58,6 +60,7 @@ func TestInstructionRefreshTakesTheShortestLifetime(t *testing.T) {
 // anthropic entry shows its cache_ttl, a claude-cli or openrouter one
 // hides the segment.
 func TestTheStatusLinesCacheFollowsTheLiveModel(t *testing.T) {
+	t.Parallel()
 	s := config.Settings{Provider: "claude-cli", Models: map[string]config.ModelSettings{
 		"opus":   {Connection: config.Connection{Provider: "claude-cli"}, Model: "opus"},
 		"sonnet": {Connection: config.Connection{Provider: "anthropic", CacheTTL: "5m"}, Model: "claude-sonnet-5"},

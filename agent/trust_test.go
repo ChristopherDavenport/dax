@@ -31,6 +31,7 @@ import (
 // #7 of the review: AGENTS.md -> ~/.ssh/id_rsa put the key in the
 // system prompt, and .dax/skills -> anywhere offered those skills.
 func TestSymlinksOutOfTheWorkspaceAreNotReadIntoThePrompt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	secrets := t.TempDir()
@@ -77,6 +78,7 @@ func TestSymlinksOutOfTheWorkspaceAreNotReadIntoThePrompt(t *testing.T) {
 }
 
 func TestASymlinkInsideTheWorkspaceIsRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	os.Remove(filepath.Join(o.Dir, "AGENTS.md"))
@@ -112,6 +114,7 @@ func must(t *testing.T, err error) {
 }
 
 func TestMCPServersGetAScrubbedEnvironment(t *testing.T) {
+	t.Parallel()
 	s := &Session{env: tool.ChildEnv([]string{"PATH=/bin", "OPENAI_API_KEY=sk-1", "X_TOKEN=t"}, []string{"X_TOKEN"})}
 	defer s.closeHost()
 	h, err := s.hostStarter()
@@ -195,6 +198,7 @@ func TestAnExistingWorldReadableStoreIsMadePrivateWithAWarning(t *testing.T) {
 // The hook that stamps an auto-allowed bash call, end to end: the
 // model's own stamp is removed, an allowed call is stamped and runs.
 func TestAnAutoAllowedBashCallRunsStampedThroughASession(t *testing.T) {
+	t.Parallel()
 	var approve func(*openresponses.FunctionCall, string) bool
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{
@@ -336,6 +340,7 @@ func outputs(s *Session) []string {
 // task's now) read .env though the user's policy denied it, because the
 // policy was not applied to it.
 func TestAPeerIsGovernedByTheParentsPolicy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var lastModel *twoModels
 	run := func(t *testing.T, rules policy.Rules, childCalls [][2]string, approve func(c *openresponses.FunctionCall, reason string) bool) (o Options, s *Session, asked []string) {
@@ -434,6 +439,7 @@ func TestAPeerIsGovernedByTheParentsPolicy(t *testing.T) {
 // directory's file alone without one. The user's file comes first and
 // the nearest file last.
 func TestTheAGENTSmdChainRunsFromTheRepositoryRoot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		git   string // where .git is, under base; "" none
@@ -494,6 +500,7 @@ func TestTheAGENTSmdChainRunsFromTheRepositoryRoot(t *testing.T) {
 // nothing, a FIFO, which a read would wait on, and a link between the
 // repository's root and a session started below it.
 func TestAnAGENTSmdTheWorkspaceRefusesIsLeftOut(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		setup  func(t *testing.T, o *Options, outside string) (refused string)
@@ -568,6 +575,7 @@ func (n noLinks) FS() fs.FS { return struct{ fs.FS }{n.Local.FS()} }
 // this machine, and named by the workspace's root; a workspace that
 // cannot read links refuses it too.
 func TestAContainersInstructionsComeFromItsFiles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		wrap  func(*workspace.Local) workspace.Workspace
@@ -655,6 +663,7 @@ func TestAContainersInstructionsComeFromItsFiles(t *testing.T) {
 // the workspace's root, as the start lines show it. A file of one line
 // over the budget is cut to agentsmd's marker alone.
 func TestAnAGENTSmdOverTheBudgetIsNamedByItsPath(t *testing.T) {
+	t.Parallel()
 	o := options(t, &echo.Adapter{})
 	write(t, filepath.Join(o.Dir, "AGENTS.md"), strings.Repeat("x", 65<<10))
 	s, err := New(context.Background(), o)
@@ -680,6 +689,7 @@ func TestAnAGENTSmdOverTheBudgetIsNamedByItsPath(t *testing.T) {
 // line, as here, to agentsmd's marker alone) and Info says which bound
 // it was.
 func TestTheAGENTSmdBudget(t *testing.T) {
+	t.Parallel()
 	const own = 2 << 10
 	for _, tc := range []struct {
 		name             string
@@ -731,6 +741,7 @@ func TestTheAGENTSmdBudget(t *testing.T) {
 // one that is also a file of the chain is read once; --agents-md=false
 // turns them off with the rest.
 func TestTheGlobalAGENTSmdFiles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		off    bool
@@ -807,6 +818,7 @@ func TestTheGlobalAGENTSmdFiles(t *testing.T) {
 // holds the bytes sent. A resumed session reads the same chain and
 // sends the same instructions.
 func TestAnAGENTSmdOverTheBudgetIsCutAndSent(t *testing.T) {
+	t.Parallel()
 	line := strings.Repeat("x", 1023) + "\n"
 	m := &requests{}
 	o := options(t, m)

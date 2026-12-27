@@ -172,6 +172,7 @@ func userMessages(s *Session, text string) int {
 // reaches the session as the untrusted, framed user message under the
 // source-event trigger, and the cursor is saved to the cursors file.
 func TestEventsOverAStdioCommandServer(t *testing.T) {
+	t.Parallel()
 	e := newStdioEvents(t, &gated{})
 	s, err := New(t.Context(), e.o)
 	if err != nil {
@@ -268,6 +269,7 @@ func TestEventsResumeAfterAStdioServerIsKilled(t *testing.T) {
 
 // Closing the session ends the server process and the watch: no process
 // and no goroutine of it is left.
+// Serial: it looks at every goroutine of the process.
 func TestEventsOverStdioEndWithTheSession(t *testing.T) {
 	hubRunning := func() bool {
 		buf := make([]byte, 1<<20)
@@ -304,6 +306,7 @@ func TestEventsOverStdioEndWithTheSession(t *testing.T) {
 // (-p): the server runs, nothing polls it and no event reaches the
 // session or the cursors file.
 func TestAStdioServersEventsBlockIsIgnoredWithoutTheOption(t *testing.T) {
+	t.Parallel()
 	e := newStdioEvents(t, &echo.Adapter{})
 	e.o.Events = false
 	s, err := New(t.Context(), e.o)
@@ -359,8 +362,7 @@ func TestEventsOverAStdioServerInAnExecutor(t *testing.T) {
 	defer cancel()
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
-	t.Setenv(executorRoot, t.TempDir())
-	ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{}, testClient)
+	ex, err := openCommand(ctx, testExecutorArgv(t.TempDir()), LaunchOptions{}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}

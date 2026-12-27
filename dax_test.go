@@ -67,6 +67,7 @@ func deployExtension() extension.Extension {
 }
 
 func TestTheProgramsExtensionsFollowDaxsLessThoseLeftOut(t *testing.T) {
+	t.Parallel()
 	defaults := []extension.Extension{{Name: coding.Name}, {Name: a2a.Name}, {Name: memory.Name}}
 	for _, tc := range []struct {
 		name string
@@ -109,6 +110,7 @@ func TestTheProgramsExtensionsFollowDaxsLessThoseLeftOut(t *testing.T) {
 // with or without an agent in the settings, never a tool per agent, and can
 // be left out like the others.
 func TestDaxA2AIsADefault(t *testing.T) {
+	t.Parallel()
 	var p program
 	// task_model is the removed task tool's claim, owned so that a rule
 	// naming it still builds.
@@ -134,6 +136,7 @@ func TestDaxA2AIsADefault(t *testing.T) {
 // The policy line counts each extension's rules under its source, and
 // with "builtin": false only their asks and denies.
 func TestThePolicyLineNamesEachExtensionsRules(t *testing.T) {
+	t.Parallel()
 	exts := []extension.Extension{
 		{Name: "acme-deploy", Policy: policy.Rules{Allow: []string{"deploy(staging)"}, Ask: []string{"deploy(prod)"}}},
 		{Name: "acme-docs"},
@@ -150,6 +153,7 @@ func TestThePolicyLineNamesEachExtensionsRules(t *testing.T) {
 // An extension's tool runs in the terminal client like dax's own, drawn
 // by its renderer, and the client is the program's by name.
 func TestTheTUIRunsAndDrawsAnExtensionsTool(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"deploy", `{"env":"staging"}`}}}
 	ext := deployExtension()
 	r := startRig(t, m, policy.Rules{},
@@ -168,6 +172,7 @@ func TestTheTUIRunsAndDrawsAnExtensionsTool(t *testing.T) {
 }
 
 func TestWithNameNamesTheProgram(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		opts          []Option
@@ -191,6 +196,7 @@ func TestWithNameNamesTheProgram(t *testing.T) {
 }
 
 func TestMainReportsAnErrorUnderTheProgramsName(t *testing.T) {
+	t.Parallel()
 	if got := Main(context.Background(), []string{"sessions", "gc", "nonsense"}, WithName("acme", "")); got != 1 {
 		t.Errorf("Main = %d, want 1", got)
 	}
@@ -203,6 +209,7 @@ func TestMainReportsAnErrorUnderTheProgramsName(t *testing.T) {
 // dax's extensions says of its own tools: a workspace tool, a harness
 // tool, and Unknown for a tool none names (an MCP server's).
 func TestTheFrontsClassifyDaxsTools(t *testing.T) {
+	t.Parallel()
 	var p program
 	exts, err := p.selected(choice{Agents: true, Skills: true, MemoryDir: t.TempDir(), Peers: []a2a.Remote{{Name: "peer", URL: "https://peer.example"}}})
 	if err != nil {

@@ -18,6 +18,7 @@ import (
 // file it came from, the default, the mode and the grant sets with
 // their scope; dax attach shows the same lines from the served info.
 func TestPermissionsListsTheRulesAndWhereTheyCameFrom(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"bash", `{"command":"echo hello"}`}}}
 	userPath := filepath.Join(t.TempDir(), "config.json")
 	r := startRig(t, m, policy.Rules{Allow: []string{"bash(git push:*)"}}, func(o *agent.Options) {
@@ -74,6 +75,7 @@ func TestPermissionsListsTheRulesAndWhereTheyCameFrom(t *testing.T) {
 // and names its allowed-tools; a name that is no learned skill is
 // refused (#159).
 func TestSkillsApprove(t *testing.T) {
+	t.Parallel()
 	r := startRig(t, &steps{}, policy.Rules{}, nil, nil, false)
 	ctx := context.Background()
 	dir := filepath.Join(r.o.UserDir, "learned", "fix-migration")
@@ -100,6 +102,7 @@ func TestSkillsApprove(t *testing.T) {
 // A rule saved by name, held back, is listed as that, from the info
 // alone, which a served session sends too.
 func TestPermissionsListsWhatIsHeldBack(t *testing.T) {
+	t.Parallel()
 	info := agent.Info{Policy: &agent.PolicyInfo{Mode: policy.ModeDefault, Default: "ask", Held: []string{"mcp__p__ping"}}}
 	got := strings.Join(permissionLines(info), "\n")
 	for _, want := range []string{"held back (saved by name, with no server recorded", "\n  mcp__p__ping"} {

@@ -17,6 +17,7 @@ import (
 // call is owed what it returned, never "whether it ran is not recorded",
 // and is not run again (#162).
 func TestACallThatReturnedBeforeAStopIsAnsweredWithItsResult(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &batched{calls: [][2]string{{"read", `{"path":"AGENTS.md"}`}, {"bash", `{"command":"sleep 30"}`}}}
 	o := options(t, model)

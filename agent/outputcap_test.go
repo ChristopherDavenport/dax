@@ -33,6 +33,7 @@ func big() extension.Extension {
 // a log, where the error is, arrives; the whole is kept with the session
 // and read back by read_output (#172).
 func TestALongResultIsCutAndKept(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{calls: [][2]string{{"bash", `{"command":"seq 1 30000; echo ERR"}`}}})
 	o.Extensions = append(o.Extensions, big())

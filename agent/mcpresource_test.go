@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -17,10 +16,10 @@ import (
 // untrusted, never as the person's words; a name no server has is text
 // (#176).
 func TestAnMCPResourceMentionIsAttachedAsTheServers(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
-	o.MCP = []MCPServer{{Name: "team", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "team", Command: testServer()}}
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
@@ -63,10 +62,10 @@ func TestAnMCPResourceMentionIsAttachedAsTheServers(t *testing.T) {
 // A word is a mention only of a server the session has, so a path that
 // happens to hold a colon is not one (#176, #166).
 func TestIsMCPMention(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
-	o.MCP = []MCPServer{{Name: "team", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "team", Command: testServer()}}
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +87,7 @@ func TestIsMCPMention(t *testing.T) {
 // A resource's text is cut on a rune's first byte, at 100 KiB each and
 // at 256 KiB for all a line's mentions attach.
 func TestAResourceIsCutOnARuneAndALineIsCapped(t *testing.T) {
+	t.Parallel()
 	big := strings.Repeat("é", maxResource) // two bytes each
 	left := maxMentioned
 	var texts []string

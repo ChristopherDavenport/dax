@@ -24,6 +24,7 @@ func (c runningControls) State() agentturn.State { return agentturn.State{Runnin
 // The served place-end command ends the serving with the choice the
 // person made, and refuses what the local /return and /abandon refuse.
 func TestServedPlaceEndCommand(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		raw     string
@@ -83,6 +84,7 @@ func TestServedPlaceEndCommand(t *testing.T) {
 // The first choice holds: a second place-end (return, then abandon) is
 // refused naming the first, and the serving stops once, for the first.
 func TestServedPlaceEndFirstChoiceHolds(t *testing.T) {
+	t.Parallel()
 	pe := &placeEnd{}
 	stopped := 0
 	end := sessionEnd{place: pe, stop: func() { stopped++ }}
@@ -108,6 +110,7 @@ func TestServedPlaceEndFirstChoiceHolds(t *testing.T) {
 // The attached view says the request was made and that the serving process
 // says how it went, naming the choice.
 func TestAnAttachedEndSaysHowItWent(t *testing.T) {
+	t.Parallel()
 	for how, want := range map[string]string{
 		"return":  "asked the served session to end and return its place; the serving process says how it went",
 		"abandon": "asked the served session to end and abandon its place; the serving process says how it went",
@@ -122,6 +125,7 @@ func TestAnAttachedEndSaysHowItWent(t *testing.T) {
 // choice, as the person's own do in the serving process: the place's end
 // is set and dax serve stops.
 func TestAnAttachedViewEndsAServedPlaceWithItsChoice(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"return", "abandon"} {
 		t.Run(how, func(t *testing.T) {
 			pe := &placeEnd{}
@@ -135,7 +139,7 @@ func TestAnAttachedViewEndsAServedPlaceWithItsChoice(t *testing.T) {
 				}
 				// The cleanup waits on done too.
 				s.done <- nil
-			case <-time.After(15 * time.Second):
+			case <-time.After(patience):
 				t.Fatalf("the served session did not end after /%s", how)
 			}
 			if got := pe.get(); got != how {

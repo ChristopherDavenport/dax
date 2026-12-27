@@ -20,6 +20,7 @@ import (
 )
 
 func TestAReportsEventHeaderIsWholeAsTheModelReadsIt(t *testing.T) {
+	t.Parallel()
 	frame := daxa2a.New(daxa2a.Options{}).FrameEvent
 	s := &Session{frames: map[string]eventFramer{daxa2a.AgentSendTool: frame}}
 	const uuid = "0192f1c4-7b2e-7c9a-9d51-3f6a2b8e4c10"

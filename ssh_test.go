@@ -7,6 +7,7 @@ package dax
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,8 +24,8 @@ import (
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
 
-// fakeSSH puts a program called ssh on PATH for the test and returns the
-// directory holding what it saw: "calls", its arguments, and "env", its
+// fakeSSH makes a program called ssh, which dax finds on the PATH overSSH gives
+// it, and returns the directory holding it and what it saw: "calls", its arguments, and "env", its
 // environment. A file "swap" there, of two directories, makes the remote a
 // machine whose first one holds what the second does here: what it is asked
 // to serve and what it reports are under the first name.
@@ -44,6 +45,7 @@ while [ $# -gt 0 ]; do
 done
 shift
 cd "$d/home" || exit 255
+unset @RUN@
 export HOME="$d/home" PATH=/usr/bin:/bin
 case $1 in
   *ws-ready*) if [ -f "$d/swap" ]; then
@@ -59,12 +61,25 @@ if [ -f "$d/nolang" ]; then
 fi
 exec sh -c "$1"
 `, "@DIR@", dir)
+	script = strings.ReplaceAll(script, "@RUN@", runDaxEnv) // ssh carries no variables
 	write(t, filepath.Join(dir, "home", ".keep"), "")
 	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return dir
+}
+
+// overSSH runs dax in dir as its own process, with fakeSSH's ssh first on its
+// PATH, and returns an error holding what it wrote to standard error if it did
+// not exit 0.
+func overSSH(t *testing.T, fake, dir string, args ...string) error {
+	t.Helper()
+	path := "PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH")
+	_, stderr, err := startDax(t, dir, "", []string{path}, args...)
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr))
+	}
+	return nil
 }
 
 // writer asks once for the file "made" to be written, then answers, and
@@ -115,12 +130,12 @@ func (w *writer) CreateStream(_ context.Context, req openresponses.Request, sink
 // by that URL without ssh, and not by this directory, though its path there
 // is this directory's.
 func TestTheWorkspaceOverSSHOnTheCommandLine(t *testing.T) {
-	h := home(t)
+	t.Parallel()
+	h := t.TempDir()
 	here, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(here)
 	fake := fakeSSH(t)
 	// The remote has a directory at here's path too, with other files:
 	// those of there.
@@ -140,7 +155,7 @@ func TestTheWorkspaceOverSSHOnTheCommandLine(t *testing.T) {
 		"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
 		"--sessions", root, "--mode", "bypassPermissions", "--workspace", url, "-p", "write it",
 	}
-	if err := run(context.Background(), args, program{name: "dax", version: "test"}); err != nil {
+	if err := overSSH(t, fake, here, args...); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(filepath.Join(there, "made")); err != nil || string(b) != "over ssh\n" {
@@ -184,10 +199,10 @@ func TestTheWorkspaceOverSSHOnTheCommandLine(t *testing.T) {
 
 	// The same session is not resumed here, and box.host's ssh is gone.
 	id := strings.Fields(list("", config.Flags{Workspace: str(url)}))[2]
-	err = run(context.Background(), []string{
+	err = overSSH(t, fake, here, []string{
 		"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
 		"--sessions", root, "--resume", id, "-p", "hi",
-	}, program{name: "dax", version: "test"})
+	}...)
 	if err == nil || !strings.Contains(err.Error(), "is not continued in") {
 		t.Errorf("--resume here of a session over ssh: %v", err)
 	}
@@ -195,7 +210,7 @@ func TestTheWorkspaceOverSSHOnTheCommandLine(t *testing.T) {
 		{"--box", "--box-host", "ssh://me@build"},
 		{"--workspace", "ssh://box/x", "--servers-workspace", "ssh://box/y"},
 	} {
-		err := run(context.Background(), append(args, "--sessions", "", "-p", "hi"), program{name: "dax", version: "test"})
+		err := overSSH(t, fake, here, append(args, "--sessions", "", "-p", "hi")...)
 		want := "docker over ssh is gone: use --workspace ssh://me@build/path"
 		if args[0] == "--workspace" {
 			want = "--servers-workspace: an ssh URL is for the session's workspace"
@@ -209,15 +224,15 @@ func TestTheWorkspaceOverSSHOnTheCommandLine(t *testing.T) {
 // An editor's files are on this machine, so --front acp is refused over
 // ssh, whether the flag or your file names the workspace, before ssh runs.
 func TestACPIsRefusedOverSSH(t *testing.T) {
-	h := home(t)
-	t.Chdir(t.TempDir())
+	t.Parallel()
+	h := t.TempDir()
 	fake := fakeSSH(t)
 	url := "ssh://box" + t.TempDir()
 	cfg := filepath.Join(h, "ssh.json")
 	write(t, cfg, `{"workspace":{"url":"`+url+`"}}`)
 	for _, over := range [][]string{{"--workspace", url}, {"--config", cfg}} {
 		args := append([]string{"--provider", "openresponses", "--base-url", "http://127.0.0.1:1/v1", "--model", "m", "--sessions", t.TempDir(), "--front", "acp"}, over...)
-		err := run(context.Background(), args, program{name: "dax", version: "test"})
+		err := overSSH(t, fake, t.TempDir(), args...)
 		if err == nil || !strings.Contains(err.Error(), "--front acp does not go with a workspace over ssh") || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%v: %v", over, err)
 		}
@@ -231,13 +246,13 @@ func TestACPIsRefusedOverSSH(t *testing.T) {
 // one recorded over ssh among them, and goes with no flag that would pick a
 // project.
 func TestSessionsListAll(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	home(t)
 	root := filepath.Join(t.TempDir(), "sessions")
 	one, two := t.TempDir(), t.TempDir()
 	server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(&writer{})))
 	defer server.Close()
-	fakeSSH(t)
+	fake := fakeSSH(t)
 	there, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -246,9 +261,8 @@ func TestSessionsListAll(t *testing.T) {
 		dir  string
 		over []string
 	}{{one, nil}, {two, nil}, {two, []string{"--workspace", "ssh://box" + there}}} {
-		t.Chdir(r.dir)
 		args := append([]string{"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m", "--sessions", root, "--mode", "bypassPermissions", "-p", "write it"}, r.over...)
-		if err := run(ctx, args, program{name: "dax", version: "test"}); err != nil {
+		if err := overSSH(t, fake, r.dir, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -292,6 +306,7 @@ func TestSessionsListAll(t *testing.T) {
 // The banner of a run over ssh names the host, with its port, and the
 // directory.
 func TestTheSSHBanner(t *testing.T) {
+	t.Parallel()
 	ws, err := workspace.NewLocal(t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -315,12 +330,11 @@ func (w described) Descriptor() workspace.Descriptor { return w.d }
 // with its cap), where the tools act, and a remote whose program does not
 // serve language tools is said so in plain words, before the session starts.
 func TestLanguageServersOverSSH(t *testing.T) {
-	home(t)
+	t.Parallel()
 	here, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(here)
 	fake := fakeSSH(t)
 	server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(&writer{})))
 	defer server.Close()
@@ -329,7 +343,7 @@ func TestLanguageServersOverSSH(t *testing.T) {
 		"--sessions", filepath.Join(t.TempDir(), "sessions"), "--mode", "bypassPermissions",
 		"--workspace", "ssh://me@box" + here, "--language-servers", "go", "--language-servers-max", "2", "-p", "write it",
 	}
-	if err := run(context.Background(), args, program{name: "dax", version: "test"}); err != nil {
+	if err := overSSH(t, fake, here, args...); err != nil {
 		t.Fatal(err)
 	}
 	calls, err := os.ReadFile(filepath.Join(fake, "calls"))
@@ -347,12 +361,12 @@ func TestLanguageServersOverSSH(t *testing.T) {
 
 	// The same session against a remote program that has no such flag.
 	write(t, filepath.Join(fake, "nolang"), "")
-	err = run(context.Background(), args, program{name: "dax", version: "test"})
+	err = overSSH(t, fake, here, args...)
 	if err == nil || !strings.Contains(err.Error(), "the remote program does not serve language tools") {
 		t.Errorf("a remote with no language tools: %v", err)
 	}
 	// Without the setting the same remote is fine.
-	if err := run(context.Background(), append(args[:len(args)-6:len(args)-6], "-p", "write it"), program{name: "dax", version: "test"}); err != nil {
+	if err := overSSH(t, fake, here, append(args[:len(args)-6:len(args)-6], "-p", "write it")...); err != nil {
 		t.Errorf("a remote with no language tools, none asked: %v", err)
 	}
 }

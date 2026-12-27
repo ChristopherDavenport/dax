@@ -313,6 +313,7 @@ var harnessTools = []string{"make", "return", "abandon", "status", "discards", "
 // A made workspace's harness tools are offered to no model, found by no name, given to no
 // peer and run by no call, though the grant of its tools covers their names.
 func TestTheHarnessToolsReachNoModel(t *testing.T) {
+	t.Parallel()
 	// A copy, whose place the fake maker ends if it is returned or abandoned.
 	r := newSpacesRig(t, true, nil)
 	r.create(t, `{"name":"w","from":"box"}`)
@@ -355,6 +356,7 @@ func TestTheHarnessToolsReachNoModel(t *testing.T) {
 // what a yes covers, unless a rule of the person's allows it; a drop asks though a rule
 // allows the close.
 func TestWhatAsks(t *testing.T) {
+	t.Parallel()
 	const covers = "after a yes every tool in the workspace runs unasked, with no network"
 	const ignored = "takes its ignored files, but for those whose names look like a secret's"
 	all := [][2]string{bashCall("w", "echo ran"), {"mcp__w__read", `{"path":"README"}`}, {"mcp__w__fetch", `{"ecosystem":"go"}`}}
@@ -372,6 +374,7 @@ func TestWhatAsks(t *testing.T) {
 		{name: "an ask of one tool", rules: policy.Rules{Ask: []string{"mcp__w__fetch"}}, asked: []string{"workspace_create", "mcp__w__fetch"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			r := newSpacesRig(t, false, func(o *agent.Options) { o.Policy.User = c.rules })
 			r.create(t, `{"name":"w"}`)
 			out := r.run(t, all...)
@@ -394,6 +397,7 @@ func TestWhatAsks(t *testing.T) {
 		})
 	}
 	t.Run("a drop", func(t *testing.T) {
+		t.Parallel()
 		// A copy, whose place the fake maker ends when it is abandoned.
 		r := newSpacesRig(t, true, func(o *agent.Options) {
 			o.Policy.User.Allow = []string{"workspace_close", "workspace_create"}
@@ -419,6 +423,7 @@ func TestWhatAsks(t *testing.T) {
 // From the directory, work done with the workspace's tools comes back as a named branch.
 // From the box's place and from a made workspace, it is brought into that one.
 func TestWhereACopysWorkGoes(t *testing.T) {
+	t.Parallel()
 	const commit = "echo two > two.txt && git add two.txt && git -c user.name=t -c user.email=t@t commit -qm two"
 	r := newSpacesRig(t, true, nil)
 	r.create(t, `{"name":"a"}`)
@@ -451,6 +456,7 @@ func TestWhereACopysWorkGoes(t *testing.T) {
 
 // A close cancelled while the box brings the work still ends with the workspace closed.
 func TestACancelDuringABringDoesNotCutIt(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, true, nil)
 	r.create(t, `{"name":"w","from":"box"}`)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -473,6 +479,7 @@ func TestACancelDuringABringDoesNotCutIt(t *testing.T) {
 // agent or a peer, whatever the person's rules allow, and leaving plan gives it back. A
 // workspace's read is refused too: the box's tools say nothing over MCP of only looking.
 func TestPlanModeChangesNothing(t *testing.T) {
+	t.Parallel()
 	bash := bashCall("w", "echo ran")
 	changes := [][2]string{bash,
 		{"mcp__w__write", `{"path":"new.txt","content":"x"}`},
@@ -524,6 +531,7 @@ func TestPlanModeChangesNothing(t *testing.T) {
 // A peer handed a workspace's tool loses it when the workspace closes, and no workspace
 // of the name is made again to give it another.
 func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
 	r.model.child = [][2]string{bashCall("w", "touch peer-was-here && ls")}
@@ -548,9 +556,10 @@ func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
 // works; once it is, the peer takes no message, and a resumed session does not build it
 // again.
 func TestAPeerWorksInAWorkspace(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
-	r.model.child = [][2]string{bashCall("w", "sleep 3; echo peer-was-here")}
+	r.model.child = [][2]string{bashCall("w", "sleep 8; echo peer-was-here")}
 	create := func(args string) [2]string {
 		return [2]string{"peer_create", `{"name":"p","description":"d",` + args + `}`}
 	}
@@ -637,6 +646,7 @@ func (r *spacesRig) resume(t *testing.T) {
 // later one of the name: the peer goes on without it and is told, and one with none
 // left takes no message, which a further resume finds the same.
 func TestARecordedPeerDoesNotTakeALaterWorkspacesTool(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
 	p, q := &peerModel{}, &peerModel{}
@@ -663,6 +673,7 @@ func TestARecordedPeerDoesNotTakeALaterWorkspacesTool(t *testing.T) {
 // A send that comes while a workspace is being closed, its return under way, is refused,
 // though the peer was idle when the close looked. A close that fails leaves it open.
 func TestASendDuringACloseIsRefused(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
 	r.run(t, [2]string{"peer_create", `{"name":"p","description":"d","workspace":"w"}`})
@@ -685,6 +696,7 @@ func TestASendDuringACloseIsRefused(t *testing.T) {
 
 // An A2A caller is offered none of the three tools, nor any of a workspace.
 func TestAnA2ACallerHasNoWorkspaceTools(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
 	cfg := r.s.PeerConfig()
@@ -720,6 +732,7 @@ func TestAnA2ACallerHasNoWorkspaceTools(t *testing.T) {
 // config that does not resolve offers none. A server made here is made once and swept
 // through its first workspace.
 func TestOpeningAPlace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	b := &boxWorkspaces{ctx: ctx, rw: true}
 	if _, err := b.Open(ctx); err == nil || !strings.Contains(err.Error(), "in a --box session in mode rw") {
@@ -781,6 +794,7 @@ func TestOpeningAPlace(t *testing.T) {
 
 // The tools are there only with a maker, and no peer can be given one.
 func TestTheWorkspaceToolsAreSelectedWithAMaker(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		of   choice

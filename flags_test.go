@@ -32,6 +32,7 @@ func parsed(t *testing.T, args []string) *cobra.Command {
 // Every rule between flags, each way: the flag alone is refused, and
 // beside the one it goes with it is not.
 func TestFlagRelations(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		rels relations
@@ -111,6 +112,7 @@ func TestFlagRelations(t *testing.T) {
 // config.Flags is what was given: nothing for no flag, and each field
 // as its flag fills it.
 func TestFlagsLandWhenGiven(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want config.Flags
@@ -246,6 +248,7 @@ func TestOldFlagSpellingsSayWhatToWrite(t *testing.T) {
 // A flag's value is the flag's, whatever it looks like: only a word in
 // a flag's place is checked for an old spelling.
 func TestOldFlagSpellingsSkipFlagValues(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want string // in the error; empty: none
@@ -281,6 +284,7 @@ func TestOldFlagSpellingsSkipFlagValues(t *testing.T) {
 // Shell completion is cobra's, of the line as the shell wrote it: a
 // serve-only flag's value completes as any other.
 func TestCompletionIsNotCheckedForOldSpellings(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want string // in the output
@@ -307,6 +311,7 @@ func TestCompletionIsNotCheckedForOldSpellings(t *testing.T) {
 
 // No arguments is a line with none: never the process's own, which
 // cobra would read for nil.
+// Serial: it sets os.Args.
 func TestNilArgsAreNoArguments(t *testing.T) {
 	// The test binary's own -test.* flags are ones pflag skips: give the
 	// process an argument dax would refuse.
@@ -356,6 +361,7 @@ func TestFlagsOfTheOtherCommandAreRefused(t *testing.T) {
 
 // dax help <command> shows the command's own flags, two dashes each.
 func TestSubcommandHelpShowsItsFlags(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want []string

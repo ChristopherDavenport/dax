@@ -13,6 +13,7 @@ import (
 // /mode reads and switches the session's permission mode, in every
 // front, and dax serve offers it to dax attach as a named command.
 func TestTheModeCommand(t *testing.T) {
+	t.Parallel()
 	r := startFront(t, &steps{}, nil)
 	ctx := context.Background()
 	res, err := command(ctx, r.sess, r.sess, "/mode", false)
@@ -44,6 +45,7 @@ func TestTheModeCommand(t *testing.T) {
 // Shift-Tab moves the terminal client's session to its next mode, which
 // the status line's mode segment shows.
 func TestShiftTabCyclesTheModes(t *testing.T) {
+	t.Parallel()
 	r := startRig(t, &steps{}, policy.Rules{}, nil, func(f *tuiFront) {
 		f.info.Status = &config.Status{Segments: []string{"session", "mode"}}
 	}, true)

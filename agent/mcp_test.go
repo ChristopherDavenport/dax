@@ -18,16 +18,45 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// The test binary is also the servers the tests start, told which by its
+// arguments, which a server's own children do not inherit as they would a
+// variable.
+const (
+	// testServerArg makes it the test MCP server; the words after it change
+	// it ("noisy", "page") or tell one command line from another.
+	testServerArg = "dax-test-mcp"
+	// testExecutorArg, with a directory after it, makes it `dax execute`
+	// over that directory.
+	testExecutorArg = "dax-test-executor"
+)
+
+// testServerArgv is the test MCP server's command, and testServer the same as
+// a command line.
+func testServerArgv(words ...string) []string {
+	return append([]string{os.Args[0], testServerArg}, words...)
+}
+
+func testServer(words ...string) string { return strings.Join(testServerArgv(words...), " ") }
+
+// testExecutorArgv is the command of `dax execute` over dir, then more.
+func testExecutorArgv(dir string, more ...string) []string {
+	return append([]string{os.Args[0], testExecutorArg, dir}, more...)
+}
+
 // TestMain lets the test binary be the MCP server the tests start: two
 // tools, leak, that says what its environment holds, and where, its
 // directory and process id, and addPlacementTools' ping and secret; or, with
-// executorRoot set, `dax execute` over that directory; or, with
+// testExecutorArg and a directory, `dax execute` over that directory; or, with
 // restartableServer and a directory as its arguments, the server
 // serveRestartable makes of that directory; or, as a fake ssh runs
 // it, dax workspace-mcp (serveWorkspaceMCP).
 func TestMain(m *testing.M) {
-	// Asked for by its arguments before the environment, since a server
-	// an executor starts inherits the executor's.
+	// A program built with -race sleeps a second as it exits. The children
+	// these tests start are this program, and the sleeps were a quarter of the
+	// package's time. A race a child hits while it runs is still printed; one
+	// its goroutines would reach in that second is not. This process read
+	// GORACE as it started, and sleeps.
+	os.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	if len(os.Args) == 3 && os.Args[1] == restartableServer {
 		os.Exit(serveRestartable(os.Args[2]))
 	}
@@ -37,14 +66,18 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == "workspace-mcp" {
 		os.Exit(serveWorkspaceMCP(os.Args[2:]))
 	}
-	if dir := os.Getenv(executorRoot); dir != "" {
-		if err := serveExecutor(dir); err != nil {
+	if len(os.Args) > 1 && os.Args[1] == testExecutorArg {
+		if len(os.Args) < 3 {
+			os.Exit(2) // and not run the tests
+		}
+		if err := serveExecutor(os.Args[2]); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
 	}
-	if os.Getenv("DAX_TEST_MCP_SERVER") == "1" {
-		if os.Getenv("DAX_TEST_MCP_NOISE") == "1" {
+	if len(os.Args) > 1 && os.Args[1] == testServerArg {
+		words := os.Args[2:]
+		if slices.Contains(words, "noisy") {
 			os.Stderr.WriteString("start \x1b[2K\x1b]0;pwned\x07\r\u202eshout\n")
 		}
 		srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "1"}, nil)
@@ -60,7 +93,7 @@ func TestMain(m *testing.M) {
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, struct{}{}, nil
 			})
 		addPlacementTools(srv)
-		if os.Getenv(pageToolEnv) == "1" {
+		if slices.Contains(words, "page") {
 			addPageTool(srv)
 		}
 		// A prompt, which a user runs as a slash command (#176).
@@ -82,6 +115,10 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
+// childEnv is what an environment a test writes out itself needs for the
+// children run in it: TestMain's GORACE.
+func childEnv() string { return "GORACE=" + os.Getenv("GORACE") }
 
 func toolNames(s *Session) []string {
 	var names []string
@@ -106,13 +143,12 @@ func leak(t *testing.T, s *Session, name string) string {
 
 // #14 of the review: /mcp add skipped the mcp__ prefix.
 func TestMCPToolsAreNamedMcpServerTool(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	t.Setenv("OPENAI_API_KEY", "sk-leak")
 	t.Setenv("MY_TOKEN", "tok-leak")
 	t.Setenv("PLAIN", "visible")
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
-	o.MCP = []MCPServer{{Name: "cfg", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "cfg", Command: testServer()}}
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +163,7 @@ func TestMCPToolsAreNamedMcpServerTool(t *testing.T) {
 	}
 
 	// /mcp add goes through the same naming.
-	if _, err := s.AddMCP(ctx, "added", os.Args[0]); err != nil {
+	if _, err := s.AddMCP(ctx, "added", testServer()); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(toolNames(s), "mcp__added__leak") {
@@ -136,7 +172,7 @@ func TestMCPToolsAreNamedMcpServerTool(t *testing.T) {
 
 	// pass_env gives a named variable and no other.
 	o2 := options(t, &echo.Adapter{})
-	o2.MCP = []MCPServer{{Name: "p", Command: os.Args[0]}}
+	o2.MCP = []MCPServer{{Name: "p", Command: testServer()}}
 	o2.PassEnv = []string{"MY_TOKEN"}
 	s2, err := New(ctx, o2)
 	if err != nil {
@@ -149,7 +185,7 @@ func TestMCPToolsAreNamedMcpServerTool(t *testing.T) {
 
 	// The provider's key variable is removed whatever its name.
 	o3 := options(t, &echo.Adapter{})
-	o3.MCP = []MCPServer{{Name: "k", Command: os.Args[0]}}
+	o3.MCP = []MCPServer{{Name: "k", Command: testServer()}}
 	o3.KeyEnv = "PLAIN"
 	s3, err := New(ctx, o3)
 	if err != nil {
@@ -162,6 +198,7 @@ func TestMCPToolsAreNamedMcpServerTool(t *testing.T) {
 }
 
 func TestMCPNamesAreChecked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	s, err := New(ctx, o)
@@ -186,10 +223,8 @@ func TestMCPNamesAreChecked(t *testing.T) {
 func TestAnMCPServersStderrIsCleaned(t *testing.T) {
 	var got syncBuffer
 	defer CaptureWarnings(&got)()
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	t.Setenv("DAX_TEST_MCP_NOISE", "1")
 	o := options(t, &echo.Adapter{})
-	o.MCP = []MCPServer{{Name: "noisy", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "noisy", Command: testServer("noisy")}}
 	s, err := New(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
@@ -215,10 +250,8 @@ func TestAnMCPServersStderrIsCleaned(t *testing.T) {
 func TestAHostMCPServersStderrNamesTheServer(t *testing.T) {
 	var got syncBuffer
 	defer CaptureWarnings(&got)()
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	t.Setenv("DAX_TEST_MCP_NOISE", "1")
 	o := options(t, &echo.Adapter{})
-	o.MCP = []MCPServer{{Name: "hosted", Command: os.Args[0], Host: true}}
+	o.MCP = []MCPServer{{Name: "hosted", Command: testServer("noisy"), Host: true}}
 	s, err := New(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
@@ -256,18 +289,17 @@ func (s *starter) Start(ctx context.Context, c workspace.Command) (workspace.Pro
 // workspace can start a process, with the workspace's environment,
 // and ends with the session.
 func TestAnMCPServerStartsInTheWorkspace(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	t.Setenv("PLAIN", "this machine")
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
-	local, err := workspace.NewLocal(o.Dir, []string{"DAX_TEST_MCP_SERVER=1", "PLAIN=the workspace"})
+	local, err := workspace.NewLocal(o.Dir, []string{"PLAIN=the workspace", childEnv()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer local.Close()
 	ws := &starter{Local: local}
 	o.Workspace = ws
-	o.MCP = []MCPServer{{Name: "ws", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "ws", Command: testServer()}}
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +307,7 @@ func TestAnMCPServerStartsInTheWorkspace(t *testing.T) {
 	if got := leak(t, s, "mcp__ws__leak"); got != "key=[] token=[] plain=[the workspace]" {
 		t.Errorf("environment: %s", got)
 	}
-	if _, err := s.AddMCP(ctx, "added", os.Args[0]); err != nil {
+	if _, err := s.AddMCP(ctx, "added", testServer()); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(toolNames(s), "mcp__added__leak") {
@@ -284,7 +316,7 @@ func TestAnMCPServerStartsInTheWorkspace(t *testing.T) {
 	ws.mu.Lock()
 	started, procs := slices.Clone(ws.started), slices.Clone(ws.procs)
 	ws.mu.Unlock()
-	if len(started) != 2 || strings.Join(started[0].Args, "|") != os.Args[0] || started[0].Dir != "" || started[0].Stream == nil {
+	if len(started) != 2 || strings.Join(started[0].Args, "|") != strings.Join(testServerArgv(), "|") || started[0].Dir != "" || started[0].Stream == nil {
 		t.Fatalf("started: %+v", started)
 	}
 
@@ -457,6 +489,7 @@ func (s *syncBuffer) String() string {
 // An MCP server's command line is split as the executor's and the key
 // command's are: quotes keep a space in a word, nothing is expanded.
 func TestAnMCPServersCommandIsSplitAsAShellSplitsWords(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in   string
 		want []string

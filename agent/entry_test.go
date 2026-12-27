@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -90,6 +89,7 @@ func ranThere(ctx context.Context, ex *Executor) (string, bool) {
 
 // OpenWorkspace refuses an entry that cannot be opened before it connects.
 func TestOpenWorkspaceRefuses(t *testing.T) {
+	t.Parallel()
 	var dialed atomic.Int32
 	dial := func(context.Context) (mcp.Transport, error) {
 		dialed.Add(1)
@@ -126,6 +126,7 @@ func TestOpenWorkspaceRefuses(t *testing.T) {
 // gone, and Dial is not called again. Without it, Dial is called again after a
 // loss, and the call that follows goes on over what it makes.
 func TestAWorkspaceIsDialedAgainUnlessOnce(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		once  bool
@@ -246,8 +247,7 @@ func TestEachKindOfWorkspaceOpensAlike(t *testing.T) {
 			return Workspace{Dial: transportDial(ct), Once: true, Made: true}
 		}},
 		{"a command", func(t *testing.T) Workspace {
-			t.Setenv(executorRoot, t.TempDir())
-			w, err := CommandWorkspace([]string{os.Args[0]}, LaunchOptions{})
+			w, err := CommandWorkspace(testExecutorArgv(t.TempDir()), LaunchOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}

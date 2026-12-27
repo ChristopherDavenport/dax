@@ -179,6 +179,7 @@ func (g *gated) CreateStream(ctx context.Context, req openresponses.Request, sin
 // recorded as an input that is not the person's words: its own trigger,
 // the untrusted label, the wrapper around the payload.
 func TestAnEventWhileIdleStartsARunAndIsRecordedAsUntrusted(t *testing.T) {
+	t.Parallel()
 	es := newEventServer(t)
 	model := &gated{}
 	o := eventOptions(t, model, es)
@@ -235,6 +236,7 @@ func TestAnEventWhileIdleStartsARunAndIsRecordedAsUntrusted(t *testing.T) {
 // An event that arrives during a run is a follow-up, taken when the run
 // would otherwise end, in the same run: never a steer.
 func TestAnEventDuringARunIsAFollowUp(t *testing.T) {
+	t.Parallel()
 	es := newEventServer(t)
 	model := &gated{gate: make(chan struct{})}
 	o := eventOptions(t, model, es)
@@ -278,6 +280,8 @@ func TestAnEventDuringARunIsAFollowUp(t *testing.T) {
 // At most agentturn.EventBound events of a subscription wait for a busy
 // session; past it the watch is refused and resumes from the last
 // cursor taken, so none is lost.
+// Serial: the watch is refused and resumed several times, seconds of the bound
+// waitCond allows, which a test beside it on two processors used up.
 func TestEventsWaitingForABusySessionAreNotLost(t *testing.T) {
 	es := newEventServer(t)
 	model := &gated{gate: make(chan struct{})}
@@ -313,6 +317,7 @@ func TestEventsWaitingForABusySessionAreNotLost(t *testing.T) {
 // An event's payload is cut at EventPayloadBytes, at a character, and
 // the cut is said.
 func TestAnEventsPayloadIsCut(t *testing.T) {
+	t.Parallel()
 	s := &Session{}
 	id := mcpclient.SourceID("ci", "deploy", nil)
 	s.sources.set(id, "ci")
@@ -333,6 +338,7 @@ func TestAnEventsPayloadIsCut(t *testing.T) {
 // trigger, never the person's; a source the session does not know as an
 // MCP subscription is named as it was watched, its id beside.
 func TestAnEventsItemIsNotThePersons(t *testing.T) {
+	t.Parallel()
 	id := mcpclient.SourceID("ci", "deploy", nil)
 	s := &Session{}
 	s.sources.set(id, "ci")
@@ -374,6 +380,7 @@ func TestAnEventsItemIsNotThePersons(t *testing.T) {
 // session ran is delivered to the next, and one already delivered is
 // not delivered again.
 func TestEventsResumeFromTheSavedCursorAcrossASession(t *testing.T) {
+	t.Parallel()
 	es := newEventServer(t)
 	o := eventOptions(t, &gated{}, es)
 	s, err := New(t.Context(), o)
@@ -416,6 +423,7 @@ func TestEventsResumeFromTheSavedCursorAcrossASession(t *testing.T) {
 // A server whose session ends is started again and polled from the
 // saved cursor: the event emitted meanwhile arrives.
 func TestEventsResumeAfterTheServerRestarts(t *testing.T) {
+	t.Parallel()
 	es := newEventServer(t)
 	o := eventOptions(t, &gated{}, es)
 	s, err := New(t.Context(), o)
@@ -465,6 +473,7 @@ func TestEventsOfAServerThatDoesNotServeThemAreWarnedOf(t *testing.T) {
 // An events block asks nothing of a one-shot run, which ends with its
 // answer: the session does not offer the extension, nor poll.
 func TestEventsAreNotTakenWithoutTheOption(t *testing.T) {
+	t.Parallel()
 	es := newEventServer(t)
 	o := eventOptions(t, &echo.Adapter{}, es)
 	o.Events = false
@@ -485,6 +494,7 @@ func TestEventsAreNotTakenWithoutTheOption(t *testing.T) {
 // A session that cannot serve an events block refuses it at start: a
 // dedicated session is not yet served, a project's server may have none.
 func TestAnEventsBlockTheSessionCannotServeIsRefused(t *testing.T) {
+	t.Parallel()
 	es := newEventServer(t)
 	o := eventOptions(t, &echo.Adapter{}, es)
 	o.MCP[0].Events.Dedicated = true
@@ -506,6 +516,7 @@ func TestAnEventsBlockTheSessionCannotServeIsRefused(t *testing.T) {
 }
 
 // No watch of a subscription outlives its server or its session.
+// Serial: it looks at every goroutine of the process.
 func TestEventGoroutinesEndWithTheServerAndTheSession(t *testing.T) {
 	hubRunning := func() bool {
 		buf := make([]byte, 1<<20)
@@ -542,6 +553,7 @@ func TestEventGoroutinesEndWithTheServerAndTheSession(t *testing.T) {
 // The cursor file is private and keyed by the source's id: server, type
 // and arguments.
 func TestFileCursors(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "user")
 	f := &fileCursors{path: filepath.Join(dir, mcpEventsFile)}
 	a := sourceCursors{store: f}
@@ -580,6 +592,7 @@ func TestFileCursors(t *testing.T) {
 // the watch kept until one is saved under the source's id; the save
 // goes under the id, and the old key is left in place.
 func TestSourceCursorsReadTheOldKeyUntilTheNewIsSaved(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &fileCursors{path: filepath.Join(t.TempDir(), "user", mcpEventsFile)}
 	args := json.RawMessage(`{"env":"prod"}`)
@@ -626,6 +639,7 @@ func sourceRecords(t *testing.T, s *Session) []agenttool.Background {
 // consent of the user's config; a resume ends the one the process
 // before left open as lost and starts it again.
 func TestASubscriptionIsOnTheRecordAsASource(t *testing.T) {
+	t.Parallel()
 	es := newEventServer(t)
 	o := eventOptions(t, &gated{}, es)
 	s, err := New(t.Context(), o)
@@ -693,6 +707,7 @@ func (m *controlSeen) CreateStream(ctx context.Context, req openresponses.Reques
 // context carries the control and the questions' elicitor, so a call it
 // makes that asks reaches the person.
 func TestAnEventStartedRunHasTheKitsRunContext(t *testing.T) {
+	t.Parallel()
 	es := newEventServer(t)
 	model := &controlSeen{}
 	o := eventOptions(t, model, es)
@@ -713,6 +728,7 @@ func TestAnEventStartedRunHasTheKitsRunContext(t *testing.T) {
 // the server out, is watched again once the server answers, and its
 // events reach the session again.
 func TestASubscriptionIsWatchedAgainAfterAnOutage(t *testing.T) {
+	t.Parallel()
 	es := newEventServer(t)
 	o := eventOptions(t, &gated{}, es)
 	o.watchMaxFailures, o.rewatchEvery = 1, 20*time.Millisecond

@@ -12,6 +12,7 @@ import (
 // another's is the user's context_window for it, lowered by the
 // project's, and unknown without either or a vendor (#207).
 func TestASwitchTakesTheNewModelsWindow(t *testing.T) {
+	t.Parallel()
 	start := modelinfo.Info{Source: "anthropic", ContextWindow: 200000}.WithWindow(0, 0, 50000)
 	of := windowsByModel(nil, "big", start, map[string]int64{"small": 32000, "mid": 64000}, map[string]int64{"mid": 16000})
 	for _, tc := range []struct {

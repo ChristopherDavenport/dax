@@ -71,6 +71,7 @@ func onModel(model string, tools []string, background bool) [][2]string {
 // deny refuses one. This is the policy test of dax-a2a's peer_model:
 // allow peer_create, ask peer_model.
 func TestAPeerOnAnotherModelAsks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		calls [][2]string
@@ -106,6 +107,7 @@ func TestAPeerOnAnotherModelAsks(t *testing.T) {
 			user: policy.Rules{Allow: []string{"task_model(opus-9)"}}, asks: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			model := &picking{parent: scripted{calls: tc.calls}}
 			o := withPeers(t, model, &agents.Options{})
 			o.Model, o.SubagentModel = "pro", "flash"
@@ -148,6 +150,7 @@ func TestAPeerOnAnotherModelAsks(t *testing.T) {
 // refused before it starts: one call to an unpriced model would stop
 // every later call of the session.
 func TestAPeerOnAnUnpricedModelIsRefused(t *testing.T) {
+	t.Parallel()
 	model := &picking{parent: scripted{calls: onModel("opus-9", nil, false)}}
 	o := withPeers(t, model, &agents.Options{})
 	o.Model, o.SubagentModel = "pro", "flash"
@@ -179,6 +182,7 @@ func TestAPeerOnAnUnpricedModelIsRefused(t *testing.T) {
 // peer_create describes its model argument: with no catalogue, the
 // session's sub-agent model as the default, then any other id.
 func TestPeerCreateSaysHowModelsAreSpelled(t *testing.T) {
+	t.Parallel()
 	model := &picking{}
 	o := withPeers(t, model, &agents.Options{})
 	o.Model, o.SubagentModel = "pro", "flash"

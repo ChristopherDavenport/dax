@@ -55,14 +55,13 @@ func serveDir(t *testing.T, dir string, env []string) (url, token string) {
 // The record names the workspace as remote at the URL, never the
 // token, and dax sessions list finds it by the URL without dialing.
 func TestASessionOverAServedWorkspace(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	t.Setenv("PLAIN", "this machine")
 	ctx := context.Background()
 	servedDir := t.TempDir()
 	write(t, filepath.Join(servedDir, "README.md"), "# served\n")
 	write(t, filepath.Join(servedDir, "AGENTS.md"), "Served instructions.\n")
 	write(t, filepath.Join(servedDir, ".dax", "skills", "deploy", "SKILL.md"), "---\nname: deploy\ndescription: How to deploy the served project.\n---\nRun make deploy.\n")
-	url, token := serveDir(t, servedDir, append(tool.DefaultEnv(nil), "DAX_TEST_MCP_SERVER=1", "PLAIN=the workspace"))
+	url, token := serveDir(t, servedDir, append(tool.DefaultEnv(nil), "PLAIN=the workspace"))
 	ws, err := remote.Dial(ctx, url+"/", remote.WithHTTPClient(bearer(t, url+"/", token)))
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +78,7 @@ func TestASessionOverAServedWorkspace(t *testing.T) {
 	}}
 	o := options(t, model)
 	o.Workspace = ws
-	o.MCP = []MCPServer{{Name: "ws", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "ws", Command: testServer()}}
 	o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
 	s, err := New(ctx, o)
 	if err != nil {
@@ -172,11 +171,10 @@ func TestASessionOverAServedWorkspace(t *testing.T) {
 // Exec is refused, and an MCP server runs on this machine, as in any
 // workspace that cannot start a process.
 func TestAServedWorkspaceWithoutExec(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	t.Setenv("PLAIN", "this machine")
 	ctx := context.Background()
 	dir := t.TempDir()
-	local, err := workspace.NewLocal(dir, []string{"DAX_TEST_MCP_SERVER=1", "PLAIN=the workspace"})
+	local, err := workspace.NewLocal(dir, []string{"PLAIN=the workspace", childEnv()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +201,7 @@ func TestAServedWorkspaceWithoutExec(t *testing.T) {
 	}
 	o := options(t, &scripted{})
 	o.Workspace = ws
-	o.MCP = []MCPServer{{Name: "ws", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "ws", Command: testServer()}}
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +217,7 @@ func TestAServedWorkspaceWithoutExec(t *testing.T) {
 // the session, saying why, where your own still runs here; and a trust
 // given while they ran there does not hold for running here.
 func TestAProjectsServersDoNotMoveHere(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	local, err := workspace.NewLocal(dir, nil)
@@ -246,7 +244,7 @@ func TestAProjectsServersDoNotMoveHere(t *testing.T) {
 	o.Workspace = ws
 	o.MCPTrustFile = filepath.Join(t.TempDir(), "trust", "mcp-trust.json")
 	o.TrustMCP = true
-	o.MCP = []MCPServer{{Name: "mine", Command: os.Args[0]}, {Name: "theirs", Command: os.Args[0], Project: true}}
+	o.MCP = []MCPServer{{Name: "mine", Command: testServer()}, {Name: "theirs", Command: testServer(), Project: true}}
 	if s, err := New(ctx, o); err == nil {
 		s.Close()
 		t.Fatal("a project's server started on this machine")

@@ -121,7 +121,7 @@ func (e *editor) call(method string, params any) rpcMsg {
 	select {
 	case m := <-ch:
 		return m
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		e.t.Fatalf("%s: no answer", method)
 	}
 	return rpcMsg{}
@@ -157,7 +157,7 @@ func (e *editor) stop() {
 	e.in.Close()
 	select {
 	case <-e.done:
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		e.t.Fatal("the ACP front did not end with its input")
 	}
 }
@@ -180,6 +180,7 @@ func has(us []acp.SessionUpdate, kind, text string) bool {
 // permission waits, a cwd outside the start directory is refused, and the
 // session loads in a new process, replayed from the record. (#167)
 func TestAnEditorDrivesDaxOverACP(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	dir := filepath.Join(base, "project")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -292,7 +293,7 @@ func TestAnEditorDrivesDaxOverACP(t *testing.T) {
 // grant for one of their tools waits for it, and goes to that server
 // alone, through a load with another server of the name too.
 func TestALoadedSessionsGrantWaitsForTheEditorsServer(t *testing.T) {
-	t.Setenv(testMCPServerEnv, "1")
+	t.Parallel()
 	base := t.TempDir()
 	dir := filepath.Join(base, "project")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -321,7 +322,7 @@ func TestALoadedSessionsGrantWaitsForTheEditorsServer(t *testing.T) {
 			return acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: option}}
 		})
 		e.call(acp.MethodInitialize, acp.InitializeRequest{ProtocolVersion: 1})
-		servers := []acp.MCPServer{{Name: "p", Command: os.Args[0], Args: args}}
+		servers := []acp.MCPServer{{Name: "p", Command: os.Args[0], Args: append([]string{testServerArg}, args...)}}
 		if id == "" {
 			var created acp.NewSessionResponse
 			json.Unmarshal(e.call(acp.MethodSessionNew, acp.NewSessionRequest{CWD: dir, MCPServers: servers}).Result, &created)
@@ -358,6 +359,7 @@ func TestALoadedSessionsGrantWaitsForTheEditorsServer(t *testing.T) {
 // An editor's /follow is refused, as dax's other slash commands are, so
 // what command queues for one is the person at the terminal's alone.
 func TestAnEditorHasNoFollow(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	sess, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: &steps{}, Dir: base,

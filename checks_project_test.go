@@ -14,6 +14,7 @@ import (
 // directory: with project_file "on" a box, an executor (command or URL), ssh, a dialed
 // workspace and a hub get no project check and no project text from this machine's files.
 func TestAProjectFileIsReadOnlyInThisMachinesDirectory(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		s    config.Settings
@@ -46,6 +47,7 @@ func TestAProjectFileIsReadOnlyInThisMachinesDirectory(t *testing.T) {
 
 // A project that is found and gets no check is named in the place statement, with why.
 func TestAProjectWithNoCheckIsNamedInTheStatement(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "package.json"), `{"scripts":{"test":"vitest run"}}`)
 	for enabled, want := range map[string]int{"typescript": 1, "go": 0} {
@@ -65,6 +67,7 @@ func TestAProjectWithNoCheckIsNamedInTheStatement(t *testing.T) {
 // A check whose whole ask would be over the bound is not offered, with a note saying so
 // (its name cleaned); a check under it is.
 func TestAProjectCheckTooLongToShowIsNotOffered(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	long := strings.Repeat("x", 5000)
 	write(t, filepath.Join(dir, "workspace.md"), "---\nchecks:\n  small:\n    run: [\"true\"]\n  huge:\n    run: [\"true\", \""+long+"\"]\n---\nBody.\n")

@@ -67,6 +67,7 @@ func goplsUnder(t *testing.T, dir string) []string {
 // running asks the person for the start, answers with the right place, and a
 // second query asks nothing; the session's end ends the server.
 func TestLanguageToolsAskOnceForTheStartAndEndWithTheSession(t *testing.T) {
+	t.Parallel()
 	needGopls(t)
 	ctx := context.Background()
 	query := `{"file":"b.go","line":3,"symbol":"Hello"}`
@@ -129,6 +130,7 @@ func TestLanguageToolsAskOnceForTheStartAndEndWithTheSession(t *testing.T) {
 // language_server's status, stop and rescan run unasked, and its start asks, as
 // a query that would start a server does.
 func TestLanguageServerStopAndRescanAreAllowedAndStartAsks(t *testing.T) {
+	t.Parallel()
 	needGopls(t)
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{
@@ -172,6 +174,7 @@ func TestLanguageServerStopAndRescanAreAllowedAndStartAsks(t *testing.T) {
 
 // Off by default: with no extension built, a session offers no language tool.
 func TestLanguageToolsAreOffByDefault(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	s, err := New(ctx, o)
@@ -190,6 +193,7 @@ func TestLanguageToolsAreOffByDefault(t *testing.T) {
 // would run it, as for any extension with Tools: the session does not start
 // with the language tools missing unsaid.
 func TestLanguageToolsOnAnExecutorWithoutTheSetAreRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := offeredOptions(t, &scripted{}, offerOver(t, fetchSet))
 	o.Extensions = append(o.Extensions, language.New(language.Options{Servers: []string{"go"}}))
@@ -207,6 +211,7 @@ func TestLanguageToolsOnAnExecutorWithoutTheSetAreRefused(t *testing.T) {
 // is a session without them, not one that fails to start: the extension, served
 // by whoever runs the tools, builds none and claims the set where it is offered.
 func TestLanguageToolsServedByAPlaceThatDoesNotServeThemStartTheSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := offeredOptions(t, &scripted{}, offerOver(t, fetchSet))
 	o.Extensions = append(o.Extensions, language.New(language.Options{Servers: []string{"go"}, Served: true}))
@@ -226,6 +231,7 @@ func TestLanguageToolsServedByAPlaceThatDoesNotServeThemStartTheSession(t *testi
 // builds none) may still have rules, matchers and a read-only list that name
 // them: the session starts and offers none of them.
 func TestAnExtensionMayNameSetToolsItDoesNotBuild(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)

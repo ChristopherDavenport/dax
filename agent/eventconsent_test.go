@@ -66,6 +66,7 @@ func taskConsent(t *testing.T, s *Session) (string, bool) {
 // else starts. (A project's rule cannot allow an extension's tool: the
 // call asks.) The consent is on the task's started record.
 func TestATasksEventsStartARunOnlyWithTheConsentOfItsCall(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		user    policy.Rules

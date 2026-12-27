@@ -16,6 +16,7 @@ import (
 // host's rule as the decider, and the model is not told the user
 // denied it.
 func TestNobodyAnsweringIsNotThePersonsRefusal(t *testing.T) {
+	t.Parallel()
 	sess, _ := sessionOver(t, &steps{parent: [][2]string{{"bash", `{"command":"touch ASKED"}`}}})
 	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go"}, in: bufio.NewScanner(strings.NewReader(""))}
 	_ = f.run(t.Context(), sess, sess)

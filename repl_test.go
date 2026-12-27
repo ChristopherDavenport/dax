@@ -31,6 +31,7 @@ import (
 )
 
 func TestAnswerLine(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		line        string
 		allow, stop bool
@@ -85,6 +86,7 @@ func toldOfRefusal(t *testing.T, sess *agent.Session) string {
 // run; the model is told the same words either way (#150). -p asks in
 // line, so its answer is read only once the question is shown.
 func TestARefusalGoesOnOrStops(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		line   string
 		reason agentturn.Reason
@@ -122,6 +124,7 @@ func TestARefusalGoesOnOrStops(t *testing.T) {
 // The REPL's own n and s, typed once the question is shown: n refuses
 // and the run goes on, s refuses and ends it (#150).
 func TestTheREPLRefusesAndGoesOnOrStops(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		line   string
 		reason agentturn.Reason
@@ -141,7 +144,7 @@ func TestTheREPLRefusesAndGoesOnOrStops(t *testing.T) {
 			pw.Write([]byte("go\n"))
 			waitIn(t, out, "? allow bash")
 			pw.Write([]byte(tc.line))
-			deadline := time.Now().Add(15 * time.Second)
+			deadline := time.Now().Add(patience)
 			for !strings.Contains(out.String(), "["+string(tc.reason)) {
 				if time.Now().After(deadline) {
 					t.Fatalf("the run never ended %s:\n%s", tc.reason, out.String())
@@ -169,6 +172,7 @@ func TestTheREPLRefusesAndGoesOnOrStops(t *testing.T) {
 // standard input, and what the user says after the y reaches the
 // sub-agent with the result.
 func TestTheREPLAnswersAQuestionWithANote(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m := &steps{
@@ -218,14 +222,14 @@ func TestTheREPLAnswersAQuestionWithANote(t *testing.T) {
 		if q.Call == nil || q.Call.Name != "write" || !strings.Contains(q.Elicitation.Message, "the worker sub-agent asks") {
 			t.Fatalf("asked %+v", q)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("no question was asked")
 	}
 	waitIn(t, out, "? allow write")
 	pw.Write([]byte("y keep it short\n"))
 	// The run that sent the message ends at once: the peer's answer comes
 	// later, and starts a run of its own.
-	deadline := time.After(15 * time.Second)
+	deadline := time.After(patience)
 	for answered := false; !answered; {
 		select {
 		case end := <-ended:
@@ -254,6 +258,7 @@ func TestTheREPLAnswersAQuestionWithANote(t *testing.T) {
 // The REPL shows what a sub-agent's question is about from the asked
 // call's decision, once, beside the question's own text.
 func TestTheREPLShowsWhatAQuestionIsAbout(t *testing.T) {
+	t.Parallel()
 	call := func(subject string) *agentturn.AskedCall {
 		return &agentturn.AskedCall{CallID: "c1", Name: "bash", Args: json.RawMessage(`{"command":"touch CHILD"}`),
 			Decision: &agentturn.ToolDecision{Action: agentturn.Defer, Subject: subject}}
@@ -308,6 +313,7 @@ func printSession(t *testing.T, ctx context.Context, m *steps, edit ...func(*age
 // nobody answered, so the record names nobody, not the person at the
 // terminal.
 func TestPrintAtTheEndOfItsInputAnswersForNobody(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &steps{
 		parent: askPeer("write the file"),
@@ -362,6 +368,8 @@ var opened = func() chan struct{} { c := make(chan struct{}); close(c); return c
 
 // -p asks about a peer's call after the run that sent the message ended too,
 // and what the person types answers it; with --timeout over, it ends.
+// Serial: the peer goes on 50 ms after the run ended, by when -p has to be
+// waiting, and -p stops after 3 seconds.
 func TestPrintAsksAfterItsRunEnded(t *testing.T) {
 	for _, answers := range []bool{true, false} {
 		t.Run(fmt.Sprintf("answered %v", answers), func(t *testing.T) {
@@ -404,7 +412,7 @@ func TestPrintAsksAfterItsRunEnded(t *testing.T) {
 			go func() { done <- f.run(ctx, sess, sess) }()
 			select {
 			case <-done:
-			case <-time.After(15 * time.Second):
+			case <-time.After(patience):
 				t.Fatal("-p did not end")
 			}
 			if !late.Load() {
@@ -419,6 +427,8 @@ func TestPrintAsksAfterItsRunEnded(t *testing.T) {
 
 // A line answers what it was typed under: while -p asks about a call of the
 // run's own, a peer's question waits its turn.
+// Serial: the peer's question has 100 ms to be shown wrongly, which under
+// load it might not reach.
 func TestPrintAsksOneQuestionAtATime(t *testing.T) {
 	ctx := context.Background()
 	m := ordered{main: opened, peer: make(chan struct{}), steps: &steps{
@@ -445,7 +455,7 @@ func TestPrintAsksOneQuestionAtATime(t *testing.T) {
 	go func() { done <- f.run(ctx, sess, sess) }()
 	select {
 	case <-asked:
-	case <-time.After(15 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the peer's question was not asked beside the run's own")
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -456,7 +466,7 @@ func TestPrintAsksOneQuestionAtATime(t *testing.T) {
 	pw.Close()
 	select {
 	case <-done:
-	case <-time.After(15 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("-p did not end")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "MAIN")); err != nil {
@@ -471,6 +481,7 @@ func TestPrintAsksOneQuestionAtATime(t *testing.T) {
 // rules wait off the question's delivery, so the abort is not held
 // behind them.
 func TestPrintStopsWhileAQuestionWaitsOnALine(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// The run that sent the message is still going when the peer asks.
 	m := ordered{peer: opened, steps: &steps{
@@ -491,7 +502,7 @@ func TestPrintStopsWhileAQuestionWaitsOnALine(t *testing.T) {
 	go func() { done <- f.run(ctx, sess, sess) }()
 	select {
 	case <-done:
-	case <-time.After(15 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the run did not stop while the question waited on a line")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "NEVER")); err == nil {
@@ -504,7 +515,7 @@ func TestPrintStopsWhileAQuestionWaitsOnALine(t *testing.T) {
 // it is idle.
 func waitAfter(t *testing.T, w *syncBuf, mark, sub string) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		s := w.String()
 		if i := strings.LastIndex(s, mark); i >= 0 && strings.Contains(s[i+len(mark):], sub) {
@@ -520,7 +531,7 @@ func waitAfter(t *testing.T, w *syncBuf, mark, sub string) {
 // waitIn waits for sub in what w holds.
 func waitIn(t *testing.T, w *syncBuf, sub string) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(patience)
 	for !strings.Contains(w.String(), sub) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%q never shown:\n%s", sub, w.String())
@@ -535,6 +546,8 @@ func waitIn(t *testing.T, w *syncBuf, sub string) {
 // message, and the question waits for a line typed after it. The REPL
 // is kept busy (a !sleep) while the question arrives and the line is
 // typed, so both are waiting when it looks.
+// Serial: the line has half a second to answer the question wrongly, which
+// under load it might not reach.
 func TestALineTypedBeforeAQuestionDoesNotAnswerIt(t *testing.T) {
 	ctx := context.Background()
 	m := &steps{
@@ -568,7 +581,7 @@ func TestALineTypedBeforeAQuestionDoesNotAnswerIt(t *testing.T) {
 	pw.Close()
 	select {
 	case <-done:
-	case <-time.After(15 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the REPL did not end")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "NEVER")); err == nil {
@@ -580,6 +593,7 @@ func TestALineTypedBeforeAQuestionDoesNotAnswerIt(t *testing.T) {
 // 0.21's trigger kind human); the output of a command they ran with !
 // is not (#183).
 func TestTheREPLRecordsTypedInputAsThePersons(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sess, _ := printSession(t, ctx, &steps{})
 	pr, pw := io.Pipe()

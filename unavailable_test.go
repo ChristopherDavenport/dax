@@ -12,6 +12,7 @@ import (
 // A set the session was set up to use and the workspace does not serve is one line,
 // once; a set nobody configured is none; what is served is none.
 func TestSetsConfiguredButNotServedAreUnavailable(t *testing.T) {
+	t.Parallel()
 	served := func(ids ...string) func(string) bool {
 		return func(id string) bool {
 			for _, s := range ids {

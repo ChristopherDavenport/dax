@@ -48,6 +48,7 @@ func (m perPrompt) CreateStream(ctx context.Context, req openresponses.Request, 
 // "a" grants the offered rule for the session: a later call it covers
 // runs unasked in this session, and a new session asks again.
 func TestASessionGrantAnswersLaterCallsInThisSessionOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := perPrompt{"go": {{"bash", `{"command":"echo hello"}`}}, "again": {{"bash", `{"command":"echo hello"}`}}}
 	o := options(t, model)
@@ -89,6 +90,7 @@ func TestASessionGrantAnswersLaterCallsInThisSessionOnly(t *testing.T) {
 // "A" keeps the rule for the project: a new session in it runs the call
 // unasked, and a session in another project asks.
 func TestASavedGrantHoldsForTheProjectAlone(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{calls: [][2]string{{"bash", `{"command":"echo hello"}`}}})
 	o.Policy = confirmPolicy(t)
@@ -140,6 +142,7 @@ func TestASavedGrantHoldsForTheProjectAlone(t *testing.T) {
 // nor for a line the analyzer does not read, and a rule dax did not
 // offer is refused.
 func TestNoGrantOverARulesAsk(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{calls: [][2]string{{"read", `{"path":".env"}`}, {"bash", `{"command":"echo $(id)"}`}, {"bash", `{"command":"echo hi"}`}}})
 	o.Policy = confirmPolicy(t)
@@ -174,6 +177,7 @@ func TestNoGrantOverARulesAsk(t *testing.T) {
 // makes none, so a controller's rules cannot keep a rule for the
 // session or the project (#146's review, L1).
 func TestARulesApprovalMakesNoGrant(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := perPrompt{"go": {{"bash", `{"command":"echo hello"}`}}, "again": {{"bash", `{"command":"echo hello"}`}}}
 	o := options(t, model)
@@ -217,6 +221,7 @@ func (m exploring) CreateStream(ctx context.Context, req openresponses.Request, 
 // too (#146's review, L3), in dontAsk as well; a sub-agent's call it
 // does not cover is still asked.
 func TestASessionGrantReachesTheSubagents(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"default", "dontAsk"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
@@ -268,6 +273,7 @@ func TestASessionGrantReachesTheSubagents(t *testing.T) {
 // whose question an escalation may put to the person, is offered no
 // grant, since its conversation is not the session's. (#160)
 func TestACallersSubagentIsOfferedNoGrant(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
@@ -309,6 +315,7 @@ func TestACallersSubagentIsOfferedNoGrant(t *testing.T) {
 // memory pass's "yes, always") with the scope it decides under, held
 // or not in the engine at the moment. (#160)
 func TestPermissionsListASubagentsOwnGrant(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)

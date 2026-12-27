@@ -20,6 +20,7 @@ import (
 // call and grants the rule for the session: the same call again runs
 // unasked.
 func TestTheTUIGrantsForTheSession(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"bash", `{"command":"echo hello"}`}}}
 	r := startTUI(t, m, policy.Rules{}, nil)
 	r.type_("go\r")
@@ -39,6 +40,7 @@ func TestTheTUIGrantsForTheSession(t *testing.T) {
 // The REPL's answer a grants the offered rule for the session, and A
 // keeps it for the project; the question says which rule.
 func TestGrantLine(t *testing.T) {
+	t.Parallel()
 	o := agent.GrantOffer{Rule: "bash(go test:*)", Saved: true}
 	for _, tc := range []struct {
 		line string
@@ -71,6 +73,7 @@ func TestGrantLine(t *testing.T) {
 // In the REPL, a approves the call and grants the offered rule for the
 // session: asked again, the same call runs unasked.
 func TestTheREPLGrantsForTheSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &steps{parent: [][2]string{{"bash", `{"command":"echo hello"}`}}}
 	sess, _ := printSession(t, ctx, m)
@@ -90,7 +93,7 @@ func TestTheREPLGrantsForTheSession(t *testing.T) {
 	waitAfter(t, out, "[done", "\n> ")
 	mark := len(out.String())
 	pw.Write([]byte("go\n"))
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(patience)
 	for strings.Count(out.String(), "[done") < 2 {
 		if time.Now().After(deadline) {
 			t.Fatalf("the second run never ended:\n%s", out.String())
@@ -110,6 +113,7 @@ func TestTheREPLGrantsForTheSession(t *testing.T) {
 // them, offers a, for the session alone, when the session offers a
 // rule: never A, which a question has no confirm for. (#160)
 func TestAnAskedCallsQuestionOffersASessionGrant(t *testing.T) {
+	t.Parallel()
 	q := agentturn.Question{Elicitation: agenttool.Elicitation{Message: "the memory pass sub-agent asks: a write"},
 		Call: &agentturn.AskedCall{CallID: "c1", Name: "memory_save", Args: []byte(`{}`)}}
 	got := questionTextOffer(q, agent.GrantOffer{Rule: "memory_save", Saved: true})

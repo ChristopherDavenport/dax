@@ -54,6 +54,7 @@ func (m *bashOnce) CreateStream(_ context.Context, req openresponses.Request, si
 // recorded marked is_error and its entry failed, the text unchanged, and
 // one that exits 0 is neither.
 func TestABashCommandThatExitsNonZeroIsRecordedAsAnErrorResult(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		command, tail string
 		failed        bool

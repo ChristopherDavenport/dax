@@ -15,6 +15,7 @@ import (
 // once it ends: its calls and whether one reached an open world; the
 // session waits for it before it closes. (#160 a)
 func TestAnAfterRunHookIsToldWhatTheRunDid(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{calls: [][2]string{{"ls", `{}`}}})
 	got := make(chan extension.Run, 4)

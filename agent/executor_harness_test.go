@@ -107,6 +107,7 @@ func harnessSession(t *testing.T, ex *Executor) *Session {
 // act: the status line, a snapshot's change and a checkout's state are
 // the served repository's, not the project's on this machine.
 func TestTheHarnessGitReadsTheServedWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	served := t.TempDir()
 	serveRepo(t, served, "served")
@@ -164,6 +165,7 @@ func TestTheHarnessGitReadsTheServedWorkspace(t *testing.T) {
 // executor: in the served directory, and with the output and the status
 // its own command gave, as a local one's do.
 func TestAUserCommandRunsWhereTheToolsAct(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	served := t.TempDir()
 	top, err := filepath.EvalSymlinks(served)
@@ -205,6 +207,7 @@ func TestAUserCommandRunsWhereTheToolsAct(t *testing.T) {
 // neutralised by the environment the commands run in, so no read says so;
 // in both the program never runs.
 func TestTheHarnessGitWithholdsARepositoryConfigThatRunsAProgramOverTheWire(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cases := []struct {
 		name       string
@@ -247,6 +250,7 @@ func TestTheHarnessGitWithholdsARepositoryConfigThatRunsAProgramOverTheWire(t *t
 // reads off: each is refused as unsupported, nothing runs on this
 // machine in its place, and the project's own repository is not read.
 func TestWithoutTheProcessExtensionTheHarnessGitStaysOff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	served := t.TempDir()
 	serveRepo(t, served, "served")

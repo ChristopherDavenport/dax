@@ -9,6 +9,7 @@ import (
 // /mcp says where a server runs by the workspace's name when the session has
 // more than one, and as it did when it has one.
 func TestMCPListingNamesTheWorkspace(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		m    agent.MCPServerInfo
 		want string

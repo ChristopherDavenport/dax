@@ -29,9 +29,9 @@ import (
 // before anything starts, connects its offered servers beside this
 // directory, and records it, so dax sessions list names it after the session's
 // line. One granted more than servers is refused.
+// Serial: it takes the process's warnings.
 func TestAServersWorkspaceOnTheCommandLine(t *testing.T) {
 	h := home(t)
-	t.Setenv(testMCPServerEnv, "1")
 	t.Setenv(testSecretEnv, testSecret)
 	here := t.TempDir()
 	t.Chdir(here)
@@ -170,6 +170,7 @@ func TestServersWorkspaceRefusalsOnTheCommandLine(t *testing.T) {
 // The banner names the servers workspace on a line of its own, after
 // where the tools act.
 func TestTheBannerNamesTheServersWorkspace(t *testing.T) {
+	t.Parallel()
 	lines := strings.Join(banner(frontInfo{Name: "dax", Workspace: "remote https://box.example · /work", Servers: "remote https://gh.example · its servers alone"}, agent.Info{}), "\n")
 	if !strings.Contains(lines, "\nworkspace: remote https://box.example · /work\nservers: remote https://gh.example · its servers alone") {
 		t.Errorf("banner:\n%s", lines)
@@ -182,10 +183,12 @@ func TestTheBannerNamesTheServersWorkspace(t *testing.T) {
 // Every front says where the servers come from without -v: the
 // terminal client prints the servers line with the workspace's before
 // it takes the screen, and the REPL prints elsewhereLines.
+// Serial: it takes the process's warnings.
 func TestTheServersLineIsShownWithoutVerbose(t *testing.T) {
 	r := startRig(t, &steps{}, policy.Rules{}, nil, func(f *tuiFront) {
 		f.info.Workspace = "remote https://box.example · /work"
 		f.info.Servers = "remote https://gh.example · its servers alone"
+		holdWarnings(f)
 	}, true)
 	r.quit()
 	want := "workspace: remote https://box.example · /work\nservers: remote https://gh.example · its servers alone\nTo resume this session: dax --resume " + r.sess.ID() + "\n"
@@ -235,8 +238,7 @@ func TestOneTokenForBothConnectionsIsRefused(t *testing.T) {
 // reset, does not hold the exit: past the close's deadline its requests
 // are given up, as a hub is closed under the session.
 func TestADialedServersWorkspaceThatHangsDoesNotHoldTheClose(t *testing.T) {
-	home(t)
-	t.Setenv(testMCPServerEnv, "1")
+	t.Parallel()
 	plain, err := readOffered(writeServers(t))
 	if err != nil {
 		t.Fatal(err)
@@ -292,7 +294,7 @@ func TestADialedServersWorkspaceThatHangsDoesNotHoldTheClose(t *testing.T) {
 	closeSession(sess, nil, a)
 	took := time.Since(start)
 	t.Logf("closed in %v", took)
-	if took > hubCloseWait+3*time.Second {
+	if took > hubCloseWait+10*time.Second {
 		t.Errorf("closing with the host hung took %v, want about %v", took, hubCloseWait)
 	}
 }

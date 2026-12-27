@@ -25,6 +25,7 @@ import (
 // the person's own files and nested ones have room (#193): what a
 // session needs only for some work goes in a skill.
 func TestDaxsOwnAGENTSmdFitsTheDefaultBudget(t *testing.T) {
+	t.Parallel()
 	const most = 16 << 10
 	fi, err := os.Stat("AGENTS.md")
 	if err != nil {
@@ -38,6 +39,7 @@ func TestDaxsOwnAGENTSmdFitsTheDefaultBudget(t *testing.T) {
 // The release procedure AGENTS.md points to is a skill the session
 // offers: .dax/skills/release, which loads without problems (#193).
 func TestTheReleaseSkillLoads(t *testing.T) {
+	t.Parallel()
 	md, err := os.ReadFile("AGENTS.md")
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +57,7 @@ func TestTheReleaseSkillLoads(t *testing.T) {
 }
 
 func TestTheAGENTSmdNotice(t *testing.T) {
+	t.Parallel()
 	over := func(what string, size int64) agentkit.Omission {
 		return agentkit.Omission{Part: agentsmd.PartID, Source: agentkit.SourceAgentsMD, What: what, Reason: agentsmd.OverBudget.String(), Size: size}
 	}
@@ -112,8 +115,9 @@ func overBudget(t *testing.T, o *agent.Options) {
 
 // The terminal client says, without -v, that an AGENTS.md was cut for
 // the budget, before it takes the screen.
+// Serial: it takes the process's warnings.
 func TestTheTUISaysAnAGENTSmdOverBudgetWithoutVerbose(t *testing.T) {
-	r := startRig(t, &steps{}, policy.Rules{}, func(o *agent.Options) { overBudget(t, o) }, func(f *tuiFront) { f.info.UserConfig = "/u/config.json" }, true)
+	r := startRig(t, &steps{}, policy.Rules{}, func(o *agent.Options) { overBudget(t, o) }, func(f *tuiFront) { f.info.UserConfig = "/u/config.json"; holdWarnings(f) }, true)
 	r.quit()
 	notice := "AGENTS.md: cut " + filepath.Join(r.dir, "AGENTS.md") + " at 64512 bytes, 2048 bytes left out, past the chain's budget of 65536 bytes; agents_md_budget in your config (/u/config.json) raises it\n"
 	if want, pre := notice+"To resume this session: dax --resume "+r.sess.ID()+"\n", r.pre.String(); pre != want {
@@ -123,6 +127,7 @@ func TestTheTUISaysAnAGENTSmdOverBudgetWithoutVerbose(t *testing.T) {
 
 // -p says it on standard error, before the run.
 func TestPrintSaysAnAGENTSmdOverBudgetOnStderr(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	o := agent.Options{
 		Model: "scripted", Streamer: &steps{}, Dir: filepath.Join(base, "project"), Root: filepath.Join(base, "sessions"),
@@ -152,6 +157,7 @@ func TestPrintSaysAnAGENTSmdOverBudgetOnStderr(t *testing.T) {
 // prompt's reply, once (#194), with the same words for a cut file
 // (#197).
 func TestAnEditorIsToldOfAnAGENTSmdOverBudget(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	o := agent.Options{
 		Model: "scripted", Streamer: &steps{}, Dir: filepath.Join(base, "project"), Root: filepath.Join(base, "sessions"),
@@ -194,6 +200,7 @@ func TestAnEditorIsToldOfAnAGENTSmdOverBudget(t *testing.T) {
 // bytes sent and the bytes left out, since its first part is in the
 // instructions; a file left out whole is listed as before.
 func TestTheAssemblyListsACutAGENTSmd(t *testing.T) {
+	t.Parallel()
 	info := agent.Info{Omitted: []agentkit.Omission{
 		{Part: agentsmd.PartID, Source: agentkit.SourceAgentsMD, What: "/w/AGENTS.md", Reason: agentsmd.Truncated.String(), Size: 2048, Kept: 64512},
 		{Part: agentsmd.PartID, Source: agentkit.SourceAgentsMD, What: "/w/a/AGENTS.md", Reason: agentsmd.OverBudget.String(), Size: 10},

@@ -69,6 +69,7 @@ func catalogue(withDefault bool) []agents.ModelEntry {
 // other id, the primary's among them, asks; the roles are refused,
 // naming the entries; naming none runs the default entry.
 func TestAPeerNamesACatalogueEntry(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, model string
 		asks        int
@@ -86,6 +87,7 @@ func TestAPeerNamesACatalogueEntry(t *testing.T) {
 		{name: "subagent is refused naming the entries", model: "subagent", output: "name one of the entries big, fast"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			model := &picking{parent: scripted{calls: onModel(tc.model, nil, false)}}
 			o := withPeers(t, model, &agents.Options{Models: catalogue(true)})
 			o.Model = "pro"
@@ -126,6 +128,7 @@ func TestAPeerNamesACatalogueEntry(t *testing.T) {
 // peer_create is offered with a sub-agent default and not without, its
 // model argument listing the entries sorted by name, the default marked.
 func TestPeerCreateIsOfferedWithASubagentDefault(t *testing.T) {
+	t.Parallel()
 	const listed = "The model the peer runs, by the name of one of these entries: big (q): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"
 	for _, tc := range []struct {
 		name   string

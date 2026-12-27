@@ -21,7 +21,7 @@ func shortRetry(t *testing.T) {
 // waitUntil waits until ok holds.
 func waitUntil(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(patience)
 	for !ok() {
 		if time.Now().After(deadline) {
 			t.Fatalf("never %s", what)
@@ -32,6 +32,7 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 
 // A report herdr refuses is sent again with no new event, and the
 // retry is the one that lands.
+// Serial: it sets herdrRetryFirst and herdrRetryMax.
 func TestHerdrSendsAFailedReportAgain(t *testing.T) {
 	shortRetry(t)
 	sock := newFakeHerdrSocket(t)
@@ -49,6 +50,7 @@ func TestHerdrSendsAFailedReportAgain(t *testing.T) {
 
 // Close stops the retries: a report that keeps failing is not sent
 // again once the host is closed.
+// Serial: it sets herdrRetryFirst and herdrRetryMax.
 func TestHerdrCloseStopsTheRetries(t *testing.T) {
 	shortRetry(t)
 	sock := newFakeHerdrSocket(t)
@@ -70,6 +72,7 @@ func TestHerdrCloseStopsTheRetries(t *testing.T) {
 // begun before the move; it must not change the state of the session
 // the front is on.
 func TestHerdrMoveIgnoresTheOldSessionsLateEvents(t *testing.T) {
+	t.Parallel()
 	sock := newFakeHerdrSocket(t)
 	c := herdr.New("w1:p1", sock.path, "dax", nil)
 	s1 := &fakeHerdrSession{id: "s1"}

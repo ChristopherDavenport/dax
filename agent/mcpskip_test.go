@@ -25,7 +25,6 @@ import (
 // A server that cannot start is skipped with a note, one line, and the
 // session goes on with the others, wherever the server was to run.
 func TestAServerThatCannotStartIsSkipped(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	missing := filepath.Join(t.TempDir(), "no-such-server")
 	for _, tc := range []struct {
 		name string
@@ -39,7 +38,7 @@ func TestAServerThatCannotStartIsSkipped(t *testing.T) {
 			}
 		}},
 		{"in a workspace that starts processes", missing, func(t *testing.T, o *Options) {
-			local, err := workspace.NewLocal(o.Dir, []string{"DAX_TEST_MCP_SERVER=1"})
+			local, err := workspace.NewLocal(o.Dir, []string{childEnv()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -58,7 +57,7 @@ func TestAServerThatCannotStartIsSkipped(t *testing.T) {
 			var got syncBuffer
 			defer CaptureWarnings(&got)()
 			o := options(t, &echo.Adapter{})
-			o.MCP = []MCPServer{{Name: "bad", Command: tc.bad}, {Name: "good", Command: os.Args[0]}}
+			o.MCP = []MCPServer{{Name: "bad", Command: tc.bad}, {Name: "good", Command: testServer()}}
 			tc.set(t, &o)
 			s, err := New(t.Context(), o)
 			if err != nil {
@@ -93,6 +92,7 @@ func TestAServerThatCannotStartIsSkipped(t *testing.T) {
 
 // What is refused before anything starts still ends the session.
 func TestARefusedServerStillEndsTheSession(t *testing.T) {
+	t.Parallel()
 	o := options(t, &echo.Adapter{})
 	o.MCP = []MCPServer{{Name: "p", Command: "x", SecretEnv: []string{"S"}}}
 	if s, err := New(t.Context(), o); err == nil {
@@ -140,14 +140,13 @@ func ownMCP(command string) extension.Extension {
 // The kit numbers its servers in option order, so an extension's own MCP
 // server must not shift which configured server is blamed.
 func TestAnExtensionsMCPServerDoesNotShiftTheSkippedLane(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	missing := filepath.Join(t.TempDir(), "no-such-server")
 	t.Run("a configured server fails", func(t *testing.T) {
 		var got syncBuffer
 		defer CaptureWarnings(&got)()
 		o := options(t, &echo.Adapter{})
-		o.Extensions = append(o.Extensions, ownMCP(os.Args[0]))
-		o.MCP = []MCPServer{{Name: "good", Command: os.Args[0]}, {Name: "bad", Command: missing}}
+		o.Extensions = append(o.Extensions, ownMCP(testServer()))
+		o.MCP = []MCPServer{{Name: "good", Command: testServer()}, {Name: "bad", Command: missing}}
 		s, err := New(t.Context(), o)
 		if err != nil {
 			t.Fatalf("New: %v", err)
@@ -165,7 +164,7 @@ func TestAnExtensionsMCPServerDoesNotShiftTheSkippedLane(t *testing.T) {
 		defer CaptureWarnings(&got)()
 		o := options(t, &echo.Adapter{})
 		o.Extensions = append(o.Extensions, ownMCP(missing))
-		o.MCP = []MCPServer{{Name: "good", Command: os.Args[0]}, {Name: "good2", Command: os.Args[0]}}
+		o.MCP = []MCPServer{{Name: "good", Command: testServer()}, {Name: "good2", Command: testServer()}}
 		if s, err := New(t.Context(), o); err == nil {
 			s.Close()
 			t.Fatal("an extension's own failing server did not end the session")
@@ -227,7 +226,6 @@ func TestAnOfferedServersDeclarationAndListing(t *testing.T) {
 // server the retry closed leaves no process behind, and the numbers stay
 // right after an earlier skip.
 func TestSkippedServersLeaveTheOthersWhole(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	missing := filepath.Join(t.TempDir(), "no-such-server")
 	for _, tc := range []struct {
 		name  string
@@ -242,7 +240,7 @@ func TestSkippedServersLeaveTheOthersWhole(t *testing.T) {
 			var got syncBuffer
 			defer CaptureWarnings(&got)()
 			o := options(t, &echo.Adapter{})
-			local, err := workspace.NewLocal(o.Dir, []string{"DAX_TEST_MCP_SERVER=1"})
+			local, err := workspace.NewLocal(o.Dir, []string{childEnv()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -252,7 +250,7 @@ func TestSkippedServersLeaveTheOthersWhole(t *testing.T) {
 			var goods, bads []string
 			for i, kind := range tc.order {
 				name := kind + strconv.Itoa(i)
-				cmd := os.Args[0]
+				cmd := testServer()
 				if kind == "bad" {
 					cmd = missing
 					bads = append(bads, name)

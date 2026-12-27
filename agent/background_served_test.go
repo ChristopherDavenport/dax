@@ -41,6 +41,7 @@ func (m *noteKeeper) told() []string {
 // note as one of this process's is: the note is made from the agent's
 // tasks, whoever runs them.
 func TestTheNoteListsABackgroundCommandOfAServedTool(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	ex, _ := box.dial(t)

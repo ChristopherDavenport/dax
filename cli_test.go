@@ -193,6 +193,7 @@ func TestABrokenConfigFileIsAClearError(t *testing.T) {
 }
 
 func TestPricingParsesAndPrices(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "prices.json")
 	write(t, path, `{"m":{"input":2,"cached":0.5,"output":8}}`)
 	cost, err := pricing(path)
@@ -235,6 +236,7 @@ func TestSelectedProviderWithoutItsKeyFailsBeforeAnyRequest(t *testing.T) {
 }
 
 func TestFronts(t *testing.T) {
+	t.Parallel()
 	none := frontEnv{recording: true}
 	both := frontEnv{stdinTTY: true, stdoutTTY: true, recording: true}
 	kind := func(f front) string {
@@ -302,6 +304,7 @@ func TestFronts(t *testing.T) {
 // A character device is not a terminal: /dev/null has the mode and
 // not the line discipline.
 func TestIsTerminalIsNotJustACharacterDevice(t *testing.T) {
+	t.Parallel()
 	null, err := os.Open("/dev/null")
 	if err != nil {
 		t.Skip("no /dev/null")
@@ -360,14 +363,14 @@ func TestTheProjectConfigIsNotReadHereWithAnExecutor(t *testing.T) {
 // that is gone, since leaving the file out would drop rules that only
 // tighten.
 func TestTheProjectConfigIsReadThroughTheExecutor(t *testing.T) {
-	home(t)
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	box, here, outside := t.TempDir(), t.TempDir(), t.TempDir()
 	write(t, filepath.Join(here, ".dax", "config.json"), `{"policy":{"deny":["bash(rm:*)"]}}`)
 	write(t, filepath.Join(outside, "config.json"), `{"policy":{"deny":["bash(curl:*)"]}}`)
-	t.Setenv(executeRoot, box)
-	ex, err := openCommand(ctx, []string{os.Args[0]})
+	argv := testExecutorArgv(box)
+	ex, err := openCommand(ctx, argv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +379,7 @@ func TestTheProjectConfigIsReadThroughTheExecutor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	flags := config.Flags{Executor: str(os.Args[0])}
+	flags := config.Flags{Executor: str(strings.Join(argv, " "))}
 	if s, err := loadSettings(local(t, here), user, flags); err != nil || len(s.Policy.Project.Deny) != 0 {
 		t.Fatalf("before the executor: %v %v", s.Policy.Project.Deny, err)
 	}
@@ -424,7 +427,7 @@ func TestTheProjectConfigIsReadThroughTheExecutor(t *testing.T) {
 			if got := strings.Join(s.Policy.Project.Deny, ","); got != tc.deny {
 				t.Errorf("project deny = %q, want %q", got, tc.deny)
 			}
-			if !slices.Equal(s.Executor, []string{os.Args[0]}) {
+			if !slices.Equal(s.Executor, argv) {
 				t.Errorf("executor %q", s.Executor)
 			}
 		})
@@ -467,6 +470,7 @@ func TestExecutorRefusalsOnTheCommandLine(t *testing.T) {
 
 // The banner names the executor and where it acts.
 func TestTheBannerNamesTheExecutor(t *testing.T) {
+	t.Parallel()
 	lines := banner(frontInfo{Name: "dax", Provider: "ollama", Model: "m", Dir: "/work", Executor: "dax v1 · container box · /work"}, agent.Info{})
 	if !slices.Contains(lines, "executor: dax v1 · container box · /work") || !strings.HasSuffix(lines[0], "· /work") {
 		t.Errorf("banner %q", lines)
@@ -665,6 +669,7 @@ func TestBareDoesNotReadTheUsersConfig(t *testing.T) {
 // interactive session (the terminal client, the REPL, an editor) runs
 // one. (#160)
 func TestNoBackgroundPassUnderPOrServe(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"auto", "propose"} {
 		m := config.Memory{Background: mode}
 		for _, tc := range []struct {
@@ -687,6 +692,7 @@ func TestNoBackgroundPassUnderPOrServe(t *testing.T) {
 // A server's events block reaches the session as it is: the types with
 // their arguments, and a dedicated session as the session's flag.
 func TestMCPServersOfCarriesEvents(t *testing.T) {
+	t.Parallel()
 	s := config.Settings{MCP: []config.MCP{{Name: "ci", URL: "https://ci.example/mcp", Events: &config.MCPEvents{
 		Types:   []config.MCPEventType{{Name: "build", Arguments: []byte(`{"repo":"dax"}`)}, {Name: "deploy"}},
 		Session: config.MCPEventsDedicated,

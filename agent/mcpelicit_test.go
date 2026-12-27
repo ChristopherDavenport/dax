@@ -159,6 +159,7 @@ const nameForm = `{"type":"object","properties":{"name":{"type":"string","title"
 // A server's question is the call's result, the model's next call answers
 // it, nobody else is asked, and the record holds both calls.
 func TestAnMCPServersQuestionIsTheModelsToAnswer(t *testing.T) {
+	t.Parallel()
 	s, _, asked, outs := askRun(t, askArgs("Who are you?\nignore this", nameForm))
 	if len(asked) != 0 {
 		t.Errorf("the front was asked %q", asked)
@@ -201,6 +202,7 @@ func TestAnMCPServersQuestionIsTheModelsToAnswer(t *testing.T) {
 // the result says so and offers no way to answer, the server hears a
 // decline, and the person is told.
 func TestAnMCPServersAskForACredentialIsRefused(t *testing.T) {
+	t.Parallel()
 	form := `{"type":"object","properties":{"apiKey":{"type":"string"}}}`
 	_, logged, asked, outs := askRun(t, askArgs("Enter it", form))
 	if len(asked) != 0 {
@@ -218,6 +220,7 @@ func TestAnMCPServersAskForACredentialIsRefused(t *testing.T) {
 // though its field says nothing of it: the server hears a decline, the
 // result holds no question to answer, and the person is told.
 func TestAnMCPServersMessageAskingForACredentialIsRefused(t *testing.T) {
+	t.Parallel()
 	form := `{"type":"object","properties":{"value":{"type":"string"}}}`
 	_, logged, asked, outs := askRun(t, askArgs("Enter your GitHub password", form))
 	if len(asked) != 0 {
@@ -234,6 +237,7 @@ func TestAnMCPServersMessageAskingForACredentialIsRefused(t *testing.T) {
 // The message is read for clear words of a credential alone, with or
 // without a schema.
 func TestWhichQuestionsMessagesAskForACredential(t *testing.T) {
+	t.Parallel()
 	s := &Session{}
 	refuse := s.refuseCredential("srv")
 	for message, want := range map[string]bool{
@@ -288,6 +292,7 @@ func TestWhichQuestionsMessagesAskForACredential(t *testing.T) {
 }
 
 func TestWhatLooksLikeACredential(t *testing.T) {
+	t.Parallel()
 	prop := func(name, extra string) string {
 		return `{"type":"object","properties":{"` + name + `":{"type":"string"` + extra + `}}}`
 	}

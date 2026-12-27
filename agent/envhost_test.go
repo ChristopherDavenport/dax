@@ -15,6 +15,7 @@ import (
 // machine, so a session resumed on another reads as another file
 // system (#155).
 func TestTheEnvEntryNamesTheWorkspacesHost(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	s, err := New(ctx, o)

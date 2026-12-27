@@ -50,6 +50,7 @@ func projectExecutor(t *testing.T, dir string, d workspace.Descriptor, p string)
 // shows; the box's name stays the project's identity, so the two
 // sessions are one project's and share one memory scope.
 func TestABoxSessionRecordsItsImageAndKeepsItsName(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	o := options(t, &echo.Adapter{})

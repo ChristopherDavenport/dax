@@ -43,6 +43,7 @@ func outcome(t *testing.T, o Options, name string, ran *atomic.Bool) (asked bool
 // dax-coding's allow of read, a rule acme does not own; it is decided as
 // a call no rule names, so it asks.
 func TestAMatcherCannotBorrowAnotherExtensionsRules(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		tool  string // the tool the matcher's subject names
@@ -109,6 +110,7 @@ func probe(path string, ran *atomic.Bool) agenttool.Tool {
 // needs the extension's own allow. Without HeldTo the read asks, as
 // any claim of another extension's tool does.
 func TestAToolAnExtensionOwnsIsDecidedOnItsClaim(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		path    string
@@ -178,6 +180,7 @@ func TestAToolAnExtensionOwnsIsDecidedOnItsClaim(t *testing.T) {
 // the kit is built, as for one of its Tools, and HeldTo holds only its
 // own tools, to another extension's.
 func TestWhatAnExtensionSaysOfWhatItOwnsIsChecked(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		edit func(*extension.Extension)

@@ -21,6 +21,7 @@ var samplingKeys = []string{"temperature", "top_p", "top_k", "anthropic.temperat
 // call. The session's own turns, a peer's and a fold's
 // summary all go out without them, and the config has no field for one.
 func TestNoRequestCarriesSampling(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := &wire{next: &taskModels{
 		parent: scripted{calls: askPeer("write hello.txt saying hi")},

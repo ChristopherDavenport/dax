@@ -93,6 +93,7 @@ func fill(t *testing.T, ctx context.Context, s *Session) {
 // budget, which the switch sizes. Each change is one dax.context entry
 // in the record (#207).
 func TestASwitchOfModelResizesTheBudget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		start  int64
@@ -152,6 +153,7 @@ func TestASwitchOfModelResizesTheBudget(t *testing.T) {
 // A budget the person set (--compact) is kept through a switch of
 // model; the new window is recorded (#207).
 func TestASwitchKeepsACompactBudgetSet(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &foldModels{}
 	o := sizedOptions(options(t, m), 40000, 30000, map[string]int64{"echo": 40000, "small": 8000})
@@ -181,6 +183,7 @@ func TestASwitchKeepsACompactBudgetSet(t *testing.T) {
 // Entering plan mode with plan_model sizes the context for it, and
 // leaving puts back the start model's (#207).
 func TestPlanModelResizesTheBudget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := sizedOptions(options(t, &scripted{}), 40000, 0, map[string]int64{"echo": 40000, "plan-model": 8000})
 	o.Policy = confirmPolicy(t)
@@ -208,6 +211,7 @@ func TestPlanModelResizesTheBudget(t *testing.T) {
 // had writes one dax.context entry; resumed under the same ones, none
 // (#207).
 func TestAResumeUnderOtherSettingsIsRecorded(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := sizedOptions(options(t, &scripted{}), 40000, 0, map[string]int64{"echo": 40000})
 	s, err := New(ctx, o)
@@ -246,6 +250,7 @@ func TestAResumeUnderOtherSettingsIsRecorded(t *testing.T) {
 // the switch sized, which its header records, with no entry for a
 // change (#207).
 func TestNewAfterASwitchStartsUnderItsContext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := sizedOptions(options(t, &scripted{}), 40000, 0, map[string]int64{"echo": 40000, "small": 8000})
 	s, err := New(ctx, o)
@@ -278,6 +283,7 @@ func TestNewAfterASwitchStartsUnderItsContext(t *testing.T) {
 // the kit-wide budget is the person's model's, a window not known
 // giving none.
 func TestASwitchSizesThePersonsBudgetAlone(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	by := map[string]int64{"echo": 200000, "big": 1000000, "small": 32000}
 	for _, tc := range []struct {
@@ -337,6 +343,7 @@ func callerPrompts(t *testing.T, ctx context.Context, p *PeerRecord, a *agenttur
 // conversation the kit let go of (ClearCompactionBudgetFor, as past
 // agentkit's last 1024) is pinned again at its next run.
 func TestACallersConversationKeepsItsBudgetThroughASwitch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &foldModels{}
 	o := sizedOptions(options(t, m), 24000, 0, map[string]int64{"echo": 24000, "small": 8000})
@@ -384,6 +391,7 @@ func TestACallersConversationKeepsItsBudgetThroughASwitch(t *testing.T) {
 // the person's larger one, or to none, it would run past the window of
 // the model it stays on.
 func TestACallersConversationFoldsAtItsBudgetAfterALargerSwitch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &foldModels{}
 	o := sizedOptions(options(t, m), 24000, 0, map[string]int64{"echo": 24000, "big": 1000000})
@@ -419,6 +427,7 @@ func TestACallersConversationFoldsAtItsBudgetAfterALargerSwitch(t *testing.T) {
 // whose window is known then sizes no budget, says why, and records
 // none (review L2).
 func TestASwitchWithoutACompactionRecordsNoBudget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := sizedOptions(options(t, &scripted{}), 0, 0, map[string]int64{"small": 8000})
 	o.CompactServer = true
@@ -447,6 +456,7 @@ func TestASwitchWithoutACompactionRecordsNoBudget(t *testing.T) {
 // number from another source, records nothing: dax:context_from is
 // not a setting (review N1).
 func TestASwitchToTheSameWindowRecordsNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := sizedOptions(options(t, &scripted{}), 40000, 0, map[string]int64{"echo": 40000})
 	o.WindowOf = func(_ context.Context, model string) (int64, string) {
@@ -479,6 +489,7 @@ func TestASwitchToTheSameWindowRecordsNothing(t *testing.T) {
 // is warm; each folds under the budget of the model it runs (stage 3
 // of the model catalogue).
 func TestACallersConversationTakesTheSessionsModelWhenNewOrCold(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := sizedOptions(options(t, &foldModels{}), 24000, 0, map[string]int64{"echo": 24000, "small": 8000})
 	o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}

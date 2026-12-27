@@ -82,6 +82,7 @@ func checkoutRepo(t *testing.T, dir string) string {
 // not listed; and the run's end snapshots the worktree it changed by
 // its path, which agenteval reads back.
 func TestCheckoutsFollowAWorktree(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	base := checkoutRepo(t, dir)
 	snapGit(t, dir, "worktree", "add", "-q", "-b", "idle", "idle")
@@ -152,6 +153,7 @@ func TestCheckoutsFollowAWorktree(t *testing.T) {
 // end; and a git command in one checkout reads that one alone, so the
 // root's commit the script moved is not read until then.
 func TestCheckoutsReadAtTheRunsEnd(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	snapshotRepo(t, dir)
 	snapGit(t, dir, "worktree", "add", "-q", "-b", "fix", "wt")
@@ -195,6 +197,7 @@ func TestCheckoutsReadAtTheRunsEnd(t *testing.T) {
 // says so once; a run's snapshot is not begun, and the error saying git
 // is missing comes once.
 func TestCheckoutsWithoutGit(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -251,6 +254,7 @@ func TestCheckoutsWithoutGit(t *testing.T) {
 // A colocated jj repository is listed where it is, with no vcs, since
 // git's reading of a jj working copy is churn.
 func TestCheckoutsColocatedJJ(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	snapshotRepo(t, dir)
 	if err := os.Mkdir(filepath.Join(dir, ".jj"), 0o755); err != nil {
@@ -278,6 +282,7 @@ func TestCheckoutsColocatedJJ(t *testing.T) {
 // the next run's start, its move since on the record, though no call
 // of the new run names it.
 func TestCheckoutsCarryOverAResume(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	snapshotRepo(t, dir)
 	base := t.TempDir()

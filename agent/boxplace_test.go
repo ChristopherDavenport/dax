@@ -118,7 +118,7 @@ func placeOptions(t *testing.T, trust bool, place *workspace.Place, statements m
 	var offered []workspace.OfferedServer
 	for _, n := range names {
 		offered = append(offered, workspace.OfferedServer{Server: workspace.Server{Name: n},
-			Command: workspace.Command{Args: []string{self}, Env: []string{"DAX_TEST_MCP_SERVER=1"}}})
+			Command: workspace.Command{Args: []string{self, testServerArg}}})
 	}
 	of, err := workspace.Offer(local, offered)
 	if err != nil {
@@ -164,6 +164,7 @@ func placeSession(t *testing.T, trust bool, place *workspace.Place, statements m
 // A server whose tools would be named as a unit's is refused, so a rule for
 // a unit's tools is always the unit's.
 func TestAServerCannotTakeAUnitsName(t *testing.T) {
+	t.Parallel()
 	s, _ := placeSession(t, true, nil, nil, []string{"files"}, nil)
 	for _, name := range []string{"files", "files_"} {
 		if _, err := s.AddMCP(context.Background(), name, "server"); err == nil || !strings.Contains(err.Error(), "server files") {
@@ -198,7 +199,7 @@ func TestAnExecutorThatSaysItIsABoxIsAnOrdinaryExecutor(t *testing.T) {
 				t.Fatal(err)
 			}
 			of, err := workspace.Offer(local, []workspace.OfferedServer{{Server: workspace.Server{Name: "files"},
-				Command: workspace.Command{Args: []string{self}, Env: []string{"DAX_TEST_MCP_SERVER=1"}}}})
+				Command: workspace.Command{Args: []string{self, testServerArg}}}})
 			if err != nil {
 				t.Fatal(err)
 			}

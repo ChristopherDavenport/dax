@@ -60,6 +60,7 @@ func remoteOfDir(t *testing.T, dir string) workspace.Workspace {
 // failing command, and a background command read with task_output, whose
 // end is the call's late result.
 func TestASessionsToolsRunThroughAServerInThisProcess(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		workspace func(t *testing.T, dir string) workspace.Workspace
@@ -157,6 +158,7 @@ const withChild = `echo $$ > parent; sleep 60 & echo $! > child; wait`
 
 // Esc on a running command kills it and what it started.
 func TestAnAbortKillsARunningCommandAndItsChildren(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	o := options(t, &scripted{calls: [][2]string{{"bash", `{"command":"` + withChild + `"}`}}})
@@ -183,6 +185,7 @@ func TestAnAbortKillsARunningCommandAndItsChildren(t *testing.T) {
 // own calls handed back: one handed back already, and one whose call had not
 // answered yet, which no agent would otherwise hear of.
 func TestAnAbortCancelsTheRunsOwnBackgroundCommand(t *testing.T) {
+	t.Parallel()
 	start := [2]string{"background", `{"action":"start","command":"` + withChild + `"}`}
 	for _, tc := range []struct {
 		name  string
@@ -224,6 +227,7 @@ func TestAnAbortCancelsTheRunsOwnBackgroundCommand(t *testing.T) {
 // background command left running, since its record names no process: it
 // records the task as lost, and the command runs on.
 func TestAResumeAfterAKillRecordsTheCommandLostAndLeavesItRunning(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"echo $$ > pid; exec sleep 60"}`}}})
@@ -261,6 +265,7 @@ func TestAResumeAfterAKillRecordsTheCommandLostAndLeavesItRunning(t *testing.T) 
 // The close writes the end of a task only where the record still has the
 // task open, so one that ended as the session closed has its end once.
 func TestTheCloseEndsOnlyTheTasksTheRecordHasOpen(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"sleep 60"}`}}})
@@ -307,6 +312,8 @@ func TestTheCloseEndsOnlyTheTasksTheRecordHasOpen(t *testing.T) {
 
 // The write lock of the tools served and of what still writes in this
 // process is one: an edit waits for an update the process holds.
+// Serial: the edit has half a second to come wrongly past the lock, which
+// under load it might not reach.
 func TestAServedEditTakesTheSessionsWriteLock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -380,6 +387,7 @@ func noneLeft(t *testing.T, before map[string]string) {
 // Closing a session with a background command running ends the command and
 // its children, leaves no goroutine of the connection's or the server's,
 // and records the task as ended. The executor may be closed again.
+// Serial: it looks at every goroutine of the process.
 func TestClosingASessionEndsItsBackgroundCommand(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -410,6 +418,7 @@ func TestClosingASessionEndsItsBackgroundCommand(t *testing.T) {
 // A matcher may give no subjects for a tool of Tools: what a served call
 // touches is for its facts claim to say, in this process as elsewhere.
 func TestAMatcherMayNotGiveAServedToolsSubjects(t *testing.T) {
+	t.Parallel()
 	o := options(t, &scripted{})
 	o.Extensions = append(o.Extensions, extension.Extension{
 		Name:  "acme",
@@ -432,6 +441,7 @@ func TestAMatcherMayNotGiveAServedToolsSubjects(t *testing.T) {
 // once the session is closed and resumed no task record is left open, the
 // close having ended the one still running.
 func TestAToolsOwnTaskIsTheServersToTheSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	board := &jobBoard{jobs: map[string]chan struct{}{}}
 	o := options(t, &scripted{calls: [][2]string{jobCall("a"), jobCall("b")}})
@@ -472,6 +482,7 @@ func TestAToolsOwnTaskIsTheServersToTheSession(t *testing.T) {
 
 // A session that cannot open leaves nothing running, and closes the tools
 // it built.
+// Serial: it looks at every goroutine of the process.
 func TestASessionThatFailsToOpenLeavesNoServer(t *testing.T) {
 	before := goroutines()
 	var closed atomic.Int32

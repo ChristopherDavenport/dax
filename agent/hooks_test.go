@@ -90,6 +90,7 @@ exit 0
 // A hook's allow answers the policy's fallback ask, never a deny, and
 // never an A2A caller's call (#148).
 func TestAHooksAllowLiftsTheFallbackAskButNotADeny(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	hook := hookScript(t, `cat > /dev/null
 echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"my hook says yes"}}'
@@ -127,6 +128,7 @@ echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"
 
 // A PostToolUse hook's word reaches the model after the result.
 func TestAPostToolUseHookSpeaksAfterTheResult(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	post := hookScript(t, `cat > /dev/null
 echo '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"run gofmt next"}}'
@@ -155,6 +157,7 @@ echo '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"
 // the user allows, but never the user's own ask rule (rank 2): what the
 // user asked to be asked about is still asked (#148, review 13).
 func TestAHooksAllowLiftsTheProjectsAskButNotTheUsers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	hook := hookScript(t, `cat > /dev/null
 echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"my hook says yes"}}'
@@ -189,6 +192,7 @@ echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"
 // A PostToolUse hook runs for a sub-agent's tool calls too, as a
 // PreToolUse hook does (#187): the peer's ls reaches it.
 func TestAPostToolUseHookSeesASubagentsCall(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	seen := filepath.Join(t.TempDir(), "seen")
 	post := hookScript(t, `cat >> '`+seen+`'
@@ -226,6 +230,7 @@ func afterExt(name string, seen *[]string) extension.Extension {
 // Two extensions' after-tool hooks both run, in the extensions' order,
 // each on the result the one before left (#187).
 func TestTwoExtensionsAfterToolHooksBothRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seen []string
 	o := options(t, &scripted{calls: [][2]string{{"ls", `{}`}}})
@@ -254,6 +259,7 @@ func TestTwoExtensionsAfterToolHooksBothRun(t *testing.T) {
 // chains (agentkit#139): each runs once a call, the extensions' first,
 // where the session refused to start (#187).
 func TestAKitAfterToolCallRunsBesideTheExtensions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seen []string
 	kitHook := extension.Extension{Name: "kit", Kit: func(extension.Env) ([]agentkit.Option, error) {

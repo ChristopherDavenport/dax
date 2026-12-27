@@ -143,8 +143,7 @@ func newSession(t *testing.T, o Options) *Session {
 // session. Each takes a name no other has, refuses in its own words, is known by who
 // declared it, and leaves nothing under its name when it goes.
 func TestEveryCallerOfTheJoin(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	command := os.Args[0]
+	command := testServer()
 	for _, c := range []struct {
 		name      string
 		join      func(*testing.T, *Session, string) (string, error)
@@ -157,7 +156,7 @@ func TestEveryCallerOfTheJoin(t *testing.T) {
 		},
 			"ping", PlacedWorkspace, originAdd},
 		{"an editor's", func(t *testing.T, s *Session, name string) (string, error) {
-			return s.AddEditorMCP(t.Context(), name, command, nil, nil)
+			return s.AddEditorMCP(t.Context(), name, os.Args[0], []string{testServerArg}, nil)
 		}, "ping", PlacedHost, originEditor},
 		{"a made workspace", func(t *testing.T, s *Session, name string) (string, error) {
 			return "", joinMade(t.Context(), s, (&fakeWorkspace{}).spec(t, name, "p1"))
@@ -198,7 +197,7 @@ func TestEveryCallerOfTheJoin(t *testing.T) {
 			if _, err := s.AddMCP(t.Context(), "w", command); err == nil {
 				t.Error("/mcp add took the name")
 			}
-			if _, err := s.AddEditorMCP(t.Context(), "w", command, nil, nil); err == nil {
+			if _, err := s.AddEditorMCP(t.Context(), "w", os.Args[0], []string{testServerArg}, nil); err == nil {
 				t.Error("an editor took the name")
 			}
 			if err := joinMade(t.Context(), s, (&fakeWorkspace{}).spec(t, "w", "p2")); err == nil {
@@ -335,7 +334,6 @@ func TestAMadeWorkspacesToolsRunUnasked(t *testing.T) {
 // workspace of the name nor a server from /mcp add has it, whether the join or the person
 // gave it. It is never kept for the project, and nothing is said of the old one.
 func TestAGrantEndsWithItsWorkspace(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	f := &fakeWorkspace{}
@@ -375,7 +373,7 @@ func TestAGrantEndsWithItsWorkspace(t *testing.T) {
 	}
 
 	// A server of the person's own under the name asks.
-	if _, err := s.AddMCP(t.Context(), "w", os.Args[0]); err != nil {
+	if _, err := s.AddMCP(t.Context(), "w", testServer()); err != nil {
 		t.Fatal(err)
 	}
 	if got := decides(t, s, "mcp__w__ping"); got != agentturn.Defer {
@@ -424,6 +422,7 @@ func TestAResumeDropsAMadeWorkspacesGrants(t *testing.T) {
 // A peer's call makes the grant under the conversation's scope, not its own, so the main
 // agent's calls, and every peer's, have it.
 func TestAGrantIsTheConversationsWhoeverAsked(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
@@ -448,6 +447,7 @@ func TestAGrantIsTheConversationsWhoeverAsked(t *testing.T) {
 // A peer that makes one, from its own run: the grant is the conversation's, so the main
 // agent's call of the workspace's tool runs unasked.
 func TestAPeersCreateGrantsTheConversation(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	parent := scripted{calls: append(askPeer("make it", map[string]any{"tools": []string{"make_ws"}}), [2]string{"mcp__w__bash", `{}`})}
 	// The main agent calls the made tool once its peer has answered.
@@ -478,6 +478,7 @@ func TestAPeersCreateGrantsTheConversation(t *testing.T) {
 // An A2A caller is not offered a made workspace's tool, from before its place is made, and
 // a call of one is refused.
 func TestAnA2ACallerHasNoMadeWorkspacesTool(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	model := &requestLog{scripted: &scripted{calls: [][2]string{{"mcp__early__bash", `{}`}, {"mcp__late__bash", `{}`}}}}
 	o := options(t, model)
@@ -558,6 +559,7 @@ func TestAnA2ACallerHasNoMadeWorkspacesTool(t *testing.T) {
 // A made workspace is in no list of workspaces, and nothing says where its tools act,
 // this machine least of all.
 func TestNothingSaysWhereAMadeWorkspaceActs(t *testing.T) {
+	t.Parallel()
 	ex, _ := newRemoteBox(t).dial(t)
 	s := newSession(t, remoteOptions(t, &scripted{}, ex))
 	if s.spaces == nil || s.spaces.section == "" {
@@ -593,6 +595,7 @@ func (noConnection) Connect(context.Context) (mcp.Connection, error) {
 
 // A join that fails leaves no server, no grant and the name free.
 func TestAFailedJoinLeavesNothing(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
@@ -640,6 +643,7 @@ func TestAFailedJoinLeavesNothing(t *testing.T) {
 // A joined workspace is found as it was made until it is closing, which names those
 // working in it, each once, and gives their tools.
 func TestAJoinedWorkspaceKeepsWhoWorksInIt(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	s := newSession(t, options(t, &scripted{}))
 	spaces := (&sessionEnv{s: s}).Workspaces()
@@ -682,6 +686,7 @@ func TestAJoinedWorkspaceKeepsWhoWorksInIt(t *testing.T) {
 // The connection's own options go before the session's: what they ask of the server is
 // sent, and the session's MCP Tasks are not lost to it.
 func TestAMadeWorkspacesOptionsKeepTasks(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	o := options(t, &scripted{})
 	s := newSession(t, o)
@@ -710,13 +715,13 @@ func TestAMadeWorkspacesOptionsKeepTasks(t *testing.T) {
 // A peer is given a tool of a server added after the conversation has had a turn, which
 // no resolve of the kit's outside a run has listed yet.
 func TestAPeerIsGivenAToolAddedMidSession(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	for _, c := range []struct {
 		name, tool string
 		add        func(*testing.T, *Session)
 	}{
 		{"/mcp add", "mcp__p__ping", func(t *testing.T, s *Session) {
-			if _, err := s.AddMCP(t.Context(), "p", os.Args[0]); err != nil {
+			if _, err := s.AddMCP(t.Context(), "p", testServer()); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -745,6 +750,7 @@ func TestAPeerIsGivenAToolAddedMidSession(t *testing.T) {
 
 // A removed server's tool is found no more, though it was found before.
 func TestARemovedServersToolIsNotFound(t *testing.T) {
+	t.Parallel()
 	s := newSession(t, options(t, &scripted{}))
 	env := &sessionEnv{s: s}
 	join(t, s, (&fakeWorkspace{}).spec(t, "w", "p1"))
@@ -762,6 +768,7 @@ func TestARemovedServersToolIsNotFound(t *testing.T) {
 // The listing of held-back tools goes to every conversation, so a session that serves A2A
 // callers holds back none of a made workspace's; any other session decides by their size.
 func TestAMadeWorkspacesToolsAreHeldBackUnlessCallersAreServed(t *testing.T) {
+	t.Parallel()
 	big := []agenttool.Tool{agenttool.New("mcp__w__bash", strings.Repeat("x", MCPDeferBytes+1),
 		func(context.Context, struct{}) (agenttool.Result, error) { return agenttool.Result{}, nil })}
 	for _, serves := range []bool{false, true} {
@@ -782,6 +789,7 @@ func TestAMadeWorkspacesToolsAreHeldBackUnlessCallersAreServed(t *testing.T) {
 // A held-back tool of a made workspace, in no list the session offers until loaded, is
 // still found by name, which is how the main agent gives the workspace to a peer.
 func TestAHeldBackWorkspaceToolIsFoundByName(t *testing.T) {
+	t.Parallel()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "ws", Version: "1"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "big", Description: strings.Repeat("big. ", MCPDeferBytes/4)},
 		func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {

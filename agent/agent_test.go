@@ -190,6 +190,7 @@ func projected(t *testing.T, o Options, s *Session) []byte {
 // configuration the recorder writes at the run's start, and not
 // removed from the request either (agentkit#144).
 func TestAMemorySessionsFirstRequestRemovesNoTool(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	s, err := New(ctx, o)
@@ -205,6 +206,7 @@ func TestAMemorySessionsFirstRequestRemovesNoTool(t *testing.T) {
 }
 
 func TestTheKitAssemblesEveryLayer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	mem, err := filestore.Open(filepath.Join(o.UserDir, "memory"))
@@ -285,6 +287,7 @@ func TestTheKitAssemblesEveryLayer(t *testing.T) {
 }
 
 func TestConfirmAsksAndRecordsTheHuman(t *testing.T) {
+	t.Parallel()
 	var approve func(*openresponses.FunctionCall, string) bool
 	for _, allow := range []bool{true, false} {
 		t.Run(map[bool]string{true: "approve", false: "deny"}[allow], func(t *testing.T) {
@@ -333,6 +336,7 @@ func TestConfirmAsksAndRecordsTheHuman(t *testing.T) {
 }
 
 func TestATrustedSkillGrantsItsToolsUntilTheNextMessage(t *testing.T) {
+	t.Parallel()
 	var approve func(*openresponses.FunctionCall, string) bool
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{
@@ -382,6 +386,7 @@ func TestATrustedSkillGrantsItsToolsUntilTheNextMessage(t *testing.T) {
 }
 
 func TestAFoldIsNotedWhileTheSessionRecordsIt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	o.Compact = 1
@@ -442,6 +447,7 @@ func (m *bloated) CreateStream(ctx context.Context, req openresponses.Request, s
 }
 
 func TestASummaryLargerThanItsPrefixIsGivenUpNotFailed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &bloated{}
 	o := options(t, model)
@@ -481,6 +487,7 @@ func TestASummaryLargerThanItsPrefixIsGivenUpNotFailed(t *testing.T) {
 }
 
 func TestACallCutOffInFlightIsResumedAsAborted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{{"bash", `{"command":"sleep 30"}`}}}
 	o := options(t, model)
@@ -544,6 +551,7 @@ func TestACallCutOffInFlightIsResumedAsAborted(t *testing.T) {
 // and the other is refused by Resume, since agentsession never raises
 // it and so refuses every append, and is left as it was.
 func TestAnOldRedactionIsNotResumed(t *testing.T) {
+	t.Parallel()
 	const earlier = "agentsession/0.12"
 	for _, tc := range []struct {
 		name  string
@@ -619,6 +627,7 @@ func (m *summaries) CreateStream(ctx context.Context, req openresponses.Request,
 }
 
 func TestASummaryIsAskedWithoutReasoning(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, think := range []bool{false, true} {
 		model := &summaries{}
@@ -680,6 +689,7 @@ func (m *thinker) CreateStream(_ context.Context, req openresponses.Request, sin
 }
 
 func TestAModelSwitchLeavesTheOldReasoningOutAndTheSecondResponseStillVerifies(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &thinker{}
 	o := options(t, model)
@@ -738,6 +748,7 @@ func (m *names) CreateStream(ctx context.Context, req openresponses.Request, sin
 }
 
 func TestTheSubagentRunsItsOwnModel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ sub, want string }{{"deepseek/flash", "deepseek/flash"}, {"", "deepseek/pro"}} {
 		model := &names{scripted: scripted{calls: askPeer("what is here?")}}
 		o := options(t, model)
@@ -791,6 +802,7 @@ func (m *sessions) CreateStream(ctx context.Context, req openresponses.Request, 
 // Each model call carries the ID of the session it is recorded in, so
 // a session header names the main run's or the peer's.
 func TestEachModelCallCarriesItsSessionID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &sessions{scripted: scripted{calls: askPeer("what is here?")}}
 	o := withAgents(options(t, model), "")
@@ -830,6 +842,7 @@ func TestEachModelCallCarriesItsSessionID(t *testing.T) {
 }
 
 func TestAChildSessionIsListedAndAJSONLSessionImports(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &scripted{calls: askPeer("what is here?")}
 	o := withAgents(options(t, model), "")
@@ -882,6 +895,7 @@ func TestAChildSessionIsListedAndAJSONLSessionImports(t *testing.T) {
 // skill tool over the learned directory alone, empty, so a skill the
 // model writes (skill_manage) can be read in the session (#159).
 func TestAbsentSkillDirectoriesListNoSkill(t *testing.T) {
+	t.Parallel()
 	o := options(t, &echo.Adapter{})
 	if err := os.RemoveAll(filepath.Join(o.UserDir, "skills")); err != nil {
 		t.Fatal(err)
@@ -904,6 +918,7 @@ func TestAbsentSkillDirectoriesListNoSkill(t *testing.T) {
 }
 
 func TestAHeldSessionIsReadWhileItIsWritten(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	o.Sync = cas.SyncOnResponse
@@ -944,6 +959,7 @@ func TestAHeldSessionIsReadWhileItIsWritten(t *testing.T) {
 }
 
 func TestACallHeldWhenTheSessionStoppedIsAskedAgain(t *testing.T) {
+	t.Parallel()
 	var approve func(*openresponses.FunctionCall, string) bool
 	for _, allow := range []bool{true, false} {
 		t.Run(map[bool]string{true: "approve", false: "deny"}[allow], func(t *testing.T) {
@@ -1064,6 +1080,7 @@ func (m *between) CreateStream(ctx context.Context, req openresponses.Request, s
 // main agent's does. The peer's answer is new input, which ends the
 // grant, as any background result does.
 func TestAChildInheritsAndLeavesTheParentsSkillGrant(t *testing.T) {
+	t.Parallel()
 	var approve func(*openresponses.FunctionCall, string) bool
 	ctx := context.Background()
 	calls := append([][2]string{{"skill", `{"name":"greet"}`}}, askPeer("what is here?")...)
@@ -1174,6 +1191,7 @@ func (m *together) CreateStream(_ context.Context, req openresponses.Request, si
 // the run ends done, the read run and the bash call refused with the
 // splitter's reason, and nothing waits.
 func TestACallBesideARefusalRuns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &together{calls: [][2]string{{"read", `{"path":"AGENTS.md"}`}, {"bash", `{"command":"echo 'unterminated"}`}}})
 	// dax's shipped policy, under which a bash command line is split
@@ -1209,6 +1227,7 @@ func TestACallBesideARefusalRuns(t *testing.T) {
 // releaseAlone resumes with no answers (a hold an older engine recorded
 // beside a refusal), from one that waits on a person or ended.
 func TestHeldAloneIsARunWaitingOnHeldCallsAlone(t *testing.T) {
+	t.Parallel()
 	call := func(id string) *openresponses.FunctionCall {
 		return &openresponses.FunctionCall{CallID: id, Name: "read"}
 	}
@@ -1240,6 +1259,7 @@ func TestHeldAloneIsARunWaitingOnHeldCallsAlone(t *testing.T) {
 // person, with the policy's question, not about the read the policy
 // held beside it, which the answer releases.
 func TestAfterARestartOnlyTheAskedCallIsAsked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &together{calls: [][2]string{{"read", `{"path":"AGENTS.md"}`}, {"bash", `{"command":"echo ran"}`}}}
 	o := options(t, model)

@@ -67,6 +67,7 @@ func inMemoryExecutor(t *testing.T, w Workspace, serve offer.ServeOptions, sets 
 // through Executor.Call. The standard set, which the coding extension
 // claims, is offered as it is.
 func TestAHiddenSetIsOfferedToNoOneAndRunsByCall(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ex := inMemoryExecutor(t, Workspace{Hide: []string{"test/hidden"}}, inMemoryServe(), hiddenSet)
 	s, err := New(ctx, offeredOptions(t, &scripted{}, ex))
@@ -96,6 +97,7 @@ func TestAHiddenSetIsOfferedToNoOneAndRunsByCall(t *testing.T) {
 // OpenWorkspace, and a set an extension claims is refused by New, which
 // names it. A set no extension claims is taken.
 func TestHideNamesAreChecked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	t.Run("an empty ID", func(t *testing.T) {
 		_, ct := mcp.NewInMemoryTransports()
@@ -140,6 +142,7 @@ func TestHideNamesAreChecked(t *testing.T) {
 // toolchains and ecosystems, so the made isolation and network are left
 // out; with trust and no served statement the place is as it is without.
 func TestATrustedPlaceIsTheServedStatementWhole(t *testing.T) {
+	t.Parallel()
 	made := &workspace.Place{
 		Isolation: &workspace.Isolation{Source: workspace.SourceMade, Runtime: workspace.RuntimeRunc},
 		Network:   &workspace.Network{Source: workspace.SourceMade, Mode: workspace.NetworkNone},
@@ -179,6 +182,7 @@ func TestATrustedPlaceIsTheServedStatementWhole(t *testing.T) {
 // statement's, shown to the model as the place package renders it, only from an executor
 // whose place is trusted: from any other, the member is left out.
 func TestAProjectTextIsInTheTrustedPlaceOnly(t *testing.T) {
+	t.Parallel()
 	served := &workspace.Place{
 		Isolation: &workspace.Isolation{Source: workspace.SourceMade, Runtime: workspace.RuntimeRunc},
 		ProjectText: []workspace.ProjectText{{
@@ -208,6 +212,7 @@ func TestAProjectTextIsInTheTrustedPlaceOnly(t *testing.T) {
 // A transport that ends after the connection is made is used once: a call
 // after it fails, and does not wait for the deadline.
 func TestAConnectedExecutorWhoseTransportEndedFailsItsCallsAndDoesNotHang(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ws, err := workspace.NewLocal(t.TempDir(), tool.DefaultEnv(nil))
 	if err != nil {

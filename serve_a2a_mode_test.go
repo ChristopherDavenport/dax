@@ -24,6 +24,7 @@ import (
 // and its sub-agent's write are still put to a view, and refused with
 // none attached.
 func TestAnA2ACallerIsNotUnderTheUsersMode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		start string // the mode the session starts in
@@ -92,6 +93,7 @@ func TestAnA2ACallerIsNotUnderTheUsersMode(t *testing.T) {
 // they were: the switch to bypassPermissions made while the peer's
 // first call is asked about does not let its second run unasked.
 func TestAModeSwitchDuringAPeersRunDoesNotReachIt(t *testing.T) {
+	t.Parallel()
 	rig := startRig(t, &steps{parent: [][2]string{{"bash", `{"command":"touch A"}`}, {"bash", `{"command":"touch B"}`}}}, policy.Rules{}, nil, nil, false)
 	s := serveA2A(t, rig, false, t.TempDir())
 	var (
@@ -131,6 +133,7 @@ func TestAModeSwitchDuringAPeersRunDoesNotReachIt(t *testing.T) {
 // call that would ask is refused without asking an attached view
 // (#145's review, R2-M3).
 func TestAnA2ACallerIsRefusedInDontAsk(t *testing.T) {
+	t.Parallel()
 	for _, started := range []bool{false, true} {
 		t.Run(map[bool]string{false: "/mode dontAsk", true: "started in dontAsk"}[started], func(t *testing.T) {
 			rig := startRig(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, func(o *agent.Options) {
@@ -166,6 +169,7 @@ func TestAnA2ACallerIsRefusedInDontAsk(t *testing.T) {
 // conversation_search fails before anything is searched, though the
 // served session is one of this project's (#157).
 func TestAnA2ACallerCannotSearchThePersonsConversations(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"conversation_search", `{"query":"zebra"}`}}}
 	rig := startRig(t, m, policy.Rules{}, nil, nil, false)
 	if _, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("the launch code is zebra")); err != nil {

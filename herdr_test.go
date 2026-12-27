@@ -112,7 +112,7 @@ func (f *fakeHerdrSocket) requests() []herdrRequest {
 // waitFor waits until a request satisfies ok, and returns it.
 func (f *fakeHerdrSocket) waitFor(t *testing.T, what string, ok func(herdrRequest) bool) herdrRequest {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(patience)
 	for time.Now().Before(deadline) {
 		for _, r := range f.requests() {
 			if ok(r) {
@@ -198,6 +198,7 @@ func reportOf(method, state, session string) func(herdrRequest) bool {
 // session and the command that resumes it (again after /new or
 // /resume moves the front), and releases the pane on Close.
 func TestHerdrReportsTheSessionsLifecycle(t *testing.T) {
+	t.Parallel()
 	sock := newFakeHerdrSocket(t)
 	c := herdr.New("w1:p1", sock.path, "dax", func(err error) { t.Errorf("warned: %v", err) })
 	resume := func(id string) []string { return []string{"dax", "--model", "m", "--resume", id} }
@@ -283,6 +284,7 @@ func TestHerdrReportsTheSessionsLifecycle(t *testing.T) {
 // herdrMessage says what may start a run, each kind there is, only
 // beside an idle state with no message of its own.
 func TestHerdrMessageCountsWhatMayStartARunWhenIdle(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		state   herdr.State
 		message string
@@ -308,6 +310,7 @@ func TestHerdrMessageCountsWhatMayStartARunWhenIdle(t *testing.T) {
 // what ("2 tasks"), again as the count changes between events,
 // and plain idle once none is; working and blocked keep their own
 // message whatever the count, and an unchanged count reports nothing.
+// Serial: it sets herdrBackgroundEvery.
 func TestHerdrReportsWhatMayStartARunWhileIdle(t *testing.T) {
 	every := herdrBackgroundEvery
 	herdrBackgroundEvery = time.Millisecond
@@ -360,6 +363,7 @@ func TestHerdrReportsWhatMayStartARunWhileIdle(t *testing.T) {
 
 // A missing socket, or herdr off, or no pane changes nothing: the host
 // runs, its sends fail quietly but for one warning, and Close returns.
+// Serial: it sets herdrGetenv.
 func TestHerdrMissingOrOffChangesNothing(t *testing.T) {
 	sess := &fakeHerdrSession{id: "s"}
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -393,7 +397,7 @@ func TestHerdrMissingOrOffChangesNothing(t *testing.T) {
 	go func() { h.Close(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("Close waits on a missing herdr")
 	}
 	mu.Lock()
@@ -411,6 +415,7 @@ func TestHerdrMissingOrOffChangesNothing(t *testing.T) {
 // it, keeps the flags it was run with but --resume and --trust-mcp, and
 // is nil when PATH does not find this executable by a plain name.
 func TestHerdrResumeCommand(t *testing.T) {
+	t.Parallel()
 	exe := func() (string, error) { return "/opt/bin/dax", nil }
 	path := map[string]string{"dax": "/opt/bin/dax", "other": "/usr/bin/other"}
 	look := func(n string) (string, error) {
@@ -450,6 +455,7 @@ func TestHerdrResumeCommand(t *testing.T) {
 }
 
 func TestHerdrTitleIsClipped(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("é", titleRunes+10)
 	for _, tc := range []struct{ in, want string }{
 		{"  hello\nworld", "hello"},

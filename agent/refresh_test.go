@@ -19,6 +19,7 @@ import (
 // the held modes the second request carries the first's instructions
 // byte for byte, and the write reaches the model as one note message.
 func TestInstructionsHoldWhileTheCacheIsWarm(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		refresh agentkit.Refresh
