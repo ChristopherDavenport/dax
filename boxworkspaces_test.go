@@ -23,6 +23,8 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
+	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/a2a"
@@ -789,6 +791,44 @@ func TestOpeningAPlace(t *testing.T) {
 	}
 	if opened != 1 || m.places["dead"].state != workspace.StateResting {
 		t.Errorf("opened %d times; the dead place is %s", opened, m.places["dead"].state)
+	}
+}
+
+// Why the box refuses is in the record beside its answer, which the link's client
+// must take: closing a workspace goes on by it.
+func TestTheBoxesReasonsReachTheCaller(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	b := &boxWorkspaces{ctx: ctx, srv: &boxplace.Server{Server: boxOver(t, newPeerFakeMaker(t))}}
+	connected := func() *boxplace.Lifecycle {
+		link, err := b.Open(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := mcpclient.Connect(ctx, link.Transport, append(link.Options, mcpclient.WithPrefix("mcp__w"))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return link.Bind(ctx, c).(boxPlace).Lifecycle
+	}
+	own, copied := connected(), connected()
+	made, _, err := own.Make(ctx, workspace.ModeClone, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := copied.Derive(ctx, made.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copied.Return(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := own.Drop(ctx, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := own.Drop(ctx, child.ID); connect.Reason(err) != wsbox.ReasonGone {
+		t.Errorf("a place dropped twice: reason %q of %v, want %q", connect.Reason(err), err, wsbox.ReasonGone)
 	}
 }
 
