@@ -247,7 +247,7 @@ func TestAnAgentTellsTheLoopThatSentToIt(t *testing.T) {
 	t.Cleanup(finish)
 	model := &onceScript{calls: map[string][][2]string{
 		"main": {
-			{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","peers":["painter"]}`},
+			{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","agents":["painter"]}`},
 			sendAgent("ay", "go"),
 		},
 		"A": {{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}},

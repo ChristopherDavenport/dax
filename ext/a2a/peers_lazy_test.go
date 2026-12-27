@@ -45,7 +45,7 @@ func TestAResumedSessionBuildsOnlyThePeersSentTo(t *testing.T) {
 	if n := strings.Count(out[1], "not built in this process"); n != 5 {
 		t.Errorf("agents lists %d as not built, want the 5 others: %q", n, out[1])
 	}
-	const lost = "the peer gone could not be built again from its definition on the record"
+	const lost = "the agent gone could not be built again from its definition on the record"
 	if !strings.Contains(out[2], lost) {
 		t.Errorf("the message to gone = %q, want it lost", out[2])
 	}

@@ -133,14 +133,14 @@ func TestAMessagePastTheLimitLeavesNothing(t *testing.T) {
 	beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", ""))
 	beginMain(t, s, daxa2a.CreateTool, makes("other", "O", ""))
 	first := beginMain(t, s, daxa2a.AgentSendTool, agentCall("scout", "wait one", ""))
-	if out := beginMain(t, s, daxa2a.AgentSendTool, agentCall("other", "two", "")); !strings.Contains(out, "1 messages to peers are being worked on") {
+	if out := beginMain(t, s, daxa2a.AgentSendTool, agentCall("other", "two", "")); !strings.Contains(out, "1 messages to agents are being worked on") {
 		t.Errorf("past the limit = %q", out)
 	}
 	if n := w.Origins(); n != 1 {
 		t.Errorf("%d calls' contexts are held, want the first's", n)
 	}
 	// The agent it was for is not at work, so it can be closed.
-	if out := beginMain(t, s, daxa2a.CloseTool, `{"name":"other"}`); !strings.Contains(out, "Closed the peer other.") {
+	if out := beginMain(t, s, daxa2a.CloseTool, `{"name":"other"}`); !strings.Contains(out, "Closed the agent other.") {
 		t.Errorf("closing it = %q", out)
 	}
 	close(model.hold)
@@ -265,8 +265,8 @@ func TestACreateAndAnAgentSendInOneResponse(t *testing.T) {
 	}
 	out := outputs(end)
 	// The close finds the agent at work, or done if it was that quick.
-	if len(out) != 3 || !strings.Contains(out[0], "Created the peer scout") || !strings.Contains(out[1], `agent "scout"; task `) ||
-		!strings.Contains(out[2], "still working") && !strings.Contains(out[2], "Closed the peer") {
+	if len(out) != 3 || !strings.Contains(out[0], "Created the agent scout") || !strings.Contains(out[1], `agent "scout"; task `) ||
+		!strings.Contains(out[2], "still working") && !strings.Contains(out[2], "Closed the agent") {
 		t.Errorf("outputs %q", out)
 	}
 	if err := s.Agent().WaitForTasks(t.Context()); err != nil {
@@ -326,7 +326,7 @@ func TestAFileToAMadeAgent(t *testing.T) {
 	}
 }
 
-// peer_close refuses an agent at work, and with drop_work cancels it; the name is
+// agent_close refuses an agent at work, and with drop_work cancels it; the name is
 // free, and its contexts are none of the next one's.
 func TestClosingAMadeAgentAtWork(t *testing.T) {
 	t.Parallel()
@@ -421,7 +421,7 @@ func TestTheSessionsCloseEndsAMadeAgentsWork(t *testing.T) {
 func TestTwoLevelsOfAgentsAnswerSoon(t *testing.T) {
 	t.Parallel()
 	s, _, _ := watched(t, &told{}, nil)
-	beginMain(t, s, daxa2a.CreateTool, makes("ay", "A", `,"tools":["read","peer_create","agent_send"]`))
+	beginMain(t, s, daxa2a.CreateTool, makes("ay", "A", `,"tools":["read","agent_create","agent_send"]`))
 	_, ay := tellMain(t, s, daxa2a.AgentSendTool, agentCall("ay", daxa2a.CreateTool+" "+makes("bee", "B", `,"tools":["read"]`), ""))
 	start := time.Now()
 	_, out := tellMain(t, s, daxa2a.AgentSendTool, agentCall("ay", daxa2a.AgentSendTool+" "+agentCall("bee", "hello", ""), `,"context":"`+contextOf(t, ay)+`"`))
@@ -438,7 +438,7 @@ func TestAnAgentHandedOnIsReached(t *testing.T) {
 	s, _, _ := watched(t, &told{}, nil)
 	beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", ""))
 	_, own := tellMain(t, s, daxa2a.AgentSendTool, agentCall("scout", "the creator's", ""))
-	beginMain(t, s, daxa2a.CreateTool, makes("ay", "A", `,"tools":["read","agent_send","agents"],"peers":["scout"]`))
+	beginMain(t, s, daxa2a.CreateTool, makes("ay", "A", `,"tools":["read","agent_send","agents"],"agents":["scout"]`))
 	_, out := tellMain(t, s, daxa2a.AgentSendTool, agentCall("ay", daxa2a.AgentSendTool+" "+agentCall("scout", "the holder's", ""), ""))
 	if !strings.Contains(out, `S heard ["the holder's"]`) {
 		t.Errorf("the holder's agent answered %q", out)
@@ -493,7 +493,7 @@ func TestCancellingAMadeAgentEndsWhatItBegan(t *testing.T) {
 	s, w, _ := watched(t, model, func(o *agent.Options) {
 		o.Policy.User.Allow = append(o.Policy.User.Allow, daxa2a.AgentCancelTool)
 	})
-	beginMain(t, s, daxa2a.CreateTool, makes("ay", "A", `,"tools":["read","peer_create","agent_send"]`))
+	beginMain(t, s, daxa2a.CreateTool, makes("ay", "A", `,"tools":["read","agent_create","agent_send"]`))
 	_, ay := tellMain(t, s, daxa2a.AgentSendTool, agentCall("ay", daxa2a.CreateTool+" "+makes("bee", "B", `,"tools":["read"]`), ""))
 	first := beginMain(t, s, daxa2a.AgentSendTool, agentCall("ay", daxa2a.AgentSendTool+" "+agentCall("bee", "wait here", ""), `,"context":"`+contextOf(t, ay)+`"`))
 	eventually(t, "the inner work to begin", func() bool { return model.requests("B") > 0 })

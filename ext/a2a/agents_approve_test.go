@@ -121,7 +121,7 @@ func TestAnAgentsCallIsAskedForTheLoopThatSentIt(t *testing.T) {
 	one, two := newAsker(t, "paint"), newAsker(t, "gild")
 	main := &chaining{calls: [][2]string{
 		{daxa2a.AgentSendTool, `{"agent":"one","input":"go"}`},
-		{daxa2a.CreateTool, `{"name":"scout","description":"looks","instructions":"You are the ` + peerMarker + ` scout.","tools":["bash"],"peers":["two"]}`},
+		{daxa2a.CreateTool, `{"name":"scout","description":"looks","instructions":"You are the ` + peerMarker + ` scout.","tools":["bash"],"agents":["two"]}`},
 		{daxa2a.AgentSendTool, `{"agent":"scout","input":"go"}`},
 	}}
 	scout := &chaining{calls: [][2]string{
@@ -440,7 +440,7 @@ func TestAHeldPermissionWithNobodyToAnswer(t *testing.T) {
 			model := &onceScript{calls: map[string][][2]string{"main": {{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}}}}
 			if tc.peers {
 				model.calls = map[string][][2]string{
-					"main": {made("ay", "A", `,"tools":["peer_create","agent_send","bash"]`), sendAgent("ay", "go")},
+					"main": {made("ay", "A", `,"tools":["agent_create","agent_send","bash"]`), sendAgent("ay", "go")},
 					"A":    {made("bee", "B", `,"tools":["bash"]`), sendAgent("bee", "go")},
 					"B":    {{"bash", `{"command":"touch x"}`}},
 				}

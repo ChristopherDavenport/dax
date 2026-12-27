@@ -15,7 +15,7 @@ import (
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// NoCreate, dax's agents setting off, leaves peer_create out, whatever
+// NoCreate, dax's agents setting off, leaves agent_create out, whatever
 // the sub-agent default, and keeps the tools that reach an agent.
 func TestNoCreateLeavesPeerCreateOut(t *testing.T) {
 	t.Parallel()
@@ -51,10 +51,10 @@ func TestNoCreateLeavesPeerCreateOut(t *testing.T) {
 func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
 	t.Parallel()
 	const (
-		create     = "let peers do the reading"
-		create2    = "peer_create, then agent_send."
+		create     = "let other agents do the reading"
+		create2    = "agent_create, then agent_send."
 		configured = "Agents the user configured are reached with agent_send"
-		converse   = "to the peer that has it in a context"
+		converse   = "to the agent that has it in a context"
 	)
 	remote := []daxa2a.Remote{{Name: "staging", URL: "https://agents.example"}}
 	noDefault := agents.Options{Models: []agents.ModelEntry{{Name: "deep", Model: "m", Use: "hard work"}}}
@@ -66,8 +66,8 @@ func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
 		{name: "a sub-agent model", opts: daxa2a.Options{Subagent: scriptedSub}, want: []string{create, create2, converse}, not: []string{configured}},
 		{name: "a catalogue with a default", opts: daxa2a.Options{Subagent: catalogue}, want: []string{create, converse}, not: []string{configured}},
 		{name: "configured peers and creation", opts: daxa2a.Options{Subagent: scriptedSub, Remotes: remote}, want: []string{create, converse, configured}},
-		{name: "configured peers alone", opts: daxa2a.Options{Remotes: remote}, want: []string{configured}, not: []string{create, create2, converse, "peer_create"}},
-		{name: "configured peers, creation off", opts: daxa2a.Options{Subagent: scriptedSub, Remotes: remote, NoCreate: true}, want: []string{configured}, not: []string{create, create2, "peer_create"}},
+		{name: "configured peers alone", opts: daxa2a.Options{Remotes: remote}, want: []string{configured}, not: []string{create, create2, converse, "agent_create"}},
+		{name: "configured peers, creation off", opts: daxa2a.Options{Subagent: scriptedSub, Remotes: remote, NoCreate: true}, want: []string{configured}, not: []string{create, create2, "agent_create"}},
 		{name: "none", opts: daxa2a.Options{}},
 		{name: "a catalogue with no default", opts: daxa2a.Options{Subagent: noDefault}},
 		{name: "creation off", opts: daxa2a.Options{Subagent: scriptedSub, NoCreate: true}},
@@ -91,7 +91,7 @@ func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
 	}
 }
 
-// peer_create and the guide to it are offered together, by the options
+// agent_create and the guide to it are offered together, by the options
 // the extension was made with. A sub-agent model the session alone
 // names, as a front's /new after a resume leaves it, offers neither.
 func TestPeerCreateAndItsGuideAreOfferedTogether(t *testing.T) {
@@ -127,7 +127,7 @@ func TestPeerCreateAndItsGuideAreOfferedTogether(t *testing.T) {
 			if _, ok := model.tools[daxa2a.CreateTool]; ok != tc.create {
 				t.Errorf("%s offered %v, want %v", daxa2a.CreateTool, ok, tc.create)
 			}
-			if got := strings.Contains(sess.Agent().Config().Instructions, "let peers do the reading"); got != tc.create {
+			if got := strings.Contains(sess.Agent().Config().Instructions, "let other agents do the reading"); got != tc.create {
 				t.Errorf("the guide to creating peers is there %v, want %v", got, tc.create)
 			}
 		})

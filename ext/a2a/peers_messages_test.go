@@ -80,7 +80,7 @@ func TestMessagesSentAtOnceCannotAllFindRoom(t *testing.T) {
 		switch {
 		case strings.Contains(o, handedBack):
 			sent++
-		case strings.Contains(o, "8 messages to peers are being worked on, the most there may be (max_subagents)"):
+		case strings.Contains(o, "8 messages to agents are being worked on, the most there may be (max_subagents)"):
 			refused++
 		}
 	}
@@ -187,7 +187,7 @@ func TestAMessagesTaskIsCancelled(t *testing.T) {
 	model.then(map[string][][2]string{"main": {made("slow", "S", ""), sendAgent("slow", "one"), sendAgent("slow", "two")}})
 	sess, _, w := rolesSession(t, model, func(o *agent.Options) { o.Streamer, o.MaxSubagents = model, 1 })
 	t.Cleanup(sync.OnceFunc(func() { close(release) }))
-	if out := begun(t, sess); len(out) != 3 || !strings.Contains(out[2], "1 messages to peers are being worked on") {
+	if out := begun(t, sess); len(out) != 3 || !strings.Contains(out[2], "1 messages to agents are being worked on") {
 		t.Fatalf("outputs %q, want the second refused", out)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), patience)

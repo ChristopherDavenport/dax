@@ -65,7 +65,7 @@ func TestTheMainAgentIsNotToldAPeersProcessIsItsOwn(t *testing.T) {
 		t.Fatalf("the main agent was told the notes %q, want one as the second run started and one as the third did", notes)
 	}
 	for i, n := range notes {
-		if strings.Count(n, peers) != 1 || !strings.Contains(lineWith(n, peers), "(started by the peer builder)") {
+		if strings.Count(n, peers) != 1 || !strings.Contains(lineWith(n, peers), "(started by the agent builder)") {
 			t.Errorf("note %d does not name the agent's command once, as the agent's: %q", i, n)
 		}
 		if line := lineWith(n, id); !strings.HasPrefix(line, "- "+daxa2a.AgentSendTool+" ") || strings.Contains(line, "started by") {

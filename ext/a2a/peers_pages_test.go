@@ -78,10 +78,10 @@ func TestAPeersURLQuestionReachesThePerson(t *testing.T) {
 		oneShot bool
 		from    string // "" is nobody asked
 	}{
-		{"mid-call", "mcp__ci__ask", false, false, "in the peer ay, the MCP server ci asks"},
-		{"from a task", "mcp__ci__deploy", false, false, "in the peer ay, the MCP server ci asks"},
-		{"a peer's peer, mid-call", "mcp__ci__ask", true, false, "in the peer bee, the MCP server ci asks"},
-		{"a peer's peer, from a task", "mcp__ci__deploy", true, false, "in the peer bee, the MCP server ci asks"},
+		{"mid-call", "mcp__ci__ask", false, false, "in the agent ay, the MCP server ci asks"},
+		{"from a task", "mcp__ci__deploy", false, false, "in the agent ay, the MCP server ci asks"},
+		{"a peer's peer, mid-call", "mcp__ci__ask", true, false, "in the agent bee, the MCP server ci asks"},
+		{"a peer's peer, from a task", "mcp__ci__deploy", true, false, "in the agent bee, the MCP server ci asks"},
 		{"-p", "mcp__ci__ask", false, true, ""},
 		{"-p, from a task", "mcp__ci__deploy", false, true, ""},
 	} {
@@ -94,7 +94,7 @@ func TestAPeersURLQuestionReachesThePerson(t *testing.T) {
 			}}
 			if tc.nested {
 				model.calls = map[string][][2]string{
-					"main": {makesWith("ay", "A", "peer_create", "agent_send", tc.tool), sendAgent("ay", "go")},
+					"main": {makesWith("ay", "A", "agent_create", "agent_send", tc.tool), sendAgent("ay", "go")},
 					"A":    {makesWith("bee", "B", tc.tool), sendAgent("bee", "go")},
 					"B":    {{tc.tool, `{}`}},
 				}

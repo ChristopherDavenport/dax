@@ -89,7 +89,7 @@ type waking struct {
 	told
 
 	wmu sync.Mutex
-	// params are the parameters of peer_create the main agent was last
+	// params are the parameters of agent_create the main agent was last
 	// offered, and every those any agent was.
 	params string
 	every  []string
@@ -270,7 +270,7 @@ func TestAWatchingPeerIsWokenByAnEvent(t *testing.T) {
 }
 
 // spentWords is what says an agent is not watching for the limit.
-const spentWords = "the watching peers have been woken 32 times since the person last wrote"
+const spentWords = "the watching agents have been woken 32 times since the person last wrote"
 
 // pingPong is a main agent that answers each "pong" reported to it by another
 // message to the task of the agent w, which answers "pong": the two wake each
@@ -448,10 +448,10 @@ func TestEventTypesAPeerIsGiven(t *testing.T) {
 	if out := beginMain(t, sess, daxa2a.CreateTool, makes("other", "A", `,"events":["ci/other"]`)); !strings.Contains(out, `"ci/other" is not an event type you hold; you hold ci/deploy`) {
 		t.Fatalf("an unknown type = %q, want it refused", out)
 	}
-	const types = "Event types you may give a peer: ci/deploy"
+	const types = "Event types you may give an agent: ci/deploy"
 	inner := [2]string{daxa2a.CreateTool, makes("inner", "C", watchingW)}
 	list := [2]string{daxa2a.AgentsTool, `{}`}
-	nests := `,"tools":["peer_create","agent_send","agents","read"]`
+	nests := `,"tools":["agent_create","agent_send","agents","read"]`
 	beginMain(t, sess, daxa2a.CreateTool, makes("outer", "A", nests))
 	beginMain(t, sess, daxa2a.CreateTool, makes("holder", "B", nests+watchingW))
 	for _, tc := range []struct {
@@ -480,12 +480,12 @@ func TestEventTypesAPeerIsGiven(t *testing.T) {
 	defer model.wmu.Unlock()
 	for _, schema := range model.every {
 		if strings.Contains(schema, "ci/deploy") {
-			t.Fatalf("an agent is offered peer_create naming an event type: %s", schema)
+			t.Fatalf("an agent is offered agent_create naming an event type: %s", schema)
 		}
 	}
 }
 
-// Where the session takes events peer_create has the events property, naming no
+// Where the session takes events agent_create has the events property, naming no
 // type, agents lists the types, and a question about a create with them names
 // them; else none of it is there.
 func TestEventsInTheSchema(t *testing.T) {
@@ -523,10 +523,10 @@ func TestEventsInTheSchema(t *testing.T) {
 			if out := cameOf(sess); len(out) != 1 || !strings.Contains(out[0], want) {
 				t.Fatalf("the create answered %q, want %q", out, want)
 			}
-			if out := beginMain(t, sess, daxa2a.AgentsTool, `{}`); strings.Contains(out, "Event types you may give a peer: ci/deploy") != events {
+			if out := beginMain(t, sess, daxa2a.AgentsTool, `{}`); strings.Contains(out, "Event types you may give an agent: ci/deploy") != events {
 				t.Errorf("agents = %q", out)
 			}
-			if events && !strings.Contains(strings.Join(asked, "\n"), `create a peer woken by the events ["ci/deploy"]`) {
+			if events && !strings.Contains(strings.Join(asked, "\n"), `create an agent woken by the events ["ci/deploy"]`) {
 				t.Errorf("the question = %q, want it to name the events", asked)
 			}
 		})
@@ -545,7 +545,7 @@ func TestClosingAWatchingPeer(t *testing.T) {
 		t.Fatalf("closing a watching agent answered %q", got)
 	}
 	endWatch(t, sess, "w")
-	if got := beginMain(t, sess, daxa2a.CloseTool, `{"name":"w"}`); !strings.Contains(got, "Closed the peer w.") {
+	if got := beginMain(t, sess, daxa2a.CloseTool, `{"name":"w"}`); !strings.Contains(got, "Closed the agent w.") {
 		t.Errorf("closing it after its task was cancelled answered %q", got)
 	}
 }

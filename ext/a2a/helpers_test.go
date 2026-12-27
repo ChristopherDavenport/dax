@@ -552,7 +552,7 @@ func (s *procScript) mainText() string {
 var roleMark = regexp.MustCompile(`ROLE-([A-Za-z0-9]+)`)
 
 // scriptedSub is the tests' sub-agent default: the scripted model the
-// main agent runs, so peer_create is offered and a peer created with no
+// main agent runs, so agent_create is offered and a peer created with no
 // model runs on it.
 var scriptedSub = agents.Options{Model: "scripted"}
 

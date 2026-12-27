@@ -99,7 +99,7 @@ func TestTheExtension(t *testing.T) {
 	if want := slices.Concat(tools, []string{daxa2a.CloseTool, "task_model"}); !slices.Equal(e.PeerTools, want) {
 		t.Errorf("a peer may be given %v, want %v", e.PeerTools, want)
 	}
-	if want := []string{"task", "explore", "fork", "peer_send", "peers"}; !slices.Equal(e.Retired, want) {
+	if want := []string{"task", "explore", "fork", "peer_create", "peer_close", "peer_send", "peers"}; !slices.Equal(e.Retired, want) {
 		t.Errorf("retired %v, want %v", e.Retired, want)
 	}
 	for _, name := range e.Retired {
@@ -107,7 +107,7 @@ func TestTheExtension(t *testing.T) {
 			t.Errorf("a %s call of an older record is not drawn as the harness's", name)
 		}
 	}
-	if p := e.Policy; !slices.Equal(p.Allow, slices.Concat(tools, []string{"peer_close(peer:close:*)"})) || !slices.Equal(p.Ask, claims) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, claims) {
+	if p := e.Policy; !slices.Equal(p.Allow, slices.Concat(tools, []string{"agent_close(peer:close:*)"})) || !slices.Equal(p.Ask, claims) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, claims) {
 		t.Errorf("ships rules %+v and lifts %v; a message to an agent asks by default", p, e.Lifts)
 	}
 	if r := e.Renderers(""); r["a"] == nil || r["b"] == nil {
@@ -401,7 +401,7 @@ func TestEachPeerIsOfferedOrSaysWhyNot(t *testing.T) {
 		}
 	}
 	notes := log.String()
-	if strings.Count(notes, "peer gone not offered") != 1 || strings.Count(notes, "peer keyless not offered: $UNSET_TOKEN") != 1 {
+	if strings.Count(notes, "agent gone not offered") != 1 || strings.Count(notes, "agent keyless not offered: $UNSET_TOKEN") != 1 {
 		t.Errorf("notes %q, want each peer not offered said once", notes)
 	}
 	if strings.Contains(notes, "s3cret") {
@@ -409,7 +409,7 @@ func TestEachPeerIsOfferedOrSaysWhyNot(t *testing.T) {
 	}
 }
 
-// A model is told why a configured peer is not offered in plain words,
+// A model is told why a configured agent is not offered in plain words,
 // with no URL, variable name or library error; the person's note keeps
 // the cause.
 func TestWhyAPeerIsNotOfferedInAModelsWords(t *testing.T) {
@@ -459,7 +459,7 @@ func TestWhyAPeerIsNotOfferedInAModelsWords(t *testing.T) {
 					}
 				}
 			}
-			if !strings.Contains(log.String(), "peer painter not offered: ") || !strings.Contains(log.String(), c.note) {
+			if !strings.Contains(log.String(), "agent painter not offered: ") || !strings.Contains(log.String(), c.note) {
 				t.Errorf("the note %q lacks the cause %q", log.String(), c.note)
 			}
 		})
@@ -493,7 +493,7 @@ func TestASlowCardIsNotWaitedOn(t *testing.T) {
 	if d := time.Since(start); d > 3*time.Second {
 		t.Errorf("the session waited %v on a card", d)
 	}
-	if !strings.Contains(log.String(), "peer slow not offered") {
+	if !strings.Contains(log.String(), "agent slow not offered") {
 		t.Errorf("notes %q", log.String())
 	}
 }
@@ -603,7 +603,7 @@ func TestACardNamingAnotherOriginIsNotOffered(t *testing.T) {
 			if got := output(t, s); !strings.Contains(got, "could not be connected when the session started") {
 				t.Errorf("output %q: a message went to a peer whose card names another origin", got)
 			}
-			if n := strings.Count(log.String(), "peer painter not offered: its agent card: the card names no endpoint at"); n != 1 {
+			if n := strings.Count(log.String(), "agent painter not offered: its agent card: the card names no endpoint at"); n != 1 {
 				t.Errorf("notes %q, want the endpoint named once", log.String())
 			}
 			if other.requests() != before {
@@ -811,7 +811,7 @@ func TestANoteCarriesNoEscapes(t *testing.T) {
 	}()
 	s, log := open(t, []daxa2a.Remote{{Name: "painter", URL: "http://" + ln.Addr().String()}}, nil, "")
 	notes := log.String()
-	if slices.Contains(offered(t, s), "painter") || !strings.Contains(notes, "peer painter not offered") || !strings.Contains(notes, "gone") {
+	if slices.Contains(offered(t, s), "painter") || !strings.Contains(notes, "agent painter not offered") || !strings.Contains(notes, "gone") {
 		t.Fatalf("tools %v, notes %q", offered(t, s), notes)
 	}
 	if strings.ContainsAny(notes, "\x1b\x07") {

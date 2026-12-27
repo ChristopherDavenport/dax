@@ -1,6 +1,6 @@
 package a2a_test
 
-// The limits of peer_create, and rules that name tools which are gone.
+// The limits of agent_create, and rules that name tools which are gone.
 
 import (
 	"fmt"
@@ -18,7 +18,7 @@ import (
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// peer_create's limits and its answer.
+// agent_create's limits and its answer.
 func TestPeerCreateRefusesPastItsLimits(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("x", 201)
@@ -58,11 +58,11 @@ func TestPeerCreateRefusesPastItsLimits(t *testing.T) {
 		t.Fatalf("outputs %q", got)
 	}
 	t.Logf("asked: %q", asked)
-	if len(asked) != 1 || !strings.Contains(asked[0], "run a peer on model some-other-model") {
+	if len(asked) != 1 || !strings.Contains(asked[0], "run an agent on model some-other-model") {
 		t.Errorf("asked %q, want the one question about the model no rule allows", asked)
 	}
 	for i, want := range []string{
-		"description: say in a line what the peer is for",
+		"description: say in a line what the agent is for",
 		"description: one line; put the rest in instructions",
 		"description: 201 bytes, at most 200",
 		"instructions: 32769 bytes, at most 32768",
@@ -111,8 +111,8 @@ func TestAStaleRuleOfAConfiguredPeerIsLogged(t *testing.T) {
 		}
 	}
 	want := []string{
-		`[allow rule "painter" (user, /home/u/.dax/config.json) names the tool the peer painter was before v0.0.71, which no longer exists, so it matches nothing: write peer(painter) instead]`,
-		`[deny rule "painter" (project, /work/.dax/config.json) names the tool the peer painter was before v0.0.71, which no longer exists, so it matches nothing: write peer(painter) instead]`,
+		`[allow rule "painter" (user, /home/u/.dax/config.json) names the tool the agent painter was before v0.0.71, which no longer exists, so it matches nothing: write peer(painter) instead]`,
+		`[deny rule "painter" (project, /work/.dax/config.json) names the tool the agent painter was before v0.0.71, which no longer exists, so it matches nothing: write peer(painter) instead]`,
 	}
 	if strings.Join(stale, "\n") != strings.Join(want, "\n") {
 		t.Errorf("logged %q, want %q", stale, want)
@@ -135,18 +135,18 @@ func TestAStaleRuleOfTheTaskToolIsLogged(t *testing.T) {
 		want   []string
 	}{
 		{name: "allow", policy: user(policy.Rules{Allow: []string{"task", "task_model", "task_model(opus-*)"}}), want: []string{
-			`[allow rule "task" (user, /home/u/.dax/config.json) ` + said + `nothing is needed in its place, since the peer tools are allowed]`,
+			`[allow rule "task" (user, /home/u/.dax/config.json) ` + said + `nothing is needed in its place, since the agent tools are allowed]`,
 			`[allow rule "task_model" (user, /home/u/.dax/config.json) ` + said + `write peer_model instead]`,
 			`[allow rule "task_model(opus-*)" (user, /home/u/.dax/config.json) ` + said + `write peer_model(opus-*) instead]`,
 		}},
 		{name: "ask", policy: user(policy.Rules{Ask: []string{"task", "task_model", "task_model(opus-*)"}}), want: []string{
-			`[ask rule "task" (user, /home/u/.dax/config.json) ` + said + `write peer_create instead]`,
+			`[ask rule "task" (user, /home/u/.dax/config.json) ` + said + `write agent_create instead]`,
 			`[ask rule "task_model" (user, /home/u/.dax/config.json) ` + said + `write peer_model instead]`,
 			`[ask rule "task_model(opus-*)" (user, /home/u/.dax/config.json) ` + said + `write peer_model(opus-*) instead]`,
 		}},
 		{name: "deny, the project's", policy: &policy.Settings{Builtin: true, Fallback: "ask", ProjectPath: "/work/.dax/config.json",
 			Project: policy.Rules{Deny: []string{"task", "task_model", "task_model(opus-*)"}}}, want: []string{
-			`[deny rule "task" (project, /work/.dax/config.json) ` + said + `write peer_create instead]`,
+			`[deny rule "task" (project, /work/.dax/config.json) ` + said + `write agent_create instead]`,
 			`[deny rule "task_model" (project, /work/.dax/config.json) ` + said + `write peer_model instead]`,
 			`[deny rule "task_model(opus-*)" (project, /work/.dax/config.json) ` + said + `write peer_model(opus-*) instead]`,
 		}},
@@ -195,15 +195,15 @@ func TestAStaleRuleOfTheForkToolIsLogged(t *testing.T) {
 	}{
 		{name: "allow", policy: &policy.Settings{Builtin: true, Fallback: "ask", UserPath: "/home/u/.dax/config.json",
 			User: policy.Rules{Allow: []string{"fork"}}}, want: []string{
-			`[allow rule "fork" (user, /home/u/.dax/config.json) ` + said + `nothing is needed in its place, since the peer tools are allowed]`,
+			`[allow rule "fork" (user, /home/u/.dax/config.json) ` + said + `nothing is needed in its place, since the agent tools are allowed]`,
 		}},
 		{name: "ask", policy: &policy.Settings{Builtin: true, Fallback: "ask", UserPath: "/home/u/.dax/config.json",
 			User: policy.Rules{Ask: []string{"fork"}}}, want: []string{
-			`[ask rule "fork" (user, /home/u/.dax/config.json) ` + said + `write peer_create instead]`,
+			`[ask rule "fork" (user, /home/u/.dax/config.json) ` + said + `write agent_create instead]`,
 		}},
 		{name: "deny, the project's", policy: &policy.Settings{Builtin: true, Fallback: "ask", ProjectPath: "/work/.dax/config.json",
 			Project: policy.Rules{Deny: []string{"fork"}}}, want: []string{
-			`[deny rule "fork" (project, /work/.dax/config.json) ` + said + `write peer_create instead]`,
+			`[deny rule "fork" (project, /work/.dax/config.json) ` + said + `write agent_create instead]`,
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

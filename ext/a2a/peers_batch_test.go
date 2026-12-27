@@ -1,6 +1,6 @@
 package a2a_test
 
-// A peer_create and the agent_send that follows it, written in one response.
+// An agent_create and the agent_send that follows it, written in one response.
 
 import (
 	"context"
@@ -41,7 +41,7 @@ func TestTwoCreateAndSendPairsRunAtOnce(t *testing.T) {
 	if len(out) != 4 {
 		t.Fatalf("outputs %q", out)
 	}
-	for i, want := range []string{"Created the peer one", "one answers", "Created the peer two", "two answers"} {
+	for i, want := range []string{"Created the agent one", "one answers", "Created the agent two", "two answers"} {
 		if !strings.Contains(out[i], want) {
 			t.Errorf("output %d = %q, want %q in it", i, out[i], want)
 		}
@@ -53,7 +53,7 @@ func TestTwoCreateAndSendPairsRunAtOnce(t *testing.T) {
 func TestASendBeforeItsCreateFails(t *testing.T) {
 	t.Parallel()
 	sess, _, _ := rolesSession(t, inOneResponse(&roles{}, sendAgent("scout", "look"), made("scout", "S", "")))
-	if out := answered(t, sess, agent.Rules{}); len(out) != 2 || !strings.Contains(out[0], `there is no agent "scout"`) || !strings.Contains(out[1], "Created the peer scout") {
+	if out := answered(t, sess, agent.Rules{}); len(out) != 2 || !strings.Contains(out[0], `there is no agent "scout"`) || !strings.Contains(out[1], "Created the agent scout") {
 		t.Errorf("outputs %q, want the send refused and the creation done", out)
 	}
 }
@@ -67,7 +67,7 @@ func TestACreateTheUserIsAskedAboutAndItsSend(t *testing.T) {
 		allow bool
 		want  [2]string
 	}{
-		{"approved", true, [2]string{"Created the peer scout", "S says: "}},
+		{"approved", true, [2]string{"Created the agent scout", "S says: "}},
 		{"refused", false, [2]string{"the user denied this call", `there is no agent "scout"`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,7 +87,7 @@ func TestACreateTheUserIsAskedAboutAndItsSend(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if len(asked) != 1 || !strings.Contains(asked[0], "run a peer on model some-other-model") {
+			if len(asked) != 1 || !strings.Contains(asked[0], "run an agent on model some-other-model") {
 				t.Errorf("asked %q, want one question about the model", asked)
 			}
 			// A refusal may end the run, so the outputs are the whole transcript's.
@@ -110,9 +110,9 @@ func TestASessionMayCreate256Peers(t *testing.T) {
 	created, refused := 0, 0
 	for _, o := range answered(t, sess, agent.Rules{}) {
 		switch {
-		case strings.Contains(o, "Created the peer"):
+		case strings.Contains(o, "Created the agent"):
 			created++
-		case strings.Contains(o, "this session has created 256 peers, the most it may; send to one of them with "+daxa2a.AgentSendTool):
+		case strings.Contains(o, "this session has created 256 agents, the most it may; send to one of them with "+daxa2a.AgentSendTool):
 			refused++
 		default:
 			t.Errorf("output %.200q", o)

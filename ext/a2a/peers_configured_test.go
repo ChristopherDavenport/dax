@@ -35,18 +35,18 @@ func TestAMessageToAnAgentAsks(t *testing.T) {
 		reason        string // in the question, when asked
 		output        string // in the last call's output
 	}{
-		{"a configured peer asks", nil, nil, [][2]string{send("staging")}, 1, "send a message to the peer staging (" + up.URL + ")", ""},
+		{"a configured peer asks", nil, nil, [][2]string{send("staging")}, 1, "send a message to the agent staging (" + up.URL + ")", ""},
 		{"allowed by name", []string{"peer(staging)"}, nil, [][2]string{send("staging")}, 0, "", "echo: hi"},
-		{"another peer still asks", []string{"peer(staging)"}, nil, [][2]string{send("painter")}, 1, "send a message to the peer painter", ""},
+		{"another peer still asks", []string{"peer(staging)"}, nil, [][2]string{send("painter")}, 1, "send a message to the agent painter", ""},
 		{"allowed by a glob", []string{"peer(*)"}, nil, [][2]string{send("painter")}, 0, "", "echo: hi"},
-		{"the user's allow of agent_send does not carry it", []string{daxa2a.AgentSendTool}, nil, [][2]string{send("staging")}, 1, "the peer staging", ""},
-		{"the project's rule does not lift it", nil, []string{"peer(staging)"}, [][2]string{send("staging")}, 1, "the peer staging", ""},
+		{"the user's allow of agent_send does not carry it", []string{daxa2a.AgentSendTool}, nil, [][2]string{send("staging")}, 1, "the agent staging", ""},
+		{"the project's rule does not lift it", nil, []string{"peer(staging)"}, [][2]string{send("staging")}, 1, "the agent staging", ""},
 		{"a created peer does not ask", nil, nil, [][2]string{
 			{daxa2a.CreateTool, `{"name":"scout","description":"looks","instructions":"You are the ` + peerMarker + ` scout."}`},
 			{daxa2a.AgentSendTool, agentSend("scout", "hi")},
 		}, 0, "", "peer saw 1 user messages: [hi]"},
 		{"an unknown agent is refused by the tool", nil, nil, [][2]string{send("nobody")}, 0, "", `there is no agent "nobody"`},
-		{"a created peer may not take an agent's name", nil, nil, [][2]string{{daxa2a.CreateTool, `{"name":"painter","description":"another"}`}}, 0, "", "the name painter is a peer the user configured; send to it with agent_send"},
+		{"a created peer may not take an agent's name", nil, nil, [][2]string{{daxa2a.CreateTool, `{"name":"painter","description":"another"}`}}, 0, "", "the name painter is an agent the user configured; send to it with agent_send"},
 		{"agent in another case is refused", []string{"peer(*)"}, nil, [][2]string{{daxa2a.AgentSendTool, `{"Agent":"staging","input":"hi"}`}}, 0, "", "in another case"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

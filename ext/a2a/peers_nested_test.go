@@ -1,6 +1,6 @@
 package a2a_test
 
-// An agent that holds peer_create and agent_send is a loop of its own: it makes
+// An agent that holds agent_create and agent_send is a loop of its own: it makes
 // agents and converses with them as the main agent does, over one set of agents a
 // loop (peers_loops.go).
 
@@ -312,7 +312,7 @@ func TestMessagesAtOnce(t *testing.T) {
 			if n := strings.Count(strings.Join(out[1:tc.most+1], "\n"), handedBack); n != tc.most {
 				t.Errorf("%d messages sent, want %d: %q", n, tc.most, out)
 			}
-			full := fmt.Sprintf("%d messages to peers are being worked on, the most there may be (max_subagents)", tc.most)
+			full := fmt.Sprintf("%d messages to agents are being worked on, the most there may be (max_subagents)", tc.most)
 			if last := out[tc.most+1]; !strings.Contains(last, full) {
 				t.Errorf("one more = %q, want %q", last, full)
 			}
@@ -366,7 +366,7 @@ func TestMessagesAreCountedALoop(t *testing.T) {
 		t.Fatalf("outputs %q", out)
 	}
 	got := next(t, fromA, "report of A's messages")
-	if n := strings.Count(got, "4 messages to peers are being worked on"); n != 1 {
+	if n := strings.Count(got, "4 messages to agents are being worked on"); n != 1 {
 		t.Errorf("A's fifth message was refused %d times, want once: %q", n, got)
 	}
 }
@@ -397,7 +397,7 @@ func TestACreatedPeerMayBeGivenThePeerToolsAndNotWhatActsOnThePersonsSession(t *
 		t.Fatalf("outputs %q", out)
 	}
 	for i, g := range grants {
-		if refused := strings.Contains(out[i], "cannot be given to a peer"); refused == g.given || g.given != strings.Contains(out[i], "Created the peer") {
+		if refused := strings.Contains(out[i], "cannot be given to an agent you make"); refused == g.given || g.given != strings.Contains(out[i], "Created the agent") {
 			t.Errorf("%s: given = %v, want %v: %q", g.tool, !refused, g.given, out[i])
 		}
 	}
@@ -421,7 +421,7 @@ func TestAPeerHandsOnOnlyWhatItHoldsAndTheDefaultHoldsNoPeerTool(t *testing.T) {
 	if len(out) != 5 || len(got) != 3 {
 		t.Fatalf("outputs %q; A's %q", out, got)
 	}
-	for i, want := range []string{"read is not one of your tools", "Created the peer cee", "you hold none of the default tools, so name the tools"} {
+	for i, want := range []string{"read is not one of your tools", "Created the agent cee", "you hold none of the default tools, so name the tools"} {
 		if !strings.Contains(got[i], want) {
 			t.Errorf("A's creation %d = %q, want %q", i, got[i], want)
 		}
@@ -437,7 +437,7 @@ func TestAPeerHandsOnOnlyWhatItHoldsAndTheDefaultHoldsNoPeerTool(t *testing.T) {
 		}
 	}
 	if _, list, _ := strings.Cut(out[4], `agent "plain"`); strings.Contains(list, daxa2a.CreateTool) {
-		t.Errorf("agents lists it with peer_create: %q", out[4])
+		t.Errorf("agents lists it with agent_create: %q", out[4])
 	}
 }
 
@@ -523,7 +523,7 @@ func TestARuleOfThePersonDecidesANestedPeersCalls(t *testing.T) {
 			}))
 			b, _ := json.Marshal(append(reachTools, "read"))
 			model := script(map[string][][2]string{
-				"main": {made("ay", "A", `,"tools":`+string(b)+`,"peers":["staging"]`), sendAgent("ay", "go")},
+				"main": {made("ay", "A", `,"tools":`+string(b)+`,"agents":["staging"]`), sendAgent("ay", "go")},
 				"A":    {tc.call},
 			})
 			s, _, _ := rolesSession(t, model, func(o *agent.Options) {

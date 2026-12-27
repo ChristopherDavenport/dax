@@ -345,12 +345,12 @@ func TestAPeerSendsItsOwnFiles(t *testing.T) {
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("package main\n"), "sub/a.go": []byte("package sub\n"), "sub/secret.txt": []byte("s\n")})
 	s := &fileScript{calls: map[string][][2]string{
 		"main": {
-			made("w", "W", `,"workdir":"sub","tools":["read","peer_create","agent_send","agents"]`),
+			made("w", "W", `,"workdir":"sub","tools":["read","agent_create","agent_send","agents"]`),
 			sendAgent("w", "go"),
-			made("n", "N", `,"tools":["peer_create","agent_send","agents"]`),
+			made("n", "N", `,"tools":["agent_create","agent_send","agents"]`),
 			sendAgent("n", "go"),
 			made("s", "S", ""),
-			made("h", "H", `,"peers":["s"]`),
+			made("h", "H", `,"agents":["s"]`),
 			sendAgent("h", "go"),
 		},
 		"W": {made("r", "R", ""), agentFiles("r", "mine", "a.go"), agentFiles("r", "more", "secret.txt")},
@@ -389,7 +389,7 @@ func TestTheFileSentIsTheOneThatWasJudged(t *testing.T) {
 			t.Parallel()
 			dir := filesDir(t, map[string][]byte{"a.txt": []byte("DENIED\n"), "sub/a.txt": []byte("its own\n")})
 			s := &fileScript{calls: map[string][][2]string{
-				"main": {made("s", "S", ""), made("w", "W", `,"workdir":"sub","tools":`+tools+`,"peers":["s"]`), sendAgent("w", "go")},
+				"main": {made("s", "S", ""), made("w", "W", `,"workdir":"sub","tools":`+tools+`,"agents":["s"]`), sendAgent("w", "go")},
 				"W":    {agentFiles("s", "see", "a.txt")},
 			}}
 			drive, asked := filesSession(t, s, dir, policy.Rules{Deny: []string{"read(a.txt)"}})
@@ -493,7 +493,7 @@ func TestFilesToAConfiguredPeerAskByFile(t *testing.T) {
 				t.Fatalf("asked %q, sent %q (%q)", *asked, k.got, outs)
 			}
 			for _, why := range *asked {
-				if !strings.Contains(why, `send a message to the peer painter (`) || !strings.Contains(why, `with the files ["a.go"`) {
+				if !strings.Contains(why, `send a message to the agent painter (`) || !strings.Contains(why, `with the files ["a.go"`) {
 					t.Errorf("the question %q does not name the files", why)
 				}
 			}
@@ -528,7 +528,7 @@ func TestAFileSentToAnAgentIsAPathElsewhere(t *testing.T) {
 	model := &onceScript{calls: map[string][][2]string{
 		"main": {
 			agentFiles("painter", "mine", "a.txt"),
-			made("w", "W", `,"workdir":"sub","tools":["read","agent_send"],"peers":["painter"]`),
+			made("w", "W", `,"workdir":"sub","tools":["read","agent_send"],"agents":["painter"]`),
 			sendAgent("w", "go"),
 		},
 		"W": {agentFiles("painter", "its own", "a.txt")},

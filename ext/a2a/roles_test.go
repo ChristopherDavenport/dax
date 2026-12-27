@@ -195,7 +195,7 @@ func goOn(name, input string) [2]string {
 	return [2]string{daxa2a.AgentSendTool, agentCall(name, input, `,"context":"$CONTEXT"`)}
 }
 
-// makesWith is a peer_create giving the agent the tools.
+// makesWith is an agent_create giving the agent the tools.
 func makesWith(name, role string, tools ...string) [2]string {
 	b, _ := json.Marshal(tools)
 	return made(name, role, `,"tools":`+string(b))
@@ -379,7 +379,7 @@ func openUp(t *testing.T, gate string) {
 func commandsOf(t *testing.T, s *agent.Session, peer string) (ids []string) {
 	t.Helper()
 	for line := range strings.SplitSeq(toolOf(t, s, "tasks", `{}`), "\n") {
-		if strings.Contains(line, "] background (call ") && strings.Contains(line, "(started by the peer "+peer+")") {
+		if strings.Contains(line, "] background (call ") && strings.Contains(line, "(started by the agent "+peer+")") {
 			id, _, _ := strings.Cut(strings.TrimPrefix(line, "["), "]")
 			ids = append(ids, id)
 		}

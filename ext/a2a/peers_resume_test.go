@@ -40,8 +40,8 @@ func TestACreatedPeerSurvivesAResume(t *testing.T) {
 	if !strings.Contains(out[0], "R read one | two.") || contextOf(t, out[0]) != at {
 		t.Errorf("the message after the resume = %q, want the agent to have read one and two in %s", out[0], at)
 	}
-	if !strings.Contains(out[1], "a peer named reviewer exists") {
-		t.Errorf("peer_create of the recorded name = %q, want it refused as taken", out[1])
+	if !strings.Contains(out[1], "an agent named reviewer exists") {
+		t.Errorf("agent_create of the recorded name = %q, want it refused as taken", out[1])
 	}
 	after := model.of("R")
 	// The task tools and agent_send come with being an agent, beside its grant.
@@ -101,14 +101,14 @@ func TestAnEarlierClonePeerIsRefusedAndClosed(t *testing.T) {
 	if len(out) != 3 {
 		t.Fatalf("outputs %q", out)
 	}
-	for i, want := range []string{"its copy 0123456789ab of the session's place is not opened again", "Close it with peer_close first", "Closed the peer old."} {
+	for i, want := range []string{"its copy 0123456789ab of the session's place is not opened again", "Close it with agent_close first", "Closed the agent old."} {
 		if !strings.Contains(out[i], want) {
 			t.Errorf("output %d = %q, want %q", i, out[i], want)
 		}
 	}
 	model.then(map[string][][2]string{"main": {listThem, made("old", "O", "")}})
 	out = answered(t, reopened(t, resumed, o, model), agent.Rules{})
-	if len(out) != 2 || strings.Contains(out[0], "old") || !strings.Contains(out[1], "Created the peer old") {
+	if len(out) != 2 || strings.Contains(out[0], "old") || !strings.Contains(out[1], "Created the agent old") {
 		t.Errorf("after a second resume: %q", out)
 	}
 }

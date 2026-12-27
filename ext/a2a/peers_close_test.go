@@ -1,6 +1,6 @@
 package a2a_test
 
-// peer_close: what it frees, what it refuses and asks, and what is left of an
+// agent_close: what it frees, what it refuses and asks, and what is left of an
 // agent closed at work.
 
 import (
@@ -27,7 +27,7 @@ var (
 		return [2]string{daxa2a.CloseTool, `{"name":"` + name + `","drop_work":true}`}
 	}
 	noSuch    = func(name string) string { return `there is no agent "` + name + `"` }
-	noneNamed = func(name string) string { return `no peer named "` + name + `"` }
+	noneNamed = func(name string) string { return `no agent named "` + name + `"` }
 )
 
 // The tool is offered with the two arguments and a description that says what
@@ -37,7 +37,7 @@ func TestPeerCloseIsAToolWithTwoArguments(t *testing.T) {
 	s, _, _ := rolesSession(t, script(nil))
 	tl, ok := s.Kit.LookupTool(daxa2a.CloseTool)
 	if !ok {
-		t.Fatal("peer_close is not offered")
+		t.Fatal("agent_close is not offered")
 	}
 	for _, want := range []string{`"name"`, `"drop_work"`, `"boolean"`} {
 		if !strings.Contains(string(tl.Parameters()), want) {
@@ -52,7 +52,7 @@ func TestPeerCloseIsAToolWithTwoArguments(t *testing.T) {
 }
 
 // A closed agent is no longer listed, a message to it is refused, and its name is
-// free for peer_create again. A name none has and a configured agent's are errors.
+// free for agent_create again. A name none has and a configured agent's are errors.
 func TestPeerCloseEndsAPeerAndFreesItsName(t *testing.T) {
 	t.Parallel()
 	up := frontAgent(t, &told{})
@@ -69,8 +69,8 @@ func TestPeerCloseEndsAPeerAndFreesItsName(t *testing.T) {
 		t.Fatalf("%d outputs, want 8: %q", len(out), out)
 	}
 	for i, want := range map[int]string{
-		1: "R says:", 2: noneNamed("ghost"), 3: "painter is one the user configured", 4: "Closed the peer reviewer.",
-		5: "painter", 6: noSuch("reviewer"), 7: "Created the peer reviewer",
+		1: "R says:", 2: noneNamed("ghost"), 3: "painter is one the user configured", 4: "Closed the agent reviewer.",
+		5: "painter", 6: noSuch("reviewer"), 7: "Created the agent reviewer",
 	} {
 		if !strings.Contains(out[i], want) {
 			t.Errorf("output %d = %q, want %q", i, out[i], want)
@@ -100,7 +100,7 @@ func TestAResumedSessionDoesNotReviveAClosedPeer(t *testing.T) {
 	if strings.Contains(out[0], "reviewer") {
 		t.Errorf("agents lists the closed one: %q", out[0])
 	}
-	for i, want := range []string{"", noSuch("reviewer"), "Created the peer reviewer", "no such context or task of yours", "R says:"} {
+	for i, want := range []string{"", noSuch("reviewer"), "Created the agent reviewer", "no such context or task of yours", "R says:"} {
 		if !strings.Contains(out[i], want) {
 			t.Errorf("output %d = %q, want %q", i, out[i], want)
 		}
@@ -135,7 +135,7 @@ func TestPeerCloseRefusesAWorkingPeerUnlessDropWork(t *testing.T) {
 		t.Fatalf("outputs %q", outs)
 	}
 	out := outs[2:]
-	for i, want := range []string{"the peer builder is still working: wait for it or cancel its task", "Closed the peer builder.", "Created the peer builder"} {
+	for i, want := range []string{"the agent builder is still working: wait for it or cancel its task", "Closed the agent builder.", "Created the agent builder"} {
 		if !strings.Contains(out[i], want) {
 			t.Errorf("output %d = %q, want %q", i, out[i], want)
 		}
@@ -170,7 +170,7 @@ func TestPeerCloseAsksOnlyForDropWork(t *testing.T) {
 		asks = append(asks, call.Name+": "+reason)
 		return agent.PermitAnswer{Allow: true}
 	}})
-	if out := outputs(endOf(s)); len(out) != 4 || !strings.Contains(out[1], "Closed the peer reviewer.") || !strings.Contains(out[3], "Closed the peer reviewer.") {
+	if out := outputs(endOf(s)); len(out) != 4 || !strings.Contains(out[1], "Closed the agent reviewer.") || !strings.Contains(out[3], "Closed the agent reviewer.") {
 		t.Fatalf("outputs %q", out)
 	}
 	if len(asks) != 1 || !strings.Contains(asks[0], "peer:drop:reviewer") {
@@ -209,12 +209,12 @@ func TestPeerCloseOfAnAgentWhoseCallWaits(t *testing.T) {
 	}
 }
 
-// closing calls peer_close outside a run.
+// closing calls agent_close outside a run.
 func closing(t *testing.T, s *agent.Session, args string) (string, error) {
 	t.Helper()
 	tl, ok := s.Kit.LookupTool(daxa2a.CloseTool)
 	if !ok {
-		t.Fatal("no peer_close")
+		t.Fatal("no agent_close")
 	}
 	res, err := tl.Execute(t.Context(), agenttool.Call{ID: "test", Args: []byte(args)})
 	return res.Output.Text, err
@@ -267,7 +267,7 @@ func TestABranchBeforeAClosedPeerHasThePeer(t *testing.T) {
 	}
 }
 
-// An agent that holds peer_close closes only those it made: neither itself nor
+// An agent that holds agent_close closes only those it made: neither itself nor
 // another of its creator's is one it can name.
 func TestAPeerCannotCloseItselfOrItsParentsOtherPeers(t *testing.T) {
 	t.Parallel()

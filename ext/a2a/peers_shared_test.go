@@ -122,9 +122,9 @@ func TestAClosedPeersCommandStaysListed(t *testing.T) {
 			if err := s.Agent().WaitForIdle(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			has(t, "peer_close", mainCall(t, s, model, daxa2a.CloseTool, `{"name":"builder","drop_work":true}`), "Closed the peer builder.")
+			has(t, "agent_close", mainCall(t, s, model, daxa2a.CloseTool, `{"name":"builder","drop_work":true}`), "Closed the agent builder.")
 
-			line := by(mainCall(t, s, model, "tasks", `{}`), "the peer "+who)
+			line := by(mainCall(t, s, model, "tasks", `{}`), "the agent "+who)
 			if commands(line) != 1 || !strings.Contains(line, ") working for ") || !runs(pid) {
 				t.Fatalf("tasks has %q of the agent %s; the command runs: %v", line, who, runs(pid))
 			}
@@ -134,7 +134,7 @@ func TestAClosedPeersCommandStaysListed(t *testing.T) {
 					note = u
 				}
 			}
-			if strings.Count(note, "(started by the peer "+who+")") != 1 || strings.Count(note, "- background ") != 1 {
+			if strings.Count(note, "(started by the agent "+who+")") != 1 || strings.Count(note, "- background ") != 1 {
 				t.Errorf("the note = %q, want the agent's command once", note)
 			}
 			if read := mainCall(t, s, model, "task_output", `{"id":"`+idOf(line)+`"}`); !strings.HasSuffix(read, "\none") {
@@ -228,7 +228,7 @@ func TestCallersAndThePersonSeeTheirOwnTasks(t *testing.T) {
 		t.Errorf("the person's tasks = %q, want the person's command alone", got)
 	}
 	for _, u := range model.of("main").users {
-		if strings.Contains(u, "started by the peer") {
+		if strings.Contains(u, "started by the agent") {
 			t.Errorf("the person's note %q tells of a caller's task", u)
 		}
 	}

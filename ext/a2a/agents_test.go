@@ -375,10 +375,10 @@ func TestThePolicyOfAnAgentsCall(t *testing.T) {
 		says             string
 	}{
 		{"send allowed", send, sendArgs, allowed("painter"), "", true, "echo: x"},
-		{"send asks", send, sendArgs, policy.Rules{}, "send a message to the peer painter (http://127.0.0.1:", false, ""},
+		{"send asks", send, sendArgs, policy.Rules{}, "send a message to the agent painter (http://127.0.0.1:", false, ""},
 		{"send denied", send, sendArgs, deny, "", false, ""},
 		{"cancel allowed", cancel, taskArgs, allowed("painter"), "", true, "knows no such task"},
-		{"cancel asks", cancel, taskArgs, policy.Rules{}, "cancel a task of the peer painter (http://127.0.0.1:", false, ""},
+		{"cancel asks", cancel, taskArgs, policy.Rules{}, "cancel a task of the agent painter (http://127.0.0.1:", false, ""},
 		{"cancel denied", cancel, taskArgs, deny, "", false, ""},
 		{"a read claims nothing", read, taskArgs, deny, "", true, "knows no such task"},
 		{"the key in another case", send, `{"Agent":"painter","input":"x"}`, allowed("painter"), "", false, `argument "Agent" is "agent" in another case`},
@@ -452,10 +452,10 @@ func TestAnAgentThatCouldNotBeConnectedIsNamedWithWhy(t *testing.T) {
 	if len(got) != 4 {
 		t.Fatalf("outputs %q", got)
 	}
-	const why = `the peer gone is configured, and could not be connected when the session started: it could not be reached, or its description could not be read`
+	const why = `the agent gone is configured, and could not be connected when the session started: it could not be reached, or its description could not be read`
 	for i, want := range []string{
 		why, why, why,
-		"the peer painter is one the user configured",
+		"the agent painter is one the user configured",
 	} {
 		if !strings.Contains(got[i], want) {
 			t.Errorf("output %d = %q, want %q in it", i, got[i], want)
@@ -467,7 +467,7 @@ func TestAnAgentThatCouldNotBeConnectedIsNamedWithWhy(t *testing.T) {
 	if !strings.Contains(got[0], `agent "painter"`) {
 		t.Errorf("agents lacks the connected agent: %q", got[0])
 	}
-	if !strings.Contains(log.String(), "peer gone not offered: its agent card: ") {
+	if !strings.Contains(log.String(), "agent gone not offered: its agent card: ") {
 		t.Errorf("notes %q", log.String())
 	}
 }
@@ -500,7 +500,7 @@ func TestAnAgentsTasksAreCounted(t *testing.T) {
 	if len(got) < 3 {
 		t.Fatalf("outputs %q", got)
 	}
-	if !strings.Contains(got[1], "1 messages to peers are being worked on") {
+	if !strings.Contains(got[1], "1 messages to agents are being worked on") {
 		t.Errorf("a second message = %q", got[1])
 	}
 	if !strings.Contains(got[2], "Sent. The answer comes with the task already running.") {
@@ -518,7 +518,7 @@ func joining(t *testing.T, up *served, said chan<- string) *agent.Session {
 	t.Helper()
 	main := &chaining{calls: [][2]string{
 		{daxa2a.AgentSendTool, `{"agent":"painter","input":"mine"}`},
-		{daxa2a.CreateTool, `{"name":"scout","description":"looks","instructions":"You are the ` + peerMarker + ` scout.","peers":["painter"]}`},
+		{daxa2a.CreateTool, `{"name":"scout","description":"looks","instructions":"You are the ` + peerMarker + ` scout.","agents":["painter"]}`},
 		{daxa2a.AgentSendTool, `{"agent":"scout","input":"join $TASK"}`},
 	}}
 	var once sync.Once

@@ -120,9 +120,9 @@ func TestAnAgentNotGivenAgentSendReachesItsSenderAlone(t *testing.T) {
 		call [2]string
 		want string
 	}{
-		{made("kid", "K", ""), "Created the peer kid"},
+		{made("kid", "K", ""), "Created the agent kid"},
 		{makesWith("two", "K", daxa2a.AgentSendTool), "is not one of your tools"},
-		{made("six", "K", `,"tools":["read"],"peers":["kid"]`), "you cannot send to peers yourself"},
+		{made("six", "K", `,"tools":["read"],"agents":["kid"]`), "you cannot send to agents yourself"},
 		{sendAgent("painter", "go"), alone},
 		{[2]string{daxa2a.AgentSendTool, agentCall("painter", "go", `,"files":["a.txt"]`)}, alone},
 		{sendAgent("other", "go"), alone},

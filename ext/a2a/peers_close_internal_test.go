@@ -1,6 +1,6 @@
 package a2a
 
-// peer_close's own rules, asked of the peer and its set: the check that the peer is idle
+// agent_close's own rules, asked of the peer and its set: the check that the peer is idle
 // and its leaving the send path are one step, and what a close waits for.
 
 import (

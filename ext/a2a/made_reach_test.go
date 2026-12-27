@@ -36,7 +36,7 @@ func TestWhichConfiguredAgentsAMadeOneReaches(t *testing.T) {
 	}
 	toPainter := daxa2a.AgentSendTool + " " + agentCall("painter", "hi", "")
 	for _, tc := range []struct{ name, more, want string }{
-		{"handed", `,"tools":["read"],"peers":["painter"]`, "echo: hi"},
+		{"handed", `,"tools":["read"],"agents":["painter"]`, "echo: hi"},
 		{"holding", `,"tools":["read","agent_send"]`, `there is no agent`},
 		{"neither", `,"tools":["read"]`, "you may send to sender alone"},
 	} {
@@ -46,13 +46,13 @@ func TestWhichConfiguredAgentsAMadeOneReaches(t *testing.T) {
 		}
 	}
 	// One that was handed it may hand it on.
-	beginMain(t, s, daxa2a.CreateTool, makes("creator", "A", `,"tools":["read","peer_create","agent_send"],"peers":["painter"]`))
-	_, out := tellMain(t, s, daxa2a.AgentSendTool, agentCall("creator", daxa2a.CreateTool+" "+makes("bee", "B", `,"tools":["read"],"peers":["painter"]`), ""))
+	beginMain(t, s, daxa2a.CreateTool, makes("creator", "A", `,"tools":["read","agent_create","agent_send"],"agents":["painter"]`))
+	_, out := tellMain(t, s, daxa2a.AgentSendTool, agentCall("creator", daxa2a.CreateTool+" "+makes("bee", "B", `,"tools":["read"],"agents":["painter"]`), ""))
 	if !strings.Contains(out, "It may talk to painter.") {
 		t.Errorf("handed on = %q", out)
 	}
-	beginMain(t, s, daxa2a.CreateTool, makes("plain", "A", `,"tools":["read","peer_create","agent_send"]`))
-	_, out = tellMain(t, s, daxa2a.AgentSendTool, agentCall("plain", daxa2a.CreateTool+" "+makes("bee", "B", `,"tools":["read"],"peers":["painter"]`), ""))
+	beginMain(t, s, daxa2a.CreateTool, makes("plain", "A", `,"tools":["read","agent_create","agent_send"]`))
+	_, out = tellMain(t, s, daxa2a.AgentSendTool, agentCall("plain", daxa2a.CreateTool+" "+makes("bee", "B", `,"tools":["read"],"agents":["painter"]`), ""))
 	if !strings.Contains(out, `is not an agent you reach`) {
 		t.Errorf("handed on by one that does not reach it = %q", out)
 	}
@@ -81,7 +81,7 @@ func TestAnOlderRecordsPeerIsReached(t *testing.T) {
 	}
 	beginMain(t, s, daxa2a.AgentsTool, `{}`)
 	if _, err := s.Kit.Recorder().Annotate(t.Context(), daxa2a.PeerNS, daxa2a.Definition{Name: "scout", Description: "looks",
-		Instructions: "You are ROLE-S.", ResolvedModel: "scripted", Tools: []string{"read", "peer_send", "peers"}}); err != nil {
+		Instructions: "You are ROLE-S.", ResolvedModel: "scripted", Tools: []string{"read", "peer_create", "peer_close", "peer_send", "peers"}}); err != nil {
 		t.Fatal(err)
 	}
 	const old = "peer_scout_main"
@@ -97,7 +97,7 @@ func TestAnOlderRecordsPeerIsReached(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { again.Close() })
-	if out := beginMain(t, again, daxa2a.AgentsTool, `{}`); !strings.Contains(out, old) || !strings.Contains(out, "tools read, agent_send, agents") {
+	if out := beginMain(t, again, daxa2a.AgentsTool, `{}`); !strings.Contains(out, old) || !strings.Contains(out, "tools read, agent_create, agent_close, agent_send, agents") {
 		t.Errorf("agents before it is built = %q", out)
 	}
 	if first, out := tellMain(t, again, daxa2a.AgentSendTool, agentCall("scout", "hello", `,"context":"`+old+`"`)); !strings.Contains(out, `S heard ["hello"]`) || contextOf(t, first) != old {

@@ -87,7 +87,7 @@ func (e mostEnv) MaxSubagents() int { return e.most }
 // other's.
 func TestACallersMessagesAreNotThePersons(t *testing.T) {
 	t.Parallel()
-	const full = " messages to peers are being worked on, the most there may be (max_subagents)"
+	const full = " messages to agents are being worked on, the most there may be (max_subagents)"
 	people := []string{"", "peer_a_main", "peer_b_main", "peer_c_main"}
 	callers := []string{"caller:a", "caller:b", "caller:c", "caller:d"}
 	for _, tc := range []struct {

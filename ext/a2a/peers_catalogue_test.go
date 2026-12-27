@@ -1,6 +1,6 @@
 package a2a_test
 
-// Created peers under the model catalogue: peer_create offered only with
+// Created peers under the model catalogue: agent_create offered only with
 // a sub-agent default, its model argument listing the entries, an entry
 // by its name, a role refused, and a peer recorded on a role built again.
 
@@ -86,9 +86,9 @@ func catalogueRun(t *testing.T, model openresponses.Streamer, sub agents.Options
 	return end
 }
 
-// With no sub-agent default there is no peer to create: peer_create is
+// With no sub-agent default there is no peer to create: agent_create is
 // not offered, and the tools that reach an agent stay for the configured ones.
-// With one, peer_create's model argument names the default, and with a
+// With one, agent_create's model argument names the default, and with a
 // catalogue the entries.
 func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
 	t.Parallel()
@@ -101,9 +101,9 @@ func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
 		{name: "none", sub: agents.Options{}},
 		{name: "a catalogue with no default", sub: agents.Options{Models: []agents.ModelEntry{{Name: "deep", Model: "scripted", Use: "hard work"}}}},
 		{name: "a sub-agent model", sub: agents.Options{Model: "scripted"}, create: true,
-			desc: "The model the peer runs: scripted (default), the sub-agent model. Or a model id as the provider spells it, which asks the user first"},
+			desc: "The model the agent runs: scripted (default), the sub-agent model. Or a model id as the provider spells it, which asks the user first"},
 		{name: "a catalogue", sub: catalogue, create: true,
-			desc: "The model the peer runs, by the name of one of these entries: deep (p): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"},
+			desc: "The model the agent runs, by the name of one of these entries: deep (p): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -134,7 +134,7 @@ func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
 	}
 }
 
-// A peer_create names an entry by its name, which runs without asking,
+// An agent_create names an entry by its name, which runs without asking,
 // or leaves the model out for the default; a role is refused, naming
 // the entries.
 func TestPeerCreateNamesAnEntryNotARole(t *testing.T) {
@@ -142,8 +142,8 @@ func TestPeerCreateNamesAnEntryNotARole(t *testing.T) {
 	cases := []struct {
 		name, model, want string
 	}{
-		{name: "an entry", model: `"deep"`, want: "Created the peer reviewer on scripted"},
-		{name: "the default", model: `""`, want: "Created the peer reviewer on scripted"},
+		{name: "an entry", model: `"deep"`, want: "Created the agent reviewer on scripted"},
+		{name: "the default", model: `""`, want: "Created the agent reviewer on scripted"},
 		{name: "main", model: `"main"`, want: `model "main": there are no roles; name one of the entries deep, fast`},
 		{name: "subagent", model: `"subagent"`, want: `model "subagent": there are no roles`},
 	}
@@ -155,7 +155,7 @@ func TestPeerCreateNamesAnEntryNotARole(t *testing.T) {
 			}}
 			out := outputs(catalogueRun(t, model, catalogue))
 			if len(out) != 1 || !strings.Contains(out[0], tc.want) {
-				t.Errorf("peer_create = %q, want %q", out, tc.want)
+				t.Errorf("agent_create = %q, want %q", out, tc.want)
 			}
 		})
 	}
