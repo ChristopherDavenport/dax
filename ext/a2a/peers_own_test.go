@@ -63,14 +63,14 @@ func TestACreatedPeerHasItsOwnTaskTools(t *testing.T) {
 				t.Errorf("the agent is offered %v, want its grant and the task tools %v", got, want)
 			}
 			read := model.of("A").everRead
-			if len(read) != 2 || !strings.Contains(read[1], pidfile) || strings.Contains(read[1], daxa2a.AgentSendTool) {
+			if len(read) != 2 || commands(read[1]) != 1 || !strings.Contains(read[1], "echo $$ > ") || strings.Contains(read[1], "builder: ") {
 				t.Fatalf("the agent read %q, want its tasks to list its own command and nothing of the main agent's", read)
 			}
 			id := heldTask.FindStringSubmatch(read[0])
 			if id == nil {
 				t.Fatalf("no task in %q", read[0])
 			}
-			if list := toolOf(t, s, "tasks", `{}`); !strings.Contains(list, daxa2a.AgentSendTool) || len(commandsOf(t, s, "builder")) != 1 {
+			if list := toolOf(t, s, "tasks", `{}`); !strings.Contains(list, `"builder: go"`) || len(commandsOf(t, s, "builder")) != 1 {
 				t.Errorf("the main agent's tasks = %q, want its message and the agent's command as the agent's", list)
 			}
 

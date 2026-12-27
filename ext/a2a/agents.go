@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -635,6 +634,10 @@ type heardTask struct {
 	found bool
 }
 
+// About implements agenttool.TaskAbout, which a wrapped task's does not show by
+// itself.
+func (t *heardTask) About() string { return agenttool.AboutOf(t.Task) }
+
 // Done implements agenttool.Task.
 func (t *heardTask) Done() <-chan struct{} { return t.done }
 
@@ -934,14 +937,4 @@ func (e *entry) asked(a a2amcp.Approval) agentturn.AskedCall {
 	}
 	return agentturn.AskedCall{CallID: id, Name: name, Args: args, Callee: a.Agent,
 		Decision: &agentturn.ToolDecision{Action: agentturn.Defer, Reason: reason}}
-}
-
-// agentWords is what a task of agent_send's is doing
-// (extension.Extension.TaskWords): the agent's name.
-func agentWords(tool string, args json.RawMessage) string {
-	name, err := agentArg(args)
-	if tool != AgentSendTool || err != nil || name == "" {
-		return ""
-	}
-	return "the agent " + strconv.Quote(name)
 }

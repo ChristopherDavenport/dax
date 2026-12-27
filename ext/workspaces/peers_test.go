@@ -150,9 +150,9 @@ func TestClosingAWorkspaceAWatchingPeerIsIn(t *testing.T) {
 		}
 	}
 	order(`workspace_close {"name":"w"}`, "w is not closed: working in it: p; wait for that work, or cancel its task")
-	order(`tasks {}`, "] agent_send (call ")
+	order(`tasks {}`, "p: watch")
 	b, _ := json.Marshal(s.State().Transcript)
-	m := regexp.MustCompile(`\[\\"([^\\]+)\\"\] agent_send \(call `).FindSubmatch(b)
+	m := regexp.MustCompile(`\\n  (\w{8})  +\d+s  \\"p: watch`).FindSubmatch(b)
 	if m == nil {
 		t.Fatalf("no task of the peer's in %s", b)
 	}

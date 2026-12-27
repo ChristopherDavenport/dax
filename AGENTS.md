@@ -120,7 +120,7 @@ package's shape.
   through the agents dax made.
 - `internal/askedby`: who asks a question for the person: the tool, and the
   agent dax made that runs it.
-- `internal/foreign`: a remote's task ID or status as written in the model's text outside any markers, plain or cut and quoted.
+- `internal/foreign`: what a remote chooses, a task's ID, its status or what it says it is about, as written in the model's text outside any markers, plain or cut and quoted; and what a line of `tasks` and of the background note says a task is.
 
 ## Siblings
 

@@ -1,16 +1,13 @@
 package agent
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -42,9 +39,6 @@ import (
 
 // noteHead is the background note's first line.
 const noteHead = "[Background, still running]"
-
-// movingWhat is the most runes of a task's words the note shows.
-const movingWhat = 80
 
 // taskCall is what the session keeps of the call that handed back a
 // task, by call ID, until the task ends.
@@ -144,8 +138,10 @@ func recordedTaskCall(path []agentsession.Entry, callID, tool, taskID string) ta
 
 // openTask is one open task as the note tells it.
 type openTask struct {
-	callID, id, tool, words string
-	started                 time.Time
+	callID, id, tool string
+	// work is what it is about, as foreign.Work writes it.
+	work    string
+	started time.Time
 	// agent is the name of the agent that started it, "" for the main
 	// agent's own.
 	agent string
@@ -182,10 +178,9 @@ func (s *Session) openTasks() []openTask {
 		}
 	}
 	s.noteMu.Unlock()
-	// An extension's TaskWords is called with no lock held.
 	out := make([]openTask, 0, len(tasks))
 	for callID, c := range kept {
-		out = append(out, openTask{callID: callID, id: c.id, tool: c.tool, words: s.taskWords(c.tool, c.args), started: c.started})
+		out = append(out, openTask{callID: callID, id: c.id, tool: c.tool, work: foreign.Work(tasks[callID], c.tool, c.args), started: c.started})
 	}
 	// A task whose hand-back no hook saw, a call cut as it returned: the
 	// conversation holds its call, and nothing says when it started.
@@ -197,10 +192,11 @@ func (s *Session) openTasks() []openTask {
 			}
 		}
 		for _, callID := range unseen {
-			o := openTask{callID: callID, id: tasks[callID].ID(), tool: "?"}
+			o, args := openTask{callID: callID, id: tasks[callID].ID(), tool: "?"}, json.RawMessage(nil)
 			if call := calls[callID]; call != nil {
-				o.tool, o.words = call.Name, s.taskWords(call.Name, json.RawMessage(call.Arguments))
+				o.tool, args = call.Name, json.RawMessage(call.Arguments)
 			}
+			o.work = foreign.Work(tasks[callID], o.tool, args)
 			out = append(out, o)
 		}
 	}
@@ -211,7 +207,7 @@ func (s *Session) openTasks() []openTask {
 		if t.agent == "" || taskEnded(t.task) {
 			continue
 		}
-		out = append(out, openTask{callID: t.call, id: t.task.ID(), tool: t.tool, words: s.taskWords(t.tool, t.args), started: t.started, agent: t.agent})
+		out = append(out, openTask{callID: t.call, id: t.task.ID(), tool: t.tool, work: foreign.Work(t.task, t.tool, t.args), started: t.started, agent: t.agent})
 	}
 	slices.SortFunc(out, func(a, b openTask) int {
 		if a.started.IsZero() != b.started.IsZero() {
@@ -233,22 +229,6 @@ func taskEnded(t agenttool.Task) bool {
 	default:
 		return false
 	}
-}
-
-// taskWords is what a task's line says of its call: the words the tool's
-// extension picks from the arguments (extension.Extension.TaskWords), and
-// else the arguments as compact JSON.
-func (s *Session) taskWords(tool string, args json.RawMessage) string {
-	if fn := s.words[tool]; fn != nil {
-		if w := fn(tool, args); strings.TrimSpace(w) != "" {
-			return w
-		}
-	}
-	var b bytes.Buffer
-	if json.Compact(&b, args) == nil {
-		return b.String()
-	}
-	return string(args)
 }
 
 // Listening counts what may start a run of the session's on its own,
@@ -331,18 +311,20 @@ func taskKey(tasks []openTask) string {
 }
 
 // backgroundText is the note for tasks: the head line, then one line
-// each, tool, task id (what task_cancel takes), the words of its call
-// (quoted, one line, cut), the clock time it started, left out when
-// not known, and the peer that started it, when the main agent did not.
-// The words are the model's own (a command, a task). A tool's name, a
-// task's ID and a peer's name may be another's text, so each is written by
-// foreign.ID: quoted unless plain, and cut when very long.
+// each, the short id of dax-tasks' list, which task_cancel takes, what the
+// task is about (foreign.Work), the clock time it started, left out when
+// not known, and the agent that started it, when the main agent did not.
+// A task's ID and an agent's name may be another's text, so each is written
+// by foreign.ID: quoted unless plain, and cut when very long.
 func backgroundText(tasks []openTask) string {
 	var b strings.Builder
 	b.WriteString(noteHead)
+	ids := make([]string, len(tasks))
+	for i, t := range tasks {
+		ids[i] = t.id
+	}
 	for _, t := range tasks {
-		fmt.Fprintf(&b, "\n- %s %s %s", foreign.ID(t.tool), foreign.ID(t.id),
-			strconv.Quote(cutRunes(strings.Join(strings.Fields(t.words), " "), movingWhat)))
+		fmt.Fprintf(&b, "\n- %s %s", foreign.ID(foreign.Short(t.id, ids)), t.work)
 		if !t.started.IsZero() {
 			fmt.Fprintf(&b, " since %s", t.started.Local().Format("15:04:05"))
 		}
@@ -351,13 +333,4 @@ func backgroundText(tasks []openTask) string {
 		}
 	}
 	return b.String()
-}
-
-// cutRunes is s cut to n runes, with … for what was cut.
-func cutRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:n-1]) + "…"
 }

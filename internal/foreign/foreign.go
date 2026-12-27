@@ -1,5 +1,6 @@
-// Package foreign writes what a remote agent or server chooses, a task's ID
-// or status, into a text the model reads outside any markers.
+// Package foreign writes what a remote agent or server chooses, a task's ID,
+// its status or what it says it is about, into a text the model reads outside
+// any markers.
 package foreign
 
 import (

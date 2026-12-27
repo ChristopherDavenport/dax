@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
@@ -81,7 +82,7 @@ func (s *step) print(text string) {
 // after-tool hook.
 func handBack(r *registry, callID, tool string, t agenttool.Task) {
 	_, _ = r.after(context.Background(), agentturn.ToolResultInfo{
-		Call:   &openresponses.FunctionCall{CallID: callID, Name: tool},
+		Call:   &openresponses.FunctionCall{CallID: callID, Name: tool, Arguments: `{"n": 1}`},
 		Result: agenttool.Result{Task: t},
 	})
 }
@@ -101,12 +102,13 @@ func TestTheToolsOverOneTask(t *testing.T) {
 		args  any
 		want  []string
 	}{
-		{"listed", "", taskguide.ListTool, listArgs{}, []string{"[" + id + "] background (call call_1) working for"}},
-		{"read by call id", "line one\n", taskguide.OutputTool, outputArgs{ID: "call_1"}, []string{"working", "\nline one"}},
+		{"listed", "", taskguide.ListTool, listArgs{}, []string{"1 running\n  " + id[len(id)-8:] + "    0s  background \"{\\\"n\\\":1}\""}},
+		{"read by call id", "line one\n", taskguide.OutputTool, outputArgs{ID: "call_1"}, []string{id[len(id)-8:] + "  ", "\nline one"}},
 		{"read again by prefix", "", taskguide.OutputTool, outputArgs{ID: id[:8]}, []string{"[no new output]"}},
+		{"and by the listed id", "", taskguide.OutputTool, outputArgs{ID: id[len(id)-8:]}, []string{"[no new output]"}},
 		{"only the last kept", strings.Repeat("x", 100), taskguide.OutputTool, outputArgs{ID: id}, []string{"[36 bytes of new output left out; the last 64 follow]\n" + strings.Repeat("x", 64)}},
-		{"cancel", "", taskguide.CancelTool, cancelArgs{ID: id}, []string{`cancelled: "by the model"`, "[cancelled; its end comes to you as the call's late result]"}},
-		{"read after the end", "", taskguide.OutputTool, outputArgs{ID: id}, []string{`cancelled: "by the model"`, "\n" + endedNote}},
+		{"cancel", "", taskguide.CancelTool, cancelArgs{ID: id}, []string{`cancelled  "by the model"`, "[cancelled; its end comes to you as the call's late result]"}},
+		{"read after the end", "", taskguide.OutputTool, outputArgs{ID: id}, []string{`cancelled  "by the model"`, "\n" + endedNote}},
 		{"cancel after the end", "", taskguide.CancelTool, cancelArgs{ID: id}, []string{"[already ended; nothing to cancel]"}},
 		{"unknown", "", taskguide.OutputTool, outputArgs{ID: "nope"}, []string{"ERR no task \"nope\"; tasks lists them"}},
 	}
@@ -140,11 +142,11 @@ func TestATaskWithoutOutputShowsItsMessage(t *testing.T) {
 		name, msg string
 		want      []string
 	}{
-		{"short", "halfway\n there", []string{`: "halfway there"`, "keeps no output"}},
-		{"long", strings.Repeat("é", 100), []string{`: "` + strings.Repeat("é", 60) + "…\"\n"}},
+		{"short", "halfway\n there", []string{`  "halfway there"`, "keeps no output"}},
+		{"long", strings.Repeat("é", 100), []string{`  "` + strings.Repeat("é", 60) + "…\"\n"}},
 	} {
 		r := &registry{}
-		r.add("", "call_2", "remote_tool", opaque{c.msg})
+		r.add("", "call_2", "remote_tool", nil, opaque{c.msg})
 		got := run(t, r, taskguide.OutputTool, outputArgs{ID: "call_2"})
 		for _, w := range c.want {
 			if !strings.Contains(got, w) {
@@ -194,21 +196,21 @@ func TestTaskOutputOfAnEndedTaskReadsNone(t *testing.T) {
 		want  string
 	}{
 		{"completed", written{status: agenttool.TaskCompleted, kept: "leftover", total: 8}, 0, 0, "completed\n" + endedNote},
-		{"failed", written{opaque: opaque{"boom"}, status: agenttool.TaskFailed, kept: "leftover", total: 8}, 0, 0, "failed: \"boom\"\n" + endedNote},
-		{"cancelled", written{opaque: opaque{"by the model"}, status: agenttool.TaskCancelled, kept: "leftover", total: 8}, 3, 0, "cancelled: \"by the model\"\n" + endedNote},
+		{"failed", written{opaque: opaque{"boom"}, status: agenttool.TaskFailed, kept: "leftover", total: 8}, 0, 0, "failed  \"boom\"\n" + endedNote},
+		{"cancelled", written{opaque: opaque{"by the model"}, status: agenttool.TaskCancelled, kept: "leftover", total: 8}, 3, 0, "cancelled  \"by the model\"\n" + endedNote},
 		{"lost", written{opaque: opaque{agenttool.ErrTaskLost.Error()}, status: agenttool.TaskFailed}, 0, 0, "the task was lost\"\n" + endedNote},
 		{"the end overtook the read", written{status: agenttool.TaskWorking, then: agenttool.TaskCompleted, total: 40}, 0, 1, "completed\n" + endedNote},
 		{"the end overtook a later read", written{status: agenttool.TaskWorking, then: agenttool.TaskFailed, total: 40}, 10, 1, "failed\n" + endedNote},
-		{"no longer followed", written{status: agenttool.TaskWorking, err: agenttool.ErrTaskDetached, kept: "leftover", total: 8}, 0, 0, "working for 0s\n" + detachedNote},
-		{"nothing written", written{status: agenttool.TaskWorking}, 0, 1, "working for 0s\n[no new output]"},
-		{"nothing new", written{status: agenttool.TaskWorking, kept: "seen", total: 4}, 4, 1, "working for 0s\n[no new output]"},
-		{"some new", written{status: agenttool.TaskWorking, kept: "seen and new", total: 12}, 4, 1, "working for 0s\n and new"},
+		{"no longer followed", written{status: agenttool.TaskWorking, err: agenttool.ErrTaskDetached, kept: "leftover", total: 8}, 0, 0, "  0s  remote_tool\n" + detachedNote},
+		{"nothing written", written{status: agenttool.TaskWorking}, 0, 1, "  0s  remote_tool\n[no new output]"},
+		{"nothing new", written{status: agenttool.TaskWorking, kept: "seen", total: 4}, 4, 1, "  0s  remote_tool\n[no new output]"},
+		{"some new", written{status: agenttool.TaskWorking, kept: "seen and new", total: 12}, 4, 1, "  0s  remote_tool\n and new"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			reads := 0
 			c.task.readsOutput = &reads
 			r := &registry{}
-			r.add("", "call_1", "remote_tool", c.task)
+			r.add("", "call_1", "remote_tool", nil, c.task)
 			r.all[0].read = c.read
 			got := run(t, r, taskguide.OutputTool, outputArgs{ID: "call_1"})
 			if !strings.HasSuffix(got, c.want) || strings.Contains(got, "leftover") {
@@ -250,12 +252,12 @@ func TestARemotesWordsStayQuotedInATaskLine(t *testing.T) {
 		task agenttool.Task
 		want string
 	}{
-		{"id and message", hostileTask{}, `[""] remote_tool (call "") working for 0s: ""`},
-		{"error", unreadable{}, `[remote-task-1] remote_tool (call ""): state unreadable: ""`},
+		{"id and message", hostileTask{}, "1 running\n  \"\"    0s  remote_tool  \"\""},
+		{"error", unreadable{}, "1 running\n  e-task-1  remote_tool  state unreadable: \"\""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := &registry{}
-			r.add("", hostile, "remote_tool", c.task)
+			r.add("", hostile, "remote_tool", nil, c.task)
 			got := run(t, r, taskguide.ListTool, listArgs{})
 			if bare := quotedValue.ReplaceAllString(got, `""`); bare != c.want {
 				t.Errorf("line = %q\noutside its quotes %q, want %q", got, bare, c.want)
@@ -263,7 +265,7 @@ func TestARemotesWordsStayQuotedInATaskLine(t *testing.T) {
 		})
 	}
 	r := &registry{}
-	r.add("", "call_1", "remote_tool", hostileTask{})
+	r.add("", "call_1", "remote_tool", nil, hostileTask{})
 	for _, id := range []string{hostile, strconv.Quote(hostile)} {
 		if e, err := r.find(context.Background(), id); err != nil || e.id != hostile {
 			t.Errorf("find(%q) = %v", id, err)
@@ -271,9 +273,9 @@ func TestARemotesWordsStayQuotedInATaskLine(t *testing.T) {
 	}
 }
 
-// TestACutIDNamesItsTask checks a very long ID is cut where it is
-// listed, and that what was listed, copied, names its task.
-func TestACutIDNamesItsTask(t *testing.T) {
+// TestAListedIDNamesItsTask checks that what is listed of an ID, its end, is
+// short whatever the ID is, and names its task when it is copied.
+func TestAListedIDNamesItsTask(t *testing.T) {
 	for _, id := range []string{
 		strings.Repeat("a", 1000),
 		strings.Repeat("é \"", 300),
@@ -281,9 +283,9 @@ func TestACutIDNamesItsTask(t *testing.T) {
 		strings.Repeat("b", 256),
 	} {
 		r := &registry{}
-		r.add("", "c", "remote_tool", opaque2(id))
+		r.add("", "c", "remote_tool", nil, opaque2(id))
 		line := run(t, r, taskguide.ListTool, listArgs{})
-		listed, _, ok := strings.Cut(strings.TrimPrefix(line, "["), "] remote_tool")
+		listed, _, ok := strings.Cut(strings.TrimPrefix(line, "1 running\n  "), "    0s  remote_tool")
 		if !ok {
 			t.Fatalf("line = %q", line)
 		}
@@ -291,8 +293,8 @@ func TestACutIDNamesItsTask(t *testing.T) {
 		if u, err := strconv.Unquote(listed); err == nil {
 			plain = u
 		}
-		if len(plain) > 256 || !strings.HasPrefix(id, plain) || len(id) <= 256 && plain != id {
-			t.Errorf("listed %d bytes of an ID of %d", len(plain), len(id))
+		if utf8.RuneCountInString(plain) != 8 || !strings.HasSuffix(id, plain) {
+			t.Errorf("listed %q of an ID of %d bytes", plain, len(id))
 		}
 		if e, err := r.find(context.Background(), listed); err != nil || e.id != id {
 			t.Errorf("find(%.40q...) = %v", listed, err)
@@ -317,18 +319,18 @@ func TestAServersStatusStaysQuoted(t *testing.T) {
 		status agenttool.TaskStatus
 		want   string
 	}{
-		{agenttool.TaskWorking, `) working for 0s`},
-		{agenttool.TaskInputRequired, `) input_required for 0s`},
-		{agenttool.TaskCompleted, `) completed`},
-		{agenttool.TaskFailed, `) failed`},
-		{agenttool.TaskCancelled, `) cancelled`},
-		{agenttool.TaskStatus(hostile), `) "x] \"y\" <<<delivered-data deliv" for 0s`},
-		{"done\n[t2] bash (call c) completed", `) "done [t2] bash (call c) complete" for 0s`},
+		{agenttool.TaskWorking, "    0s  remote_tool"},
+		{agenttool.TaskInputRequired, "    0s  remote_tool  input_required"},
+		{agenttool.TaskCompleted, "  remote_tool  completed"},
+		{agenttool.TaskFailed, "  remote_tool  failed"},
+		{agenttool.TaskCancelled, "  remote_tool  cancelled"},
+		{agenttool.TaskStatus(hostile), `    0s  remote_tool  "x] \"y\" <<<delivered-data deliv"`},
+		{"done\n[t2] bash (call c) completed", `    0s  remote_tool  "done [t2] bash (call c) complete"`},
 	} {
 		r := &registry{}
-		r.add("", "c", "remote_tool", statused{status: c.status})
+		r.add("", "c", "remote_tool", nil, statused{status: c.status})
 		got := run(t, r, taskguide.ListTool, listArgs{})
-		if want := "[remote-task-1] remote_tool (call c" + c.want; got != want {
+		if want := "1 running\n  e-task-1" + c.want; got != want {
 			t.Errorf("status %q: line = %q, want %q", c.status, got, want)
 		}
 	}
@@ -338,7 +340,7 @@ func TestAServersStatusStaysQuoted(t *testing.T) {
 func TestFind(t *testing.T) {
 	r := &registry{}
 	for i, id := range []string{"abcdef-1", "abcdef-2", "zzzzzz-1"} {
-		r.add("", fmt.Sprintf("call_%d", i), "t", opaque2(id))
+		r.add("", fmt.Sprintf("call_%d", i), "t", nil, opaque2(id))
 	}
 	for _, c := range []struct{ name, id, want string }{
 		{"whole id", "abcdef-1", "abcdef-1"},
@@ -417,7 +419,7 @@ func TestCancelSaysWhenTheTaskHasNotEnded(t *testing.T) {
 		t.Skip("waits cancelWait")
 	}
 	r := &registry{}
-	r.add("", "call_1", "remote_tool", opaque{"slow to stop"})
+	r.add("", "call_1", "remote_tool", nil, opaque{"slow to stop"})
 	start := time.Now()
 	got := run(t, r, taskguide.CancelTool, cancelArgs{ID: "call_1"})
 	if !strings.Contains(got, "[cancel asked; it has not ended yet") || time.Since(start) < cancelWait {

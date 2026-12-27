@@ -224,7 +224,7 @@ func (e *sessionEnv) SharedTasks(ctx context.Context, holds func(tool string) bo
 	list := e.s.shared.visible(ctx, holds)
 	out := make([]extension.SharedTask, len(list))
 	for i, t := range list {
-		out[i] = extension.SharedTask{Call: t.call, Tool: t.tool, Agent: t.agent, Started: t.started, Task: t.task}
+		out[i] = extension.SharedTask{Call: t.call, Tool: t.tool, Args: t.args, Agent: t.agent, Started: t.started, Task: t.task}
 	}
 	return out
 }

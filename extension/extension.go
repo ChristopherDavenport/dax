@@ -330,17 +330,6 @@ type Extension struct {
 	// may be another program's words.
 	FrameEvent func(tool string, ev agenttool.EventOccurrence) (f FramedEvent, ok bool)
 
-	// TaskWords, when set, says in a few words what a task one of this
-	// extension's tools handed back is doing (a command, a sub-agent's
-	// work): the words of its line in the session's background note, which
-	// tells the model at the start of a run what it has running. It is
-	// made from the call's arguments alone, so it must be pure and needs
-	// nothing of where the tool ran. The session asks it only of a call of
-	// a tool of this extension, quotes what it returns on one line and cuts
-	// it; "", and an extension without one, show the arguments as compact
-	// JSON.
-	TaskWords func(tool string, args json.RawMessage) string
-
 	// EventConsent says that an allow by a rule this extension ships is
 	// the user's consent for the events of the tasks its tools start, so
 	// they may start a run of an idle agent, as those of a call a rule
@@ -554,6 +543,9 @@ type SharedTask struct {
 	// Call is the ID of the call that handed the task back, and Tool the
 	// name of its tool.
 	Call, Tool string
+	// Args are the call's arguments, for a task that does not say what it is
+	// about (agenttool.TaskAbout).
+	Args json.RawMessage
 	// Agent is the name of the agent that made the call (WithAgentName),
 	// "" for the conversation's own agent.
 	Agent string

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -68,7 +69,11 @@ func executing(t *testing.T) func(*agent.Options) {
 
 // commands is how many running commands a tasks list holds, and by is its line of the
 // one the agent named began.
-func commands(list string) int { return strings.Count(list, "] background (call ") }
+func commands(list string) int { return len(commandLine.FindAllString(list, -1)) }
+
+// commandLine is that of a running command, whose task has an id of the process
+// that runs it: hexadecimal, where an agent's is not.
+var commandLine = regexp.MustCompile(`(?m)^  ([0-9a-f]{8})  +\d+s  "`)
 
 func by(list, who string) string {
 	for line := range strings.SplitSeq(list, "\n") {
@@ -79,9 +84,12 @@ func by(list, who string) string {
 	return ""
 }
 
-func idOf(line string) string {
-	id, _, _ := strings.Cut(strings.TrimPrefix(line, "["), "]")
-	return id
+// idOf is the id by which a tasks list names the first command it holds.
+func idOf(list string) string {
+	if m := commandLine.FindStringSubmatch(list); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // mainCall has the main agent make one call, and is what it came to.
@@ -125,7 +133,7 @@ func TestAClosedPeersCommandStaysListed(t *testing.T) {
 			has(t, "agent_close", mainCall(t, s, model, daxa2a.CloseTool, `{"name":"builder","drop_work":true}`), "Closed the agent builder.")
 
 			line := by(mainCall(t, s, model, "tasks", `{}`), "the agent "+who)
-			if commands(line) != 1 || !strings.Contains(line, ") working for ") || !runs(pid) {
+			if commands(line) != 1 || !runs(pid) {
 				t.Fatalf("tasks has %q of the agent %s; the command runs: %v", line, who, runs(pid))
 			}
 			note := ""
@@ -134,7 +142,7 @@ func TestAClosedPeersCommandStaysListed(t *testing.T) {
 					note = u
 				}
 			}
-			if strings.Count(note, "(started by the agent "+who+")") != 1 || strings.Count(note, "- background ") != 1 {
+			if strings.Count(note, "(started by the agent "+who+")") != 1 || strings.Count(note, "\n- ") != 1 {
 				t.Errorf("the note = %q, want the agent's command once", note)
 			}
 			if read := mainCall(t, s, model, "task_output", `{"id":"`+idOf(line)+`"}`); !strings.HasSuffix(read, "\none") {

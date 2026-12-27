@@ -404,7 +404,7 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 			s.Abort()
 			waitFor(t, "the task cancelled", func() bool {
 				l, _ := callOf(t, s, "tasks", `{}`)
-				return strings.Contains(l, ") cancelled")
+				return strings.Contains(l, "  cancelled")
 			})
 		}, "cancelled: aborted"},
 		// The session's close cancels the task, waits for the peer's run,
@@ -483,7 +483,7 @@ func TestAnAbortsCancelledChildReachesTheNextRun(t *testing.T) {
 	waitFor(t, "the run to end", func() bool { return idle(s) })
 	waitFor(t, "the task cancelled", func() bool {
 		l, _ := callOf(t, s, "tasks", `{}`)
-		return strings.Contains(l, ") cancelled")
+		return strings.Contains(l, "  cancelled")
 	})
 	if m.parentSaw("cancelled (aborted)") {
 		t.Fatal("the cancellation started a run of its own")

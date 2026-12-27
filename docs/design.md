@@ -1519,13 +1519,15 @@ every front's input passes there) and the set of open tasks, each one's
 tool and id in whatever order, differs from what the last note told, the
 session appends one hidden item (`agentturn.Hidden`) to that input
 (`agent/background.go`): `[Background, still running]` and a line for
-each task, oldest first and those with no known start last: the tool,
-the task id (what `task_cancel` takes, quoted unless it is plain and cut
-at 256 bytes, `internal/foreign`), words of the call (quoted, one line,
-cut to 80 runes) and the clock time it started. The words are the
-extension's (`Extension.TaskWords`, from the call's arguments alone:
-`background`'s command, `agent_send`'s agent), or else
-the arguments as compact JSON.
+each task, oldest first and those with no known start last: the short id
+that dax-tasks' list gives it too (the end of its own, what `task_cancel`
+takes, quoted unless it is plain), what it is about (quoted, one line, cut
+to 80 runes) and the clock time it started. What it is about the task says
+itself (agenttool's `TaskAbout`: `background`'s command, the agent and what
+`agent_send` sent it), with no call to its owner; one that does not say, an
+MCP server's of another's or one found again after a restart, is told by its
+tool and the call's arguments as compact JSON. `tasks` writes a task the
+same way (`foreign.Work`).
 
 For the main agent's own tasks the session keeps each call's tool,
 arguments and time as its after-tool hook sees the task handed back, until

@@ -195,7 +195,7 @@ func TestTaskOutputReadsARunningCommandsOutput(t *testing.T) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			said := fmt.Sprintf("first %q\nagain %q\nsecond %q\nafter %q", m.first, m.again, m.second, m.after)
-			if !strings.Contains(m.first, ") working for ") || !strings.HasSuffix(m.first, "\none") {
+			if !strings.Contains(m.first, "s  \"while ") || strings.Contains(m.first, "running:") || !strings.HasSuffix(m.first, "\none") {
 				t.Errorf("the first read: %s", said)
 			}
 			if !strings.HasSuffix(m.again, "\n[no new output]") {

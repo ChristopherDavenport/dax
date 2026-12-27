@@ -7,6 +7,8 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: `tasks` lists what runs, the longest first, each by what it is about: the command, or the agent and the first line of what it was sent. With it come how long it has run and where it is, as the last thing the agent said and when. A task goes by the last 8 characters of its id, which `task_output` and `task_cancel` take, as they take the whole of it. Tasks that ended are a number, but for one whose result is still on its way, and for the end of another agent's command, which is said once. It was a line for each, ended ones first, with the agent's name three times and three ids. The note of what is still running reads the same.
+- Changed: the public API: `extension.Extension.TaskWords` is gone: a tool says what its task is about with agenttool's `ContextWithTaskAbout`. `extension.SharedTask` gains `Args`, and `toolrender` gains `Tasks`.
 - Added: a session's record says where an agent's words came from. A call to an agent is linked to it, by its address, task and context. For an agent dax made, what it answers and says while it works also names the entry of its own session that wrote it, and each message it was sent names the call that sent it. An agent of your config is told nothing of this.
 - Security: an MCP server of your config could put on the record that a call of its had reached an agent of its choosing, or write any other record there. dax takes no record from such a server now, only from its own.
 - Fixed: the record of a compaction holds what the model that wrote the summary was sent. For a model that takes no images it named images the model was never shown, and an image of a tool other than `read` was sent to such a model.
