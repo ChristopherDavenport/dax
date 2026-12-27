@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -212,7 +213,15 @@ func (h *handSession) want(o, part string) {
 func TestAPeerOfAWorkspaceIsHandedOn(t *testing.T) {
 	model := &handOrders{}
 	h := newHandSession(t, model)
-	h.want(`agent_send {"agent":"holder","input":"go"}`, "  |   | got: ran it")
+	first := h.order(`agent_send {"agent":"holder","input":"go"}`)
+	if !strings.Contains(first, "got: ran it") {
+		t.Fatalf("the holder answered %q", first)
+	}
+	// The holder's instance of rev is its conversation's: more in it reaches that one.
+	at := regexp.MustCompile(`peer_holder_c[0-9a-f]+`).FindString(first)
+	more := func(input string) string {
+		return fmt.Sprintf(`agent_send {"agent":"holder","input":%q,"context":%q}`, input, at)
+	}
 	if inside := model.offered("INSIDE-MARKER"); !slices.Contains(inside, "mcp__w__bash") || slices.Contains(inside, "read") {
 		t.Errorf("the instance holds %v, want its workspace's tools alone", inside)
 	}
@@ -220,7 +229,7 @@ func TestAPeerOfAWorkspaceIsHandedOn(t *testing.T) {
 		t.Errorf("the holder holds %v", held)
 	}
 	h.want(`workspace_close {"name":"w"}`, "Workspace w is closed")
-	h.want(`agent_send {"agent":"holder","input":"again"}`, "the peer rev takes no message: its workspace w has ended")
+	h.want(more("again"), "the peer rev takes no message: its workspace w has ended")
 	h.want(`peer_create {"name":"late","description":"holds","peers":["rev"]}`, "peers: rev: its workspace w has ended")
 	id := h.s.ID()
 	if err := h.s.Close(); err != nil {
@@ -230,7 +239,7 @@ func TestAPeerOfAWorkspaceIsHandedOn(t *testing.T) {
 	if h.s, err = agent.Resume(t.Context(), h.opts(), id); err != nil {
 		t.Fatal(err)
 	}
-	h.want(`agent_send {"agent":"holder","input":"once more"}`, "the peer rev is not run: it no longer has its workspace w")
+	h.want(more("once more"), "the peer rev is not run: it no longer has its workspace w")
 }
 
 // A workspace an instance is at work in is not closed under it.

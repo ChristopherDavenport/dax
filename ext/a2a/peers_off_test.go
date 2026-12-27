@@ -1,15 +1,11 @@
-//go:build oldroute
-
 package a2a_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
-	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
@@ -21,7 +17,7 @@ import (
 
 // With sub-agents off, the agents setting false or no sub-agent default,
 // a created peer the record holds is not run: a message to it is refused
-// with why and which setting does it, and peers lists it as such. A
+// with why and which setting does it, and agents lists it as such. A
 // configured agent is sent to as before.
 func TestACreatedPeerIsNotRunWithSubagentsOff(t *testing.T) {
 	const noModel = "sub-agents are off in this session: no model is set for them (subagent_model, or with a models catalogue subagent_default)"
@@ -47,65 +43,45 @@ func TestACreatedPeerIsNotRunWithSubagentsOff(t *testing.T) {
 				out.Extensions = []extension.Extension{coding.New(0), daxa2a.New(o)}
 				return out
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-			defer cancel()
-			drive := func(s *agent.Session) []string {
-				t.Helper()
-				end, err := driven(t, ctx, s, agent.Rules{}, openresponses.UserText("go"))
-				if err != nil || end.Reason != agentturn.ReasonDone {
-					t.Fatalf("the run: %+v, %v", end, err)
-				}
-				return outputs(end)
-			}
-			first, err := agent.New(t.Context(), options(conversing(), daxa2a.Options{Subagent: scriptedSub}))
+			first, err := agent.New(t.Context(), options(&told{}, daxa2a.Options{Subagent: scriptedSub}))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if out := drive(first); len(out) != 4 || !strings.Contains(out[1], "peer saw 1 user messages: [one]") {
-				t.Fatalf("the first session's outputs = %q", out)
+			beginMain(t, first, daxa2a.CreateTool, makes("reviewer", "R", ""))
+			_, one := tellMain(t, first, daxa2a.AgentSendTool, agentCall("reviewer", "one", ""))
+			if !strings.Contains(one, `R heard ["one"]`) {
+				t.Fatalf("the first session's answer = %q", one)
 			}
 			id := first.ID()
 			if err := first.Close(); err != nil {
 				t.Fatal(err)
 			}
 
-			// The script counts every output of the transcript, the first
-			// session's among them, so its calls follow that session's.
-			model := &peerScript{calls: append(conversing().calls, [][2]string{
-				{daxa2a.ListTool, `{}`},
-				{daxa2a.ListTool, `{"name":"reviewer"}`},
-				{daxa2a.SendTool, `{"peer":"reviewer","input":"two"}`},
-				{daxa2a.AgentSendTool, `{"agent":"staging","input":"hi"}`},
-				{daxa2a.ListTool, `{}`},
-			}...)}
+			model := &told{}
 			resumed, err := agent.Resume(t.Context(), options(model, tc.off), id)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { resumed.Close() })
-			out := drive(resumed)
-			if len(out) != 5 {
-				t.Fatalf("outputs = %q", out)
-			}
-			for i, listed := range []string{out[0], out[1], out[4]} {
+			// The listing is the same before and after it was sent to.
+			for i := range 2 {
+				listed := beginMain(t, resumed, daxa2a.AgentsTool, `{}`)
 				if !strings.Contains(listed, "reviewer: created, in this session") ||
 					!strings.Contains(listed, "not run, and a message to it is refused: "+tc.why) ||
-					strings.Contains(listed, "a message to it builds it") || strings.Contains(listed, "peer_create") {
-					t.Errorf("list %d = %q, want the reviewer listed as not run", i, listed)
+					strings.Contains(listed, "a message to it builds it") || strings.Contains(listed, "peer_create") ||
+					!strings.Contains(listed, `agent "staging"`) {
+					t.Errorf("list %d = %q, want the reviewer listed as not run beside the configured agent", i, listed)
+				}
+				for _, more := range []string{"", `,"context":"` + contextOf(t, one) + `"`} {
+					if out := beginMain(t, resumed, daxa2a.AgentSendTool, agentCall("reviewer", "two", more)); !strings.Contains(out, "the peer reviewer is not run: "+tc.why) {
+						t.Errorf("a message to the recorded peer = %q", out)
+					}
 				}
 			}
-			if strings.Contains(out[0], "staging") {
-				t.Errorf("the list of peers holds the configured agent: %q", out[0])
+			if _, out := tellMain(t, resumed, daxa2a.AgentSendTool, agentCall("staging", "hi", "")); !strings.Contains(out, "echo: hi") {
+				t.Errorf("agent_send to the configured agent = %q, want its answer", out)
 			}
-			if want := "the peer reviewer is not run: " + tc.why; !strings.Contains(out[2], want) {
-				t.Errorf("peer_send to the recorded peer = %q, want %q", out[2], want)
-			}
-			if !strings.Contains(out[3], "echo: hi") {
-				t.Errorf("agent_send to the configured agent = %q, want its answer", out[3])
-			}
-			model.mu.Lock()
-			defer model.mu.Unlock()
-			if n := len(model.peerInstr); n != 0 {
+			if n := model.requests("R"); n != 0 {
 				t.Errorf("the recorded peer's model was asked %d times", n)
 			}
 		})

@@ -1,5 +1,3 @@
-//go:build oldroute
-
 package a2a_test
 
 // Created peers under the model catalogue: peer_create offered only with
@@ -26,17 +24,17 @@ import (
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// toolsSeen answers "done" and keeps the main agent's first request's
-// tools: each name and its model property's description.
+// toolsSeen answers "done" and keeps the tools of the main agent's first
+// request: each name with its description, and that of its model property.
 type toolsSeen struct {
-	mu    sync.Mutex
-	tools map[string]string
+	mu           sync.Mutex
+	tools, descs map[string]string
 }
 
 func (s *toolsSeen) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	s.mu.Lock()
 	if s.tools == nil {
-		s.tools = map[string]string{}
+		s.tools, s.descs = map[string]string{}, map[string]string{}
 		for _, t := range req.Tools {
 			f, ok := t.(*openresponses.FunctionTool)
 			if !ok {
@@ -49,23 +47,15 @@ func (s *toolsSeen) CreateStream(_ context.Context, req openresponses.Request, s
 				} `json:"properties"`
 			}
 			_ = json.Unmarshal(raw, &schema)
-			s.tools[f.Name] = schema.Properties["model"].Description
+			s.tools[f.Name], s.descs[f.Name] = schema.Properties["model"].Description, f.Description
 		}
 	}
 	s.mu.Unlock()
-	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
-	msg, err := em.Message(openresponses.PhaseFinalAnswer)
-	if err != nil {
-		return err
-	}
-	if err := msg.Text("done"); err != nil {
-		return err
-	}
-	if err := msg.Close(); err != nil {
-		return err
-	}
-	return em.Complete()
+	return agentSays(req, sink, "done")
 }
+
+// agentTools are the tools that reach an agent, which are always offered.
+var agentTools = []string{daxa2a.AgentsTool, daxa2a.AgentSendTool, daxa2a.AgentReadTool, daxa2a.AgentCancelTool}
 
 // catalogue is a sub-agent catalogue of two entries over the scripted
 // model, fast the default.
@@ -81,7 +71,7 @@ func catalogueRun(t *testing.T, model openresponses.Streamer, sub agents.Options
 	sess, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:      agentsession.NewMemoryStore(),
-		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{daxa2a.CreateTool, daxa2a.SendTool}}},
+		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{daxa2a.CreateTool}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: sub})},
 	})
 	if err != nil {
@@ -98,7 +88,7 @@ func catalogueRun(t *testing.T, model openresponses.Streamer, sub agents.Options
 }
 
 // With no sub-agent default there is no peer to create: peer_create is
-// not offered, and peer_send and peers stay for the configured peers.
+// not offered, and the tools that reach an agent stay for the configured ones.
 // With one, peer_create's model argument names the default, and with a
 // catalogue the entries.
 func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
@@ -121,8 +111,7 @@ func TestPeerCreateFollowsTheSubagentDefault(t *testing.T) {
 			catalogueRun(t, model, tc.sub)
 			model.mu.Lock()
 			defer model.mu.Unlock()
-			t.Logf("tools: %v", model.tools)
-			for _, name := range []string{daxa2a.SendTool, daxa2a.ListTool} {
+			for _, name := range agentTools {
 				if _, ok := model.tools[name]; !ok {
 					t.Errorf("%s is not offered, want it offered", name)
 				}
@@ -184,7 +173,7 @@ func TestAPeerRecordedOnARoleIsBuiltAgain(t *testing.T) {
 		first.Close()
 		t.Fatalf("the first session's run: %+v, %v", end, err)
 	}
-	def := daxa2a.Definition{Name: "reviewer", Description: "reviews", Instructions: "You are the " + peerMarker + " reviewer.", Model: "main", ResolvedModel: "scripted"}
+	def := daxa2a.Definition{Name: "reviewer", Description: "reviews", Instructions: "You are ROLE-R.", Model: "main", ResolvedModel: "scripted"}
 	if _, err := first.Recorder().Annotate(ctx, daxa2a.PeerNS, def); err != nil {
 		first.Close()
 		t.Fatal(err)
@@ -194,18 +183,12 @@ func TestAPeerRecordedOnARoleIsBuiltAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	model := &peerScript{calls: [][2]string{{daxa2a.SendTool, `{"peer":"reviewer","input":"one"}`}}}
-	resumed, err := agent.Resume(t.Context(), peerOptions(model, store, dir, userDir), mainID)
+	resumed, err := agent.Resume(t.Context(), peerOptions(&told{}, store, dir, userDir), mainID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resumed.Close() })
-	end, err := driven(t, ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
-	if err != nil || end.Reason != agentturn.ReasonDone {
-		t.Fatalf("the resumed session's run: %+v, %v", end, err)
-	}
-	out := outputs(end)
-	if len(out) != 1 || !strings.Contains(out[0], "peer saw 1 user messages: [one]") {
-		t.Errorf("peer_send to the peer recorded on main = %q, want its answer", out)
+	if _, out := tellMain(t, resumed, daxa2a.AgentSendTool, agentCall("reviewer", "one", "")); !strings.Contains(out, `R heard ["one"]`) {
+		t.Errorf("a message to the peer recorded on main = %q, want its answer", out)
 	}
 }

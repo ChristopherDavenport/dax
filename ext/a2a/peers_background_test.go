@@ -1,9 +1,8 @@
-//go:build oldroute
-
 package a2a_test
 
+// The limits of peer_create, and rules that name tools which are gone.
+
 import (
-	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -15,88 +14,10 @@ import (
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/a2a"
-	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 )
-
-// recordText is every entry of the session id, marshalled, one a line.
-func recordText(t *testing.T, store agentsession.Store, id string) string {
-	t.Helper()
-	s, err := store.Open(context.Background(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var b strings.Builder
-	for _, e := range s.Entries() {
-		m, _ := agentsession.MarshalEntry(e)
-		b.Write(m)
-		b.WriteString("\n")
-	}
-	return b.String()
-}
-
-// A message to a created peer: the call returns a task at once, peers shows
-// the conversation working, and the answer is the
-// call's late result in the shape every background call of dax's has. The
-// background argument peer_send had is ignored, by the policy's claim of the
-// call as by the tool.
-func TestAMessageToAPeerIsATask(t *testing.T) {
-	for _, peer := range []string{"scout"} {
-		t.Run(peer, func(t *testing.T) {
-			model := &peerScript{calls: [][2]string{
-				{a2a.CreateTool, `{"name":"scout","description":"looks things up","instructions":"You are the ` + peerMarker + ` scout."}`},
-				{a2a.SendTool, `{"peer":"` + peer + `","input":"look","background":true}`},
-				{a2a.ListTool, `{}`},
-			}}
-			store := agentsession.NewMemoryStore()
-			s, err := agent.New(t.Context(), agent.Options{
-				Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(), Store: store,
-				Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{}},
-				Extensions: []extension.Extension{coding.New(0), a2a.New(a2a.Options{Subagent: scriptedSub})},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { s.Close() })
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			end, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := outputs(end)
-			// The peer's answer may already be the call's second output.
-			if len(got) < 3 || len(got) > 4 {
-				t.Fatalf("outputs %q", got)
-			}
-			t.Logf("started: %s", got[1])
-			want := fmt.Sprintf("The message to the peer %s, conversation main is running as task ", peer)
-			if !strings.HasPrefix(got[1], want) || !strings.HasSuffix(got[1], "A message you send to this conversation meanwhile is delivered into the work.") {
-				t.Errorf("peer_send = %q, want it to start %q", got[1], want)
-			}
-			if err := s.Agent().WaitForTasks(ctx); err != nil {
-				t.Fatal(err)
-			}
-			rec := recordText(t, store, s.ID())
-			// The record holds the true late output, marked late, with the
-			// peer's answer as it is: no header of dax's in it.
-			i := strings.Index(rec, `"openresponses-experimental.late"`)
-			if i < 0 {
-				t.Fatalf("the record holds no late output:\n%.400s", rec)
-			}
-			if strings.Contains(rec, "[Background ") {
-				t.Errorf("the record holds a header of dax's")
-			}
-			t.Logf("late output: %.300s", rec[i:])
-			answer := "peer saw 1 user messages: [look]"
-			if !strings.Contains(rec, `"output":"`+answer) {
-				t.Errorf("the late output does not hold the peer's answer %q", answer)
-			}
-		})
-	}
-}
 
 // peer_create's limits and its answer.
 func TestPeerCreateRefusesPastItsLimits(t *testing.T) {
