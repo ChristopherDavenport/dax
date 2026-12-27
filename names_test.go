@@ -22,6 +22,7 @@ import (
 // the REPL to that session's head, over the live settings, on the
 // model its record last ran.
 func TestTheREPLNamesAndResumesASession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sess, dir := printSession(t, ctx, &steps{})
 	first := sess.ID()
@@ -46,7 +47,7 @@ func TestTheREPLNamesAndResumesASession(t *testing.T) {
 	pw.Write([]byte("/resume auth\n"))
 	waitIn(t, out, "[session "+first+"]")
 	pw.Write([]byte("go on\n"))
-	for deadline := time.Now().Add(20 * time.Second); strings.Count(out.String(), "tokens]") < 2; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); strings.Count(out.String(), "tokens]") < 2; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the resumed session's run did not end:\n%s", out.String())
 		}
@@ -89,6 +90,7 @@ func TestTheREPLNamesAndResumesASession(t *testing.T) {
 // /resume and /name are not offered over dax attach; a reference that
 // names no session, or several, is refused with what it matched.
 func TestResumeRefusesWhatItCannotPick(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, line := range []string{"/resume", "/resume x", "/name x"} {
 		if _, err := command(ctx, nil, &fakeControls{}, line, false); err == nil || !strings.Contains(err.Error(), "dax attach") {

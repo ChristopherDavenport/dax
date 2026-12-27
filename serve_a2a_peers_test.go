@@ -46,6 +46,7 @@ func viaPeer() [][2]string {
 }
 
 func TestAnA2ACallersPeerCannotUseThePersonsMemoryOrSkills(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ tool, args string }{
 		{"memory_search", `{"query":"zebra"}`},
 		{"memory_save", `{"scope":"user","name":"planted","content":"planted"}`},
@@ -80,6 +81,7 @@ func TestAnA2ACallersPeerCannotUseThePersonsMemoryOrSkills(t *testing.T) {
 }
 
 func TestAnA2ACallersPeersRequestsCarryNoMemoryAndNotThePersonsAgentsMD(t *testing.T) {
+	t.Parallel()
 	const personal, global, project = "PERSONAL-RULE-ostrich", "GLOBAL-RULE-heron", "PROJECT-RULE-otter"
 	m, s := runBothSides(t, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
@@ -150,6 +152,7 @@ func TestAnA2ACallersPeersRequestsCarryNoMemoryAndNotThePersonsAgentsMD(t *testi
 }
 
 func TestAnA2ACallersPeerIsNotOfferedThePersonsToolsAndIsNotGivenThePeerTools(t *testing.T) {
+	t.Parallel()
 	m := &toolsSeen{steps: &steps{parent: viaPeer()}}
 	rig := startRig(t, m.steps, peerRules, func(o *agent.Options) { withThePersonsOwn(t)(o); o.Streamer = m }, nil, false)
 	s := serveA2A(t, rig, false, t.TempDir())
@@ -212,6 +215,7 @@ func TestAnA2ACallersPeerIsNotOfferedThePersonsToolsAndIsNotGivenThePeerTools(t 
 }
 
 func TestAnA2ACallersPeerIsNotUnderTheUsersMode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		set  string
@@ -254,6 +258,7 @@ func TestAnA2ACallersPeerIsNotUnderTheUsersMode(t *testing.T) {
 }
 
 func TestAnA2ACallersPeerCannotSearchThePersonsConversations(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: viaPeer(), child: [][2]string{{"conversation_search", `{"query":"zebra"}`}}}
 	rig := startRig(t, m, peerRules, nil, nil, false)
 	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("the launch code is zebra")); err != nil {
@@ -277,6 +282,7 @@ func TestAnA2ACallersPeerCannotSearchThePersonsConversations(t *testing.T) {
 // caller's, and the caller's are not the person's, though both may name
 // one scout.
 func TestAnA2ACallersPeersAreItsOwnAndNotThePersons(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"peers", `{}`}, {"peer_create", `{"name":"scout","description":"looks around"}`}, {"peers", `{}`}}}
 	rig := startRig(t, m, peerRules, nil, nil, false)
 	person, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello"))
@@ -450,6 +456,7 @@ func say1(s *a2aServed, contextID, text string) {
 // later task creates is on the conversation's record, where a restart
 // finds it.
 func TestAnA2ACallersPeerCreatedInALaterTaskIsFoundAfterARestart(t *testing.T) {
+	t.Parallel()
 	m := byMessage{calls: map[string][][2]string{
 		"look": {{"peers", `{}`}},
 		"make": {{"peer_create", `{"name":"scout","description":"looks around"}`}},
@@ -483,6 +490,7 @@ func TestAnA2ACallersPeerCreatedInALaterTaskIsFoundAfterARestart(t *testing.T) {
 // The sender of a caller's conversation is the caller: a message to the
 // peer sender reaches it as a message of its task, while the task works.
 func TestAnA2ACallersConversationTellsItsCaller(t *testing.T) {
+	t.Parallel()
 	rig := startRig(t, &steps{}, peerRules, func(o *agent.Options) {
 		o.Streamer = byMessage{calls: map[string][][2]string{"tell": {{"peer_send", `{"peer":"sender","input":"halfway"}`}}}}
 	}, nil, false)
@@ -543,6 +551,7 @@ func TestAnA2ACallersConversationCreatesAtMostSixteenPeers(t *testing.T) {
 // A background process of a caller's peer ends with the caller's
 // tasks/cancel.
 func TestAnA2ACallersCancelEndsItsPeersProcess(t *testing.T) {
+	t.Parallel()
 	pidfile := filepath.Join(t.TempDir(), "server.pid")
 	start, err := json.Marshal(map[string]string{"action": "start", "command": "echo $$ > " + pidfile + "; exec sleep 300"})
 	if err != nil {

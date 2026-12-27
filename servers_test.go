@@ -30,7 +30,7 @@ const testSecret = "the-offered-secret-9c2e"
 // given secrets when it names any, and returns its path.
 func writeServers(t *testing.T, secrets ...string) string {
 	t.Helper()
-	m := map[string]any{"command": os.Args[0], "description": "the test server"}
+	m := map[string]any{"command": testServer(), "description": "the test server"}
 	if len(secrets) > 0 {
 		m["secret_env"] = secrets
 	}
@@ -58,11 +58,10 @@ func call(t *testing.T, s *agent.Session, name string) string {
 	return strings.TrimSpace(res.Output.Text)
 }
 
-// waitFor waits, at most ten seconds, for buf to hold s, which a
-// process writes.
+// waitFor waits for buf to hold s, which a process writes.
 func waitFor(t *testing.T, buf *syncBuffer, s string) string {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(buf.String(), s); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); !strings.Contains(buf.String(), s); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("waited for %q; have %q", s, buf.String())
 		}
@@ -85,14 +84,14 @@ func mustClient(t *testing.T, url, token string) *http.Client {
 // and identify's result asserts exactly as the client does, with its FS
 // one that reads links when the client's does.
 func TestIdentifyTellsTheTruth(t *testing.T) {
-	t.Setenv(testMCPServerEnv, "1")
+	t.Parallel()
 	dir := t.TempDir()
 	local, err := workspace.NewLocal(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer local.Close()
-	offering, err := offer.Offer(local, []offer.Server{{Name: "p", Command: os.Args[0]}}, os.LookupEnv)
+	offering, err := offer.Offer(local, []offer.Server{{Name: "p", Command: testServer()}}, os.LookupEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,9 +159,9 @@ func TestIdentifyTellsTheTruth(t *testing.T) {
 // as mcp__p__<tool>, its project config is not read, and what the server
 // writes reaches the session redacted; the start line names the
 // server and the grant, never the secret.
+// Serial: it takes the process's warnings.
 func TestAWorkspaceOffersItsServers(t *testing.T) {
 	home(t)
-	t.Setenv(testMCPServerEnv, "1")
 	t.Setenv(testSecretEnv, testSecret)
 	offered, err := readOffered(writeServers(t, testSecretEnv))
 	if err != nil {
@@ -305,7 +304,7 @@ func TestOfferingServersRefuses(t *testing.T) {
 // --scopes applies at an address as through a hub: a workspace served
 // with read alone gives a session that reads and starts nothing.
 func TestScopesApplyToListen(t *testing.T) {
-	home(t)
+	t.Parallel()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "README.md"), "# hi\n")
 	s := serveWorkspace(t, dir, func(w *workspaceServer) { w.scopes = []wsremote.Scope{wsremote.ScopeRead} })
@@ -339,8 +338,7 @@ func TestScopesApplyToListen(t *testing.T) {
 // config rather than starting without it; a servers-only grant, which
 // can touch nothing, starts with the config left out.
 func TestAGrantWithoutReadKeepsTheProjectsRules(t *testing.T) {
-	home(t)
-	t.Setenv(testMCPServerEnv, "1")
+	t.Parallel()
 	offered, err := readOffered(writeServers(t))
 	if err != nil {
 		t.Fatal(err)

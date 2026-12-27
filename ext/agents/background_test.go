@@ -211,6 +211,7 @@ func callOf(t *testing.T, s *agent.Session, name, args string) (string, error) {
 // A backgrounded child returns the call at once with an id, and its
 // answer reaches an idle session as a message that starts a run.
 func TestABackgroundChildsAnswerWakesAnIdleSession(t *testing.T) {
+	t.Parallel()
 	m := &bgModels{
 		parentCalls: sideCalls("find the flag"),
 		childGate:   make(chan struct{}),
@@ -301,6 +302,8 @@ func TestABackgroundChildsAnswerWakesAnIdleSession(t *testing.T) {
 
 // A child that ends while the parent's run is going joins that run:
 // one run, and the parent's next request holds the answer.
+// Serial: the child's answer has 50 ms to reach the parent's run before it goes
+// on, which under load it might not.
 func TestABackgroundChildThatEndsMidRunJoinsIt(t *testing.T) {
 	m := &bgModels{
 		parentCalls: sideCalls("find it"),
@@ -395,6 +398,7 @@ func backgroundRecords(t *testing.T, root, id string) ([]agenttool.Background, [
 // ends: with its answer, cancelled, cut by an abort of the parent's
 // run, or with the session's close.
 func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		gated  bool // the parent's run is held after the call's output
@@ -489,6 +493,7 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 // harness's part, step 5). The prototype saw it stranded about one run
 // in four; this holds the line.
 func TestAnAbortsCancelledChildReachesTheNextRun(t *testing.T) {
+	t.Parallel()
 	m := &bgModels{
 		parentCalls: sideCalls("find it"),
 		childGate:   make(chan struct{}),

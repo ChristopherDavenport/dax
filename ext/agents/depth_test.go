@@ -17,6 +17,7 @@ import (
 // levels below it, and a peer_create past that is refused with the
 // setting's name.
 func TestPeersNestToTheSessionsDepth(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		depth *int
@@ -29,6 +30,7 @@ func TestPeersNestToTheSessionsDepth(t *testing.T) {
 		{"the default, three", nil, 3, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			// Every peer creates another, handing the peer tools on, until
 			// one is refused.
 			again := peerCalls("again", "again", map[string]any{"tools": []string{"read", daxa2a.CreateTool, daxa2a.SendTool}})

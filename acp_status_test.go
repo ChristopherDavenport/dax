@@ -12,6 +12,7 @@ import (
 // marker: an output marked as an error is failed even when its task
 // completed, and an unmarked one is as it was.
 func TestAnACPToolCallsStatusFollowsTheOutputsErrorMarker(t *testing.T) {
+	t.Parallel()
 	plain := openresponses.NewFunctionCallOutput("c", "done")
 	bad := openresponses.MarkError(openresponses.NewFunctionCallOutput("c", "exited 3"))
 	for _, tc := range []struct {

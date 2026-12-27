@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -121,6 +120,7 @@ func says(t *testing.T, what, got string, wants ...string) {
 // A peer makes a workspace whose tools it has from its next turn, unasked. No other
 // agent is told of it: not the main agent, nor another peer that makes one.
 func TestAPeerMakesAWorkspaceOfItsOwn(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", createWA},
@@ -190,6 +190,7 @@ func TestAPeerMakesAWorkspaceOfItsOwn(t *testing.T) {
 // A maker hands a tool of its workspace, or the workspace, to its own peer. Once it
 // closes it, the tools are gone from its list and it hands on none.
 func TestAPeerHandsOnItsWorkspace(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", createWA},
@@ -216,6 +217,7 @@ func TestAPeerHandsOnItsWorkspace(t *testing.T) {
 
 // A peer handed a tool of the main agent's workspace hands on none once it is closed.
 func TestAClosedWorkspacesToolIsNotHandedOn(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
 	p := &peerModel{steps: []peerStep{{"", "peer_create", made("i", `,"tools":["mcp__w__bash"]`)[1]}}}
@@ -228,6 +230,7 @@ func TestAClosedWorkspacesToolIsNotHandedOn(t *testing.T) {
 // drop_work too. A close that fails leaves the peer, which takes a message. A maker
 // holds a tool of the session's (read), so it may copy the box by name.
 func TestClosingAMakerBringsItsWorkBack(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, true, func(o *agent.Options) { o.Policy.User.Allow = []string{"workspace_create"} })
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", `{"name":"wa","from":"box"}`},
@@ -286,6 +289,7 @@ func TestAWorkingMakerIsNotClosed(t *testing.T) {
 // Plan mode refuses a peer as it does the main agent: its workspace's tools, and the
 // three tools.
 func TestPlanModeRefusesAPeersWorkspace(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", createWA},
@@ -372,9 +376,9 @@ func TestACancelledMakersPeerLosesItsWorkspaces(t *testing.T) {
 // A peer given a tool of a server holds nothing of a workspace made under the server's
 // name once it is removed: it does not list or close it, and hands none of it on.
 func TestAToolOfARemovedServerHoldsNoWorkspace(t *testing.T) {
-	t.Setenv(testMCPServerEnv, "1")
+	t.Parallel()
 	r := newSpacesRig(t, false, func(o *agent.Options) { o.Policy.User.Allow = []string{"workspace_create"} })
-	label, err := r.s.AddMCP(t.Context(), "x", os.Args[0])
+	label, err := r.s.AddMCP(t.Context(), "x", testServer())
 	if err != nil {
 		t.Fatal(err)
 	}

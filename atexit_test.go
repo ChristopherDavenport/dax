@@ -17,6 +17,7 @@ import (
 
 // exitNow runs what is held the newest first, each once, so a session
 // closes before the model it uses.
+// Serial: it sets osExit.
 func TestExitNowRunsTheNewestFirst(t *testing.T) {
 	exit := osExit
 	defer func() { osExit = exit }()
@@ -38,6 +39,7 @@ func TestExitNowRunsTheNewestFirst(t *testing.T) {
 
 // While exitNow runs, done does not return, so what its caller deferred
 // before it does not start.
+// Serial: it sets osExit.
 func TestDoneDoesNotReturnWhileExiting(t *testing.T) {
 	exit := osExit
 	defer func() { osExit = exit }()
@@ -58,6 +60,7 @@ func TestDoneDoesNotReturnWhileExiting(t *testing.T) {
 // its session, so a server that ignores the end of its input is not left
 // running.
 func TestAnExitThatSkipsTheReturnLeavesNoServer(t *testing.T) {
+	t.Parallel()
 	self, err := os.Executable()
 	must(t, err)
 	for _, tc := range []struct {
@@ -105,7 +108,7 @@ func TestAnExitThatSkipsTheReturnLeavesNoServer(t *testing.T) {
 			must(t, err)
 			pid, err := strconv.Atoi(string(b))
 			must(t, err)
-			for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+			for deadline := time.Now().Add(patience); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
 				if time.Now().After(deadline) {
 					_ = syscall.Kill(pid, syscall.SIGKILL)
 					t.Fatal("the server was left running")
@@ -117,6 +120,7 @@ func TestAnExitThatSkipsTheReturnLeavesNoServer(t *testing.T) {
 
 // What closeAtExit holds runs once: when its done is called, or before
 // an exit a front makes itself, which skips deferred calls.
+// Serial: it sets osExit.
 func TestCloseAtExit(t *testing.T) {
 	exit := osExit
 	defer func() { osExit = exit }()

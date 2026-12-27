@@ -31,6 +31,7 @@ func (waiting) PendingCalls() []agentturn.WaitingCall {
 // A job that failed returns its error as an error result; one that
 // finished or stopped on a call nobody could approve is not one.
 func TestALateResultIsAnErrorOnlyWhenTheWorkFailed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		res  agenttool.Result

@@ -75,7 +75,7 @@ func serveWorkspace(t *testing.T, dir string, f func(*workspaceServer)) *servedW
 			cancel()
 			select {
 			case stopErr = <-done:
-			case <-time.After(30 * time.Second):
+			case <-time.After(patience):
 				t.Error("dax workspace did not stop")
 			}
 		})
@@ -86,7 +86,7 @@ func serveWorkspace(t *testing.T, dir string, f func(*workspaceServer)) *servedW
 	case s.url = <-ready:
 	case err := <-done:
 		t.Fatalf("dax workspace: %v", err)
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("dax workspace did not start")
 	}
 	entries, _ := os.ReadDir(tokens)
@@ -108,7 +108,7 @@ func (s *servedWorkspace) token(t *testing.T) string {
 // dax workspace refuses, before it serves anything, an address that is
 // not loopback without TLS, half a certificate, and an argument.
 func TestServingAWorkspaceRefuses(t *testing.T) {
-	home(t)
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -279,7 +279,7 @@ func TestAServedWorkspaceTakesItsTokenAlone(t *testing.T) {
 // Stopping dax workspace ends every process a session started in it,
 // and returns within a bounded wait however long they meant to run.
 func TestStoppingAServedWorkspaceEndsItsProcesses(t *testing.T) {
-	home(t)
+	t.Parallel()
 	dir := t.TempDir()
 	s := serveWorkspace(t, dir, nil)
 	ws, err := dialWorkspace(t.Context(), config.WorkspaceSettings{URL: s.url}, s.token(t))
@@ -297,7 +297,7 @@ func TestStoppingAServedWorkspaceEndsItsProcesses(t *testing.T) {
 	}
 	defer p.Close()
 	var pid int
-	for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); pid == 0; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the process never wrote its pid")
 		}
@@ -311,7 +311,7 @@ func TestStoppingAServedWorkspaceEndsItsProcesses(t *testing.T) {
 	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("stopping took %v", took)
 	}
-	for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("a process outlived dax workspace")
 		}
@@ -322,6 +322,8 @@ func TestStoppingAServedWorkspaceEndsItsProcesses(t *testing.T) {
 // that Exec blocked writing to its connection; stopping still returns
 // within its bounded waits, the connections closed under it, and the
 // token file is removed.
+// Serial: the socket's buffers have half a second to fill, which under load
+// they might not.
 func TestStoppingAServedWorkspaceUnderAStalledStream(t *testing.T) {
 	home(t)
 	s := serveWorkspace(t, t.TempDir(), func(w *workspaceServer) { w.drain = 500 * time.Millisecond })
@@ -362,7 +364,7 @@ func TestStoppingAServedWorkspaceUnderAStalledStream(t *testing.T) {
 // session dials it verified against workspace.tls_ca; without the CA
 // the certificate is not trusted, and nothing skips the check.
 func TestAServedWorkspaceOverTLS(t *testing.T) {
-	home(t)
+	t.Parallel()
 	cert, key := selfSigned(t)
 	dir := t.TempDir()
 	s := serveWorkspace(t, dir, func(w *workspaceServer) { w.addr, w.tlsCert, w.tlsKey = "0.0.0.0:0", cert, key })

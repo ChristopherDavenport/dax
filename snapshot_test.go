@@ -163,6 +163,7 @@ func treeOf(t *testing.T, dir string, skip ...string) map[string]string {
 // a deleted one among it, an ignored file not; --result names the entry,
 // and the run's env entry names the commit (#191).
 func TestPrintSnapshotReproducesTheTree(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	base := snapshotRepo(t, dir)
 	m := &steps{parent: [][2]string{
@@ -286,6 +287,7 @@ func (r readStore) Read(context.Context, string) (*agentsession.Session, error) 
 // dirty; reading it leaves the repository's index and its work tree as
 // they were, byte for byte.
 func TestPrintSnapshotLeavesTheRepositoryAlone(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	base := snapshotRepo(t, dir)
 	// A staged change, an unstaged one, an untracked file and an
@@ -343,6 +345,7 @@ func TestPrintSnapshotLeavesTheRepositoryAlone(t *testing.T) {
 // checkout at the root; a patch over the bound is recorded with its
 // size and no data.
 func TestPrintSnapshotWhenNone(t *testing.T) {
+	t.Parallel()
 	t.Run("not git", func(t *testing.T) {
 		if _, err := exec.LookPath("git"); err != nil {
 			t.Skip("no git")

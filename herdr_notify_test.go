@@ -25,6 +25,8 @@ func notices(sock *fakeHerdrSocket) []herdrRequest {
 
 // A notice goes to herdr once on each entry into blocked: not again while
 // the session stays blocked, and again after it leaves and re-enters.
+// Serial: a wrong notice has 20 ms to come, which under load it might not
+// reach.
 func TestHerdrNotifiesOnEntryToBlocked(t *testing.T) {
 	sock := newFakeHerdrSocket(t)
 	c := herdr.New("w1:p1", sock.path, "dax", nil)
@@ -61,6 +63,8 @@ func TestHerdrNotifiesOnEntryToBlocked(t *testing.T) {
 
 // A session that starts blocked (a permission waiting when dax attaches)
 // raises no notice: the person is not told of a wait they may know of.
+// Serial: a wrong notice has 20 ms to come, which under load it might not
+// reach.
 func TestHerdrNoNoticeWhenStartingBlocked(t *testing.T) {
 	sock := newFakeHerdrSocket(t)
 	c := herdr.New("w1:p1", sock.path, "dax", nil)
@@ -78,6 +82,7 @@ func TestHerdrNoNoticeWhenStartingBlocked(t *testing.T) {
 // A run that ends waiting on a permission notices with the held call's
 // name as the body.
 func TestHerdrNoticeNamesTheHeldCall(t *testing.T) {
+	t.Parallel()
 	sock := newFakeHerdrSocket(t)
 	c := herdr.New("w1:p1", sock.path, "dax", nil)
 	s := &fakeHerdrSession{id: "s1"}
@@ -95,6 +100,7 @@ func TestHerdrNoticeNamesTheHeldCall(t *testing.T) {
 // The notice body is one clean line of at most noticeRunes runes, and the
 // state's own words when there is no reason to say.
 func TestNoticeBody(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 200)
 	for _, tc := range []struct {
 		name, why, fallback, want string

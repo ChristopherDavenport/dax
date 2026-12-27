@@ -1,9 +1,7 @@
 package dax
 
 import (
-	"bytes"
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/ChristopherDavenport/openresponses/echo"
@@ -118,20 +117,47 @@ func (m *flow) outputs() []string {
 	return append([]string(nil), m.outs...)
 }
 
+// runDax runs dax as its own process in dir, with a home of its own and stdin
+// to read, and returns what it wrote to standard output once it exited 0.
+func runDax(t *testing.T, dir, stdin string, args ...string) string {
+	t.Helper()
+	stdout, stderr, err := startDax(t, dir, stdin, nil, args...)
+	if err != nil {
+		t.Fatalf("dax: %v\n%s%s", err, stdout, stderr)
+	}
+	return stdout
+}
+
+// startDax is runDax with env added to its environment, however dax ends.
+func startDax(t *testing.T, dir, stdin string, env []string, args ...string) (string, string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	h := t.TempDir()
+	cmd := exec.CommandContext(ctx, os.Args[0], args...)
+	cmd.Dir, cmd.Stdin = dir, strings.NewReader(stdin)
+	cmd.Env = append(os.Environ(), runDaxEnv+"=1", "PWD="+dir, "HOME="+h,
+		"XDG_CONFIG_HOME="+filepath.Join(h, ".config"), "XDG_CACHE_HOME="+filepath.Join(h, ".cache"))
+	cmd.Env = append(cmd.Env, env...)
+	var stdout, stderr lockedBuffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	return stdout.String(), stderr.String(), err
+}
+
 // A local session with --checks runs the user's commands in place: the check
 // fails, the model fixes the file, the check passes, check_status says the tree
 // is the run's and that the result is not definitive; a write after that flips
 // tree_is_run.
 func TestChecksInPlaceInALocalSession(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
 	}
-	home(t)
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(project)
 	git := func(args ...string) {
 		t.Helper()
 		out, err := exec.Command("git", append([]string{"-C", project, "-c", "user.name=dax", "-c", "user.email=dax@example.com"}, args...)...).CombinedOutput()
@@ -166,9 +192,7 @@ func TestChecksInPlaceInALocalSession(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "config.json")
 	write(t, cfg, `{"policy":{"allow":["write"]}}`)
 	args = append(args, "--config", cfg)
-	if err := run(context.Background(), args, program{name: "dax", version: "test"}); err != nil {
-		t.Fatal(err)
-	}
+	runDax(t, project, "", args...)
 	outs := model.outputs()
 	if len(outs) != 6 {
 		t.Fatalf("outputs %d, want 6: %q", len(outs), outs)
@@ -190,6 +214,7 @@ func TestChecksInPlaceInALocalSession(t *testing.T) {
 
 // The checks file must lie outside the project, in the session's own words.
 func TestAChecksFileInsideTheProjectIsRefused(t *testing.T) {
+	t.Parallel()
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -226,6 +251,7 @@ func TestAChecksFileInsideTheProjectIsRefused(t *testing.T) {
 // Where the tools run elsewhere the file is not sent: it does not apply, and
 // one line says so; a box's checks are the box host config's.
 func TestChecksFilesDoNotCrossToWhereTheToolsRun(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "checks.json")
 	write(t, file, `{"checks":{"t":{"plan":{"run":[{"argv":["true"]}]}}}}`)
 	for _, tc := range []struct {
@@ -263,6 +289,7 @@ func TestChecksFilesDoNotCrossToWhereTheToolsRun(t *testing.T) {
 // code here), the failing test is named in the result, and the result says it is not
 // definitive. With ecosystem_checks off there are no check tools.
 func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go is not on PATH")
 	}
@@ -272,12 +299,11 @@ func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
 		on   bool
 	}{{"no config", nil, true}, {"off", []string{"--ecosystem-checks", "off"}, false}} {
 		t.Run(tc.name, func(t *testing.T) {
-			home(t)
+			t.Parallel()
 			project, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Chdir(project)
 			write(t, filepath.Join(project, "go.mod"), "module example.com/m\n\ngo 1.21\n")
 			write(t, filepath.Join(project, "m.go"), "package m\n\nfunc Add(a, b int) int { return a - b }\n")
 			write(t, filepath.Join(project, "m_test.go"), "package m\n\nimport \"testing\"\n\nfunc TestAddAddsTwoNumbers(t *testing.T) {\n\tif Add(2, 3) != 5 {\n\t\tt.Fatal(\"Add(2, 3) is not 5\")\n\t}\n}\n")
@@ -291,31 +317,10 @@ func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
 			}}
 			server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
 			defer server.Close()
-			// The person's answers: yes, once.
-			in, err := os.CreateTemp(t.TempDir(), "stdin")
-			if err != nil {
-				t.Fatal(err)
-			}
-			in.WriteString("a\n")
-			in.Seek(0, 0)
-			old := os.Stdin
-			os.Stdin = in
-			defer func() { os.Stdin = old }()
-			var out bytes.Buffer
-			oldOut := os.Stdout
-			r, w, _ := os.Pipe()
-			os.Stdout = w
-			done := make(chan struct{})
-			go func() { io.Copy(&out, r); close(done) }()
 			args := append([]string{"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
 				"--sessions", filepath.Join(t.TempDir(), "sessions"), "--mode", "default"}, tc.args...)
-			err = run(context.Background(), append(args, "-p", "check my work"), program{name: "dax", version: "test"})
-			w.Close()
-			<-done
-			os.Stdout = oldOut
-			if err != nil {
-				t.Fatal(err)
-			}
+			// The person's answers: yes for the session, once.
+			said := runDax(t, project, "a\n", append(args, "-p", "check my work")...)
 			model.mu.Lock()
 			tools := model.tools
 			model.mu.Unlock()
@@ -343,8 +348,8 @@ func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
 			if !strings.Contains(outs[0], "go-test") || !strings.Contains(outs[0], "go-vet") {
 				t.Errorf("check_status does not list go-test and go-vet: %s", outs[0])
 			}
-			if n := strings.Count(out.String(), "about: check:derived:go"); n != 1 {
-				t.Errorf("the run of go-test asked %d times, want once:\n%s", n, out.String())
+			if n := strings.Count(said, "about: check:derived:go"); n != 1 {
+				t.Errorf("the run of go-test asked %d times, want once:\n%s", n, said)
 			}
 			if strings.Contains(outs[3], "denied") || strings.Contains(outs[3], "Error") {
 				t.Errorf("the second run, after a session grant, was not allowed: %s", outs[3])
@@ -360,6 +365,7 @@ func TestEcosystemChecksInALocalSessionWithNoConfig(t *testing.T) {
 
 // Checks are found where the session has checks: a Local is not made to find them.
 func TestChecksAreFoundOnlyWhereThereAreChecks(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "checks.json")
 	write(t, file, `{"checks":{"t":{"plan":{"run":[{"argv":["true"]}]}}}}`)
 	all := []string{"all"}
@@ -399,17 +405,16 @@ func TestChecksAreFoundOnlyWhereThereAreChecks(t *testing.T) {
 // of one not listed, running it asks once for its directory, the yes for the session holds
 // for it, and a listed check still asks.
 func TestACheckFoundInALocalSession(t *testing.T) {
+	t.Parallel()
 	for _, bin := range []string{"go", "git"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skip(bin + " is not on PATH")
 		}
 	}
-	home(t)
 	folder, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(folder)
 	const dir = ".work/my repo"
 	for _, d := range []string{"a", dir} {
 		repo := filepath.Join(folder, d)
@@ -433,32 +438,11 @@ func TestACheckFoundInALocalSession(t *testing.T) {
 	}}
 	server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
 	defer server.Close()
-	in, err := os.CreateTemp(t.TempDir(), "stdin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	in.WriteString("a\n")
-	in.Seek(0, 0)
-	old := os.Stdin
-	os.Stdin = in
-	defer func() { os.Stdin = old }()
-	var out bytes.Buffer
-	oldOut := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-	done := make(chan struct{})
-	go func() { io.Copy(&out, r); close(done) }()
-	err = run(context.Background(), []string{"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
-		"--sessions", filepath.Join(t.TempDir(), "sessions"), "--mode", "default", "-p", "check my work"}, program{name: "dax", version: "test"})
-	w.Close()
-	<-done
-	os.Stdout = oldOut
-	if err != nil {
-		t.Fatal(err)
-	}
+	said := runDax(t, folder, "a\n", "--provider", "openresponses", "--base-url", server.URL+"/v1", "--model", "m",
+		"--sessions", filepath.Join(t.TempDir(), "sessions"), "--mode", "default", "-p", "check my work")
 	outs := model.outputs()
 	if len(outs) != 6 {
-		t.Fatalf("outputs %q\n%s", outs, out.String())
+		t.Fatalf("outputs %q\n%s", outs, said)
 	}
 	if !strings.Contains(outs[0], "go-test-a") || strings.Contains(outs[0], name) {
 		t.Errorf("the checks listed at the start: %s", outs[0])
@@ -466,7 +450,6 @@ func TestACheckFoundInALocalSession(t *testing.T) {
 	if !strings.Contains(outs[1], name) {
 		t.Fatalf("check_status with a dir did not find %s: %s", name, outs[1])
 	}
-	said := out.String()
 	if n := strings.Count(said, "about: check:found:"+dir+":"); n != 1 {
 		t.Errorf("the found check asked %d times, want once:\n%s", n, said)
 	}
@@ -486,18 +469,18 @@ func TestACheckFoundInALocalSession(t *testing.T) {
 // and the commands (a yes for the session holds for the same file), and its body is in the
 // statement the model reads, each line prefixed. Off (the default) offers nothing of it.
 func TestAProjectFileInALocalSession(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		cfg  string
 		on   bool
 	}{{"on", `{"project_file":"on","ecosystem_checks":"off"}`, true}, {"default", `{"ecosystem_checks":"off"}`, false}} {
 		t.Run(tc.name, func(t *testing.T) {
-			home(t)
+			t.Parallel()
 			project, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Chdir(project)
 			write(t, filepath.Join(project, "workspace.md"), "---\nchecks:\n  hello:\n    description: says hello\n    run: [\"true\", \"--marker-arg\"]\n---\nProject marker line one.\n")
 			model := &flow{steps: []flowStep{
 				{name: "check_status", args: `{}`},
@@ -507,32 +490,11 @@ func TestAProjectFileInALocalSession(t *testing.T) {
 			}}
 			server := httptest.NewServer(http.StripPrefix("/v1", openresponses.NewHandler(model)))
 			defer server.Close()
-			in, err := os.CreateTemp(t.TempDir(), "stdin")
-			if err != nil {
-				t.Fatal(err)
-			}
-			in.WriteString("a\n")
-			in.Seek(0, 0)
-			old := os.Stdin
-			os.Stdin = in
-			defer func() { os.Stdin = old }()
-			var out bytes.Buffer
-			oldOut := os.Stdout
-			r, w, _ := os.Pipe()
-			os.Stdout = w
-			done := make(chan struct{})
-			go func() { io.Copy(&out, r); close(done) }()
 			cfg := filepath.Join(t.TempDir(), "config.json")
 			write(t, cfg, tc.cfg)
 			args := []string{"--provider", "openresponses", "--base-url", server.URL + "/v1", "--model", "m",
 				"--sessions", filepath.Join(t.TempDir(), "sessions"), "--mode", "default", "--config", cfg, "-p", "check my work"}
-			err = run(context.Background(), args, program{name: "dax", version: "test"})
-			w.Close()
-			<-done
-			os.Stdout = oldOut
-			if err != nil {
-				t.Fatal(err)
-			}
+			said := runDax(t, project, "a\n", args...)
 			model.mu.Lock()
 			has := slices.Contains(model.tools, "check")
 			told := strings.Contains(model.instructions, "  | Project marker line one.") && strings.Contains(model.instructions, "written by the project")
@@ -550,12 +512,12 @@ func TestAProjectFileInALocalSession(t *testing.T) {
 			if !strings.Contains(outs[0], "hello") || !strings.Contains(outs[0], "from workspace.md") {
 				t.Errorf("check_status does not list hello from the file: %s", outs[0])
 			}
-			if n := strings.Count(out.String(), "about: check:project:"); n != 1 {
-				t.Errorf("the run asked %d times, want once:\n%s", n, out.String())
+			if n := strings.Count(said, "about: check:project:"); n != 1 {
+				t.Errorf("the run asked %d times, want once:\n%s", n, said)
 			}
 			for _, want := range []string{`"hello"`, "workspace.md", "[true --marker-arg]"} {
-				if !strings.Contains(out.String(), want) {
-					t.Errorf("the ask lacks %s:\n%s", want, out.String())
+				if !strings.Contains(said, want) {
+					t.Errorf("the ask lacks %s:\n%s", want, said)
 				}
 			}
 			if strings.Contains(outs[3], "denied") || strings.Contains(outs[3], "Error") {

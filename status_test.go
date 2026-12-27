@@ -54,6 +54,7 @@ func (f *fakeStatusSession) Subscribe(func(context.Context, agentturn.Event) err
 // session resolved for the model it now runs, which the start's map
 // may not hold; another model's is still the map's (#207 review L3).
 func TestTheStatusLineTakesTheSwitchedModelsWindow(t *testing.T) {
+	t.Parallel()
 	info := frontInfo{Model: "big", Status: &config.Status{Segments: []string{"model", "context"}}, Windows: map[string]int64{"big": 200000, "mine": 64000}}
 	l := newStatus(info, &fakeStatusSession{model: "small", window: 32000}).line()
 	if l.Window("small") != 32000 || l.Window("big") != 200000 || l.Window("mine") != 64000 {
@@ -65,6 +66,7 @@ func TestTheStatusLineTakesTheSwitchedModelsWindow(t *testing.T) {
 // segments and colors, dax's host segments, the model dax runs next
 // and the window it believes that model has.
 func TestTheStatusBlockMakesUpTheLine(t *testing.T) {
+	t.Parallel()
 	home, _ := os.UserHomeDir()
 	st := &config.Status{Position: "bottom", Style: "powerline", Segments: []string{"user", "dir", "git", "executor", "model", "context"},
 		Colors: map[string]config.StatusColor{"context": {Thresholds: []config.StatusThreshold{{At: 50, Color: "3"}}}}}
@@ -130,6 +132,7 @@ func TestTheStatusBlockMakesUpTheLine(t *testing.T) {
 // tool run leaves the tree dirty; the executor's line is in the bar, not
 // before the screen.
 func TestTheTUIStatusLineShowsGitAndTheExecutor(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -162,6 +165,7 @@ func TestTheTUIStatusLineShowsGitAndTheExecutor(t *testing.T) {
 // The background segment counts what may start a run (tasks
 // run as no task, watched sources with consent), is hidden at zero, takes the config's color over its own,
 // and the line is redrawn when the count changes between events.
+// Serial: it sets backgroundEvery.
 func TestTheBackgroundSegmentCountsWhatMayStartARun(t *testing.T) {
 	old := backgroundEvery
 	t.Cleanup(func() { backgroundEvery = old })
@@ -187,7 +191,7 @@ func TestTheBackgroundSegmentCountsWhatMayStartARun(t *testing.T) {
 	sess.setListening(agent.Listening{Tasks: 2, Sources: 1})
 	select {
 	case <-l.Updates:
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("no redraw after work started")
 	}
 	if got := seg(); got.Text != "bg 3" || got.Color != "6" {
@@ -196,7 +200,7 @@ func TestTheBackgroundSegmentCountsWhatMayStartARun(t *testing.T) {
 	sess.setListening(agent.Listening{})
 	select {
 	case <-l.Updates:
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("no redraw after work ended")
 	}
 	if got := seg(); got.Text != "" {

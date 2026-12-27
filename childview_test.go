@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentsession"
@@ -18,6 +17,7 @@ import (
 )
 
 func TestChildLabel(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		link view.Link
@@ -43,6 +43,7 @@ func TestChildLabel(t *testing.T) {
 // The attached view's record follows a child's session over the wire,
 // and the served session's under the empty ID.
 func TestAnAttachedViewFollowsAChildsSession(t *testing.T) {
+	t.Parallel()
 	s := startServe(t, &steps{parent: askPeer("look")}, policy.Rules{})
 	r := s.attach()
 	r.type_("go\r")
@@ -69,7 +70,7 @@ func TestAnAttachedViewFollowsAChildsSession(t *testing.T) {
 		{"a child", child, child},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), patience)
 			defer cancel()
 			for ch, err := range rec.FollowSession(ctx, c.id, "") {
 				if err != nil {

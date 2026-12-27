@@ -87,12 +87,13 @@ func wantHeard(t *testing.T, heard chan agenttool.Action, want agenttool.Action)
 		if got != want {
 			t.Errorf("the server heard %s, want %s", got, want)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(patience):
 		t.Fatalf("the server heard nothing, want %s", want)
 	}
 }
 
 func TestTheTerminalClientShowsAPageToOpen(t *testing.T) {
+	t.Parallel()
 	for _, attached := range []bool{false, true} {
 		t.Run(fmt.Sprintf("attached %v", attached), func(t *testing.T) {
 			edit, heard := pages(t, pageURL)
@@ -116,6 +117,7 @@ func TestTheTerminalClientShowsAPageToOpen(t *testing.T) {
 }
 
 func TestTheREPLAsksForAPageToBeOpened(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		line string
 		want agenttool.Action
@@ -145,6 +147,7 @@ func allowPage(o *agent.Options) { o.Policy.User.Allow = []string{pageTool} }
 
 // -p asks nobody, whatever its standard input says.
 func TestPrintCancelsAPageToOpen(t *testing.T) {
+	t.Parallel()
 	edit, heard := pages(t, pageURL)
 	logged := &syncBuf{}
 	sess, _ := printSession(t, context.Background(), pageModel(), edit, allowPage, asPrint, func(o *agent.Options) {
@@ -162,6 +165,7 @@ func TestPrintCancelsAPageToOpen(t *testing.T) {
 
 // An editor cannot be shown a page: cancelled, with a line.
 func TestACPCancelsAPageToOpen(t *testing.T) {
+	t.Parallel()
 	edit, heard := pages(t, pageURL)
 	base := t.TempDir()
 	o := agent.Options{
@@ -190,6 +194,8 @@ func TestACPCancelsAPageToOpen(t *testing.T) {
 
 // Under dax serve with no view attached, a page waits for one, as a
 // permission does there.
+// Serial: an answer with no view attached has a second to come wrongly, which
+// under load it might not reach.
 func TestAServedSessionsPageWaitsForAView(t *testing.T) {
 	edit, heard := pages(t, pageURL)
 	s := startServeWith(t, pageModel(), pageRules, edit)
@@ -219,6 +225,7 @@ func TestAServedSessionsPageWaitsForAView(t *testing.T) {
 // An A2A caller's conversation sends nobody to a page, mid-call or from a
 // task: the views are not asked, and the server hears cancel.
 func TestAnA2ACallersPageQuestionIsCancelled(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		tool     string
 		escalate bool
@@ -249,6 +256,7 @@ func TestAnA2ACallersPageQuestionIsCancelled(t *testing.T) {
 // A long address is cut in the terminal client's panel, which says so, and is
 // whole under ctrl+o while the question waits.
 func TestTheTerminalClientHasALongAddressWhole(t *testing.T) {
+	t.Parallel()
 	long := pageURL + "&more=" + strings.Repeat("abcdefghij", 90) + "END-OF-ADDRESS"
 	edit, heard := pages(t, long)
 	r := startTUI(t, pageModel(), pageRules, edit)

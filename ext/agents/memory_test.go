@@ -24,6 +24,7 @@ import (
 // default and when a peer is given it beside the tools that look;
 // neither peer is offered a memory writer (#158).
 func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	calls := peerCalls("looker", "look up how we wrap errors", map[string]any{"tools": []string{"read", "glob", "grep", "ls", "bash", "memory_search"}})
 	model := &childModels{parent: scripted{calls: append(calls, peerCalls("worker", "wrap the errors", nil)...)}}

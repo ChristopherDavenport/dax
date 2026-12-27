@@ -13,6 +13,7 @@ import (
 // The cache segment counts down Claude's cache_ttl, on anthropic and on
 // vertex's Claude models; every other provider and model has none.
 func TestCacheTTLIsClaudesAlone(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		provider, ttl, model string
 		want                 time.Duration
@@ -43,6 +44,8 @@ func TestCacheTTLIsClaudesAlone(t *testing.T) {
 
 // When the cache expires, a herdr pane gets one notice a call; outside
 // one there is no hook.
+// Serial: a second notice has 50 ms to come, which under load it might not
+// reach.
 func TestCacheExpiredNotifiesHerdr(t *testing.T) {
 	if cacheExpired(nil) != nil {
 		t.Fatal("outside a herdr pane the hook is set")
@@ -71,6 +74,7 @@ func TestCacheExpiredNotifiesHerdr(t *testing.T) {
 // A running bash call shows its own timeout, else bash's default; no
 // other call shows one.
 func TestCallTimeout(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, args string
 		want       time.Duration
@@ -90,6 +94,7 @@ func TestCallTimeout(t *testing.T) {
 // The terminal's title names the program, the session (its name, else
 // the start of its ID) and the agent's state.
 func TestTerminalTitle(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		t    console.Title

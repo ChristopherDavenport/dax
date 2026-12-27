@@ -174,6 +174,10 @@ func startFront(t *testing.T, m *steps, tweak func(*tuiFront)) *tuiRig {
 	return startRig(t, m, policy.Rules{}, nil, tweak, false)
 }
 
+// holdWarnings has the front hold the process's warnings, as Prepare does. A
+// test that asks for it is not parallel.
+func holdWarnings(f *tuiFront) { f.restore = agent.CaptureWarnings(&f.warnings) }
+
 func startRig(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.Options), tweakFront func(*tuiFront), run bool) *tuiRig {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -210,10 +214,14 @@ func startRig(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.Opti
 	if tweakFront != nil {
 		tweakFront(f)
 	}
-	// Nothing reads standard input once the client has the terminal:
-	// every question reaches the client's screen as one of the session's
-	// events.
-	f.Prepare(&o)
+	// What Prepare does for the front alone. It also takes the warnings of
+	// the whole process, which the tests of what is printed ask for with
+	// holdWarnings; the others share the process, and may run in parallel.
+	o.Log = func(format string, args ...any) {
+		f.mu.Lock()
+		f.log = append(f.log, fmt.Sprintf(format, args...))
+		f.mu.Unlock()
+	}
 	sess, err := agent.New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +236,7 @@ func startRig(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.Opti
 
 // typeWait is how long type_ waits, by default, for the client to take
 // its keys.
-const typeWait = 20 * time.Second
+const typeWait = patience
 
 // type_ writes s to the client's input. The pipe blocks until the client
 // reads, so the write races a deadline: a client that stopped reading
@@ -279,6 +287,7 @@ func (f *stuckTB) Fatal(a ...any) { f.Fatalf("%s", fmt.Sprint(a...)) }
 // screen, rather than blocking the rig until the package's timeout
 // (#88): quit's own deadline is never reached while a key waits.
 func TestTypeFailsWhenTheClientStopsReading(t *testing.T) {
+	t.Parallel()
 	pr, pw := io.Pipe()
 	t.Cleanup(func() { pr.Close() })
 	tb := &stuckTB{}
@@ -291,7 +300,7 @@ func TestTypeFailsWhenTheClientStopsReading(t *testing.T) {
 	}()
 	select {
 	case <-returned:
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("type_ blocked on a client that does not read")
 	}
 	tb.mu.Lock()
@@ -306,7 +315,7 @@ func TestTypeFailsWhenTheClientStopsReading(t *testing.T) {
 // line in pieces, as "a" then insert mode then "ll done".
 func (r *tuiRig) waitOutput(sub string) {
 	r.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(patience)
 	for !strings.Contains(ansi.Strip(r.out.String()), sub) {
 		if time.Now().After(deadline) {
 			r.t.Fatalf("%q never shown; output:\n%q", sub, r.out.String())
@@ -325,7 +334,7 @@ func (r *tuiRig) mark() int { return len(r.out.String()) }
 // count.
 func (r *tuiRig) waitOutputSince(mark int, sub string) {
 	r.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(patience)
 	for !strings.Contains(ansi.Strip(r.out.String()[mark:]), sub) {
 		if time.Now().After(deadline) {
 			r.t.Fatalf("%q never shown after the mark; output since:\n%q", sub, r.out.String()[mark:])
@@ -336,7 +345,7 @@ func (r *tuiRig) waitOutputSince(mark int, sub string) {
 
 func (r *tuiRig) waitFile(name string, want bool) {
 	r.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		_, err := os.Stat(filepath.Join(r.dir, name))
 		if (err == nil) == want {
@@ -352,21 +361,32 @@ func (r *tuiRig) waitFile(name string, want bool) {
 // quit presses ctrl+c until the client returns. A run can still be
 // ending after the output a test waited for is on the screen, and ctrl+c
 // during a run aborts it rather than quitting, so one press is not
-// always enough; the next press, after the abort, quits.
+// always enough; the next press, after the abort, quits. A client can also
+// be on its way out for longer than that, and then takes no more keys, so a
+// press waits for its return too.
 func (r *tuiRig) quit() {
 	r.t.Helper()
-	deadline := time.After(20 * time.Second)
+	deadline := time.After(typeWait)
+	press, wrote := time.After(0), make(chan error, 1)
 	for {
-		r.type_("\x03")
 		select {
+		case <-press:
+			go func() {
+				_, err := r.in.Write([]byte("\x03"))
+				wrote <- err
+			}()
+		case err := <-wrote:
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			press = time.After(500 * time.Millisecond)
 		case err := <-r.done:
 			if err != nil {
 				r.t.Errorf("Run: %v", err)
 			}
 			return
-		case <-time.After(500 * time.Millisecond):
 		case <-deadline:
-			r.t.Fatal("the client did not return")
+			r.t.Fatalf("the client did not return; output:\n%q", r.out.String())
 		}
 	}
 }
@@ -397,9 +417,10 @@ func settle() { time.Sleep(700 * time.Millisecond) }
 // With -v the start lines are printed before the client takes the
 // screen; without it, the client leaves only the command that resumes
 // the session.
+// Serial: it takes the process's warnings.
 func TestTheTUIShowsTheStartLinesOnlyWhenVerbose(t *testing.T) {
 	for _, verbose := range []bool{true, false} {
-		r := startRig(t, &steps{}, policy.Rules{}, nil, func(f *tuiFront) { f.info.Verbose = verbose }, true)
+		r := startRig(t, &steps{}, policy.Rules{}, nil, func(f *tuiFront) { f.info.Verbose = verbose; holdWarnings(f) }, true)
 		r.quit()
 		pre := r.pre.String()
 		for _, want := range []string{"dax · test scripted · ", "session ", "policy: ", "rule(s) from extension:dax-coding", "tools: read, write, edit, glob, grep, ls, bash", "memory_save [WithMemory]"} {
@@ -418,6 +439,7 @@ func TestTheTUIShowsTheStartLinesOnlyWhenVerbose(t *testing.T) {
 }
 
 func TestAPolicyAskIsAnsweredOnTheScreen(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"read", `{"path":"main.go"}`}, {"bash", `{"command":"touch APPROVED"}`}}}
 	r := startTUI(t, m, policy.Rules{}, nil)
 	r.type_("go\r")
@@ -447,7 +469,7 @@ func TestAPolicyAskIsAnsweredOnTheScreen(t *testing.T) {
 	// "reject" written over "hold"; nothing else on the screen says reject.
 	r2.waitOutput("policy: hold")
 	r2.waitOutput("reject")
-	time.Sleep(200 * time.Millisecond)
+	r2.waitOutput("all done") // the model has read how the call ended
 	if _, err := os.Stat(filepath.Join(r2.dir, "REFUSED")); err == nil {
 		t.Error("a refused call ran")
 	}
@@ -458,6 +480,7 @@ func TestAPolicyAskIsAnsweredOnTheScreen(t *testing.T) {
 // counts the lines it adds and removes, "−" being a minus sign that
 // neither the arguments nor the permission panel holds.
 func TestTheTUIDrawsDaxsToolsWithItsRenderers(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"edit", `{"path":"main.go","old_string":"package main","new_string":"package main\n\nfunc helper() {}"}`}}}
 	r := startTUI(t, m, policy.Rules{}, nil)
 	r.type_("go\r")
@@ -468,6 +491,7 @@ func TestTheTUIDrawsDaxsToolsWithItsRenderers(t *testing.T) {
 // An extension's summarizer reaches the client: a run of quiet bash
 // calls is drawn with the summarizer's line, not the client's counts.
 func TestTheTUISumsUpAQuietRunWithAnExtensionsSummarizer(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"bash", `{"command":"echo one"}`}, {"bash", `{"command":"echo two"}`}}}
 	ext := extension.Extension{Name: "acme-sum", Summarizers: func(string) toolview.Summarizers {
 		return toolview.Summarizers{"bash": acmeSummarizer{}}
@@ -497,8 +521,8 @@ func (acmeSummarizer) Summarize(cs []view.Call) (toolview.Line, bool) {
 }
 
 func TestASecretPathAskNamesTheRuleAndTheFile(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"bash", `{"command":"cat .ENV"}`}}}
-	os.Setenv("DAX_TEST", "1")
 	r := startTUI(t, m, policy.Rules{}, func(o *agent.Options) {
 		os.WriteFile(filepath.Join(o.Dir, ".ENV"), []byte("SECRET_TOKEN=upper\n"), 0o644)
 	})
@@ -510,7 +534,7 @@ func TestASecretPathAskNamesTheRuleAndTheFile(t *testing.T) {
 	r.type_("n")
 	r.waitOutput("Reason for refusing")
 	r.type_("\r")
-	time.Sleep(300 * time.Millisecond)
+	r.waitOutput("all done") // the model has read how the call ended
 	if strings.Contains(r.out.String(), "SECRET_TOKEN=upper") {
 		t.Error("the secret was shown after the user refused")
 	}
@@ -518,6 +542,7 @@ func TestASecretPathAskNamesTheRuleAndTheFile(t *testing.T) {
 }
 
 func TestATUISessionShowsTheGitConfigKeyInTheQuestion(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"bash", `{"command":"git status && echo hi"}`}}}
 	r := startTUI(t, m, policy.Rules{Allow: []string{"bash(echo:*)"}}, func(o *agent.Options) {
 		for _, args := range [][]string{{"init", "-q"}, {"config", "core.fsmonitor", "/bin/true-not-bool"}} {
@@ -585,6 +610,7 @@ func recordedDecisions(t *testing.T, sess *agent.Session) (reasons, subjects []s
 // so. They were refused unasked before the client could ask a running
 // call's question.
 func TestAPeersHeldCallsAreAskedOnTheScreen(t *testing.T) {
+	t.Parallel()
 	m := &steps{
 		parent: askPeer("look"),
 		child:  [][2]string{{"bash", `{"command":"touch CHILD"}`}, {"read", `{"path":".env"}`}},
@@ -721,6 +747,7 @@ func recordedSubjects(t *testing.T, sess *agent.Session) (subjects []string) {
 }
 
 func TestANoteDaxMakesWhileTheClientHasTheScreenIsShownAfter(t *testing.T) {
+	t.Parallel()
 	r := startTUI(t, &steps{}, policy.Rules{}, func(o *agent.Options) {
 		o.Compact = 1
 	})
@@ -743,6 +770,7 @@ func gitIn(dir string, args ...string) error {
 // what dax noted, and the panic goes on. Without -v the notes (a skill's
 // grants, say) are not printed.
 func TestTheBufferedNotesAreFlushedEvenOnAPanic(t *testing.T) {
+	t.Parallel()
 	for _, verbose := range []bool{true, false} {
 		for _, panics := range []bool{false, true} {
 			out := &syncBuf{}
@@ -779,8 +807,9 @@ func TestTheBufferedNotesAreFlushedEvenOnAPanic(t *testing.T) {
 
 // Where the tools act is on the terminal without -v: the executor's line
 // is printed before the client takes the screen, and only it.
+// Serial: it takes the process's warnings.
 func TestTheTUIShowsTheExecutorWithoutVerbose(t *testing.T) {
-	r := startRig(t, &steps{}, policy.Rules{}, nil, func(f *tuiFront) { f.info.Executor = "dax v1 · container box · /work" }, true)
+	r := startRig(t, &steps{}, policy.Rules{}, nil, func(f *tuiFront) { f.info.Executor = "dax v1 · container box · /work"; holdWarnings(f) }, true)
 	r.quit()
 	want := "executor: dax v1 · container box · /work\nTo resume this session: dax --resume " + r.sess.ID() + "\n"
 	if pre := r.pre.String(); pre != want {
@@ -794,6 +823,7 @@ func TestTheTUIShowsTheExecutorWithoutVerbose(t *testing.T) {
 // screen that is held, cleaned, with dax's other warnings, and printed
 // when it exits, above the resume command; it never draws over the
 // client.
+// Serial: it takes the process's warnings.
 func TestTheTUIHoldsTheLaunchersStderrWhileItHasTheScreen(t *testing.T) {
 	home(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -803,11 +833,9 @@ func TestTheTUIHoldsTheLaunchersStderrWhileItHasTheScreen(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(executeRoot, t.TempDir())
-	t.Setenv("DAX_TEST_LAUNCHER_FIFO", fifo)
-	script := `(read line < "$DAX_TEST_LAUNCHER_FIFO"; printf 'launcher: \033[31m%s\n' "$line" >&2) &
-exec "$0"`
-	ex, err := openCommand(ctx, []string{"sh", "-c", script, os.Args[0]})
+	script := `(read line < "$1"; printf 'launcher: \033[31m%s\n' "$line" >&2) &
+exec "$0" '` + testExecutorArg + `' "$2"`
+	ex, err := openCommand(ctx, []string{"sh", "-c", script, os.Args[0], fifo, t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -823,12 +851,13 @@ exec "$0"`
 	out := &syncBuf{}
 	var shown string
 	r := startFront(t, &steps{}, func(f *tuiFront) {
+		holdWarnings(f)
 		f.out = out
 		f.run = func(context.Context, client.Record, client.Source, client.Controller, ...console.Option) error {
 			if err := os.WriteFile(fifo, []byte("connection lost\n"), 0o600); err != nil {
 				return err
 			}
-			deadline := time.Now().Add(10 * time.Second)
+			deadline := time.Now().Add(patience)
 			for !strings.Contains(f.warnings.peek(), "connection lost") && time.Now().Before(deadline) {
 				time.Sleep(10 * time.Millisecond)
 			}
@@ -862,6 +891,7 @@ func (h *heldOutput) peek() string {
 // A launcher that writes without end keeps the last of it, from the
 // start of a line, and says the rest was dropped.
 func TestHeldOutputIsBounded(t *testing.T) {
+	t.Parallel()
 	var h heldOutput
 	line := strings.Repeat("x", 99) + "\n"
 	for range 2 * maxHeld / len(line) {
@@ -879,6 +909,7 @@ func TestHeldOutputIsBounded(t *testing.T) {
 
 // If the session cannot be opened after the front held warnings back, they
 // are shown before the error.
+// Serial: it takes the process's warnings.
 func TestWarningsHeldBackAreShownWhenTheSessionCannotOpen(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "sessions")
@@ -909,6 +940,7 @@ func TestWarningsHeldBackAreShownWhenTheSessionCannotOpen(t *testing.T) {
 // reason telling the model to make the call itself, before the client
 // could ask a running call's question.
 func TestASubagentsAskIsAnsweredOnTheScreen(t *testing.T) {
+	t.Parallel()
 	m := &steps{
 		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"FROM_TASK","content":"x"}`}},
@@ -926,6 +958,7 @@ func TestASubagentsAskIsAnsweredOnTheScreen(t *testing.T) {
 }
 
 func TestRefusingASubagentsAskOnTheScreenTellsItWhy(t *testing.T) {
+	t.Parallel()
 	m := &steps{
 		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"REFUSED","content":"x"}`}},
@@ -963,6 +996,7 @@ func TestRefusingASubagentsAskOnTheScreenTellsItWhy(t *testing.T) {
 // Allowing a sub-agent's ask with a note (a) runs the call, and the note
 // reaches the sub-agent beside the result.
 func TestAllowingASubagentsAskWithANoteTellsIt(t *testing.T) {
+	t.Parallel()
 	m := &steps{
 		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
@@ -990,6 +1024,7 @@ func TestAllowingASubagentsAskWithANoteTellsIt(t *testing.T) {
 // record: the session refuses a prompt until it is answered (ErrHeld,
 // the controller's refusal), and approving it runs it.
 func TestAResumedHeldCallIsAskedOnTheScreen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &steps{parent: [][2]string{{"bash", `{"command":"touch HELD"}`}}}
 	r := startFront(t, m, nil)
@@ -1023,6 +1058,7 @@ func TestAResumedHeldCallIsAskedOnTheScreen(t *testing.T) {
 // says over the input (/tools, /mcp's listing); the model never sees it.
 // /quit leaves without an error.
 func TestASlashLineInTheTUIIsDaxsCommand(t *testing.T) {
+	t.Parallel()
 	m := &steps{}
 	r := startTUI(t, m, policy.Rules{}, nil)
 	r.type_("/tools\r")
@@ -1046,7 +1082,7 @@ func TestASlashLineInTheTUIIsDaxsCommand(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run after /quit: %v", err)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("/quit did not end the client")
 	}
 }
@@ -1057,6 +1093,7 @@ func TestASlashLineInTheTUIIsDaxsCommand(t *testing.T) {
 // once the list is drawn and none of them changes the word, so the
 // list they act on is the one waited for: /help, /model, then /think.
 func TestASlashInTheTUIListsTheCommands(t *testing.T) {
+	t.Parallel()
 	r := startTUI(t, &steps{}, policy.Rules{}, nil)
 	r.type_("/")
 	r.waitOutput("on|off  reasoning from the next request")
@@ -1072,7 +1109,7 @@ func TestASlashInTheTUIListsTheCommands(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run after /quit: %v", err)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("/quit did not end the client")
 	}
 }
@@ -1104,6 +1141,7 @@ func wordsOf(t *testing.T, sess *agent.Session) map[string]agentsession.Words {
 // words (format 0.21's trigger kind human), a prompt and a steer alike;
 // the output of a command they ran with ! is not (#183).
 func TestTheTUIRecordsTypedInputAsThePersons(t *testing.T) {
+	t.Parallel()
 	m := &steps{}
 	r := startTUI(t, m, policy.Rules{}, nil)
 	r.type_("!echo from-a-command\r")
@@ -1137,6 +1175,7 @@ func (fixedSource) State() agentturn.State { return agentturn.State{} }
 // the key's credit cannot cover in words, not the provider's raw JSON,
 // still the same error underneath (dax#15).
 func TestTheTUIShowsAQuotaRefusalInWords(t *testing.T) {
+	t.Parallel()
 	quota := &openresponses.Error{StatusCode: 402, Type: openresponses.ErrorTypeInvalidRequest, Code: openresponses.CodeInsufficientQuota,
 		Message: `{"error":{"message":"Prompt tokens limit exceeded: 162733 > 121537","code":402,"metadata":{"limit_source":"openrouter_key_limit"}}}`}
 	var got *agentturn.RunEnd
@@ -1157,6 +1196,7 @@ func TestTheTUIShowsAQuotaRefusalInWords(t *testing.T) {
 // run goes on, and the model is told not to work around it, with the
 // reason typed (#150).
 func TestTheTUIRefusesInDaxsWords(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"bash", `{"command":"touch REFUSED"}`}}}
 	r := startTUI(t, m, policy.Rules{}, nil)
 	r.type_("go\r")

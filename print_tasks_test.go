@@ -98,6 +98,7 @@ func (m *backgroundThenEnd) sawLate() bool {
 // command's end, in a run of its own, before -p exits (agenttool RFC
 // 0002, The harness's part, step 7).
 func TestPrintWaitsForTheTasksItsRunStarted(t *testing.T) {
+	t.Parallel()
 	m := &backgroundThenEnd{command: "sleep 1.5; echo DONE-P"}
 	sess, _ := sessionOver(t, m)
 	// The background tool asks under the test's policy; the person at
@@ -111,7 +112,7 @@ func TestPrintWaitsForTheTasksItsRunStarted(t *testing.T) {
 		if err != nil {
 			t.Fatalf("run: %v", err)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("-p did not return")
 	}
 	if !m.sawLate() {
@@ -127,6 +128,7 @@ func TestPrintWaitsForTheTasksItsRunStarted(t *testing.T) {
 // started is over, so that run's message reaches the editor inside the
 // turn and not after the prompt was answered.
 func TestAnACPPromptWaitsForTheTasksItsRunStarted(t *testing.T) {
+	t.Parallel()
 	m := &backgroundThenEnd{command: "sleep 1.5; echo DONE-P"}
 	sess, _ := sessionOver(t, m)
 	e := startACP(t, sess, sess.Dir())
@@ -155,6 +157,7 @@ func TestAnACPPromptWaitsForTheTasksItsRunStarted(t *testing.T) {
 // tool_call_update on the same id that ends it, and neither the frame the
 // model read nor an event item is replayed as a user message.
 func TestAnACPReplayUpdatesTheCallWithItsLateResult(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	o := agent.Options{
 		Model: "scripted", Streamer: &backgroundThenEnd{command: "sleep 1; echo DONE-P"},

@@ -43,6 +43,7 @@ func (m *briefed) CreateStream(ctx context.Context, req openresponses.Request, s
 // of the sub-agent preamble and dax's prompt, still followed by the line
 // that holds it to its tools and by the project's AGENTS.md.
 func TestAPeersGivenInstructionsAreItsOwnPrompt(t *testing.T) {
+	t.Parallel()
 	const given = "You are a strict reviewer of Go code. Report each defect with its file and line."
 	model := &briefed{parent: scripted{calls: peerCalls("reviewer", "review main.go", map[string]any{"instructions": given})}}
 	s, err := agent.New(context.Background(), withPeers(t, model, &agents.Options{}))
@@ -83,6 +84,7 @@ func TestAPeersGivenInstructionsAreItsOwnPrompt(t *testing.T) {
 // dax's prompt under the sub-agent preamble, has it not. Nothing the main
 // agent is told, its prompt or a tool of its, speaks of the removed fork.
 func TestTheMainAgentsGuidesStayOutOfAPeersPrompt(t *testing.T) {
+	t.Parallel()
 	const guide = "let peers do"
 	model := &briefed{parent: scripted{calls: peerCalls("worker", "look around", nil)}}
 	s, err := agent.New(context.Background(), withPeers(t, model, &agents.Options{}))
@@ -126,6 +128,7 @@ func TestTheMainAgentsGuidesStayOutOfAPeersPrompt(t *testing.T) {
 // check paragraph exactly when the main session bound the check set (here, built in
 // process); with no check extension it holds none.
 func TestAPeersPromptFollowsTheMainSessionsBoundChecks(t *testing.T) {
+	t.Parallel()
 	var checks map[string]check.Check
 	if err := json.Unmarshal([]byte(`{"t":{"plan":{"run":[{"argv":["true"]}]}}}`), &checks); err != nil {
 		t.Fatal(err)

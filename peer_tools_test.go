@@ -23,6 +23,7 @@ import (
 // (task_model is no tool: it is listed so that naming it reads as naming
 // any other name that is not one.)
 func TestWhatACreatedPeerMayBeGiven(t *testing.T) {
+	t.Parallel()
 	var p program
 	exts, err := p.selected(choice{
 		Agents: true, SubagentModel: "m", Skills: true, MemoryDir: t.TempDir(),

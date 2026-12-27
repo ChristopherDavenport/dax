@@ -12,6 +12,7 @@ import (
 // none changes the word, so they act on the list waited for: add, then
 // remove. Its help is on no list of the first word.
 func TestASpaceAfterACommandListsItsSubcommands(t *testing.T) {
+	t.Parallel()
 	r := startTUI(t, &steps{}, policy.Rules{}, nil)
 	r.type_("/mcp ")
 	r.waitOutput("stop an MCP server")

@@ -41,6 +41,7 @@ func answerJSON(t *testing.T, v any) agenttool.Result {
 }
 
 func TestEndPlace(t *testing.T) {
+	t.Parallel()
 	returned := answerJSON(t, agentworkspace.Returned{Notes: []string{"the work landed"}})
 	for _, c := range []struct {
 		name       string
@@ -104,6 +105,7 @@ func placeP2(persistent bool) agentworkspace.Made {
 // it outlives the session), or a found running persistent place. A box that
 // sends no found reads as made.
 func TestStartPlace(t *testing.T) {
+	t.Parallel()
 	const foundLine = "place p2 found running (persistent); it keeps the image, mode, network and ecosystems it was made with; /return or /abandon it to take a changed config"
 	const madeLine = "place p2 made (clone, network none)"
 	const persistentLine = "persistent: the place outlives this session; /return or /abandon ends it"
@@ -175,6 +177,7 @@ func TestStartPlace(t *testing.T) {
 }
 
 func TestPlaceEndRoundTrip(t *testing.T) {
+	t.Parallel()
 	e := &placeEnd{}
 	if got := e.get(); got != "" {
 		t.Fatalf("a new place end is %q, want none", got)
@@ -195,6 +198,7 @@ func TestPlaceEndRoundTrip(t *testing.T) {
 }
 
 func TestReturnAndAbandon(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		line    string
 		place   bool   // the session has a place
@@ -246,6 +250,7 @@ func TestReturnAndAbandon(t *testing.T) {
 }
 
 func TestNetworkWord(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[agentworkspace.NetworkMode]string{
 		agentworkspace.NetworkNone:     "none",
 		agentworkspace.NetworkAllow:    "allow",

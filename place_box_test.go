@@ -77,6 +77,7 @@ func (f *fakePlaces) Abandon(context.Context, string) (workspace.Returned, error
 // tool's definition, the read tool's limit among them, so a session's
 // max_read_bytes over the default makes a place too.
 func TestThePlacesOfferingIsDaxWorkspaceMCPServe(t *testing.T) {
+	t.Parallel()
 	for _, maxRead := range []int64{0, 1 << 20, 4 << 20} {
 		t.Run(fmt.Sprint(maxRead), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -148,6 +149,7 @@ func TestThePlacesOfferingIsDaxWorkspaceMCPServe(t *testing.T) {
 // its ref, and its tools read the place's files. The session's tools hide the
 // lifecycle tools, and the place is returned at the end.
 func TestTheSessionGoesByThePlacesIdentity(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	const project = "app"

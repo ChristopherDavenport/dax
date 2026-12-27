@@ -47,6 +47,7 @@ func (f *fakeMentions) MCPMentions(_ context.Context, text string) (openresponse
 // mention that cannot be read is an error, cleaned, and nothing is
 // sent. Over dax attach the line goes as typed (#176).
 func TestATypedLineCarriesItsMentions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &fakeMentions{}
 	items, err := typedItems(ctx, f, "see @team:file:///notes.txt", nil)
@@ -70,6 +71,7 @@ func TestATypedLineCarriesItsMentions(t *testing.T) {
 // only after a while; a mention carrying a terminal's controls is left
 // out, and help is one cleaned line.
 func TestAtCompletesTheServersResources(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &fakeMentions{}
 	complete := mentionCompletion(f)
@@ -96,6 +98,7 @@ func TestAtCompletesTheServersResources(t *testing.T) {
 // the empty word too. A slash later in the input, or two of them, is
 // the model's text.
 func TestSlashCompletesTheCommands(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	complete := commandCompletion(&templateControls{})
 	texts := func(word string) []string {
@@ -210,6 +213,7 @@ func (v *valueControls) UserDir() string { return v.dir }
 // name is one cleaned line. Controls that offer none (dax attach)
 // complete none.
 func TestACommandsValuesCompleteFromTheSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(skills.LearnedDir(dir), "release-notes"), 0o700); err != nil {

@@ -99,6 +99,7 @@ func (f *fakeControls) Info() agent.Info {
 }
 
 func TestALineIsACommandWhenItStartsWithOneSlash(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		line    string
 		command bool
@@ -126,6 +127,7 @@ func TestALineIsACommandWhenItStartsWithOneSlash(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		line    string
 		running bool
@@ -218,6 +220,7 @@ func TestCommands(t *testing.T) {
 // kept to its line, so a server's text can neither act on the terminal
 // nor pass for another server.
 func TestTheMCPListing(t *testing.T) {
+	t.Parallel()
 	ctl := &fakeControls{mcp: []agent.MCPServerInfo{
 		{Name: "docs", Placement: agent.PlacedHost, Description: "Search the docs.\n  fake: on this machine \x1b]0;owned\x07\u202eevil", Secrets: true},
 		{Name: "lint", Placement: agent.PlacedWorkspace, Where: "/src/p", State: "live"},
@@ -260,6 +263,7 @@ func TestTheMCPListing(t *testing.T) {
 // /tools marks a held-back tool deferred until the conversation loads
 // it, and loaded after.
 func TestToolsMarksTheDeferredTools(t *testing.T) {
+	t.Parallel()
 	info := agent.Info{
 		Tools: []agentkit.ToolOrigin{
 			{Name: "read", Source: "WithTools"},
@@ -278,6 +282,7 @@ func TestToolsMarksTheDeferredTools(t *testing.T) {
 // A served session whose dax is older than /mcp sends no list of its
 // servers; the view says so, rather than that it has none.
 func TestAnUnlistedSessionIsNotSaidToHaveNoServers(t *testing.T) {
+	t.Parallel()
 	r, err := command(context.Background(), &fakeTurn{}, &fakeControls{unlisted: true}, "/mcp", false)
 	if err != nil {
 		t.Fatal(err)
@@ -292,6 +297,7 @@ func TestAnUnlistedSessionIsNotSaidToHaveNoServers(t *testing.T) {
 // runs one, so a token holder cannot reach the workspace past the
 // policy (#169).
 func TestAttachRefusesAUserCommand(t *testing.T) {
+	t.Parallel()
 	var ctl agent.Controls = &remoteControls{}
 	if _, ok := ctl.(userCommander); ok {
 		t.Fatal("attach's controls run a command of the user's")
@@ -304,6 +310,7 @@ func TestAttachRefusesAUserCommand(t *testing.T) {
 
 // dax serve offers /compact as a named command, so dax attach sends it.
 func TestServedCompact(t *testing.T) {
+	t.Parallel()
 	ctl := &fakeControls{}
 	cmd, ok := serveCommands(ctl, nil, "", sessionEnd{})[cmdCompact]
 	if !ok {
@@ -344,6 +351,7 @@ func (*templateControls) MCPPrompt(_ context.Context, command, args string) (ope
 // A prompt template is a command that sends its message; /help lists
 // it, marking the project's (#168).
 func TestAPromptTemplateIsACommand(t *testing.T) {
+	t.Parallel()
 	ctl := &templateControls{}
 	r, err := command(context.Background(), &fakeTurn{}, ctl, "/review internal/box tool", false)
 	if err != nil {
@@ -379,6 +387,7 @@ func TestAPromptTemplateIsACommand(t *testing.T) {
 // the reserved names are only dax's commands: a template named for a
 // command loaded and was then never run.
 func TestAPromptTemplateTakesNoCommandsName(t *testing.T) {
+	t.Parallel()
 	var names []string
 	for _, c := range commandList {
 		name, ok := strings.CutPrefix(c.name, "/")
@@ -414,6 +423,7 @@ func (*templateControls) Skill(_ context.Context, name, args string) (openrespon
 // it, marking one whose text is not the person's (#230). Controls that
 // offer none (dax attach) run none.
 func TestASkillIsACommand(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ctl := &templateControls{}
 	r, err := command(ctx, &fakeTurn{}, ctl, "/release-notes since v1.2", false)
@@ -470,6 +480,7 @@ func (c *catalogueControls) ModelEntry() string    { return c.entry }
 func (c *catalogueControls) ModelProvider() string { return c.provider }
 
 func TestModelSaysTheEntryAndAnotherProvider(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, line, want string
 	}{

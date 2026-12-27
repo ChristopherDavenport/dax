@@ -19,6 +19,7 @@ import (
 // in another process as the docker tests run it: they take a warning's absence
 // there to mean it was not given.
 func TestAWarningAtTheOpenIsOnStandardErrorUnderP(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	root := t.TempDir()

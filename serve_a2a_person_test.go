@@ -83,6 +83,7 @@ func outputs(t *testing.T, s *a2aServed, id string) string {
 // nothing the caller is told holds the person's memory (#157's review,
 // H1).
 func TestAnA2ACallerCannotUseThePersonsMemoryOrSkills(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		tool, args string
 		child      bool // called by the caller's peer
@@ -150,6 +151,7 @@ func TestAnA2ACallerCannotUseThePersonsMemoryOrSkills(t *testing.T) {
 // model wrote for the person (#159's review, L1): the skill tool serves
 // it the installed skill and refuses the learned one.
 func TestAnA2ACallerReadsNoLearnedSkill(t *testing.T) {
+	t.Parallel()
 	m := &steps{parent: [][2]string{{"skill", `{"name":"house-style"}`}, {"skill", `{"name":"secret-recipe"}`}}}
 	rig := startRig(t, m, policy.Rules{}, withThePersonsOwn(t), nil, false)
 	s := serveA2A(t, rig, false, t.TempDir())
@@ -298,6 +300,7 @@ func (m *bothSides) personAgain(t *testing.T, s *a2aServed) string {
 // included, is shown to the person's own requests alone, and the
 // caller's conversation records none of it (#157's review, H1).
 func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
+	t.Parallel()
 	m, s := runBothSides(t, withThePersonsOwn(t))
 	person, theirs := m.sides(t)
 	if mine := instructed(person); !strings.Contains(mine, "zebra") {
@@ -326,6 +329,7 @@ func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
 // own and its peers', list the installed skill and not the learned
 // one, which the person's own requests still list.
 func TestAnA2ACallersCatalogueLeavesOutLearnedSkills(t *testing.T) {
+	t.Parallel()
 	m, _ := runBothSides(t, withThePersonsOwn(t))
 	person, theirs := m.sides(t)
 	if mine := instructed(person); !strings.Contains(mine, "secret-recipe") || !strings.Contains(mine, "house-style") {
@@ -346,6 +350,7 @@ func TestAnA2ACallersCatalogueLeavesOutLearnedSkills(t *testing.T) {
 // session store, or is inside one of them; a project beside them, or a
 // workspace elsewhere, is served (#157's review, L-a; round 2, R2-2c).
 func TestA2AIsNotServedOverThePersonsOwnFiles(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	user, project := filepath.Join(home, ".dax"), filepath.Join(home, "project")
 	for _, d := range []string{user, project} {
@@ -383,6 +388,7 @@ func TestA2AIsNotServedOverThePersonsOwnFiles(t *testing.T) {
 // project's chain reaches both; the caller's conversation records none
 // of it (#157's review, L-b).
 func TestAnA2ACallersRequestsCarryNotThePersonsAgentsMD(t *testing.T) {
+	t.Parallel()
 	const personal, global, project = "PERSONAL-RULE-ostrich", "GLOBAL-RULE-heron", "PROJECT-RULE-otter"
 	m, s := runBothSides(t, func(o *agent.Options) {
 		o.AgentsMD = true
@@ -457,6 +463,7 @@ func (m *toolsSeen) seen() [][]string {
 // none beyond the default: naming one of the person's, which a person's
 // own call may give, is refused, and there is no peer to send to.
 func TestAnA2ACallersPeerIsGivenNoToolBeyondTheDefault(t *testing.T) {
+	t.Parallel()
 	m := &toolsSeen{steps: &steps{parent: askPeer("look", map[string]any{"tools": []string{"read", "memory_save"}})}}
 	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
@@ -487,6 +494,7 @@ func TestAnA2ACallersPeerIsGivenNoToolBeyondTheDefault(t *testing.T) {
 // their definitions out, and so does the agent card, while the
 // person's own requests still offer them (#157's review, L-c).
 func TestAnA2ACallerIsNotOfferedThePersonsTools(t *testing.T) {
+	t.Parallel()
 	m, s := runBothSides(t, withThePersonsOwn(t))
 	kept := []string{"memory_save", "memory_search", "skill_manage"}
 	mine, theirs := m.sides(t)
