@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -43,8 +42,7 @@ func TestMovedNames(t *testing.T) {
 // A grant of the session comes back on a resume only while its server's name
 // means the server it did, and one held back stays held on the resumes after.
 func TestAGrantDoesNotMoveToAnotherServer(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	mine := []MCPServer{{Name: "p", Command: os.Args[0], Host: true}}
+	mine := []MCPServer{{Name: "p", Command: testServer(), Host: true}}
 	for _, c := range []struct {
 		name string
 		// first and then set where p comes from at the start and on the

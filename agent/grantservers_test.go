@@ -145,7 +145,6 @@ func TestTheGrantsFileKeepsTheServer(t *testing.T) {
 // for the tool of a server dax cannot identify, one a program connects
 // over a transport of its own, which is offered for the session alone.
 func TestAGrantRecordsItsServer(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	ctx := t.Context()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "x", Version: "1"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "ping", Description: "ping"},
@@ -162,7 +161,7 @@ func TestAGrantRecordsItsServer(t *testing.T) {
 	model := &scripted{calls: [][2]string{{"mcp__p__ping", `{}`}, {"mcp__added__ping", `{}`}, {"mcp__ext__ping", `{}`}}}
 	o := options(t, model)
 	o.Policy = confirmPolicy(t)
-	mine := MCPServer{Name: "p", Command: os.Args[0], Host: true}
+	mine := MCPServer{Name: "p", Command: testServer(), Host: true}
 	o.MCP = []MCPServer{mine}
 	o.Extensions = append(o.Extensions, extension.Extension{Name: "own-mcp", Kit: func(extension.Env) ([]agentkit.Option, error) {
 		return []agentkit.Option{agentkit.WithMCPTransport(ct, mcpclient.WithPrefix("mcp__ext"))}, nil
@@ -172,7 +171,7 @@ func TestAGrantRecordsItsServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.AddMCP(ctx, "added", os.Args[0]); err != nil {
+	if _, err := s.AddMCP(ctx, "added", testServer()); err != nil {
 		t.Fatal(err)
 	}
 	offered := map[string]bool{}
@@ -211,7 +210,7 @@ func TestAGrantRecordsItsServer(t *testing.T) {
 	}
 	wantKept := []mcpGrant{
 		{Rule: "mcp__p__ping", Server: declaredServer(mine)},
-		{Rule: "mcp__added__ping", Server: declaredServer(MCPServer{Name: "added", Command: os.Args[0], origin: originAdd})},
+		{Rule: "mcp__added__ping", Server: declaredServer(MCPServer{Name: "added", Command: testServer(), origin: originAdd})},
 	}
 	if !slices.Equal(kept.mcp, wantKept) || len(kept.allow) != 0 {
 		t.Errorf("kept %+v and %v, want %+v", kept.mcp, kept.allow, wantKept)
@@ -222,8 +221,7 @@ func TestAGrantRecordsItsServer(t *testing.T) {
 // a name another server has, whatever its tools, so the identity kept
 // under the name is that server's, and removing it is what frees it.
 func TestOneNameIsOneConnectedServers(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	command := os.Args[0]
+	command := testServer()
 	// Another server, with other tools.
 	dir, other := restartable(t, "other")
 	added := func(line string) func(*testing.T, *Session) (string, error) {
@@ -231,7 +229,7 @@ func TestOneNameIsOneConnectedServers(t *testing.T) {
 	}
 	editors := func(args ...string) func(*testing.T, *Session) (string, error) {
 		return func(t *testing.T, s *Session) (string, error) {
-			return s.AddEditorMCP(t.Context(), "p", command, args, nil)
+			return s.AddEditorMCP(t.Context(), "p", os.Args[0], args, nil)
 		}
 	}
 	for _, c := range []struct {
@@ -240,8 +238,8 @@ func TestOneNameIsOneConnectedServers(t *testing.T) {
 	}{
 		{"/mcp add twice", added(command), added(other)},
 		{"/mcp add, then an editor's", added(command), editors(restartableServer, dir)},
-		{"an editor's, then /mcp add", editors(), added(other)},
-		{"two of an editor's", editors(), editors(restartableServer, dir)},
+		{"an editor's, then /mcp add", editors(testServerArg), added(other)},
+		{"two of an editor's", editors(testServerArg), editors(restartableServer, dir)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			o := options(t, &scripted{})

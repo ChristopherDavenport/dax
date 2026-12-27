@@ -424,8 +424,7 @@ func TestAnMCPServerInTheExecutorIsStartedAgainAfterAReconnect(t *testing.T) {
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	box := t.TempDir()
-	t.Setenv(executorRoot, box)
-	ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{}, testClient)
+	ex, err := openCommand(ctx, testExecutorArgv(box), LaunchOptions{}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}

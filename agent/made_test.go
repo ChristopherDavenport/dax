@@ -143,8 +143,7 @@ func newSession(t *testing.T, o Options) *Session {
 // session. Each takes a name no other has, refuses in its own words, is known by who
 // declared it, and leaves nothing under its name when it goes.
 func TestEveryCallerOfTheJoin(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	command := os.Args[0]
+	command := testServer()
 	for _, c := range []struct {
 		name      string
 		join      func(*testing.T, *Session, string) (string, error)
@@ -157,7 +156,7 @@ func TestEveryCallerOfTheJoin(t *testing.T) {
 		},
 			"ping", PlacedWorkspace, originAdd},
 		{"an editor's", func(t *testing.T, s *Session, name string) (string, error) {
-			return s.AddEditorMCP(t.Context(), name, command, nil, nil)
+			return s.AddEditorMCP(t.Context(), name, os.Args[0], []string{testServerArg}, nil)
 		}, "ping", PlacedHost, originEditor},
 		{"a made workspace", func(t *testing.T, s *Session, name string) (string, error) {
 			return "", joinMade(t.Context(), s, (&fakeWorkspace{}).spec(t, name, "p1"))
@@ -198,7 +197,7 @@ func TestEveryCallerOfTheJoin(t *testing.T) {
 			if _, err := s.AddMCP(t.Context(), "w", command); err == nil {
 				t.Error("/mcp add took the name")
 			}
-			if _, err := s.AddEditorMCP(t.Context(), "w", command, nil, nil); err == nil {
+			if _, err := s.AddEditorMCP(t.Context(), "w", os.Args[0], []string{testServerArg}, nil); err == nil {
 				t.Error("an editor took the name")
 			}
 			if err := joinMade(t.Context(), s, (&fakeWorkspace{}).spec(t, "w", "p2")); err == nil {
@@ -335,7 +334,6 @@ func TestAMadeWorkspacesToolsRunUnasked(t *testing.T) {
 // workspace of the name nor a server from /mcp add has it, whether the join or the person
 // gave it. It is never kept for the project, and nothing is said of the old one.
 func TestAGrantEndsWithItsWorkspace(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	f := &fakeWorkspace{}
@@ -375,7 +373,7 @@ func TestAGrantEndsWithItsWorkspace(t *testing.T) {
 	}
 
 	// A server of the person's own under the name asks.
-	if _, err := s.AddMCP(t.Context(), "w", os.Args[0]); err != nil {
+	if _, err := s.AddMCP(t.Context(), "w", testServer()); err != nil {
 		t.Fatal(err)
 	}
 	if got := decides(t, s, "mcp__w__ping"); got != agentturn.Defer {
@@ -710,13 +708,12 @@ func TestAMadeWorkspacesOptionsKeepTasks(t *testing.T) {
 // A peer is given a tool of a server added after the conversation has had a turn, which
 // no resolve of the kit's outside a run has listed yet.
 func TestAPeerIsGivenAToolAddedMidSession(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	for _, c := range []struct {
 		name, tool string
 		add        func(*testing.T, *Session)
 	}{
 		{"/mcp add", "mcp__p__ping", func(t *testing.T, s *Session) {
-			if _, err := s.AddMCP(t.Context(), "p", os.Args[0]); err != nil {
+			if _, err := s.AddMCP(t.Context(), "p", testServer()); err != nil {
 				t.Fatal(err)
 			}
 		}},

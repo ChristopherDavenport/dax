@@ -359,8 +359,7 @@ func TestEventsOverAStdioServerInAnExecutor(t *testing.T) {
 	defer cancel()
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
-	t.Setenv(executorRoot, t.TempDir())
-	ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{}, testClient)
+	ex, err := openCommand(ctx, testExecutorArgv(t.TempDir()), LaunchOptions{}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}

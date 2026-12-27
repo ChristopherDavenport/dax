@@ -112,9 +112,8 @@ const (
 // With tools on two machines the prompt says which acts where; with one it
 // is what it was.
 func TestTheWorkspacesSection(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	lint := MCPServer{Name: "lint", Command: os.Args[0]}
-	gh := MCPServer{Name: "gh", Command: os.Args[0], Host: true}
+	lint := MCPServer{Name: "lint", Command: testServer()}
+	gh := MCPServer{Name: "gh", Command: testServer(), Host: true}
 	const apart = "Each tool acts in the workspace that lists it.\nWorkspaces do not share files: send content, not paths."
 	for _, c := range []struct {
 		name string
@@ -300,7 +299,6 @@ func (w describedWS) Root() string                     { return w.d.Root }
 // A server added in the session leaves the prompt as it was, and the model
 // is told where its tools act once there are two workspaces.
 func TestAnAddedServersWorkspaceIsToldInAMessage(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	for _, c := range []struct {
 		name   string
 		opts   func(t *testing.T, m openresponses.Streamer) Options
@@ -332,9 +330,9 @@ func TestAnAddedServersWorkspaceIsToldInAMessage(t *testing.T) {
 			}
 			before, _ := model.last()
 			if c.editor {
-				_, err = s.AddEditorMCP(t.Context(), "added", os.Args[0], nil, map[string]string{})
+				_, err = s.AddEditorMCP(t.Context(), "added", os.Args[0], []string{testServerArg}, map[string]string{})
 			} else {
-				_, err = s.AddMCP(t.Context(), "added", os.Args[0])
+				_, err = s.AddMCP(t.Context(), "added", testServer())
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -411,8 +409,7 @@ func TestAPermissionNamesTheWorkspace(t *testing.T) {
 // A created peer is told of the tools it is offered, and an A2A caller of none it may
 // not call.
 func TestEachAgentsWorkspacesAreItsTools(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	lint := MCPServer{Name: "lint", Command: os.Args[0]}
+	lint := MCPServer{Name: "lint", Command: testServer()}
 	o := overExecutor(t, &scripted{}, boxExecutor(t))
 	o.MCP = []MCPServer{lint}
 	s, err := New(t.Context(), o)

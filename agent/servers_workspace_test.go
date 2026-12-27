@@ -28,7 +28,6 @@ import (
 // it by its identity and the servers it offered, and dax sessions list's
 // ServersWorkspaceOf reads that back.
 func TestAServersWorkspaceBesideTheSessions(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	t.Setenv(testSecretEnv, testSecret)
 	for _, tc := range []struct {
 		name  string
@@ -108,7 +107,6 @@ func TestAServersWorkspaceBesideTheSessions(t *testing.T) {
 // what the server keeps. So are one that offers
 // no servers and one that is the session's own workspace.
 func TestAServersWorkspaceIsRefused(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	offered := func(t *testing.T, scopes ...remote.Scope) remote.Workspace {
 		return serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), scopes...)
 	}
@@ -160,7 +158,7 @@ func TestAServersWorkspaceIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.AddMCP(t.Context(), "p", os.Args[0]); err == nil || !strings.Contains(err.Error(), "the workspace's server p offers tools under that name") {
+	if _, err := s.AddMCP(t.Context(), "p", testServer()); err == nil || !strings.Contains(err.Error(), "the workspace's server p offers tools under that name") {
 		t.Errorf("/mcp add p: %v", err)
 	}
 }
@@ -170,7 +168,6 @@ func TestAServersWorkspaceIsRefused(t *testing.T) {
 // and recorded as any offered server's, and the session, whose own
 // workspace is untouched, goes on.
 func TestAServersWorkspaceThatDrops(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	const token = "the-served-token"
 	h, err := remote.NewHandler(offeringOf(t, t.TempDir(), serversFile(t)), remote.WithAuthenticator(authn.New(map[string]remote.Principal{
 		token: {Name: "dax", Scopes: []remote.Scope{remote.ScopeServers}},
@@ -338,7 +335,6 @@ func TestResumingWithAnotherServersWorkspaceSaysSo(t *testing.T) {
 	}
 
 	// Through Resume.
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	o := options(t, &scripted{})
 	o.ServersWorkspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeServers)
 	s, err := New(t.Context(), o)
@@ -364,7 +360,7 @@ func TestResumingWithAnotherServersWorkspaceSaysSo(t *testing.T) {
 func serversFileNamed(t *testing.T, name string) string {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "servers.json")
-	write(t, file, `{"mcp_servers": {"`+name+`": {"command": "`+os.Args[0]+`", "description": "the test server"}}}`)
+	write(t, file, `{"mcp_servers": {"`+name+`": {"command": "`+testServer()+`", "description": "the test server"}}}`)
 	return file
 }
 
@@ -373,7 +369,6 @@ func serversFileNamed(t *testing.T, name string) string {
 // in name order; a server name both offer is renamed for one, and one
 // workspace given twice and a name that is no DNS label are refused.
 func TestSeveralServersWorkspaces(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	offered := func(t *testing.T, name string) remote.Workspace {
 		return serveWS(t, offeringOf(t, t.TempDir(), serversFileNamed(t, name)), remote.ScopeServers)
 	}

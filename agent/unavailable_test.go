@@ -63,11 +63,10 @@ func (m *watchedModel) lastInput() string {
 // server's own words cleaned to one line, and the session goes on; with every server
 // started there is no heading.
 func TestASkippedMCPServerIsInTheStatementTheModelReads(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	missing := filepath.Join(t.TempDir(), "no-such-server")
 	model := &watchedModel{}
 	o := options(t, model)
-	o.MCP = []MCPServer{{Name: "bad", Command: missing}, {Name: "good", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "bad", Command: missing}, {Name: "good", Command: testServer()}}
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	s, err := New(t.Context(), o)
@@ -95,7 +94,7 @@ func TestASkippedMCPServerIsInTheStatementTheModelReads(t *testing.T) {
 	// Nothing unavailable, no heading.
 	quiet := &watchedModel{}
 	o = options(t, quiet)
-	o.MCP = []MCPServer{{Name: "good", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "good", Command: testServer()}}
 	s2, err := New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)

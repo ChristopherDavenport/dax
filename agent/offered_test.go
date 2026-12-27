@@ -66,8 +66,8 @@ func addPlacementTools(srv *mcp.Server) {
 }
 
 // servedEnv is a served workspace's environment in these tests: this
-// machine's less its credentials, and the test server's switch.
-func servedEnv() []string { return append(tool.DefaultEnv(nil), "DAX_TEST_MCP_SERVER=1") }
+// machine's less its credentials.
+func servedEnv() []string { return tool.DefaultEnv(nil) }
 
 // offeringOf is dir offering the servers file names, as dax workspace
 // --servers offers them: the file read by config.ParseOffered and
@@ -165,7 +165,13 @@ func tunnelWS(t *testing.T, ws workspace.Workspace, scopes ...remote.Scope) remo
 // holding secrets when it names any, and returns its path.
 func serversFile(t *testing.T, secrets ...string) string {
 	t.Helper()
-	m := `{"command": "` + os.Args[0] + `", "description": "the test server"`
+	return serversFileRunning(t, testServer(), secrets...)
+}
+
+// serversFileRunning is serversFile with p run as the command line command.
+func serversFileRunning(t *testing.T, command string, secrets ...string) string {
+	t.Helper()
+	m := `{"command": "` + command + `", "description": "the test server"`
 	if len(secrets) > 0 {
 		m += `, "secret_env": ["` + strings.Join(secrets, `", "`) + `"]`
 	}
@@ -205,11 +211,11 @@ func placements() []placement {
 	scopes := []remote.Scope{remote.ScopeRead, remote.ScopeWrite, remote.ScopeExec, remote.ScopeServers}
 	return []placement{
 		{"a command on this machine", PlacedHost, func(t *testing.T, o *Options) {
-			o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true}}
+			o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true}}
 		}},
 		{"a command in a served workspace", PlacedWorkspace, func(t *testing.T, o *Options) {
 			o.Workspace = servedLocal(t)
-			o.MCP = []MCPServer{{Name: "p", Command: os.Args[0]}}
+			o.MCP = []MCPServer{{Name: "p", Command: testServer()}}
 		}},
 		{"a command beside a served workspace that cannot run one", PlacedHost, func(t *testing.T, o *Options) {
 			// Your own server runs on this machine when the workspace's
@@ -220,7 +226,7 @@ func placements() []placement {
 			}
 			t.Cleanup(func() { local.Close() })
 			o.Workspace = serveWS(t, local, remote.ScopeRead, remote.ScopeWrite)
-			o.MCP = []MCPServer{{Name: "p", Command: os.Args[0]}}
+			o.MCP = []MCPServer{{Name: "p", Command: testServer()}}
 		}},
 		{"offered by a served workspace", PlacedOffered, func(t *testing.T, o *Options) {
 			o.Workspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), scopes...)
@@ -248,11 +254,11 @@ func secretPlacements(secret string) []placement {
 	scopes := []remote.Scope{remote.ScopeServers}
 	return []placement{
 		{"on this machine", PlacedHost, func(t *testing.T, o *Options) {
-			o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, SecretEnv: []string{secret}}}
+			o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true, SecretEnv: []string{secret}}}
 		}},
 		{"on this machine beside a served workspace", PlacedHost, func(t *testing.T, o *Options) {
 			o.Workspace = servedLocal(t)
-			o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, SecretEnv: []string{secret}}}
+			o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true, SecretEnv: []string{secret}}}
 		}},
 		{"offered by a served workspace", PlacedOffered, func(t *testing.T, o *Options) {
 			o.Workspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t, secret)), scopes...)
@@ -275,7 +281,6 @@ func secretPlacements(secret string) []placement {
 // by one, and offered through a hub, and each time its tools are the
 // same, named mcp__p__<tool>, and a call answers the same.
 func TestOneMCPServerInEveryPlacement(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	var want []string
 	for _, pl := range placements() {
 		t.Run(pl.name, func(t *testing.T) {
@@ -335,7 +340,6 @@ func waitFor(t *testing.T, buf *syncBuffer, s string) string {
 // output and its standard error, has it redacted before the session
 // reads any of it.
 func TestASecretHoldingServerIsRedactedInEveryPlacement(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	t.Setenv(testSecretEnv, testSecret)
 	for _, pl := range secretPlacements(testSecretEnv) {
 		t.Run(pl.name, func(t *testing.T) {
@@ -368,7 +372,6 @@ func TestASecretHoldingServerIsRedactedInEveryPlacement(t *testing.T) {
 // the value, which the cleaning would remove, cannot carry it past the
 // filter, wherever the server runs.
 func TestASecretSplitByAControlCharacterIsRedacted(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	t.Setenv(testSecretEnv, testSecret)
 	t.Setenv(testSplitEnv, "1")
 	for _, pl := range secretPlacements(testSecretEnv) {
@@ -396,7 +399,6 @@ func TestASecretSplitByAControlCharacterIsRedacted(t *testing.T) {
 // this machine beside a served workspace is not in that workspace, so
 // bash there finds the value in no process of the workspace's.
 func TestASecretIsNotInTheWorkspace(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	t.Setenv(testSecretEnv, testSecret)
 	// Each process whose directory is the workspace's, bash's own among
 	// them (so the loop is seen to look), and what its environment
@@ -405,7 +407,7 @@ func TestASecretIsNotInTheWorkspace(t *testing.T) {
 	model := &scripted{calls: [][2]string{{"bash", `{"command":` + strconv.Quote(script) + `}`}}}
 	o := options(t, model)
 	o.Workspace = servedLocal(t)
-	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, SecretEnv: []string{testSecretEnv}}}
+	o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true, SecretEnv: []string{testSecretEnv}}}
 	o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
 	s, err := New(t.Context(), o)
 	if err != nil {
@@ -427,14 +429,13 @@ func TestASecretIsNotInTheWorkspace(t *testing.T) {
 // Without secret_env the variable is a secret like any other the
 // session's children lose: the server is not given it.
 func TestASecretIsGivenOnlyToTheServerNamingIt(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	t.Setenv(testSecretEnv, testSecret)
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	o := options(t, &scripted{})
 	o.MCP = []MCPServer{
-		{Name: "held", Command: os.Args[0], Host: true, SecretEnv: []string{testSecretEnv}},
-		{Name: "other", Command: os.Args[0]},
+		{Name: "held", Command: testServer(), Host: true, SecretEnv: []string{testSecretEnv}},
+		{Name: "other", Command: testServer()},
 	}
 	o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
 	o.Extensions = o.Extensions[:1]
@@ -460,7 +461,7 @@ func TestASecretIsGivenOnlyToTheServerNamingIt(t *testing.T) {
 	} {
 		t.Setenv(testSecretEnv, tc.value)
 		o2 := options(t, &scripted{})
-		o2.MCP = []MCPServer{{Name: "held", Command: os.Args[0], Host: true, SecretEnv: []string{testSecretEnv}}}
+		o2.MCP = []MCPServer{{Name: "held", Command: testServer(), Host: true, SecretEnv: []string{testSecretEnv}}}
 		if s2, err := New(t.Context(), o2); err == nil || !strings.Contains(err.Error(), tc.want) || (tc.value != "" && strings.Contains(err.Error(), tc.value)) {
 			if s2 != nil {
 				s2.Close()
@@ -531,7 +532,6 @@ func TestSecretEnvRefusals(t *testing.T) {
 // servers' tools work, the file tools fail with the refusal, and bash
 // is offered no process.
 func TestAServersOnlyWorkspace(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	for _, tc := range []struct {
 		name  string
 		serve func(*testing.T, workspace.Workspace, ...remote.Scope) remote.Workspace

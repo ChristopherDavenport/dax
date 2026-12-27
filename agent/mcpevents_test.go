@@ -278,6 +278,8 @@ func TestAnEventDuringARunIsAFollowUp(t *testing.T) {
 // At most agentturn.EventBound events of a subscription wait for a busy
 // session; past it the watch is refused and resumes from the last
 // cursor taken, so none is lost.
+// Serial: the watch is refused and resumed several times, seconds of the bound
+// waitCond allows, which a test beside it on two processors used up.
 func TestEventsWaitingForABusySessionAreNotLost(t *testing.T) {
 	es := newEventServer(t)
 	model := &gated{gate: make(chan struct{})}

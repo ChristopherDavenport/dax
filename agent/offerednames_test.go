@@ -204,12 +204,11 @@ func TestServerNamesRecord(t *testing.T) {
 // names them the same when the clash is gone, and is refused when a
 // configured server has taken a recorded name.
 func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	o := options(t, &scripted{})
 	o.TrustMCP = true
 	o.Workspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeRead, remote.ScopeWrite, remote.ScopeExec, remote.ScopeServers)
 	o.ServersWorkspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeServers)
-	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true}}
+	o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true}}
 
 	// pings are the servers whose ping the session's tools hold.
 	pings := func(s *Session) []string {
@@ -247,7 +246,7 @@ func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 	if got, want := listed(s), []string{"p host", "p-servers servers workspace", "p-ws offered"}; !slices.Equal(got, want) {
 		t.Errorf("listed %v, want %v", got, want)
 	}
-	if _, err := s.AddMCP(t.Context(), "p-ws", os.Args[0]); err == nil || !strings.Contains(err.Error(), "server p-ws offers tools under that name") {
+	if _, err := s.AddMCP(t.Context(), "p-ws", testServer()); err == nil || !strings.Contains(err.Error(), "server p-ws offers tools under that name") {
 		t.Errorf("/mcp add of a final name: %v", err)
 	}
 	h, _ := headerOf(t, o.Root, s)
@@ -275,12 +274,12 @@ func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 	if got, want := pings(r), []string{"p-servers", "p-ws"}; !slices.Equal(got, want) {
 		t.Errorf("resumed with tools of %v, want %v", got, want)
 	}
-	if _, err := r.AddMCP(t.Context(), "p-servers", os.Args[0]); err == nil {
+	if _, err := r.AddMCP(t.Context(), "p-servers", testServer()); err == nil {
 		t.Error("/mcp add took a recorded name")
 	}
 	r.Close()
 
-	o.MCP = []MCPServer{{Name: "p-ws", Command: os.Args[0], Host: true}}
+	o.MCP = []MCPServer{{Name: "p-ws", Command: testServer(), Host: true}}
 	if r, err := Resume(t.Context(), o, id); err == nil || !strings.Contains(err.Error(), "your config's server p-ws has it now") {
 		if r != nil {
 			r.Close()
@@ -294,7 +293,7 @@ func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r2.Close()
-	if _, err := r2.AddMCP(t.Context(), "p-servers", os.Args[0]); err == nil {
+	if _, err := r2.AddMCP(t.Context(), "p-servers", testServer()); err == nil {
 		t.Error("/mcp add took the recorded name of a server not offered now")
 	}
 
@@ -317,7 +316,6 @@ func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 // map, which the next resume goes by; one that decides nothing new writes
 // nothing.
 func TestAResumeRecordsTheNamesItDecides(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	o := options(t, &scripted{})
 	o.TrustMCP = true
 	one := serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeServers)
@@ -325,7 +323,7 @@ func TestAResumeRecordsTheNamesItDecides(t *testing.T) {
 	config := func(names ...string) []MCPServer {
 		var out []MCPServer
 		for _, n := range names {
-			out = append(out, MCPServer{Name: n, Command: os.Args[0], Host: true})
+			out = append(out, MCPServer{Name: n, Command: testServer(), Host: true})
 		}
 		return out
 	}

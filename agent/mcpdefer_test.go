@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -86,7 +85,6 @@ func (m *requestLog) CreateStream(ctx context.Context, req openresponses.Request
 // tool's call is still decided by the policy, which asks. Info and the
 // listings say which servers are held and what is loaded.
 func TestADeferredServersToolIsLoadedAndStillAsks(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	yes := true
 	model := &requestLog{scripted: &scripted{calls: [][2]string{
 		{agentkit.ToolSearchTool, `{"query":"select:mcp__held__where"}`},
@@ -95,7 +93,7 @@ func TestADeferredServersToolIsLoadedAndStillAsks(t *testing.T) {
 	o := options(t, model)
 	o.Extensions = append(o.Extensions, toolsearch.New())
 	o.Policy = confirmPolicy(t)
-	o.MCP = []MCPServer{{Name: "sent", Command: os.Args[0]}, {Name: "held", Command: os.Args[0], Defer: &yes}}
+	o.MCP = []MCPServer{{Name: "sent", Command: testServer()}, {Name: "held", Command: testServer(), Defer: &yes}}
 	s, err := New(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +151,6 @@ func TestADeferredServersToolIsLoadedAndStillAsks(t *testing.T) {
 // before the first prompt, and the first request carries it after
 // tool_search.
 func TestALoadBeforeAStopIsKeptOnResume(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	ctx := context.Background()
 	yes := true
 	model := &requestLog{scripted: &scripted{calls: [][2]string{
@@ -162,7 +159,7 @@ func TestALoadBeforeAStopIsKeptOnResume(t *testing.T) {
 	o := options(t, model)
 	o.Extensions = append(o.Extensions, toolsearch.New())
 	o.Policy = confirmPolicy(t)
-	o.MCP = []MCPServer{{Name: "sent", Command: os.Args[0]}, {Name: "held", Command: os.Args[0], Defer: &yes}}
+	o.MCP = []MCPServer{{Name: "sent", Command: testServer()}, {Name: "held", Command: testServer(), Defer: &yes}}
 	o.MaxTurns = 1
 	s, err := New(ctx, o)
 	if err != nil {
@@ -223,7 +220,6 @@ func TestALoadBeforeAStopIsKeptOnResume(t *testing.T) {
 // conversation's own tool list, which a load would have changed, stays
 // as it was.
 func TestADeferredServersToolIsGivenToASubagentUnloaded(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	yes := true
 	parent := &requestLog{scripted: &scripted{calls: askPeer("find where it runs", map[string]any{"tools": []string{"read", "mcp__held__where"}})}}
 	model := &taskModels{child: scripted{calls: [][2]string{{"mcp__held__where", `{}`}}}}
@@ -232,7 +228,7 @@ func TestADeferredServersToolIsGivenToASubagentUnloaded(t *testing.T) {
 	o = withAgents(o, "")
 	o.Extensions = append(o.Extensions, toolsearch.New())
 	o.Policy = confirmPolicy(t)
-	o.MCP = []MCPServer{{Name: "held", Command: os.Args[0], Defer: &yes}}
+	o.MCP = []MCPServer{{Name: "held", Command: testServer(), Defer: &yes}}
 	s, err := New(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)

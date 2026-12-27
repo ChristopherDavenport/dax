@@ -139,12 +139,11 @@ func TestAFoldKeepsDrivesTaskVerbatim(t *testing.T) {
 // but each is the request the person chose to send: a fold keeps it
 // verbatim as it keeps Drive's task, whichever front sent it (#173).
 func TestAFoldKeepsATemplatesAndAnMCPPromptsRequestVerbatim(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	ctx := context.Background()
 	m := &seeing{}
 	o := options(t, m)
 	o.Compact = 1
-	o.MCP = []MCPServer{{Name: "team", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "team", Command: testServer()}}
 	write(t, filepath.Join(o.UserDir, "prompts", "review.md"), "Review $ARGUMENTS for races; start with $1.\n")
 	s, err := New(ctx, o)
 	if err != nil {
@@ -284,10 +283,9 @@ func TestAFoldAfterAResumeKeepsUnclaimedPrompts(t *testing.T) {
 // request verbatim: the record names each as composed from dax.prompts
 // or dax.mcp_prompt, which is what pins it, as sending it did (#173).
 func TestAFoldAfterAResumeKeepsATemplatesAndAnMCPPromptsRequest(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
-	o.MCP = []MCPServer{{Name: "team", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "team", Command: testServer()}}
 	write(t, filepath.Join(o.UserDir, "prompts", "review.md"), "Review $ARGUMENTS for races; start with $1.\n")
 	s, err := New(ctx, o)
 	if err != nil {

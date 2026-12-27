@@ -32,13 +32,9 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 )
 
-// executorRoot is set in the environment of the test binary run as an
-// executor (TestMain).
-const executorRoot = "DAX_TEST_EXECUTOR_ROOT"
-
 // serveExecutor is `dax execute` over dir with dax-coding, on standard
-// input and output: what the test binary runs as when executorRoot is
-// set.
+// input and output: what the test binary runs as when testExecutorArg asks
+// (TestMain).
 func serveExecutor(dir string) error {
 	ws, err := workspace.NewLocal(dir, tool.DefaultEnv(nil))
 	if err != nil {
@@ -735,11 +731,10 @@ func TestAnExecutorsSetAtAnotherVersionIsRefused(t *testing.T) {
 func TestCommandWorkspaceKeepsTheKeyHere(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	t.Setenv(executorRoot, t.TempDir())
 	t.Setenv("DAXMODELVAR", "sk-model")
 	t.Setenv("MY_TOKEN", "tok-leak")
 	t.Setenv("PLAINVAR", "visible")
-	ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{KeyEnv: "DAXMODELVAR", PassEnv: []string{"DAXMODELVAR"}}, testClient)
+	ex, err := openCommand(ctx, testExecutorArgv(t.TempDir()), LaunchOptions{KeyEnv: "DAXMODELVAR", PassEnv: []string{"DAXMODELVAR"}}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,9 +753,7 @@ func TestCommandWorkspaceKeepsTheKeyHere(t *testing.T) {
 		t.Errorf("the executor's command saw %q", got)
 	}
 
-	t.Setenv(executorRoot, "")
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	if ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{}, Client{}); err == nil || !strings.Contains(err.Error(), "not a workspace-mcp server") {
+	if ex, err := openCommand(ctx, testServerArgv(), LaunchOptions{}, Client{}); err == nil || !strings.Contains(err.Error(), "not a workspace-mcp server") {
 		if ex != nil {
 			ex.Close()
 		}
@@ -844,8 +837,7 @@ func TestTheLauncherGetsItsVariablesAndItsStderrIsAWarning(t *testing.T) {
 	t.Setenv("DAXMODELVAR", "sk-model")
 	script := `printf 'sock=[%s] token=[%s] key=[%s] root=[%s]' "$SSH_AUTH_SOCK" "$MY_TOKEN" "$DAXMODELVAR" "$1" > "$DAX_TEST_LAUNCHER_OUT"
 (read line < "$DAX_TEST_LAUNCHER_FIFO"; printf 'launcher: \033[2K%s\n' "$line" >&2) &
-export DAX_TEST_EXECUTOR_ROOT="$1"
-exec "$0"`
+exec "$0" ` + testExecutorArg + ` "$1"`
 	var before syncBuffer
 	undo := CaptureWarnings(&before)
 	ex, err := openCommand(ctx, []string{"sh", "-c", script, os.Args[0], root}, LaunchOptions{KeyEnv: "DAXMODELVAR", LauncherEnv: []string{"SSH_AUTH_SOCK", "MY_TOKEN"}}, testClient)

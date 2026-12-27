@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +14,6 @@ import (
 // #13: /new opens a fresh session over what the person changed during
 // this one: the server /mcp add started, /model, /think and the mode.
 func TestReopenKeepsWhatThePersonChanged(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	o.Policy = confirmPolicy(t)
@@ -26,7 +24,7 @@ func TestReopenKeepsWhatThePersonChanged(t *testing.T) {
 	if _, err := promptOn(ctx, s, "zebra-before", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddMCP(ctx, "added", os.Args[0]); err != nil {
+	if _, err := s.AddMCP(ctx, "added", testServer()); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetModel("other"); err != nil {

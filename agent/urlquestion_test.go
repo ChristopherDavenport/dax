@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -575,10 +574,8 @@ func TestAMadeWorkspaceIsShownNoPage(t *testing.T) {
 	}
 }
 
-// pageToolEnv has the test binary's stdio server offer the tool page, which
-// asks for a page.
-const pageToolEnv = "DAX_TEST_MCP_PAGE"
-
+// addPageTool offers the tool page, which asks for a page: the test binary's
+// stdio server does when "page" is among its words (TestMain).
 func addPageTool(srv *mcp.Server) {
 	page := agenttool.New("page", "Page.", func(ctx context.Context, _ agenttool.NoArgs) (string, error) {
 		elicit, ok := agenttool.ElicitorFrom(ctx)
@@ -607,15 +604,13 @@ func TestThePersonsOtherServersMayAskForAPage(t *testing.T) {
 	}{
 		{"/mcp add", "mcp__x__page", "", func(*testing.T, *Options) {}, true},
 		{"offered by a served workspace", "mcp__p__page", PlacedOffered, func(t *testing.T, o *Options) {
-			o.Workspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeRead, remote.ScopeWrite, remote.ScopeExec, remote.ScopeServers)
+			o.Workspace = serveWS(t, offeringOf(t, t.TempDir(), serversFileRunning(t, testServer("page"))), remote.ScopeRead, remote.ScopeWrite, remote.ScopeExec, remote.ScopeServers)
 		}, false},
 		{"offered by a servers workspace", "mcp__p__page", PlacedServersWorkspace, func(t *testing.T, o *Options) {
-			o.ServersWorkspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeServers)
+			o.ServersWorkspace = serveWS(t, offeringOf(t, t.TempDir(), serversFileRunning(t, testServer("page"))), remote.ScopeServers)
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("DAX_TEST_MCP_SERVER", "1")
-			t.Setenv(pageToolEnv, "1")
 			r := &pageRig{model: &pager{}, log: &notes{}}
 			o := options(t, r.model)
 			o.Log = r.log.log
@@ -629,7 +624,7 @@ func TestThePersonsOtherServersMayAskForAPage(t *testing.T) {
 			t.Cleanup(func() { s.Close() })
 			r.s = s
 			if tc.add {
-				if _, err := s.AddMCP(t.Context(), "x", os.Args[0]); err != nil {
+				if _, err := s.AddMCP(t.Context(), "x", testServer("page")); err != nil {
 					t.Fatal(err)
 				}
 			}

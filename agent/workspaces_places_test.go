@@ -57,7 +57,6 @@ func TestAWorkspacesPropertiesCannotBeForged(t *testing.T) {
 // A box's unit runs in a container of its own, so it is a workspace of its
 // own; a server another workspace offers runs in that workspace.
 func TestABoxsUnitIsAWorkspaceOfItsOwn(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	place := madePlace(nil)
 	const shares = "A path in one workspace may mean nothing in another: send content, not paths."
 	for _, c := range []struct {

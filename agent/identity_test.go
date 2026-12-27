@@ -65,8 +65,7 @@ func TestTheHeaderRecordsTheWorkspaceAndTheExecutor(t *testing.T) {
 		}},
 		{"a command", func(t *testing.T) made {
 			box := t.TempDir()
-			t.Setenv(executorRoot, box)
-			argv := []string{os.Args[0], "--token=hunter2"}
+			argv := testExecutorArgv(box, "--token=hunter2")
 			ex, err := openCommand(ctx, argv, LaunchOptions{}, testClient)
 			if err != nil {
 				t.Fatal(err)

@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -16,9 +15,8 @@ import (
 // /mcp add of the name with another command does not inherit it, and the
 // same server added back has it again. A bash grant is untouched.
 func TestASessionGrantIsItsServersAlone(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	ctx := t.Context()
-	command := os.Args[0]
+	command := testServer()
 	calls := [][2]string{{"bash", `{"command":"echo hello"}`}, {"mcp__p__ping", `{}`}}
 	model := &scripted{calls: calls}
 	o := options(t, model)
@@ -69,9 +67,8 @@ func TestASessionGrantIsItsServersAlone(t *testing.T) {
 // alone, as the record names it, and /resume keeps one of a server /mcp
 // add started.
 func TestASessionGrantResumesWithItsServerAlone(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	ctx := t.Context()
-	command := os.Args[0]
+	command := testServer()
 	project := func(command string) []MCPServer {
 		return []MCPServer{{Name: "p", Command: command, Project: true}}
 	}
@@ -191,9 +188,8 @@ func TestASessionGrantResumesWithItsServerAlone(t *testing.T) {
 // that resume still has it, another server of the name does not get it,
 // and it is in force once the server is there.
 func TestASessionGrantWaitsForItsServer(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	ctx := t.Context()
-	command := os.Args[0]
+	command := testServer()
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	o := options(t, &scripted{calls: [][2]string{{"mcp__p__ping", `{}`}}})
@@ -265,7 +261,6 @@ func TestASessionGrantWaitsForItsServer(t *testing.T) {
 
 // A sub-agent's own grant is its server's alone too.
 func TestASubagentsOwnGrantIsItsServersAlone(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	ctx := t.Context()
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
@@ -274,7 +269,7 @@ func TestASubagentsOwnGrantIsItsServersAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	label, err := s.AddMCP(ctx, "p", os.Args[0])
+	label, err := s.AddMCP(ctx, "p", testServer())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +298,7 @@ func TestASubagentsOwnGrantIsItsServersAlone(t *testing.T) {
 	if err := s.RemoveMCP(label); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddMCP(ctx, "p", os.Args[0]+" v2"); err != nil {
+	if _, err := s.AddMCP(ctx, "p", testServer("v2")); err != nil {
 		t.Fatal(err)
 	}
 	if got := in(); len(got) != 0 {
@@ -315,10 +310,9 @@ func TestASubagentsOwnGrantIsItsServersAlone(t *testing.T) {
 // session alone: a resume, where another such server may have the name,
 // asks again.
 func TestAnUnidentifiedServersGrantIsNotResumed(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	ctx := t.Context()
 	box := newRemoteBoxOffering(t, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"},
-		Command: workspace.Command{Args: []string{os.Args[0]}, Env: []string{"DAX_TEST_MCP_SERVER=1"}}}})
+		Command: workspace.Command{Args: testServerArgv()}}})
 	o := remoteOptions(t, &scripted{calls: [][2]string{{"mcp__p__ping", `{}`}}}, nil)
 	o.Policy, o.TrustMCP = confirmPolicy(t), true
 	// A transport of the program's own has no address.

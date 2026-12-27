@@ -67,8 +67,6 @@ func TestMCPServersRunInTheExecutor(t *testing.T) {
 	defer CaptureWarnings(&got)()
 	// The box's commands get this environment, scrubbed, as `dax
 	// execute`'s get its own.
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	t.Setenv("DAX_TEST_MCP_NOISE", "1")
 	t.Setenv("OPENAI_API_KEY", "sk-leak")
 	t.Setenv("PLAIN", "the box")
 	ctx := context.Background()
@@ -76,7 +74,7 @@ func TestMCPServersRunInTheExecutor(t *testing.T) {
 	ex, _ := box.dial(t)
 	model := &scripted{calls: [][2]string{{"mcp__cfg__where", `{}`}}}
 	o := remoteOptions(t, model, ex)
-	o.MCP = []MCPServer{{Name: "cfg", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "cfg", Command: testServer("noisy")}}
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +123,7 @@ func TestMCPServersRunInTheExecutor(t *testing.T) {
 		t.Errorf("the executor was sent tool calls %v", calls)
 	}
 
-	label, err := s.AddMCP(ctx, "added", os.Args[0])
+	label, err := s.AddMCP(ctx, "added", testServer("noisy"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -246,8 +245,7 @@ func TestEachKindOfWorkspaceOpensAlike(t *testing.T) {
 			return Workspace{Dial: transportDial(ct), Once: true, Made: true}
 		}},
 		{"a command", func(t *testing.T) Workspace {
-			t.Setenv(executorRoot, t.TempDir())
-			w, err := CommandWorkspace([]string{os.Args[0]}, LaunchOptions{})
+			w, err := CommandWorkspace(testExecutorArgv(t.TempDir()), LaunchOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}

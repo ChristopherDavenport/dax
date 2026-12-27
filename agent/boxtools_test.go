@@ -137,7 +137,6 @@ func standIn(id, version string, tools map[string]string) toolset.Builder {
 // made, in the mode placeMode.
 func boxSession(t *testing.T, made bool, placeMode workspace.MakeMode, edit func(*Options)) (s *Session, dir string) {
 	t.Helper()
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	dir = t.TempDir()
 	write(t, filepath.Join(dir, ".env"), "TOKEN=abc\n")
 	write(t, filepath.Join(dir, "src/a.go"), "package a\n")
@@ -154,7 +153,7 @@ func boxSession(t *testing.T, made bool, placeMode workspace.MakeMode, edit func
 	o := options(t, &scripted{})
 	o.Executor = ex
 	o.Policy = confirmPolicy(t)
-	o.MCP = []MCPServer{{Name: "files", Command: os.Args[0], Host: true}}
+	o.MCP = []MCPServer{{Name: "files", Command: testServer(), Host: true}}
 	o.Extensions = append(o.Extensions, language.New(language.Options{Served: true, Servers: []string{"go"}}),
 		boxcheck.New(boxcheck.Options{}), boxservice.New(boxservice.Options{}), boxfetch.New(), plan.New())
 	if edit != nil {
