@@ -370,6 +370,29 @@ func TestAPeerSendsItsOwnFiles(t *testing.T) {
 	}
 }
 
+// The file sent is the one the policy judged: a peer's paths are of its working
+// directory when they are read as when they are claimed, whether it has peer_send
+// from its tools or with the peers it was handed. A denied file of the same name
+// above it is not sent in its place.
+func TestTheFileSentIsTheOneThatWasJudged(t *testing.T) {
+	for name, tools := range map[string]string{"peer_send from tools": `["read","peer_send"]`, "peer_send from peers": `["read"]`} {
+		t.Run(name, func(t *testing.T) {
+			dir := filesDir(t, map[string][]byte{"a.txt": []byte("DENIED\n"), "sub/a.txt": []byte("its own\n")})
+			s := &fileScript{calls: map[string][][2]string{
+				"main": {made("s", "S", ""), made("w", "W", `,"workdir":"sub","tools":`+tools+`,"peers":["s"]`), {daxa2a.SendTool, `{"peer":"w","input":"go"}`}},
+				"W":    {sendFiles("s", "see", "a.txt")},
+			}}
+			drive, asked := filesSession(t, s, dir, policy.Rules{Deny: []string{"read(a.txt)"}})
+			drive()
+			got, _ := s.read("S")
+			_, outs := s.read("W")
+			if all := strings.Join(got, "\n"); strings.Contains(all, "DENIED") || !strings.Contains(all, "its own") || len(*asked) != 0 {
+				t.Errorf("the peer read %q, want sub/a.txt; asked %q; the message came to %q", got, *asked, outs)
+			}
+		})
+	}
+}
+
 // An A2A caller's conversation sends the session's files, held to read's rules.
 func TestAnOutsideCallerSendsFiles(t *testing.T) {
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("package a\n"), "secret.txt": []byte("s\n")})
