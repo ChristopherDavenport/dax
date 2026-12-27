@@ -162,6 +162,8 @@ func TestSessionsCommandsArgs(t *testing.T) {
 	}{
 		{[]string{"sessions", "verify"}, "sessions verify: give the session's ID"},
 		{[]string{"sessions", "verify", "a", "b"}, `sessions verify: unexpected argument "b"`},
+		{[]string{"sessions", "trace"}, "sessions trace: give the session's ID"},
+		{[]string{"sessions", "trace", "a", "b", "c"}, `sessions trace: unexpected argument "c"`},
 		{[]string{"sessions", "export"}, "sessions export: give the session's ID"},
 		{[]string{"sessions", "export", "--out", "d"}, "sessions export: give the session's ID"},
 		{[]string{"sessions", "import"}, "sessions import: give the JSONL file"},
@@ -175,6 +177,7 @@ func TestSessionsCommandsArgs(t *testing.T) {
 		{[]string{"sessions", "list", "--sessions", store}, ""},
 		{[]string{"sessions", "gc", "pack", "--sessions", store}, ""},
 		{[]string{"sessions", "verify", "--sessions", store, "nosuch"}, "nosuch"},
+		{[]string{"sessions", "trace", "--sessions", store, "nosuch"}, "nosuch"},
 		{[]string{"sessions", "--help"}, ""},
 	} {
 		err := run(context.Background(), tc.args, program{name: "dax", version: "test"})

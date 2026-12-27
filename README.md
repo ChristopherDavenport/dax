@@ -3925,6 +3925,7 @@ dax sessions list                  # sessions of this project, with their names:
 dax sessions list --all            # every session of the store, each with its workspace
 dax --resume <id>                  # continue one, answering any call an abort cut off
 dax sessions verify <id>           # rebuild every request and check its hash
+dax sessions trace <id> [entry]    # follow the last answer, or an entry, back to every agent and session whose words it was made from
 dax sessions export <id> --out dir # write one as a JSONL file (RFC 0001)
 dax sessions import old.jsonl      # bring a JSONL session into the store
 dax sessions gc pack               # pack loose objects; gc sweep also drops what no session needs
@@ -3935,9 +3936,18 @@ dax sessions repair <id>           # rewrite a damaged log from what still reads
 `~/.dax/sessions`), and `dax sessions list` the `--config`,
 `--executor`, `--box` and `--workspace` a run would take, to list the
 project that run would act in, or `--all` for every session of the store,
-which goes with none of those. `dax sessions list`, `verify` and
+which goes with none of those. `dax sessions list`, `verify`, `trace` and
 `export` open the store read-only, so they work
 beside a running dax. `--sessions ""` disables recording.
+
+`dax sessions trace` prints a line for each thing that came in from another
+agent or session, with the entry where it was written, and below it what that
+one was made from in turn. An entry is named by its hash or the beginning of
+it, as the lines show it. Where the trail stops the line says `STOPS` and why:
+an agent of your config is followed to its address, task and context, and no
+further, and a session an older dax recorded may not say where words came from.
+Of an agent dax made, the line a message returned while the work went on stops
+too, though the answer itself is followed.
 
 A session keeps its media apart from its log (agentsession's sidecar
 media, the header's `"media": "sidecar"`): an image a `read` returned

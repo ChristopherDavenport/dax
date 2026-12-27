@@ -178,7 +178,7 @@ func newSessionsCmd(p program) *cobra.Command {
 	var root string
 	cmd := &cobra.Command{
 		Use:   "sessions",
-		Short: "list, verify, export, import, repair and collect the recorded sessions",
+		Short: "list, verify, trace, export, import, repair and collect the recorded sessions",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -220,6 +220,20 @@ func newSessionsCmd(p program) *cobra.Command {
 		Args:  oneArg("the session's ID"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runVerify(cmd.Context(), root, args[0])
+		},
+	}
+
+	trace := &cobra.Command{
+		Use:   "trace <id> [entry]",
+		Short: "follow a session's last answer, or an entry, back to every agent and session whose words it was made from",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return fmt.Errorf("%s: give the session's ID", commandName(cmd))
+			}
+			return argsAtMost(2)(cmd, args)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runTrace(cmd.Context(), cmd.OutOrStdout(), root, args[0], strings.Join(args[1:], ""))
 		},
 	}
 
@@ -285,7 +299,7 @@ func newSessionsCmd(p program) *cobra.Command {
 			return err
 		},
 	}
-	cmd.AddCommand(list, verify, export, importCmd, repair, gc)
+	cmd.AddCommand(list, verify, trace, export, importCmd, repair, gc)
 	return cmd
 }
 
