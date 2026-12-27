@@ -302,9 +302,8 @@ func TestABackgroundChildsAnswerWakesAnIdleSession(t *testing.T) {
 
 // A child that ends while the parent's run is going joins that run:
 // one run, and the parent's next request holds the answer.
-// Serial: the child's answer has 50 ms to reach the parent's run before it goes
-// on, which under load it might not.
 func TestABackgroundChildThatEndsMidRunJoinsIt(t *testing.T) {
+	t.Parallel()
 	m := &bgModels{
 		parentCalls: sideCalls("find it"),
 		parentGate:  make(chan struct{}),
@@ -312,19 +311,25 @@ func TestABackgroundChildThatEndsMidRunJoinsIt(t *testing.T) {
 	}
 	_, s := bgSession(t, m)
 	var starts atomic.Int32
+	var came atomic.Bool
 	s.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-		if _, ok := ev.(*agentturn.RunStart); ok {
+		switch ev := ev.(type) {
+		case *agentturn.RunStart:
 			starts.Add(1)
+		case *agentturn.Queued:
+			if _, late := agentsession.LateOf(ev.Item); late {
+				came.Store(true)
+			}
 		}
 		return nil
 	})
 	done := make(chan error, 1)
 	go func() { _, err := run(context.Background(), s, "go"); done <- err }()
-	// The parent is held after the call's output, so its run is going
-	// when the child's answer comes.
+	// The parent is held after the call's output, so its run is going when the
+	// child's answer comes, which is some time after the child ends: its record
+	// is written, and the end of its task is asked for (ext/a2a's taskPoll).
 	waitFor(t, "the parent held", func() bool { return m.gated.Load() })
-	waitFor(t, "the child to end", func() bool { _, ended := m.childrenLive(); return ended == 1 })
-	time.Sleep(50 * time.Millisecond)
+	waitFor(t, "the child's answer", came.Load)
 	close(m.parentGate)
 	if err := <-done; err != nil {
 		t.Fatal(err)
