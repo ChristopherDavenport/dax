@@ -401,9 +401,10 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 		// RFC 0002 draft 0.4 (the user's decision): an abort of the run
 		// cancels the tasks its calls started.
 		{"aborted", true, func(t *testing.T, m *bgModels, s *agent.Session) {
+			id := startedTask(t, s)
 			s.Abort()
 			waitFor(t, "the task cancelled", func() bool {
-				l, _ := callOf(t, s, "tasks", `{}`)
+				l, _ := callOf(t, s, "task_output", `{"id":"`+id+`"}`)
 				return strings.Contains(l, "  cancelled")
 			})
 		}, "cancelled: aborted"},
@@ -479,10 +480,11 @@ func TestAnAbortsCancelledChildReachesTheNextRun(t *testing.T) {
 	go func() { _, _ = run(context.Background(), s, "go") }()
 	waitFor(t, "the parent held", func() bool { return m.gated.Load() })
 	waitFor(t, "the child to be working", func() bool { live, _ := m.childrenLive(); return live == 1 })
+	id := startedTask(t, s)
 	s.Abort()
 	waitFor(t, "the run to end", func() bool { return idle(s) })
 	waitFor(t, "the task cancelled", func() bool {
-		l, _ := callOf(t, s, "tasks", `{}`)
+		l, _ := callOf(t, s, "task_output", `{"id":"`+id+`"}`)
 		return strings.Contains(l, "  cancelled")
 	})
 	if m.parentSaw("cancelled (aborted)") {
