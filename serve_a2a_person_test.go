@@ -19,8 +19,10 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2asrv"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/skills"
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
@@ -160,37 +162,135 @@ func TestAnA2ACallerReadsNoLearnedSkill(t *testing.T) {
 	}
 }
 
-// instructionsSeen is a model that keeps the instructions of every
-// request it is sent.
-type instructionsSeen struct {
-	*steps
-	mu  sync.Mutex
-	got []string
+// The words that say whose a request is: each side's own message is in every
+// request of its conversation, and the brief it gives its peer in every one of
+// that peer's.
+const (
+	personSays, personBriefs = "hello from the person", "the person's errand"
+	callerSays, callerBriefs = "look around for the caller", "the caller's errand"
+)
+
+// asked is a request a model was sent, and whether the session took it for an
+// A2A caller's.
+type asked struct {
+	instructions, input string
+	tools               []string
+	caller              bool
 }
 
-func (m *instructionsSeen) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	m.mu.Lock()
-	m.got = append(m.got, req.Instructions)
-	m.mu.Unlock()
-	return m.steps.CreateStream(ctx, req, sink)
-}
-
-// seen are the instructions sent since the last call, and forgets them.
-func (m *instructionsSeen) seen() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := m.got
-	m.got = nil
-	return out
-}
-
-// holdsAPeers fails unless a peer made one of the requests whose
-// instructions are given: without one, a check of them says nothing of peers.
-func holdsAPeers(t *testing.T, instructions []string) {
+// ofCaller says whether r is the caller's, by its words alone: what the session
+// takes it for is what leaves the person's own out, and so says nothing of a
+// request it took wrongly. One of neither side, or of both, fails the test.
+func (r asked) ofCaller(t *testing.T) bool {
 	t.Helper()
-	if !slices.ContainsFunc(instructions, func(in string) bool { return strings.Contains(in, "You are a sub-agent of dax") }) {
-		t.Fatalf("none of the %d requests was a peer's", len(instructions))
+	person := strings.Contains(r.input, personSays) || strings.Contains(r.input, personBriefs)
+	caller := strings.Contains(r.input, callerSays) || strings.Contains(r.input, callerBriefs)
+	if person == caller {
+		t.Fatalf("a request of the person's: %v, of the caller's: %v; offers %v; input %s", person, caller, r.tools, r.input)
 	}
+	if caller != r.caller {
+		t.Errorf("the session took a request for a caller's: %v, and its words are the caller's: %v; input %s", r.caller, caller, r.input)
+	}
+	return caller
+}
+
+// bothSides is a model that has the person's conversation and the caller's each
+// send a peer of its own the side's brief, and keeps every request.
+type bothSides struct {
+	person, caller *steps
+	env            extension.Env
+	mu             sync.Mutex
+	got            []asked
+}
+
+func (m *bothSides) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	input, err := json.Marshal(req.Input)
+	if err != nil {
+		return err
+	}
+	r := asked{instructions: req.Instructions, input: string(input)}
+	for _, t := range req.Tools {
+		if f, ok := t.(*openresponses.FunctionTool); ok {
+			r.tools = append(r.tools, f.Name)
+		}
+	}
+	_, r.caller = m.env.Caller(ctx)
+	m.mu.Lock()
+	m.got = append(m.got, r)
+	m.mu.Unlock()
+	if strings.Contains(r.input, callerSays) {
+		return m.caller.CreateStream(ctx, req, sink)
+	}
+	return m.person.CreateStream(ctx, req, sink)
+}
+
+// sides are the requests so far, the person's and the caller's, each side's
+// peer's among its own. Whose one is, its words say and not when it came: the
+// answer of the person's peer starts a run of theirs at any time, the caller's
+// own among them.
+func (m *bothSides) sides(t *testing.T) (person, caller []asked) {
+	t.Helper()
+	m.mu.Lock()
+	got := slices.Clone(m.got)
+	m.mu.Unlock()
+	for _, r := range got {
+		if r.ofCaller(t) {
+			caller = append(caller, r)
+		} else {
+			person = append(person, r)
+		}
+	}
+	return person, caller
+}
+
+// instructed is the instructions of rs, joined.
+func instructed(rs []asked) string {
+	var in []string
+	for _, r := range rs {
+		in = append(in, r.instructions)
+	}
+	return strings.Join(in, "\n")
+}
+
+// runBothSides has the person of a session with options as edit makes them send
+// a peer on an errand, serves the session, and has a caller do the same. It
+// fails when the caller's own requests and its peer's are not all there.
+func runBothSides(t *testing.T, edit func(*agent.Options)) (*bothSides, *a2aServed) {
+	t.Helper()
+	m := &bothSides{person: &steps{parent: askPeer(personBriefs)}, caller: &steps{parent: askPeer(callerBriefs)}}
+	rig := startRig(t, m.person, peerRules, func(o *agent.Options) {
+		edit(o)
+		o.Streamer = m
+		o.Extensions = append(o.Extensions, extension.Extension{Name: "test-probe", Kit: func(env extension.Env) ([]agentkit.Option, error) {
+			m.env = env
+			return nil, nil
+		}})
+	}, nil, false)
+	if _, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText(personSays)); err != nil {
+		t.Fatal(err)
+	}
+	s := serveA2A(t, rig, false, t.TempDir())
+	if _, err := send(t, s.client(aliceToken), say("c1", callerSays)); err != nil {
+		t.Fatal(err)
+	}
+	_, theirs := m.sides(t)
+	if own := slices.ContainsFunc(theirs, func(r asked) bool { return strings.Contains(r.input, callerSays) }); !own ||
+		!slices.ContainsFunc(theirs, func(r asked) bool { return !strings.Contains(r.input, callerSays) }) || len(theirs) < 4 {
+		t.Fatalf("the caller's run made %d requests, want its own and its peer's", len(theirs))
+	}
+	return m, s
+}
+
+// personAgain has the person ask once more, and is the instructions of the
+// requests of that run.
+func (m *bothSides) personAgain(t *testing.T, s *a2aServed) string {
+	t.Helper()
+	const again = "and again from the person"
+	if _, err := driveAnswered(t, t.Context(), s.rig.sess, agent.Rules{}, openresponses.UserText(again)); err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := m.sides(t)
+	return instructed(slices.DeleteFunc(mine, func(r asked) bool { return !strings.Contains(r.input, again) }))
 }
 
 // A caller's requests, its own and its peers', carry no memory
@@ -198,26 +298,14 @@ func holdsAPeers(t *testing.T, instructions []string) {
 // included, is shown to the person's own requests alone, and the
 // caller's conversation records none of it (#157's review, H1).
 func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
-	m := &instructionsSeen{steps: &steps{parent: askPeer("look")}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
-		withThePersonsOwn(t)(o)
-		o.Streamer = m
-	}, nil, false)
-	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
-		t.Fatal(err)
-	}
-	if mine := strings.Join(m.seen(), "\n"); !strings.Contains(mine, "zebra") {
+	m, s := runBothSides(t, withThePersonsOwn(t))
+	person, theirs := m.sides(t)
+	if mine := instructed(person); !strings.Contains(mine, "zebra") {
 		t.Fatalf("the person's own requests carry no memory block:\n%s", mine)
 	}
-	s := serveA2A(t, rig, false, t.TempDir())
-	if _, err := send(t, s.client(aliceToken), say("c1", "look around")); err != nil {
-		t.Fatal(err)
-	}
-	theirs := m.seen()
-	holdsAPeers(t, theirs)
-	for _, in := range theirs {
-		if strings.Contains(in, "zebra") || strings.Contains(in, "launch-code") {
-			t.Errorf("a caller's request carries the person's memory:\n%s", in)
+	for _, r := range theirs {
+		if strings.Contains(r.instructions, "zebra") || strings.Contains(r.instructions, "launch-code") {
+			t.Errorf("a caller's request carries the person's memory:\n%s", r.instructions)
 		}
 	}
 	data, err := json.Marshal(s.session("c1").Entries())
@@ -228,10 +316,7 @@ func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
 		t.Error("the caller's conversation records the person's memory")
 	}
 	// The person's next request still carries it.
-	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("again")); err != nil {
-		t.Fatal(err)
-	}
-	if mine := strings.Join(m.seen(), "\n"); !strings.Contains(mine, "zebra") {
+	if mine := m.personAgain(t, s); !strings.Contains(mine, "zebra") {
 		t.Errorf("after a caller's run, the person's requests carry no memory block:\n%s", mine)
 	}
 }
@@ -241,30 +326,18 @@ func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
 // own and its peers', list the installed skill and not the learned
 // one, which the person's own requests still list.
 func TestAnA2ACallersCatalogueLeavesOutLearnedSkills(t *testing.T) {
-	m := &instructionsSeen{steps: &steps{parent: askPeer("look")}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
-		withThePersonsOwn(t)(o)
-		o.Streamer = m
-	}, nil, false)
-	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
-		t.Fatal(err)
-	}
-	if mine := strings.Join(m.seen(), "\n"); !strings.Contains(mine, "secret-recipe") || !strings.Contains(mine, "house-style") {
+	m, _ := runBothSides(t, withThePersonsOwn(t))
+	person, theirs := m.sides(t)
+	if mine := instructed(person); !strings.Contains(mine, "secret-recipe") || !strings.Contains(mine, "house-style") {
 		t.Fatalf("the person's own requests do not list both skills:\n%s", mine)
 	}
-	s := serveA2A(t, rig, false, t.TempDir())
-	if _, err := send(t, s.client(aliceToken), say("c1", "look around")); err != nil {
-		t.Fatal(err)
-	}
-	theirs := m.seen()
-	holdsAPeers(t, theirs)
-	for _, in := range theirs {
-		if strings.Contains(in, "secret-recipe") {
-			t.Errorf("a caller's request lists the learned skill:\n%s", in)
+	for _, r := range theirs {
+		if strings.Contains(r.instructions, "secret-recipe") {
+			t.Errorf("a caller's request lists the learned skill:\n%s", r.instructions)
 		}
 	}
-	if !strings.Contains(theirs[0], "house-style") {
-		t.Errorf("the caller's request does not list the installed skill:\n%s", theirs[0])
+	if !strings.Contains(theirs[0].instructions, "house-style") {
+		t.Errorf("the caller's request does not list the installed skill:\n%s", theirs[0].instructions)
 	}
 }
 
@@ -311,9 +384,7 @@ func TestA2AIsNotServedOverThePersonsOwnFiles(t *testing.T) {
 // of it (#157's review, L-b).
 func TestAnA2ACallersRequestsCarryNotThePersonsAgentsMD(t *testing.T) {
 	const personal, global, project = "PERSONAL-RULE-ostrich", "GLOBAL-RULE-heron", "PROJECT-RULE-otter"
-	m := &instructionsSeen{steps: &steps{parent: askPeer("look")}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
-		o.Streamer = m
+	m, s := runBothSides(t, func(o *agent.Options) {
 		o.AgentsMD = true
 		g := filepath.Join(t.TempDir(), "rules.md")
 		for p, text := range map[string]string{
@@ -329,26 +400,18 @@ func TestAnA2ACallersRequestsCarryNotThePersonsAgentsMD(t *testing.T) {
 			}
 		}
 		o.AgentsMDGlobal = []string{g}
-	}, nil, false)
-	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
-		t.Fatal(err)
-	}
-	if mine := strings.Join(m.seen(), "\n"); !strings.Contains(mine, personal) || !strings.Contains(mine, global) || !strings.Contains(mine, project) {
+	})
+	person, theirs := m.sides(t)
+	if mine := instructed(person); !strings.Contains(mine, personal) || !strings.Contains(mine, global) || !strings.Contains(mine, project) {
 		t.Fatalf("the person's own requests lack an AGENTS.md:\n%s", mine)
 	}
-	s := serveA2A(t, rig, false, t.TempDir())
-	if _, err := send(t, s.client(aliceToken), say("c1", "look around")); err != nil {
-		t.Fatal(err)
-	}
-	theirs := m.seen()
-	holdsAPeers(t, theirs)
-	for _, in := range theirs {
-		if strings.Contains(in, personal) || strings.Contains(in, global) {
-			t.Errorf("a caller's request carries the person's own AGENTS.md:\n%s", in)
+	for _, r := range theirs {
+		if strings.Contains(r.instructions, personal) || strings.Contains(r.instructions, global) {
+			t.Errorf("a caller's request carries the person's own AGENTS.md:\n%s", r.instructions)
 		}
 	}
-	if !strings.Contains(theirs[0], project) {
-		t.Errorf("a caller's request lacks the project's AGENTS.md:\n%s", theirs[0])
+	if !strings.Contains(theirs[0].instructions, project) {
+		t.Errorf("a caller's request lacks the project's AGENTS.md:\n%s", theirs[0].instructions)
 	}
 	data, err := json.Marshal(s.session("c1").Entries())
 	if err != nil {
@@ -357,10 +420,7 @@ func TestAnA2ACallersRequestsCarryNotThePersonsAgentsMD(t *testing.T) {
 	if strings.Contains(string(data), personal) || strings.Contains(string(data), global) {
 		t.Error("the caller's conversation records the person's own AGENTS.md")
 	}
-	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("again")); err != nil {
-		t.Fatal(err)
-	}
-	if mine := strings.Join(m.seen(), "\n"); !strings.Contains(mine, personal) {
+	if mine := m.personAgain(t, s); !strings.Contains(mine, personal) {
 		t.Errorf("after a caller's run, the person's requests lack their AGENTS.md:\n%s", mine)
 	}
 }
@@ -427,40 +487,18 @@ func TestAnA2ACallersPeerIsGivenNoToolBeyondTheDefault(t *testing.T) {
 // their definitions out, and so does the agent card, while the
 // person's own requests still offer them (#157's review, L-c).
 func TestAnA2ACallerIsNotOfferedThePersonsTools(t *testing.T) {
-	m := &toolsSeen{steps: &steps{parent: askPeer("look")}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
-		withThePersonsOwn(t)(o)
-		o.Streamer = m
-	}, nil, false)
-	if _, err := driveAnswered(t, t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello")); err != nil {
-		t.Fatal(err)
-	}
+	m, s := runBothSides(t, withThePersonsOwn(t))
 	kept := []string{"memory_save", "memory_search", "skill_manage"}
-	mine := m.seen()
+	mine, theirs := m.sides(t)
 	for _, name := range kept {
-		if len(mine) == 0 || !slices.Contains(mine[0], name) {
-			t.Fatalf("the person's request does not offer %s: %v", name, mine)
+		if !slices.ContainsFunc(mine, func(r asked) bool { return slices.Contains(r.tools, name) }) {
+			t.Fatalf("the person's requests do not offer %s", name)
 		}
 	}
-	s := serveA2A(t, rig, false, t.TempDir())
-	if _, err := send(t, s.client(aliceToken), say("c1", "look around")); err != nil {
-		t.Fatal(err)
-	}
-	theirs := m.seen()
-	if len(theirs) < 4 {
-		t.Fatalf("the caller's run made %d requests, want its own and its peer's", len(theirs))
-	}
-	var sub bool
-	for _, names := range theirs {
-		sub = sub || !slices.Contains(names, "peer_create")
-		for _, name := range append(kept, "memory_patch", "memory_forget", "memory_insert") {
-			if slices.Contains(names, name) {
-				t.Errorf("a caller's request offers %s: %v", name, names)
-			}
+	for _, r := range theirs {
+		if slices.ContainsFunc(r.tools, func(n string) bool { return n == "skill_manage" || strings.HasPrefix(n, "memory_") }) {
+			t.Errorf("a caller's request offers the person's tools: %v; input %s", r.tools, r.input)
 		}
-	}
-	if !sub {
-		t.Error("no request of the caller's sub-agent was seen")
 	}
 	_, body, _ := get(t, http.DefaultClient, s.url+a2asrv.WellKnownAgentCardPath, aliceToken, nil)
 	for _, name := range kept {
