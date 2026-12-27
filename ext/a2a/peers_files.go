@@ -73,7 +73,7 @@ func (c *peerSet) senderFiles(ctx context.Context, named toolList) (*tool.Files,
 		if made = n.workspace; made != "" {
 			read = "mcp__" + made + "__" + readTool
 		}
-		holds = slices.Contains(n.held, read)
+		holds = slices.Contains(n.has.Tools, read)
 	} else {
 		// An A2A caller too: it is offered the session's tools but the
 		// person's alone (agent.PeerConfig), which read is not.

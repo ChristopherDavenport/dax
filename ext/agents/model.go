@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -35,13 +34,14 @@ var roles = []string{"main", "subagent"}
 // modelField is the argument a call names the model in.
 const modelField = "model"
 
-// modelDesc is the description of a created peer's model argument: the
+// ModelDescription is the description of a created peer's model argument
+// (dax-a2a's agent_create): the
 // catalogue's entries, sorted by name, each "name (provider): use" with
 // the default marked, or with no catalogue the sub-agent model as the
 // default, then any other id. It is fixed when the session is
 // assembled and the same for the same configuration, so the prefix
 // stays cached; /model moves on without it.
-func (o Options) modelDesc(env extension.Env) string {
+func (o Options) ModelDescription(env extension.Env) string {
 	var b strings.Builder
 	if len(o.Models) > 0 {
 		b.WriteString("The model the agent runs, by the name of one of these entries: ")
@@ -59,21 +59,12 @@ func (o Options) modelDesc(env extension.Env) string {
 			}
 		}
 		b.WriteString(". ")
-	} else if sub := o.fallback(env); sub != "" {
+	} else if sub := o.SubagentDefault(env); sub != "" {
 		b.WriteString("The model the agent runs: " + sub + " (default), the sub-agent model. ")
 	}
 	b.WriteString("Or a model id as the provider spells it, which asks the user first")
 	return b.String()
 }
-
-// ModelDescription is the description of a created peer's model
-// argument (dax-a2a's agent_create), which lists the session's entries.
-func (o Options) ModelDescription(env extension.Env) string { return o.modelDesc(env) }
-
-// SubagentDefault is the sub-agent default as the session has it at
-// assembly; "" when there is none, and so no peer is created: dax-a2a's
-// agent_create is not offered.
-func (o Options) SubagentDefault(env extension.Env) string { return o.fallback(env) }
 
 // sorted are the catalogue's entries by name.
 func (o Options) sorted() []ModelEntry {
@@ -92,11 +83,11 @@ func (o Options) entry(name string) (ModelEntry, bool) {
 	return ModelEntry{}, false
 }
 
-// fallback is the sub-agent default as the session has it at assembly:
+// SubagentDefault is the sub-agent default as the session has it at assembly:
 // the catalogue's Default entry's name, else the session's sub-agent
 // model (/model subagent, a record's), else Options.Model; "" for none,
-// when no peer is created.
-func (o Options) fallback(env extension.Env) string {
+// when no peer is created and agent_create is not offered.
+func (o Options) SubagentDefault(env extension.Env) string {
 	for _, e := range o.Models {
 		if e.Default {
 			return e.Name
@@ -123,11 +114,11 @@ func (o Options) roleRefused(id string) error {
 	return fmt.Errorf("model %q: there are no roles; name one of the entries %s, or a model id as the provider spells it", id, strings.Join(names, ", "))
 }
 
-// modelOf is the model a call's arguments name, "" for none. It
-// refuses a key that is model in another case, which the tool's
+// ModelOf is the model a call's arguments name, "" for none, as agent_create's
+// claim and run read it. It refuses a key that is model in another case, which the tool's
 // decoder would take for it: the claim and the run read the same
 // argument or neither does.
-func modelOf(args json.RawMessage) (string, error) {
+func ModelOf(args json.RawMessage) (string, error) {
 	if len(bytes.TrimSpace(args)) == 0 {
 		return "", nil
 	}
@@ -151,12 +142,13 @@ func modelOf(args json.RawMessage) (string, error) {
 	return id, nil
 }
 
-// configured reports whether id is one the user chose: none (the
+// Configured reports whether id is one the user chose, any other being claimed
+// to the policy by the call that names it: none (the
 // default), an entry's name or model id, or with no catalogue the
 // sub-agent model. A role is counted too: the call is refused when it
 // runs (pick), with nothing to ask. The primary's model is not counted
 // unless the catalogue lists it.
-func (o Options) configured(env extension.Env, id string) bool {
+func (o Options) Configured(env extension.Env, id string) bool {
 	if id == "" || slices.Contains(roles, id) {
 		return true
 	}
@@ -172,53 +164,53 @@ func (o Options) configured(env extension.Env, id string) bool {
 	return id == sub || id == o.Model
 }
 
-// pick is cfg for one sub-agent call on the model id names: an entry
-// by its name runs its model id with its effort and think, anything
+// pick is the model id one sub-agent call runs and the reasoning it asks for:
+// an entry by its name runs its model id with its effort and think, anything
 // else the id with the effort /think sets now fitted to it. The
 // streamer stays the session's, which routes by id. An id the session's
 // provider does not know fails the child's first request with the
 // provider's own error, at once and at no cost. Under a cost limit an
 // id with no price is refused here, before the child starts: one call
 // to an unpriced model would stop every later call of the session.
-func (o Options) pick(ctx context.Context, env extension.Env, cfg agentturn.Config, id string) (agentturn.Config, error) {
+func (o Options) pick(ctx context.Context, env extension.Env, id string) (string, openresponses.ReasoningConfig, error) {
+	var none openresponses.ReasoningConfig
 	if slices.Contains(roles, id) {
-		return cfg, o.roleRefused(id)
+		return "", none, o.roleRefused(id)
 	}
 	sub, think := o.now(env)
 	if id == "" {
 		id = sub
 	}
 	if id == "" {
-		return cfg, errors.New("no sub-agent model is configured; name a model id as the provider spells it")
+		return "", none, errors.New("no sub-agent model is configured; name a model id as the provider spells it")
 	}
 	if e, ok := o.entry(id); ok {
-		return o.onEntry(ctx, env, cfg, e, think), nil
+		return e.Model, reasoning(ctx, env, e, think), nil
 	}
 	if strings.TrimSpace(id) != id || strings.ContainsAny(id, " \t\r\n") {
-		return cfg, fmt.Errorf("model %q: want an entry's name or a model id as the provider spells it", id)
+		return "", none, fmt.Errorf("model %q: want an entry's name or a model id as the provider spells it", id)
 	}
 	if err := env.Priced(id); err != nil {
-		return cfg, err
+		return "", none, err
 	}
-	return call(ctx, env, cfg, id, think), nil
+	return id, env.Reasoning(ctx, id, think), nil
 }
 
-// onEntry is cfg on an entry's model: its think, when it sets one, in
-// place of the session's, and its effort in place of /think's, fitted
+// reasoning is what an entry's model is asked for: its think, when it sets one,
+// in place of the session's, and its effort in place of /think's, fitted
 // to the model as /think's is.
-func (o Options) onEntry(ctx context.Context, env extension.Env, cfg agentturn.Config, e ModelEntry, think bool) agentturn.Config {
+func reasoning(ctx context.Context, env extension.Env, e ModelEntry, think bool) openresponses.ReasoningConfig {
 	if e.Think != nil {
 		think = *e.Think
 	}
-	cfg = call(ctx, env, cfg, e.Model, think)
-	if think && e.Effort != "" {
-		r := openresponses.ReasoningConfig{Summary: openresponses.ReasoningSummaryAuto}
-		if e.Effort == "max" {
-			r.SetExtendedEffort(e.Effort)
-		} else {
-			r.Effort = openresponses.ReasoningEffort(e.Effort)
-		}
-		cfg.Reasoning = env.Fit(ctx, e.Model, r)
+	if !think || e.Effort == "" {
+		return env.Reasoning(ctx, e.Model, think)
 	}
-	return cfg
+	r := openresponses.ReasoningConfig{Summary: openresponses.ReasoningSummaryAuto}
+	if e.Effort == "max" {
+		r.SetExtendedEffort(e.Effort)
+	} else {
+		r.Effort = openresponses.ReasoningEffort(e.Effort)
+	}
+	return env.Fit(ctx, e.Model, r)
 }

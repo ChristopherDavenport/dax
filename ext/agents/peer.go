@@ -1,17 +1,16 @@
 package agents
 
-// What dax-a2a's created peers need of this package: a peer's
-// instructions, model and tools are resolved here (base, pick, grant).
+// What dax-a2a's created peers need of this package: what a peer is and has
+// is settled here (pick, grant), and its kit built.
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
-	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -44,86 +43,83 @@ type PeerSpec struct {
 	// one, Tools beside them.
 	Workspace string
 	// Workdir is the directory the peer works from, inside the workspace
-	// and relative to its root, "" for the session's own. It is focus and
-	// not isolation: the peer shares the workspace and the policy.
+	// and relative to its root, "" for the session's own. Its prompt says so;
+	// its runs carry it (extension.WithWorkdir), where the session carries its
+	// calls out from. It is focus and not isolation: the peer shares the
+	// workspace and the policy.
 	Workdir string
+	// Note ends the peer's prompt.
+	Note string
 }
 
-// PeerConfig is the configuration of a created peer: base, under the
-// peer's name and description, on the model the spec names (pick) with
-// the tools it names (grant), each of its calls decided as a sub-agent's
-// of that name (extension.Env.ChildPolicy). Instructions the spec gives
-// are its own prompt (ownInstructions); the caller adds the kit's parts
-// (the memory block, the AGENTS.md chain). ctx is the context of the
-// call that creates the peer, which says whose call it is (grant).
+// Made is a created peer that is defined and not built.
+type Made struct {
+	// Definition is what the peer is and has: what it may hand on, but for
+	// what Build is given.
+	agentkit.Definition
+	tools     []agenttool.Tool
+	reasoning openresponses.ReasoningConfig
+}
+
+// Define is the peer p describes: what the session gives an agent by default
+// (extension.Env.AgentDefault) under the peer's name and prompt, on the model p
+// names (pick), with the tools it names (grant), and never more than whoever
+// creates it has. ctx is the context of the call that creates the peer, which
+// says whose call it is.
 //
 // A model id the user did not choose is run as named: the tool that
 // creates the peer claims it (dax-a2a's peer_model, read with ModelOf and
 // Configured), and it is priced here.
-func (o Options) PeerConfig(ctx context.Context, env extension.Env, p PeerSpec) (agentturn.Config, error) {
-	return o.peerConfig(ctx, env, p)
-}
-
-// Configured reports whether id names a model the user chose, "" among
-// them for the default: a call naming any other claims it to the policy.
-func (o Options) Configured(env extension.Env, id string) bool { return o.configured(env, id) }
-
-// ModelOf is the model a call's arguments name in their model field, ""
-// for none, as agent_create's claim and run read it: a key that is model
-// in another case is refused.
-func ModelOf(args json.RawMessage) (string, error) { return modelOf(args) }
-
-// peerConfig is PeerConfig.
-func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) (agentturn.Config, error) {
-	cfg := o.base(env)
-	cfg.Name, cfg.Description = p.Name, p.Description
-	cfg.Instructions = ownInstructions(env, p.Instructions)
-	// A model id the user did not choose is the caller's to have claimed
-	// first; pick refuses one with no price under a cost limit.
-	cfg, err := o.pick(ctx, env, cfg, p.Model)
+func (o Options) Define(ctx context.Context, env extension.Env, p PeerSpec) (Made, error) {
+	m := Made{Definition: env.AgentDefault(ctx)}
+	model, reasoning, err := o.pick(ctx, env, p.Model)
 	if err != nil {
-		return cfg, err
+		return m, err
 	}
 	names, told, err := inWorkspace(ctx, env, p)
 	if err != nil {
-		return cfg, err
+		return m, err
 	}
-	cfg.Instructions += told
-	tools, changed, err := o.grant(ctx, env, cfg.Tools, names)
-	if err != nil {
-		return cfg, err
+	if m.Definition, m.tools, err = o.grant(ctx, env, m.Definition, names); err != nil {
+		return m, err
 	}
-	if changed {
-		cfg.Tools, cfg.ToolProvider = tools, nil
-	}
-	cfg.BeforeToolCall = env.ChildPolicy(p.Name)
+	m.Name, m.Description, m.Model, m.reasoning = p.Name, p.Description, model, reasoning
 	// Where the peer's own tools act, which is not where its creator's do
 	// when it has fewer.
-	names = make([]string, len(cfg.Tools))
-	for i, t := range cfg.Tools {
-		names[i] = t.Name()
+	m.Instructions = env.WithWorkspaces(ownInstructions(env, p.Instructions)+told, m.Tools)
+	if p.Workdir != "" {
+		m.Instructions = strings.TrimSpace(m.Instructions) + "\n\nYour working directory is " + p.Workdir + ", inside the shared workspace: " +
+			"relative paths and the commands you run start there. The rest of the workspace is the same files the main agent sees, under the same policy."
 	}
-	cfg.Instructions = env.WithWorkspaces(cfg.Instructions, names)
-	// Before the working directory is put on the tools, so that each reads a path
-	// from where the policy decided on it. grant has left no ToolProvider.
+	m.Instructions += p.Note
 	for _, n := range p.Beside {
-		if slices.Contains(names, n) {
+		if slices.Contains(m.Tools, n) {
 			continue
 		}
 		t, ok := env.Tool(n)
 		if !ok {
-			return cfg, fmt.Errorf("the session has no %s to give the agent", n)
+			return m, fmt.Errorf("the session has no %s to give the agent", n)
 		}
-		cfg.Tools = append(slices.Clip(cfg.Tools), t)
+		m.Tools, m.tools = append(slices.Clip(m.Tools), n), append(m.tools, t)
 	}
-	dir := p.Workdir
-	if dir == "." {
-		dir = ""
+	return m, nil
+}
+
+// Build is the kit of m, one for all its conversations, its calls decided as a
+// sub-agent's of its name (extension.Env.ChildPolicy), with the tools own that
+// come with being a peer.
+func (m Made) Build(ctx context.Context, env extension.Env, own []agenttool.Tool, opts ...agentkit.Option) (*agentkit.Kit, error) {
+	d := m.Definition
+	d.Tools = slices.Clip(d.Tools)
+	for _, t := range own {
+		d.Tools = append(d.Tools, t.Name())
 	}
-	if dir != "" {
-		cfg = inWorkdir(cfg, dir)
-	}
-	return cfg, nil
+	return env.NewAgent(ctx, d, append(slices.Clip(m.tools), own...), append(opts,
+		agentkit.WithReasoning(m.reasoning),
+		agentkit.WithBeforeTurn(lastTurn(m.MaxTurns)),
+		agentkit.WithBeforeToolCall(env.ChildPolicy(m.Name)),
+		// A memory tool it was not given is one its memory brings.
+		agentkit.WithToolFilter(func(_ string, t agenttool.Tool) bool { return slices.Contains(d.Tools, t.Name()) }))...)
 }
 
 // workspaceNote is what a peer made to work in a workspace is told, before the
@@ -139,7 +135,7 @@ func inWorkspace(ctx context.Context, env extension.Env, p PeerSpec) ([]string, 
 		return p.Tools, "", nil
 	}
 	w, ok := env.Workspaces().Find(p.Workspace)
-	_, nested := ctx.Value(grantKey{}).([]string)
+	_, nested := ctx.Value(grantKey{}).(agentkit.Definition)
 	// The creator's: a peer's those its holder notes, the main agent's the session's.
 	names := slices.DeleteFunc(slices.Clone(w.Tools), func(n string) bool {
 		if nested {
@@ -152,40 +148,4 @@ func inWorkspace(ctx context.Context, env extension.Env, p PeerSpec) ([]string, 
 		return nil, "", fmt.Errorf("no workspace %q: workspaces lists those there are", p.Workspace)
 	}
 	return append(names, p.Tools...), fmt.Sprintf(workspaceNote, p.Workspace, w.Statement), nil
-}
-
-// inWorkdir is cfg for a peer that works from dir (in the workspace, relative to its
-// root): its prompt says so, and every call it makes and every decision about one is
-// made with dir on the context (extension.WithWorkdir), where the session carries them
-// out from dir and its tools run so. It is the session's own policy and extensions, as
-// the main agent's: a workdir is focus.
-func inWorkdir(cfg agentturn.Config, dir string) agentturn.Config {
-	cfg.Instructions = strings.TrimSpace(cfg.Instructions) + "\n\nYour working directory is " + dir + ", inside the shared workspace: " +
-		"relative paths and the commands you run start there. The rest of the workspace is the same files the main agent sees, under the same policy."
-	with := func(ctx context.Context) context.Context { return extension.WithWorkdir(ctx, dir) }
-	if hook := cfg.BeforeToolCall; hook != nil {
-		cfg.BeforeToolCall = func(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
-			return hook(with(ctx), info)
-		}
-	}
-	if turn := cfg.BeforeTurn; turn != nil {
-		cfg.BeforeTurn = func(ctx context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
-			return turn(with(ctx), info)
-		}
-	}
-	root := func(tools []agenttool.Tool) []agenttool.Tool {
-		out := make([]agenttool.Tool, len(tools))
-		for i, t := range tools {
-			t := t
-			out[i] = agenttool.Wrap(t, func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-				return t.Execute(with(ctx), call)
-			})
-		}
-		return out
-	}
-	cfg.Tools = root(cfg.Tools)
-	if p := cfg.ToolProvider; p != nil {
-		cfg.ToolProvider = func(ctx context.Context) []agenttool.Tool { return root(p(ctx)) }
-	}
-	return cfg
 }

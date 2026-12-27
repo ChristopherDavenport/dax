@@ -352,16 +352,12 @@ func TestAnIndexScopeOffersMemoryRead(t *testing.T) {
 	if !slices.Contains(names, "memory_read") {
 		t.Errorf("tools %v lack memory_read", names)
 	}
-	subs, err := memory.New(dir, memory.WithIndex("user")).SubagentTools(env)
+	_, own, err := memory.New(dir, memory.WithIndex("user")).Agent(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var subNames []string
-	for _, tl := range subs {
-		subNames = append(subNames, tl.Name())
-	}
-	if !slices.Equal(subNames, []string{"memory_search", "memory_read"}) {
-		t.Errorf("the sub-agents' memory tools: %v, want memory_search and memory_read", subNames)
+	if !slices.Equal(own.Tools, []string{"memory_search", "memory_read"}) || len(own.Memory) != 0 || len(own.MemoryRead) != 4 {
+		t.Errorf("a made agent has of the memory %+v, want its scopes and archives to read, by memory_search and memory_read", own)
 	}
 	var asked []string
 	if _, err := prompt(ctx, s, "what is my style?", func(c *openresponses.FunctionCall, _ string) bool {

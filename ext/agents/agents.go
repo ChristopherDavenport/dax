@@ -1,7 +1,7 @@
 // Package agents is what a created peer, dax-a2a's agent_create, is built
 // from: the sub-agent model and the user's catalogue (model.go), the
 // tools a creator hands on (grant.go), how deep side units nest
-// (depth.go) and the peer's prompt and configuration (base.go, peer.go);
+// (depth.go) and the peer's prompt and definition (base.go, peer.go);
 // and the result a call's work ends in when it ran as a task (late.go).
 // It is no extension: a program offers peers with dax-a2a, given these
 // Options.
@@ -13,10 +13,7 @@
 package agents
 
 import (
-	"context"
 	"slices"
-
-	"github.com/ChristopherDavenport/agentturn"
 
 	"github.com/ChristopherDavenport/dax/extension"
 )
@@ -91,7 +88,7 @@ func (o Options) now(env extension.Env) (model string, think bool) {
 		}
 		return live, think
 	}
-	return o.fallback(env), think
+	return o.SubagentDefault(env), think
 }
 
 // HasDefault reports whether o names a sub-agent default: the
@@ -104,14 +101,6 @@ func (o Options) HasDefault() bool {
 		return slices.ContainsFunc(o.Models, func(e ModelEntry) bool { return e.Default })
 	}
 	return o.Model != ""
-}
-
-// call is cfg for one side unit's call on model, with the effort /think
-// sets now fitted to it.
-func call(ctx context.Context, env extension.Env, cfg agentturn.Config, model string, think bool) agentturn.Config {
-	cfg.ModelName = model
-	cfg.Reasoning = env.Reasoning(ctx, model, think)
-	return cfg
 }
 
 // onlyYourTools ends each peer's own prompt: the parts it is shown after

@@ -17,8 +17,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/ChristopherDavenport/agentkit"
 )
 
 // notConfigured is why a holder does not reach a configured agent it was handed.
@@ -28,7 +26,7 @@ const notConfigured = "the user's config names no such agent now"
 // to the peer called holder: those the user configured by name, and peers it
 // created, each built if it is not, with
 // the tools it was resolved to as the ones named. The caller holds c.mu.
-func (c *peerSet) originals(ctx context.Context, kit *agentkit.Kit, holder string, names []string) ([]Definition, error) {
+func (c *peerSet) originals(ctx context.Context, holder string, names []string) ([]Definition, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
@@ -37,7 +35,7 @@ func (c *peerSet) originals(ctx context.Context, kit *agentkit.Kit, holder strin
 	level := 0
 	if nestedKey(c.key) {
 		note := c.noteOf()
-		if !slices.Contains(note.held, AgentSendTool) {
+		if !slices.Contains(note.has.Tools, AgentSendTool) {
 			return nil, errors.New("agents: you cannot send to agents yourself, so you cannot give any")
 		}
 		level = note.level
@@ -73,7 +71,7 @@ func (c *peerSet) originals(ctx context.Context, kit *agentkit.Kit, holder strin
 		case c.closingNames[n]:
 			return nil, fmt.Errorf("agents: %s is being closed", n)
 		}
-		p, why := c.ensure(ctx, kit, n)
+		p, why := c.ensure(ctx, n)
 		switch {
 		case p == nil && why != "":
 			return nil, errors.New("agents: " + why)
@@ -85,7 +83,7 @@ func (c *peerSet) originals(ctx context.Context, kit *agentkit.Kit, holder strin
 			return nil, fmt.Errorf("agents: %s: %s", n, p.workspaceGone())
 		}
 		h := p.def
-		h.Tools, h.ResolvedModel = p.given, p.cfg.ModelName
+		h.Tools, h.ResolvedModel = p.has.Tools, p.has.Model
 		h.Events, h.Generation, h.Made, h.order = nil, 0, nil, 0
 		for _, t := range h.Tools {
 			if _, made := c.env.Workspaces().Tool(t); made {
@@ -116,7 +114,7 @@ func (c *peerSet) handOn(ctx context.Context, h Definition) Definition {
 		if slices.Contains(h.Made, strings.TrimSpace(n)) {
 			return true
 		}
-		_, err := c.configOf(ctx, Definition{Tools: []string{n}})
+		_, err := c.define(ctx, Definition{Tools: []string{n}}, "")
 		return err != nil
 	})
 	if len(h.Tools) == 0 {

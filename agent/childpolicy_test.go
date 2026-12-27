@@ -323,10 +323,8 @@ func TestAMadeAgentsRuleConsentsToItsCallsEvents(t *testing.T) {
 	if got := consent("c1-0"); got != want {
 		t.Errorf("alone: %q, want %q", got, want)
 	}
-	// Waits for agentkit: VerdictConsent keeps no consent of a held call, and
-	// front/a2a, which releases a made agent's, has no engine to say so to.
-	if got := consent("c2-0"); got != "" {
-		t.Errorf("beside a call that asks: %q; want %q now, and the mark taken away", got, want)
+	if got := consent("c2-0"); got != want {
+		t.Errorf("beside a call that asks: %q, want %q", got, want)
 	}
 	if got := consent("c2-1"); got != "" {
 		t.Errorf("the call that asks: %q, want none before its answer", got)

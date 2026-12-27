@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
@@ -333,10 +334,6 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	if !p.serves(contextID) {
 		return nil, nil, errNotServed
 	}
-	kit := p.c.env.Kit()
-	if kit == nil {
-		return nil, nil, errors.New("the session is not built")
-	}
 	if err := p.c.ended(); err != nil {
 		return nil, nil, err
 	}
@@ -368,28 +365,36 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	// A nested loop's peer is a child of the creating peer's session,
 	// which the call that sent the message names and the request does not.
 	ctx = p.originOf(ctx, contextID)
-	cctx, err := kit.ContinueChild(ctx, contextID)
+	cctx, err := p.kit.ContinueChild(ctx, contextID)
 	if errors.Is(err, session.ErrNoSpawn) {
-		cctx, err = kit.StartChild(ctx, contextID)
+		cctx, err = p.kit.StartChild(ctx, contextID)
 	}
 	detach := func() {}
 	switch {
 	case errors.Is(err, agentkit.ErrNoChildRecorder):
-		cctx = ctx
+		// Recorded nowhere, the kit would take all the peer's conversations for
+		// one, with one fold.
+		cctx = agentpolicy.ContextWithGrantScope(ctx, owner)
 	case err != nil:
 		release()
 		return nil, nil, err
 	default:
-		detach = kit.AttachChild(a)
+		detach = p.kit.AttachChild(a)
 	}
 	// The run is cut when the loop that created the peer ends (loopCtx),
 	// which the session's close ends too.
 	// What the conversation's own peer tools go by (loopNote).
-	note := loopNote{held: p.given, holder: p.holder, level: p.level, events: p.events, handed: p.def.Handed, workspace: p.def.Workspace}
+	note := loopNote{has: p.has, holder: p.holder, level: p.level, events: p.events, handed: p.def.Handed, workspace: p.def.Workspace}
 	if err == nil {
 		note.rec, note.sid = agentkit.RecorderFromContext(cctx), session.SessionIDFromContext(cctx)
 	}
 	p.c.note(owner, note)
+	p.mu.Lock()
+	p.scopes[contextID] = context.WithoutCancel(cctx)
+	p.mu.Unlock()
+	if p.def.Workdir != "" {
+		cctx = extension.WithWorkdir(cctx, p.def.Workdir)
+	}
 	// The tasks its calls hand back go on the session's list under its
 	// name (extension.Env.SharedTasks).
 	rctx, cancel := context.WithCancel(extension.WithHolder(extension.WithAgentName(extension.WithOwner(cctx, owner), p.name), p.holder))

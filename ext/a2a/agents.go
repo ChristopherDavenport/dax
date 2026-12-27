@@ -250,12 +250,12 @@ func (c *peerSet) agent(ctx context.Context, name string) (*entry, error) {
 		}
 		return e, nil
 	}
-	kit, err := c.open(ctx)
+	err := c.open(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	p, why := c.ensure(ctx, kit, name)
+	p, why := c.ensure(ctx, name)
 	switch {
 	case p != nil:
 		return p.entry, nil
@@ -561,7 +561,7 @@ func (h *hub) agentResume(ctx context.Context, started agenttool.Background) (ag
 // made says whether the loop made or was given an agent called name, built or
 // not.
 func (c *peerSet) made(ctx context.Context, name string) bool {
-	if _, err := c.open(ctx); err != nil {
+	if err := c.open(ctx); err != nil {
 		c.env.Log("agents: %v", err)
 		return false
 	}

@@ -472,46 +472,14 @@ func (a *assembly) hook() func(context.Context, agentturn.ToolCallInfo) (*agentt
 
 // env is the session as the extensions' kit options see it.
 type sessionEnv struct {
-	s        *Session
-	a        *assembly
-	te       extension.ToolEnv
-	agentsMD string
-	eng      *atomic.Pointer[agentpolicy.Engine]
-	// sub are the extensions' SubagentTools, built before their kit
-	// options (buildSubagentTools).
-	sub []agenttool.Tool
-}
-
-// buildSubagentTools builds every extension's SubagentTools over e,
-// and checks each: one of the names its extension owns, given once,
-// and annotated read-only and not destructive, since a sub-agent is
-// given it beside the tools that only look.
-func (e *sessionEnv) buildSubagentTools(exts []extension.Extension) error {
-	seen := map[string]bool{}
-	for _, x := range exts {
-		if x.SubagentTools == nil {
-			continue
-		}
-		ts, err := x.SubagentTools(e)
-		if err != nil {
-			return fmt.Errorf("extension %s: %w", x.Name, err)
-		}
-		for _, t := range ts {
-			name := t.Name()
-			an := agenttool.AnnotationsOf(t)
-			switch {
-			case !slices.Contains(x.Owns, name):
-				return fmt.Errorf("extension %s: sub-agent tool %q is not one of the names it owns", x.Name, name)
-			case seen[name]:
-				return fmt.Errorf("extension %s: sub-agent tool %q is given twice", x.Name, name)
-			case !an.ReadOnly || an.Destructive:
-				return fmt.Errorf("extension %s: sub-agent tool %q is not annotated read-only", x.Name, name)
-			}
-			seen[name] = true
-			e.sub = append(e.sub, t)
-		}
-	}
-	return nil
+	s   *Session
+	a   *assembly
+	te  extension.ToolEnv
+	eng *atomic.Pointer[agentpolicy.Engine]
+	// agentOpts and agentOwn are what the extensions give an agent the
+	// session makes (extension.Extension.Agent, forAgents).
+	agentOpts []agentkit.Option
+	agentOwn  agentkit.Definition
 }
 
 var _ extension.Env = (*sessionEnv)(nil)
@@ -533,7 +501,6 @@ func (e *sessionEnv) Dir() string                     { return e.s.opts.Dir }
 func (e *sessionEnv) UserDir() string                 { return e.s.opts.UserDir }
 func (e *sessionEnv) Tools() []agenttool.Tool         { return e.capped(e.a.tools) }
 func (e *sessionEnv) ReadOnlyTools() []agenttool.Tool { return e.capped(e.a.readOnly) }
-func (e *sessionEnv) SubagentTools() []agenttool.Tool { return e.capped(e.sub) }
 
 func (e *sessionEnv) ReloadSkills() { e.s.skillsStale.Store(true) }
 
@@ -602,14 +569,6 @@ func (e *sessionEnv) StartTool(ctx context.Context, name string) (agenttool.Tool
 // Kit implements extension.Env: nil until open has built it.
 func (e *sessionEnv) Kit() *agentkit.Kit { return e.s.Kit }
 
-func (e *sessionEnv) ChildBeforeTurn() func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error) {
-	return e.s.nestedMD
-}
-
-func (e *sessionEnv) ChildBeforeModelCall() func(context.Context, *openresponses.Request) error {
-	return e.s.beforeModelCall
-}
-
 func (e *sessionEnv) SearchScope(ctx context.Context, q *agentsession.Query) error {
 	return e.s.SearchScope(ctx, q)
 }
@@ -670,16 +629,6 @@ func (e *sessionEnv) Rules() []extension.Rule {
 	}
 	layer("saved", path, policy.Rules{Allow: saved})
 	return out
-}
-
-// AgentsMD implements extension.Env: on an A2A caller's context, the
-// chain without the person's own files, as the caller's requests carry
-// it (caller.go).
-func (e *sessionEnv) AgentsMD(ctx context.Context) string {
-	if _, peer := callerOf(ctx); peer {
-		return e.s.callerMD.caller
-	}
-	return e.agentsMD
 }
 
 func (e *sessionEnv) SubagentModel() openresponses.Streamer {

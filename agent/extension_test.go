@@ -477,32 +477,22 @@ func TestTheProgramsName(t *testing.T) {
 	}
 }
 
-// An extension's SubagentTools are checked before its kit options are
-// built: each one of the names it owns, once, and read-only (#158).
-func TestWhatAnExtensionOffersSubagentsIsChecked(t *testing.T) {
+// What an extension says an agent the session makes has is of its own.
+func TestWhatAnExtensionGivesAnAgentIsChecked(t *testing.T) {
 	t.Parallel()
-	sub := func(names ...string) func(extension.Env) ([]agenttool.Tool, error) {
-		return func(extension.Env) ([]agenttool.Tool, error) {
-			var out []agenttool.Tool
-			for _, n := range names {
-				out = append(out, fn(n, nil, agenttool.WithAnnotations(agenttool.Annotations{ReadOnly: true})))
-			}
-			return out, nil
+	gives := func(err error) func(extension.Env) ([]agentkit.Option, agentkit.Definition, error) {
+		return func(extension.Env) ([]agentkit.Option, agentkit.Definition, error) {
+			return []agentkit.Option{agentkit.WithTools(fn("note_search", nil))}, agentkit.Definition{Tools: []string{"note_search"}}, err
 		}
-	}
-	writer := func(extension.Env) ([]agenttool.Tool, error) {
-		return []agenttool.Tool{fn("note_save", nil)}, nil
 	}
 	for _, tc := range []struct {
 		name string
 		ext  extension.Extension
 		want string // empty: accepted
 	}{
-		{"a read-only tool it owns", extension.Extension{Name: "a", Owns: []string{"note_search"}, SubagentTools: sub("note_search")}, ""},
-		{"a tool it does not own", extension.Extension{Name: "a", SubagentTools: sub("note_search")}, `sub-agent tool "note_search" is not one of the names it owns`},
-		{"a tool given twice", extension.Extension{Name: "a", Owns: []string{"note_search"}, SubagentTools: sub("note_search", "note_search")}, "given twice"},
-		{"a tool that writes", extension.Extension{Name: "a", Owns: []string{"note_save"}, SubagentTools: writer}, `"note_save" is not annotated read-only`},
-		{"an error", extension.Extension{Name: "a", SubagentTools: func(extension.Env) ([]agenttool.Tool, error) { return nil, errors.New("no store") }}, "extension a: no store"},
+		{"a tool it owns", extension.Extension{Name: "a", Owns: []string{"note_search"}, Agent: gives(nil)}, ""},
+		{"a tool it does not own", extension.Extension{Name: "a", Agent: gives(nil)}, `agent tool "note_search" is not one of the names it owns`},
+		{"an error", extension.Extension{Name: "a", Agent: gives(errors.New("no store"))}, "extension a: no store"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := options(t, &echo.Adapter{})

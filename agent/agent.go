@@ -38,7 +38,6 @@ import (
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
 	"github.com/ChristopherDavenport/agentskill"
-	"github.com/ChristopherDavenport/agentsmd"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agentturn"
@@ -817,6 +816,8 @@ type Session struct {
 	// held are the tools of each deferred server, by server and by
 	// name, as the kit last listed them (hold); serversMu guards them.
 	held map[string]map[string]agenttool.Tool
+	// agentsMD is the AGENTS.md chain of the agents the session makes.
+	agentsMD []agentkit.Option
 	// nestedMD gives the model the AGENTS.md files below the start
 	// that the work reaches (nestedmd.go), main agent and sub-agents
 	// alike; nil with AGENTS.md off.
@@ -1204,63 +1205,35 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	s.grantRules = a.grantRules
 	s.personOnly = a.personOnly
 
-	// agentsText is the AGENTS.md part as the kit renders it, for a
-	// sub-agent whose configuration is fixed before the kit is built.
-	// The kit has no instruction budget, under which it renders the
-	// chain whole, so the same options give the same text.
 	var kopts []agentkit.Option
-	agentsText := ""
 	if o.AgentsMD {
-		// The chain is read through the workspace, screened first so
-		// that a file that is a link out of it is left out and
-		// reported rather than failing the session (trust.go). With
-		// an executor it is the executor's workspace, read through it,
-		// and no directory of this machine is the workspace's,
-		// whatever its descriptor says (an executor of kind local may
-		// be on another host), so no file above it is read from here.
-		dir := o.Dir
-		if o.reached().connected {
-			dir = ""
-		}
-		userDir := o.UserDir
-		if o.NoUserAgentsMD {
-			userDir = ""
-		}
-		mdOpts, personal, refused := agentsMDOptions(ws, dir, userDir, o.AgentsMDGlobal, agentsMDBudget(o.AgentsMDBudget))
-		s.refused = append(s.refused, refused...)
-		res, err := agentsmd.Chain(agentsMDPath, mdOpts)
+		md, err := o.chain(ws, o.AgentsMDGlobal)
+		s.refused = append(s.refused, md.refused...)
 		if err != nil {
-			return nil, fmt.Errorf("AGENTS.md: %w", err)
+			return nil, err
 		}
-		// The project's bound is on its own files: what the user's own
-		// took is theirs, and the rest is held to the project's bound.
-		// A file of the user's own left out leaves out every file after
-		// it, so the project's bound has nothing left to bound.
-		nestedOpts := mdOpts
-		if p := o.AgentsMDProjectBudget; p > 0 && !ownOmitted(res.Omitted, personal) {
-			nestedOpts.Budget = min(mdOpts.Budget, p)
-			if b := ownBytes(res.Files, personal) + p; b < mdOpts.Budget {
-				mdOpts.Budget = b
-				s.agentsMDProject = p
-				if res, err = agentsmd.Chain(agentsMDPath, mdOpts); err != nil {
-					return nil, fmt.Errorf("AGENTS.md: %w", err)
-				}
+		s.agentsMDBudget, s.agentsMDProject = md.opts.Budget, md.project
+		kopts = append(kopts, agentkit.WithAgentsMD(agentsMDPath, md.opts))
+		// The person's own files are not an A2A caller's (caller.go).
+		s.callerMD = newCallerMD(md.files, md.personal)
+		// An agent the session makes reads, of the person's own files, the one
+		// of every agent of theirs, and not those named for the main agent.
+		made := md
+		if len(o.AgentsMDGlobal) > 0 {
+			if made, err = o.chain(ws, nil); err != nil {
+				return nil, err
 			}
 		}
-		s.agentsMDBudget = mdOpts.Budget
-		kopts = append(kopts, agentkit.WithAgentsMD(agentsMDPath, mdOpts))
-		agentsText = agentsmd.Render(res.Files)
-		// The person's own files are not an A2A caller's (caller.go).
-		s.callerMD = newCallerMD(res.Files, personal)
+		s.agentsMD = made.asRead()
 		// The files below the start directory reach the model as the
 		// work reaches their directories (nestedmd.go).
 		var start []string
-		for _, f := range res.Files {
+		for _, f := range md.files {
 			start = append(start, f.Path)
 		}
-		// One hook for the main agent and its sub-agents (ChildBeforeTurn),
-		// which shares what it read of each bash line.
-		s.nestedMD = nestedAgentsMD(s.files, nestedOpts, start, tool.BashSubjects(s.files, o.MaxReadBytes))
+		// One hook for the main agent and those it makes (NewAgent), which
+		// shares what it read of each bash line.
+		s.nestedMD = nestedAgentsMD(s.files, md.nested, start, tool.BashSubjects(s.files, o.MaxReadBytes))
 		kopts = append(kopts, agentkit.WithBeforeTurn(s.nestedMD))
 	}
 	kopts = append(kopts, agentkit.WithTools(a.allTools()...))
@@ -1272,7 +1245,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// Every tool's result is cut to its cap, an MCP server's and a
 	// child agent's among them, in every placement (outputcap.go).
 	// A read's image is shown only to a model that takes images (images.go).
-	xenv := &sessionEnv{s: s, a: a, te: te, agentsMD: agentsText, eng: &engine}
+	xenv := &sessionEnv{s: s, a: a, te: te, eng: &engine}
 	s.frames, s.words = a.frames, a.words
 	// The agent takes tasks (agenttool RFC 0002, experimental): a tool
 	// may answer at once and go on as a task, whose end comes back as
@@ -1356,9 +1329,6 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// a container of its own, among them (workspaces.go).
 	s.spaces = newWorkspaces(o, ws, s.place, beside, boxUnits(ctx, o, offered))
 	s.spaces.bindTools(a, o.Extensions)
-	if err := xenv.buildSubagentTools(o.Extensions); err != nil {
-		return nil, err
-	}
 	// The extensions' hooks in the policy's decision (policyhooks.go).
 	decide, answer, err := policyHooks(o.Extensions, xenv)
 	if err != nil {
@@ -1390,10 +1360,13 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		kopts = append(kopts, eo...)
 	}
+	if err := xenv.forAgents(o.Extensions); err != nil {
+		return nil, err
+	}
 	// Last, so it sees each result as the other hooks leave it: what the
 	// session keeps of the tasks calls hand back (keepTaskCall). A caller's
 	// and an eval's agent are built from this configuration and run it too,
-	// and sub-agents take it with ChildAfterToolCall.
+	// and the agents the session makes take it with ChildAfterToolCall.
 	kopts = append(kopts, agentkit.WithAfterToolCall(s.keepTaskCall))
 
 	kopts = append(kopts,
@@ -1570,51 +1543,20 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	s.spaces.build(s.servers)
 	kopts = append(kopts, agentkit.WithInstructions(s.systemPrompt()))
 	if o.Compact > 0 || compactsByWindow(o) {
-		fold := agentkit.WithFoldObserver(func(_ context.Context, f compact.Fold) {
-			switch {
-			case errors.Is(f.Err, compact.ErrSummaryTooLarge), errors.Is(f.Err, compact.ErrSummaryIncomplete), errors.Is(f.Err, compact.ErrSummaryNoText):
-				// The fold is given up and the transcript sent whole;
-				// compaction does not ask about this prefix again until
-				// it has grown.
-				o.log("[not compacted: %v; %d tokens sent unfolded]", f.Err, f.TokensBefore)
-			case f.Err != nil:
-				o.log("[compaction failed after %d call(s): %v]", f.Attempts, f.Err)
-			case f.Summary != nil && f.Forced:
-				o.log("[compacted on request: %d item(s) folded, %d tokens before]", f.Split, f.TokensBefore)
-			case f.Summary != nil:
-				o.log("[compacted: %d item(s) folded, %d tokens before]", f.Split, f.TokensBefore)
-			}
-		})
-		if o.CompactServer {
-			// A budget of 0 sized by the window builds no compaction on
-			// a provider without the endpoint, as before.
-			// The budget then stays 0 through a switch, which says why
-			// (window.go).
-			if c, ok := model.(compact.Compactor); ok {
-				s.serverCompaction = true
-				kopts = append(kopts, agentkit.WithCompactor(c, o.Compact, compact.WithPin(s.tasks.pin)), fold)
-			} else if o.Compact > 0 {
-				return nil, errors.New("--compact-server: this provider has no compaction endpoint")
-			} else {
-				s.noCompaction()
-			}
-		} else {
-			// The kit asks the summary under the agent's reasoning, which
-			// under --think is effort low. qwen3.5 then spends most of
-			// the summary's output cap reasoning: of three folds of one
-			// transcript, two were asked twice, the summaries were 106
-			// to 649 bytes against 858 to 1,313 at effort none, and they
-			// took 3.4 times as long. So the summary stays at none.
-			// Fitted to the model the summary is asked of, which may be
-			// one that always reasons.
-			none := compact.WithRequest(func(r *openresponses.Request) {
-				r.Reasoning = o.fit(context.Background(), r.Model, openresponses.ReasoningConfig{Effort: openresponses.ReasoningEffortNone})
-			})
-			// The person's own messages are kept through every fold
-			// (agentturn's compact default), and an autonomous run's
-			// task beside them (tasks), each recorded in the compaction
-			// entry.
-			kopts = append(kopts, agentkit.WithCompaction(o.Compact, none, compact.WithPin(s.tasks.pin)), fold)
+		// The person's own messages are kept through every fold
+		// (agentturn's compact default), and an autonomous run's task beside
+		// them (tasks), each recorded in the compaction entry.
+		switch fold, ok := o.folding(model, o.Compact, "", compact.WithPin(s.tasks.pin)); {
+		case ok:
+			s.serverCompaction = o.CompactServer
+			kopts = append(kopts, fold...)
+		case o.Compact > 0:
+			return nil, errors.New("--compact-server: this provider has no compaction endpoint")
+		default:
+			// A budget of 0 sized by the window builds no compaction on a
+			// provider without the endpoint, and stays 0 through a switch,
+			// which says why (window.go).
+			s.noCompaction()
 		}
 	}
 	switch {

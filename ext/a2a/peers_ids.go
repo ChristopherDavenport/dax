@@ -275,7 +275,7 @@ const senderNote = "\n\nSay something to whoever sent you your message, while yo
 // senderOnly reports whether the loop reaches SenderPeer alone: a created
 // peer not given agent_send.
 func (c *peerSet) senderOnly() bool {
-	return nestedKey(c.key) && !slices.Contains(c.noteOf().held, AgentSendTool)
+	return nestedKey(c.key) && !slices.Contains(c.noteOf().has.Tools, AgentSendTool)
 }
 
 // tellSender is agent_send to SenderPeer: input alone goes to whoever sent this

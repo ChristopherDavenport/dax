@@ -22,6 +22,8 @@ import (
 
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agentturn/compact"
+	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/internal/modelinfo"
 )
@@ -123,12 +125,62 @@ func (s *Session) callerBudget(ctx context.Context, model string) int {
 	if model == start.model {
 		return start.budget
 	}
+	budget, _ := s.budgetFor(ctx, model)
+	return budget
+}
+
+// budgetFor is the compaction budget of a conversation on model that is not the
+// person's: one sized from model's window where theirs is, and theirs where
+// they set it. folds says whether such a conversation compacts at all: a budget
+// of 0, for a window not known, still folds when the provider refuses the length.
+func (s *Session) budgetFor(ctx context.Context, model string) (budget int, folds bool) {
 	z := s.sizes()
 	if z.CompactFrom != "window" || s.opts.WindowOf == nil {
-		return z.Compact
+		return z.Compact, z.Compact > 0
 	}
 	window, _ := s.opts.WindowOf(ctx, model)
-	return modelinfo.Info{ContextWindow: window}.CompactBudget()
+	return modelinfo.Info{ContextWindow: window}.CompactBudget(), true
+}
+
+// folding are the options with which a kit under o on model folds its
+// conversations at budget: the main agent's, or that of an agent the session
+// makes, who names it in what the person is told. ok is false where
+// --compact-server finds no compaction endpoint, and nothing folds.
+func (o Options) folding(model openresponses.Streamer, budget int, who string, with ...compact.Option) (opts []agentkit.Option, ok bool) {
+	opts = []agentkit.Option{agentkit.WithFoldObserver(func(_ context.Context, f compact.Fold) {
+		switch {
+		case errors.Is(f.Err, compact.ErrSummaryTooLarge), errors.Is(f.Err, compact.ErrSummaryIncomplete), errors.Is(f.Err, compact.ErrSummaryNoText):
+			// The fold is given up and the transcript sent whole;
+			// compaction does not ask about this prefix again until
+			// it has grown.
+			o.log("[%snot compacted: %v; %d tokens sent unfolded]", who, f.Err, f.TokensBefore)
+		case f.Err != nil:
+			o.log("[%scompaction failed after %d call(s): %v]", who, f.Attempts, f.Err)
+		case f.Summary != nil && f.Forced:
+			o.log("[%scompacted on request: %d item(s) folded, %d tokens before]", who, f.Split, f.TokensBefore)
+		case f.Summary != nil:
+			o.log("[%scompacted: %d item(s) folded, %d tokens before]", who, f.Split, f.TokensBefore)
+		}
+	})}
+	if o.CompactServer {
+		c, ok := model.(compact.Compactor)
+		if !ok {
+			return nil, false
+		}
+		return append(opts, agentkit.WithCompactor(c, budget, with...)), true
+	}
+	// The kit asks the summary under the agent's reasoning, which
+	// under --think is effort low. qwen3.5 then spends most of
+	// the summary's output cap reasoning: of three folds of one
+	// transcript, two were asked twice, the summaries were 106
+	// to 649 bytes against 858 to 1,313 at effort none, and they
+	// took 3.4 times as long. So the summary stays at none.
+	// Fitted to the model the summary is asked of, which may be
+	// one that always reasons.
+	none := compact.WithRequest(func(r *openresponses.Request) {
+		r.Reasoning = o.fit(context.Background(), r.Model, openresponses.ReasoningConfig{Effort: openresponses.ReasoningEffortNone})
+	})
+	return append(opts, agentkit.WithCompaction(budget, append([]compact.Option{none}, with...)...)), true
 }
 
 // pinCaller gives the A2A caller's conversation ctx runs in, by its

@@ -23,7 +23,6 @@ import (
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentmemory"
 	"github.com/ChristopherDavenport/agentmemory/filestore"
-	"github.com/ChristopherDavenport/agenttool"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -99,41 +98,41 @@ func New(dir string, opts ...Option) extension.Extension {
 		// memory tool outright (conversation_search refuses it through
 		// Env.SearchScope), and the store reads empty on its context.
 		PersonOnly: []string{agentmemory.SaveTool, agentmemory.PatchTool, agentmemory.ForgetTool, agentmemory.SearchTool, agentmemory.ReadTool, agentmemory.InsertTool},
-		SubagentTools: func(env extension.Env) ([]agenttool.Tool, error) {
-			mem, scopes, err := open(dir, env)
-			if err != nil {
-				return nil, err
+		// An agent the session makes reads the memory the main agent does, and
+		// writes it only when it is given a tool that does.
+		Agent: func(env extension.Env) ([]agentkit.Option, agentkit.Definition, error) {
+			opts, scopes, err := o.kit(dir, env)
+			own := agentkit.Definition{Tools: []string{agentmemory.SearchTool}, MemoryRead: append(scopes, archives(scopes)...)}
+			if len(o.indexScopes(scopes)) > 0 {
+				own.Tools = append(own.Tools, agentmemory.ReadTool)
 			}
-			// The sub-agents see the block the kit renders, so an
-			// index scope's entries are read whole with memory_read.
-			var out []agenttool.Tool
-			for _, t := range agentmemory.Tools(mem, append(scopes, archives(scopes)...), o.toolOptions(scopes)...) {
-				if t.Name() == agentmemory.SearchTool || t.Name() == agentmemory.ReadTool {
-					out = append(out, t)
-				}
-			}
-			return out, nil
+			return opts, own, err
 		},
 		Kit: func(env extension.Env) ([]agentkit.Option, error) {
-			mem, scopes, err := open(dir, env)
-			if err != nil {
-				return nil, err
-			}
-			arch := archives(scopes)
-			return []agentkit.Option{
-				// conversation_search, over this project's earlier
-				// sessions, scoped by the caller: never an A2A
-				// caller's.
-				agentkit.WithSessionSearch(agentkit.SearchScope(env.SearchScope)),
-				agentkit.WithMemory(mem, scopes...),
-				agentkit.WithMemoryArchive(arch...),
-				agentkit.WithMemoryTools(agentmemory.WithInsert(arch...)),
-				// An index scope's entries render as their headings,
-				// and the kit offers memory_read beside them.
-				agentkit.WithMemoryRender(o.renderOptions(scopes)...),
-			}, nil
+			opts, _, err := o.kit(dir, env)
+			// conversation_search, over this project's earlier sessions,
+			// scoped by the caller: never an A2A caller's.
+			return append(opts, agentkit.WithSessionSearch(agentkit.SearchScope(env.SearchScope))), err
 		},
 	}
+}
+
+// kit are the options that give an agent of the session env is the memory in
+// dir, and the scopes its block shows.
+func (o options) kit(dir string, env extension.Env) ([]agentkit.Option, []agentmemory.Scope, error) {
+	mem, scopes, err := open(dir, env)
+	if err != nil {
+		return nil, nil, err
+	}
+	arch := archives(scopes)
+	return []agentkit.Option{
+		agentkit.WithMemory(mem, scopes...),
+		agentkit.WithMemoryArchive(arch...),
+		agentkit.WithMemoryTools(agentmemory.WithInsert(arch...)),
+		// An index scope's entries render as their headings, and the kit
+		// offers memory_read beside them.
+		agentkit.WithMemoryRender(o.renderOptions(scopes)...),
+	}, scopes, nil
 }
 
 // Option is a choice New makes beyond the store's directory.
@@ -174,7 +173,7 @@ func (o options) renderOptions(scopes []agentmemory.Scope) []agentmemory.RenderO
 }
 
 // toolOptions are the memory tools' options for a tool set built
-// beside the kit's, the sub-agents' and the pass's: memory_read where a
+// beside the kit's, the pass's: memory_read where a
 // scope renders as an index.
 func (o options) toolOptions(scopes []agentmemory.Scope) []agentmemory.ToolOption {
 	if idx := o.indexScopes(scopes); len(idx) > 0 {

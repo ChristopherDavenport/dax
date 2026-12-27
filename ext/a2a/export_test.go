@@ -80,7 +80,7 @@ func (w *Watch) Wall(peer string) Wall {
 	}
 	return Wall{
 		Record: func(ctx context.Context, id string) error {
-			_, release, err := p.record(ctx, id, agentturn.New(p.cfg))
+			_, release, err := p.record(ctx, id, agentturn.New(p.kit.Config()))
 			if err == nil {
 				release()
 			}

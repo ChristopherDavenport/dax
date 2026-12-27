@@ -12,10 +12,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -122,7 +125,7 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	if _, ok := c.configured(a.Name); ok {
 		return agenttool.Result{}, fmt.Errorf("the agent %s is one the user configured: only one you made can be closed", a.Name)
 	}
-	if _, err := c.open(ctx); err != nil {
+	if err := c.open(ctx); err != nil {
 		return agenttool.Result{}, err
 	}
 	p := c.peers[a.Name]
@@ -212,7 +215,7 @@ func (c *peerSet) leftRunning(ctx context.Context, name string) bool {
 	holds := func(tool string) bool { _, ok := c.env.Tool(tool); return ok }
 	if nestedKey(c.key) {
 		n := c.noteOf()
-		held := slices.Concat(n.held, n.holder.Tools())
+		held := slices.Concat(n.has.Tools, n.holder.Tools())
 		holds = func(tool string) bool { return slices.Contains(held, tool) }
 	}
 	return slices.ContainsFunc(c.env.SharedTasks(ctx, holds), func(t extension.SharedTask) bool {
@@ -335,7 +338,30 @@ func (c *peerSet) finishClose(ctx context.Context, p *peer) {
 	if err := p.exec.Close(ectx); err != nil {
 		c.env.Log("agent %s: ending it after it was closed: %v", p.name, err)
 	}
+	p.endScopes()
 	c.recordClosed(ctx, p.name)
+}
+
+// endScopes ends what each conversation of the peer was granted, and its folds,
+// and lets go of its kit.
+func (p *peer) endScopes() {
+	p.mu.Lock()
+	scopes := maps.Clone(p.scopes)
+	p.mu.Unlock()
+	for id, ctx := range scopes {
+		scope := p.kit.GrantScope(ctx)
+		_, err := p.kit.RevokeSkillGrants(ctx)
+		if e := p.c.env.Kit().Engine(); e != nil {
+			e.RevokeScope(agentpolicy.ContextWithGrantScope(ctx, scope))
+		}
+		if cerr := p.kit.ClearCompactionBudgetFor(scope); !errors.Is(cerr, agentkit.ErrNoCompaction) {
+			err = errors.Join(err, cerr)
+		}
+		if err != nil {
+			p.c.env.Log("agent %s: ending what its context %s was granted: %v", p.name, id, err)
+		}
+	}
+	_ = p.kit.Close()
 }
 
 // recordClosed notes that the peer name is closed: the next of the name is of the next

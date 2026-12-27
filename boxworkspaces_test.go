@@ -530,7 +530,7 @@ func TestPlanModeChangesNothing(t *testing.T) {
 	}
 }
 
-// A peer handed a workspace's tool loses it when the workspace closes, and no workspace
+// A peer handed a workspace's tool has it no longer once the workspace closes, and no workspace
 // of the name is made again to give it another.
 func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
 	t.Parallel()
@@ -548,7 +548,7 @@ func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
 	}
 	r.model.child = [][2]string{bashCall("w", "touch peer-came-back && ls")}
 	r.run(t, send)
-	if saw := r.model.childSaw; strings.Contains(saw, "peer-came-back") || !strings.Contains(saw, "closed") {
+	if saw := r.model.childSaw; strings.Contains(saw, "peer-came-back") || !strings.Contains(saw, `unknown tool "mcp__w__bash"`) {
 		t.Errorf("after the close the peer's call answered %q", saw)
 	}
 }

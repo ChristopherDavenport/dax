@@ -42,11 +42,11 @@ import (
 
 // loopNote is what a loop that is not the main conversation's is given
 // by the run of its conversation (peer.record, or the call of a caller's
-// conversation): for a created peer's conversation the names of the
-// tools the peer was given and the level its runs are at, which are what
+// conversation): for a created peer's conversation what the peer was given
+// and the level its runs are at, which are what
 // it may hand on; and the recorder and session its records go to.
 type loopNote struct {
-	held []string
+	has agentkit.Definition
 	// holder is what the peer of the loop holds of the made workspaces.
 	holder *extension.Holder
 	level  int
@@ -350,8 +350,9 @@ func (c *peerSet) holding(ctx context.Context) context.Context {
 	}
 	n := c.noteOf()
 	// What it was given of a workspace is in both.
-	made := slices.DeleteFunc(n.holder.Tools(), func(t string) bool { return slices.Contains(n.held, t) })
-	return agents.Holding(ctx, slices.Concat(n.held, made), n.level)
+	made := slices.DeleteFunc(n.holder.Tools(), func(t string) bool { return slices.Contains(n.has.Tools, t) })
+	n.has.Tools = slices.Concat(n.has.Tools, made)
+	return agents.Holding(ctx, n.has, n.level)
 }
 
 // where is the recorder and the session the loop's records go to: the
