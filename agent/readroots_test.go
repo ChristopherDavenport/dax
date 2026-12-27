@@ -14,6 +14,7 @@ import (
 // leaves out, with one note each, a missing one and one that overlaps
 // the workspace or a follow dir, so NewLocal does not fail on them.
 func TestReadRootOptionsLeavesOutWhatCannotBeServed(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	proj, mod, follow := filepath.Join(base, "proj"), filepath.Join(base, "mod"), filepath.Join(base, "shared")
 	for _, d := range []string{proj, mod, follow, filepath.Join(proj, "vendor")} {

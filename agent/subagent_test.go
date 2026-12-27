@@ -42,6 +42,7 @@ func subagentEntries(t *testing.T, s *Session) []string {
 // on with the one its record last named, not the config's, unless one
 // is named with the resume.
 func TestTheSubagentModelIsRecordedAndResumed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// start is the sub-agent model the session starts with, and set
@@ -110,6 +111,7 @@ func TestTheSubagentModelIsRecordedAndResumed(t *testing.T) {
 // Under a cost limit a sub-agent model with no price is refused when it
 // is set and when a resume would go on with it, before anything spends.
 func TestAnUnpricedSubagentModelIsRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	o.SubagentModel = "echo"
@@ -155,6 +157,7 @@ func TestAnUnpricedSubagentModelIsRefused(t *testing.T) {
 // main model, and the new session's header names it; a head moved to an
 // entry takes the one the branch last named.
 func TestTheSubagentModelFollowsANewSessionAndAHeadMove(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	o.SubagentModel = "small"

@@ -90,7 +90,7 @@ func firstUseOptions(t *testing.T, calls ...[2]string) (Options, *countedOffer, 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { local.Close() })
-	offered, err := workspace.Offer(local, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"}, Command: workspace.Command{Args: []string{os.Args[0]}}}})
+	offered, err := workspace.Offer(local, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"}, Command: workspace.Command{Args: testServerArgv()}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func load(ctx context.Context, s *Session, query string) (string, error) {
 // resumed session that loaded one of its tools starts it before the first
 // request.
 func TestAnOfferedServerStartsAtItsFirstUse(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	o, ws, model := firstUseOptions(t, loadPing, [2]string{"mcp__p__ping", `{}`})
 	s, err := New(t.Context(), o)
 	if err != nil {
@@ -191,7 +191,7 @@ func TestAnOfferedServerStartsAtItsFirstUse(t *testing.T) {
 // Without tool_search nothing could load a server, and it is connected when
 // the session opens.
 func TestWithoutToolSearchAnOfferedServerIsConnectedAtOpen(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	o.Extensions = o.Extensions[:len(o.Extensions)-1]
 	s, err := New(t.Context(), o)
@@ -206,7 +206,7 @@ func TestWithoutToolSearchAnOfferedServerIsConnectedAtOpen(t *testing.T) {
 
 // Two loads at once start a server once.
 func TestTwoLoadsStartAServerOnce(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	s, err := New(t.Context(), o)
 	if err != nil {
@@ -235,7 +235,6 @@ func TestTwoLoadsStartAServerOnce(t *testing.T) {
 
 // A start that fails is said and listed, and the next load tries again.
 func TestAFailedStartIsSaidAndTriedAgain(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	o, ws, _ := firstUseOptions(t)
@@ -266,7 +265,6 @@ func TestAFailedStartIsSaidAndTriedAgain(t *testing.T) {
 // A server its workspace no longer lists as it did when the session opened
 // is not started.
 func TestAChangedServerIsNotStarted(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	o, ws, _ := firstUseOptions(t)
@@ -299,7 +297,7 @@ func TestAChangedServerIsNotStarted(t *testing.T) {
 // What is not trusted is never given to the kit: no listing, no load and no
 // resume starts it.
 func TestAnUntrustedServerIsNeverGivenToTheKit(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	o, ws, model := firstUseOptions(t, loadPing)
 	s, err := New(t.Context(), o)
 	if err != nil {
@@ -340,7 +338,6 @@ func TestAnUntrustedServerIsNeverGivenToTheKit(t *testing.T) {
 // A session closed while a server starts leaves nothing waiting: the start
 // ends, and what would hear of it does nothing.
 func TestClosingWhileAServerStarts(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	o, ws, _ := firstUseOptions(t)
@@ -400,10 +397,10 @@ func TestClosingWhileAServerStarts(t *testing.T) {
 // A resume does not start a server for tools loaded from another that had
 // its name; a load after does.
 func TestAMovedNamesLoadedToolsAreNotStarted(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	o, ws, model := firstUseOptions(t, loadPing)
 	yes := true
-	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, Defer: &yes}}
+	o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true, Defer: &yes}}
 	offering := o.Workspace
 	o.Workspace, o.Dir = nil, t.TempDir()
 	s, err := New(t.Context(), o)
@@ -440,7 +437,7 @@ func TestAMovedNamesLoadedToolsAreNotStarted(t *testing.T) {
 // An A2A caller's conversation, attached again, has the servers of its
 // loaded tools started before its run.
 func TestACallersConversationStartsWhatItLoaded(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	o, ws, model := firstUseOptions(t, loadPing)
 	var id string
 	for i := range 2 {
@@ -470,7 +467,7 @@ func TestACallersConversationStartsWhatItLoaded(t *testing.T) {
 // that does not start, a name it has no tool of, and one the policy leaves
 // out of what is offered are said as such, the last starting nothing.
 func TestAGrantStartsAnOfferedServer(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	parent := &requestLog{scripted: &scripted{calls: askPeer("ping it", map[string]any{"tools": []string{"read", "mcp__p__ping"}})}}
 	child := &taskModels{child: scripted{calls: [][2]string{{"mcp__p__ping", `{}`}}}}
@@ -507,7 +504,7 @@ func TestAGrantStartsAnOfferedServer(t *testing.T) {
 }
 
 func TestStartTool(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	for _, c := range []struct {
 		name     string
 		deny     []string
@@ -568,13 +565,12 @@ func offerCommand(t *testing.T, args ...string) workspace.ServerProvider {
 // A resume says once which tools the record loaded that it goes on without,
 // and why, and records them; a resume with all of them says nothing.
 func TestAResumeSaysWhichLoadedToolsAreGone(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	// fromConfig has the session load p's tool from a server of the
 	// config's, its workspace offering none; offeredNow then offers p in
 	// its place.
 	fromConfig := func(t *testing.T, o *Options) {
 		yes := true
-		o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, Defer: &yes}}
+		o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true, Defer: &yes}}
 		o.Workspace, o.Dir = nil, t.TempDir()
 	}
 	offeredNow := func(_ *testing.T, o *Options, ws *countedOffer) { o.MCP, o.Workspace, o.Dir = nil, ws, "" }
@@ -690,12 +686,12 @@ func TestAResumeSaysWhichLoadedToolsAreGone(t *testing.T) {
 // A created peer built again from the record is not given a tool of a server
 // whose name means another one now; one created after the resume may be.
 func TestARebuiltPeerIsNotGivenAMovedName(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	offering := o.Workspace
 	yes := true
 	o.Workspace, o.Dir = nil, t.TempDir()
-	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, Defer: &yes}}
+	o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true, Defer: &yes}}
 	parent := &requestLog{scripted: &scripted{calls: askPeer("look", map[string]any{"tools": []string{"read", "mcp__p__ping"}})}}
 	o.Streamer = splitModels{parent: parent, child: &taskModels{}}
 	o = withAgents(o, "")
@@ -710,10 +706,12 @@ func TestARebuiltPeerIsNotGivenAMovedName(t *testing.T) {
 	s.Close()
 
 	o.MCP, o.Workspace, o.Dir = nil, offering, ""
-	parent.calls = [][2]string{
+	// A script of its own: the peer's late answer may still have the first
+	// session's model at work.
+	o.Streamer = splitModels{parent: &requestLog{scripted: &scripted{calls: [][2]string{
 		{"peer_send", `{"peer":"worker","input":"again"}`},
 		{"peer_create", `{"name":"anew","description":"does the work","tools":["mcp__p__ping"]}`},
-	}
+	}}}, child: &taskModels{}}
 	r, err := Resume(t.Context(), o, id)
 	if err != nil {
 		t.Fatal(err)
@@ -741,7 +739,7 @@ func TestARebuiltPeerIsNotGivenAMovedName(t *testing.T) {
 // another server of a name, and starts no server for them, until it loads
 // one again: that is the new server's, and stays.
 func TestACallersConversationGoesOnWithoutAMovedNamesTools(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		// mapped has the record name another offered server, so that it
@@ -757,7 +755,7 @@ func TestACallersConversationGoesOnWithoutAMovedNamesTools(t *testing.T) {
 			offering := o.Workspace
 			yes := true
 			o.Workspace, o.Dir = nil, t.TempDir()
-			o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, Defer: &yes}}
+			o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true, Defer: &yes}}
 			if c.mapped {
 				o.ServersWorkspace = serveWS(t, offeringOf(t, t.TempDir(), serversFileNamed(t, "q")), remote.ScopeServers)
 			}
@@ -860,7 +858,7 @@ func (m *roleModels) CreateStream(ctx context.Context, req openresponses.Request
 // A peer's own peer is given a tool of an offered server it holds the name
 // of.
 func TestAPeersOwnPeerIsGivenAnOfferedServersTool(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	models := &roleModels{
 		parent: scripted{calls: [][2]string{
@@ -912,12 +910,12 @@ var (
 // A peer's own peer, built again from the peer's record, is not given a tool
 // of a server whose name means another one now.
 func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	offering := o.Workspace
 	yes := true
 	o.Workspace, o.Dir = nil, t.TempDir()
-	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, Defer: &yes}}
+	o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true, Defer: &yes}}
 	o.Streamer = &roleModels{
 		parent: scripted{calls: [][2]string{createOuter, {"peer_send", `{"peer":"outer","input":"go"}`}}},
 		outer:  scripted{calls: [][2]string{createInner, {"peer_send", `{"peer":"inner","input":"ping"}`}}},
@@ -983,7 +981,7 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 // Two peer_creates that both pass the first check, one while the other
 // resolves its tools, are told apart by the second.
 func TestPeerCreateChecksAgainAfterResolvingItsTools(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		seeded int    // peers the record holds already

@@ -146,6 +146,7 @@ func taskRecords(t *testing.T, s *Session) map[string]agenttool.Background {
 // and its late result, failed, waits queued for the next run, which
 // takes it with the found one's.
 func TestAResumeHandsEachOpenTaskToItsTool(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	board := &jobBoard{jobs: map[string]chan struct{}{}}
 	model := &listener{scripted: scripted{calls: [][2]string{{"job", `{"id":"found"}`}, {"job", `{"id":"gone"}`}}}}

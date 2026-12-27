@@ -31,11 +31,11 @@ import (
 // and the record names the workspace by the tunnel's ref, never the
 // token, by which dax sessions list finds it without dialing or listening.
 func TestASessionThroughAHub(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	ctx := context.Background()
 	servedDir := t.TempDir()
 	write(t, filepath.Join(servedDir, "README.md"), "# served\n")
-	local, err := workspace.NewLocal(servedDir, append(tool.DefaultEnv(nil), "DAX_TEST_MCP_SERVER=1", "PLAIN=the workspace"))
+	local, err := workspace.NewLocal(servedDir, append(tool.DefaultEnv(nil), "PLAIN=the workspace"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestASessionThroughAHub(t *testing.T) {
 	}}
 	o := options(t, model)
 	o.Workspace = ws
-	o.MCP = []MCPServer{{Name: "ws", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "ws", Command: testServer()}}
 	o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}
 	s, err := New(ctx, o)
 	if err != nil {

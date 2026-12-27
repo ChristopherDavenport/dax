@@ -55,6 +55,7 @@ func (m *thrashing) CreateStream(_ context.Context, req openresponses.Request, s
 // Each limit stops a run that would otherwise thrash, on dax's terms:
 // stopped, with its cause on the record (#139).
 func TestLimitsStopAThrashingRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name  string
@@ -101,6 +102,7 @@ func TestLimitsStopAThrashingRun(t *testing.T) {
 // A sub-agent's spend is the run's: its calls count toward the limit,
 // and once the limit is reached it makes none either.
 func TestASubagentsCallsCountTowardTheLimit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &thrashing{perCall: 1000, peer: true}
 	// The main agent ends its turn once the message is sent, so that the
@@ -142,6 +144,7 @@ func TestASubagentsCallsCountTowardTheLimit(t *testing.T) {
 // Under a cost limit a model without a price refuses to start: it would
 // run unbounded.
 func TestACostLimitNeedsAPrice(t *testing.T) {
+	t.Parallel()
 	o := options(t, &thrashing{})
 	o.MaxCost = 1
 	o.Price = func(string, openresponses.Usage) (float64, bool) { return 0, false }
@@ -157,6 +160,7 @@ func TestACostLimitNeedsAPrice(t *testing.T) {
 // Under a cost limit every model the session calls must be priced at
 // start: an unpriced sub-agent model is refused before it spends (#139).
 func TestACostLimitPricesTheSubagentModelAtStart(t *testing.T) {
+	t.Parallel()
 	o := options(t, &thrashing{})
 	o.MaxCost = 1
 	o.Price = func(model string, _ openresponses.Usage) (float64, bool) { return 0, model == "echo" }
@@ -170,6 +174,7 @@ func TestACostLimitPricesTheSubagentModelAtStart(t *testing.T) {
 // already, its sub-agents' sessions included: --resume does not start
 // the meter again at 0 (#139).
 func TestAResumedSessionCountsWhatItSpent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &thrashing{perCall: 1000}
 	o := options(t, m)
@@ -203,6 +208,7 @@ func TestAResumedSessionCountsWhatItSpent(t *testing.T) {
 
 // A server compaction's usage counts toward the limit (#139).
 func TestAServerCompactionIsMetered(t *testing.T) {
+	t.Parallel()
 	mt := &meter{maxTokens: 100}
 	c := mt.wrap(&compactingEcho{}).(compact.Compactor)
 	if _, err := c.Compact(context.Background(), openresponses.CompactRequest{Model: "echo"}); err != nil {
@@ -238,6 +244,7 @@ func (m sessionsByID) Read(_ context.Context, id string) (*agentsession.Session,
 // parent, and counting them again would stop a session at its limit
 // for work it did once.
 func TestTheMetersSeedCountsAForksPrefixOnce(t *testing.T) {
+	t.Parallel()
 	usage := func(n int) *openresponses.Usage { return &openresponses.Usage{InputTokens: n} }
 	parent := agentsession.New(agentsession.Header{ID: "p"})
 	base, err := parent.Append(&agentsession.ResponseEntry{Model: "m", Usage: usage(100)})
@@ -284,6 +291,7 @@ func TestTheMetersSeedCountsAForksPrefixOnce(t *testing.T) {
 // its settings checkpoint names, not the model the resume starts on; a
 // fold that names none falls back to it.
 func TestTheMetersSeedPricesAFoldWithItsOwnModel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, folded string
 		want         float64

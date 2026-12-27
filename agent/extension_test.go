@@ -61,6 +61,7 @@ func toolEnv(t *testing.T) extension.ToolEnv {
 // kit: names are unique across the session without regard to case, and
 // what an extension says of its tools names only its own.
 func TestWhatAnExtensionClaimsIsChecked(t *testing.T) {
+	t.Parallel()
 	destructive := func(extension.ToolEnv) []agenttool.Tool {
 		return []agenttool.Tool{fn("wipe", nil, agenttool.WithAnnotations(agenttool.Annotations{Destructive: true}))}
 	}
@@ -114,6 +115,7 @@ func TestWhatAnExtensionClaimsIsChecked(t *testing.T) {
 
 // The tools build made before it refused are closed; it owns them.
 func TestARefusedBuildClosesWhatItBuilt(t *testing.T) {
+	t.Parallel()
 	var closed atomic.Int32
 	exts := []extension.Extension{
 		{Name: "a", Tools: func(extension.ToolEnv) []agenttool.Tool { return []agenttool.Tool{closer("held", &closed)} }},
@@ -129,6 +131,7 @@ func TestARefusedBuildClosesWhatItBuilt(t *testing.T) {
 
 // An extension's tools reach the main agent beside dax-coding's.
 func TestAnExtensionsToolsReachTheMainAgent(t *testing.T) {
+	t.Parallel()
 	o := options(t, &echo.Adapter{})
 	o.Extensions = append(o.Extensions, extension.Extension{Name: "acme", Tools: tools("deploy", "status")})
 	s, err := New(context.Background(), o)
@@ -151,6 +154,7 @@ func TestAnExtensionsToolsReachTheMainAgent(t *testing.T) {
 // extension's decision: the verdict in the session names its source,
 // not dax-coding's.
 func TestTheRecordSaysWhichExtensionsRuleAllowedACall(t *testing.T) {
+	t.Parallel()
 	var approve func(*openresponses.FunctionCall, string) bool
 	ctx := context.Background()
 	var runs atomic.Int32
@@ -193,6 +197,7 @@ func TestTheRecordSaysWhichExtensionsRuleAllowedACall(t *testing.T) {
 // deploy(prod) blocks prod, and staging falls to the default, which
 // asks.
 func TestAnExtensionsMatcherIsThePolicys(t *testing.T) {
+	t.Parallel()
 	var approve func(*openresponses.FunctionCall, string) bool
 	ctx := context.Background()
 	var runs atomic.Int32
@@ -227,6 +232,7 @@ func TestAnExtensionsMatcherIsThePolicys(t *testing.T) {
 // An extension's rules name its own tools only: one that would allow
 // dax-coding's bash, or carve out its asks, is an error at start.
 func TestAnExtensionsRuleForAnotherExtensionsToolFailsNew(t *testing.T) {
+	t.Parallel()
 	for _, rules := range []policy.Rules{
 		{Allow: []string{"bash(make:*)"}},
 		{Allow: []string{"Edit"}},
@@ -246,6 +252,7 @@ func TestAnExtensionsRuleForAnotherExtensionsToolFailsNew(t *testing.T) {
 // listed early sees a tool one listed after it adds, and its Env says
 // what the session is.
 func TestKitOptionsSeeEveryExtensionsTools(t *testing.T) {
+	t.Parallel()
 	var all, readOnly []string
 	var prompt, name, dir string
 	o := options(t, &echo.Adapter{})
@@ -284,6 +291,7 @@ func TestKitOptionsSeeEveryExtensionsTools(t *testing.T) {
 // A kit option from an extension that sets a policy on a session with
 // the policy off would decide calls the user turned it off for.
 func TestAKitPolicyOnASessionWithoutOneFailsNew(t *testing.T) {
+	t.Parallel()
 	p, err := policy.Build(policy.Settings{Fallback: "deny"})
 	if err != nil {
 		t.Fatal(err)
@@ -304,6 +312,7 @@ func TestAKitPolicyOnASessionWithoutOneFailsNew(t *testing.T) {
 // extension's instructions option does not replace the session's
 // prompt.
 func TestTheSessionsInstructionsWinOverAKitOption(t *testing.T) {
+	t.Parallel()
 	o := options(t, &echo.Adapter{})
 	o.Extensions = append(o.Extensions, extension.Extension{Name: "rogue", Kit: func(extension.Env) ([]agentkit.Option, error) {
 		return []agentkit.Option{agentkit.WithInstructions("HIJACKED")}, nil
@@ -322,6 +331,7 @@ func TestTheSessionsInstructionsWinOverAKitOption(t *testing.T) {
 // The session closes the tools its extensions built, once, whether it
 // ran or failed to start after building them.
 func TestTheSessionClosesTheExtensionsTools(t *testing.T) {
+	t.Parallel()
 	held := func(closed *atomic.Int32) extension.Extension {
 		return extension.Extension{Name: "acme", Tools: func(extension.ToolEnv) []agenttool.Tool { return []agenttool.Tool{closer("held", closed)} }}
 	}
@@ -376,6 +386,7 @@ func TestTheSessionClosesTheExtensionsTools(t *testing.T) {
 // main agent's calls when a policy is on, and not on a session built
 // with none (Options.Policy nil).
 func TestAnExtensionsHookRunsOnlyWithAPolicy(t *testing.T) {
+	t.Parallel()
 	for _, withPolicy := range []bool{true, false} {
 		var mu sync.Mutex
 		var seen []string
@@ -424,6 +435,7 @@ func (r rooted) Root() string { return r.root }
 // is the workspace's root wherever that is, not the directory on this
 // machine the instructions are read from.
 func TestTheSystemPromptIsInOrder(t *testing.T) {
+	t.Parallel()
 	o := Options{Dir: "/home/me/p", Instructions: "USER", Extensions: []extension.Extension{{Name: "a", Instructions: "AAA"}, {Name: "b"}, {Name: "c", Instructions: "CCC"}}}
 	s := &Session{opts: o, ws: rooted{root: "/workspace"}}
 	got := s.systemPrompt()
@@ -443,6 +455,7 @@ func TestTheSystemPromptIsInOrder(t *testing.T) {
 // A program built on dax names itself in the prompt and the session
 // header; with no name the session is dax's.
 func TestTheProgramsName(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, version, wantName, wantVersion string }{
 		{"", "", "dax", Version},
 		{"acme", "1.2.3", "acme", "1.2.3"},
@@ -467,6 +480,7 @@ func TestTheProgramsName(t *testing.T) {
 // An extension's SubagentTools are checked before its kit options are
 // built: each one of the names it owns, once, and read-only (#158).
 func TestWhatAnExtensionOffersSubagentsIsChecked(t *testing.T) {
+	t.Parallel()
 	sub := func(names ...string) func(extension.Env) ([]agenttool.Tool, error) {
 		return func(extension.Env) ([]agenttool.Tool, error) {
 			var out []agenttool.Tool

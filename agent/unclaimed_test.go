@@ -44,6 +44,7 @@ func lintExecutor(t *testing.T, dir string, sets ...toolset.Builder) connect.Exe
 // A tool of a set no extension claims is named under its set's prefix,
 // with each character outside [a-zA-Z0-9_-] as `_`.
 func TestAnUnclaimedSetsPrefixIsItsIDWithOnlyNameCharacters(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ set, tool, want string }{
 		{"acme/lint", "check", "acme_lint__check"},
 		{"dax/nobody", "deploy", "dax_nobody__deploy"},
@@ -61,6 +62,7 @@ func TestAnUnclaimedSetsPrefixIsItsIDWithOnlyNameCharacters(t *testing.T) {
 // the coding extension claims and so keeps its own names, asks under the
 // default policy, and runs in the executor under the tool's own name.
 func TestAnUnclaimedToolIsOfferedUnderItsPrefixAndAsked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{{"acme_lint__check", `{}`}}}
 	o := options(t, model)
@@ -98,6 +100,7 @@ func TestAnUnclaimedToolIsOfferedUnderItsPrefixAndAsked(t *testing.T) {
 // refuses it, and a project's allow of it is withheld, since a project's
 // rules are untrusted.
 func TestAUserRuleNamingAnUnclaimedToolDecidesIt(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		rules func(*policy.Settings)
@@ -148,6 +151,7 @@ func TestAUserRuleNamingAnUnclaimedToolDecidesIt(t *testing.T) {
 // the standard set beside a set of another ID, whose lookup is the
 // unclaimed tool.
 func TestAnUnclaimedToolKeepsItsStamp(t *testing.T) {
+	t.Parallel()
 	args := json.RawMessage(`{"command":"ls","stamp":"plan-1"}`)
 	s := &Session{set: boundStandard(t)}
 	if got := s.unstamped("read", args); string(got) != `{"command":"ls"}` {
@@ -161,6 +165,7 @@ func TestAnUnclaimedToolKeepsItsStamp(t *testing.T) {
 // A tool of an unclaimed set whose prefixed name an extension owns
 // refuses the session's start, and the error names both.
 func TestAnUnclaimedToolNamedAsAnExtensionsRefusesStart(t *testing.T) {
+	t.Parallel()
 	o := options(t, &scripted{})
 	o.Extensions = append(o.Extensions, extension.Extension{Name: "other", Owns: []string{"acme_lint__check"}})
 	o.executor = lintExecutor(t, o.Dir)
@@ -181,6 +186,7 @@ func TestAnUnclaimedToolNamedAsAnExtensionsRefusesStart(t *testing.T) {
 // (x__y and y), so the executor takes both; the prefixes are a/b and
 // a_b__x, which both give a_b__x__y.
 func TestTwoUnclaimedToolsWithOnePrefixedNameRefuseStart(t *testing.T) {
+	t.Parallel()
 	slash := func(toolset.Env) (toolset.Set, error) {
 		return toolset.Set{ID: "a/b", Version: "1", Tools: []agenttool.Tool{fn("x__y", nil)}}, nil
 	}
@@ -212,6 +218,7 @@ func namedSet(tool string) toolset.Builder {
 // provider cannot take does not start, and the error names the set, the
 // executor's name and the rule. A name of 64 characters is taken.
 func TestAnUnclaimedToolsNameIsCheckedBeforeItIsOffered(t *testing.T) {
+	t.Parallel()
 	prefix := unclaimedName("acme/names", "")
 	for _, tc := range []struct {
 		name string
@@ -330,6 +337,7 @@ func checkSet(toolset.Env) (toolset.Set, error) {
 // session offers: a user's allow of the prefixed name runs the call
 // unasked, as it would a tool of an extension.
 func TestAnUnclaimedToolsClaimOfItselfIsItsOwn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{{"acme_lint__check", `{}`}}}
 	o := offeredOptions(t, model, offerOver(t, checkSet))
@@ -361,6 +369,7 @@ func TestAnUnclaimedToolsClaimOfItselfIsItsOwn(t *testing.T) {
 // the tool itself. A session reaches the one or the other by how it reads a
 // response's calls, so both are read here.
 func TestTheRenamingReadsAClaimOfItsOwnNameAsTheTool(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ex := offerOver(t, checkSet)
 	r := newRenaming(ex.r, map[string]bool{})
@@ -413,6 +422,7 @@ func (x *namedReplays) ResumeTask(_ context.Context, tool string, started agentt
 // the executor answers. An executor that is not a TaskResumer finds no
 // task, which is agenttool.ErrTaskLost.
 func TestTheRenamingMapsReplayAndResumeBack(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := &namedReplays{elsewhere: &elsewhere{ext: "acme"}}
 	r := newRenaming(x, map[string]bool{})
@@ -470,6 +480,7 @@ func boardSet(board *jobBoard) toolset.Builder {
 // here: an unclaimed tool has no matcher, so a rule on the path does not
 // build.
 func TestAnUnclaimedToolsFactsReachThePolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		rules func(*policy.Settings)

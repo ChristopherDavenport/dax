@@ -17,6 +17,7 @@ import (
 // person's own file is left out of what Env.AgentsMD gives on a
 // caller's context, and kept on the person's (round 2, R2-3b, R2-3d).
 func TestACallerKeepsTheProjectsAgentsMDAGlobalNames(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	repo := t.TempDir()

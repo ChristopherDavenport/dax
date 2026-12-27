@@ -62,6 +62,7 @@ func keptBlob(t *testing.T, s *agentsession.Session) string {
 // profile's string rules, and a publish carries the redacted blob alone,
 // never the original (agentredact#23).
 func TestAKeptOutputIsPublishedOnlyRedacted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{calls: [][2]string{{"dump", `{}`}}})
 	o.Extensions = append(o.Extensions, leaky())

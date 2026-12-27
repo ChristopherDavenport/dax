@@ -32,10 +32,9 @@ func TestAKilledExecutorIsStartedAgain(t *testing.T) {
 	defer cancel()
 	root := t.TempDir()
 	must(t, os.WriteFile(filepath.Join(root, "notes.txt"), []byte("notes\n"), 0o644))
-	t.Setenv(executorRoot, root)
 	var held syncBuffer
 	defer CaptureWarnings(&held)()
-	ex, err := openCommand(ctx, []string{os.Args[0]}, LaunchOptions{}, testClient)
+	ex, err := openCommand(ctx, testExecutorArgv(root), LaunchOptions{}, testClient)
 	if err != nil {
 		t.Fatal(err)
 	}

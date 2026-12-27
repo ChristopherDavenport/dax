@@ -23,6 +23,7 @@ func (m *refusing) CreateStream(context.Context, openresponses.Request, openresp
 // ends on the first refusal, which is the record's (dax#15, agentturn
 // v0.0.39's default retry).
 func TestAQuotaRefusalIsNotRetried(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &refusing{}
 	s, err := New(ctx, options(t, m))

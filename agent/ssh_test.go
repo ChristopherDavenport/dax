@@ -74,12 +74,15 @@ while [ $# -gt 0 ]; do
 done
 shift
 cd "$d/home" || exit 255
-export HOME="$d/home" PATH="$d/bin:/usr/bin:/bin"
+export HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" '@GORACE@'
 case $1 in
   *ws-ready*) if [ -f "$d/rewrite" ]; then sh -c "$1" | sed -u -f "$d/rewrite"; exit; fi;;
 esac
 exec sh -c "$1"
 `, "@DIR@", dir)
+	// The client gives ssh a scrubbed environment: TestMain's GORACE is set
+	// again for the server run here.
+	script = strings.ReplaceAll(script, "@GORACE@", childEnv())
 	write(t, filepath.Join(dir, "home", ".keep"), "")
 	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -296,7 +299,6 @@ func TestASessionIsNotResumedAcrossSSH(t *testing.T) {
 	box := sshOptions(t, here, dialFake(t, "ssh://box"+dir, SSHOptions{}))
 	other := sshOptions(t, here, dialFake(t, "ssh://other"+dir, SSHOptions{}))
 	// For the server /mcp add starts below.
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 
 	record := func(o Options) (string, []byte) {
 		s, err := New(ctx, o)
@@ -367,7 +369,7 @@ func TestASessionIsNotResumedAcrossSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Close()
-	if _, err := h.AddMCP(ctx, "p", os.Args[0]); err != nil {
+	if _, err := h.AddMCP(ctx, "p", testServer()); err != nil {
 		t.Fatal(err)
 	}
 	const rule = "mcp__p__where"
@@ -422,7 +424,7 @@ func TestTheServersARemoteDeclaresNeedTrust(t *testing.T) {
 	started := filepath.Join(bin, "started")
 	program := func(name string) string {
 		server := filepath.Join(bin, name)
-		if err := os.WriteFile(server, []byte("#!/bin/sh\n: > '"+started+"'\nDAX_TEST_MCP_SERVER=1 exec '"+os.Args[0]+"'\n"), 0o700); err != nil {
+		if err := os.WriteFile(server, []byte("#!/bin/sh\n: > '"+started+"'\nexec '"+os.Args[0]+"' "+testServerArg+"\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		return server

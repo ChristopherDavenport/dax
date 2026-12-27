@@ -37,6 +37,7 @@ func (b *boxed) Close() error { b.closed = true; return b.Local.Close() }
 // as a remote store would be; the session leaves it and the workspace
 // open for the caller to close.
 func TestASessionInAContainerIsRecordedAsOne(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := t.TempDir()
 	files := filepath.Join(base, "box")

@@ -16,6 +16,7 @@ import (
 // started where the tools act, on this machine's loopback alone, and
 // the forward ends with the session (#154).
 func TestForwardReachesAPortWhereTheToolsAct(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

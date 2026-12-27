@@ -16,6 +16,7 @@ import (
 // recorded is the same bytes (agentsession's env entry compares its
 // place as written).
 func TestAResumeWritesNoCopyOfTheEnvEntry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	s, err := New(ctx, o)

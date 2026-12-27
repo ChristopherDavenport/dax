@@ -50,6 +50,7 @@ func userTexts(items openresponses.Items) []string {
 // the person's; a message past the bound, a pasted log, is folded like
 // the rest (#173, agentturn#298).
 func TestAFoldKeepsThePersonsMessagesVerbatim(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &seeing{}
 	o := options(t, m)
@@ -105,6 +106,7 @@ func TestAFoldKeepsThePersonsMessagesVerbatim(t *testing.T) {
 // person, since a script may have given it, and a fold still keeps it
 // verbatim: the run's exact instructions outlive any summary (#173).
 func TestAFoldKeepsDrivesTaskVerbatim(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &seeing{}
 	o := options(t, m)
@@ -139,12 +141,12 @@ func TestAFoldKeepsDrivesTaskVerbatim(t *testing.T) {
 // but each is the request the person chose to send: a fold keeps it
 // verbatim as it keeps Drive's task, whichever front sent it (#173).
 func TestAFoldKeepsATemplatesAndAnMCPPromptsRequestVerbatim(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	ctx := context.Background()
 	m := &seeing{}
 	o := options(t, m)
 	o.Compact = 1
-	o.MCP = []MCPServer{{Name: "team", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "team", Command: testServer()}}
 	write(t, filepath.Join(o.UserDir, "prompts", "review.md"), "Review $ARGUMENTS for races; start with $1.\n")
 	s, err := New(ctx, o)
 	if err != nil {
@@ -192,6 +194,7 @@ func TestAFoldKeepsATemplatesAndAnMCPPromptsRequestVerbatim(t *testing.T) {
 // input). The output of a ! command, which an older dax sent unclaimed
 // too, is folded like the rest (#173).
 func TestAFoldAfterAResumeKeepsUnclaimedPrompts(t *testing.T) {
+	t.Parallel()
 	task := "write `u001 7` to answer.txt, one space, then a newline"
 	command := userCommandLead + "echo from-a-command\nfrom-a-command\n[exit 0]"
 	for _, tc := range []struct {
@@ -284,10 +287,10 @@ func TestAFoldAfterAResumeKeepsUnclaimedPrompts(t *testing.T) {
 // request verbatim: the record names each as composed from dax.prompts
 // or dax.mcp_prompt, which is what pins it, as sending it did (#173).
 func TestAFoldAfterAResumeKeepsATemplatesAndAnMCPPromptsRequest(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
-	o.MCP = []MCPServer{{Name: "team", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "team", Command: testServer()}}
 	write(t, filepath.Join(o.UserDir, "prompts", "review.md"), "Review $ARGUMENTS for races; start with $1.\n")
 	s, err := New(ctx, o)
 	if err != nil {

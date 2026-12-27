@@ -8,6 +8,7 @@ import (
 // CarryCaller carries who a caller is and nothing else of the context it
 // reads, and carries nothing for the person's.
 func TestCarryCallerCarriesWhoAndNothingElse(t *testing.T) {
+	t.Parallel()
 	type other struct{}
 	e := &sessionEnv{}
 	from := context.WithValue(context.WithValue(context.Background(), peerKey{}, "alice (session s1)"), other{}, "transcript")

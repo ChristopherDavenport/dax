@@ -15,6 +15,7 @@ import (
 // --compact compare as different (#174), and, in a member of its own,
 // where each came from.
 func TestTheHeaderRecordsTheContextSettings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	type both struct {
 		recordedContext
@@ -73,6 +74,7 @@ func TestTheHeaderRecordsTheContextSettings(t *testing.T) {
 // budget in force, the defaults included, so two sessions that differ
 // only in one of them compare as different configurations (#174).
 func TestTheHeaderRecordsTheCapsAndTheAgentsMDBudget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	got := map[string]string{}
 	for name, set := range map[string]func(*Options){

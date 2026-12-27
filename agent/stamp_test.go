@@ -50,6 +50,7 @@ func boundStandard(t *testing.T) *connect.Set {
 // alone. Another tool's stamp argument is the model's own, and it stays,
 // as does any other field the model wrote, such as a dax_stamp.
 func TestUnstampedTakesOutTheStandardSetsStampAlone(t *testing.T) {
+	t.Parallel()
 	s := &Session{set: boundStandard(t)}
 	for _, tc := range []struct {
 		name, args, want string
@@ -74,6 +75,7 @@ func TestUnstampedTakesOutTheStandardSetsStampAlone(t *testing.T) {
 // stamp in the field workspace-mcp names, and the session's record of
 // each call (what the person sees) does not carry it.
 func TestAStandardExecutorsStampIsNotShownToThePerson(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	write(t, dir+"/notes.txt", "standard notes\n")

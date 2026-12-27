@@ -16,6 +16,7 @@ import (
 // repository's, and says in its header what it left out, so two
 // sessions read as the configurations they were (#141).
 func TestABareSessionLeavesTheUsersAgentsMDOutAndSaysSo(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	write(t, filepath.Join(o.UserDir, "AGENTS.md"), "Always answer in French.\n")

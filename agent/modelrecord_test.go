@@ -27,6 +27,7 @@ func withEntry(name string, e ModelEntry) []ModelEntry {
 // provider check reads the path, so a switch recorded mid-session
 // counts.
 func TestAResumeFindsTheRecordedEntryAndProvider(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		models       []ModelEntry
@@ -95,6 +96,7 @@ func TestAResumeFindsTheRecordedEntryAndProvider(t *testing.T) {
 // Moving the head to an entry takes the catalogue entry in force there,
 // its provider with it.
 func TestContinueFromTakesTheEntryRecordedAtTheEntry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	o.Models, o.Connections, o.Provider = catalogue(), &fakeConns{}, "claude-cli"

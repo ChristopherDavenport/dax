@@ -12,6 +12,7 @@ import (
 // message, in a part of its own the record keeps with the instructions;
 // a session someone answers is told nothing of it (#137).
 func TestAOneShotRunIsToldNobodyWillReply(t *testing.T) {
+	t.Parallel()
 	for _, oneShot := range []bool{true, false} {
 		ctx := context.Background()
 		o := options(t, &echo.Adapter{})

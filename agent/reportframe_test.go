@@ -20,6 +20,7 @@ import (
 )
 
 func TestAReportsEventHeaderIsWholeAsTheModelReadsIt(t *testing.T) {
+	t.Parallel()
 	s := &Session{frames: map[string]eventFramer{daxa2a.SendTool: daxa2a.New(daxa2a.Options{}).FrameEvent}}
 	const uuid = "0192f1c4-7b2e-7c9a-9d51-3f6a2b8e4c10"
 	const last = "; this call's last report: later answers come only with the task's result, and cancelling the task loses them"

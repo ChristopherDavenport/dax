@@ -11,6 +11,7 @@ import (
 // way, and is the same words whether it ends the run or not; only the
 // kind differs (#150).
 func TestARefusalSaysNotToWorkAroundIt(t *testing.T) {
+	t.Parallel()
 	goOn, stop := Refusal("c1", "not that file", false), Refusal("c1", "not that file", true)
 	for _, a := range []struct {
 		name string

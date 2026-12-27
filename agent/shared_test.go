@@ -64,6 +64,7 @@ func callerCtx(who string) context.Context {
 // The list keeps callers apart, takes the tasks of its tools alone, and shows nothing
 // to a reader that holds no tool.
 func TestTheSharedListKeepsCallersApart(t *testing.T) {
+	t.Parallel()
 	l := &sharedList{tools: map[string]bool{"background": true, "bash": true}}
 	person := context.Background()
 	addListed(l, person, "background", "person", false)
@@ -101,6 +102,7 @@ func TestTheSharedListKeepsCallersApart(t *testing.T) {
 // An ended task is dropped after keepEndedShared more of the same caller's
 // have ended, a running one never, and one caller's drop no other's.
 func TestTheSharedListDropsEndedTasks(t *testing.T) {
+	t.Parallel()
 	l := &sharedList{tools: map[string]bool{"background": true}}
 	person, alice := context.Background(), callerCtx("alice")
 	addListed(l, person, "background", "running", false)
@@ -122,6 +124,7 @@ func TestTheSharedListDropsEndedTasks(t *testing.T) {
 
 // A caller's task that ends stops that caller's running work, and nobody else's.
 func TestACallersEndStopsItsTasksAlone(t *testing.T) {
+	t.Parallel()
 	l := &sharedList{tools: map[string]bool{"background": true}}
 	person := addListed(l, context.Background(), "background", "person", false)
 	bob := addListed(l, callerCtx("bob"), "background", "bob", false)
@@ -140,6 +143,7 @@ func TestACallersEndStopsItsTasksAlone(t *testing.T) {
 // A caller's tasks leave the list when its task ends, so a long serve keeps
 // nothing of the callers it has finished with; one whose cancel failed stays.
 func TestAnEndedCallersTasksLeaveTheList(t *testing.T) {
+	t.Parallel()
 	l := &sharedList{tools: map[string]bool{"background": true}}
 	alice := callerCtx("alice")
 	addListed(l, context.Background(), "background", "person", false)
@@ -160,6 +164,7 @@ func TestAnEndedCallersTasksLeaveTheList(t *testing.T) {
 // A caller's task that waits on an answer has not ended, and its work goes
 // on; one whose run was cancelled has.
 func TestACallerThatWaitsKeepsItsTasks(t *testing.T) {
+	t.Parallel()
 	waiting := agentturn.New(agentturn.Config{},
 		agentturn.WithTranscript(agentturn.Transcript{&openresponses.FunctionCall{CallID: "c1", Name: "ask"}}),
 		agentturn.WithPending([]agentturn.PendingCall{{Call: &openresponses.FunctionCall{CallID: "c1", Name: "ask"}, Reason: agentturn.PendingDeferred}}))
@@ -224,6 +229,7 @@ func TestACallerThatWaitsKeepsItsTasks(t *testing.T) {
 // A task handed back once the caller's conversation is let go of, by a peer
 // still winding down, is cancelled and not listed.
 func TestATaskOfALetGoCallerIsCancelled(t *testing.T) {
+	t.Parallel()
 	l := &sharedList{tools: map[string]bool{"background": true}}
 	alice := callerCtx("alice")
 	hand := func(id string) *listedTask {
@@ -263,6 +269,7 @@ func TestATaskOfALetGoCallerIsCancelled(t *testing.T) {
 // The ended tasks of all callers together are bounded, the oldest dropped
 // first.
 func TestTheSharedListIsBoundedOverAllCallers(t *testing.T) {
+	t.Parallel()
 	l := &sharedList{tools: map[string]bool{"background": true}}
 	addListed(l, context.Background(), "background", "running", false)
 	for c := range keepEndedAllShared/keepEndedShared + 1 {
@@ -279,6 +286,7 @@ func TestTheSharedListIsBoundedOverAllCallers(t *testing.T) {
 // Two tools' tasks of one ID are two items; the same tool's is one, with the
 // handle last given.
 func TestTheSharedListTellsTasksApartByTool(t *testing.T) {
+	t.Parallel()
 	l := &sharedList{tools: map[string]bool{"background": true, "bash": true}}
 	ctx := context.Background()
 	addListed(l, ctx, "background", "one", false)
@@ -292,6 +300,7 @@ func TestTheSharedListTellsTasksApartByTool(t *testing.T) {
 // A tool of a set no extension claims runs through the executor, so its
 // tasks are listed; a kit tool's are not.
 func TestAnUnclaimedToolsTasksAreListed(t *testing.T) {
+	t.Parallel()
 	ex := inMemoryExecutor(t, Workspace{}, inMemoryServe(), hiddenSet)
 	s, err := New(t.Context(), offeredOptions(t, &scripted{}, ex))
 	if err != nil {

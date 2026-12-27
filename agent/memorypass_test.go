@@ -66,6 +66,7 @@ func withPass(t *testing.T, o Options, b memory.Background, pass openresponses.S
 // the person is told what it wrote, and /memory undo reverts it.
 // (#160 b)
 func TestAnAutoPassWritesAsASubsessionAndUndoRevertsIt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{calls: [][2]string{{"ls", `{}`}}})
 	o.Policy = confirmPolicy(t)
@@ -124,6 +125,7 @@ func TestAnAutoPassWritesAsASubsessionAndUndoRevertsIt(t *testing.T) {
 // wrote, the person's or the conversation's model's; with nobody to ask
 // the entry stays as it was. (#160 b, hard limit 3)
 func TestAnAutoPassAsksBeforeItChangesAnEntryItDidNotWrite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{calls: [][2]string{{"ls", `{}`}}})
 	o.Policy = confirmPolicy(t)
@@ -158,6 +160,7 @@ func TestAnAutoPassAsksBeforeItChangesAnEntryItDidNotWrite(t *testing.T) {
 // the main agent's own memory_save still asks. With nobody answering,
 // the write is not made. (#160 c)
 func TestAProposingPassAsksAtTheNextPrompt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	main := &switchable{parent: scripted{calls: [][2]string{{"ls", `{}`}}}}
 	o := options(t, main)
@@ -252,6 +255,7 @@ func TestAProposingPassAsksAtTheNextPrompt(t *testing.T) {
 // as it is, the person is told, and a forget is held to the same rule.
 // Unchanged, the approved write lands, a forget among them. (#160 b)
 func TestAPassWriteLandsOnlyOnWhatItReadWhenItAsked(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, call, args string
 		change           bool
@@ -340,6 +344,7 @@ func TestAPassWriteLandsOnlyOnWhatItReadWhenItAsked(t *testing.T) {
 // always" lasts the session all the same: the pass after the next
 // prompt still writes unasked. (#160)
 func TestAPassesAlwaysOutlivesTheNextPromptUnderSkillTrust(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := trustSkills(options(t, &scripted{calls: [][2]string{{"ls", `{}`}}}))
 	o.Policy = confirmPolicy(t)

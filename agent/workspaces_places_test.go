@@ -16,6 +16,7 @@ import (
 
 // What another machine or a program says of a workspace cannot read as dax's
 // own words: an unusual value is quoted and cut.
+// Serial: it sets hostname.
 func TestAWorkspacesPropertiesCannotBeForged(t *testing.T) {
 	was := hostname
 	t.Cleanup(func() { hostname = was })
@@ -57,7 +58,7 @@ func TestAWorkspacesPropertiesCannotBeForged(t *testing.T) {
 // A box's unit runs in a container of its own, so it is a workspace of its
 // own; a server another workspace offers runs in that workspace.
 func TestABoxsUnitIsAWorkspaceOfItsOwn(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	place := madePlace(nil)
 	const shares = "A path in one workspace may mean nothing in another: send content, not paths."
 	for _, c := range []struct {
@@ -122,6 +123,7 @@ func TestABoxsUnitIsAWorkspaceOfItsOwn(t *testing.T) {
 // The words a question starts with are dax's, and another agent's cannot
 // pass for them.
 func TestAQuestionSaysWhereItsCallActsFirst(t *testing.T) {
+	t.Parallel()
 	o := overExecutor(t, &scripted{}, boxExecutor(t))
 	two, err := New(t.Context(), o)
 	if err != nil {
@@ -183,6 +185,7 @@ func (m *wholeRequests) CreateStream(ctx context.Context, req openresponses.Requ
 
 // With one workspace a created peer and an A2A caller read what they read
 // before there were names, and no request names this machine.
+// Serial: it sets hostname.
 func TestOneWorkspaceTellsNobodyTheMachinesName(t *testing.T) {
 	was := hostname
 	t.Cleanup(func() { hostname = was })

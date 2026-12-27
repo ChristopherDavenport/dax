@@ -48,6 +48,7 @@ func asker(asked *[]string) func(*openresponses.FunctionCall, string) bool {
 // back. The model is told of each switch at the next prompt, and the
 // record holds one dax.mode entry per switch.
 func TestAModeSwitchChangesWhatAsks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &told{scripted: scripted{calls: [][2]string{{"write", `{"path":"a.txt","content":"x"}`}, {"write", `{"path":".git/hooks/pre-commit","content":"x"}`}, {"bash", `{"command":"touch b"}`}}}}
 	o := options(t, m)
@@ -101,6 +102,7 @@ func TestAModeSwitchChangesWhatAsks(t *testing.T) {
 // A session started in bypassPermissions (--no-policy's old meaning)
 // asks nothing and can leave it.
 func TestBypassCanBeLeft(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{calls: [][2]string{{"bash", `{"command":"touch b"}`}}})
 	o.Policy = confirmPolicy(t)
@@ -132,6 +134,7 @@ func TestBypassCanBeLeft(t *testing.T) {
 // call already decided is not decided again, and the next turn's is
 // decided under the new mode.
 func TestAModeAskedForDuringARunStartsAtTheNextTurn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{calls: [][2]string{{"write", `{"path":"a.txt","content":"x"}`}, {"write", `{"path":"b.txt","content":"x"}`}}})
 	o.Policy = confirmPolicy(t)
@@ -168,6 +171,7 @@ func TestAModeAskedForDuringARunStartsAtTheNextTurn(t *testing.T) {
 // about, the model told not to work around it, and runs what they
 // allow; the rules themselves are not rewritten (#145's review, M1).
 func TestDontAskRefusesWhatWouldAsk(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{calls: [][2]string{{"bash", `{"command":"touch b"}`}, {"ls", `{}`}}})
 	o.Policy = confirmPolicy(t)
@@ -204,6 +208,7 @@ func TestDontAskRefusesWhatWouldAsk(t *testing.T) {
 // it: a run a steer started through Deliver as well as a prompt (#145's
 // review, L4).
 func TestTheModelHearsOfASwitchInARunADeliveryStarts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &told{}
 	o := options(t, m)
@@ -237,6 +242,7 @@ func TestTheModelHearsOfASwitchInARunADeliveryStarts(t *testing.T) {
 // the mode the floor reads is in force before the engine's policy is
 // (#145's review, R2-M1).
 func TestNoPeerCallSlipsThroughASwitch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)

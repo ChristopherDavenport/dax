@@ -42,6 +42,7 @@ func recordOn(t *testing.T, o Options, then ...string) string {
 // one the process was configured with; a model named with the resume
 // wins, since naming one is how it is changed.
 func TestAResumedSessionRunsItsRecordedModel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		then   []string
@@ -77,6 +78,7 @@ func TestAResumedSessionRunsItsRecordedModel(t *testing.T) {
 // A session whose record names no model, since it never ran, takes the
 // model of the session it is reopened from.
 func TestAReopenedSessionWithNoRecordedModelTakesTheLiveOne(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	a, err := New(ctx, o)
@@ -102,6 +104,7 @@ func TestAReopenedSessionWithNoRecordedModelTakesTheLiveOne(t *testing.T) {
 // is the way out, and a session recorded before the provider was is
 // resumed as before.
 func TestASessionIsNotResumedUnderAnotherProvider(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name            string
 		recorded, under string
@@ -139,6 +142,7 @@ func TestASessionIsNotResumedUnderAnotherProvider(t *testing.T) {
 // Under a cost limit a resume onto a recorded model with no price is
 // refused before anything spends, as a start on one is.
 func TestAResumeOntoAnUnpricedModelIsRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	id := recordOn(t, o, "other")
@@ -164,6 +168,7 @@ func TestAResumeOntoAnUnpricedModelIsRefused(t *testing.T) {
 // when resumed outside plan mode; a model the person chose in plan mode
 // is theirs either way.
 func TestAResumedPlanModeSessionPutsBackTheReplacedModel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// chosen is a model the person moved to in plan mode, and left
@@ -252,6 +257,7 @@ func TestAResumedPlanModeSessionPutsBackTheReplacedModel(t *testing.T) {
 // A head moved to an entry takes the model in force at that entry, as a
 // resumed session takes its leaf's.
 func TestContinueFromTakesTheModelRecordedAtTheEntry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	s, err := New(ctx, o)

@@ -22,6 +22,7 @@ import (
 )
 
 func TestGrantsInForce(t *testing.T) {
+	t.Parallel()
 	a := grantServer{Origin: originAdd, Name: "p", Declaration: "a"}
 	b := grantServer{Origin: originAdd, Name: "p", Declaration: "b"}
 	kept := func(allow []string, mcp ...mcpGrant) keptGrants { return keptGrants{allow: allow, mcp: mcp} }
@@ -96,8 +97,8 @@ func (x side) ask(t *testing.T, o Options, tool string, grant GrantKind) (asked,
 // A saved grant holds for its server and no other, whichever of two
 // servers of one name it was given to.
 func TestASavedGrantIsItsServersAlone(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
-	command := os.Args[0]
+	t.Parallel()
+	command := testServer()
 	configured := func(m MCPServer) side {
 		return side{under: func(o *Options) { o.MCP, o.TrustMCP = []MCPServer{m}, true }}
 	}
@@ -114,7 +115,7 @@ func TestASavedGrantIsItsServersAlone(t *testing.T) {
 	}
 	editors := func(args ...string) side {
 		return side{under: func(*Options) {}, after: func(t *testing.T, s *Session) {
-			if _, err := s.AddEditorMCP(t.Context(), "p", command, args, nil); err != nil {
+			if _, err := s.AddEditorMCP(t.Context(), "p", os.Args[0], args, nil); err != nil {
 				t.Fatal(err)
 			}
 		}}
@@ -145,8 +146,8 @@ func TestASavedGrantIsItsServersAlone(t *testing.T) {
 		{name: "--mcp, another command", a: configured(flag), b: configured(v2(flag))},
 		{name: "/mcp add, another command", a: added(command), b: added(command + " v2")},
 		{name: "/mcp add and your own", a: added(command), b: configured(mine)},
-		{name: "an editor's, other arguments", a: editors(), b: editors("v2")},
-		{name: "an editor's and /mcp add", a: editors(), b: added(command)},
+		{name: "an editor's, other arguments", a: editors(testServerArg), b: editors(testServerArg, "v2")},
+		{name: "an editor's and /mcp add", a: editors(testServerArg), b: added(command)},
 		{name: "offered at another address", a: workspaces(), b: workspaces()},
 		{name: "offered and your own", a: workspaces(), b: configured(mine)},
 	} {
@@ -155,6 +156,7 @@ func TestASavedGrantIsItsServersAlone(t *testing.T) {
 			x, y side
 		}{{"", c.a, c.b}, {", the other way", c.b, c.a}} {
 			t.Run(c.name+dir.way, func(t *testing.T) {
+				t.Parallel()
 				o := options(t, nil)
 				o.Policy = confirmPolicy(t)
 				const tool = "mcp__p__ping"
@@ -180,9 +182,9 @@ func TestASavedGrantIsItsServersAlone(t *testing.T) {
 // a transport with no address is granted for the session alone, and a
 // server of yours of the same name is neither.
 func TestASavedGrantOfABoxsOrAnExecutorsServer(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	box := newRemoteBoxOffering(t, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"},
-		Command: workspace.Command{Args: []string{os.Args[0]}, Env: []string{"DAX_TEST_MCP_SERVER=1"}}}})
+		Command: workspace.Command{Args: testServerArgv()}}})
 	bare := newRemoteBox(t)
 	over := func(address string, place bool) side {
 		return side{under: func(o *Options) {
@@ -193,7 +195,7 @@ func TestASavedGrantOfABoxsOrAnExecutorsServer(t *testing.T) {
 	}
 	yours := side{under: func(o *Options) {
 		ex, _ := bare.dial(t)
-		o.Executor, o.MCP = ex, []MCPServer{{Name: "p", Command: os.Args[0], Host: true}}
+		o.Executor, o.MCP = ex, []MCPServer{{Name: "p", Command: testServer(), Host: true}}
 	}}
 	one, other := over(executorCommandID([]string{"one"}), false), over(executorCommandID([]string{"other"}), false)
 	unit := over("", true)
@@ -210,6 +212,7 @@ func TestASavedGrantOfABoxsOrAnExecutorsServer(t *testing.T) {
 		{"an offered server, then a box's unit", one, unit},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			o := remoteOptions(t, &scripted{}, nil)
 			o.Policy = confirmPolicy(t)
 			if asked, always := c.x.ask(t, o, tool, GrantSaved); !asked || !always {
@@ -224,6 +227,7 @@ func TestASavedGrantOfABoxsOrAnExecutorsServer(t *testing.T) {
 		})
 	}
 	t.Run("a program's transport", func(t *testing.T) {
+		t.Parallel()
 		o := remoteOptions(t, &scripted{}, nil)
 		o.Policy = confirmPolicy(t)
 		if asked, always := over("", false).ask(t, o, tool, GrantSaved); !asked || always {
@@ -251,9 +255,9 @@ func savedOf(e *agentpolicy.Engine) []string {
 // Env.Rules hold the grant only while the server it was given to has the
 // name. A bash grant stays throughout.
 func TestSavedGrantsFollowTheServers(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	ctx := t.Context()
-	command := os.Args[0]
+	command := testServer()
 	o := options(t, &scripted{calls: [][2]string{{"bash", `{"command":"echo hello"}`}, {"mcp__p__ping", `{}`}}})
 	o.Policy = confirmPolicy(t)
 	var atKit []string
@@ -343,7 +347,7 @@ func TestSavedGrantsFollowTheServers(t *testing.T) {
 	if !slices.Equal(atKit, bash) {
 		t.Errorf("at the extensions' Kit: %v", atKit)
 	}
-	l, err := s.AddEditorMCP(ctx, "p", command, nil, nil)
+	l, err := s.AddEditorMCP(ctx, "p", os.Args[0], []string{testServerArg}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,10 +373,10 @@ func TestSavedGrantsFollowTheServers(t *testing.T) {
 // held back and asked again, saving one anew takes the old one's place,
 // and its bash rule holds as before.
 func TestAnOlderGrantsFile(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
-	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true}}
+	o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true}}
 	s, err := New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
@@ -425,10 +429,9 @@ func TestAnOlderGrantsFile(t *testing.T) {
 // is listed as held back until it is saved anew, and is told of again
 // where the file cannot be changed.
 func TestARuleSavedByNameIsToldOnce(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
-	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true}}
+	o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true}}
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()
 	s, err := New(t.Context(), o)
@@ -535,10 +538,9 @@ func writeGrantsFile(t *testing.T, file string, g grantsFileData) {
 // The start says, in one line, the saved grants it holds back and why, and
 // says nothing of one whose server is only absent.
 func TestTheStartLineNamesWhatIsHeld(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
-	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true}, {Name: "q", Command: os.Args[0], Host: true, Project: true}}
+	o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true}, {Name: "q", Command: testServer(), Host: true, Project: true}}
 	o.TrustMCP = true
 	var warned syncBuffer
 	defer CaptureWarnings(&warned)()

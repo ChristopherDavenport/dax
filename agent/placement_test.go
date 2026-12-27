@@ -46,14 +46,13 @@ func whereServer(t *testing.T) (*httptest.Server, func() []string) {
 // variable holds on every request, and that variable is one every
 // child's environment loses.
 func TestAnMCPServerAtAURL(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	t.Setenv("REMOTE_MCP_TOKEN", "tok-remote")
 	ts, auth := whereServer(t)
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	o.MCP = []MCPServer{
 		{Name: "remote", URL: ts.URL + "/mcp", TokenEnv: "REMOTE_MCP_TOKEN"},
-		{Name: "local", Command: os.Args[0]},
+		{Name: "local", Command: testServer()},
 	}
 	s, err := New(ctx, o)
 	if err != nil {
@@ -91,6 +90,7 @@ func TestAnMCPServerAtAURL(t *testing.T) {
 // The guard sends the token to the server's origin and nothing to any
 // other: a request elsewhere is refused, and so is a redirect off it.
 func TestTheURLGuardHoldsTheTokenToItsOrigin(t *testing.T) {
+	t.Parallel()
 	var got []string
 	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		got = append(got, r.URL.Host+" "+r.Header.Get("Authorization"))
@@ -125,14 +125,14 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 // A server placed on the host runs on this machine even with an
 // executor, where every other command's server runs in the executor.
 func TestAHostServerRunsHereBesideAnExecutor(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	ex, _ := box.dial(t)
 	o := remoteOptions(t, &scripted{}, ex)
 	o.MCP = []MCPServer{
-		{Name: "here", Command: os.Args[0], Host: true},
-		{Name: "there", Command: os.Args[0]},
+		{Name: "here", Command: testServer(), Host: true},
+		{Name: "there", Command: testServer()},
 	}
 	s, err := New(ctx, o)
 	if err != nil {
@@ -156,14 +156,15 @@ func TestAHostServerRunsHereBesideAnExecutor(t *testing.T) {
 // keeps it and the offered one is renamed, and /mcp add takes no offered
 // server's name.
 func TestTheWorkspacesOwnServers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	local, err := workspace.NewLocal(dir, append(os.Environ(), "DAX_TEST_MCP_SERVER=1"))
+	local, err := workspace.NewLocal(dir, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { local.Close() })
-	ws, err := workspace.Offer(local, []workspace.OfferedServer{{Server: workspace.Server{Name: "offered"}, Command: workspace.Command{Args: []string{os.Args[0]}}}})
+	ws, err := workspace.Offer(local, []workspace.OfferedServer{{Server: workspace.Server{Name: "offered"}, Command: workspace.Command{Args: testServerArgv()}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,13 +178,13 @@ func TestTheWorkspacesOwnServers(t *testing.T) {
 	if d, _ := parseWhere(t, leak(t, s, "mcp__offered__where")); !inDir(d, dir) {
 		t.Errorf("the offered server ran in %s, want the workspace's %s", d, dir)
 	}
-	if _, err := s.AddMCP(ctx, "offered", os.Args[0]); err == nil || !strings.Contains(err.Error(), "server offered") {
+	if _, err := s.AddMCP(ctx, "offered", testServer()); err == nil || !strings.Contains(err.Error(), "server offered") {
 		t.Errorf("/mcp add of an offered server's name: %v", err)
 	}
 
 	o2 := options(t, &scripted{})
 	o2.Dir, o2.Workspace, o2.TrustMCP = "", ws, true
-	o2.MCP = []MCPServer{{Name: "offered", Command: os.Args[0]}}
+	o2.MCP = []MCPServer{{Name: "offered", Command: testServer()}}
 	s2, err := New(ctx, o2)
 	if err != nil {
 		t.Fatal(err)
@@ -322,6 +323,7 @@ func TestATrustFileOthersCouldWriteTrustsNothing(t *testing.T) {
 // --mcp flag's "cli" beside a configured "cli", or "a" beside "a_"; and
 // /mcp add may not take a configured server's name.
 func TestServersNamedAlikeAreRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// A name and an underscore is no longer a name at all (#149), so it
 	// is refused before any two are compared.
@@ -335,16 +337,15 @@ func TestServersNamedAlikeAreRefused(t *testing.T) {
 			t.Errorf("%s beside %s: %v", pair[0], pair[1], err)
 		}
 	}
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
 	o := options(t, &scripted{})
-	o.MCP = []MCPServer{{Name: "cfg", Command: os.Args[0]}}
+	o.MCP = []MCPServer{{Name: "cfg", Command: testServer()}}
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	for name, want := range map[string]string{"cfg": "configured server cfg", "cfg_": "underscore"} {
-		if _, err := s.AddMCP(ctx, name, os.Args[0]); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := s.AddMCP(ctx, name, testServer()); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("/mcp add %s beside the configured cfg: %v", name, err)
 		}
 	}
@@ -355,16 +356,16 @@ func TestServersNamedAlikeAreRefused(t *testing.T) {
 // origin alone, and one /mcp add started in the workspace with the
 // label /mcp remove takes, until it is removed.
 func TestInfoListsTheMCPServers(t *testing.T) {
-	t.Setenv("DAX_TEST_MCP_SERVER", "1")
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
-	o.MCP = []MCPServer{{Name: "here", Command: os.Args[0], Host: true, Description: "runs here"}}
+	o.MCP = []MCPServer{{Name: "here", Command: testServer(), Host: true, Description: "runs here"}}
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	label, err := s.AddMCP(ctx, "added", os.Args[0])
+	label, err := s.AddMCP(ctx, "added", testServer())
 	if err != nil {
 		t.Fatal(err)
 	}

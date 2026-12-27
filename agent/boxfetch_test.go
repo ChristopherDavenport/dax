@@ -24,6 +24,7 @@ func fetchSet(toolset.Env) (toolset.Set, error) {
 // as fetch, not prefixed, and the default policy asks the person before it
 // runs. Allowed, it runs and its answer is the call's output.
 func TestTheBoxsFetchIsDaxBoxsToolUnprefixedAndAsked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{{"fetch", `{}`}}}
 	o := offeredOptions(t, model, offerOver(t, fetchSet))

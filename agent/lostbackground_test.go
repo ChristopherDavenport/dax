@@ -62,6 +62,7 @@ func backgroundEntries(t *testing.T, s *Session) ([]agenttool.Background, []stri
 // that ran it; work that ended is left alone, and a second resume
 // writes nothing more.
 func TestAResumeEndsTheBackgroundWorkItsRecordLeftRunning(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{
 		{"spawn", `{"id":"lost"}`},
@@ -107,6 +108,7 @@ func TestAResumeEndsTheBackgroundWorkItsRecordLeftRunning(t *testing.T) {
 // same call, kind and id, and gives the rest once, in the order they
 // started.
 func TestOpenBackgroundIsTheWorkNeverEnded(t *testing.T) {
+	t.Parallel()
 	entry := func(call, phase, kind, id string) agentsession.Entry {
 		data, _ := json.Marshal(agenttool.Background{Phase: phase, Kind: kind, ID: id})
 		return &agentsession.CustomEntry{NS: agenttool.BackgroundNS, Data: data, CallID: call}
@@ -154,6 +156,7 @@ func TestOpenBackgroundIsTheWorkNeverEnded(t *testing.T) {
 // process is a task: started, started again with its process's ref,
 // then ended when the process exits on its own after the call returned.
 func TestTheBackgroundToolsRecordsAreOnTheRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// One step: the late result is a new user message, which must not
 	// make the model start again (byOutputs counts the outputs, not the
@@ -195,6 +198,7 @@ func TestTheBackgroundToolsRecordsAreOnTheRecord(t *testing.T) {
 // stopped: the resume sweep ends it too, beside its call, though its
 // call is not on the path.
 func TestAResumeEndsTheWorkOpenOnABranchLeft(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{{"spawn", `{"id":"left"}`}}}
 	o := options(t, model)

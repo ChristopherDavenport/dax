@@ -11,6 +11,7 @@ import (
 // editor gave them, whatever they hold: the command line dax splits
 // reads each back whole. (#167)
 func TestAnEditorsServerCommandSplitsBackWhole(t *testing.T) {
+	t.Parallel()
 	words := []string{"/opt/my tools/server", "--flag=a b", "it's", `"quoted"`, "$HOME", "a;b", ""}
 	line := ""
 	for i, w := range words {

@@ -83,6 +83,7 @@ func (m *oldTaskSeen) CreateStream(_ context.Context, req openresponses.Request,
 // give, is asked of nobody and answered as any unknown tool's, and every
 // call is still drawn.
 func TestASessionWithCallsOfARemovedToolStillResumes(t *testing.T) {
+	t.Parallel()
 	for _, name := range removed {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -192,6 +193,7 @@ func outputOf(inputs []openresponses.Items, call string) string {
 // the session stopped, may have run: nobody is asked about it, and the
 // model is told so.
 func TestADispatchedTaskCallWaitingOnInputIsNotAskedAbout(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := agentsession.NewMemoryStore()
 	recorded, err := store.Create(ctx, agentsession.Header{Records: agentsession.AllRecords})
@@ -264,6 +266,7 @@ func leftHeld(t *testing.T, o Options, name, args string) (id, call string) {
 // Prompt, which the REPL, -p and ACP use, does not wait on a person for a
 // held call of a removed tool: the model is told the tool is unknown.
 func TestAPromptAnswersAHeldCallOfARemovedTool(t *testing.T) {
+	t.Parallel()
 	for _, name := range removed {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -295,6 +298,7 @@ func TestAPromptAnswersAHeldCallOfARemovedTool(t *testing.T) {
 // A tool a start only leaves out is not a removed one: a held
 // peer_create, resumed with agents off, is still the person's to decide.
 func TestAHeldPeerCreateWithAgentsOffIsStillAskedAbout(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sub := agents.Options{Model: "scripted"}
 	o := Options{
@@ -324,6 +328,7 @@ func TestAHeldPeerCreateWithAgentsOffIsStillAskedAbout(t *testing.T) {
 // unknown tool's, the main agent's and a peer's. A tool the session has by
 // the name today is decided as any other.
 func TestALiveCallOfARemovedToolAsksNobody(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	session := func(t *testing.T, model openresponses.Streamer, ext ...extension.Extension) (*Session, *[]string) {
 		t.Helper()
@@ -390,6 +395,7 @@ func TestALiveCallOfARemovedToolAsksNobody(t *testing.T) {
 // task's model claim, is told of at the start, with what to expect, once,
 // whether or not the session's options hold it too.
 func TestASavedRuleOfARemovedToolIsLogged(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	userDir := t.TempDir()
 	var logged []string

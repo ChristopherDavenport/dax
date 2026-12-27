@@ -47,6 +47,7 @@ func (m *shrinking) CreateStream(_ context.Context, req openresponses.Request, s
 // the conversation grew is dropping what it cannot fit, which is the one
 // sign of it the client sees: the session says so, once (#171).
 func TestTheSessionWarnsWhenTheServerSeemsToTruncate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &shrinking{})
 	var mu sync.Mutex

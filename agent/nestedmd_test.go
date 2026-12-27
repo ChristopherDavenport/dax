@@ -35,6 +35,7 @@ func (m *seen) CreateStream(ctx context.Context, req openresponses.Request, sink
 // composed from that file; a directory nothing touched adds nothing
 // (#170).
 func TestANestedAgentsMDArrivesWhenTheWorkReachesIt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &seen{scripted: scripted{calls: [][2]string{{"read", `{"path":"api/handler.go"}`}}}}
 	o := options(t, m)
@@ -72,6 +73,7 @@ func slices2(s []string) []string { return append([]string(nil), s...) }
 // A bash line's reads count as the file tools' paths do: a cat of a
 // package's file gives the model that package's AGENTS.md (#170).
 func TestABashReadBringsTheNestedAgentsMD(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &seen{scripted: scripted{calls: [][2]string{{"bash", `{"command":"cat svc/main.go"}`}}}}
 	o := options(t, m)
@@ -121,6 +123,7 @@ func (m *byAgent) CreateStream(ctx context.Context, req openresponses.Request, s
 // A sub-agent is given the AGENTS.md its own work reaches, as the main
 // agent is (#170).
 func TestASubagentIsGivenTheNestedAgentsMDItsWorkReaches(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &byAgent{
 		main:  scripted{calls: askPeer("how does the handler work?")},

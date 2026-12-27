@@ -8,6 +8,7 @@ import (
 )
 
 func TestCoAuthorLine(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, model, want string }{
 		{"dax", "claude-opus-5-5", "When you write a git commit message, end it with a blank line and then this trailer line exactly: " +
 			"Co-Authored-By: Dax claude-opus-5-5 <noreply+dax@christopherdavenport.tech>"},
@@ -25,6 +26,7 @@ func TestCoAuthorLine(t *testing.T) {
 // co_author adds a part of dax's own naming the session's model, which
 // follows /model at the next render; without it there is no part.
 func TestCoAuthorPartNamesTheSessionsModel(t *testing.T) {
+	t.Parallel()
 	for _, on := range []bool{true, false} {
 		ctx := context.Background()
 		o := options(t, &echo.Adapter{})

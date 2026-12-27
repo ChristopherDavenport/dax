@@ -63,6 +63,7 @@ func catalogue() []ModelEntry {
 // entry's id under the entry's reasoning; any other name is a raw id
 // bound to the connection in force, under the session's reasoning.
 func TestSetModelResolvesACatalogueEntry(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, model       string
 		models            []ModelEntry
@@ -112,6 +113,7 @@ func TestSetModelResolvesACatalogueEntry(t *testing.T) {
 // to a model whose connection does not compact, is refused and changes
 // nothing.
 func TestARefusedSwitchChangesNothing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		server bool
@@ -162,6 +164,7 @@ func TestARefusedSwitchChangesNothing(t *testing.T) {
 // the routing and the live model as they were: the raw id in force
 // stays bound where it was and nothing else is bound.
 func TestASwitchTheAgentRefusesChangesNothing(t *testing.T) {
+	t.Parallel()
 	model := &gated{gate: make(chan struct{})}
 	o := options(t, model)
 	conns := &fakeConns{}
@@ -202,6 +205,7 @@ func TestASwitchTheAgentRefusesChangesNothing(t *testing.T) {
 // asks with the reasoning in force: after a switch to an entry with an
 // effort of its own, the entry's, byte for byte the main agent's.
 func TestEnvReasoningFollowsTheLiveEntry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name, model string
@@ -237,6 +241,7 @@ func TestEnvReasoningFollowsTheLiveEntry(t *testing.T) {
 // are taken one at a time: whatever order they ran in, the agent's
 // config is what the live state says.
 func TestConcurrentSwitchesLeaveOneConsistentState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	o.Models, o.Connections = catalogue(), &fakeConns{}

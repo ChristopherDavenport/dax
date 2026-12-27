@@ -34,6 +34,7 @@ func claimedSet(id, version string, names ...string) toolset.Builder {
 // executor serves its set at the version it runs: a set not served, or served at
 // another version, is a session without them, never a session that fails to start.
 func TestAClaimOnlyExtensionFollowsWhatTheExecutorServes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		sets   []toolset.Builder
@@ -122,6 +123,7 @@ func servedSet(id string, tools map[string][]string) toolset.Builder {
 // prompt, and the shipped rules allow the calls unasked as in a box. A tool of the
 // same name from another set (under its prefixed name) is not theirs and asks.
 func TestAServedServiceSetIsBoundAndAllowedUnasked(t *testing.T) {
+	t.Parallel()
 	sets := []toolset.Builder{
 		servedSet(box.ServiceSetID, map[string][]string{"services": {"place:p1", "service:status"}, "service_logs": {"place:p1", "service:logs:db"}, "service_restart": {"place:p1", "service:restart:db"}}),
 	}

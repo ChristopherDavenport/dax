@@ -15,6 +15,7 @@ import (
 // (#186): the call it covers runs unasked, a call outside it still
 // asks; a grant revoked before the resume stays revoked.
 func TestASessionGrantComesBackOnResume(t *testing.T) {
+	t.Parallel()
 	for _, revoked := range []bool{false, true} {
 		t.Run(map[bool]string{false: "granted", true: "revoked"}[revoked], func(t *testing.T) {
 			ctx := context.Background()
@@ -73,6 +74,7 @@ func TestASessionGrantComesBackOnResume(t *testing.T) {
 // back on a resume as the conversation's: the main agent's memory_save
 // still asks (#186's review, M1).
 func TestASubagentsOwnGrantDoesNotComeBackAsTheConversations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := perPrompt{"save": {{"memory_save", `{"scope":"user","name":"style","content":"Use tabs."}`}}}
 	o := options(t, model)

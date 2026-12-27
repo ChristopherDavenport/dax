@@ -90,7 +90,7 @@ func (f *flight) run(key string, partners []string, do func()) {
 	f.running[key] = true
 	f.notify()
 	f.mu.Unlock()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(10 * time.Second)
 	for _, p := range partners {
 		for {
 			f.mu.Lock()
@@ -161,6 +161,7 @@ func checkBarrierOrder(t *testing.T, f *flight, a, b, cmd, c, d string) {
 // executor's link that is two facts requests and three steps of
 // calls, where one command used to run every call one at a time.
 func TestBashRunsAloneInItsPlaceOverTheExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	for _, n := range []string{"a", "b", "c", "d"} {
@@ -218,6 +219,7 @@ func TestBashRunsAloneInItsPlaceOverTheExecutor(t *testing.T) {
 // bash still never overlaps a write or an edit of the same response:
 // the write ends before it starts, and the edit starts after it ends.
 func TestBashNeverOverlapsAnEditOverTheExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	write(t, filepath.Join(box.dir, "e.txt"), "old\n")
@@ -293,6 +295,7 @@ func probeExt(f *flight, partner map[string]string) extension.Extension {
 // In this process a tool's own barrier holds through the executor's
 // adapter and the kit as over the link.
 func TestABarrierToolRunsAloneInItsPlaceInProcess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newFlight()
 	model := &batched{calls: [][2]string{
@@ -315,6 +318,7 @@ func TestABarrierToolRunsAloneInItsPlaceInProcess(t *testing.T) {
 // A sequential tool still runs its whole batch one call at a time:
 // no call starts while another runs.
 func TestASequentialToolStillSerialisesItsBatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newFlight()
 	model := &batched{calls: [][2]string{
