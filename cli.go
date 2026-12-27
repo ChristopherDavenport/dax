@@ -178,7 +178,7 @@ func newSessionsCmd(p program) *cobra.Command {
 	var root string
 	cmd := &cobra.Command{
 		Use:   "sessions",
-		Short: "list, verify, trace, export, import, repair and collect the recorded sessions",
+		Short: "list, verify, trace, export, import, repair and collect the recorded sessions, and show what the shadow judges said of them",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -234,6 +234,15 @@ func newSessionsCmd(p program) *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runTrace(cmd.Context(), cmd.OutOrStdout(), root, args[0], strings.Join(args[1:], ""))
+		},
+	}
+
+	shadowCmd := &cobra.Command{
+		Use:   "shadow [id]",
+		Short: "show what the shadow judges said of a session's calls, or list the sessions they judged",
+		Args:  argsAtMost(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runShadow(cmd.Context(), cmd.OutOrStdout(), root, strings.Join(args, ""))
 		},
 	}
 
@@ -299,7 +308,7 @@ func newSessionsCmd(p program) *cobra.Command {
 			return err
 		},
 	}
-	cmd.AddCommand(list, verify, trace, export, importCmd, repair, gc)
+	cmd.AddCommand(list, verify, trace, shadowCmd, export, importCmd, repair, gc)
 	return cmd
 }
 
@@ -527,6 +536,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		LanguageServersMax: languageMax,
 		Checks:             checks.Local,
 		Workspaces:         spaces,
+		Shadow:             shadowOptions(settings, s.sessions, os.Stderr),
 		// What a workspace serves (checks, peers, services, language servers) is read
 		// when the session binds its tools: the claims are made for any executor.
 		ExecutorSession: settings.Box != nil || len(settings.Executor) > 0 || settings.ExecutorURL != "" || (settings.Workspace != nil && settings.Workspace.SSH != nil),

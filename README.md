@@ -1141,6 +1141,7 @@ names the file and the field.
 | `agents_md_budget` | the most bytes the `AGENTS.md` files may take together, yours first (`~/.dax/AGENTS.md`, `agents_md_global`), then the repository's from its root down; default 65536. The first file that would take the total past it is cut at the last line that fits, with a line saying how many of its bytes were left out, and every file after it is left out whole; the session says so as it starts, in the terminal client, the REPL, on `-p`'s standard error, and to an editor (`--front acp`) as a message ahead of the first reply and on standard error, naming the file, where it was cut and how much went (or, for a file left out whole, its size) and the budget. 1024 to 1048576. A project's file may set it only lower, and then it bounds the repository's files alone, after yours: a repository can make its own instructions cost less, never raise the total or push yours out |
 | `memory_dir` | where the model's memory lives; `""` turns memory off. Default `~/.dax/memory` |
 | `memory` | the background memory pass (see [The background pass](#the-background-pass)): `{"background": "off", "background_every": 1, "background_max_tokens": 8000, "background_trivial_tokens": 500, "index_scopes": []}`, those the defaults. `background` is `off`, `propose` or `auto`; `--memory-background` overrides it. `index_scopes` names the scopes, `user` and `project`, the memory block renders as an index, each entry its heading alone, read whole with `memory_read` (see [Memory](#memory)). Not in a project file: a repository cannot turn on writes to your memory |
+| `shadow` | two models that judge the agent's calls beside the policy and change nothing (see [Shadow judging](#shadow-judging)): `{"quick": "<model>", "reason": "<model>", "max_tokens": 2000000}`. All three are required; there is no default, since it spends your quota. A model is named as `model` is, or beside `models` by an entry, on any connection. A later file's block replaces an earlier one's whole. Your file only |
 | `pricing_file` | a JSON file of model prices (`"model": {"input","cached","output"}` in USD per million tokens, with `"cache_write_by_ttl": {"5m","1h"}` for cache writes and `"above": [{"prompt_tokens": 100000, "input", ...}]` for a model priced higher past a prompt length, each call priced on its own), used by the terminal client's status line and session pane to show cost and by `--max-cost`; without it the client shows token usage but no cost |
 | `mcp_servers` | MCP servers by name; the name prefixes their tools, `mcp__<name>__<tool>`. Each is a `command`, split as `executor`'s string is, or a `url`, not both. A command's `in` is `workspace` (the default: in the workspace, or the executor or box, when it can start a process, here when it cannot) or `host` (on this machine, with its credentials scrubbed, even beside an executor). A command dax runs on this machine for either reason has no terminal to ask on, so log in first where it would prompt (an ssh passphrase, `sudo`, an `aws-vault` code); Ctrl-C does not reach it, and dax ends it, and what it started, when the session closes. A `url` is a streamable HTTP server called from this machine, https or http to loopback, or an older HTTP+SSE one (a server that answers the first `initialize` with a 4xx other than 401, 403, 408 or 429, and then a GET with an SSE stream whose first event is `endpoint`, is reached over SSE from then on, and you are told once), and `token_env` names the variable whose token is sent to its origin alone and which no child process gets; `oauth` signs in instead (below). A project's file may name servers too (no `token_env`, no `secret_env`, and no name yours has), which start only once you trust the project's set with `--trust-mcp`. The same shape is `dax workspace --servers`' file, so one definition moves between your config and a workspace's offer unchanged. A server that cannot start (its command is missing, its process ends before it answers, its connection or `initialize` fails) is skipped with the note `mcp <name>: did not start: <cause>; the session goes on without it`, wherever it was to run, and the session goes on without it; a refusal decided before anything starts (a `secret_env` server not `"in": "host"`, a project's server its workspace cannot start, a clashing name, an invalid entry, an offered server whose declaration changed since you trusted the list) still stops the session; a URL in the note is cut to its origin |
 | `mcp_servers.<name>.defer` | `true` or `false`: whether the server's tools are held back until the model asks for them. Held back, each is listed in the instructions by its name and the first sentence of its description, and the model loads the ones it needs with `tool_search` (`"select:mcp__web__search"` or keywords); a loaded tool is sent from the next request on, after the tools already sent, and stays for the session, so the cached prefix holds, and the session records it as the config entry's `tools_added`, which `/resume` restores, with a load a run made before it stopped. A held server's own instructions are sent from the request that first carries one of its tools. Left out, dax decides by size: a server whose tool definitions pass 8 KiB (about 2,000 tokens; a web search's eight tools are 33 KiB, a browser's seventeen 26 KiB) is held back, a smaller one sent whole, decided once per session. `false` sends every definition in every request. A held tool's calls are decided by its rules as before; `tool_search` itself is allowed (dax-toolsearch's rule; `"builtin": false` drops it). A project's file may set `true` alone. `/mcp` shows how many of a server's tools are deferred and loaded, `/tools` marks each `deferred` or `loaded` |
@@ -1185,7 +1186,7 @@ drop the shipped allow rules (their asks and denies stay), and set
 that is stricter than yours. It cannot bring back what you dropped or
 loosen what you set, and its rules rank below yours so they cannot cancel
 one of yours. It may **not** set `provider`, `model`, `subagent_model`, `models`, `subagent_default`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `instruction_refresh`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
-`instructions_file`, `workspace_name`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors`, `hooks`, `language_servers`, `language_servers_max` or `checks_file`: dax
+`instructions_file`, `workspace_name`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `shadow`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors`, `hooks`, `language_servers`, `language_servers_max` or `checks_file`: dax
 refuses the file with an error naming the field and saying to put it in
 your own config. (Where the model runs, what it is told and remembers, and
 what programs start are decisions that send your code, your files and your
@@ -2832,6 +2833,54 @@ A hook is asked once per call however often the policy decides it
 (a held call, a sibling's reading, dontAsk's probe), its answer kept
 by call ID and arguments.
 
+### Shadow judging
+
+With `shadow` in your config (dax-shadow), two models judge the agent's calls
+while it works, and nothing else changes: a call runs, asks you or is refused as
+it would without them, and the agent is never told. It is for seeing how good a
+judge would be before one is given any say. It is off without the block.
+
+```json
+{"shadow": {"quick": "claude-haiku-5-5", "reason": "claude-sonnet-5-6", "max_tokens": 2000000}}
+```
+
+`quick` is asked for one letter about each call and lets most through; `reason`
+judges the rest, and would allow or block each. Whether the call does what you
+asked for is judged by what you typed, for the calls of an agent dax made too.
+
+**What is judged** is what a mode with a judge in your place would ask it about,
+whatever your `fallback` does today: every call that your rules, dax's and the
+project's do not settle. Not judged are a refused call; a call a rule or a hook of
+yours asks you about; reads; `write` and `edit`; making agents and sending them
+work (their own calls are judged); what runs in a box or in a workspace made for
+the session; and a call each part of which dax's own rules allow, or a rule of
+yours for one exact command or one MCP tool by its name. A wider rule of yours,
+`bash(make:*)` or `mcp__gh__*`, does not keep a call from the judges, nor does a
+skill's.
+
+**What it sends and keeps.** Each judge is sent what you typed, the `AGENTS.md`
+files, yours too, and the arguments of the agent's calls, a secret in one
+included: name models of a provider you would give those to. Tool output and the
+agent's own words are not sent. The judges' sessions, with all of that and what
+they said, are kept in a store of their own beside the sessions',
+`~/.dax/sessions-shadow`, private as that one is. No `dax sessions` command but
+the one below reads it; delete the directory to be rid of it.
+
+**What it costs.** `max_tokens` is the most a session's judges take, its agents'
+calls and cached tokens among it. It is apart from `--max-tokens` and
+`--max-cost`, and the status line does not count it. At the cap, when the quota is
+used up, or after five failures in a row the judging stops and the session goes
+on. The end of a session waits up to five seconds for calls still to be judged.
+
+```sh
+dax sessions shadow        # the sessions that were judged, with the counts
+dax sessions shadow <id>   # each judged call, which judge said what, and why
+```
+
+Calls that have nobody's typed words to be judged by are not: those of a caller
+from outside (`dax serve --a2a`), and those of a `-p` run, whose prompt a script
+may have written, which are listed as not judged.
+
 ## Security model
 
 dax gives a model the ability to read your files, change them and run
@@ -3924,6 +3973,7 @@ dax sessions list --all            # every session of the store, each with its w
 dax --resume <id>                  # continue one, answering any call an abort cut off
 dax sessions verify <id>           # rebuild every request, a compaction's too, and check its hash
 dax sessions trace <id> [entry]    # follow the last answer, or an entry, back to every agent and session whose words it was made from
+dax sessions shadow [id]           # what the shadow judges said of a session's calls (Shadow judging), or the sessions they judged
 dax sessions export <id> --out dir # write one as a JSONL file (RFC 0001)
 dax sessions import old.jsonl      # bring a JSONL session into the store
 dax sessions gc pack               # pack loose objects; gc sweep also drops what no session needs
@@ -3934,7 +3984,7 @@ dax sessions repair <id>           # rewrite a damaged log from what still reads
 `~/.dax/sessions`), and `dax sessions list` the `--config`,
 `--executor`, `--box` and `--workspace` a run would take, to list the
 project that run would act in, or `--all` for every session of the store,
-which goes with none of those. `dax sessions list`, `verify`, `trace` and
+which goes with none of those. `dax sessions list`, `verify`, `trace`, `shadow` and
 `export` open the store read-only, so they work
 beside a running dax. `--sessions ""` disables recording.
 

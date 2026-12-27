@@ -26,7 +26,7 @@ before changing the shape.
 - Public API: the root package `dax` (`Main`, `Option`, `WithName`,
   `WithExtension`, `WithoutExtension`), `agent`, `extension`, `policy`,
   `tool`, `toolrender`, and `ext/coding`, `ext/agents`, `ext/skills`,
-  `ext/memory`, `ext/a2a`, `ext/hooks`, `ext/plan`, `ext/toolsearch`,
+  `ext/memory`, `ext/a2a`, `ext/hooks`, `ext/shadow`, `ext/plan`, `ext/toolsearch`,
   `ext/tasks`, `ext/language`, `ext/boxcheck`, `ext/boxservice`, `ext/workspaces`. Where the tools act is agentworkspace's
   `Workspace`, which the public API names directly (imported as
   `workspace`); dax keeps no copy or alias of it. Everything else is in `internal/`. Before v1.0.0 the public API may change in a minor
@@ -47,7 +47,7 @@ package's shape.
   and the two-dashes guidance; the
   fronts `front.go` (REPL, `-p`), `tui.go` (agentconsole), `acp.go`
   (`--front acp`), `attach.go`, with `commands.go` (slash commands) and
-  `status.go`; the served modes `serve.go` and `serve_a2a.go` (`dax
+  `status.go`; `trace.go` and `shadow.go`, two of the `dax sessions` commands; the served modes `serve.go` and `serve_a2a.go` (`dax
   serve`), `execute.go` (`dax execute`), `workspacemcp.go` (`dax
   workspace-mcp`, hidden: workspace-mcp's command serving dax's tool
   sets, which a box's place and a directory over ssh run), `workspace.go` (`dax
@@ -73,6 +73,7 @@ package's shape.
   background pass.
 - `ext/plan` (dax-plan): plan mode's `exit_plan_mode`.
 - `ext/hooks` (dax-hooks): the user's PreToolUse and PostToolUse hooks.
+- `ext/shadow` (dax-shadow): agentmonitor's shadow over the session, off without the user's `shadow`: which calls the judges are told of (`gate.go`), and their store beside the sessions'. It changes nothing.
 - `ext/a2a` (dax-a2a): the agents the main agent makes, served in
   process, and the user's configured A2A agents, all reached through a2a-mcp.
 - `ext/boxfetch` (dax-box): claims a box's `fetch` (set workspace-mcp/fetch), asked of the person by default, unasked in a clone box.
@@ -132,6 +133,7 @@ an `Unreleased` changelog line:
   the tool contract.
 - `../agentpolicy`, `../agentsession`, `../agentskill`, `../agentsmd`,
   `../agentmemory`.
+- `../agentmonitor`: the judges dax-shadow runs, and their record.
 - `../agentconsole`: the terminal client, a dependency.
 - `../a2a-mcp`: A2A agents as an MCP server, which dax-a2a runs in
   process over the user's configured agents and the made ones.
